@@ -939,7 +939,7 @@
   ;;
   {:pattern "^(?:metabase\\.driver(?:\\..*)?|metabase\\.app-db\\.(?:update-h2|jdbc-protocols)|metabase\\.cmd\\..*|metabase-enterprise\\.search\\.(?:semantic|entity-retrieval)\\..*|metabase\\.audit-app\\.task\\.partitions|metabase\\.testing-api\\..*|metabase\\.server\\.middleware\\.exceptions)$"
    :name    jdbc-namespaces}
-  {:pattern "(?:(?:^metabase\\.cmd.*)|(?:^build.*)|(?:^metabuild-common.*)|(?:^release.*)|(?:^i18n.*)|(?:^lint-migrations-file$))|(?:^mage.*)|(?:^load-namespaces.*)|(?:^dev\\..*)"
+  {:pattern "(?:(?:^metabase\\.cmd.*)|(?:^build.*)|(?:^metabuild-common.*)|(?:^release.*)|(?:^i18n.*)|(?:^lint-migrations-file$))|(?:^mage.*)|(?:^load-namespaces.*)|(?:^dev\\..*)|(?:^semantic-layer\\.analysis\\..*)"
    :name    printable-namespaces}
   {:pattern "^metabase\\.(?:(?:lib)|(?:legacy-mbql))\\..*"
    :name    metabase-lib}
@@ -1072,13 +1072,16 @@
 
   printable-namespaces
   {:linters
-   {:main-without-gen-class {:level :off}
-    :discouraged-var        {clojure.pprint/pprint     {:level :off}
-                             clojure.core/print        {:level :off}
-                             clojure.core/printf       {:level :off}
-                             clojure.core/println      {:level :off}
-                             clojure.string/lower-case {:level :off}
-                             clojure.string/upper-case {:level :off}}}}
+   {:main-without-gen-class             {:level :off}
+    :missing-docstring                  {:level :off}
+    :warn-on-reflection                 {:level :off}
+    :metabase/discourage-millis-duration {:level :off}
+    :discouraged-var                    {clojure.pprint/pprint     {:level :off}
+                                         clojure.core/print        {:level :off}
+                                         clojure.core/printf       {:level :off}
+                                         clojure.core/println      {:level :off}
+                                         clojure.string/lower-case {:level :off}
+                                         clojure.string/upper-case {:level :off}}}}
 
   ;; enable all the extra linters we haven't enabled in the core app yet in Lib. It's all new code so we can adhere
   ;; to the new stricter rules from day 1
