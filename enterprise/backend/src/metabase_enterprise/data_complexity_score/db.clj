@@ -51,20 +51,24 @@
 
 (mu/defn universe-cards
   "The ID, name, type, and Collection of the unarchived metric and model Cards outside the Database with
-  `audit-database-id`."
+  `audit-database-id`. A raw query, so no `:model/Card` hooks run and only these columns need to exist; `:type`
+  comes back as a string."
   [audit-database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Card :id :name :type :collection_id]
-             :type        [:in ["metric" "model"]]
-             :archived    false
-             :database_id [:not= audit-database-id]))
+  (t2/query {:select [:id :name :type :collection_id]
+             :from   [(t2/table-name :model/Card)]
+             :where  [:and
+                      [:in :type ["metric" "model"]]
+                      [:= :archived false]
+                      [:not= :database_id audit-database-id]]}))
 
 (mu/defn universe-tables
-  "The scoring columns of the active Tables outside the Database with `audit-database-id`."
+  "The scoring columns of the active Tables outside the Database with `audit-database-id`, with user settings
+  applied. A raw query, so no `:model/Table` hooks run; text columns come back as strings."
   [audit-database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :t.id :t.name :t.db_id :t.data_layer
+  (t2/query {:select [:t.id :t.name :t.db_id :t.data_layer
               [:s.collection_id :collection_id]
               [:s.is_published :is_published]]
-             {:from      [[(t2/table-name :model/Table) :t]]
+              :from      [[(t2/table-name :model/Table) :t]]
               :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
               :where     [:and
                           [:= :t.active true]
