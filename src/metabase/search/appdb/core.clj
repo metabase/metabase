@@ -18,6 +18,7 @@
    [metabase.search.hierarchy :as search.hierarchy]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.lease :as search.lease]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
@@ -43,6 +44,15 @@
 
 (defmethod search.engine/supported-engine? :search.engine/appdb [_]
   (supported-db? (mdb/db-type)))
+
+(defn- with-appdb-lease
+  "Run `thunk` if the appdb reindex lease can be acquired immediately."
+  [operation thunk]
+  (let [{:keys [acquired? result]}
+        (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb) thunk {:wait? false})]
+    (if acquired?
+      result
+      (log/infof "Skipping appdb search %s; another node holds its lease" operation))))
 
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))
@@ -178,12 +188,14 @@
     (if in-place?
       (when-let [table (search.index/active-table)]
         ;; keep the current table, just delete its contents
-        (search.db/delete-all-rows! table))
+        (search.index/clear-active-table! table))
       (search.index/maybe-create-pending!))
     (u/prog1 (populate-index! (if in-place? :search/updating :search/reindexing))
       (search.index/activate-table!))
     (catch Throwable e
-      (log/errorf "Error during reindexing: %s" (ex-message e))
+      (if (search.lease/expected-abort? e)
+        (log/infof "App-db reindex stopped safely: %s" (ex-message e))
+        (log/errorf "Error during reindexing: %s" (ex-message e)))
       (throw e))))
 
 (events/derive! :event/setting-update ::settings-changed-event)
@@ -194,7 +206,9 @@
   (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
-                     (search.engine/reindex! :search.engine/appdb {}))]
+                     (with-appdb-lease "locale-change reindex"
+                       (fn [] (search.engine/reindex! :search.engine/appdb {}))))]
       (if search.ingestion/*force-sync*
         (reindex!)
+        ;; The event fires inside the settings transaction, whose dynamic bindings a future would inherit.
         (mdb/do-after-commit #(future (reindex!)))))))
