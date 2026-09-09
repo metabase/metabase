@@ -8,6 +8,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.util.random :refer [random-name]]))
 
@@ -36,7 +37,7 @@
          :model/Table      {table-4 :id}     {:name "Root Published Table"}
          :model/TableUserSettings _ {:table_id table-4 :is_published true}]
         ;; Initialize search index for appdb engine
-        (search/reindex! {:async? false :in-place? true})
+        (search.tu/sync-reindex!)
         (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (testing "Global search"
@@ -96,7 +97,7 @@
       (mt/with-temp
         [:model/Table {root-table :id} {:name "Root Published Searchable"}
          :model/TableUserSettings _ {:table_id root-table :is_published true}]
-        (search/reindex! {:async? false :in-place? true})
+        (search.tu/sync-reindex!)
         (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (let [results (mt/user-http-request :crowberto :get 200 "search" :q "Root Published Searchable" :search_engine engine)]
@@ -113,7 +114,7 @@
          :model/TableUserSettings _ {:table_id pub-table :is_published true :collection_id coll-id}
          :model/Table      {unpub-table :id} {:name "ContextTestTableUnpub"
                                               :db_id db-id}]
-        (search/reindex! {:async? false :in-place? true})
+        (search.tu/sync-reindex!)
         (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (let [results (mt/user-http-request :crowberto :get 200 "search"
@@ -144,7 +145,7 @@
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :blocked)
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :no)
             (doseq [engine (test-engines)]
-              (search/reindex! {:async? false :in-place? true})
+              (search.tu/sync-reindex!)
               (mt/with-non-admin-groups-no-root-collection-perms
                 (let [results (mt/user-http-request :rasta :get 200 "search"
                                                     :q search-term :models "table" :search_engine engine)
@@ -170,7 +171,7 @@
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
             (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder)
             (doseq [engine (test-engines)]
-              (search/reindex! {:async? false :in-place? true})
+              (search.tu/sync-reindex!)
               ;; Remove collection permissions so the user has data perms but NO collection access
               (mt/with-non-admin-groups-no-root-collection-perms
                 (let [result-ids (->> (mt/user-http-request :rasta :get 200 "search"
@@ -206,7 +207,7 @@
          :model/Collection {outside-coll :id}    {:name "Outside" :location "/"}
          :model/Card       {outside-card :id}    {:name          (str search-term " Outside Card")
                                                   :collection_id outside-coll}]
-        (search/reindex! {:async? false :in-place? true})
+        (search.tu/sync-reindex!)
         (doseq [engine (test-engines)]
           (testing (str "with engine " engine)
             (let [results    (mt/user-http-request :crowberto :get 200 "search"
@@ -232,7 +233,7 @@
           (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
           (data-perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder)
           (doseq [engine (test-engines)]
-            (search/reindex! {:async? false :in-place? true})
+            (search.tu/sync-reindex!)
             (mt/with-non-admin-groups-no-root-collection-perms
               (let [result-ids (->> (mt/user-http-request :rasta :get 200 "search"
                                                           :q search-term :models "table" :search_engine engine)
@@ -266,7 +267,7 @@
             (perms/grant-collection-read-permissions! (perms/all-users-group) metrics-coll)
             (perms/grant-collection-read-permissions! (perms/all-users-group) accessible)
             (perms/revoke-collection-permissions! (perms/all-users-group) no-access)
-            (search/reindex! {:async? false :in-place? true})
+            (search.tu/sync-reindex!)
             (doseq [engine (test-engines)]
               (testing (str "with engine " engine)
                 (let [result-ids (->> (mt/user-http-request :rasta :get 200 "search"
@@ -288,7 +289,7 @@
                        :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id coll-id}]
           (perms/grant-collection-read-permissions! (perms/all-users-group) coll-id)
           (doseq [engine (test-engines)]
-            (search/reindex! {:async? false :in-place? true})
+            (search.tu/sync-reindex!)
             (let [table-result (fn [user]
                                  (->> (mt/user-http-request user :get 200 "search"
                                                             :q search-term :models "table" :search_engine engine)

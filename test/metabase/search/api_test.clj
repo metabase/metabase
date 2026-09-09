@@ -679,7 +679,7 @@
                                                                                                                               :name "dashboard-count 0"}])]
         (mt/with-temp [:model/Dashboard {dash-id :id} {} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id}]
           ;; We do not synchronously update dashboard count
-          (search/reindex! {:async? false :in-place? true})
+          (search.tu/sync-reindex!)
           (testing "and the in-place engine, which serves when appdb is not supported, returns no query type"
             (is (= (sort-by :dashboardcard_count
                             (cond->> (cleaned-results dashboard-count-results)
@@ -910,7 +910,7 @@
         (is (= (default-results-with-collection)
                (search-request-data :crowberto :q "test"))))))
   ;; TODO need to isolate these two tests properly, they're sharing  temp index
-  (search/reindex! {:async? false :in-place? true})
+  (search.tu/sync-reindex!)
   (testing "Basic search, should find 1 of each entity type and include bookmarks when available"
     (with-search-items-in-collection {:keys [card dashboard]} "test"
       (mt/with-temp [:model/CardBookmark      _ {:card_id (u/the-id card)
@@ -1886,7 +1886,7 @@
           {named-action :action-id} {:type :implicit :name search-term}
           {query-action :action-id} {:type :query :dataset_query (mt/native-query {:query (format "delete from %s" search-term)})}]
           ;; TODO investigate why the actions don't get indexed automatically
-          (search/reindex! {:async? false :in-place? true})
+          (search.tu/sync-reindex!)
           (testing "by default do not search for native content"
             (is (= #{["card" mbql-card]
                      ["card" native-card-in-name]
@@ -2621,7 +2621,7 @@
                                                         :table_id table-id
                                                         :dataset_query (let [mp (lib-be/application-database-metadata-provider db-id)]
                                                                          (lib/query mp (lib.metadata/table mp table-id)))}])]
-              (search/reindex! {:async? false :in-place? true})
+              (search.tu/sync-reindex!)
               (testing "Card should be visible in search before database deletion"
                 (let [search-results (mt/user-http-request :crowberto :get 200 "search" :q card-name)]
                   (is (some #(= (:id %) card-id) (:data search-results))
@@ -2834,7 +2834,7 @@
       (let [measure-name (mt/random-name)]
         (search.tu/with-temp-index-table
           (mt/with-temp [:model/Measure _ {:name measure-name}]
-            (search/reindex! {:async? false :in-place? true})
+            (search.tu/sync-reindex!)
             (is (=? [{:name measure-name :model "measure"}]
                     (search-request-data :crowberto :q measure-name
                                          :search_engine "appdb"
@@ -2858,7 +2858,7 @@
           (when (search/supports-index?)
             (testing "appdb engine"
               (search.tu/with-temp-index-table
-                (search/reindex! {:async? false :in-place? true})
+                (search.tu/sync-reindex!)
                 (let [rows (:data (mt/user-http-request :crowberto :get 200 "search"
                                                         :q table-name :models "table" :search_engine "appdb"))]
                   (is (seq rows))
