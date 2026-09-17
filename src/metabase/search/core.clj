@@ -90,7 +90,7 @@
   ;; In-place search keeps no index, so it never takes a lease.
   (for [engine (map name (remove #{:search.engine/in-place} (search.engine/known-engines)))
         event  [:acquired :busy :taken-over :heartbeat-error :lost :coordinate-obsolete :release-error
-                :refused-in-transaction :cleanup-error]]
+                :refused-in-transaction :cleanup-error :timeout :worker-stuck]]
     {:engine engine, :event event}))
 
 (defmethod analytics.core/known-labels :metabase-search/engine-default

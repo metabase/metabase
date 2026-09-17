@@ -22,11 +22,12 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [toucan2.connection :as t2.conn]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options])
   (:import
    (com.mchange.v2.c3p0 DataSources PoolBackedDataSource)
    (java.sql Connection SQLException)
-   (java.util.concurrent TimeUnit)
+   (java.util.concurrent ExecutionException TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
 (set! *warn-on-reflection* true)
@@ -95,13 +96,19 @@
             (log/warnf "Failed to close the previous search lease connection pool: %s" (ex-message e))))
         pool))))
 
+(defn- do-with-lease-statement-timeout [thunk]
+  (let [timeout (:timeout jdbc.options/*options*)]
+    (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout
+                                            (if (and timeout (pos? timeout)) (min 60 timeout) 60))]
+      (thunk))))
+
 (defn- with-autocommit-connection
   [source f]
   (t2/with-connection [^Connection conn source]
     (when-not (.getAutoCommit conn)
       (throw (ex-info "Search lease lifecycle connection unexpectedly has auto-commit disabled"
                       {:type ::non-autocommit-lifecycle-connection})))
-    (f conn)))
+    (do-with-lease-statement-timeout #(f conn))))
 
 (defn- do-with-lifecycle-connection
   "Run a short lease lifecycle operation on a connection that starts in autocommit.
@@ -266,14 +273,15 @@
    (do-with-lifecycle-connection (fn [conn] (renew! conn claim))))
   ([^Connection conn claim]
    (deadline/check!)
-   (if (.getAutoCommit conn)
-     (mdb/do-with-independent-connection-transaction
-      conn
-      (fn [conn]
-        (when (= :postgres (mdb/db-type))
-          (limit-postgres-lease-transaction! conn claim))
-        (renew-under-lock! conn claim)))
-     (renew-under-lock! conn claim))))
+   (do-with-lease-statement-timeout
+    #(if (.getAutoCommit conn)
+       (mdb/do-with-independent-connection-transaction
+        conn
+        (fn [conn]
+          (when (= :postgres (mdb/db-type))
+            (limit-postgres-lease-transaction! conn claim))
+          (renew-under-lock! conn claim)))
+       (renew-under-lock! conn claim)))))
 
 (defn release!
   "Release `claim` only if it still belongs to this owner, preserving interruption.
@@ -554,6 +562,21 @@
       (record-event! coordinate :cleanup-error)
       (log/warnf "Failed to collect expired search leases: %s" (ex-message e)))))
 
+(defn- await-heartbeat! [heartbeat]
+  ;; A cancelled future can be "done" while its SQL still runs. Stop through the loop's promise and join
+  ;; the uncancelled future, retaining local admission even when the run timer interrupts this wait.
+  (loop [interrupted? false]
+    (if (try
+          @heartbeat
+          true
+          (catch InterruptedException _ false)
+          (catch ExecutionException e
+            (log/warnf "Search lease heartbeat exited with an error: %s" (ex-message e))
+            true))
+      (when interrupted?
+        (.interrupt (Thread/currentThread)))
+      (recur true))))
+
 (defn- do-with-lease-impl
   "Acquire `coordinate`, run `thunk` with a heartbeat, and release afterward.
 
@@ -593,8 +616,9 @@
                          (thunk))}
            (finally
              (deliver stopped true)
+             (deadline/clear-timeout-interrupt!)
              (when-let [heartbeat @heartbeat]
-               (future-cancel heartbeat))
+               (await-heartbeat! heartbeat))
              (deadline/clear-timeout-interrupt!)
              (try
                (release! claim)
