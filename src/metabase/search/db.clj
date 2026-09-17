@@ -718,6 +718,14 @@
    claim      :- LeaseClaimUpdate]
   (t2/update! :conn conn :search_index_lease (assoc coordinate :expires_at [:<= now]) claim))
 
+(mu/defn lock-lease-owner!
+  "Lock the lease row on `conn` if it still belongs to `owner`. Requires an open transaction."
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {:keys [engine version lang_code]} :- LeaseCoordinate
+   owner :- :string]
+  (t2/select-one-fn :owner :conn conn :search_index_lease
+                    :engine engine :version version :lang_code lang_code :owner owner {:for :update}))
+
 (mu/defn live-lease? :- :boolean
   "Whether `owner` still owns an unexpired lease at `coordinate`, using current database time."
   [conn :- (ms/InstanceOfClass java.sql.Connection)
@@ -742,13 +750,15 @@
   (t2/select-one-fn :completed_at :model/SearchIndexMetadata
                     :engine engine :version version :lang_code lang-code :status :active))
 
-(mu/defn lock-lease-owner!
-  "Lock the lease row on `conn` if it still belongs to `owner`. Requires an open transaction."
+(mu/defn invalidate-active-completion! :- :int
+  "Mark an active destination incomplete before an initial or in-place population mutates it."
   [conn :- (ms/InstanceOfClass java.sql.Connection)
-   {:keys [engine version lang_code]} :- LeaseCoordinate
-   owner :- :string]
-  (t2/select-one-fn :owner :conn conn :search_index_lease
-                    :engine engine :version version :lang_code lang_code :owner owner {:for :update}))
+   {:keys [coordinate table]} :- ::search.schema/rebuild-context]
+  (let [{:keys [engine lang-code version]} coordinate]
+    ;; The model's unchanged-value optimization would return zero for an already-incomplete active row.
+    (t2/update! :conn conn :search_index_metadata
+                :engine (name engine) :version version :lang_code lang-code :index_name (name table) :status "active"
+                {:completed_at nil, :updated_at [:current-timestamp]})))
 
 (mu/defn renew-lease!
   "Extend the unexpired lease at `coordinate` held by `owner` by `duration-millis`, on `conn`.

@@ -188,11 +188,12 @@
           ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
           ;; writing to it finds it gone.
           (search.index/delete-obsolete-tables!))
-        (when (or created? re-populate?)
+        (when (or created? re-populate? (not (search.index/active-index-complete?)))
           (log/info "Populating index")
           ;; The table is already active, so aborting on a batch that can never be written would only leave search on
           ;; a partly filled index.
           (let [rebuild (search.index/rebuild-context (search.index/active-table))]
+            (search.index/invalidate-completion! rebuild)
             (u/prog1 (populate-index! :search/reindexing rebuild :except-writes)
               (search.index/complete-rebuild! rebuild))))))))
 
@@ -211,9 +212,10 @@
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
       ;; Drop it before populating, so a node still writing to it finds it gone.
       (search.index/delete-obsolete-tables!)
-      (when in-place?
-        (search.index/clear-active-table! table))
       (let [rebuild (search.index/rebuild-context table)]
+        (when in-place?
+          (search.index/invalidate-completion! rebuild)
+          (search.index/clear-active-table! table))
         (u/prog1 (populate-index! :search/reindexing rebuild true)
           (if in-place?
             (search.index/complete-rebuild! rebuild)
