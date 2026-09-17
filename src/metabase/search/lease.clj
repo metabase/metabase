@@ -16,6 +16,7 @@
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as deadline]
    [metabase.search.spec :as search.spec]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -251,16 +252,20 @@
 
 (defn- renew-under-lock! [conn {:keys [owner] :as claim}]
   (let [coordinate (where-coordinate claim)]
-    ;; MySQL and H2 sample time at statement start. Read a new timestamp after any wait for the owner row.
+    ;; Read expiry using a fresh timestamp after any wait for the owner row.
     (and (some? (search.db/lock-lease-owner! conn coordinate owner))
-         (pos? (search.db/renew-lease! conn coordinate owner (lease-duration-millis claim))))))
+         (do
+           (deadline/check!)
+           (pos? (search.db/renew-lease! conn coordinate owner (lease-duration-millis claim)))))))
 
 (defn renew!
   "Renew `claim` by its `:lease-duration` in a short transaction. Join the transaction on `conn` when it already has one.
   Returns false if it expired or changed owner."
   ([claim]
+   (deadline/check!)
    (do-with-lifecycle-connection (fn [conn] (renew! conn claim))))
   ([^Connection conn claim]
+   (deadline/check!)
    (if (.getAutoCommit conn)
      (mdb/do-with-independent-connection-transaction
       conn
@@ -361,11 +366,12 @@
 (defn expected-abort?
   "Whether `error` represents an expected lease safety abort rather than an index implementation failure."
   [error]
-  (contains? #{::lease-lost ::coordinate-obsolete} (:type (ex-data error))))
+  (contains? #{::lease-lost ::coordinate-obsolete ::deadline/exceeded} (:type (ex-data error))))
 
 (defn throw-if-lost!
   "Abort the current leased operation if its owner has been established as stale."
   []
+  (deadline/check!)
   (when (some-> *lease-context* :lost? deref)
     (throw (lost-ex (:claim *lease-context*)))))
 
@@ -418,7 +424,9 @@
        (throw-if-lost!)
        (limit-postgres-lease-transaction! conn (:claim *lease-context*)))
      (assert-current-in-transaction! conn)
-     (thunk conn))))
+     (let [result (thunk conn)]
+       (deadline/check!)
+       result))))
 
 (defn do-with-ddl-connection
   "Run an index-structure `thunk` -- DDL, or the metadata lifecycle rows that track it -- on its own fenced
@@ -470,7 +478,8 @@
   "Record a failed renewal, and return whether the heartbeat should keep going."
   [{:keys [claim last-renewal-start-ns] :as context} error]
   (record-event! claim :heartbeat-error)
-  (if (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim))
+  (if (or (deadline/timed-out?)
+          (>= (- (System/nanoTime) @last-renewal-start-ns) (lease-duration-nanos claim)))
     (do
       ;; Database time remains authoritative. This monotonic deadline only stops local work once we can
       ;; no longer prove that the last successful database renewal could still be live.
@@ -545,7 +554,7 @@
       (record-event! coordinate :cleanup-error)
       (log/warnf "Failed to collect expired search leases: %s" (ex-message e)))))
 
-(defn do-with-lease
+(defn- do-with-lease-impl
   "Acquire `coordinate`, run `thunk` with a heartbeat, and release afterward.
 
   By default a busy caller retries every second without holding a connection, for up to five seconds, then
@@ -555,7 +564,7 @@
   Connection checkout and network limits come from the app DB configuration.
   Options can override the timings in [[default-timings]]."
   ([coordinate thunk]
-   (do-with-lease coordinate thunk {}))
+   (do-with-lease-impl coordinate thunk {}))
   ([coordinate thunk opts]
    (let [{:keys [heartbeat-interval-ms] :as opts} (merge {:wait? true} default-timings opts)]
      (when (mdb/in-transaction?)
@@ -596,3 +605,13 @@
                             (ex-message e))))
              (observe-held-duration! claim timer))))
        {:acquired? false}))))
+
+(defn do-with-lease
+  "Acquire `coordinate`, run `thunk` synchronously with a heartbeat and deadline, and release afterward.
+  A busy caller retries briefly unless `:wait?` is false. Local overlap returns `{:acquired? false}` immediately.
+  Other options override the lease timings in [[default-timings]]."
+  ([coordinate thunk]
+   (do-with-lease coordinate thunk {}))
+  ([coordinate thunk options]
+   (deadline/do-with-run {:app-db-id (mdb/unique-identifier), :engine (:engine coordinate)}
+                         #(do-with-lease-impl coordinate thunk options))))
