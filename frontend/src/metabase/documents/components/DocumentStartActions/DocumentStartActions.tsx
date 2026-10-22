@@ -10,8 +10,10 @@ import { t } from "ttag";
 
 import { QuestionPickerModal } from "metabase/common/components/Pickers";
 import { canUserCreateNativeQueries } from "metabase/current-user";
+import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { useSelector } from "metabase/redux";
 import { wrapCardEmbed } from "metabase/rich_text_editing/tiptap/extensions/shared/layout";
+import { useSetting } from "metabase/settings";
 import { Icon, Menu, Text, UnstyledButton } from "metabase/ui";
 import type { CardId, IconName } from "metabase-types/api";
 
@@ -39,6 +41,8 @@ export const DocumentStartActions = ({
 }: DocumentStartActionsProps) => {
   const [openModal, setOpenModal] = useState<OpenModal>(null);
   const hasNativeWrite = useSelector(canUserCreateNativeQueries);
+  const { canUseMetabot } = useUserMetabotPermissions();
+  const metabotName = useSetting("metabot-name");
 
   const insertCard = (id: CardId) => {
     editor
@@ -52,6 +56,15 @@ export const DocumentStartActions = ({
   return (
     <>
       <div className={S.actions} style={style}>
+        {canUseMetabot && (
+          <StartActionButton
+            icon="metabot"
+            label={t`Ask ${metabotName}`}
+            onClick={() =>
+              editor.chain().focus().insertContent({ type: "metabot" }).run()
+            }
+          />
+        )}
         <StartActionButton
           icon="notebook"
           label={t`New GUI query`}
