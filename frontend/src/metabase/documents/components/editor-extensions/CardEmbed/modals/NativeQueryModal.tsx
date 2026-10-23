@@ -1,11 +1,20 @@
 import { useElementSize } from "@mantine/hooks";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { c, t } from "ttag";
+import _ from "underscore";
 
 import EmptyCodeResult from "assets/img/empty-states/code.svg";
 import { datasetApi } from "metabase/api/dataset";
 import { getErrorMessage as getResponseErrorMessage } from "metabase/api/utils";
 import { ErrorMessage } from "metabase/common/components/ErrorMessage";
+import {
+  type NotebookResult,
+  formatResultReference,
+  getReferencedResults,
+  resolveResultReferences,
+  toResultReferences,
+  useNotebookResults,
+} from "metabase/common/notebook-results";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { getMetabotVisible } from "metabase/metabot/state";
 import { useQuestionFromCardBuilder } from "metabase/metadata-store";
@@ -15,7 +24,17 @@ import type { DataReferenceItem } from "metabase/querying/components/DataReferen
 import { NativeQueryEditor } from "metabase/querying/components/NativeQueryEditor";
 import { useDispatch, useSelector } from "metabase/redux";
 import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
-import { Box, Button, Flex, Loader, Modal, Stack, Text } from "metabase/ui";
+import {
+  Box,
+  Button,
+  Flex,
+  Loader,
+  Modal,
+  Stack,
+  Text,
+  Tooltip,
+  UnstyledButton,
+} from "metabase/ui";
 import { isMac } from "metabase/utils/browser";
 import Visualization from "metabase/visualizations/components/Visualization";
 import NoResultsView from "metabase/visualizations/components/Visualization/NoResultsView/NoResultsView";
@@ -41,6 +60,45 @@ const MODAL_SIDEBAR_FEATURES = {
   snippets: false,
   formatQuery: false,
 } as const;
+
+const rewriteSql = (
+  question: Question,
+  rewrite: (sql: string) => string,
+): Question => {
+  const query = question.query();
+  if (!Lib.queryDisplayInfo(query).isNative) {
+    return question;
+  }
+  const sql = Lib.rawNativeQuery(query);
+  const rewrittenSql = rewrite(sql);
+  return rewrittenSql === sql
+    ? question
+    : question.setQuery(Lib.withNativeQuery(query, rewrittenSql));
+};
+
+// Referenced results only resolve against their own database.
+const withReferencedDatabase = (
+  question: Question,
+  results: NotebookResult[],
+): Question => {
+  const query = question.query();
+  if (!Lib.queryDisplayInfo(query).isNative) {
+    return question;
+  }
+  const databaseIds = _.uniq(
+    getReferencedResults(Lib.rawNativeQuery(query), results).flatMap((result) =>
+      result.databaseId != null ? [result.databaseId] : [],
+    ),
+  );
+  const [databaseId] = databaseIds;
+  if (databaseIds.length !== 1 || databaseId === question.databaseId()) {
+    return question;
+  }
+  return question.setDatasetQuery({
+    ...question.datasetQuery(),
+    database: databaseId,
+  });
+};
 
 const getRunQueryShortcut = () => (isMac() ? t`⌘ + return` : t`Ctrl + enter`);
 
@@ -112,6 +170,11 @@ export const NativeQueryModal = ({
   const dispatch = useDispatch();
   const host = useEditorHost();
   const buildQuestion = useQuestionFromCardBuilder();
+  const allNotebookResults = useNotebookResults();
+  const notebookResults = useMemo(
+    () => allNotebookResults.filter((result) => result.cardId !== card?.id),
+    [allNotebookResults, card?.id],
+  );
 
   const [modifiedQuestion, setModifiedQuestion] = useState<Question | null>(
     null,
@@ -160,10 +223,15 @@ export const NativeQueryModal = ({
 
     const baseQuestion = buildQuestion(card);
     if (!modifiedQuestion) {
-      setModifiedQuestion(baseQuestion);
+      // Show references to other charts in the document by their aliases.
+      setModifiedQuestion(
+        rewriteSql(baseQuestion, (sql) =>
+          toResultReferences(sql, notebookResults),
+        ),
+      );
     }
     return baseQuestion;
-  }, [card, buildQuestion, isOpen, modifiedQuestion]);
+  }, [card, buildQuestion, isOpen, modifiedQuestion, notebookResults]);
 
   const canSave =
     modifiedQuestion &&
@@ -202,11 +270,20 @@ export const NativeQueryModal = ({
 
     reset();
 
-    const datasetQuery = modifiedQuestion.datasetQuery();
+    const questionWithDatabase = withReferencedDatabase(
+      modifiedQuestion,
+      notebookResults,
+    );
+    if (questionWithDatabase !== modifiedQuestion) {
+      setModifiedQuestion(questionWithDatabase);
+    }
+    const datasetQuery = rewriteSql(questionWithDatabase, (sql) =>
+      resolveResultReferences(sql, notebookResults),
+    ).datasetQuery();
     const queryPromise = triggerQuery(datasetQuery);
     setCurrentQueryPromise(queryPromise);
     setHasExecutedQuery(true);
-  }, [modifiedQuestion, triggerQuery, reset]);
+  }, [modifiedQuestion, triggerQuery, reset, notebookResults]);
 
   const handleCancelQuery = useCallback(() => {
     if (currentQueryPromise) {
@@ -215,10 +292,15 @@ export const NativeQueryModal = ({
     }
   }, [currentQueryPromise]);
 
+  const editedQuestion = modifiedQuestion;
   const handleSave = useCallback(() => {
-    if (!modifiedQuestion) {
+    if (!editedQuestion) {
       return;
     }
+    const modifiedQuestion = rewriteSql(
+      withReferencedDatabase(editedQuestion, notebookResults),
+      (sql) => resolveResultReferences(sql, notebookResults),
+    );
 
     const newCardId = host.actions.generateDraftCardId();
     if (!isNewQuestion) {
@@ -264,7 +346,8 @@ export const NativeQueryModal = ({
     onSave({ card_id: newCardId });
     onClose();
   }, [
-    modifiedQuestion,
+    editedQuestion,
+    notebookResults,
     isNewQuestion,
     onSave,
     onClose,
@@ -469,11 +552,15 @@ export const NativeQueryModal = ({
           pos="sticky"
           bottom={0}
           justify="flex-end"
+          align="center"
           gap="0.5rem"
           p="1rem"
           bg="background_page-primary"
           className={S.footer}
         >
+          <NotebookResultReferences
+            aliases={notebookResults.map((result) => result.alias)}
+          />
           <Button variant="subtle" color="neutral" onClick={onClose}>
             {t`Cancel`}
           </Button>
@@ -487,5 +574,45 @@ export const NativeQueryModal = ({
         </Flex>
       </Flex>
     </Modal>
+  );
+};
+
+/** Lists the document's other charts that this query can build on. */
+const NotebookResultReferences = ({ aliases }: { aliases: string[] }) => {
+  const [copiedAlias, setCopiedAlias] = useState<string | null>(null);
+
+  if (aliases.length === 0) {
+    return null;
+  }
+
+  const handleCopy = async (alias: string) => {
+    await navigator.clipboard?.writeText(formatResultReference(alias));
+    setCopiedAlias(alias);
+  };
+
+  return (
+    <Flex mr="auto" align="center" gap="xs" wrap="wrap" miw={0}>
+      <Text c="text-secondary" fz="sm" mr="xs">
+        {t`Notebook results:`}
+      </Text>
+      {aliases.map((alias) => (
+        <Tooltip
+          key={alias}
+          label={
+            copiedAlias === alias
+              ? t`Copied`
+              : t`Copy ${formatResultReference(alias)}`
+          }
+        >
+          <UnstyledButton
+            className={S.resultReference}
+            onClick={() => handleCopy(alias)}
+            onMouseLeave={() => setCopiedAlias(null)}
+          >
+            <code>{formatResultReference(alias)}</code>
+          </UnstyledButton>
+        </Tooltip>
+      ))}
+    </Flex>
   );
 };

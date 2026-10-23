@@ -21,6 +21,7 @@ import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { CopyModal } from "metabase/common/components/CopyModal";
 import { LeaveConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { CollectionPickerModal } from "metabase/common/components/Pickers/CollectionPicker";
+import { NotebookResultsProvider } from "metabase/common/notebook-results";
 import { getUserPersonalCollectionId } from "metabase/current-user";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useDispatch, useSelector } from "metabase/redux";
@@ -101,7 +102,7 @@ const DocumentPrintContextProvider = ({
 
   return (
     <PrintContext.Provider value={printContextValue}>
-      {children}
+      <NotebookResultsProvider>{children}</NotebookResultsProvider>
     </PrintContext.Provider>
   );
 };

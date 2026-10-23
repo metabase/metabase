@@ -4,6 +4,19 @@
   height: 100%;
 }
 
+/* Leaves room under the card for its notebook result alias */
+.embedWrapper.hasResultAlias {
+  display: flex;
+  flex-direction: column;
+
+  & > .cardEmbed {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    margin-bottom: 0.375rem;
+  }
+}
+
 .cardEmbed {
   border: 1px solid var(--mb-color-border-neutral);
   border-radius: var(--mantine-radius-sm);

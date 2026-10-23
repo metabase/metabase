@@ -81,11 +81,19 @@ export type MiniPickerItem =
   | MiniPickerDatabaseItem
   | MiniPickerMeasureItem;
 
+/** Prototype: the charts of the document the picker is opened from. */
+export type MiniPickerNotebookResultsFolderItem = {
+  model: "notebook-results";
+  id: "notebook-results";
+  name: string;
+};
+
 // this is only the intermediate/folder types that cannot ultimately be picked
 export type MiniPickerFolderItem =
   | MiniPickerDatabaseItem
   | MiniPickerSchemaItem
-  | MiniPickerCollectionFolderItem;
+  | MiniPickerCollectionFolderItem
+  | MiniPickerNotebookResultsFolderItem;
 
 // this omits intermediate/folder types that cannot ultimately be picked.
 // `MiniPickerSchemaItem` is included so callers that pass `models: ["schema"]`

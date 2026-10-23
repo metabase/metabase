@@ -15,6 +15,7 @@ import {
 import { getCollectionItemsOptions } from "metabase/common/components/Pickers/utils";
 import { VirtualizedList } from "metabase/common/components/VirtualizedList";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { useNotebookResults } from "metabase/common/notebook-results";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { LibrarySubCollectionType } from "metabase/plugins/oss/library";
@@ -75,7 +76,57 @@ export function MiniPickerItemList() {
     return <CollectionItemList parent={lastParent} />;
   }
 
+  if (lastParent.model === "notebook-results") {
+    return <NotebookResultsItemList />;
+  }
+
   return null;
+}
+
+const NOTEBOOK_RESULTS_FOLDER = {
+  model: "notebook-results",
+  id: "notebook-results",
+} as const;
+
+function NotebookResultsFolder() {
+  const { setPath, models } = useMiniPickerContext();
+  const results = useNotebookResults();
+
+  if (results.length === 0 || !models.includes("card")) {
+    return null;
+  }
+
+  return (
+    <MiniPickerItem
+      name={t`Notebook results`}
+      leftSection={<Icon name="document" />}
+      isFolder
+      onClick={() =>
+        setPath([{ ...NOTEBOOK_RESULTS_FOLDER, name: t`Notebook results` }])
+      }
+    />
+  );
+}
+
+function NotebookResultsItemList() {
+  const { onChange } = useMiniPickerContext();
+  const results = useNotebookResults();
+
+  return (
+    <ItemList>
+      {results.map((result) => (
+        <MiniPickerItem
+          key={result.cardId}
+          name={result.alias}
+          model="card"
+          display={result.display}
+          onClick={() =>
+            onChange({ model: "card", id: result.cardId, name: result.name })
+          }
+        />
+      ))}
+    </ItemList>
+  );
 }
 
 function RootItemList() {
@@ -138,6 +189,7 @@ function RootItemList() {
 
   return (
     <ItemList>
+      <NotebookResultsFolder />
       {enabledDatabases.map((db) => (
         <MiniPickerItem
           key={db.id}

@@ -18,6 +18,7 @@ import { ExplicitSizeRefreshModeContext } from "metabase/common/components/Expli
 import { QuestionPickerModal } from "metabase/common/components/Pickers";
 import type { QuestionPickerValueItem } from "metabase/common/components/Pickers/QuestionPicker/types";
 import { useDownloadData } from "metabase/common/components/QuestionDownloadWidget/use-download-data";
+import { useNotebookResult } from "metabase/common/notebook-results";
 import { useQuestionFromCardBuilder } from "metabase/metadata-store";
 import { useDispatch, useSelector } from "metabase/redux";
 import { CommentsButton } from "metabase/rich_text_editing/tiptap/components/CommentsButton";
@@ -73,6 +74,7 @@ import { CardEmbedMenuDropdown } from "./CardEmbedMenuDropdown";
 import styles from "./CardEmbedNode.module.css";
 import { useExternalCardData } from "./ExternalCardDataContext";
 import { ExternalDocumentCardMenu } from "./ExternalDocumentCardMenu";
+import { NotebookResultAlias } from "./NotebookResultAlias";
 import { ModifyQuestionModal } from "./modals/ModifyQuestionModal";
 import { NativeQueryModal } from "./modals/NativeQueryModal";
 import { useUpdateCardOperations } from "./use-update-card-operations";
@@ -416,6 +418,18 @@ export const CardEmbedComponent = memo(
         };
 
     const displayName = name || card?.name;
+    const isSavedCard = typeof id === "number" && id > 0;
+    const resultAlias = useNotebookResult(
+      `embed-${_id ?? id}`,
+      isSavedCard && displayName
+        ? {
+            cardId: id,
+            name: String(displayName),
+            display: card?.display,
+            databaseId: card?.database_id,
+          }
+        : null,
+    );
     const question = useMemo(
       () => (card != null ? buildQuestion(card) : undefined),
       [card, buildQuestion],
@@ -685,6 +699,7 @@ export const CardEmbedComponent = memo(
           aria-expanded={isOpen}
           className={cx(styles.embedWrapper, CS.root, {
             [CS.open]: isOpen || isHovered,
+            [styles.hasResultAlias]: resultAlias != null,
           })}
           data-type="cardEmbed"
           data-id={id}
@@ -913,6 +928,7 @@ export const CardEmbedComponent = memo(
               </Box>
             )}
           </Box>
+          {resultAlias && <NotebookResultAlias alias={resultAlias} />}
           {isModifyModalOpen &&
             card &&
             (isNativeQuestion ? (
