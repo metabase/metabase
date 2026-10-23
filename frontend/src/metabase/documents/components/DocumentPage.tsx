@@ -68,6 +68,7 @@ import styles from "./DocumentPage.module.css";
 import { DocumentRevisionHistorySidebar } from "./DocumentRevisionHistorySidebar";
 import { DocumentStartActions } from "./DocumentStartActions";
 import { Editor } from "./Editor";
+import { DocumentEditorHostProvider } from "./Editor/DocumentEditorHost";
 import { EmbedQuestionSettingsSidebar } from "./EmbedQuestionSettingsSidebar";
 import { EmbedTimelineSidebar } from "./EmbedTimelineSidebar";
 import { SidePanelResizeHandle } from "./SidePanelResizeHandle";
@@ -344,11 +345,16 @@ export const DocumentPage = ({
                       timingFunction="ease"
                     >
                       {(style) => (
-                        <DocumentStartActions
-                          editor={editorInstance}
-                          style={style}
-                          extraActions={addon.startActions}
-                        />
+                        // Its query modals create draft cards through the editor's host.
+                        <DocumentEditorHostProvider
+                          hostOverride={addon.hostOverride}
+                        >
+                          <DocumentStartActions
+                            editor={editorInstance}
+                            style={style}
+                            extraActions={addon.startActions}
+                          />
+                        </DocumentEditorHostProvider>
                       )}
                     </Transition>
                   )}
