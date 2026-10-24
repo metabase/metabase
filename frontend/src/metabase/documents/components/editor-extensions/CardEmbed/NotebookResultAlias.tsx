@@ -1,8 +1,10 @@
+import cx from "classnames";
 import { useState } from "react";
 import { t } from "ttag";
 
 import { formatResultReference } from "metabase/common/notebook-results";
-import { Tooltip, UnstyledButton } from "metabase/ui";
+import { EDITOR_STYLE_BOUNDARY_CLASS } from "metabase/rich_text_editing/tiptap/extensions/shared/constants";
+import { Code, Tooltip, UnstyledButton } from "metabase/ui";
 
 import S from "./NotebookResultAlias.module.css";
 
@@ -24,13 +26,14 @@ export const NotebookResultAlias = ({ alias }: { alias: string }) => {
       position="bottom-start"
     >
       <UnstyledButton
-        className={S.alias}
+        // Keeps the document's inline code styles off the design-system Code
+        className={cx(S.alias, EDITOR_STYLE_BOUNDARY_CLASS)}
         contentEditable={false}
         data-testid="notebook-result-alias"
         onClick={handleClick}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <code>{alias}</code>
+        <Code>{alias}</Code>
       </UnstyledButton>
     </Tooltip>
   );

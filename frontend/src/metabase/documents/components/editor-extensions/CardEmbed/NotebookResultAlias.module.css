@@ -3,19 +3,15 @@
   display: inline-flex;
   flex-shrink: 0;
   align-self: flex-start;
-  padding: 0.125rem 0.375rem;
   border-radius: var(--mantine-radius-xs);
-  color: var(--mb-color-text-secondary);
-  font-family: Monaco, Menlo, "Courier New", monospace;
-  font-size: 0.75rem;
-  line-height: 1.2;
   cursor: pointer;
-  transition:
-    color 120ms ease,
-    background-color 120ms ease;
 
-  &:hover {
+  & > code {
+    color: var(--mb-color-text-secondary);
+    transition: color 120ms ease;
+  }
+
+  &:hover > code {
     color: var(--mb-color-text-primary);
-    background-color: var(--mb-color-background-secondary);
   }
 }

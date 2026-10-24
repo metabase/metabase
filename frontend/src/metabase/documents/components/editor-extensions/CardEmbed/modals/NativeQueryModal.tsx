@@ -27,6 +27,7 @@ import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
 import {
   Box,
   Button,
+  Code,
   Flex,
   Loader,
   Modal,
@@ -609,7 +610,7 @@ const NotebookResultReferences = ({ aliases }: { aliases: string[] }) => {
             onClick={() => handleCopy(alias)}
             onMouseLeave={() => setCopiedAlias(null)}
           >
-            <code>{formatResultReference(alias)}</code>
+            <Code>{formatResultReference(alias)}</Code>
           </UnstyledButton>
         </Tooltip>
       ))}

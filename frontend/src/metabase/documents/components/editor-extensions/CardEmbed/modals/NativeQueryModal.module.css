@@ -53,14 +53,9 @@
 }
 
 .resultReference {
-  padding: 0.125rem 0.375rem;
   border-radius: var(--mantine-radius-xs);
-  background-color: var(--mb-color-background-secondary);
-  color: var(--mb-color-text-primary);
-  font-family: Monaco, Menlo, "Courier New", monospace;
-  font-size: 0.75rem;
 
-  &:hover {
+  &:hover > code {
     background-color: var(--mb-color-background-hover);
   }
 }
