@@ -18,12 +18,11 @@ import { Icon, Menu, Text, UnstyledButton } from "metabase/ui";
 import type { CardId, IconName } from "metabase-types/api";
 
 import type { DocumentStartAction } from "../document-page-addon";
-import { CreateNativeQuestionModal } from "../editor-extensions/CardEmbed/modals/CreateNativeQuestionModal";
-import { CreateStructuredQuestionModal } from "../editor-extensions/CardEmbed/modals/CreateStructuredQuestionModal";
+import { insertNewQuery } from "../editor-extensions/NewQuery";
 
 import S from "./DocumentStartActions.module.css";
 
-type OpenModal = "notebook" | "native" | "picker" | null;
+type OpenModal = "picker" | null;
 
 type DocumentStartActionsProps = {
   editor: Editor;
@@ -68,13 +67,13 @@ export const DocumentStartActions = ({
         <StartActionButton
           icon="notebook"
           label={t`New GUI query`}
-          onClick={() => setOpenModal("notebook")}
+          onClick={() => insertNewQuery(editor, "notebook")}
         />
         {hasNativeWrite && (
           <StartActionButton
             icon="sql"
             label={t`New SQL query`}
-            onClick={() => setOpenModal("native")}
+            onClick={() => insertNewQuery(editor, "native")}
           />
         )}
         {extraActions.map((action) => (
@@ -101,18 +100,6 @@ export const DocumentStartActions = ({
           onClick={() => setOpenModal("picker")}
         />
       </div>
-      {openModal === "notebook" && (
-        <CreateStructuredQuestionModal
-          onSave={(id) => insertCard(id)}
-          onClose={() => setOpenModal(null)}
-        />
-      )}
-      {openModal === "native" && (
-        <CreateNativeQuestionModal
-          onSave={(id) => insertCard(id)}
-          onClose={() => setOpenModal(null)}
-        />
-      )}
       {openModal === "picker" && (
         <QuestionPickerModal
           onChange={(item) => insertCard(item.id)}

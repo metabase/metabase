@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -12,15 +12,18 @@ import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
 
 import S from "./CreateStructuredQuestionModal.module.css";
+import type { QueryEditorVariant } from "./NativeQueryModal";
 
 interface CreateQuestionModalProps {
   onSave: (id: number, name: string) => void;
   onClose: () => void;
+  variant?: QueryEditorVariant;
 }
 
 export const CreateStructuredQuestionModal = ({
   onSave,
   onClose,
+  variant = "modal",
 }: CreateQuestionModalProps) => {
   const store = useStore();
   const dispatch = useDispatch();
@@ -99,22 +102,20 @@ export const CreateStructuredQuestionModal = ({
       );
 
       onSave(newCardId, name);
-      onClose();
+      if (variant === "modal") {
+        onClose();
+      }
     } catch (error) {
       console.error("Failed to save modified question:", error);
     }
   };
 
   return (
-    <Modal
-      opened
-      onClose={onClose}
-      size="80%"
-      title={t`Create new question`}
-      padding="xl"
-      classNames={{ content: S.modalContent, body: S.modalBody }}
-    >
-      <Box h="70vh" className={S.notebookContainer}>
+    <StructuredQuestionFrame variant={variant} onClose={onClose}>
+      <Box
+        h={variant === "modal" ? "70vh" : undefined}
+        className={S.notebookContainer}
+      >
         <Notebook
           question={modifiedQuestion}
           isDirty={true}
@@ -137,6 +138,30 @@ export const CreateStructuredQuestionModal = ({
           {t`Save and use`}
         </Button>
       </Flex>
-    </Modal>
+    </StructuredQuestionFrame>
   );
 };
+
+const StructuredQuestionFrame = ({
+  variant,
+  onClose,
+  children,
+}: {
+  variant: QueryEditorVariant;
+  onClose: () => void;
+  children: ReactNode;
+}) =>
+  variant === "inline" ? (
+    <Box className={S.inlineFrame}>{children}</Box>
+  ) : (
+    <Modal
+      opened
+      onClose={onClose}
+      size="80%"
+      title={t`Create new question`}
+      padding="xl"
+      classNames={{ content: S.modalContent, body: S.modalBody }}
+    >
+      {children}
+    </Modal>
+  );

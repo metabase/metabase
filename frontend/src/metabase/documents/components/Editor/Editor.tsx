@@ -40,6 +40,7 @@ import { getSetting } from "metabase/settings";
 import { Box, Center, Loader } from "metabase/ui";
 
 import { CardEmbed } from "../editor-extensions/CardEmbed/CardEmbedNode";
+import { NewQueryNode } from "../editor-extensions/NewQuery";
 
 import { DocumentBlockShell } from "./DocumentBlockShell";
 import { DocumentCommandSuggestion } from "./DocumentCommandSuggestion";
@@ -55,6 +56,7 @@ import { useCardEmbedsTracking, useQuestionSelection } from "./hooks";
 const BUBBLE_MENU_DISALLOWED_NODES: string[] = [
   CardEmbed.name,
   MetabotNode.name,
+  NewQueryNode.name,
   SmartLink.name,
   Image.name,
   "codeBlock",
@@ -176,6 +178,7 @@ export const Editor: React.FC<EditorProps> = React.memo(
         MetabotNode.configure({
           serializePrompt: getMetabotPromptSerializer(getState),
         }),
+        NewQueryNode,
         DisableMetabotSidebar,
         MetabotMentionExtension.configure({
           suggestion: {

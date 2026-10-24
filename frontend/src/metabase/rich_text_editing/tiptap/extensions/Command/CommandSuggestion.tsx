@@ -187,9 +187,24 @@ export const CommandSuggestion = forwardRef<
     (type: NewQuestionType) => {
       setLastQueryType(type);
       match(type)
-        .with("notebook", "native", (modalType) =>
-          setNewQuestionType(modalType),
-        )
+        .with("notebook", "native", (modalType) => {
+          // Editors that can hold a query in place open it there instead of in a modal.
+          if (editor.schema.nodes.newQuery) {
+            command({
+              run: (editor) =>
+                editor
+                  .chain()
+                  .focus()
+                  .insertContent({
+                    type: "newQuery",
+                    attrs: { queryType: modalType },
+                  })
+                  .run(),
+            });
+          } else {
+            setNewQuestionType(modalType);
+          }
+        })
         .with("ai", () => {
           command({ command: "metabot" });
           if (document) {
@@ -206,7 +221,7 @@ export const CommandSuggestion = forwardRef<
         })
         .exhaustive();
     },
-    [command, document, host, eventAnalysisCommands, navigate],
+    [command, document, host, eventAnalysisCommands, navigate, editor],
   );
 
   const createQuestionsMenuItems: NewQuestionMenuItem[] = useMemo(

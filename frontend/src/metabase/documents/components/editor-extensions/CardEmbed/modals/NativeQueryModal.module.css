@@ -59,3 +59,16 @@
     background-color: var(--mb-color-background-hover);
   }
 }
+
+/* Prototype: the editor sits in the document instead of a modal */
+.inlineFrame {
+  display: flex;
+  flex-direction: column;
+  height: 40rem;
+  margin: 1rem 0;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-sm);
+  background-color: var(--mb-color-background_page-primary);
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+}

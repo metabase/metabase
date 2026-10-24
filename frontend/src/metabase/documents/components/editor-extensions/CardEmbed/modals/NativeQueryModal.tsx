@@ -1,5 +1,11 @@
 import { useElementSize } from "@mantine/hooks";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { c, t } from "ttag";
 import _ from "underscore";
 
@@ -53,7 +59,45 @@ interface NativeQueryModalProps {
   onClose: () => void;
   onSave: (result: { card_id: number }) => void;
   initialDataset?: Dataset;
+  /** "inline" renders the editor in place, e.g. in a document, instead of in a modal. */
+  variant?: QueryEditorVariant;
 }
+
+export type QueryEditorVariant = "modal" | "inline";
+
+type QueryEditorFrameProps = {
+  variant: QueryEditorVariant;
+  isOpen: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+};
+
+/** A modal, or a framed block that sits in the page. */
+export const QueryEditorFrame = ({
+  variant,
+  isOpen,
+  title,
+  onClose,
+  children,
+}: QueryEditorFrameProps) =>
+  variant === "inline" ? (
+    <Box className={S.inlineFrame}>{children}</Box>
+  ) : (
+    <Modal
+      opened={isOpen}
+      onClose={onClose}
+      size="95%"
+      title={title}
+      padding="xl"
+      classNames={{
+        content: S.modalContent,
+        body: S.modalBody,
+      }}
+    >
+      {children}
+    </Modal>
+  );
 
 const MODAL_SIDEBAR_FEATURES = {
   dataReference: true,
@@ -167,6 +211,7 @@ export const NativeQueryModal = ({
   onClose,
   onSave,
   initialDataset,
+  variant = "modal",
 }: NativeQueryModalProps) => {
   const dispatch = useDispatch();
   const host = useEditorHost();
@@ -345,8 +390,11 @@ export const NativeQueryModal = ({
     }
 
     onSave({ card_id: newCardId });
-    onClose();
+    if (variant === "modal") {
+      onClose();
+    }
   }, [
+    variant,
     editedQuestion,
     notebookResults,
     isNewQuestion,
@@ -381,16 +429,16 @@ export const NativeQueryModal = ({
 
   if (!question || !modifiedQuestion) {
     return (
-      <Modal
-        opened={isOpen}
-        onClose={onClose}
-        size="95%"
+      <QueryEditorFrame
+        variant={variant}
+        isOpen={isOpen}
         title={t`Edit SQL Query`}
+        onClose={onClose}
       >
         <Flex h="400px" align="center" justify="center">
           <Loader size="lg" />
         </Flex>
-      </Modal>
+      </QueryEditorFrame>
     );
   }
 
@@ -400,16 +448,11 @@ export const NativeQueryModal = ({
     null;
 
   return (
-    <Modal
-      opened={isOpen}
-      onClose={onClose}
-      size="95%"
+    <QueryEditorFrame
+      variant={variant}
+      isOpen={isOpen}
       title={t`Edit SQL Query`}
-      padding="xl"
-      classNames={{
-        content: S.modalContent,
-        body: S.modalBody,
-      }}
+      onClose={onClose}
     >
       <Flex h="100%" direction="column">
         <Flex flex={1} direction="row" mih={0} className={S.mainContent}>
@@ -574,7 +617,7 @@ export const NativeQueryModal = ({
           </Button>
         </Flex>
       </Flex>
-    </Modal>
+    </QueryEditorFrame>
   );
 };
 
