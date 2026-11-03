@@ -51,19 +51,28 @@
 
 (mu/defn universe-cards
   "The ID, name, type, and Collection of the unarchived metric and model Cards outside the Database with
-  `audit-database-id`. A raw query, so no `:model/Card` hooks run and only these columns need to exist; `:type`
-  comes back as a string."
+  `audit-database-id`.
+  A raw query, so no `:model/Card` hooks run, only these columns need to exist, and `:type` comes back as a string."
   [audit-database-id :- ::lib.schema.id/database]
   (t2/query {:select [:id :name :type :collection_id]
              :from   [(t2/table-name :model/Card)]
              :where  [:and
                       [:in :type ["metric" "model"]]
                       [:= :archived false]
-                      [:not= :database_id audit-database-id]]}))
+                      [:not= :database_id [:auto/param audit-database-id]]]}))
+
+(defn- universe-tables-query
+  "The query behind the universe Table reads, reading Tables from `from`."
+  [from audit-database-id]
+  {:select [:id :name :collection_id :is_published :visibility_type :db_id :data_layer :data_authority]
+   :from   [from]
+   :where  [:and
+            [:= :active true]
+            [:not= :db_id [:auto/param audit-database-id]]]})
 
 (mu/defn universe-tables
-  "The scoring columns of the active Tables outside the Database with `audit-database-id`, with user settings
-  applied. A raw query, so no `:model/Table` hooks run; text columns come back as strings."
+  "The scoring columns of the active Tables outside the Database with `audit-database-id`, with user settings applied.
+  A raw query, so no `:model/Table` hooks run and text columns come back as strings."
   [audit-database-id :- ::lib.schema.id/database]
   (t2/query {:select [:t.id :t.name :t.db_id :t.data_layer
               [:s.collection_id :collection_id]
@@ -72,7 +81,14 @@
               :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
               :where     [:and
                           [:= :t.active true]
-                          [:not= :t.db_id audit-database-id]]}))
+                          [:not= :t.db_id [:auto/param audit-database-id]]]}))
+
+(mu/defn universe-tables-without-user-settings
+  "The scoring columns of the active Tables outside the Database with `audit-database-id`, read from `metabase_table`
+  alone.
+  For an appdb whose schema the user-settings overlay cannot read."
+  [audit-database-id :- ::lib.schema.id/database]
+  (t2/query (universe-tables-query (t2/table-name :model/Table) audit-database-id)))
 
 (mu/defn metabot-by-entity-id
   "The Metabot with `entity-id`, or nil."
@@ -111,3 +127,20 @@
   "The ids of the DataComplexityScores created before `cutoff`."
   [cutoff :- ms/TemporalInstant]
   (vec (t2/select-pks-vec :model/DataComplexityScore {:where [:< :created_at cutoff]})))
+
+(mu/defn probe-score-columns
+  "Select the columns the CLI writes from `data_complexity_score`, matching no rows.
+  Throws when the table or one of the columns is missing."
+  []
+  (t2/query {:select [:fingerprint :source :score_data :created_at]
+             :from   [(t2/table-name :model/DataComplexityScore)]
+             :where  [:= 1 0]}))
+
+(mu/defn insert-score-row!
+  "Insert `row` into `data_complexity_score` with a raw query, so no model hooks or transforms run."
+  [row :- [:map {:closed true}
+           [:fingerprint :string]
+           [:source      :string]
+           [:score_data  :string]]]
+  (t2/query {:insert-into [(t2/table-name :model/DataComplexityScore)]
+             :values      [row]}))
