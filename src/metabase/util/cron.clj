@@ -7,11 +7,39 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms])
+   [metabase.util.malli.schema :as ms]
+   [recognitum.core :as rec])
   (:import
+   (java.util Date)
    (org.quartz CronExpression)))
 
 (set! *warn-on-reflection* true)
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                                SCHEDULE CHECKS                                                 |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(rec/defchecks schedule
+               [cron]
+  rec/checks
+  (cron-parses []
+    "the schedule is a Quartz cron string"
+    (and (string? cron) (CronExpression/isValidExpression cron)))
+
+  (cron-fires [cron-parses]
+    "the schedule fires at some time in the future"
+    (some? (.getNextValidTimeAfter (CronExpression. (str cron)) (Date.))))
+
+  (cron-at-most-once-a-minute [cron-parses]
+    "the schedule fires at most once a minute"
+    ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
+    (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+"))))))
+
+(def schedule-messages
+  "Translated messages for the checks of [[schedule]], for [[metabase.util.recognitum/seal!]]."
+  {::cron-parses                (fn [_] (i18n/tru "The schedule is not a valid cron expression."))
+   ::cron-fires                 (fn [_] (i18n/tru "The schedule never fires."))
+   ::cron-at-most-once-a-minute (fn [_] (i18n/tru "The schedule fires more than once a minute."))})
 
 (mr/def ::CronScheduleString
   (mu/with-api-error-message
