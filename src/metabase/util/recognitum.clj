@@ -1,7 +1,10 @@
 (ns metabase.util.recognitum
-  "Metabase's use of recognitum types: the write of a sealed value's rows through [[Write]], and the proven models
-  that only such a write may insert into or update."
+  "Metabase's use of recognitum types: HTTP errors from failed checks, and the proof a model hook asks of a row.
+
+  A write that persists sealed row values runs inside [[with-proven-rows]]; the model's hooks call
+  [[check-row-proven!]], which accepts a row only when a bound sealed value describes it."
   (:require
+   [metabase.util.i18n :refer [tru]]
    [recognitum.core :as rec]))
 
 (set! *warn-on-reflection* true)
@@ -85,3 +88,113 @@
                     {:status-code 500})))
   (binding [*open-models* (into *open-models* (get @proofs (.getName (class sealed))))]
     (-write! sealed)))
+
+(rec/defconcern permission
+  "Checks of the acting user's rights. A failure is a 403.")
+
+(rec/defconcern not-found
+  "Checks that a referenced row exists. A failure is a 404.")
+
+;;; ------------------------------------------- HTTP errors -------------------------------------------
+
+(defn- failed-check-ids
+  [report]
+  (set (keys (:failed report))))
+
+(defn- report-class
+  "The class of the type a failure report names. A report names it by symbol; `defproven` imports the class into its
+  namespace under the symbol's name."
+  [{type-symbol :type}]
+  (ns-resolve (the-ns (symbol (namespace type-symbol))) (symbol (name type-symbol))))
+
+(defn- status-code
+  [report]
+  (let [type   (report-class report)
+        failed (failed-check-ids report)]
+    (cond
+      (some (rec/checks-of ::permission type) failed) 403
+      (some (rec/checks-of ::not-found type) failed)  404
+      :else                                           400)))
+
+(defn report->ex-info
+  "An `ex-info` with `:status-code` for the failure `report` of one value: 403 when a failed check carries the
+  [[permission]] concern, else 404 when one carries [[not-found]], else 400. `messages` maps a check id to a fn of
+  that check's failure data returning its translated message; a failed check without one is named by its doc."
+  [report messages]
+  (let [failed   (sort (failed-check-ids report))
+        message  (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) failed)
+        fallback (some (fn [id] (get-in report [:failed id :doc])) failed)]
+    (ex-info (or message fallback (tru "Invalid value."))
+             {:status-code (status-code report)
+              :failed      (set failed)})))
+
+(defn- rethrow
+  [^clojure.lang.ExceptionInfo e messages]
+  (let [{:keys [error failures] :as data} (ex-data e)]
+    (case error
+      :recognitum/check-failed  (throw (report->ex-info data messages))
+      ;; one HTTP error per request: the first failed value, by path
+      :recognitum/drafts-failed (throw (report->ex-info (val (first (sort-by (comp str key) failures))) messages))
+      (throw e))))
+
+(defn seal!
+  "[[rec/seal]] of `draft`, throwing an HTTP error (see [[report->ex-info]]) when a check fails."
+  [draft messages]
+  (try
+    (rec/seal draft)
+    (catch clojure.lang.ExceptionInfo e
+      (rethrow e messages))))
+
+(defn seal-all!
+  "[[rec/seal-all]] of `shape`, throwing an HTTP error for the first failed draft when any check fails."
+  [shape messages]
+  (try
+    (rec/seal-all shape)
+    (catch clojure.lang.ExceptionInfo e
+      (rethrow e messages))))
+
+;;; ------------------------------------------- Proven rows -------------------------------------------
+
+(defmacro row-entries
+  "In a check body of a row type: the row as a map from column keyword to value, with the `optional` fields only when
+  present. `required` and `optional` are vectors of field names."
+  [required optional]
+  `(cond-> ~(into {} (map (juxt keyword identity)) required)
+     ~@(mapcat (fn [f] [`(rec/extant? ~f) `(assoc ~(keyword f) ~f)]) optional)))
+
+(defn row
+  "The row a row type's value describes: its entries with unqualified keys."
+  [value]
+  (into {} (map (fn [[k v]] [(keyword (name k)) v])) value))
+
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:private ^:dynamic *proven-rows*
+  "The sealed values whose rows the current write may persist."
+  [])
+
+(defn do-with-proven-rows
+  "Call `thunk` with every sealed value in `values` (a seq; nested seqs are flattened) bound as a row the current write
+  may persist."
+  [values thunk]
+  (binding [*proven-rows* (into *proven-rows* (filter rec/sealed?) (flatten (seq values)))]
+    (thunk)))
+
+(defmacro with-proven-rows
+  "Run `body` with the sealed values in `values` bound as rows the current write may persist."
+  [values & body]
+  `(do-with-proven-rows ~values (fn [] ~@body)))
+
+(defn- describes?
+  [value instance]
+  (every? (fn [[k v]] (= v (get instance k))) (row value)))
+
+(defn check-row-proven!
+  "Throw unless a bound sealed value of class `type` describes `instance`, a row on its way to the app DB: each entry
+  of the value's [[row]] equals the instance's value for that column. For a model's before-insert and before-update
+  hooks."
+  [^Class type instance]
+  (when-not (some #(and (instance? type %) (describes? % instance)) *proven-rows*)
+    (throw (ex-info (format "Refusing to write a %s row that no sealed %s value describes."
+                            (.getSimpleName type) (.getName type))
+                    {:type     (.getName type)
+                     :instance instance}))))
