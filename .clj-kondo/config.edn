@@ -900,6 +900,11 @@
  {:linters {:unresolved-symbol {:level :off}
             :metabase/modules  {:level :off}}}
 
+ ;; recognitum's exported hook expands `defchecks` into marker defs named with underscores and without docstrings.
+ :config-in-call
+ {recognitum.core/defchecks {:linters {:missing-docstring                  {:level :off}
+                                       :metabase/check-def-no-underscores {:level :off}}}}
+
  ;;
  ;; TEST CONFIG
  ;;

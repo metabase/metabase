@@ -61,6 +61,8 @@
   potemkin/defrecord+                                                    :all
   potemkin/deftype+                                                      :all
   proxy                                                                  :all
+  recognitum.core/defchecks                                              :all
+  recognitum.core/defproven                                              :all
   reify                                                                  :all
   ;; TODO (Cam 2026-05-21) -- save these for a follow-on PR
   defmacro                                                               :all
@@ -126,6 +128,8 @@
   potemkin/defrecord+                                                                         [[:block 2] [:inner 1]]
   potemkin/deftype+                                                                           [[:block 2] [:inner 1]]
   potemkin/import-vars                                                                        [[:default]]
+  recognitum.core/defchecks                                                                   [[:block 2] [:inner 1]]
+  recognitum.core/defproven                                                                   [[:block 2] [:inner 1]]
   taoensso.nippy/extend-freeze                                                                [[:inner 0]]
   taoensso.nippy/extend-thaw                                                                  [[:inner 0]]
   throttle.core/with-throttling                                                               [[:block 1]]
