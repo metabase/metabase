@@ -835,6 +835,7 @@
    metabase.util.malli.registry/def                                                                                          hooks.metabase.util.malli.registry/def
    metabase.util.malli/defn                                                                                                  hooks.clojure.core.def/lint-dynamic
    metabase.util.malli/defn-                                                                                                 hooks.clojure.core.def/lint-dynamic
+   metabase.util.recognitum.malli/defproven                                                                                  hooks.metabase.util.recognitum.malli/defproven
    metabase.util.match/match-one                                                                                             hooks.metabase.util.match/match-one
    metabase.util.match/match-many                                                                                            hooks.metabase.util.match/match-many
    metabase.util.match/matches?                                                                                              hooks.metabase.util.match/matches?
