@@ -54,7 +54,7 @@
    ^:optional schedule_frame
    enabled]
   rec/checks
-  (channel_type [] (contains? #{:email :slack :http} (keyword channel_type)))
+  (channel_type [] (contains? pulse-channel/channel-types (keyword channel_type)))
   (schedule_type [] (contains? #{:hourly :daily :weekly :monthly} (keyword schedule_type)))
   (schedule-valid []
     "the schedule has the fields its type needs"
