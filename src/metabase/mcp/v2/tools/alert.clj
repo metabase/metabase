@@ -306,17 +306,17 @@
   (let [condition      (m/remove-vals nil? condition)
         card           (resolve-card card_id)
         send-condition (or (:type condition) "has_result")
-        created        (notification.api/create-notification!
-                        (seal-write (notification.api/create-draft
-                                     {:payload_type  :notification/card
-                                      :active        (if (some? active) (boolean active) true)
-                                      :creator_id    api/*current-user-id*
-                                      :payload       {:card_id        (:id card)
-                                                      :send_condition (keyword send-condition)
-                                                      :send_once      (boolean (:send_once condition))}
-                                      :subscriptions (cron-subscription schedule)
-                                      :handlers      [(build-handler args nil)]})
-                                    nil))]
+        created        (-> {:payload_type  :notification/card
+                            :active        (if (some? active) (boolean active) true)
+                            :creator_id    api/*current-user-id*
+                            :payload       {:card_id        (:id card)
+                                            :send_condition (keyword send-condition)
+                                            :send_once      (boolean (:send_once condition))}
+                            :subscriptions (cron-subscription schedule)
+                            :handlers      [(build-handler args nil)]}
+                           notification.api/create-draft
+                           (seal-write nil)
+                           notification.api/create-notification!)]
     (notify-caller-of-delivery! created)
     (alert-response created)))
 
@@ -368,17 +368,16 @@
     ;; the update schema is closed over a narrower write shape, so only that shape is sent back.
     ;; `:subscriptions`/`:handlers` still carry their full existing rows when untouched, since the
     ;; update spec deletes whatever a body omits.
-    (let [updated (notification.api/update-notification!
-                   (seal-write (notification.api/update-draft
-                                id
-                                (cond-> {:payload_type  :notification/card
-                                         :payload       (select-keys payload [:card_id :send_condition :send_once])
-                                         :subscriptions (:subscriptions existing)
-                                         :handlers      (:handlers existing)}
-                                  (some? active) (assoc :active (boolean active))
-                                  schedule       (assoc :subscriptions (cron-subscription schedule))
-                                  delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))])))
-                               id))]
+    (let [updated (-> (cond-> {:payload_type  :notification/card
+                               :payload       (select-keys payload [:card_id :send_condition :send_once])
+                               :subscriptions (:subscriptions existing)
+                               :handlers      (:handlers existing)}
+                        (some? active) (assoc :active (boolean active))
+                        schedule       (assoc :subscriptions (cron-subscription schedule))
+                        delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))
+                      (notification.api/update-draft id)
+                      (seal-write id)
+                      notification.api/update-notification!)]
       (when delivery?
         (notify-caller-of-delivery! updated))
       (alert-response updated))))

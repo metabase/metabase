@@ -20,7 +20,6 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
    [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
@@ -172,13 +171,13 @@
 (api.macros/defendpoint :post "/" :- ::models.notification/FullyHydratedNotification
   "Create a new notification, return the created notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (create-notification!
-   (u.rec/seal! (create-draft (-> body
-                                  (update :payload_type keyword)
-                                  (assoc :creator_id api/*current-user-id*)
-                                  (assoc-in [:payload :disable_links]
-                                            (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))))
-                notification.write/messages)))
+  (-> body
+      (update :payload_type keyword)
+      (assoc :creator_id api/*current-user-id*)
+      (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
+      create-draft
+      notification.write/seal!
+      create-notification!))
 
 (defn- notify-notification-updates!
   "Send notification emails based on changes between updated and existing notification"
@@ -251,8 +250,8 @@
   "A draft of the current user's update of notification `id` to `body`. `body` is a whole notification, not a patch:
   the update deletes the subscription and handler rows it doesn't find there. Throws an HTTP error when a check of the
   stored notification fails."
-  [id   :- ms/PositiveInt
-   body :- ::NotificationApiUpdateInput]
+  [body :- ::NotificationApiUpdateInput
+   id   :- ms/PositiveInt]
   (let [existing-notification (get-notification id)]
     (notification.write/write-draft (-> body
                                         (with-hidden-recipients existing-notification)
@@ -284,7 +283,10 @@
    _query
    body :- ::NotificationApiUpdateInput]
   (first (models.notification/filter-visible-recipients
-          [(update-notification! (u.rec/seal! (update-draft id body) notification.write/messages))])))
+          [(-> body
+               (update-draft id)
+               notification.write/seal!
+               update-notification!)])))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -328,12 +330,12 @@
 (api.macros/defendpoint :post "/send"
   "Send an unsaved notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (send-unsaved-notification!
-   (u.rec/seal! (create-draft (-> body
-                                  (assoc :creator_id api/*current-user-id*)
-                                  (assoc-in [:payload :disable_links]
-                                            (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))))
-                notification.write/messages)))
+  (-> body
+      (assoc :creator_id api/*current-user-id*)
+      (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
+      create-draft
+      notification.write/seal!
+      send-unsaved-notification!))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification."

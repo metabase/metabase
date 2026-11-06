@@ -306,6 +306,12 @@
           ::handlers-have-recipients (fn [_] (tru "An email or Slack handler needs at least one recipient."))
           ::goal-line                (fn [_] (tru "A goal alert needs a goal line on the question''s chart."))}))
 
+(defn seal!
+  "The value of `draft`, a draft of [[NotificationWrite]] or [[CreatorChange]]. Throws an HTTP error when a check
+  fails."
+  [draft]
+  (u.rec/seal! draft messages))
+
 (defn write-draft
   "A draft of the current user's write of `notification`, a notification map in the API's shape, over `existing`, the
   hydrated existing notification it replaces (nil on create). The draft holds the stored notification sealed; throws
