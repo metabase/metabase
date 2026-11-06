@@ -139,6 +139,7 @@
                 [:prefix                         :string]
                 [:suffix                         :string]
                 [:view_as                        :string]
+                [:image_size                     [:enum "small" "medium" "large"]]
                 [:link_text                      :string]
                 [:link_url                       :string]
                 [:show_mini_bar                  :boolean]
