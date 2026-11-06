@@ -690,11 +690,17 @@
       [notification {:card              {}
                      :notification      {:creator_id (mt/user->id :crowberto)}
                      :handlers          []}]
-      (let [norm #(str/replace % #"\d+" "N")]
-        (is (= (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id (:id notification)
-                                                                            :active false}))))
-               (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id 13371337
-                                                                            :active false}))))))))))
+      (let [norm      #(str/replace % #"\d+" "N")
+            not-found (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id 13371337
+                                                                                   :active false}))))]
+        (is (= not-found
+               (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id (:id notification)
+                                                                            :active false}))))))
+        (testing "an edit that also fails a check with a teaching message is still not found"
+          (is (= not-found
+                 (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method    "update"
+                                                                              :id        (:id notification)
+                                                                              :condition {:type "goal_above"}})))))))))))
 
 ;;; ----------------------------------------------- permissions ----------------------------------------------------
 
@@ -877,11 +883,17 @@
                      :handlers     [{:channel_type :channel/email
                                      :recipients   [{:type    :notification-recipient/user
                                                      :user_id (mt/user->id :rasta)}]}]}]
-      (let [norm #(str/replace % #"\d+" "N")]
-        (is (= (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id (:id notification)
-                                                                            :active false}))))
-               (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id 13371337
-                                                                            :active false}))))))))))
+      (let [norm      #(str/replace % #"\d+" "N")
+            not-found (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id 13371337
+                                                                                   :active false}))))]
+        (is (= not-found
+               (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method "update" :id (:id notification)
+                                                                            :active false}))))))
+        (testing "an edit that also fails a check with a teaching message is still not found"
+          (is (= not-found
+                 (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method    "update"
+                                                                              :id        (:id notification)
+                                                                              :condition {:type "goal_above"}})))))))))))
 
 (deftest ^:parallel scope-gating-test
   (let [args (wire {:method "update" :id 13371337 :active false})]

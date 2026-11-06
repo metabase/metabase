@@ -262,6 +262,20 @@
                                      id)
                         {:status-code 404}))
 
+(defn with-failed-check-handlers
+  "Call `thunk`. When it throws an HTTP error whose ex-data's `:failures` maps failed checks to their failure data, and
+  `handlers` maps one of those check ids to a fn, call that fn with the check's failure data; the fn throws. The ids in
+  `priority` are tried first, in order, then the others by id. Any other exception is rethrown."
+  [handlers priority thunk]
+  (try
+    (thunk)
+    (catch clojure.lang.ExceptionInfo e
+      (let [failures (:failures (ex-data e))
+            ids      (concat (filter #(contains? failures %) priority) (sort (keys failures)))]
+        (if-let [id (first (filter handlers ids))]
+          ((handlers id) (get failures id))
+          (throw e))))))
+
 (defn- status-code->error-code
   [status-code]
   (cond

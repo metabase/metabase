@@ -153,22 +153,13 @@
                        "or progress chart. Use the \"has_result\" condition instead.")]
                  card-id (u/qualified-name display))))
 
-(def ^:private teaching-messages
-  "Teaching messages for failed checks of the alert write, by check id: a fn of the check's failure data."
-  {::notification.write/goal-line         goal-line-message
+(def ^:private teaching-errors
+  "Handlers for failed checks of the alert write, by check id: each throws the check's teaching error, a fn of its
+  failure data."
+  {::notification.write/goal-line         (comp common/throw-teaching-error goal-line-message)
    ::notification.write/recipients-active (fn [{:keys [inactive]}]
-                                            (mcp.recipients/inactive-user-message (first (sort inactive))))})
-
-(defn- with-teaching-messages
-  "Call `thunk`, and turn a failed check of the alert write that has a teaching message into that teaching error."
-  [thunk]
-  (try
-    (thunk)
-    (catch clojure.lang.ExceptionInfo e
-      (let [failures (:failures (ex-data e))]
-        (if-let [msg (some (fn [[id data]] (some-> (teaching-messages id) (apply [data]))) (sort-by key failures))]
-          (common/throw-teaching-error msg)
-          (throw e))))))
+                                            (common/throw-teaching-error
+                                             (mcp.recipients/inactive-user-message (first (sort inactive)))))})
 
 ;;; --------------------------------------------------- handlers ---------------------------------------------------
 
@@ -293,7 +284,7 @@
   (let [condition      (m/remove-vals nil? condition)
         card           (resolve-card card_id)
         send-condition (or (:type condition) "has_result")
-        created        (with-teaching-messages
+        created        (common/with-failed-check-handlers teaching-errors nil
                          #(notification.api/create-notification!
                            {:payload_type  :notification/card
                             :active        (if (some? active) (boolean active) true)
@@ -354,22 +345,18 @@
     ;; the update schema is closed over a narrower write shape, so only that shape is sent back.
     ;; `:subscriptions`/`:handlers` still carry their full existing rows when untouched, since the
     ;; update spec deletes whatever a body omits.
-    (let [updated (try
-                    (with-teaching-messages
-                      #(notification.api/update-notification!
-                        id
-                        (cond-> {:payload_type  :notification/card
-                                 :payload       (select-keys payload [:card_id :send_condition :send_once])
-                                 :subscriptions (:subscriptions existing)
-                                 :handlers      (:handlers existing)}
-                          (some? active) (assoc :active (boolean active))
-                          schedule       (assoc :subscriptions (cron-subscription schedule))
-                          delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))))
-                    (catch clojure.lang.ExceptionInfo e
-                      ;; see [[fetch-alert]]: a reader who may not edit the alert is told it was not found
-                      (if (contains? (:failed (ex-data e)) ::notification.write/may-write)
-                        (common/throw-not-found :alert id)
-                        (throw e))))]
+    (let [updated (common/with-failed-check-handlers
+                    (assoc teaching-errors ::notification.write/may-write (fn [_] (common/throw-not-found :alert id)))
+                    [::notification.write/may-write]
+                    #(notification.api/update-notification!
+                      id
+                      (cond-> {:payload_type  :notification/card
+                               :payload       (select-keys payload [:card_id :send_condition :send_once])
+                               :subscriptions (:subscriptions existing)
+                               :handlers      (:handlers existing)}
+                        (some? active) (assoc :active (boolean active))
+                        schedule       (assoc :subscriptions (cron-subscription schedule))
+                        delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))))]
       (when delivery?
         (notify-caller-of-delivery! updated))
       (alert-response updated))))
