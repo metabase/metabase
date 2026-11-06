@@ -1,6 +1,6 @@
 (ns metabase.pulse.write-test
-  "Checks of the dashboard-subscription write that the proof tests in
-  [[metabase.pulse.api.subscription-write-checks-test]] do not cover."
+  "Checks of the dashboard-subscription write that
+  [[metabase.pulse.api.subscription-write-checks-test]] does not cover."
   (:require
    [clojure.test :refer :all]
    [metabase.pulse.api :as pulse.api]
@@ -37,7 +37,7 @@
   (select-keys (mt/user-http-request-full-response user method url body) [:status :body]))
 
 (deftest webhook-channel-must-be-a-webhook-test
-  (testing "A webhook channel of a subscription names a channel of the webhook type, as an alert's destination does"
+  (testing "A webhook channel of a subscription names a channel of the webhook type, as an alert's handler does"
     (with-dashboard [dash-id card-id]
       (mt/with-temp [:model/Channel {slack-id :id}   {:type :channel/slack :details {:url "https://example.com"}}
                      :model/Channel {webhook-id :id} {:type :channel/http :details {:url "https://example.com/hook" :auth-method :none}}]
@@ -49,8 +49,8 @@
                    (request :crowberto :post "pulse" (body dash-id card-id [(webhook slack-id)]))))))))))
 
 (deftest missing-user-id-is-refused-like-a-hidden-user-test
-  (testing "A recipient id that names no user is a 403 for a user who is not an admin, as the id of a user they may not
-            see is"
+  (testing "A recipient id that names no user is a 403 for an actor who is not an admin, like the id of a user the actor
+            may not see"
     (with-dashboard [dash-id card-id]
       (mt/with-temp [:model/User {inactive-id :id} {:is_active false}]
         (is (= {:status 403 :body "You can't add one of these recipients."}
@@ -72,7 +72,7 @@
                                          (body dash-id card-id [(email-channel [{:id rasta :email "rasta@metabase.com"}])])))))))))))
 
 (deftest gates-take-sealed-values-test
-  (testing "The write functions refuse a plain map, and a draft"
+  (testing "The gates refuse a plain map"
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes a metabase.pulse.stored.StoredPulse, not a plain map"
                           (pulse.db.write/create-pulse! {})))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes a metabase.pulse.write.SubscriptionWrite, not a plain map"

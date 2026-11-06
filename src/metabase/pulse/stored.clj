@@ -2,8 +2,9 @@
   "The sealed values of a dashboard subscription as it is stored. A row type describes one row of a pulse table: its
   fields are the columns that writers set, and its checks read only the row and reference data, so a row that a
   writer stored before cannot fail them. [[StoredPulse]] is a whole subscription: its row, its card rows, and its
-  channels, each with its recipient rows. Production code writes these tables only in the gates of
-  [[metabase.pulse.db.write]] (lint: `:metabase/unproven-write`)."
+  channels, each with its recipient rows. Production code inserts and updates these tables only in the gates of
+  [[metabase.pulse.db.write]] (lint: `:metabase/unproven-write`), except the status-only updates of `archived` and
+  `enabled`."
   (:require
    [clojure.string :as str]
    [metabase.pulse.db :as pulse.db]

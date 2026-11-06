@@ -101,8 +101,8 @@
     dashboard_id (assoc :collection_id nil :collection_position nil)))
 
 (defn- check-card-refs!
-  "Throw a 400 when `cards` holds an entry that is not a card reference. The REST endpoints coerce `:cards`; the callers
-  of the drafts, such as the agent API, do not."
+  "Throw a 400 when `cards` holds an entry that is not a card reference: outside the REST endpoints, nothing coerces
+  `:cards`."
   [cards]
   (when (and (some? cards) (not (mr/validate [:sequential models.pulse/CoercibleToCardRef] cards)))
     (throw (ex-info (tru "Invalid :cards: each entry must be a card reference.")
@@ -124,7 +124,7 @@
                                         :claimed-emails (pulse.write/claimed-emails (:channels pulse))})))
 
 (mrec/defn create-pulse!
-  "Create the subscription of `write`, a write with no existing subscription. Publishes the create events, and returns
+  "Create the subscription of `write`, a write with no existing subscription, publish the create events, and return
   the new subscription."
   [write :- SubscriptionWrite]
   {:pre [(nil? (pulse.write/existing write))]}
@@ -275,10 +275,10 @@
 
 (defn update-draft
   "A draft of the current user's update of subscription `id` with `updates`, a map of the columns to change and the new
-  `:cards` and `:channels`, which replace the existing ones. A dashboard subscription stays in the collection of its
-  dashboard, and it has no pin position: an update with another `:collection_id` or `:collection_position` fails the
-  draft's checks. Values equal to the stored ones are accepted. Throws an HTTP error when a check of the stored
-  subscription fails, or when there is no subscription."
+  `:cards` and `:channels`, which replace the existing ones but keep the recipients the current user may not see. A
+  dashboard subscription stays in the collection of its dashboard, and it has no pin position: an update with another
+  `:collection_id` or `:collection_position` fails the draft's checks. Values equal to the stored ones are accepted.
+  Throws an HTTP error when a check of the stored subscription fails, or when there is no subscription."
   [id updates]
   (check-card-refs! (:cards updates))
   (let [existing (api/check-404 (models.pulse/retrieve-pulse id))]

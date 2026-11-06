@@ -117,8 +117,8 @@
                 {:details (assoc (pulse.db/pulse-channel-details channel-id) :emails (pulse.write/email-change-after change))})))
 
 (mrec/defn sync-dashboard-pulses!
-  "Copy the name and collection of a dashboard in `sync` to the subscriptions of the dashboard, leaving their
-  `updated_at` as it is."
+  "Copy the dashboard name and collection in `sync` to the subscriptions of the dashboard, leaving their `updated_at`
+  as it is."
   [sync :- DashboardSync]
   (let [{:keys [dashboard_id] :as columns} (u.rec/row sync)]
     (t2/update! :model/Pulse {:dashboard_id dashboard_id}

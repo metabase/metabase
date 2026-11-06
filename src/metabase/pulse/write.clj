@@ -1,9 +1,9 @@
 (ns metabase.pulse.write
   "A user's write of a dashboard subscription. [[SubscriptionWrite]] holds the actor, the stored subscription, and
   the existing subscription (nil on create). Its checks are the actor's rights, and rules on what the write adds that
-  later events can make false (a Slack channel exists, a destination has a recipient, a dashboard has the parameter).
-  [[ChannelEmailChange]] is a change of the address list of one email channel, which a person makes by
-  unsubscribing."
+  later events can make false (Metabase knows a Slack target, a channel has a recipient, the dashboard has a
+  parameter). [[ChannelEmailChange]] is a change of the address list of one email channel, which a person makes by
+  unsubscribing or by undoing an unsubscribe."
   (:require
    [clojure.set :as set]
    [metabase.collections.models.collection :as collection]
@@ -96,7 +96,7 @@
     (mi/can-write? collection/root-collection)))
 
 (defn- attachments-readable?
-  "Whether the current user can download the results of `card` for the attachments that `card-key` asks for."
+  "Whether the user `user-id` may download the results of `card` for the attachments that `card-key` asks for."
   [card {:keys [include_csv include_xls]} user-id]
   (if (or include_csv include_xls)
     (let [level (perms/download-perms-level (or (:dataset_query card) (pulse.db/card-query (:id card))) user-id)]
@@ -104,7 +104,7 @@
     true))
 
 (defn- may-subscribe-or-monitor?
-  "Whether the current user may edit subscriptions: subscribe, or monitor where advanced permissions ask."
+  "Whether the current user may subscribe, or holds the monitoring permission."
   []
   (boolean (or (models.notification/may-subscribe?)
                (perms/current-user-has-application-permissions? :monitoring))))
@@ -180,7 +180,8 @@
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
-                       "the actor may write the collection of a stored subscription with no dashboard"
+                       "the actor may write the collection of a new subscription with no dashboard, and the old and the new collection
+                       when an update moves one"
                        (let [pulse (stored/stored->map stored)]
                          (or (not persist?)
                              (some? (:dashboard_id pulse))
@@ -274,7 +275,7 @@
 (defn write-draft
   "A draft of the current user's write of `pulse`, a subscription in the API's shape (see
   [[metabase.pulse.stored/stored-pulse-draft]]), over `existing`, the hydrated existing subscription (nil on create).
-  `persist?` is false for a write that is only tested. `claimed-emails` is [[claimed-emails]] of the request. The
+  `persist?` is false for a test send. `claimed-emails` is [[claimed-emails]] of the request. The
   stored subscription in the draft is sealed: throws an HTTP error when it fails a check."
   [pulse existing {:keys [persist? claimed-emails]}]
   (assoc (rec/draft SubscriptionWrite)
@@ -285,7 +286,7 @@
          ::persist?       persist?))
 
 (defn seal!
-  "The value of `draft`, a draft of [[SubscriptionWrite]]. Throws an HTTP error when a check fails."
+  "The sealed value of `draft`, a draft of [[SubscriptionWrite]]. Throws an HTTP error when a check fails."
   [draft]
   (u.rec/seal! draft messages))
 

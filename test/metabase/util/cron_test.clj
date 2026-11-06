@@ -157,7 +157,7 @@
     (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "* * * * * ? *")))
     (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0,30 * * * * ?")))
     (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0/10 0 9 * * ?"))))
-  (testing "a list of schedules fails when any one of them fails, and none is a pass"
+  (testing "a list of schedules fails when any one of them fails, and an empty list passes"
     (is (= #{} (failed-checks)))
     (is (= #{} (failed-checks "0 0 9 * * ? *" "0 0 * * * ? *")))
     (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0 0 9 * * ? *" "* * * * * ? *")))))

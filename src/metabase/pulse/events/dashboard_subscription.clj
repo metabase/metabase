@@ -32,7 +32,7 @@
         (throw e)))))
 
 (defn- add-cards!
-  "Add the cards `cards` to the subscription `pulse-id`. Cards that fail a check are logged and not added."
+  "Add the cards `cards` to the subscription `pulse-id`. When a card fails a check, log it and add none of `cards`."
   [pulse-id cards]
   (try
     (pulse.db.write/add-pulse-cards! pulse-id (u.rec/seal-all! (mapv stored/card-row-draft cards) stored/messages))

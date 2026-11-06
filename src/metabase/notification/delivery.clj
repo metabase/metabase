@@ -1,7 +1,7 @@
 (ns metabase.notification.delivery
-  "Checks that every write which delivers content shares: the alert write ([[metabase.notification.write]]) and the
-  dashboard-subscription write ([[metabase.pulse.write]]). [[delivery]] is the bundle; each write type binds it to its
-  own shape of destinations, recipients and Slack targets."
+  "The checks shared by every write that delivers content: the alert write ([[metabase.notification.write]]) and the
+  dashboard-subscription write ([[metabase.pulse.write]]). [[delivery]] and [[emails]] are the bundles; each write
+  type binds them to its own shape of destinations, recipients and Slack targets."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]

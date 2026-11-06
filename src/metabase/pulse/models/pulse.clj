@@ -393,7 +393,7 @@
 ;;; ------------------------------------------ Other Persistence Functions -------------------------------------------
 
 (defn archive-pulse!
-  "Archive the Pulse with `pulse-id`, and return it."
+  "Archive the Pulse with `pulse-id`, publish the update event, and return the Pulse."
   [pulse-id]
   (pulse.db/archive-pulse! pulse-id)
   (u/prog1 (retrieve-pulse pulse-id)

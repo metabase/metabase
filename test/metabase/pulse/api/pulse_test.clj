@@ -994,7 +994,7 @@
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                   UPDATING PULSE COLLECTION POSITIONS                                          |
-;;; +----------------------------------------------------------------------------------------------------------------+)
+;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defmulti ^:private move-pulse-test-action
   {:arglists '([action context & args])}
@@ -1758,8 +1758,8 @@
 (deftest update-draft-validates-cards-test
   (testing "I3: a non-coercible :cards ref is a clean 400, not a 500. `update-draft` is
             called directly (e.g. from the agent API), not only through the PUT endpoint whose schema coerces
-            :cards, so a bad ref must be rejected with a :status-code before the card references are read
-            (assert (integer? card-id)) / u/the-id can throw a status-less error that surfaces as a 500."
+            :cards, so it must reject a bad ref with a :status-code before `card->ref`'s u/the-id throws a
+            status-less error that surfaces as a 500."
     (mt/with-current-user (mt/user->id :crowberto)
       (doseq [bad [["not-a-card-ref"] [{:not "a card"}] [42.5]]]
         (let [ex (try (pulse.api/update-draft Integer/MAX_VALUE {:cards bad})

@@ -161,9 +161,9 @@
   (t2/select :model/Pulse :dashboard_id nil :alert_condition nil :archived false))
 
 (mu/defn archive-pulse!
-  "Archive the Pulse with `pulse-id`. A status change only: no check of a Pulse reads `archived`."
+  "Archive the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse]
-  ;; no row type checks `archived`, so a status-only update needs no row value
+  ;; a row type checks only that `archived` is a boolean, so a status-only update needs no row value
   #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Pulse :id pulse-id {:archived true}))
 
@@ -184,7 +184,7 @@
     :order-by [[:pc.position :asc]]}))
 
 (mu/defn pulse-card-rows
-  "The options of the PulseCards of the Pulse with `pulse-id`, in position order."
+  "The card id, position and options of the PulseCards of the Pulse with `pulse-id`, in position order."
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select [:model/PulseCard :card_id :position :include_csv :include_xls :dashboard_card_id :format_rows :pivot_results]
              :pulse_id pulse-id
@@ -259,11 +259,10 @@
   (t2/count :model/PulseChannel :pulse_id pulse-id, :id [:not= channel-id]))
 
 (mu/defn set-pulse-channels-enabled!
-  "Set the enabled flag of the PulseChannels of the Pulse with `pulse-id`. A status change only: no check of a
-  PulseChannel reads `enabled` for it."
+  "Set the enabled flag of the PulseChannels of the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse
    enabled? :- :boolean]
-  ;; no row type checks `enabled`, so a status-only update needs no row value
+  ;; a row type checks only that `enabled` is a boolean, so a status-only update needs no row value
   #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/PulseChannel :pulse_id pulse-id {:enabled enabled?}))
 
