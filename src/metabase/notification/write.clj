@@ -4,14 +4,10 @@
   can make false (a Slack channel exists, a handler has a recipient, the card has a goal line). [[CreatorChange]] is
   a change of a notification's creator, which only an admin may make."
   (:require
-   [clojure.set :as set]
-   [clojure.string :as str]
-   [metabase.api.common :as api]
-   [metabase.channel.settings :as channel.settings]
    [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
+   [metabase.notification.delivery :as delivery]
    [metabase.notification.models :as models]
-   [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
@@ -20,14 +16,6 @@
    (metabase.notification.models NotificationRow StoredNotification)))
 
 (set! *warn-on-reflection* true)
-
-;;; ------------------------------------------------- Actor -------------------------------------------------
-
-(defn current-actor
-  "The current user as the `actor` of a write."
-  []
-  {:id           api/*current-user-id*
-   :is_superuser (boolean api/*is-superuser?*)})
 
 ;;; ------------------------------------------- What a write adds -------------------------------------------
 
@@ -66,6 +54,12 @@
     (remove #(= (get existing-recipients (:id %) ::none)
                 (set (map recipient-key (:recipients %))))
             (:handlers notification))))
+
+(defn- has-recipient?
+  "Whether `handler` has a recipient, or is not an email or Slack handler."
+  [handler]
+  (or (not (#{:channel/email :channel/slack} (keyword (:channel_type handler))))
+      (boolean (seq (:recipients handler)))))
 
 (defn- touches-template?
   [{:keys [template template_id]}]
@@ -137,7 +131,7 @@
   payload, to `creator-id`."
   [notification creator-id]
   (assoc (rec/draft CreatorChange)
-         ::actor        (current-actor)
+         ::actor        (delivery/current-actor)
          ::notification (models/row-value :model/Notification (assoc notification :creator_id creator-id))
          ::card_id      (some-> notification :payload :card_id)))
 
@@ -161,7 +155,7 @@
   "Whether the current user may edit `existing`, a stored notification. An edit also needs the new payload readable."
   [existing]
   (let [id (card-id existing)]
-    (may-edit? (current-actor) existing (when id (get (notification.db/cards-by-id [id]) id)))))
+    (may-edit? (delivery/current-actor) existing (when id (get (notification.db/cards-by-id [id]) id)))))
 
 (defn- new-creator
   "The creator `notification` names when it differs from `existing`'s, or nil."
@@ -170,65 +164,6 @@
     (when (and existing creator (not= creator (:creator_id existing)))
       creator)))
 
-(defn- added
-  "The values `f` gives for `notification` and not for `existing` (nil on create)."
-  [f notification existing]
-  (set/difference (set (f notification)) (set (some-> existing f))))
-
-(defn- every-or-failing
-  "True when `ok?` holds for every element of `xs`, else `{k failing-elements}`."
-  [k ok? xs]
-  (let [failing (vec (remove ok? xs))]
-    (or (empty? failing) {k failing})))
-
-(rec/defchecks delivery
-               [actor added-users added-slack added-channels channel-ids]
-  rec/checks
-  ^::u.rec/permission
-  (channels-writable []
-                     "the actor may write channels, when the write names a channel that the existing notification does not"
-                     (or (empty? added-channels) (mi/can-write? :model/Channel)))
-
-  ^::u.rec/not-found
-  (channels-on-file [channels-writable]
-                    "each channel a handler names by id exists"
-                    (let [channels (rec/fetch-each notification.db/channel-types (vec channel-ids))]
-                      (every? #(some? (get channels %)) channel-ids)))
-
-  ^::u.rec/permission
-  (slack-allowed []
-                 "a sandboxed, impersonated or tenant user adds no Slack target"
-                 (or (empty? added-slack)
-                     (true? (:is_superuser actor))
-                     (and (nil? (:tenant_id (rec/fetch notification.db/users-by-id (:id actor))))
-                          (not (perms/sandboxed-or-impersonated-user?)))))
-
-  ^::u.rec/permission
-  (recipients-visible []
-                      "each user the write adds as a recipient is one the actor may see"
-                      (let [added (vec added-users)
-                            users (rec/fetch-each notification.db/users-by-id (vec (distinct (conj added (:id actor)))))
-                            actor (cond-> actor
-                                    (and (seq added) (not (:is_superuser actor)))
-                                    (assoc :tenant_id                  (:tenant_id (get users (:id actor)))
-                                           :sandboxed-or-impersonated? (perms/sandboxed-or-impersonated-user?)))]
-                        (every-or-failing :hidden #(models/visible-recipient? actor (or (get users %) {:id %})) added)))
-
-  (recipients-active [recipients-visible]
-    "each user the write adds as a recipient is an active user"
-    (let [added (vec added-users)
-          users (rec/fetch-each notification.db/users-by-id added)]
-      (every-or-failing :inactive #(true? (:is_active (get users %))) added)))
-
-  (slack-configured []
-    "Slack is configured, when the write adds a Slack target"
-    (or (empty? added-slack)
-        (boolean (channel.settings/slack-configured?))))
-
-  (slack-channels-known [slack-configured]
-    "each Slack target the write adds is a channel or user Metabase knows"
-    (every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %)) added-slack)))
-
 (rec/defproven NotificationWrite
                [actor notification existing]
   creator-change
@@ -236,12 +171,15 @@
   (creator [] (new-creator (models/stored-notification->map notification) existing))
   (card-id [] (card-id (models/stored-notification->map notification)))
 
-  delivery
+  delivery/delivery
   (actor [] actor)
-  (added-users [] (added user-recipient-ids (models/stored-notification->map notification) existing))
-  (added-slack [] (added slack-targets (models/stored-notification->map notification) existing))
-  (added-channels [] (added channel-references (models/stored-notification->map notification) existing))
+  (added-users [] (delivery/added user-recipient-ids (models/stored-notification->map notification) existing))
+  (added-slack [] (delivery/added slack-targets (models/stored-notification->map notification) existing))
+  (added-channels [] (delivery/added channel-references (models/stored-notification->map notification) existing))
   (channel-ids [] (vec (keep :channel_id (:handlers (models/stored-notification->map notification)))))
+  (without-recipients []
+    (into [] (comp (remove has-recipient?) (map #(select-keys % [:id :channel_type])))
+          (changed-handlers (models/stored-notification->map notification) existing)))
 
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
@@ -285,12 +223,6 @@
                                    (some touches-template? (:handlers existing))))
                           (mi/can-write? :model/ChannelTemplate)))
 
-  (handlers-have-recipients []
-    "each email or Slack handler the write adds or changes has a recipient"
-    (every? #(or (not (#{:channel/email :channel/slack} (keyword (:channel_type %))))
-                 (seq (:recipients %)))
-            (changed-handlers (models/stored-notification->map notification) existing)))
-
   (goal-line [card-on-file]
     "a goal condition the write sets is on a card whose chart has one goal line"
     (let [new       (models/stored-notification->map notification)
@@ -307,18 +239,12 @@
   "Translated messages for the checks of [[NotificationWrite]], [[CreatorChange]] and the stored notification types, by
   check id: each a fn of the check's failure data."
   (merge models/messages
+         delivery/messages
          {::creator-change-allowed   (fn [_] (tru "Only admins can change a notification''s creator."))
           ::creator-active           (fn [_] (tru "The new creator must be an active user."))
           ::creator-can-read-card    (fn [_] (tru "The new creator must be able to view the alert''s question."))
           ::payload-type-unchanged   (fn [_] (tru "You can''t change the type of a notification."))
           ::no-internal-templates    (fn [_] (tru "A destination can''t use one of Metabase''s internal templates."))
-          ::channels-on-file         (fn [_] (tru "Channel not found."))
-          ::slack-allowed            (fn [_] (tru "You can''t send to Slack."))
-          ::recipients-visible       (fn [_] (tru "You can''t add one of these recipients."))
-          ::recipients-active        (fn [_] (tru "A recipient is not an active user."))
-          ::slack-configured         (fn [_] (tru "Slack is not configured."))
-          ::slack-channels-known     (fn [{:keys [unknown]}] (tru "Unknown Slack channel: {0}" (str/join ", " unknown)))
-          ::handlers-have-recipients (fn [_] (tru "An email or Slack destination needs at least one recipient."))
           ::goal-line                (fn [_] (tru "A goal alert needs a goal line on the question''s chart."))}))
 
 (defn seal!
@@ -333,7 +259,7 @@
   error when it fails a check."
   [notification existing]
   (assoc (rec/draft NotificationWrite)
-         ::actor        (current-actor)
+         ::actor        (delivery/current-actor)
          ::notification (u.rec/seal-all! (models/stored-notification-draft notification existing) messages)
          ::existing     existing))
 

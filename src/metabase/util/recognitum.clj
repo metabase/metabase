@@ -1,6 +1,7 @@
 (ns metabase.util.recognitum
   "Metabase's use of recognitum types: HTTP errors from failed checks, and the rows that row types describe."
   (:require
+   [clojure.string :as str]
    [metabase.util.i18n :refer [tru]]
    [recognitum.core :as rec]))
 
@@ -175,3 +176,42 @@
   "The row a row type's value describes: its entries with unqualified keys."
   [value]
   (into {} (map (fn [[k v]] [(keyword (name k)) v])) value))
+
+(defn sealed-row-of?
+  "Whether `x` is a sealed value of `class`."
+  [^Class class x]
+  (and (instance? class x) (rec/sealed? x)))
+
+(defn explanation-text
+  "`data`, a humanized Malli explanation, as text for a user."
+  [data]
+  (cond
+    (map? data)
+    (str/join "; " (for [[k v] data] (str (name k) ": " (explanation-text v))))
+
+    (and (sequential? data) (every? string? data))
+    (str/join ", " data)
+
+    :else
+    (pr-str data)))
+
+(defn shape-messages
+  "Translated messages for the shape checks of the types `types`, by check id: each a fn of the check's failure data."
+  [types]
+  (into {}
+        (for [type  types
+              check (rec/checks-of rec/shape type)]
+          [check (fn [data] (tru "Invalid {0}: {1}" (name check) (explanation-text data)))])))
+
+(defn row-draft
+  "A draft of the row type `type` from `m`, a row in the API's shape: the type's columns that `m` holds, with the
+  columns in `keyword-columns` as keywords. The keys of the type are in the namespace that defines it."
+  [^Class type keyword-columns m]
+  (let [type-ns (-> (.getName type) (str/replace #"\.[^.]+$" "") (str/replace "_" "-"))]
+    (rec/clean
+     (into (rec/draft type)
+           (keep (fn [[k v]]
+                   (when (simple-keyword? k)
+                     [(keyword type-ns (name k))
+                      (if (and (keyword-columns k) (string? v)) (keyword v) v)])))
+           m))))

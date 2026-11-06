@@ -28,6 +28,7 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.delivery :as delivery]
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
@@ -167,9 +168,9 @@
       (contains? failed ::notification.write/goal-line)
       (common/teaching-error (goal-line-message (data ::notification.write/goal-line)))
 
-      (contains? failed ::notification.write/recipients-active)
+      (contains? failed ::delivery/recipients-active)
       (common/teaching-error
-       (mcp.recipients/inactive-user-message (first (sort (:inactive (data ::notification.write/recipients-active))))))
+       (mcp.recipients/inactive-user-message (first (sort (:inactive (data ::delivery/recipients-active))))))
 
       :else
       (notification.write/report->ex-info report))))

@@ -354,6 +354,16 @@
   [_email-addresses]
   nil)
 
+(defn disallowed-email-problem
+  "`true` when `addresses` pass the instance's allow-list ([[validate-email-domains!]]), else `{:message ..}`: the
+  allow-list's own message."
+  [addresses]
+  (try
+    (validate-email-domains! addresses)
+    true
+    (catch clojure.lang.ExceptionInfo e
+      {:message (ex-message e)})))
+
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                     :model/NotificationCard                                     ;;
 ;; ------------------------------------------------------------------------------------------------;;
@@ -483,23 +493,14 @@
                         (let [value (when (and (= :notification-recipient/raw-value (keyword type)) (rec/extant? details))
                                       (:value details))]
                           (if (u/email? value)
-                            (try
-                              (validate-email-domains! [value])
-                              true
-                              (catch clojure.lang.ExceptionInfo e
-                                {:message (ex-message e)}))
+                            (disallowed-email-problem [value])
                             true))))
-
-(defn- sealed-row-of?
-  "Whether `x` is a sealed value of `class`."
-  [^Class class x]
-  (and (instance? class x) (rec/sealed? x)))
 
 (rec/defproven StoredHandler
                [handler recipients ^:optional template ^:optional channel]
   rec/checks
-  (handler [] (sealed-row-of? HandlerRow handler))
-  (recipients [] (and (sequential? recipients) (every? #(sealed-row-of? RecipientRow %) recipients)))
+  (handler [] (u.rec/sealed-row-of? HandlerRow handler))
+  (recipients [] (and (sequential? recipients) (every? #(u.rec/sealed-row-of? RecipientRow %) recipients)))
   (template [] (map? template))
   (channel [] (map? channel))
   (email-recipients-are-addresses []
@@ -518,10 +519,10 @@
 (rec/defproven StoredNotification
                [notification ^:optional payload subscriptions handlers]
   rec/checks
-  (notification [] (sealed-row-of? NotificationRow notification))
-  (payload [] (sealed-row-of? NotificationCardRow payload))
-  (subscriptions [] (and (sequential? subscriptions) (every? #(sealed-row-of? SubscriptionRow %) subscriptions)))
-  (handlers [] (and (sequential? handlers) (every? #(sealed-row-of? StoredHandler %) handlers)))
+  (notification [] (u.rec/sealed-row-of? NotificationRow notification))
+  (payload [] (u.rec/sealed-row-of? NotificationCardRow payload))
+  (subscriptions [] (and (sequential? subscriptions) (every? #(u.rec/sealed-row-of? SubscriptionRow %) subscriptions)))
+  (handlers [] (and (sequential? handlers) (every? #(u.rec/sealed-row-of? StoredHandler %) handlers)))
   (payload-matches-payload-type []
     "a card notification has card settings, and no other notification has them"
     (= (= :notification/card (::payload_type notification))
@@ -539,17 +540,11 @@
   #{:payload_type :send_condition :type :event_name :ui_display_type :channel_type})
 
 (defn- row-draft
-  "A draft of the row type `type` from `m`, a row in the API's shape: the type's columns that `m` holds, enum columns
-  as keywords. A nil `:cron_schedule` is left out, since only a cron subscription has one."
+  "A draft of the row type `type` from `m`, a row in the API's shape. A nil `:cron_schedule` is left out, since only a
+  cron subscription has one."
   [type m]
-  (rec/clean
-   (into (rec/draft type)
-         (keep (fn [[k v]]
-                 (when (simple-keyword? k)
-                   [(keyword "metabase.notification.models" (name k))
-                    (if (and (keyword-columns k) (string? v)) (keyword v) v)])))
-         (cond-> m
-           (nil? (:cron_schedule m)) (dissoc :cron_schedule)))))
+  (u.rec/row-draft type keyword-columns (cond-> m
+                                          (nil? (:cron_schedule m)) (dissoc :cron_schedule))))
 
 (defn- handler-draft
   [templated-handler-ids {:keys [template channel recipients] :as handler}]
@@ -586,28 +581,12 @@
        (= :notification/card (keyword (:payload_type notification)))
        (assoc ::payload (row-draft NotificationCardRow (or payload {})))))))
 
-(defn- explanation-text
-  "`data`, a humanized Malli explanation, as text for a user."
-  [data]
-  (cond
-    (map? data)
-    (str/join "; " (for [[k v] data] (str (name k) ": " (explanation-text v))))
-
-    (and (sequential? data) (every? string? data))
-    (str/join ", " data)
-
-    :else
-    (pr-str data)))
-
 (def messages
   "Translated messages for the checks of the stored notification types, by check id: each a fn of the check's failure
   data."
   (merge u.cron/schedule-messages
          ;; the shape check of each column is named after it
-         (into {}
-               (for [type  (vals row-types)
-                     check (rec/checks-of rec/shape type)]
-                 [check (fn [data] (tru "Invalid {0}: {1}" (name check) (explanation-text data)))]))
+         (u.rec/shape-messages (vals row-types))
          {::template-matches-channel-type
           (fn [_] (tru "The template is for a different channel than the destination."))
 
@@ -627,10 +606,10 @@
           (fn [_] (tru "A card notification needs its card settings."))
 
           ::payload-type-columns
-          (fn [data] (tru "The notification is not valid for its type: {0}" (explanation-text data)))
+          (fn [data] (tru "The notification is not valid for its type: {0}" (u.rec/explanation-text data)))
 
           ::type-columns
-          (fn [data] (tru "A schedule or recipient is not valid for its type: {0}" (explanation-text data)))}))
+          (fn [data] (tru "A schedule or recipient is not valid for its type: {0}" (u.rec/explanation-text data)))}))
 
 (defn seal-stored-notification
   "Seal [[stored-notification-draft]] of `notification`, or throw an HTTP error for the first failed check."
