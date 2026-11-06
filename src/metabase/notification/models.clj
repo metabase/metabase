@@ -510,7 +510,7 @@
                             true))))
 
 (defn- sealed-row-of?
-  "Whether `x` is a sealed value of the row type `class`."
+  "Whether `x` is a sealed value of `class`."
   [^Class class x]
   (and (instance? class x) (rec/sealed? x)))
 
@@ -546,13 +546,13 @@
     (= (= :notification/card (keyword (::payload_type notification)))
        (rec/extant? payload))))
 
-(def ^:private row-columns
-  "The columns each row type proves, besides `:id`."
-  {NotificationRow     [:payload_type :active :creator_id :internal_id :payload_id]
-   NotificationCardRow [:card_id :send_condition :send_once :disable_links]
-   SubscriptionRow     [:type :event_name :cron_schedule :ui_display_type]
-   HandlerRow          [:channel_type :channel_id :template_id :active]
-   RecipientRow        [:type :user_id :permissions_group_id :details]})
+(def ^:private row-types
+  "The row type of each notification model."
+  {:model/Notification             NotificationRow
+   :model/NotificationCard         NotificationCardRow
+   :model/NotificationSubscription SubscriptionRow
+   :model/NotificationHandler      HandlerRow
+   :model/NotificationRecipient    RecipientRow})
 
 (def ^:private keyword-columns
   #{:payload_type :send_condition :type :event_name :ui_display_type :channel_type})
@@ -561,14 +561,14 @@
   "A draft of the row type `type` from `m`, a row in the API's shape: the type's columns that `m` holds, enum columns
   as keywords. A nil `:cron_schedule` is left out, since only a cron subscription has one."
   [type m]
-  (let [cols (conj (row-columns type) :id)
-        row  (cond-> (select-keys m cols)
-               (nil? (:cron_schedule m)) (dissoc :cron_schedule))]
-    (into (rec/draft type)
-          (map (fn [[k v]]
-                 [(keyword "metabase.notification.models" (name k))
-                  (if (and (keyword-columns k) (string? v)) (keyword v) v)]))
-          row)))
+  (rec/clean
+   (into (rec/draft type)
+         (keep (fn [[k v]]
+                 (when (simple-keyword? k)
+                   [(keyword "metabase.notification.models" (name k))
+                    (if (and (keyword-columns k) (string? v)) (keyword v) v)])))
+         (cond-> m
+           (nil? (:cron_schedule m)) (dissoc :cron_schedule)))))
 
 (defn- handler-draft
   [templated-handler-ids {:keys [template channel recipients] :as handler}]
@@ -610,9 +610,9 @@
   (merge u.cron/schedule-messages
          ;; the shape check of each column is named after it
          (into {}
-               (for [column (into #{:id} cat (vals row-columns))]
-                 [(keyword "metabase.notification.models" (name column))
-                  (fn [data] (tru "Invalid {0}: {1}" (name column) (pr-str data)))]))
+               (for [type  (vals row-types)
+                     check (rec/checks-of rec/shape type)]
+                 [check (fn [data] (tru "Invalid {0}: {1}" (name check) (pr-str data)))]))
          {::template-matches-channel-type        (fn [_] (tru "Channel type and template type mismatch"))
           ::inline-template-matches-channel-type (fn [_] (tru "Channel type and template type mismatch"))
           ::channel-matches-channel-type         (fn [_] (tru "The handler''s channel type does not match its channel."))
@@ -624,7 +624,7 @@
           ::type-columns                         (fn [data] (tru "Invalid notification row: {0}" (pr-str data)))}))
 
 (defn seal-stored-notification
-  "Seal [[stored-notification-draft]] of `notification`, or throw an HTTP error naming the failed check."
+  "Seal [[stored-notification-draft]] of `notification`, or throw an HTTP error for the first failed check."
   [notification]
   (u.rec/seal-all! (stored-notification-draft notification) messages))
 
@@ -632,14 +632,7 @@
   "A row value of `model`'s row type from `attributes`, a row on its way to the app DB; throws an HTTP error
   when a check fails."
   [model attributes]
-  (u.rec/seal! (row-draft (case model
-                            :model/Notification             NotificationRow
-                            :model/NotificationCard         NotificationCardRow
-                            :model/NotificationSubscription SubscriptionRow
-                            :model/NotificationHandler      HandlerRow
-                            :model/NotificationRecipient    RecipientRow)
-                          attributes)
-               messages))
+  (u.rec/seal! (row-draft (row-types model) attributes) messages))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                              Hooks                                              ;;
