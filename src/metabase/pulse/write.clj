@@ -23,33 +23,30 @@
 
 ;;; ------------------------------------------- What a write adds -------------------------------------------
 
-(defn- channels-of
-  [pulse channel-type]
-  (filter #(= channel-type (:channel_type %)) (:channels pulse)))
-
-(defn- email-recipients
+(defn- destinations
+  "The destinations, as [[delivery]] reads them, of the channels of `pulse`. An email channel's recipients are its
+  users and raw addresses, a Slack channel's is its Slack target. Only an HTTP channel names a channel."
   [pulse]
-  (mapcat :recipients (channels-of pulse :email)))
-
-(defn- user-ids
-  [pulse]
-  (keep :id (email-recipients pulse)))
-
-(defn- raw-emails
-  [pulse]
-  (keep #(when-not (:id %) (:email %)) (email-recipients pulse)))
+  (for [{:keys [id channel_type channel_id recipients details]} (:channels pulse)
+        :let [email? (= :email channel_type)
+              slack  (when (= :slack channel_type) (:channel details))]]
+    {:id           id
+     :channel_type channel_type
+     :channel-ref  (when (= :http channel_type) channel_id)
+     :users        (when email? (keep :id recipients))
+     :emails       (when email? (keep #(when-not (:id %) (:email %)) recipients))
+     :slack        (when slack [slack])
+     :targets      (cond
+                     email?      (set (map stored/recipient-key recipients))
+                     (seq slack) #{slack}
+                     :else       #{})}))
 
 (defn- recipient-keys
   [pulse]
-  (map stored/recipient-key (email-recipients pulse)))
-
-(defn- slack-targets
-  [pulse]
-  (keep #(get-in % [:details :channel]) (channels-of pulse :slack)))
-
-(defn- webhook-channel-ids
-  [pulse]
-  (keep :channel_id (channels-of pulse :http)))
+  (->> (:channels pulse)
+       (filter #(= :email (:channel_type %)))
+       (mapcat :recipients)
+       (map stored/recipient-key)))
 
 (defn- card-keys
   [pulse]
@@ -59,25 +56,6 @@
 (defn- parameter-ids
   [pulse]
   (map (comp str :id) (:parameters pulse)))
-
-(defn- channel-key
-  [channel]
-  [(:channel_type channel) (set (map stored/recipient-key (:recipients channel))) (get-in channel [:details :channel])])
-
-(defn- without-recipients
-  "The channels of `pulse` that `existing` does not hold with the same recipients, and that are an email channel with
-  no recipient or a Slack channel with no Slack target."
-  [pulse existing]
-  (let [old (into #{} (map channel-key) (:channels existing))]
-    (into []
-          (comp (remove #(contains? old (channel-key %)))
-                (filter (fn [channel]
-                          (case (:channel_type channel)
-                            :email (empty? (:recipients channel))
-                            :slack (empty? (get-in channel [:details :channel]))
-                            false)))
-                (map #(select-keys % [:id :channel_type])))
-          (:channels pulse))))
 
 (defn- new-dashboard-id
   "The dashboard of the subscription that `stored` creates, or nil for an update, a test send, or no dashboard."
@@ -110,14 +88,11 @@
                [actor stored existing claimed-emails persist?]
   delivery/delivery
   (actor [] actor)
-  (added-users [] (delivery/added user-ids (stored/stored->map stored) existing))
-  (added-slack [] (delivery/added slack-targets (stored/stored->map stored) existing))
-  (added-channels [] (delivery/added webhook-channel-ids (stored/stored->map stored) existing))
-  (channel-ids [] (vec (webhook-channel-ids (stored/stored->map stored))))
-  (without-recipients [] (without-recipients (stored/stored->map stored) existing))
+  (destinations [] (destinations (stored/stored->map stored)))
+  (existing-destinations [] (some-> existing destinations))
 
   delivery/emails
-  (added-emails [] (delivery/added raw-emails (stored/stored->map stored) existing))
+  (added-emails [] (delivery/added-emails (destinations (stored/stored->map stored)) (some-> existing destinations)))
 
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))

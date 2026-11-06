@@ -1,7 +1,12 @@
 (ns metabase.notification.delivery
   "The checks shared by every write that delivers content: the alert write ([[metabase.notification.write]]) and the
-  dashboard-subscription write ([[metabase.pulse.write]]). [[delivery]] and [[emails]] are the bundles; each write
-  type binds them to its own shape of destinations, recipients and Slack targets."
+  dashboard-subscription write ([[metabase.pulse.write]]). [[delivery]] and [[emails]] are the bundles.
+
+  Each write type converts its stored value, and its existing value (nil on create), to a list of destinations, each
+  `{:id :channel_type :channel-ref :users :emails :slack :targets}`: the id of the stored destination (nil if new);
+  `:email`, `:slack` or `:http`; the id of the channel it names, or an inline channel map, or nil; the user ids, raw
+  email addresses and Slack targets it adds; and every recipient of it, for change and emptiness. A destination is
+  changed when no existing destination has its id and its `:targets`."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -21,31 +26,54 @@
   [f new existing]
   (set/difference (set (f new)) (set (some-> existing f))))
 
+(defn- added-users [destinations existing] (added #(mapcat :users %) destinations existing))
+
+(defn- added-slack [destinations existing] (added #(mapcat :slack %) destinations existing))
+
+(defn- added-channels [destinations existing] (added #(keep :channel-ref %) destinations existing))
+
+(defn added-emails
+  "The raw email addresses of `destinations` that `existing` does not hold."
+  [destinations existing]
+  (added #(mapcat :emails %) destinations existing))
+
+(defn- without-recipients
+  "The email and Slack destinations of `destinations` that have no recipient and that `existing` does not hold with
+  the same id and recipients."
+  [destinations existing]
+  (let [old (into {} (map (juxt :id :targets)) existing)]
+    (into []
+          (comp (remove #(= (get old (:id %) ::none) (:targets %)))
+                (filter #(and (#{:email :slack} (:channel_type %)) (empty? (:targets %))))
+                (map #(select-keys % [:id :channel_type])))
+          destinations)))
+
 (rec/defchecks delivery
-               [actor added-users added-slack added-channels channel-ids without-recipients]
+               [actor destinations existing-destinations]
   rec/checks
   ^::u.rec/permission
   (channels-writable []
                      "the actor may write channels, when the write names a channel that the existing value does not"
-                     (or (empty? added-channels) (mi/can-write? :model/Channel)))
+                     (or (empty? (added-channels destinations existing-destinations)) (mi/can-write? :model/Channel)))
 
   ^::u.rec/not-found
   (channels-on-file [channels-writable]
                     "each channel a destination names by id exists"
-                    (let [channels (rec/fetch-each notification.db/channel-types (vec channel-ids))]
-                      (every? #(some? (get channels %)) channel-ids)))
+                    (let [ids      (vec (remove map? (keep :channel-ref destinations)))
+                          channels (rec/fetch-each notification.db/channel-types ids)]
+                      (every? #(some? (get channels %)) ids)))
 
   ^::u.rec/permission
   (slack-allowed []
                  "a sandboxed, impersonated or tenant user adds no Slack target"
-                 (or (empty? added-slack)
+                 (or (empty? (added-slack destinations existing-destinations))
                      (true? (:is_superuser actor))
                      (and (nil? (:tenant_id actor)) (not (:sandboxed-or-impersonated? actor)))))
 
   ^::u.rec/permission
   (recipients-visible []
                       "each user the write adds as a recipient is one the actor may see"
-                      (let [added (vec added-users)
+                      (let [added (vec (added-users destinations existing-destinations))
                             users (rec/fetch-each notification.db/users-by-id added)]
                         (u.rec/every-or-failing :hidden
                                                 ;; a user id with no user is judged like a user the actor may not see, so the
@@ -57,22 +85,24 @@
 
   (recipients-active [recipients-visible]
     "each user the write adds as a recipient is an active user"
-    (let [added (vec added-users)
+    (let [added (vec (added-users destinations existing-destinations))
           users (rec/fetch-each notification.db/users-by-id added)]
       (u.rec/every-or-failing :inactive #(true? (:is_active (get users %))) added)))
 
   (destinations-have-recipients []
     "each email or Slack destination the write adds or changes has a recipient"
-    (or (empty? without-recipients) {:destinations (vec without-recipients)}))
+    (let [without (without-recipients destinations existing-destinations)]
+      (or (empty? without) {:destinations without})))
 
   (slack-configured []
     "Slack is configured, when the write adds a Slack target"
-    (or (empty? added-slack)
+    (or (empty? (added-slack destinations existing-destinations))
         (boolean (channel.settings/slack-configured?))))
 
   (slack-channels-known [slack-configured]
     "each Slack target the write adds is a channel or user Metabase knows"
-    (u.rec/every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %)) added-slack)))
+    (u.rec/every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %))
+                            (added-slack destinations existing-destinations))))
 
 (rec/defchecks emails
                [added-emails]

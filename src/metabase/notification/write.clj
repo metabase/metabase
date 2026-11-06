@@ -25,55 +25,24 @@
   (-> (select-keys recipient [:type :user_id :permissions_group_id :details])
       (update :type keyword)))
 
-(defn- handlers-of
-  [notification channel-type]
-  (filter #(= channel-type (keyword (:channel_type %))) (:handlers notification)))
-
-(defn- user-recipient-ids
+(defn- destinations
+  "The destinations, as [[delivery]] reads them, of the handlers of `notification`."
   [notification]
-  (into #{}
-        (comp (mapcat :recipients)
-              (filter #(= :notification-recipient/user (keyword (:type %))))
-              (keep :user_id))
-        (:handlers notification)))
-
-(defn- slack-targets
-  [notification]
-  (into #{} (comp (mapcat :recipients) (keep (comp :value :details))) (handlers-of notification :channel/slack)))
-
-(defn- channel-references
-  "The channels `notification`'s handlers name: an id, or an inline channel."
-  [notification]
-  (into #{} (keep #(or (:channel_id %) (:channel %))) (:handlers notification)))
-
-(defn- changed-handlers
-  "The handlers of `notification` that `existing` does not hold with the same recipients."
-  [notification existing]
-  (let [existing-recipients (into {}
-                                  (map (juxt :id #(set (map recipient-key (:recipients %)))))
-                                  (:handlers existing))]
-    (remove #(= (get existing-recipients (:id %) ::none)
-                (set (map recipient-key (:recipients %))))
-            (:handlers notification))))
+  (for [{:keys [id channel_type channel_id channel recipients]} (:handlers notification)
+        :let [kind    (keyword (name (keyword channel_type)))
+              of-type (fn [recipient-type] (filter #(= recipient-type (keyword (:type %))) recipients))
+              value   (comp :value :details)]]
+    {:id           id
+     :channel_type kind
+     :channel-ref  (or channel_id channel)
+     :users        (keep :user_id (of-type :notification-recipient/user))
+     :emails       (when (= :email kind) (keep value (of-type :notification-recipient/raw-value)))
+     :slack        (when (= :slack kind) (keep value recipients))
+     :targets      (set (map recipient-key recipients))}))
 
 (defn- cron-schedules
   [notification]
   (keep :cron_schedule (:subscriptions notification)))
-
-(defn- raw-emails
-  "The raw email addresses of the recipients of the email handlers of `notification`."
-  [notification]
-  (into #{}
-        (comp (mapcat :recipients)
-              (filter #(= :notification-recipient/raw-value (keyword (:type %))))
-              (keep (comp :value :details)))
-        (handlers-of notification :channel/email)))
-
-(defn- has-recipient?
-  "Whether `handler` has a recipient, or is not an email or Slack handler."
-  [handler]
-  (or (not (#{:channel/email :channel/slack} (keyword (:channel_type handler))))
-      (boolean (seq (:recipients handler)))))
 
 (defn- touches-template?
   [{:keys [template template_id]}]
@@ -187,16 +156,11 @@
 
   delivery/delivery
   (actor [] actor)
-  (added-users [] (delivery/added user-recipient-ids (models/stored-notification->map notification) existing))
-  (added-slack [] (delivery/added slack-targets (models/stored-notification->map notification) existing))
-  (added-channels [] (delivery/added channel-references (models/stored-notification->map notification) existing))
-  (channel-ids [] (vec (keep :channel_id (:handlers (models/stored-notification->map notification)))))
-  (without-recipients []
-    (into [] (comp (remove has-recipient?) (map #(select-keys % [:id :channel_type])))
-          (changed-handlers (models/stored-notification->map notification) existing)))
+  (destinations [] (destinations (models/stored-notification->map notification)))
+  (existing-destinations [] (some-> existing destinations))
 
   delivery/emails
-  (added-emails [] (delivery/added raw-emails (models/stored-notification->map notification) existing))
+  (added-emails [] (delivery/added-emails (destinations (models/stored-notification->map notification)) (some-> existing destinations)))
 
   u.cron/schedule
   (crons [] (vec (delivery/added cron-schedules (models/stored-notification->map notification) existing)))

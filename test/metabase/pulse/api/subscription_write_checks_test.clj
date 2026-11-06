@@ -185,6 +185,27 @@
             (is (= 400 (:status (request :rasta :post "pulse/test"
                                          (subscription-body dash-id card-id [empty-email])))))))))))
 
+(deftest empty-channel-is-judged-by-id-test
+  (testing "An update refuses an email channel with no recipient unless it keeps the id of a stored channel that
+            had none. A stored empty channel of the same type does not excuse another one."
+    (with-dashboard [dash-id card-id pulse-id]
+      (let [rasta-id    (mt/user->id :rasta)
+            ;; a channel whose recipients all unsubscribed by email link stays stored with none
+            empty-id    (t2/insert-returning-pk! :model/PulseChannel
+                                                 {:pulse_id pulse-id :channel_type :email :schedule_type :daily
+                                                  :schedule_hour 9 :details {} :enabled true})
+            rasta-chan  (t2/select-one-fn :id :model/PulseChannel :pulse_id pulse-id :id [:not= empty-id])
+            with-id     (fn [id channel] (assoc channel :id id))
+            rasta-email (daily-email-channel [{:id rasta-id}])
+            put!        (fn [channels] (request :crowberto :put (str "pulse/" pulse-id) {:channels channels}))
+            refused     {:status 400 :body "An email or Slack destination needs at least one recipient."}]
+        (testing "control: both channels sent back with their ids"
+          (is (= 200 (:status (put! [(with-id rasta-chan rasta-email) (with-id empty-id (daily-email-channel []))])))))
+        (testing "an empty channel sent without its id"
+          (is (= refused (put! [(with-id rasta-chan rasta-email) (daily-email-channel [])]))))
+        (testing "a channel emptied while another stored channel is already empty"
+          (is (= refused (put! [(with-id rasta-chan (daily-email-channel [])) (with-id empty-id (daily-email-channel []))]))))))))
+
 ;;; ------------------------------------------------ gates and stored values ----------------------------------------
 
 (deftest webhook-channel-must-be-a-webhook-test
