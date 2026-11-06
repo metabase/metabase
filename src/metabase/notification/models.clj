@@ -412,51 +412,31 @@
 ;; `notification_id` and `notification_handler_id` are not fields: persistence assigns them. Production code writes
 ;; these tables only in the gates below, which take sealed values (lint: `:metabase/unproven-write`).
 
-(defn- entry-schemas
-  "A map from each entry's key to its schema, for the entries of a `[:map props & entries]` schema."
-  [[_map _props & entries]]
-  (into {} (map (juxt first peek)) entries))
-
-(def ^:private notification-column
-  (entry-schemas (into [:map {}] (notification-entries {:with-id? true}))))
-
-(def ^:private notification-card-column
-  (entry-schemas (notification-card-schema {:with-id? true})))
-
-(def ^:private subscription-column
-  (entry-schemas (second (notification-subscription-schema {:with-id? true}))))
-
-(def ^:private handler-column
-  (entry-schemas (notification-handler-schema {:with-id? true})))
-
-(def ^:private recipient-column
-  (entry-schemas (second (notification-recipient-schema {:with-id? true}))))
-
-(mrec/defproven NotificationRow
-                [^:optional id           :- (notification-column :id)
-                 payload_type            :- (notification-column :payload_type)
-                 ^:optional active       :- (notification-column :active)
-                 ^:optional creator_id   :- (notification-column :creator_id)
-                 ^:optional internal_id  :- (notification-column :internal_id)
-                 ^:optional payload_id]
+(mrec/defproven NotificationRow {:columns-of (into [:map {}] (notification-entries {:with-id? true}))}
+  [^:optional id
+   payload_type
+   ^:optional active
+   ^:optional creator_id
+   ^:optional internal_id
+   ^:optional ^:no-column payload_id]
   rec/checks
   (payload-type-columns []
     "the notification's columns fit its payload type"
     (mrec/schema-check notification-by-payload-type (u.rec/row-entries [payload_type] [creator_id payload_id]))))
 
-(mrec/defproven NotificationCardRow
-                [^:optional id             :- (notification-card-column :id)
-                 card_id                   :- (notification-card-column :card_id)
-                 ^:optional send_condition :- (notification-card-column :send_condition)
-                 ^:optional send_once      :- (notification-card-column :send_once)
-                 ^:optional disable_links  :- (notification-card-column :disable_links)])
+(mrec/defproven NotificationCardRow {:columns-of (notification-card-schema {:with-id? true})}
+  [^:optional id
+   card_id
+   ^:optional send_condition
+   ^:optional send_once
+   ^:optional disable_links])
 
-(mrec/defproven SubscriptionRow
-                [^:optional id              :- (subscription-column :id)
-                 type                       :- (subscription-column :type)
-                 ^:optional event_name
-                 ^:optional cron_schedule
-                 ^:optional ui_display_type :- (subscription-column :ui_display_type)]
+(mrec/defproven SubscriptionRow {:columns-of (second (notification-subscription-schema {:with-id? true}))}
+  [^:optional id
+   type
+   ^:optional ^:no-column event_name
+   ^:optional ^:no-column cron_schedule
+   ^:optional ui_display_type]
   ^{:when-extant cron_schedule}
   u.cron/schedule
   (cron [] cron_schedule)
@@ -466,12 +446,12 @@
     (mrec/schema-check subscription-by-type
                        (u.rec/row-entries [type] [event_name cron_schedule ui_display_type]))))
 
-(mrec/defproven HandlerRow
-                [^:optional id          :- (handler-column :id)
-                 channel_type           :- (handler-column :channel_type)
-                 ^:optional channel_id  :- (handler-column :channel_id)
-                 ^:optional template_id :- (handler-column :template_id)
-                 ^:optional active      :- (handler-column :active)]
+(mrec/defproven HandlerRow {:columns-of (notification-handler-schema {:with-id? true})}
+  [^:optional id
+   channel_type
+   ^:optional channel_id
+   ^:optional template_id
+   ^:optional active]
   rec/checks
   (template-matches-channel-type []
     "the handler's template is for the handler's channel type"
@@ -487,12 +467,12 @@
                            (or (nil? channel-type)
                                (= channel_type channel-type)))))))
 
-(mrec/defproven RecipientRow
-                [^:optional id :- (recipient-column :id)
-                 type          :- (recipient-column :type)
-                 ^:optional user_id
-                 ^:optional permissions_group_id
-                 ^:optional details]
+(mrec/defproven RecipientRow {:columns-of (second (notification-recipient-schema {:with-id? true}))}
+  [^:optional id
+   type
+   ^:optional ^:no-column user_id
+   ^:optional ^:no-column permissions_group_id
+   ^:optional ^:no-column details]
   rec/checks
   (type-columns []
     "the recipient's columns fit its type"
