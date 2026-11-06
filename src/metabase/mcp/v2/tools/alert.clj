@@ -174,11 +174,6 @@
       :else
       (notification.write/report->ex-info report))))
 
-(defn- seal-write
-  "The sealed alert write of `draft`, or throws [[mcp-error]] for alert `id` (nil on create)."
-  [draft id]
-  (common/seal-or-throw draft #(mcp-error % id)))
-
 ;;; --------------------------------------------------- handlers ---------------------------------------------------
 
 (defn- email-recipient
@@ -311,7 +306,7 @@
                             :subscriptions (cron-subscription schedule)
                             :handlers      [(build-handler args nil)]}
                            notification.api/create-draft
-                           (seal-write nil)
+                           (common/seal-or-throw #(mcp-error % nil))
                            notification.api/create-notification!)]
     (notify-caller-of-delivery! created)
     (alert-response created)))
@@ -373,7 +368,7 @@
                         schedule       (assoc :subscriptions (cron-subscription schedule))
                         delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))
                       (notification.api/update-draft id)
-                      (seal-write id)
+                      (common/seal-or-throw #(mcp-error % id))
                       notification.api/update-notification!)]
       (when delivery?
         (notify-caller-of-delivery! updated))

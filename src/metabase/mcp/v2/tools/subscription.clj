@@ -282,11 +282,6 @@
       :else
       (pulse.write/report->ex-info report))))
 
-(defn- seal-write
-  "The sealed subscription write of `draft`, or throws [[mcp-error]] for subscription `id` (nil on create)."
-  [draft id]
-  (common/seal-or-throw draft #(mcp-error % id)))
-
 ;;; -------------------------------------------------- Create ------------------------------------------------------
 
 (defn- subscription-cards
@@ -330,7 +325,7 @@
                        :skip_if_empty (boolean skip_if_empty)
                        :parameters    (subscription-parameters parameters)}
                       pulse.api/create-draft
-                      (seal-write nil)
+                      (common/seal-or-throw #(mcp-error % nil))
                       pulse.api/create-pulse!)]
     (:id pulse)))
 
@@ -390,7 +385,7 @@
        (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
                           "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
     (-> (pulse.api/update-draft (:id subscription) updates)
-        (seal-write id-or-eid)
+        (common/seal-or-throw #(mcp-error % id-or-eid))
         pulse.api/update-pulse!)
     (:id subscription)))
 
