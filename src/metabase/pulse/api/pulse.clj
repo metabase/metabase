@@ -30,7 +30,7 @@
    [metabase.util.recognitum.malli :as mrec]
    [toucan2.core :as t2])
   (:import
-   (metabase.pulse.write SubscriptionWrite)))
+   (metabase.pulse.write SubscriptionWrite TestSend)))
 
 (set! *warn-on-reflection* true)
 
@@ -118,7 +118,7 @@
   (let [pulse (-> pulse
                   (update :cards #(mapv models.pulse/card->ref %))
                   without-collection-for-dashboard-subscription)]
-    (pulse.write/write-draft pulse nil true (:channels pulse))))
+    (pulse.write/write-draft pulse nil (:channels pulse))))
 
 (mrec/defn create-pulse!
   "Create the subscription of `write`, a write with no existing subscription, publish the create events, and return
@@ -279,7 +279,7 @@
   [id updates]
   (check-card-refs! (:cards updates))
   (let [existing (api/check-404 (models.pulse/retrieve-pulse id))]
-    (pulse.write/write-draft (updated-pulse existing updates) existing true (:channels updates))))
+    (pulse.write/write-draft (updated-pulse existing updates) existing (:channels updates))))
 
 (mrec/defn update-pulse!
   "Write the update of `write`, a write with an existing subscription, publish the update event, and return the updated
@@ -298,23 +298,11 @@
     (u/prog1 (models.pulse/retrieve-pulse id)
       (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*}))))
 
-(defn- test-draft
-  "A draft of the current user's test send of `pulse`, a subscription in the API's shape. Nothing is stored. Placeholder
-  and iframe cards have no card to check."
-  [pulse]
-  (pulse.write/write-draft (-> pulse
-                               (update :cards #(mapv models.pulse/card->ref (filter :id %)))
-                               without-collection-for-dashboard-subscription)
-                           nil
-                           false
-                           (:channels pulse)))
-
 (mrec/defn send-test-pulse!
-  "Send `pulse`, the subscription of `write` as the request gave it, once and without storing it."
-  [write :- SubscriptionWrite pulse]
-  {:pre [(nil? (pulse.write/existing write))]}
+  "Send the subscription of `test`, once and without storing it."
+  [test :- TestSend]
   (notification/with-default-options {:notification/sync? true}
-    (pulse.send/send-pulse! pulse)))
+    (pulse.send/send-pulse! (pulse.write/tested-pulse test))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -404,9 +392,9 @@
                   (assoc :creator_id api/*current-user-id*)
                   (assoc :disable_links
                          (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))]
-    (-> (test-draft pulse)
+    (-> (pulse.write/test-draft pulse)
         pulse.write/seal!
-        (send-test-pulse! pulse)))
+        send-test-pulse!))
   {:ok true})
 
 (api.macros/defendpoint :delete "/:id/subscription" :- ::api/generic-204-no-content

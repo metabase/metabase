@@ -1523,6 +1523,18 @@
                   :recipient-type nil}
                  (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) #"Venues by Category"))))))))
 
+(deftest test-send-without-enabled-test
+  (testing "POST /api/pulse/test accepts a channel without `enabled` or a schedule: a test send stores nothing"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues {:limit 1})}]
+      (mt/with-fake-inbox
+        (pulse.test-util/with-captured-channel-send-messages!
+          (is (= {:ok true}
+                 (mt/user-http-request :rasta :post 200 "pulse/test"
+                                       {:name     (mt/random-name)
+                                        :cards    [{:id card-id :include_csv false :include_xls false}]
+                                        :channels [{:channel_type "email"
+                                                    :recipients   [(mt/fetch-user :rasta)]}]}))))))))
+
 (deftest ^:parallel pulse-card-query-results-test
   (testing "viz-settings saved in the DB for a Card should be loaded"
     (is (some? (get-in (qp/process-query

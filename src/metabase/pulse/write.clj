@@ -2,8 +2,9 @@
   "A user's write of a dashboard subscription. [[SubscriptionWrite]] holds the actor, the stored subscription, and
   the existing subscription (nil on create). Its checks are the actor's rights, and rules on what the write adds that
   later events can make false (Metabase knows a Slack target, a channel has a recipient, the dashboard has a
-  parameter). [[ChannelEmailChange]] is a change of the address list of one email channel, which a person makes by
-  unsubscribing or by undoing an unsubscribe."
+  parameter). [[TestSend]] is a send of an unsaved subscription: it has the checks of a write that concern delivery,
+  and none of a stored subscription's. [[ChannelEmailChange]] is a change of the address list of one email channel,
+  which a person makes by unsubscribing or by undoing an unsubscribe."
   (:require
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
@@ -28,8 +29,9 @@
   users and raw addresses, a Slack channel's is its Slack target. Only an HTTP channel names a channel."
   [pulse]
   (for [{:keys [id channel_type channel_id recipients details]} (:channels pulse)
-        :let [email? (= :email channel_type)
-              slack  (when (= :slack channel_type) (:channel details))]]
+        :let [channel_type (keyword channel_type)
+              email?       (= :email channel_type)
+              slack        (when (= :slack channel_type) (:channel details))]]
     {:id           id
      :channel_type channel_type
      :channel-ref  (when (= :http channel_type) channel_id)
@@ -50,7 +52,9 @@
 
 (defn- card-keys
   [pulse]
-  (for [card (:cards pulse)]
+  (for [card (:cards pulse)
+        ;; placeholder and iframe cards have no card to check
+        :when (:id card)]
     {:id (:id card) :include_csv (boolean (:include_csv card)) :include_xls (boolean (:include_xls card))}))
 
 (defn- parameter-ids
@@ -58,10 +62,19 @@
   (map (comp str :id) (:parameters pulse)))
 
 (defn- new-dashboard-id
-  "The dashboard of the subscription that `stored` creates, or nil for an update, a test send, or no dashboard."
-  [stored existing persist?]
-  (when (and persist? (nil? existing))
+  "The dashboard of the subscription that `stored` creates, or nil for an update or no dashboard."
+  [stored existing]
+  (when (nil? existing)
     (:dashboard_id (stored/stored->map stored))))
+
+(defn- claimed-emails
+  "A map from user id to the email address that `channels`, channels in the API's shape, give for that user."
+  [channels]
+  (into {}
+        (for [channel channels
+              {:keys [id email]} (:recipients channel)
+              :when (and id email)]
+          [id email])))
 
 (defn card-download-level
   "The download permission level of the user `user-id` for the results of `card`, a card or a card reference."
@@ -82,10 +95,54 @@
   (boolean (or (models.notification/may-subscribe?)
                (perms/current-user-has-application-permissions? :monitoring))))
 
+;;; ------------------------------------------ Checks of what a send reads ------------------------------------------
+
+(rec/defchecks subscription-content
+               [actor claimed-emails added-cards added-parameters dashboard-id]
+  rec/checks
+  ^::u.rec/not-found
+  (cards-on-file []
+                 "each card the write adds exists"
+                 (let [ids   (vec (distinct (map :id added-cards)))
+                       cards (rec/fetch-each pulse.db/cards-by-id ids)]
+                   (every? #(some? (get cards %)) ids)))
+
+  ^::u.rec/permission
+  (claimed-emails-match []
+                        "the address the request gives for a user is that user's address"
+                        (let [ids (vec (keys claimed-emails))]
+                          (or (empty? ids)
+                              (let [emails (rec/fetch-each pulse.db/user-emails-by-id ids)]
+                                (u.rec/every-or-failing :mismatched #(= (get claimed-emails %) (get emails %)) ids)))))
+
+  ^::u.rec/permission
+  (cards-readable [cards-on-file]
+                  "the actor can read each card the write adds, and the attachments it asks for"
+                  (let [added (vec added-cards)
+                        cards (rec/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))]
+                    (u.rec/every-or-failing :unreadable
+                                            #(let [card (get cards (:id %))]
+                                               (and (mi/can-read? card) (attachments-readable? card % (:id actor))))
+                                            added)))
+
+  (parameters-need-feature []
+    "the write adds subscription parameters only with the dashboard-subscription-filters feature"
+    (or (empty? added-parameters)
+        (boolean (premium-features/enable-dashboard-subscription-filters?))))
+
+  (parameters-known [parameters-need-feature]
+    "each parameter the write adds is a parameter of the subscription's dashboard"
+    (let [added (vec (sort added-parameters))]
+      (or (empty? added)
+          (nil? dashboard-id)
+          (let [known (into #{} (map (comp str :id)) (:parameters (rec/fetch pulse.db/dashboards-by-id dashboard-id)))]
+            (or (every? known added)
+                {:unknown (vec (remove known added)) :known (vec (sort known))}))))))
+
 ;;; ------------------------------------------- Subscription write -------------------------------------------
 
 (rec/defproven SubscriptionWrite
-               [actor stored existing claimed-emails persist?]
+               [actor stored existing claimed-emails]
   delivery/delivery
   (actor [] actor)
   (destinations [] (destinations (stored/stored->map stored)))
@@ -94,12 +151,18 @@
   delivery/emails
   (added-emails [] (delivery/added-emails (destinations (stored/stored->map stored)) (some-> existing destinations)))
 
+  subscription-content
+  (actor [] actor)
+  (claimed-emails [] claimed-emails)
+  (added-cards [] (delivery/added card-keys (stored/stored->map stored) existing))
+  (added-parameters [] (delivery/added parameter-ids (stored/stored->map stored) existing))
+  (dashboard-id [] (:dashboard_id (stored/stored->map stored)))
+
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (stored [] (u.rec/sealed-row-of? StoredPulse stored))
   (existing [] (or (nil? existing) (map? existing)))
   (claimed-emails [] (map? claimed-emails))
-  (persist? [] (boolean? persist?))
 
   ^::u.rec/permission
   (may-subscribe []
@@ -116,39 +179,21 @@
   ^::u.rec/not-found
   (dashboard-on-file []
                      "a new subscription's dashboard exists"
-                     (let [id (new-dashboard-id stored existing persist?)]
+                     (let [id (new-dashboard-id stored existing)]
                        (or (nil? id) (some? (rec/fetch pulse.db/dashboards-by-id id)))))
 
   ^::u.rec/permission
   (dashboard-readable [dashboard-on-file]
                       "the actor can read a new subscription's dashboard"
-                      (let [id (new-dashboard-id stored existing persist?)]
+                      (let [id (new-dashboard-id stored existing)]
                         (or (nil? id) (boolean (mi/can-read? (rec/fetch pulse.db/dashboards-by-id id))))))
-
-  ^::u.rec/not-found
-  (cards-on-file []
-                 "each card the write adds exists"
-                 (let [ids   (vec (distinct (map :id (delivery/added card-keys (stored/stored->map stored) existing))))
-                       cards (rec/fetch-each pulse.db/cards-by-id ids)]
-                   (every? #(some? (get cards %)) ids)))
-
-  ^::u.rec/permission
-  (cards-readable [cards-on-file]
-                  "the actor can read each card the write adds, and the attachments it asks for"
-                  (let [added (vec (delivery/added card-keys (stored/stored->map stored) existing))
-                        cards (rec/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))]
-                    (u.rec/every-or-failing :unreadable
-                                            #(let [card (get cards (:id %))]
-                                               (and (mi/can-read? card) (attachments-readable? card % (:id actor))))
-                                            added)))
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
                        "the actor may write the collection of a new subscription with no dashboard, and the old and the new collection
                        when an update moves one"
                        (let [{:keys [collection_id dashboard_id] :as pulse} (stored/stored->map stored)]
-                         (or (not persist?)
-                             (some? dashboard_id)
+                         (or (some? dashboard_id)
                              (if existing
                                (try
                                  (collection/check-allowed-to-change-collection existing (select-keys pulse [:collection_id]))
@@ -175,31 +220,35 @@
                           (not (premium-features/enable-advanced-permissions?))
                           (empty? (delivery/added recipient-keys (stored/stored->map stored) existing))
                           (true? (:is_superuser actor))
-                          (boolean (perms/current-user-has-application-permissions? :subscription))))
+                          (boolean (perms/current-user-has-application-permissions? :subscription)))))
+
+;;; ------------------------------------------------ Test send ------------------------------------------------
+
+(rec/defproven TestSend
+               [actor pulse]
+  delivery/delivery
+  (actor [] actor)
+  (destinations [] (destinations pulse))
+  (existing-destinations [] nil)
+
+  delivery/emails
+  (added-emails [] (delivery/added-emails (destinations pulse) nil))
+
+  subscription-content
+  (actor [] actor)
+  (claimed-emails [] (claimed-emails (:channels pulse)))
+  (added-cards [] (set (card-keys pulse)))
+  (added-parameters [] (set (parameter-ids pulse)))
+  (dashboard-id [] (:dashboard_id pulse))
+
+  rec/checks
+  (actor [] (and (map? actor) (pos-int? (:id actor))))
+  (pulse [] (map? pulse))
 
   ^::u.rec/permission
-  (claimed-emails-match [delivery/recipients-visible]
-                        "the address the request gives for a user is that user's address"
-                        (let [ids (vec (keys claimed-emails))]
-                          (or (empty? ids)
-                              (let [emails (rec/fetch-each pulse.db/user-emails-by-id ids)]
-                                (u.rec/every-or-failing :mismatched #(= (get claimed-emails %) (get emails %)) ids)))))
-
-  (parameters-need-feature []
-    "the write adds subscription parameters only with the dashboard-subscription-filters feature"
-    (or (empty? (delivery/added parameter-ids (stored/stored->map stored) existing))
-        (boolean (premium-features/enable-dashboard-subscription-filters?))))
-
-  (parameters-known [parameters-need-feature]
-    "each parameter the write adds is a parameter of the subscription's dashboard"
-    (let [pulse (stored/stored->map stored)
-          added (vec (sort (delivery/added parameter-ids pulse existing)))
-          id    (:dashboard_id pulse)]
-      (or (empty? added)
-          (nil? id)
-          (let [known (into #{} (map (comp str :id)) (:parameters (rec/fetch pulse.db/dashboards-by-id id)))]
-            (or (every? known added)
-                {:unknown (vec (remove known added)) :known (vec (sort known))}))))))
+  (may-subscribe []
+                 "the actor holds the permission to subscribe"
+                 (boolean (models.notification/may-subscribe?))))
 
 ;;; ------------------------------------------ Change of an address list ------------------------------------------
 
@@ -216,8 +265,8 @@
 ;;; ---------------------------------------------------- Drafts ----------------------------------------------------
 
 (def messages
-  "Translated messages for the checks of [[SubscriptionWrite]], [[ChannelEmailChange]] and the stored subscription
-  types, by check id: each a fn of the check's failure data."
+  "Translated messages for the checks of [[SubscriptionWrite]], [[TestSend]], [[ChannelEmailChange]] and the stored
+  subscription types, by check id: each a fn of the check's failure data."
   (merge stored/messages
          delivery/messages
          {::cards-on-file              (fn [_] (tru "A question in the subscription was not found."))
@@ -228,31 +277,29 @@
           ::parameters-known           (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (first unknown)))
           ::dashboard-unchanged        (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))}))
 
-(defn- claimed-emails
-  "A map from user id to the email address that `channels`, channels in the API's shape, give for that user."
-  [channels]
-  (into {}
-        (for [channel channels
-              {:keys [id email]} (:recipients channel)
-              :when (and id email)]
-          [id email])))
-
 (defn write-draft
   "A draft of the current user's write of `pulse`, a subscription in the API's shape (see
   [[metabase.pulse.stored/stored-pulse-draft]]), over `existing`, the hydrated existing subscription (nil on create).
-  `persist?` is false for a test send. `request-channels` are the channels the request gives, whose addresses for
-  users are checked against the users' own. The stored subscription in the draft is sealed: throws an HTTP error when
-  it fails a check."
-  [pulse existing persist? request-channels]
+  `request-channels` are the channels the request gives, whose addresses for users are checked against the users' own.
+  The stored subscription in the draft is sealed: throws an HTTP error when it fails a check."
+  [pulse existing request-channels]
   (assoc (rec/draft SubscriptionWrite)
          ::actor          (models.notification/current-viewer)
          ::stored         (u.rec/seal-all! (stored/stored-pulse-draft pulse) messages)
          ::existing       existing
-         ::claimed-emails (claimed-emails request-channels)
-         ::persist?       persist?))
+         ::claimed-emails (claimed-emails request-channels)))
+
+(defn test-draft
+  "A draft of the current user's [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id
+  (placeholder and iframe cards) have no card to check."
+  [pulse]
+  (assoc (rec/draft TestSend)
+         ::actor (models.notification/current-viewer)
+         ::pulse pulse))
 
 (defn seal!
-  "The sealed value of `draft`, a draft of [[SubscriptionWrite]]. Throws an HTTP error when a check fails."
+  "The sealed value of `draft`, a draft of [[SubscriptionWrite]] or [[TestSend]]. Throws an HTTP error when a check
+  fails."
   [draft]
   (u.rec/seal! draft messages))
 
@@ -270,6 +317,11 @@
   "The stored subscription `write` writes."
   [write]
   (::stored write))
+
+(defn tested-pulse
+  "The subscription that the [[TestSend]] `send` sends."
+  [send]
+  (::pulse send))
 
 (defn existing
   "The existing subscription `write` replaces, or nil when `write` creates one."
