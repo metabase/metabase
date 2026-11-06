@@ -24,7 +24,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
-   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
    [metabase.parameters.schema :as parameters.schema]
@@ -218,51 +217,9 @@
   "Schema for functions accepting either a `HybridPulseCard`, `CardRef`, or `CardBase`."
   [:or HybridPulseCard CardRef CardBase])
 
-(def ^:private RecipientInput
-  "One entry of `PulseChannelInput`'s `:recipients`: either a Metabase User (by `:id`) or a raw email address."
-  [:map {:closed true}
-   [:id    {:optional true} ms/PositiveInt]
-   [:email {:optional true} :string]])
-
-(def ^:private PulseChannelInput
-  "A PulseChannel as [[update-notification-channels!]]/[[create-pulse!]] accept it: a subset of `::pulse-channel`
-  columns (`:id`/`:pulse_id` filled in server-side when absent) plus `:recipients`."
-  [:map {:closed true}
-   [:id             {:optional true} ms/PositiveInt]
-   [:channel_type   {:optional true} [:or :keyword :string]]
-   [:channel_id     {:optional true} [:maybe ms/PositiveInt]]
-   [:details        {:optional true} ::pulse.schema/pulse-channel.details]
-   [:enabled        {:optional true} :boolean]
-   [:pulse_id       {:optional true} ::lib.schema.id/pulse]
-   [:entity_id      {:optional true} [:maybe :string]]
-   [:recipients     {:optional true} [:maybe [:sequential [:or RecipientInput :metabase.users.schema/user]]]]
-   [:schedule_type  {:optional true} [:or :keyword :string]]
-   [:schedule_day   {:optional true} [:maybe :string]]
-   [:schedule_hour  {:optional true} [:maybe :int]]
-   [:schedule_frame {:optional true} [:maybe [:or :keyword :string]]]
-   [:created_at     {:optional true} ms/TemporalInstant]
-   [:updated_at     {:optional true} ms/TemporalInstant]])
-
-(def ^:private UpdateNotificationInput
-  "What [[update-notification!]] accepts: the keys of a Pulse/Alert to update, all optional except `:id`."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:name                {:optional true} ms/NonBlankString]
-   [:alert_condition     {:optional true} AlertConditions]
-   [:alert_above_goal    {:optional true} boolean?]
-   [:alert_first_only    {:optional true} boolean?]
-   [:skip_if_empty       {:optional true} boolean?]
-   [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
-   [:collection_position {:optional true} [:maybe ms/PositiveInt]]
-   [:cards               {:optional true} [:sequential CoercibleToCardRef]]
-   [:channels            {:optional true} [:sequential PulseChannelInput]]
-   [:archived            {:optional true} boolean?]
-   [:parameters          {:optional true} [:maybe [:sequential ::pulse.schema/pulse.parameter]]]])
-
 (def ^:private NotificationOrId
-  "A Pulse/Alert id, a full Pulse row, or [[update-notification!]]'s own argument map — the shapes
-  [[u/the-id]] is called with below."
-  [:or ms/PositiveInt ::pulse.schema/pulse UpdateNotificationInput])
+  "A Pulse id, or a Pulse row."
+  [:or ms/PositiveInt ::pulse.schema/pulse])
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
