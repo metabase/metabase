@@ -75,6 +75,9 @@
   :metabase/prefer-with-dynamic-fn-redefs                    {:level :warning}
   :metabase/t2-query-namespace                               {:level :warning}
   :metabase/t2-implicit-pk                                   {:level :warning}
+  ;; A Toucan 2 write of a model in `:models` outside a gate (`metabase.util.recognitum.malli/defn` with a
+  ;; recognitum-typed parameter). See `hooks.metabase.toucan.proven-write`.
+  :metabase/unproven-write                                   {:level :error, :models #{}}
   ;; App-DB query hygiene: a value reaching a value slot unmarked, and a query written as
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
@@ -685,28 +688,28 @@
    methodical.macros/defmethod                                                                                               hooks.metabase.toucan.table-name/lint-defmethod
    metabase.app-db.core/query                                                                                                hooks.metabase.toucan.db-ns/lint-query-call
    metabase.app-db.core/streaming-reducible-query                                                                            hooks.metabase.toucan.db-ns/lint-query-call
-   metabase.app-db.core/select-or-insert!                                                                                    hooks.metabase.toucan.db-ns/lint-query-call
-   metabase.app-db.core/update-or-insert!                                                                                    hooks.metabase.toucan.db-ns/lint-query-call
+   metabase.app-db.core/select-or-insert!                                                                                    hooks.metabase.toucan.proven-write/lint-write-call
+   metabase.app-db.core/update-or-insert!                                                                                    hooks.metabase.toucan.proven-write/lint-write-call
    metabase.app-db.core/current-timestamp-string                                                                             hooks.metabase.toucan.db-ns/lint-query-call
    metabase.app-db.query/query                                                                                               hooks.metabase.toucan.db-ns/lint-query-call
    metabase.app-db.query/streaming-reducible-query                                                                           hooks.metabase.toucan.db-ns/lint-query-call
-   metabase.app-db.query/select-or-insert!                                                                                   hooks.metabase.toucan.db-ns/lint-query-call
-   metabase.app-db.query/update-or-insert!                                                                                   hooks.metabase.toucan.db-ns/lint-query-call
+   metabase.app-db.query/select-or-insert!                                                                                   hooks.metabase.toucan.proven-write/lint-write-call
+   metabase.app-db.query/update-or-insert!                                                                                   hooks.metabase.toucan.proven-write/lint-write-call
    metabase.app-db.query/current-timestamp-string                                                                            hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/count                                                                                                        hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/delete!                                                                                                      hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/exists?                                                                                                      hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/insert!                                                                                                      hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/insert-returning-instance!                                                                                   hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/insert-returning-instances!                                                                                  hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/insert-returning-pk!                                                                                         hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/insert-returning-pks!                                                                                        hooks.metabase.toucan.db-ns/lint-query-call
+   toucan2.core/insert!                                                                                                      hooks.metabase.toucan.proven-write/lint-write-call
+   toucan2.core/insert-returning-instance!                                                                                   hooks.metabase.toucan.proven-write/lint-write-call
+   toucan2.core/insert-returning-instances!                                                                                  hooks.metabase.toucan.proven-write/lint-write-call
+   toucan2.core/insert-returning-pk!                                                                                         hooks.metabase.toucan.proven-write/lint-write-call
+   toucan2.core/insert-returning-pks!                                                                                        hooks.metabase.toucan.proven-write/lint-write-call
    toucan2.core/query                                                                                                        hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/query-one                                                                                                    hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/reducible-query                                                                                              hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/reducible-select                                                                                             hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/reducible-update                                                                                             hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/reducible-update-returning-pks                                                                               hooks.metabase.toucan.db-ns/lint-query-call
+   toucan2.core/reducible-update                                                                                             hooks.metabase.toucan.proven-write/lint-write-call
+   toucan2.core/reducible-update-returning-pks                                                                               hooks.metabase.toucan.proven-write/lint-write-call
    toucan2.core/save!                                                                                                        hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/select                                                                                                       hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/select-fn->fn                                                                                                hooks.metabase.toucan.db-ns/lint-query-call
@@ -720,8 +723,8 @@
    toucan2.core/select-pk->fn                                                                                                hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/select-pks-set                                                                                               hooks.metabase.toucan.db-ns/lint-query-call
    toucan2.core/select-pks-vec                                                                                               hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/update!                                                                                                      hooks.metabase.toucan.db-ns/lint-query-call
-   toucan2.core/update-returning-pks!                                                                                        hooks.metabase.toucan.db-ns/lint-query-call
+   toucan2.core/update!                                                                                                      hooks.metabase.toucan.proven-write/lint-write-call
+   toucan2.core/update-returning-pks!                                                                                        hooks.metabase.toucan.proven-write/lint-write-call
    metabase.lib.test-util.macros/$ids                                                                                        hooks.metabase.test.data/$ids
    metabase.lib.test-util.macros/mbql-query                                                                                  hooks.metabase.test.data/mbql-query
    metabase.lib.test-util.macros/mbql-5-query                                                                                hooks.metabase.test.data/mbql-query
@@ -837,6 +840,7 @@
    metabase.util.malli/defn                                                                                                  hooks.clojure.core.def/lint-dynamic
    metabase.util.malli/defn-                                                                                                 hooks.clojure.core.def/lint-dynamic
    metabase.util.recognitum.malli/defproven                                                                                  hooks.metabase.util.recognitum.malli/defproven
+   metabase.util.recognitum.malli/defn                                                                                       hooks.metabase.util.recognitum.malli/gate-defn
    metabase.util.match/match-one                                                                                             hooks.metabase.util.match/match-one
    metabase.util.match/match-many                                                                                            hooks.metabase.util.match/match-many
    metabase.util.match/matches?                                                                                              hooks.metabase.util.match/matches?
@@ -993,6 +997,7 @@
     ;; `:metabase/prefer-with-dynamic-fn-redefs` already covers.
     :metabase/discourage-dynamic-vars                    {:level :off}
     :metabase/t2-query-namespace                         {:level :off}
+    :metabase/unproven-write                             {:level :off}
     :metabase/test-helpers-use-non-thread-safe-functions {:level :warning} ; more config in `.clj-kondo/config/test-helpers/config.edn`
 
     :discouraged-var

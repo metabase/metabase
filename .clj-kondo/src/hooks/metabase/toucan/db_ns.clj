@@ -23,7 +23,7 @@
            (= ns-str (str (modules/module-ns-prefix (:metabase/modules config) module) ".db")))
          (re-matches driver-db-namespace ns-str)))))
 
-(defn- test-file?
+(defn test-file?
   "Whether `filename` is in a test source tree. Test namespaces are exempt through the `test-namespaces` group in
   `config.edn`, but helper namespaces like `metabase.sso.test-helpers` don't match that group's pattern."
   [filename]
@@ -449,10 +449,11 @@
 
 (defn lint-query-call
   "Register a `:metabase/t2-query-namespace` finding when a Toucan 2 query call appears outside a `<module>.db`
-  namespace."
+  namespace, unless `input` holds `:metabase/gated-proven-write?` (see [[hooks.metabase.toucan.proven-write]])."
   [{:keys [node ns filename] :as input}]
   (lint-implicit-pk! node)
   (when (and ns
+             (not (:metabase/gated-proven-write? input))
              (not (db-namespace? (modules/config input) ns))
              (not (test-file? filename)))
     (let [fn-node (first (:children node))]
