@@ -148,6 +148,21 @@
 
 ;;; ---------------------------------------------- Notification write ----------------------------------------------
 
+(defn- may-edit?
+  "Whether `actor` may edit `existing`, a stored notification whose card is `card` (nil when it has none): an admin,
+  or its creator with subscription permission who can read its payload."
+  [actor existing card]
+  (or (true? (:is_superuser actor))
+      (and (= (:id actor) (:creator_id existing))
+           (models/may-subscribe?)
+           (models/payload-readable? existing card))))
+
+(defn current-user-may-edit?
+  "Whether the current user may edit `existing`, a stored notification. An edit also needs the new payload readable."
+  [existing]
+  (let [id (card-id existing)]
+    (may-edit? (current-actor) existing (when id (get (notification.db/cards-by-id [id]) id)))))
+
 (defn- new-creator
   "The creator `notification` names when it differs from `existing`'s, or nil."
   [notification existing]
@@ -248,9 +263,7 @@
                    readable? (fn [n] (models/payload-readable? n (get cards (card-id n))))]
                (or (true? (:is_superuser actor))
                    (if existing
-                     (and (= (:id actor) (:creator_id existing))
-                          (models/may-subscribe?)
-                          (readable? existing)
+                     (and (may-edit? actor existing (get cards (card-id existing)))
                           (readable? new))
                      (and (readable? new)
                           (models/may-subscribe?))))))

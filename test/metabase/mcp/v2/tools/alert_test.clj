@@ -893,7 +893,15 @@
           (is (= not-found
                  (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method    "update"
                                                                               :id        (:id notification)
-                                                                              :condition {:type "goal_above"}})))))))))))
+                                                                              :condition {:type "goal_above"}})))))))
+        (testing "an edit whose stored notification also fails a check is still not found"
+          (mt/when-ee-evailable
+           (mt/with-premium-features #{:email-allow-list}
+             (mt/with-temporary-setting-values [subscription-allowed-domains "example.com"]
+               (is (= not-found
+                      (norm (tool-error (call-tool! :rasta v2.tu/all-scopes (wire {:method     "update"
+                                                                                   :id         (:id notification)
+                                                                                   :recipients ["someone@notallowed.com"]}))))))))))))))
 
 (deftest ^:parallel scope-gating-test
   (let [args (wire {:method "update" :id 13371337 :active false})]

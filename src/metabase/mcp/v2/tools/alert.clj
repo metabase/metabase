@@ -327,17 +327,18 @@
 
    GHY-4217: unreadable, unwritable, and nonexistent all collapse to the same not-found. A
    recipient can read an alert without being able to edit it, so answering that case with a 403
-   would tell targets apart from strangers — an existence oracle. Unreadable and nonexistent are
-   answered here; unwritable is the write's `may-write` check, which [[update!]] answers the same
-   way, so every *other* 403 — a disallowed email domain, a channel template the caller can't
-   write — keeps its real message."
+   would tell targets apart from strangers — an existence oracle. All three are answered here,
+   before the edit is checked, so every *other* 403 — a disallowed email domain, a channel
+   template the caller can't write — keeps its real message."
   [id]
   (when-not (int? id)
     (common/throw-teaching-error (message/msg ["Alerts take a numeric id — they have no entity_id."])))
-  (let [notification (mcp.db/notification-by-payload-type id :notification/card)]
-    (when-not (and notification (mi/can-read? notification))
+  (let [notification (mcp.db/notification-by-payload-type id :notification/card)
+        existing     (when (and notification (mi/can-read? notification))
+                       (notification.api/get-notification id))]
+    (when-not (and existing (notification.write/current-user-may-edit? existing))
       (common/throw-not-found :alert id))
-    (notification.api/get-notification id)))
+    existing))
 
 (defn- update!
   [id {:keys [condition schedule active] :as args}]
