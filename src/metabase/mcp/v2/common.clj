@@ -16,7 +16,8 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms])
+   [metabase.util.malli.schema :as ms]
+   [recognitum.core :as rec])
   (:import
    (org.apache.commons.text.similarity LevenshteinDistance)))
 
@@ -271,6 +272,14 @@
   "Throw the [[not-found-error]] for `model` and `id`."
   [model id]
   (throw (not-found-error model id)))
+
+(defn seal-or-throw
+  "The sealed value of `draft` when every check passes, else throws `(->error report)` for the failure report."
+  [draft ->error]
+  (let [report (rec/check draft rec/every)]
+    (if (true? report)
+      (rec/seal draft)
+      (throw (->error report)))))
 
 (defn- status-code->error-code
   [status-code]

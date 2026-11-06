@@ -32,7 +32,6 @@
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
-   [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -178,10 +177,7 @@
 (defn- seal-write
   "The sealed alert write of `draft`, or throws [[mcp-error]] for alert `id` (nil on create)."
   [draft id]
-  (let [report (rec/check draft rec/every)]
-    (if (true? report)
-      (rec/seal draft)
-      (throw (mcp-error report id)))))
+  (common/seal-or-throw draft #(mcp-error % id)))
 
 ;;; --------------------------------------------------- handlers ---------------------------------------------------
 

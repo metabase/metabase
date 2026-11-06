@@ -659,9 +659,9 @@
   (t2/select-one [:model/User :id :first_name :last_name :email] :id [:auto/param user-id]))
 
 (mu/defn users-by-id
-  "A map of ID to User (`:id`, `:is_active`, `:is_superuser`, `:tenant_id`) for `user-ids`."
+  "A map of ID to User (`:id`, `:email`, `:is_active`, `:is_superuser`, `:tenant_id`) for `user-ids`."
   [user-ids :- [:sequential ::lib.schema.id/user]]
-  (t2/select-fn->fn :id identity [:model/User :id :is_active :is_superuser :tenant_id] :id [:in user-ids]))
+  (t2/select-fn->fn :id identity [:model/User :id :email :is_active :is_superuser :tenant_id] :id [:in user-ids]))
 
 (mu/defn cards-by-id
   "A map of ID to Card for `card-ids`."
