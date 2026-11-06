@@ -1123,8 +1123,7 @@
 
 (mrec/defn insert-recipient!
   "Insert the recipient row value `recipient` into the NotificationHandler with `handler-id`."
-  [recipient  :- RecipientRow
-   handler-id :- ms/PositiveInt]
+  [recipient :- RecipientRow handler-id]
   (t2/insert! :model/NotificationRecipient (assoc (row recipient) :notification_handler_id handler-id)))
 
 (mrec/defn update-creators!
