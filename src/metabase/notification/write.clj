@@ -258,7 +258,7 @@
     "an edit keeps the notification's payload type"
     (or (nil? existing)
         (= (keyword (:payload_type existing))
-           (keyword (::models/payload_type (::models/notification notification))))))
+           (::models/payload_type (::models/notification notification)))))
 
   (no-internal-templates []
     "a handler's inline template is not one of Metabase's internal templates"

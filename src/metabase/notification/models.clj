@@ -524,8 +524,8 @@
   (channel [] (map? channel))
   (email-recipients-are-addresses []
     "an email handler's raw-value recipients are email addresses"
-    (or (not= :channel/email (keyword (::channel_type handler)))
-        (let [values (keep (fn [r] (when (= :notification-recipient/raw-value (keyword (::type r)))
+    (or (not= :channel/email (::channel_type handler))
+        (let [values (keep (fn [r] (when (= :notification-recipient/raw-value (::type r))
                                      (:value (::details r))))
                            recipients)]
           (or (every? u/email? values)
@@ -533,7 +533,7 @@
   (inline-template-matches-channel-type []
     "the handler's inline template is for the handler's channel type"
     (rec/when-extant template
-                     (= (keyword (::channel_type handler)) (keyword (:channel_type template))))))
+                     (= (::channel_type handler) (keyword (:channel_type template))))))
 
 (rec/defproven StoredNotification
                [notification ^:optional payload subscriptions handlers]
@@ -544,7 +544,7 @@
   (handlers [] (and (sequential? handlers) (every? #(sealed-row-of? StoredHandler %) handlers)))
   (payload-matches-payload-type []
     "a card notification has card settings, and no other notification has them"
-    (= (= :notification/card (keyword (::payload_type notification)))
+    (= (= :notification/card (::payload_type notification))
        (rec/extant? payload))))
 
 (def ^:private row-types

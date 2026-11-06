@@ -148,7 +148,8 @@
 
 (mu/defn create-notification! :- ::models.notification/FullyHydratedNotification
   "Create a notification as the current user, with hydration, email notifications, and event publishing. Throws an
-  HTTP error when a check of the write fails; its ex-data's `:failures` maps each failed check to its failure data."
+  HTTP error when a check fails; its ex-data's `:failures` maps the failed checks of the first failed value to their
+  failure data."
   [notification-info :- ::CreateNotificationParams]
   (let [write        (notification.write/seal-write! notification-info nil)
         notification (models.notification/hydrate-notification
@@ -238,8 +239,8 @@
 (mu/defn update-notification!
   "Update notification `id` from `body` as the current user, with post-update side effects, and return the updated
   hydrated notification. `body` is a whole notification, not a patch: the update spec deletes the subscription and
-  handler rows it doesn't find there. Throws an HTTP error when a check of the write fails; its ex-data's
-  `:failures` maps each failed check to its failure data."
+  handler rows it doesn't find there. Throws an HTTP error when a check fails; its ex-data's `:failures`
+  maps the failed checks of the first failed value to their failure data."
   [id   :- ms/PositiveInt
    body :- ::NotificationApiUpdateInput]
   (let [existing-notification (get-notification id)
