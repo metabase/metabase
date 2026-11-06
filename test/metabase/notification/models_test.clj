@@ -115,15 +115,15 @@
                                                                                  :notification_id n-id})]
         (is (some? (t2/select-one :model/NotificationSubscription :id sub-id)))))
     (testing "fail if type is system event but event-name is nil"
-      (is (thrown-with-msg? Exception #"Invalid"
+      (is (thrown-with-msg? Exception #"not valid for its type"
                             (notification.tu/insert-row! :model/NotificationSubscription {:type            :notification-subscription/system-event
                                                                                           :notification_id n-id}))))
     (testing "fail if type is cron but cron_schedule is nil"
-      (is (thrown-with-msg? Exception #"Invalid"
+      (is (thrown-with-msg? Exception #"not valid for its type"
                             (notification.tu/insert-row! :model/NotificationSubscription {:type            :notification-subscription/cron
                                                                                           :notification_id n-id}))))
     (testing "fail if type is system event but has cron_schedule"
-      (is (thrown-with-msg? Exception #"Invalid"
+      (is (thrown-with-msg? Exception #"not valid for its type"
                             (notification.tu/insert-row! :model/NotificationSubscription {:type            :notification-subscription/system-event
                                                                                           :event_name      :event/card-create
                                                                                           :cron_schedule   "0 * * * * ? *"
@@ -230,7 +230,7 @@
   (testing "can't create a handler with a template that has different channel type"
     (mt/with-temp [:model/Channel         chn-1  {:type    :channel/slack}
                    :model/ChannelTemplate tmpl-1 notification.tu/channel-template-email-with-handlebars-body]
-      (is (thrown-with-msg? Exception #"Channel type and template type mismatch"
+      (is (thrown-with-msg? Exception #"The template is for a different channel than the destination."
                             (notification.tu/insert-row! :model/NotificationHandler {:channel_type :channel/slack
                                                                                      :channel_id   (:id chn-1)
                                                                                      :template_id  (:id tmpl-1)})))))
@@ -241,7 +241,7 @@
                    :model/NotificationHandler handler    {:channel_type    :channel/slack
                                                           :notification_id (:id noti)
                                                           :template_id     (:id slack-tmpl)}]
-      (is (thrown-with-msg? Exception #"Channel type and template type mismatch"
+      (is (thrown-with-msg? Exception #"The template is for a different channel than the destination."
                             (notification.tu/update-row! :model/NotificationHandler (:id handler) {:template_id (:id email-tmpl)}))))))
 
 (deftest notification-recipient-types-test
@@ -257,15 +257,15 @@
           (is (some? (insert! {:type :notification-recipient/user
                                :user_id (mt/user->id :rasta)}))))
         (testing "fail without user_id"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type :notification-recipient/user}))))
         (testing "fail if has group_id"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type                 :notification-recipient/user
                                           :user_id              (mt/user->id :rasta)
                                           :permissions_group_id 1}))))
         (testing "fail if has details"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type    :notification-recipient/user
                                           :user_id (mt/user->id :rasta)
                                           :details {:something :new}})))))
@@ -274,15 +274,15 @@
           (is (some? (insert! {:type                 :notification-recipient/group
                                :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)}))))
         (testing "fail without group_id"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type :notification-recipient/group}))))
         (testing "fail if has user_id"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type                 :notification-recipient/group
                                           :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)
                                           :user_id              1}))))
         (testing "fail if has details"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type                 :notification-recipient/group
                                           :permissions_group_id (t2/select-one-pk :model/PermissionsGroup)
                                           :details              {:something :new}})))))
@@ -291,20 +291,20 @@
           (is (some? (insert! {:type    :notification-recipient/raw-value
                                :details {:value "ngoc@metabase.com"}}))))
         (testing "fail if details does not match schema"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type    :notification-recipient/raw-value
                                           :details {:value "ngoc@metabase.com"
                                                     :extra true}}))))
         (testing "fail without value"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type :notification-recipient/raw-value}))))
         (testing "if has user_id"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type    :notification-recipient/raw-value
                                           :user_id 1
                                           :details {:value "ngoc@metabase.com"}}))))
         (testing "if has permissions_group_id"
-          (is (thrown-with-msg? Exception #"Invalid"
+          (is (thrown-with-msg? Exception #"not valid for its type"
                                 (insert! {:type                 :notification-recipient/raw-value
                                           :permissions_group_id 1
                                           :details              {:value "ngoc@metabase.com"}}))))))))

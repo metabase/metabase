@@ -87,7 +87,7 @@
     (-write! sealed)))
 
 (rec/defconcern permission
-  "Checks of the acting user's rights. A failure is a 403.")
+  "Checks of the actor's rights. A failure is a 403.")
 
 (rec/defconcern not-found
   "Checks that a referenced row exists. A failure is a 404.")

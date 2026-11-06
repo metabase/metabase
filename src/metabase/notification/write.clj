@@ -1,10 +1,11 @@
 (ns metabase.notification.write
   "A user's write of a notification. [[NotificationWrite]] holds the actor, the stored notification, and the existing
-  notification it replaces; its checks are the actor's rights, and the rules for what a write adds that
-  later events can make untrue of a stored notification (a Slack channel that exists, a recipient on a handler, a
-  goal line on the card). [[CreatorChange]] is an admin's change of a notification's creator."
+  notification (nil on create). Its checks are the actor's rights, and rules on what the write adds that later events
+  can make false (a Slack channel exists, a handler has a recipient, the card has a goal line). [[CreatorChange]] is
+  a change of a notification's creator, which only an admin may make."
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
    [metabase.api.common :as api]
    [metabase.channel.settings :as channel.settings]
    [metabase.models.interface :as mi]
@@ -20,7 +21,7 @@
 
 (set! *warn-on-reflection* true)
 
-;;; ------------------------------------------------ Recipients ------------------------------------------------
+;;; ------------------------------------------------- Actor -------------------------------------------------
 
 (defn current-actor
   "The current user as the `actor` of a write."
@@ -47,7 +48,7 @@
               (keep :user_id))
         (:handlers notification)))
 
-(defn- slack-destinations
+(defn- slack-targets
   [notification]
   (into #{} (comp (mapcat :recipients) (keep (comp :value :details))) (handlers-of notification :channel/slack)))
 
@@ -141,7 +142,7 @@
          ::card_id      (some-> notification :payload :card_id)))
 
 (defn creator-change-row
-  "The sealed Notification row a sealed [[CreatorChange]] writes."
+  "The Notification row value that the [[CreatorChange]] `change` writes."
   [change]
   (::notification change))
 
@@ -181,7 +182,7 @@
 
   ^::u.rec/permission
   (slack-allowed []
-                 "a user with row and column security, connection impersonation or a tenant adds no Slack destination"
+                 "a sandboxed, impersonated or tenant user adds no Slack target"
                  (or (empty? added-slack)
                      (true? (:is_superuser actor))
                      (and (nil? (:tenant_id (rec/fetch notification.db/users-by-id (:id actor))))
@@ -205,12 +206,12 @@
       (every-or-failing :inactive #(true? (:is_active (get users %))) added)))
 
   (slack-configured []
-    "Slack is configured, when the write adds a Slack destination"
+    "Slack is configured, when the write adds a Slack target"
     (or (empty? added-slack)
         (boolean (channel.settings/slack-configured?))))
 
   (slack-channels-known [slack-configured]
-    "each Slack destination the write adds is a channel or user Metabase knows"
+    "each Slack target the write adds is a channel or user Metabase knows"
     (every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %)) added-slack)))
 
 (rec/defproven NotificationWrite
@@ -223,7 +224,7 @@
   delivery
   (actor [] actor)
   (added-users [] (added user-recipient-ids (models/stored-notification->map notification) existing))
-  (added-slack [] (added slack-destinations (models/stored-notification->map notification) existing))
+  (added-slack [] (added slack-targets (models/stored-notification->map notification) existing))
   (added-channels [] (added channel-references (models/stored-notification->map notification) existing))
   (channel-ids [] (vec (keep :channel_id (:handlers (models/stored-notification->map notification)))))
 
@@ -290,20 +291,21 @@
               true))))))
 
 (def messages
-  "Translated messages for the checks of [[NotificationWrite]] and [[CreatorChange]], for [[u.rec/seal!]]."
+  "Translated messages for the checks of [[NotificationWrite]], [[CreatorChange]] and the stored notification types, by
+  check id: each a fn of the check's failure data."
   (merge models/messages
          {::creator-change-allowed   (fn [_] (tru "Only admins can change a notification''s creator."))
           ::creator-active           (fn [_] (tru "The new creator must be an active user."))
           ::creator-can-read-card    (fn [_] (tru "The new creator must be able to view the alert''s question."))
-          ::payload-type-unchanged   (fn [_] (tru "Update payload_type is not allowed."))
-          ::no-internal-templates    (fn [_] (tru "invalid template"))
+          ::payload-type-unchanged   (fn [_] (tru "You can''t change the type of a notification."))
+          ::no-internal-templates    (fn [_] (tru "A destination can''t use one of Metabase''s internal templates."))
           ::channels-on-file         (fn [_] (tru "Channel not found."))
           ::slack-allowed            (fn [_] (tru "You can''t send to Slack."))
           ::recipients-visible       (fn [_] (tru "You can''t add one of these recipients."))
           ::recipients-active        (fn [_] (tru "A recipient is not an active user."))
           ::slack-configured         (fn [_] (tru "Slack is not configured."))
-          ::slack-channels-known     (fn [{:keys [unknown]}] (tru "Unknown Slack channel: {0}" (pr-str unknown)))
-          ::handlers-have-recipients (fn [_] (tru "An email or Slack handler needs at least one recipient."))
+          ::slack-channels-known     (fn [{:keys [unknown]}] (tru "Unknown Slack channel: {0}" (str/join ", " unknown)))
+          ::handlers-have-recipients (fn [_] (tru "An email or Slack destination needs at least one recipient."))
           ::goal-line                (fn [_] (tru "A goal alert needs a goal line on the question''s chart."))}))
 
 (defn seal!
@@ -314,8 +316,8 @@
 
 (defn write-draft
   "A draft of the current user's write of `notification`, a notification map in the API's shape, over `existing`, the
-  hydrated existing notification it replaces (nil on create). The draft holds the stored notification sealed; throws
-  an HTTP error when a check of the stored notification fails."
+  hydrated existing notification (nil on create). The stored notification in the draft is sealed: throws an HTTP
+  error when it fails a check."
   [notification existing]
   (assoc (rec/draft NotificationWrite)
          ::actor        (current-actor)

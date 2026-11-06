@@ -404,13 +404,13 @@
   (notification-card-schema {:with-id? false}))
 
 ;; ------------------------------------------------------------------------------------------------;;
-;;                                      Proven rows and trees                                      ;;
+;;                               Row types and stored notifications                                ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
 ;; Each table has a row type whose checks read only the row and reference data. A field's schema is its entry in the
-;; table's Malli schema above; the entries that depend on the row's type are one ordinary check. The parent keys
+;; table's Malli schema above; the entries that depend on the row's type are one check. The parent keys
 ;; `notification_id` and `notification_handler_id` are not fields: persistence assigns them. Production code writes
-;; these tables only in the gates below, which take sealed values (lint: `:metabase/unproven-write`).
+;; these tables only in the gates of `metabase.notification.db.write` (lint: `:metabase/unproven-write`).
 
 (mrec/defproven NotificationRow {:columns-of (into [:map {}] (notification-entries {:with-id? true}))}
   [^:optional id
@@ -586,23 +586,51 @@
        (= :notification/card (keyword (:payload_type notification)))
        (assoc ::payload (row-draft NotificationCardRow (or payload {})))))))
 
+(defn- explanation-text
+  "`data`, a humanized Malli explanation, as text for a user."
+  [data]
+  (cond
+    (map? data)
+    (str/join "; " (for [[k v] data] (str (name k) ": " (explanation-text v))))
+
+    (and (sequential? data) (every? string? data))
+    (str/join ", " data)
+
+    :else
+    (pr-str data)))
+
 (def messages
-  "Translated messages for the checks of the stored notification types, for [[u.rec/seal!]]."
+  "Translated messages for the checks of the stored notification types, by check id: each a fn of the check's failure
+  data."
   (merge u.cron/schedule-messages
          ;; the shape check of each column is named after it
          (into {}
                (for [type  (vals row-types)
                      check (rec/checks-of rec/shape type)]
-                 [check (fn [data] (tru "Invalid {0}: {1}" (name check) (pr-str data)))]))
-         {::template-matches-channel-type        (fn [_] (tru "Channel type and template type mismatch"))
-          ::inline-template-matches-channel-type (fn [_] (tru "Channel type and template type mismatch"))
-          ::channel-matches-channel-type         (fn [_] (tru "The handler''s channel type does not match its channel."))
-          ::email-domain-allowed                 (fn [{:keys [message]}] message)
-          ::email-recipients-are-addresses       (fn [{:keys [not-addresses]}]
-                                                   (tru "Not an email address: {0}" (str/join ", " not-addresses)))
-          ::payload-matches-payload-type         (fn [_] (tru "A card notification needs its card settings."))
-          ::payload-type-columns                 (fn [data] (tru "Invalid notification: {0}" (pr-str data)))
-          ::type-columns                         (fn [data] (tru "Invalid notification row: {0}" (pr-str data)))}))
+                 [check (fn [data] (tru "Invalid {0}: {1}" (name check) (explanation-text data)))]))
+         {::template-matches-channel-type
+          (fn [_] (tru "The template is for a different channel than the destination."))
+
+          ::inline-template-matches-channel-type
+          (fn [_] (tru "The template is for a different channel than the destination."))
+
+          ::channel-matches-channel-type
+          (fn [_] (tru "The destination''s channel type does not match its channel."))
+
+          ::email-domain-allowed
+          (fn [{:keys [message]}] message)
+
+          ::email-recipients-are-addresses
+          (fn [{:keys [not-addresses]}] (tru "Not an email address: {0}" (str/join ", " not-addresses)))
+
+          ::payload-matches-payload-type
+          (fn [_] (tru "A card notification needs its card settings."))
+
+          ::payload-type-columns
+          (fn [data] (tru "The notification is not valid for its type: {0}" (explanation-text data)))
+
+          ::type-columns
+          (fn [data] (tru "A schedule or recipient is not valid for its type: {0}" (explanation-text data)))}))
 
 (defn seal-stored-notification
   "Seal [[stored-notification-draft]] of `notification`, or throw an HTTP error for the first failed check."
@@ -768,9 +796,9 @@
 
 (defn recipient-visibility
   "A predicate on user ids: whether the current user may see that user among recipients ([[visible-recipient?]]). A
-  nil id, a recipient that is not a user, is visible. `user-ids` are the ids it will be asked about: their tenants
-  are read in one query, and none when the current user is a superuser or sandboxed or impersonated.
-  `known-tenant-ids` maps ids whose tenant the caller already has to that tenant; those are not read."
+  nil id, a recipient that is not a user, is visible. It reads the tenants of `user-ids` in one query, or none for a
+  superuser or a sandboxed or impersonated user; an id outside `user-ids` and `known-tenant-ids`, a map of user id
+  to tenant the caller already has, is judged as a user with no tenant."
   ([user-ids]
    (recipient-visibility user-ids {}))
   ([user-ids known-tenant-ids]
@@ -819,7 +847,7 @@
    (mi/can-read? (notification.db/notification pk))))
 
 (defmethod mi/can-write? :model/Notification
-  ;; superuser, or the creator with subscription permissions who can read the payload (as the write's `may-write`)
+  ;; superuser, or the creator with subscription permissions who can read the payload
   ([notification]
    (or
     (mi/superuser?)

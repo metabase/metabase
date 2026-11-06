@@ -29,7 +29,7 @@
                [cron]
   rec/checks
   (cron-parses []
-    "the schedule is a Quartz cron string"
+    "the schedule is a valid Quartz cron string"
     (and (string? cron) (CronExpression/isValidExpression cron)))
 
   (cron-fires [cron-parses]
@@ -41,7 +41,7 @@
     (fires-at-most-once-a-minute? cron)))
 
 (def schedule-messages
-  "Translated messages for the checks of [[schedule]], for [[metabase.util.recognitum/seal!]]."
+  "Translated messages for the checks of [[schedule]], by check id: each a fn of the check's failure data."
   {::cron-parses                (fn [_] (i18n/tru "The schedule is not a valid cron expression."))
    ::cron-fires                 (fn [_] (i18n/tru "The schedule never fires."))
    ::cron-at-most-once-a-minute (fn [_] (i18n/tru "The schedule fires more than once a minute."))})

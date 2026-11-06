@@ -155,9 +155,8 @@
                  card-id (u/qualified-name display))))
 
 (defn- mcp-error
-  "The exception for `report`, the failure report of an alert write, in priority order. On update of alert `id`, a
-  failed `may-write` is not found (see [[fetch-alert]]); `id` is nil on create, where there is no alert to hide. Then
-  the checks that teach a fix, then the write's HTTP error."
+  "The exception for `report`, the failure report of an alert write, by priority: on update of alert `id` (nil on
+  create), a failed `may-write` is not found; then a check with a teaching message; then the write's HTTP error."
   [report id]
   (let [failed (:failed report)
         data   #(get-in failed [% :data])]

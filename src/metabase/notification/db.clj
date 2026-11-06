@@ -1,7 +1,7 @@
 (ns metabase.notification.db
   "Application database queries for the notification module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
-  transactions, and the writes in the gates of `metabase.notification.models`, which take row values."
+  and transactions."
   (:require
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
@@ -309,7 +309,7 @@
   (t2/select-fn->fn :id identity :model/ChannelTemplate :id [:in template-ids]))
 
 (mu/defn channel-types
-  "A map of ID to `:type` for the Channels with `channel-ids`. A batched source for recognitum checks."
+  "A map of ID to `:type` for the Channels with `channel-ids`."
   [channel-ids :- [:sequential ms/PositiveInt]]
   (t2/select-fn->fn :id :type [:model/Channel :id :type] :id [:in channel-ids]))
 
@@ -659,13 +659,12 @@
   (t2/select-one [:model/User :id :first_name :last_name :email] :id [:auto/param user-id]))
 
 (mu/defn users-by-id
-  "A map of ID to User (`:id`, `:is_active`, `:is_superuser`, `:tenant_id`) for `user-ids`. A batched source for
-  recognitum checks."
+  "A map of ID to User (`:id`, `:is_active`, `:is_superuser`, `:tenant_id`) for `user-ids`."
   [user-ids :- [:sequential ::lib.schema.id/user]]
   (t2/select-fn->fn :id identity [:model/User :id :is_active :is_superuser :tenant_id] :id [:in user-ids]))
 
 (mu/defn cards-by-id
-  "A map of ID to Card for `card-ids`. A batched source for recognitum checks."
+  "A map of ID to Card for `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (t2/select-fn->fn :id identity :model/Card :id [:in card-ids]))
 

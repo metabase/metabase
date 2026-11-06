@@ -263,7 +263,7 @@
                    :creator_id))))
       (testing "a handler whose template has another channel type is a 400"
         (mt/with-temp [:model/ChannelTemplate {slack-tmpl-id :id} {:channel_type :channel/slack}]
-          (is (= "Channel type and template type mismatch"
+          (is (= "The template is for a different channel than the destination."
                  (mt/user-http-request :crowberto :post 400 "notification"
                                        {:payload      {:card_id card-id}
                                         :payload_type "notification/card"

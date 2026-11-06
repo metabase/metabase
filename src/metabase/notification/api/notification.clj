@@ -157,8 +157,8 @@
   (notification.write/write-draft notification nil))
 
 (mrec/defn create-notification!
-  "Create the notification that `write`, a write with no existing notification, writes, with email notifications and
-  event publishing, and return it hydrated."
+  "Create the notification of `write`, a write with no existing notification. Email its added recipients, publish the
+  create event, and return the notification hydrated."
   [write :- NotificationWrite]
   {:pre [(nil? (notification.write/existing write))]}
   (let [notification (models.notification/hydrate-notification
@@ -248,8 +248,8 @@
 
 (mu/defn update-draft
   "A draft of the current user's update of notification `id` to `body`. `body` is a whole notification, not a patch:
-  the update deletes the subscription and handler rows it doesn't find there. Throws an HTTP error when a check of the
-  stored notification fails."
+  the update deletes the subscription and handler rows it doesn't find there, but keeps the user recipients the
+  current user may not see. Throws an HTTP error when a check of the stored notification fails."
   [body :- ::NotificationApiUpdateInput
    id   :- ms/PositiveInt]
   (let [existing-notification (get-notification id)]
@@ -316,7 +316,7 @@
        (m/update-existing :subscriptions #(map (fn [x] (t2/instance :model/NotificationSubscription x)) %))))
 
 (mrec/defn send-unsaved-notification!
-  "Send the notification that `write`, a write with no existing notification, writes, without storing it."
+  "Send the notification of `write`, a write with no existing notification, without storing it."
   [write :- NotificationWrite]
   {:pre [(nil? (notification.write/existing write))]}
   (notification/send-notification!

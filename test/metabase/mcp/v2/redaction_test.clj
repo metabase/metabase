@@ -68,8 +68,9 @@
        (mapv :user_id)))
 
 (deftest redact-notification-hides-cross-tenant-recipients-test
-  (testing "GHY-4219: a non-superuser sees only the user recipients of their own tenant (none for a tenantless
-            caller), while raw email recipients — which have no tenant — always survive. Same rule as /api/pulse."
+  (testing "GHY-4219: a non-superuser sees only the user recipients of their own tenant (for a tenantless caller,
+            the tenantless users), while raw email recipients, which have no tenant, always survive. Same rule as
+            /api/pulse."
     (mt/with-temp [:model/Card {card-id :id} {}]
       (let [notification (card-notification card-id
                                             [same-tenant-recipient
