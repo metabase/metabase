@@ -105,14 +105,17 @@
   [{type-symbol :type}]
   (ns-resolve (the-ns (symbol (namespace type-symbol))) (symbol (name type-symbol))))
 
-(defn- status-code
+(defn- status-and-concern
+  "The status code of `report`, and a predicate on check ids: the checks that carry its concern (every check for a
+  400)."
   [report]
   (let [type   (report-class report)
         failed (failed-check-ids report)]
-    (cond
-      (some (rec/checks-of ::permission type) failed) 403
-      (some (rec/checks-of ::not-found type) failed)  404
-      :else                                           400)))
+    (or (some (fn [[concern status-code]]
+                (let [checks (rec/checks-of concern type)]
+                  (when (some checks failed) [status-code checks])))
+              [[::permission 403] [::not-found 404]])
+        [400 (constantly true)])))
 
 (defn- concern-message
   "Metabase's standard message for a failure with `status-code`, or nil."
@@ -129,21 +132,17 @@
   message, and a 400 is named by the failed check's doc. The ex-data's `:failures` maps each failed check to its
   failure data."
   [report messages]
-  (let [failed      (sort (failed-check-ids report))
-        status-code (status-code report)
+  (let [failed                (sort (failed-check-ids report))
         ;; the checks that carry the status's concern explain it, so their messages come first
-        concern     (case (long status-code)
-                      403 (rec/checks-of ::permission (report-class report))
-                      404 (rec/checks-of ::not-found (report-class report))
-                      (constantly true))
-        message-of  (fn [ids]
-                      (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) ids))
-        message     (or (message-of (filter concern failed))
-                        (concern-message status-code)
-                        (message-of (remove concern failed)))
-        fallback    (some (fn [id] (get-in report [:failed id :doc])) failed)]
+        [status-code concern] (status-and-concern report)
+        message-of            (fn [ids]
+                                (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) ids))
+        message               (or (message-of (filter concern failed))
+                                  (concern-message status-code)
+                                  (message-of (remove concern failed)))
+        fallback              (some (fn [id] (get-in report [:failed id :doc])) failed)]
     ;; only `:status-code` reaches an API client; the rest is for callers that translate the failure
-    (ex-info (or message (concern-message status-code) fallback (tru "Invalid value."))
+    (ex-info (or message fallback (tru "Invalid value."))
              {:status-code status-code
               :failures    (into {} (map (fn [[id {:keys [data]}]] [id data])) (:failed report))})))
 
