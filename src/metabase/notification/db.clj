@@ -313,17 +313,6 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (t2/select-fn->fn :id :type [:model/Channel :id :type] :id [:in channel-ids]))
 
-(mu/defn channel-template-channel-types
-  "A map of ID to `:channel_type` for the ChannelTemplates with `template-ids`. A batched source for recognitum
-  checks."
-  [template-ids :- [:sequential ms/PositiveInt]]
-  (t2/select-fn->fn :id :channel_type [:model/ChannelTemplate :id :channel_type] :id [:in template-ids]))
-
-(mu/defn channel-template-channel-type
-  "The `:channel_type` of the ChannelTemplate with `template-id`."
-  [template-id :- ms/PositiveInt]
-  (t2/select-one-fn :channel_type [:model/ChannelTemplate :channel_type] :id [:auto/param template-id]))
-
 (mu/defn insert-channel-template!
   "Insert `template` and return its ID."
   [template :- ChannelTemplateRow]

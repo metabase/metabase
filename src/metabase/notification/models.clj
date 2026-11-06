@@ -474,18 +474,17 @@
   rec/checks
   (template-matches-channel-type []
     "the handler's template is for the handler's channel type"
-    (or (not (rec/extant? template_id))
-        (nil? template_id)
-        (= (keyword channel_type)
-           (rec/fetch notification.db/channel-template-channel-types template_id))))
+    (rec/when-extant template_id
+                     (or (nil? template_id)
+                         (= channel_type (:channel_type (rec/fetch notification.db/channel-templates-by-id template_id))))))
   (channel-matches-channel-type []
     "the handler's channel is of the handler's channel type"
-    (or (not (rec/extant? channel_id))
-        (nil? channel_id)
-        ;; a channel that does not exist is the foreign key's to refuse
-        (let [channel-type (rec/fetch notification.db/channel-types channel_id)]
-          (or (nil? channel-type)
-              (= (keyword channel_type) channel-type))))))
+    (rec/when-extant channel_id
+                     (or (nil? channel_id)
+                         ;; a channel that does not exist is the foreign key's to refuse
+                         (let [channel-type (rec/fetch notification.db/channel-types channel_id)]
+                           (or (nil? channel-type)
+                               (= channel_type channel-type)))))))
 
 (mrec/defproven RecipientRow
                 [^:optional id :- (recipient-column :id)
