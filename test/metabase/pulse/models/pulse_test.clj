@@ -6,11 +6,15 @@
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.pulse.api :as pulse.api]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
+   [metabase.pulse.test-util :as pulse.tu]
+   [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
    [metabase.test.mock.util :refer [pulse-channel-defaults]]
    [metabase.util :as u]
+   [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -34,16 +38,17 @@
 ;; create a channel then select its details
 (defn- create-pulse-then-select!
   [pulse-name creator cards channels skip-if-empty? & [dashboard-id]]
-  (-> (models.pulse/create-pulse! cards channels
-                                  {:name          pulse-name
-                                   :creator_id    (u/the-id creator)
-                                   :skip_if_empty skip-if-empty?
-                                   :dashboard_id dashboard-id})
+  (-> (pulse.tu/create-pulse! {:name          pulse-name
+                               :creator_id    (u/the-id creator)
+                               :skip_if_empty skip-if-empty?
+                               :dashboard_id  dashboard-id
+                               :cards         cards
+                               :channels      channels})
       remove-uneeded-pulse-keys))
 
 (defn- update-pulse-then-select!
   [pulse]
-  (-> (models.pulse/update-pulse! pulse)
+  (-> (pulse.tu/update-pulse! pulse)
       remove-uneeded-pulse-keys))
 
 (def ^:private pulse-defaults
@@ -110,7 +115,7 @@
                               1 card-1
                               2 card-2
                               3 card-3))]
-                (models.pulse/update-notification-cards! pulse (map models.pulse/card->ref cards)))
+                (pulse.tu/update-pulse! {:id (u/the-id pulse) :cards (map models.pulse/card->ref cards)}))
               (when-let [card-ids (seq (t2/select-fn-set :card_id :model/PulseCard, :pulse_id (u/the-id pulse)))]
                 (t2/select-fn-set :name :model/Card, :id [:in card-ids])))]
       (doseq [[cards expected] {[]    nil
@@ -165,15 +170,15 @@
     (mt/with-temp [:model/Card card {:name "Test Card"}]
       (mt/with-model-cleanup [:model/Pulse]
         (mt/with-premium-features #{:audit-app}
-          (let [pulse (models.pulse/create-pulse! [(models.pulse/card->ref card)]
-                                                  [{:channel_type  :email
-                                                    :schedule_type :daily
-                                                    :schedule_hour 18
-                                                    :enabled       true
-                                                    :recipients    [{:email "foo@bar.com"}]}]
-                                                  {:name          "pulse-name"
-                                                   :creator_id    (mt/user->id :rasta)
-                                                   :skip_if_empty false})]
+          (let [pulse (pulse.tu/create-pulse! {:cards         [(models.pulse/card->ref card)]
+                                               :channels      [{:channel_type  :email
+                                                                :schedule_type :daily
+                                                                :schedule_hour 18
+                                                                :enabled       true
+                                                                :recipients    [{:email "foo@bar.com"}]}]
+                                               :name          "pulse-name"
+                                               :creator_id    (mt/user->id :rasta)
+                                               :skip_if_empty false})]
             (is (= {:topic    :subscription-create
                     :user_id  nil
                     :model    "Pulse"
@@ -497,7 +502,23 @@
             (is (not (mi/can-read? subscription)))
             (is (not (mi/can-write? subscription)))))))))
 
-(deftest create-permissions-test
+(defn- can-read-cards?
+  "Whether the current user can read `cards` and the attachments they ask for, as a new subscription of them."
+  [cards]
+  (-> {:name       "A subscription"
+       :cards      (mapv #(-> (select-keys % [:id :include_csv :include_xls])
+                              (update :include_csv boolean)
+                              (update :include_xls boolean)
+                              (assoc :dashboard_card_id nil))
+                         cards)
+       :channels   [{:enabled true :channel_type :email :schedule_type :hourly
+                     :recipients [{:id api/*current-user-id*}]}]
+       :creator_id api/*current-user-id*}
+      pulse.api/create-draft
+      (rec/check ::pulse.write/cards-readable)
+      true?))
+
+(deftest read-cards-and-attachments-test
   (when config/ee-available?
     (testing "A user without download permission should not be able to create a pulse with attachments"
       (mt/with-temp [:model/User {user-id :id} {}
@@ -519,20 +540,11 @@
           (perms/set-table-permission! (perms/all-users-group) table-id :perms/download-results :no)
           (mt/with-current-user user-id
             (testing "should not be able to create a pulse with CSV attachment"
-              (is (false? (mi/can-create? :model/Pulse
-                                          {:cards         [(assoc card :include_csv true)]
-                                           :dashboard_id  nil
-                                           :collection_id nil}))))
+              (is (false? (can-read-cards? [(assoc card :include_csv true)]))))
             (testing "should not be able to create a pulse with XLS attachment"
-              (is (false? (mi/can-create? :model/Pulse
-                                          {:cards         [(assoc card :include_xls true)]
-                                           :dashboard_id  nil
-                                           :collection_id nil}))))
+              (is (false? (can-read-cards? [(assoc card :include_xls true)]))))
             (testing "should be able to create a pulse without attachments"
-              (is (true? (mi/can-create? :model/Pulse
-                                         {:cards         [card]
-                                          :dashboard_id  nil
-                                          :collection_id nil}))))))))
+              (is (true? (can-read-cards? [card]))))))))
     (testing "A user with download permission should be able to create a pulse with attachments"
       (mt/with-temp [:model/User {user-id :id} {}
                      :model/Database {db-id :id} {:engine :h2}
@@ -552,15 +564,9 @@
           (perms/set-table-permission! group-id table-id :perms/download-results :one-million-rows)
           (mt/with-current-user user-id
             (testing "should be able to create a pulse with CSV attachment"
-              (is (true? (mi/can-create? :model/Pulse
-                                         {:cards         [(assoc card :include_csv true)]
-                                          :dashboard_id  nil
-                                          :collection_id nil}))))
+              (is (true? (can-read-cards? [(assoc card :include_csv true)]))))
             (testing "should be able to create a pulse with XLS attachment"
-              (is (true? (mi/can-create? :model/Pulse
-                                         {:cards         [(assoc card :include_xls true)]
-                                          :dashboard_id  nil
-                                          :collection_id nil}))))))))))
+              (is (true? (can-read-cards? [(assoc card :include_xls true)]))))))))))
 
 (deftest maybe-filter-pulses-recipients-cross-tenant-test
   ;; Tenants are enterprise-only: :model/Tenant is not on the OSS classpath, so guard the body out

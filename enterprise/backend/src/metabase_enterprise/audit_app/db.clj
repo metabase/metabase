@@ -218,6 +218,8 @@
 (mu/defn archive-pulses-of-creator!
   "Archive the unarchived Pulses created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
+  ;; no row type checks `archived`, so a status-only update needs no row value
+  #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Pulse {:creator_id user-id, :archived false} {:archived true}))
 
 (mu/defn deactivate-notifications-of-creator!

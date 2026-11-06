@@ -11,8 +11,8 @@
    list — while a Pulse is a list of channels. Writes therefore patch the one channel of the
    named type and leave the others alone, so a subscription the app created with both email and
    Slack survives an edit here. Permission enforcement, transactionality, and event publishing
-   are inherited from [[metabase.pulse.api/create-pulse-with-perm-checks!]] and
-   [[metabase.pulse.api/update-pulse-with-perm-checks!]] — the same fns the REST endpoints call."
+   are inherited from [[metabase.pulse.api/create-pulse!]] and [[metabase.pulse.api/update-pulse!]] — the same fns the
+   REST endpoints call — and from the checks of the write that seals before them."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -58,7 +58,7 @@
    :schedule_frame (message/raw "only a monthly schedule sends on a frame of the month")})
 
 (defn- check-ignored-schedule-fields!
-  "Reject a schedule field the caller's `schedule_type` doesn't read. `create-pulse-channel!`
+  "Reject a schedule field the caller's `schedule_type` doesn't read. the stored channel
    nils such a field out silently, so the subscription would deliver on a schedule nobody asked
    for while the call reports success — `{hourly, schedule_hour 9}` sends 24 times a day, not once
    at nine. Only a non-nil value counts: the strict-client transform lists every property as
@@ -78,8 +78,8 @@
 
 (defn- check-schedule!
   "Reject a schedule the pulse channel would reject or mis-encode: one missing a field its type
-   needs, or one carrying a field its type doesn't read. `create-pulse-channel!`'s validation is an
-   assertion, so an incomplete schedule would otherwise surface as a generic internal error
+   needs, or one carrying a field its type doesn't read. the stored channel's `schedule-valid`
+   check refuses an incomplete schedule with a generic message
    instead of a sentence naming the missing field, and it drops a surplus field silently. Kept in
    step with `alert_write`'s check of the same vocabulary, so an agent that has learned one tool's
    schedule has learned the other's."
@@ -340,14 +340,14 @@
    different concept with their own tool, so one collapses to not-found here.
 
    The gate is `write-check` rather than `read-check` because everything [[update!]] does before
-   `update-pulse-with-perm-checks!` runs its own check — resolving parameter ids against the
+   the write's `may-edit` check runs its own check — resolving parameter ids against the
    dashboard, classifying recipients, naming the channel topology — would otherwise run for a
    caller who only satisfies `can-read?`. For a subscription that is `(or superuser? creator?
    recipient?)`, so merely being on the recipient list buys those answers about a dashboard in a
    collection the caller cannot see. It also collapses the write check's 403 into the same
    not-found everyone else gets, which is what keeps rejections from telling a recipient's
    subscriptions apart from ids they know nothing about (the GHY-4217 pattern `alert_write`
-   carries). `update-pulse-with-perm-checks!` re-runs the check regardless, so this is additive."
+   carries). the write re-runs the check regardless, so this is additive."
   [id-or-eid]
   (v2.resolve/resolve-and-read-with
    :model/Pulse id-or-eid

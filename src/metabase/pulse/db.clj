@@ -4,7 +4,6 @@
   (:require
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.pulse.schema :as pulse.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -83,7 +82,7 @@
 
 (mu/defn user-emails-by-id
   "A map of User id to email for the Users with `user-ids`."
-  [user-ids :- [:or [:set ::lib.schema.id/user] [:sequential ::lib.schema.id/user]]]
+  [user-ids :- [:sequential ::lib.schema.id/user]]
   (t2/select-pk->fn :email :model/User, :id [:in user-ids]))
 
 (mu/defn cards-by-id
@@ -217,22 +216,12 @@
   []
   (t2/select :model/Pulse :dashboard_id nil :alert_condition nil :archived false))
 
-(mu/defn insert-pulse!
-  "Insert the Pulse `pulse` and return the inserted instance."
-  [pulse :- ::pulse.schema/pulse.update]
-  (t2/insert-returning-instance! :model/Pulse pulse))
-
-(mu/defn update-pulse!
-  "Apply `changes` to the Pulse with `pulse-id`."
-  [pulse-id :- ::lib.schema.id/pulse
-   changes  :- ::pulse.schema/pulse.update]
-  (t2/update! :model/Pulse :id pulse-id changes))
-
-(mu/defn update-pulses-for-dashboard!
-  "Apply `changes` to the Pulses of the Dashboard with `dashboard-id`, leaving `updated_at` untouched."
-  [dashboard-id :- ::lib.schema.id/dashboard
-   changes      :- ::pulse.schema/pulse.update]
-  (t2/update! :model/Pulse {:dashboard_id dashboard-id} (assoc changes :updated_at :updated_at)))
+(mu/defn archive-pulse!
+  "Archive the Pulse with `pulse-id`. A status change only: no check of a Pulse reads `archived`."
+  [pulse-id :- ::lib.schema.id/pulse]
+  ;; no row type checks `archived`, so a status-only update needs no row value
+  #_{:clj-kondo/ignore [:metabase/unproven-write]}
+  (t2/update! :model/Pulse :id pulse-id {:archived true}))
 
 (mu/defn pulse-cards-for-pulses
   "The non-archived Cards of the Pulses with `pulse-ids` together with their PulseCard options, in position order."
@@ -269,11 +258,6 @@
   "The `:max` position of the PulseCards of the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select-one [:model/PulseCard [:%max.position :max]] :pulse_id pulse-id))
-
-(mu/defn insert-pulse-cards!
-  "Insert the PulseCard `rows`."
-  [rows :- [:sequential ::pulse.schema/pulse-card.update]]
-  (t2/insert! :model/PulseCard rows))
 
 (mu/defn delete-pulse-cards-for-pulse!
   "Delete the PulseCards of the Pulse with `pulse-id`."
@@ -343,21 +327,13 @@
    channel-id :- ms/PositiveInt]
   (t2/count :model/PulseChannel :pulse_id pulse-id, :id [:not= channel-id]))
 
-(mu/defn insert-pulse-channel!
-  "Insert the PulseChannel `row` and return its id."
-  [row :- ::pulse.schema/pulse-channel.update]
-  (t2/insert-returning-pk! :model/PulseChannel row))
-
-(mu/defn update-pulse-channel!
-  "Apply `changes` to the PulseChannel with `channel-id`."
-  [channel-id :- ms/PositiveInt
-   changes    :- ::pulse.schema/pulse-channel.update]
-  (t2/update! :model/PulseChannel :id channel-id changes))
-
 (mu/defn set-pulse-channels-enabled!
-  "Set the enabled flag of the PulseChannels of the Pulse with `pulse-id`."
+  "Set the enabled flag of the PulseChannels of the Pulse with `pulse-id`. A status change only: no check of a
+  PulseChannel reads `enabled` for it."
   [pulse-id :- ::lib.schema.id/pulse
    enabled? :- :boolean]
+  ;; no row type checks `enabled`, so a status-only update needs no row value
+  #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/PulseChannel :pulse_id pulse-id {:enabled enabled?}))
 
 (mu/defn delete-pulse-channel!
@@ -402,11 +378,6 @@
   [channel-id   :- ms/PositiveInt
    recipient-id :- ms/PositiveInt]
   (t2/count :model/PulseChannelRecipient :pulse_channel_id channel-id :id [:not= recipient-id]))
-
-(mu/defn insert-pulse-channel-recipients!
-  "Insert the PulseChannelRecipient `rows`."
-  [rows :- [:sequential ::pulse.schema/pulse-channel-recipient.update]]
-  (t2/insert! :model/PulseChannelRecipient rows))
 
 (mu/defn delete-pulse-channel-recipient!
   "Delete the PulseChannelRecipient with `recipient-id`."

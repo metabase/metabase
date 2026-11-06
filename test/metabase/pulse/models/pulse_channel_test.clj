@@ -5,9 +5,9 @@
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.task.send-pulses :as task.send-pulses]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
+   [metabase.pulse.test-util :as pulse.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
-   [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [toucan2.core :as t2]))
 
@@ -133,8 +133,8 @@
 ;; create a channel then select its details
 (defn- create-channel-then-select!
   [channel]
-  (when-let [new-channel-id (pulse-channel/create-pulse-channel! channel)]
-    (-> (t2/select-one :model/PulseChannel :id new-channel-id)
+  (let [pulse (pulse.tu/create-pulse! {:name "pulse" :cards [] :channels [(dissoc channel :pulse_id)]})]
+    (-> (t2/select-one :model/PulseChannel :pulse_id (:id pulse))
         (t2/hydrate :recipients)
         (update :recipients #(sort-by :email %))
         (dissoc :id :pulse_id :created_at :updated_at)
@@ -143,7 +143,8 @@
 
 (defn- update-channel-then-select!
   [{:keys [id] :as channel}]
-  (pulse-channel/update-pulse-channel! channel)
+  (pulse.tu/update-pulse! {:id       (t2/select-one-fn :pulse_id :model/PulseChannel :id id)
+                           :channels [channel]})
   (-> (t2/select-one :model/PulseChannel :id id)
       (t2/hydrate :recipients)
       (dissoc :id :pulse_id :created_at :updated_at)
@@ -257,7 +258,7 @@
                    :recipients    [{:email "foo@bar.com"} {:id (mt/user->id :rasta)}]})))))
       (testing "hourly schedules don't require day/hour settings (should be nil), fully change recipients"
         (mt/with-temp [:model/PulseChannel {channel-id :id} {:pulse_id pulse-id, :details {:emails ["foo@bar.com"]}}]
-          (pulse-channel/update-recipients! channel-id [(mt/user->id :rasta)])
+          (t2/insert! :model/PulseChannelRecipient {:pulse_channel_id channel-id :user_id (mt/user->id :rasta)})
           (is (= (merge default-pulse-channel
                         {:recipients    [(user-details :crowberto)]
                          :channel_type  :email
@@ -291,11 +292,17 @@
                    :recipients    [{:email "foo@bar.com"} {:email "blah@bar.com"}]
                    :details       {:channel "#metabaserocks"}}))))))))
 
-(deftest update-recipients!-test
+(deftest update-recipients-test
   (mt/with-temp [:model/Pulse        {pulse-id :id} {}
                  :model/PulseChannel {channel-id :id} {:pulse_id pulse-id}]
     (letfn [(upd-recipients! [recipients]
-              (pulse-channel/update-recipients! channel-id recipients)
+              (pulse.tu/update-pulse! {:id       pulse-id
+                                       :channels [{:id            channel-id
+                                                   :enabled       true
+                                                   :channel_type  :email
+                                                   :schedule_type :daily
+                                                   :schedule_hour 9
+                                                   :recipients    (map (fn [user-id] {:id user-id}) recipients)}]})
               (t2/select-fn-set :user_id :model/PulseChannelRecipient, :pulse_channel_id channel-id))]
       (doseq [[new-recipients expected] {[]                  nil
                                          [:rasta]            [:rasta]
@@ -331,29 +338,6 @@
                    :last_name   "Toucan"
                    :common_name "Rasta Toucan"}]))
                (:recipients (t2/hydrate channel :recipients))))))))
-
-(deftest validate-email-domains-check-user-ids-match-emails
-  (testing `pulse-channel/validate-email-domains
-    (testing "should check that User `:id` and `:email`s match for User `:recipients`"
-      (let [input {:recipients [{:email "rasta@metabase.com"
-                                 :id    (mt/user->id :rasta)}]}]
-        (is (= input
-               (pulse-channel/validate-email-domains input))))
-      (testing "Throw Exception if User does not exist"
-        ;; should validate even if `:email` isn't specified
-        (doseq [input [{:id Integer/MAX_VALUE}
-                       {:email "rasta@example.com"
-                        :id    Integer/MAX_VALUE}]]
-          (testing (format "\ninput = %s" (u/pprint-to-str input))
-            (is (thrown-with-msg?
-                 clojure.lang.ExceptionInfo
-                 #"User [\d,]+ does not exist"
-                 (pulse-channel/validate-email-domains {:recipients [input]}))))))
-      (is (thrown-with-msg?
-           clojure.lang.ExceptionInfo
-           #"Wrong email address for User [\d,]+"
-           (pulse-channel/validate-email-domains {:recipients [{:email "rasta@example.com"
-                                                                :id    (mt/user->id :rasta)}]}))))))
 
 (defn pulse->trigger-info
   [pulse-id schedule-map pc-ids]

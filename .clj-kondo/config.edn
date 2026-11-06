@@ -82,7 +82,11 @@
                                                                         :model/NotificationCard
                                                                         :model/NotificationHandler
                                                                         :model/NotificationRecipient
-                                                                        :model/NotificationSubscription}
+                                                                        :model/NotificationSubscription
+                                                                        :model/Pulse
+                                                                        :model/PulseCard
+                                                                        :model/PulseChannel
+                                                                        :model/PulseChannelRecipient}
                                                               :opening-namespaces #{}}
   ;; App-DB query hygiene: a value reaching a value slot unmarked, and a query written as
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under

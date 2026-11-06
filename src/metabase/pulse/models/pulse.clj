@@ -30,12 +30,10 @@
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.pulse.db :as pulse.db]
-   [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -62,16 +60,6 @@
 (t2/deftransforms :model/Pulse
   {:parameters transform-pulse-parameters})
 
-(defn- assert-valid-parameters [{:keys [parameters]}]
-  (when-not (mr/validate [:maybe
-                          [:sequential
-                           [:and
-                            [:map [:id ms/NonBlankString]]
-                            [:map-of :keyword :any]]]]
-                         parameters)
-    (throw (ex-info (tru ":parameters must be a sequence of maps with String :id keys")
-                    {:parameters parameters}))))
-
 (t2/define-before-insert :model/Pulse
   [notification]
   (let [defaults      {:parameters []}
@@ -84,7 +72,6 @@
                              {k v})
                            (apply merge defaults {:collection_id collection-id}))]
     (u/prog1 notification
-      (assert-valid-parameters notification)
       (collection/check-allowed-content :model/Pulse (:collection_id notification))
       (collection/check-collection-namespace :model/Pulse (:collection_id notification)))))
 
@@ -113,7 +100,6 @@
                (not= (:dashboard_id notification) dashboard_id))
       (throw (ex-info (tru "dashboard ID of a dashboard subscription cannot be modified") notification))))
   (u/prog1 notification
-    (assert-valid-parameters notification)
     (collection/check-collection-namespace :model/Pulse (:collection_id notification))))
 
 (t2/define-before-delete :model/Pulse
@@ -182,29 +168,6 @@
     (or api/*is-superuser?*
         (and (mi/current-user-has-full-permissions? :read notification)
              (current-user-is-creator? notification)))))
-
-(defn- can-read-attachments?
-  "Return true if the card has attachments and those can be read. If it has no attachments, return true"
-  [card]
-  (if (or (:include_csv card) (:include_xls card))
-    (let [level (perms/download-perms-level (or (:dataset_query card) (pulse.db/card-query (:id card))) api/*current-user-id*)]
-      (and level (not= level  :no)))
-    true))
-
-(defmethod mi/can-create? :model/Pulse
-  [_m {cards :cards dashboard-id :dashboard_id collection-id :collection_id}]
-  (and
-   ;; make sure we are allowed to *read* all the Cards we want to put in this Pulse
-   (every? #(and
-             (mi/can-read? :model/Card (u/the-id %))
-             (can-read-attachments? %)) cards)
-   ;; nil is root, except for a dashboard subscription, which the before-insert hook files with its dashboard
-   (cond
-     (some? collection-id) (mi/can-write? :model/Collection collection-id)
-     (some? dashboard-id)  true
-     :else                 (mi/can-write? collection/root-collection))
-   ;; prohibit creating dashboard subs if the the user doesn't have at least read access for the dashboard
-   (or (nil? dashboard-id) (mi/can-read? :model/Dashboard dashboard-id))))
 
 ;;; ---------------------------------------------------- Schemas -----------------------------------------------------
 
@@ -498,170 +461,9 @@
 
 ;;; ------------------------------------------ Other Persistence Functions -------------------------------------------
 
-(mu/defn update-notification-cards!
-  "Update the PulseCards for a given `notification-or-id`. `card-refs` should be a definitive collection of *all* Cards
-  for the Notification in the desired order. They should have keys like `id`, `include_csv`, and `include_xls`.
-
-  *  If a Card ID in `card-refs` has no corresponding existing `PulseCard` object, one will be created.
-  *  If an existing `PulseCard` has no corresponding ID in CARD-IDs, it will be deleted.
-  *  All cards will be updated with a `position` according to their place in the collection of `card-ids`"
-  [notification-or-id :- NotificationOrId
-   card-refs           :- [:maybe [:sequential CardRef]]]
-  ;; first off, just delete any cards associated with this pulse (we add them again below)
-  (pulse.db/delete-pulse-cards-for-pulse! (u/the-id notification-or-id))
-  ;; now just insert all of the cards that were given to us
-  (when (seq card-refs)
-    (let [cards (map-indexed (fn [i {card-id :id :keys [include_csv include_xls format_rows pivot_results dashboard_card_id]}]
-                               {:pulse_id          (u/the-id notification-or-id)
-                                :card_id           card-id
-                                :position          i
-                                :include_csv       include_csv
-                                :include_xls       include_xls
-                                :format_rows       format_rows
-                                :pivot_results     pivot_results
-                                :dashboard_card_id dashboard_card_id})
-                             card-refs)]
-      (pulse.db/insert-pulse-cards! cards))))
-
-(mu/defn update-notification-channels!
-  "Update the PulseChannels for a given `notification-or-id`. `channels` should be a definitive collection of *all* of
-  the channels for the Notification.
-
-    * If a channel in the list has no existing `PulseChannel` object, one will be created.
-
-    * If an existing `PulseChannel` has no corresponding entry in `channels`, it will be deleted.
-
-    * All previously existing channels will be updated with their most recent information."
-  [notification-or-id :- NotificationOrId
-   channels           :- [:sequential PulseChannelInput]]
-  (let [existing-channels   (pulse.db/pulse-channels-for-pulse (u/the-id notification-or-id))
-        channels            (map-indexed
-                             (fn [idx channel]
-                               (assoc channel
-                                      :channel_type   (keyword (:channel_type channel))
-                                      :schedule_type  (keyword (:schedule_type channel))
-                                      :schedule_frame (keyword (:schedule_frame channel))
-                                      :pulse_id       (u/the-id notification-or-id)
-                                      ;; for "new channels" we assign it with an negative id so that
-                                      ;; row-diff will treat it as :to-create
-                                      :id             (or
-                                                       (:id channel)
-                                                       ;; new channel
-                                                       (- (inc idx)))))
-                             channels)
-        {:keys [to-create
-                to-update
-                to-delete]} (u/row-diff existing-channels
-                                        channels
-                                        {:to-compare #(dissoc % :created_at :updated_at)})]
-    (doseq [channel to-create]
-      (pulse-channel/create-pulse-channel! channel))
-    (doseq [channel to-update]
-      (assert (:id channel) "Cannot update a PulseChannel without an :id")
-      (pulse-channel/update-pulse-channel! channel))
-    (binding [pulse-channel/*archive-parent-pulse-when-last-channel-is-deleted* false]
-      (when (seq to-delete)
-        (assert (every? :id to-delete) "Cannot delete a PulseChannel without an :id")
-        (pulse.db/delete-pulse-channels! (map :id to-delete))))))
-
-(mu/defn- create-notification-and-add-cards-and-channels!
-  "Create a new Pulse/Alert with the properties specified in `notification`; add the `card-refs` to the Notification and
-  add the Notification to `channels`. Returns the `id` of the newly created Notification."
-  [notification :- ::pulse.schema/pulse.update
-   card-refs    :- [:maybe [:sequential CardRef]]
-   channels     :- [:sequential PulseChannelInput]]
-  (t2/with-transaction [_conn]
-    (let [notification (pulse.db/insert-pulse! notification)]
-      (update-notification-cards! notification card-refs)
-      (update-notification-channels! notification channels)
-      (u/the-id notification))))
-
-(mu/defn create-pulse!
-  "Create a new Pulse by inserting it into the database along with all associated pieces of data such as:
-  PulseCards, PulseChannels, and PulseChannelRecipients.
-
-  Returns the newly created Pulse, or throws an Exception."
-  [cards    :- [:sequential CardRef]
-   channels :- [:sequential PulseChannelInput]
-   kvs      :- [:map {:closed true}
-                [:name                                 ms/NonBlankString]
-                [:creator_id                           ms/PositiveInt]
-                [:skip_if_empty       {:optional true} [:maybe :boolean]]
-                [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
-                [:collection_position {:optional true} [:maybe ms/PositiveInt]]
-                [:dashboard_id        {:optional true} [:maybe ms/PositiveInt]]
-                [:parameters          {:optional true} [:maybe [:sequential ::pulse.schema/pulse.parameter]]]
-                [:disable_links       {:optional true} [:maybe ms/BooleanValue]]]]
-  (let [pulse-id (create-notification-and-add-cards-and-channels! kvs cards channels)]
-    ;; return the full Pulse (and record our create event).
-    (u/prog1 (retrieve-pulse pulse-id)
-      (events/publish-event! :event/subscription-create {:object <>
-                                                         :user-id api/*current-user-id*}))))
-
-(defn create-alert!
-  "Creates a pulse with the correct fields specified for an alert"
-  [alert creator-id card-id channels]
-  (let [id (-> alert
-               (assoc :skip_if_empty true, :creator_id creator-id)
-               (create-notification-and-add-cards-and-channels! [card-id] channels))]
-    ;; return the full Pulse (and record our create event)
-    (retrieve-alert id)))
-
-(mu/defn- notification-or-id->existing-card-refs :- [:sequential CardRef]
-  [notification-or-id :- NotificationOrId]
-  (pulse.db/pulse-card-refs (u/the-id notification-or-id)))
-
-(mu/defn- card-refs-have-changed? :- :boolean
-  [notification-or-id :- NotificationOrId
-   new-card-refs      :- [:sequential CardRef]]
-  (not= (notification-or-id->existing-card-refs notification-or-id)
-        new-card-refs))
-
-(mu/defn- update-notification-cards-if-changed!
-  [notification-or-id :- NotificationOrId
-   new-card-refs      :- [:sequential CardRef]]
-  (when (card-refs-have-changed? notification-or-id new-card-refs)
-    (update-notification-cards! notification-or-id new-card-refs)))
-
-(mu/defn update-notification!
-  "Update the supplied keys in a `notification`."
-  [notification :- UpdateNotificationInput]
-  (pulse.db/update-pulse! (u/the-id notification)
-                          (u/select-keys-when notification
-                                              :present [:collection_id :collection_position :archived]
-                                              :non-nil [:name :alert_condition :alert_above_goal :alert_first_only :skip_if_empty :parameters]))
-  ;; update Cards if the 'refs' have changed
-  (when (contains? notification :cards)
-    (update-notification-cards-if-changed! notification (map card->ref (:cards notification))))
-  ;; update channels as needed
-  (when (contains? notification :channels)
-    (update-notification-channels! notification (:channels notification))))
-
-(defn update-pulse!
-  "Update an existing Pulse, including all associated data such as: PulseCards, PulseChannels, and
-  PulseChannelRecipients.
-
-  Returns the updated Pulse or throws an Exception."
-  [pulse]
-  (update-notification! pulse)
-  ;; fetch the fully updated pulse, log an update event, and return it
-  (u/prog1 (retrieve-pulse (u/the-id pulse))
+(defn archive-pulse!
+  "Archive the Pulse with `pulse-id`, and return it."
+  [pulse-id]
+  (pulse.db/archive-pulse! pulse-id)
+  (u/prog1 (retrieve-pulse pulse-id)
     (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*})))
-
-(defn- alert->notification
-  "Convert an 'Alert` back into the generic 'Notification' format."
-  [{:keys [card cards], :as alert}]
-  (let [card  (or card (first cards))
-        cards (when card [(card->ref card)])]
-    (cond-> (-> (assoc alert :skip_if_empty true)
-                (dissoc :card))
-      (seq cards) (assoc :cards cards))))
-
-;; TODO - why do we make sure to strictly validate everything when we create a PULSE but not when we create an ALERT? (#40016)
-(defn update-alert!
-  "Updates the given `alert` and returns it"
-  [alert]
-  (update-notification! (alert->notification alert))
-  ;; fetch the fully updated pulse, log an update event, and return it
-  (u/prog1 (retrieve-alert (u/the-id alert))
-    (events/publish-event! :event/alert-update {:object <> :user-id api/*current-user-id*})))
