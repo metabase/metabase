@@ -31,6 +31,7 @@
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
+   [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -153,13 +154,34 @@
                        "or progress chart. Use the \"has_result\" condition instead.")]
                  card-id (u/qualified-name display))))
 
-(def ^:private teaching-errors
-  "Handlers for failed checks of the alert write, by check id: each throws the check's teaching error, a fn of its
-  failure data."
-  {::notification.write/goal-line         (comp common/throw-teaching-error goal-line-message)
-   ::notification.write/recipients-active (fn [{:keys [inactive]}]
-                                            (common/throw-teaching-error
-                                             (mcp.recipients/inactive-user-message (first (sort inactive)))))})
+(defn- mcp-error
+  "The exception for `report`, the failure report of an alert write, in priority order. On update of alert `id`, a
+  failed `may-write` is not found (see [[fetch-alert]]); `id` is nil on create, where there is no alert to hide. Then
+  the checks that teach a fix, then the write's HTTP error."
+  [report id]
+  (let [failed (:failed report)
+        data   #(get-in failed [% :data])]
+    (cond
+      (and id (contains? failed ::notification.write/may-write))
+      (common/not-found-error :alert id)
+
+      (contains? failed ::notification.write/goal-line)
+      (common/teaching-error (goal-line-message (data ::notification.write/goal-line)))
+
+      (contains? failed ::notification.write/recipients-active)
+      (common/teaching-error
+       (mcp.recipients/inactive-user-message (first (sort (:inactive (data ::notification.write/recipients-active))))))
+
+      :else
+      (notification.write/report->ex-info report))))
+
+(defn- seal-write
+  "The sealed alert write of `draft`, or throws [[mcp-error]] for alert `id` (nil on create)."
+  [draft id]
+  (let [report (rec/check draft rec/every)]
+    (if (true? report)
+      (rec/seal draft)
+      (throw (mcp-error report id)))))
 
 ;;; --------------------------------------------------- handlers ---------------------------------------------------
 
@@ -284,16 +306,17 @@
   (let [condition      (m/remove-vals nil? condition)
         card           (resolve-card card_id)
         send-condition (or (:type condition) "has_result")
-        created        (common/with-failed-check-handlers teaching-errors nil
-                         #(notification.api/create-notification!
-                           {:payload_type  :notification/card
-                            :active        (if (some? active) (boolean active) true)
-                            :creator_id    api/*current-user-id*
-                            :payload       {:card_id        (:id card)
-                                            :send_condition (keyword send-condition)
-                                            :send_once      (boolean (:send_once condition))}
-                            :subscriptions (cron-subscription schedule)
-                            :handlers      [(build-handler args nil)]}))]
+        created        (notification.api/create-notification!
+                        (seal-write (notification.api/create-draft
+                                     {:payload_type  :notification/card
+                                      :active        (if (some? active) (boolean active) true)
+                                      :creator_id    api/*current-user-id*
+                                      :payload       {:card_id        (:id card)
+                                                      :send_condition (keyword send-condition)
+                                                      :send_once      (boolean (:send_once condition))}
+                                      :subscriptions (cron-subscription schedule)
+                                      :handlers      [(build-handler args nil)]})
+                                    nil))]
     (notify-caller-of-delivery! created)
     (alert-response created)))
 
@@ -345,18 +368,17 @@
     ;; the update schema is closed over a narrower write shape, so only that shape is sent back.
     ;; `:subscriptions`/`:handlers` still carry their full existing rows when untouched, since the
     ;; update spec deletes whatever a body omits.
-    (let [updated (common/with-failed-check-handlers
-                    (assoc teaching-errors ::notification.write/may-write (fn [_] (common/throw-not-found :alert id)))
-                    [::notification.write/may-write]
-                    #(notification.api/update-notification!
-                      id
-                      (cond-> {:payload_type  :notification/card
-                               :payload       (select-keys payload [:card_id :send_condition :send_once])
-                               :subscriptions (:subscriptions existing)
-                               :handlers      (:handlers existing)}
-                        (some? active) (assoc :active (boolean active))
-                        schedule       (assoc :subscriptions (cron-subscription schedule))
-                        delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))))]
+    (let [updated (notification.api/update-notification!
+                   (seal-write (notification.api/update-draft
+                                id
+                                (cond-> {:payload_type  :notification/card
+                                         :payload       (select-keys payload [:card_id :send_condition :send_once])
+                                         :subscriptions (:subscriptions existing)
+                                         :handlers      (:handlers existing)}
+                                  (some? active) (assoc :active (boolean active))
+                                  schedule       (assoc :subscriptions (cron-subscription schedule))
+                                  delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))])))
+                               id))]
       (when delivery?
         (notify-caller-of-delivery! updated))
       (alert-response updated))))

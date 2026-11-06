@@ -308,19 +308,25 @@
 
 (defn write-draft
   "A draft of the current user's write of `notification`, a notification map in the API's shape, over `existing`, the
-  hydrated notification it replaces (nil on create)."
+  hydrated existing notification it replaces (nil on create). The draft holds the stored notification sealed; throws
+  an HTTP error when a check of the stored notification fails."
   [notification existing]
   (assoc (rec/draft NotificationWrite)
          ::actor        (current-actor)
-         ::notification (models/stored-notification-draft notification existing)
+         ::notification (u.rec/seal-all! (models/stored-notification-draft notification existing) messages)
          ::existing     existing))
 
-(defn seal-write!
-  "Seal [[write-draft]] of `notification` over `existing`, or throw an HTTP error naming the first failed check."
-  [notification existing]
-  (u.rec/seal-all! (write-draft notification existing) messages))
+(defn report->ex-info
+  "The HTTP error for `report`, the failure report of a [[NotificationWrite]] draft."
+  [report]
+  (u.rec/report->ex-info (assoc report :type 'metabase.notification.write/NotificationWrite) messages))
 
 (defn stored
-  "The sealed stored notification `write` writes."
+  "The stored notification `write` writes."
   [write]
   (::notification write))
+
+(defn existing
+  "The existing notification `write` replaces, or nil when `write` creates one."
+  [write]
+  (::existing write))

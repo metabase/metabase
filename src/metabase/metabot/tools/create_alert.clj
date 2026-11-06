@@ -12,8 +12,10 @@
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.write :as notification.write]
    [metabase.util.cron :as u.cron]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.recognitum :as u.rec]))
 
 (set! *warn-on-reflection* true)
 
@@ -69,17 +71,19 @@
    ::no-alert-permission
    (tru "You don''t have permission to create alerts.")
    #(notification.api/create-notification!
-     {:payload_type  :notification/card
-      :active        true
-      :creator_id    api/*current-user-id*
-      :payload       {:card_id        card-id
-                      :send_condition send-condition
-                      :send_once      send-once}
-      :subscriptions [{:type          :notification-subscription/cron
-                       :cron_schedule (schedule->cron schedule)}]
-      :handlers      [{:channel_type :channel/slack
-                       :recipients   [{:type    :notification-recipient/raw-value
-                                       :details {:value channel}}]}]})))
+     (u.rec/seal! (notification.api/create-draft
+                   {:payload_type  :notification/card
+                    :active        true
+                    :creator_id    api/*current-user-id*
+                    :payload       {:card_id        card-id
+                                    :send_condition send-condition
+                                    :send_once      send-once}
+                    :subscriptions [{:type          :notification-subscription/cron
+                                     :cron_schedule (schedule->cron schedule)}]
+                    :handlers      [{:channel_type :channel/slack
+                                     :recipients   [{:type    :notification-recipient/raw-value
+                                                     :details {:value channel}}]}]})
+                  notification.write/messages))))
 
 (def schedule-schema
   "Schedule schema shared with create-dashboard-subscription tool.

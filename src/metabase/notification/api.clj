@@ -10,11 +10,13 @@
 
 (p/import-vars
  [metabase.notification.api.notification
+  create-draft
   create-notification!
   list-notifications
   get-notification
   publish-notification-update!
   unsubscribe-user!
+  update-draft
   update-notification!])
 
 (def ^{:arglists '([request respond raise])} notification-routes

@@ -8,14 +8,17 @@
    [metabase.channel.email.messages :as messages]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.notification.api.notification :as api.notification]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.notification.write :as notification.write]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :test-users-personal-collections :notifications))
@@ -80,6 +83,29 @@
   (testing "404 on unknown notification"
     (is (= "Not found."
            (mt/user-http-request :crowberto :get (format "notification/%d" Integer/MAX_VALUE))))))
+
+(deftest write-functions-take-sealed-writes-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [draft (api.notification/create-draft
+                     {:payload_type  :notification/card
+                      :creator_id    (mt/user->id :crowberto)
+                      :payload       {:card_id card-id}
+                      :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
+                      :handlers      [{:channel_type :channel/email
+                                       :recipients   [{:type    :notification-recipient/user
+                                                       :user_id (mt/user->id :crowberto)}]}]})]
+          (testing "a draft of a write is refused"
+            (is (thrown-with-msg? Exception #"create-notification! takes a .*NotificationWrite, not a draft"
+                                  (api.notification/create-notification! draft)))
+            (is (thrown-with-msg? Exception #"send-unsaved-notification! takes a .*NotificationWrite, not a draft"
+                                  (api.notification/send-unsaved-notification! draft)))
+            (is (not (t2/exists? :model/NotificationCard :card_id card-id))))
+          (testing "control: the sealed write is created"
+            (is (= card-id (-> (api.notification/create-notification! (u.rec/seal! draft notification.write/messages))
+                               :payload
+                               :card_id)))))))))
 
 (deftest create-simple-card-notification-test
   (mt/with-model-cleanup [:model/Notification]
