@@ -13,7 +13,6 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :as premium-features]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
@@ -104,19 +103,6 @@
                            (< 1 (count (:graph.metrics viz))) :multi-series)
       :progress          nil
       :no-goal-display)))
-
-(defn- may-subscribe?
-  "Whether the current user holds the subscription permission, where advanced permissions ask for it."
-  []
-  (or (not (premium-features/enable-advanced-permissions?))
-      (perms/current-user-has-application-permissions? :subscription)))
-
-(defn- payload-readable?
-  [notification card]
-  (case (keyword (:payload_type notification))
-    :notification/card         (boolean (some-> card mi/can-read?))
-    :notification/system-event (mi/superuser?)
-    :notification/testing      true))
 
 (defn- card-readers
   "A source: for each `[user-id card-id]`, whether that user can read that card."
@@ -209,15 +195,15 @@
              (let [new       (models/stored-notification->map notification)
                    old       (when (rec/extant? existing) existing)
                    cards     (rec/fetch-each notification.db/cards-by-id (vec (distinct (keep card-id [new old]))))
-                   readable? (fn [n] (payload-readable? n (get cards (card-id n))))]
+                   readable? (fn [n] (models/payload-readable? n (get cards (card-id n))))]
                (or (true? (:is_superuser actor))
                    (if old
                      (and (= (:id actor) (:creator_id old))
-                          (may-subscribe?)
+                          (models/may-subscribe?)
                           (readable? old)
                           (readable? new))
                      (and (readable? new)
-                          (may-subscribe?))))))
+                          (models/may-subscribe?))))))
 
   (payload-type-unchanged []
     "an edit keeps the notification's payload type"

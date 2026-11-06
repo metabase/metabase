@@ -742,18 +742,26 @@
 ;;                                         Permissions                                             ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
+(defn may-subscribe?
+  "Whether the current user holds the subscription permission, where advanced permissions ask for it."
+  []
+  (or (not (premium-features/enable-advanced-permissions?))
+      (perms/current-user-has-application-permissions? :subscription)))
+
+(defn payload-readable?
+  "Whether the current user can read the payload of `notification`; `card` is its card, nil when it has none or the
+  card is not on file."
+  [notification card]
+  (case (keyword (:payload_type notification))
+    :notification/card         (boolean (some-> card mi/can-read?))
+    :notification/system-event (mi/superuser?)
+    :notification/testing      true))
+
 (defn current-user-can-read-payload?
   "Check if the current user can read the payload of a notification."
   [notification]
-  (case (:payload_type notification)
-    :notification/card
-    (mi/can-read? :model/Card (-> notification :payload :card_id))
-
-    :notification/system-event
-    (mi/superuser?)
-
-    :notification/testing
-    true))
+  (let [card-id (-> notification :payload :card_id)]
+    (payload-readable? notification (when card-id (get (notification.db/cards-by-id [card-id]) card-id)))))
 
 (defn current-user-is-recipient?
   "Check if the current user is a recipient of a notification."
@@ -786,9 +794,7 @@
     (mi/superuser?)
     (and
      (current-user-is-creator? notification)
-     (or
-      (not (premium-features/enable-advanced-permissions?))
-      (perms/current-user-has-application-permissions? :subscription))
+     (may-subscribe?)
      (current-user-can-read-payload? notification))))
   ([_model pk]
    (mi/can-write? (notification.db/notification pk))))
