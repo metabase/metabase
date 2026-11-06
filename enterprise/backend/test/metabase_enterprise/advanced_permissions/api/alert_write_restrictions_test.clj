@@ -306,3 +306,26 @@
                 (testing "the hidden recipient is kept"
                   (is (= #{rasta-id bob-id}
                          (recipient-user-ids (mt/user-http-request :crowberto :get 200 (url id))))))))))))))
+
+(defn- post-alert-with-recipient
+  "`POST /api/notification` as Rasta, an alert on `card-id` with the one user recipient `user-id`."
+  [card-id user-id]
+  (select-keys (mt/user-http-request-full-response :rasta :post "notification"
+                                                   (alert-body card-id [(email-handler (user-recipient user-id))]))
+               [:status :body]))
+
+(deftest missing-user-id-answers-like-a-hidden-user-test
+  (testing "A user id that names no user gets the same answer as the id of a user the actor may not see, so the
+            answer does not tell whether the user exists. An id the actor may see but that is inactive stays a 400."
+    (mt/with-model-cleanup [:model/Notification]
+      (with-two-tenants [{:keys [bob-id]}]
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id (mt/user->id :rasta))}
+                       :model/User {inactive-id :id} {:is_active false}]
+          (let [hidden  (post-alert-with-recipient card-id bob-id)
+                missing (post-alert-with-recipient card-id 2147483000)]
+            (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
+              (is (= 403 (:status hidden))))
+            (testing "a missing user id"
+              (is (= hidden missing)))
+            (testing "control: an inactive user Rasta may see"
+              (is (= 400 (:status (post-alert-with-recipient card-id inactive-id)))))))))))

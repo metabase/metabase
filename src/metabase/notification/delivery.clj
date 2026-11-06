@@ -65,7 +65,13 @@
                                     (and (seq added) (not (:is_superuser actor)))
                                     (assoc :tenant_id                  (:tenant_id (get users (:id actor)))
                                            :sandboxed-or-impersonated? (perms/sandboxed-or-impersonated-user?)))]
-                        (every-or-failing :hidden #(models/visible-recipient? actor (or (get users %) {:id %})) added)))
+                        (every-or-failing :hidden
+                                          ;; a user id with no user is judged like a user the actor may not see, so the
+                                          ;; answer does not tell the actor whether the user exists
+                                          #(if-let [user (get users %)]
+                                             (models/visible-recipient? actor user)
+                                             (true? (:is_superuser actor)))
+                                          added)))
 
   (recipients-active [recipients-visible]
     "each user the write adds as a recipient is an active user"
