@@ -3,9 +3,10 @@
   dashboard-subscription write ([[metabase.pulse.write]]). [[delivery]] and [[emails]] are the bundles.
 
   Each write type converts its stored value, and its existing value (nil on create), to a list of destinations, each
-  `{:id :channel_type :channel-ref :users :emails :slack :targets}`: the id of the stored destination (nil if new);
-  `:email`, `:slack` or `:http`; the id of the channel it names, or an inline channel map, or nil; the user ids, raw
-  email addresses and Slack targets it adds; and every recipient of it, for change and emptiness. A destination is
+  `{:id :channel_type :channel-id :channel-ref :users :emails :slack :targets}`: the id of the stored destination (nil
+  if new); `:email`, `:slack` or `:http`; the id of the channel it names, of any type, or nil; the channel it names
+  for the actor's right to use it (a channel id, or an inline channel map), or nil; the user ids, raw email addresses
+  and Slack targets it adds; and every recipient of it, for change and emptiness. A destination is
   changed when no existing destination has its id and its `:targets`."
   (:require
    [clojure.set :as set]
@@ -62,6 +63,15 @@
                     (let [ids      (vec (remove map? (keep :channel-ref destinations)))
                           channels (rec/fetch-each notification.db/channel-types ids)]
                       (every? #(some? (get channels %)) ids)))
+
+  (channel-matches-channel-type [channels-on-file]
+    "each destination that names a channel names one of the destination's channel type"
+    (let [named (filter :channel-id destinations)
+          types (rec/fetch-each notification.db/channel-types (vec (distinct (map :channel-id named))))]
+      ;; a channel that does not exist is the foreign key's to refuse
+      (every? #(let [found (get types (:channel-id %))]
+                 (or (nil? found) (= (name found) (name (:channel_type %)))))
+              named)))
 
   ^::u.rec/permission
   (slack-allowed []
@@ -120,6 +130,7 @@
 (def messages
   "Translated messages for the checks of [[delivery]], by check id: each a fn of the check's failure data."
   {::channels-on-file           (fn [_] (tru "Channel not found."))
+   ::channel-matches-channel-type (fn [_] (tru "The destination''s channel type does not match its channel."))
    ::slack-allowed              (fn [_] (tru "You can''t send to Slack."))
    ::recipients-visible         (fn [_] (tru "You can''t add one of these recipients."))
    ::recipients-active          (fn [_] (tru "A recipient is not an active user."))

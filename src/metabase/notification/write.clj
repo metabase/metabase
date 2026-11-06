@@ -34,6 +34,7 @@
               value   (comp :value :details)]]
     {:id           id
      :channel_type kind
+     :channel-id   channel_id
      :channel-ref  (or channel_id channel)
      :users        (keep :user_id (of-type :notification-recipient/user))
      :emails       (when (= :email kind) (keep value (of-type :notification-recipient/raw-value)))

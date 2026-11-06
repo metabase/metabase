@@ -7,7 +7,6 @@
   `enabled`."
   (:require
    [clojure.string :as str]
-   [metabase.notification.models :as models.notification]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.util.i18n :refer [tru]]
@@ -71,10 +70,6 @@
 
 (rec/defproven StoredChannel
                [channel recipients]
-  models.notification/channel-type-match
-  (channel-id [] (::channel_id channel))
-  (channel-type [] (::channel_type channel))
-
   rec/checks
   (channel [] (u.rec/sealed-row-of? PulseChannelRow channel))
   (recipients [] (and (sequential? recipients) (every? #(u.rec/sealed-row-of? PulseChannelRecipientRow %) recipients))))
@@ -185,6 +180,5 @@
   "Translated messages for the checks of the stored subscription types, by check id: each a fn of the check's failure
   data."
   (merge (u.rec/shape-messages [PulseRow PulseCardRow PulseChannelRow PulseChannelRecipientRow DashboardSync])
-         (select-keys models.notification/messages [::models.notification/channel-matches-channel-type])
          {::schedule-valid
           (fn [_] (tru "The schedule is missing a field its type needs."))}))

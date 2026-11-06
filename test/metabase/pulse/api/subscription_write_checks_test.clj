@@ -220,6 +220,26 @@
             (is (= {:status 400 :body "The destination's channel type does not match its channel."}
                    (request :crowberto :post "pulse" (subscription-body dash-id card-id [(webhook slack-id)]))))))))))
 
+(deftest test-send-webhook-channel-must-be-a-webhook-test
+  (testing "POST /api/pulse/test refuses a webhook channel that names a channel of another type"
+    (with-dashboard [dash-id card-id _]
+      (mt/with-temp [:model/Channel {slack-id :id}   {:type :channel/slack :details {:url "https://example.com"}}
+                     :model/Channel {webhook-id :id} {:type :channel/http :details {:url "https://example.com/hook" :auth-method :none}}]
+        (let [test-send (fn [channel-id]
+                          (request :crowberto :post "pulse/test"
+                                   (-> (subscription-body dash-id card-id [{:enabled true :channel_type "http" :channel_id channel-id
+                                                                            :schedule_type "hourly" :recipients []}])
+                                       (dissoc :dashboard_id)
+                                       (assoc :alert_condition "rows"))))]
+          (testing "control: a webhook channel with a webhook"
+            (pulse.test-util/with-captured-channel-send-messages!
+              (is (= 200 (:status (test-send webhook-id))))))
+          (testing "a webhook channel with a Slack channel"
+            (let [sent (pulse.test-util/with-captured-channel-send-messages!
+                         (is (= {:status 400 :body "The destination's channel type does not match its channel."}
+                                (test-send slack-id))))]
+              (is (empty? (:channel/http sent))))))))))
+
 (deftest missing-user-id-is-refused-like-a-hidden-user-test
   (testing "A recipient id that names no user is a 403 for an actor who is not an admin, like the id of a user the actor
             may not see"
