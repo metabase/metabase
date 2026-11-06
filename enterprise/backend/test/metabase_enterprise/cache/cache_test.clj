@@ -107,7 +107,21 @@
                                       {:model    "root"
                                        :model_id 0
                                        :strategy {:type     "schedule"
-                                                  :schedule "0/2 * * * * ?"}}))))))))
+                                                  :schedule "0 0/2 * * * ?"}}))))))))
+
+(deftest schedule-strategy-needs-a-schedule-that-fires-test
+  (testing "PUT /api/cache refuses a schedule strategy whose cron never fires, and one that fires more than once a
+            minute: either stops or floods the cache refresh job"
+    (mt/with-model-cleanup [:model/CacheConfig]
+      (mt/with-premium-features #{:cache-granular-controls}
+        (let [put! (fn [status cron]
+                     (mt/user-http-request :crowberto :put status "cache/"
+                                           {:model "root" :model_id 0 :strategy {:type "schedule" :schedule cron}}))]
+          (testing "control: a daily schedule"
+            (is (mt/user-http-request :crowberto :put 200 "cache/"
+                                      {:model "root" :model_id 0 :strategy {:type "schedule" :schedule "0 0 3 * * ? *"}})))
+          (is (= "The schedule never fires." (put! 400 "0 0 0 1 1 ? 2020")))
+          (is (= "The schedule fires more than once a minute." (put! 400 "* * * * * ? *"))))))))
 
 (deftest preemptive-refresh-automatically-roundtrip-test
   (testing "PUT /api/cache serializes refresh_automatically to its own column and GET re-nests it"
