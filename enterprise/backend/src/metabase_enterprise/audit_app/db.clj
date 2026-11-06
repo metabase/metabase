@@ -223,4 +223,6 @@
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
+  ;; no row type checks `active`, so a status-only update needs no row value
+  #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Notification {:creator_id user-id :active true} {:active false}))

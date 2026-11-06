@@ -12,7 +12,6 @@
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.recognitum :as u.rec]
    [throttle.core :as throttle]
    [toucan2.core :as t2]))
 
@@ -79,11 +78,10 @@
     (let [recipients         (notification.db/raw-value-recipients-for-handler notification-handler-id)
           matching-recipient (m/find-first #(= email (-> % :details :value)) recipients)]
       (if-not matching-recipient
-        (let [recipient {:type                    :notification-recipient/raw-value
-                         :details                 {:value email}
-                         :notification_handler_id notification-handler-id}]
-          (u.rec/with-proven-rows [(models.notification/row-value :model/NotificationRecipient recipient)]
-            (notification.db/insert-recipients! recipient)))
+        (models.notification/insert-recipient!
+         (models.notification/row-value :model/NotificationRecipient {:type    :notification-recipient/raw-value
+                                                                      :details {:value email}})
+         notification-handler-id)
         (throw (ex-info (tru "Email already exist.") {:status-code 400})))))
   (events/publish-event! :event/notification-unsubscribe-undo-ex {:details {:email email}
                                                                   :object {:id notification-handler-id}})

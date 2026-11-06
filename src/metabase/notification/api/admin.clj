@@ -431,12 +431,11 @@
                        models.notification/hydrate-notification
                        vec)]
         (if-let [creator-id (:creator_id update-map)]
-          (let [changes (u.rec/seal-all! (mapv #(notification.write/creator-change-draft % creator-id) before)
-                                         notification.write/messages)]
-            (u.rec/with-proven-rows (map notification.write/creator-change-row changes)
-              (notification.db/update-card-notifications! ids update-map)))
-          ;; archiving is a status-only update, which needs no proven row
-          (notification.db/update-card-notifications! ids update-map))
+          (models.notification/update-creators!
+           (map notification.write/creator-change-row
+                (u.rec/seal-all! (mapv #(notification.write/creator-change-draft % creator-id) before)
+                                 notification.write/messages)))
+          (notification.db/deactivate-card-notifications! ids))
         before))))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response

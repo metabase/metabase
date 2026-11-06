@@ -62,7 +62,7 @@
           [notification {:handlers [{:channel_type :channel/email
                                      :recipients   []}]}]
           (let [handler-id (-> notification :handlers first :id)]
-            (testing "a recipient row with a disallowed email has no sealed row value, which every write needs"
+            (testing "a recipient row with a disallowed email fails its row checks"
               (is (thrown-with-msg?
                    clojure.lang.ExceptionInfo
                    #"The following email addresses are not allowed: .*"

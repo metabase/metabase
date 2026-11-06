@@ -465,7 +465,7 @@
           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification)))))}))
     (testing "if the goal is met, notification is sent then archived"
       ;; flip the condition so the goal is met now
-      (notification.tu/update-row! :model/NotificationCard (get-in notification [:payload :id]) {:send_condition :goal_above})
+      (t2/update! :model/NotificationCard :id (get-in notification [:payload :id]) {:send_condition :goal_above})
       (notification.tu/test-send-notification!
        (t2/select-one :model/Notification :id (:id notification))
        {:channel/email

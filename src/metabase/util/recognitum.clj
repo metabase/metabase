@@ -1,8 +1,5 @@
 (ns metabase.util.recognitum
-  "Metabase's use of recognitum types: HTTP errors from failed checks, and the proof a model hook asks of a row.
-
-  A write that persists sealed row values runs inside [[with-proven-rows]]; the model's hooks call
-  [[check-row-proven!]], which accepts a row only when a bound sealed value describes it."
+  "Metabase's use of recognitum types: HTTP errors from failed checks, and the rows that row types describe."
   (:require
    [metabase.util.i18n :refer [tru]]
    [recognitum.core :as rec]))
@@ -156,7 +153,7 @@
     (catch clojure.lang.ExceptionInfo e
       (rethrow e messages))))
 
-;;; ------------------------------------------- Proven rows -------------------------------------------
+;;; --------------------------------------------- Row types ---------------------------------------------
 
 (defmacro row-entries
   "In a check body of a row type: the row as a map from column keyword to value, with the `optional` fields only when
@@ -169,36 +166,3 @@
   "The row a row type's value describes: its entries with unqualified keys."
   [value]
   (into {} (map (fn [[k v]] [(keyword (name k)) v])) value))
-
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:private ^:dynamic *proven-rows*
-  "The sealed values whose rows the current write may persist."
-  [])
-
-(defn do-with-proven-rows
-  "Call `thunk` with every sealed value in `values` (a seq; nested seqs are flattened) bound as a row the current write
-  may persist."
-  [values thunk]
-  (binding [*proven-rows* (into *proven-rows* (filter rec/sealed?) (flatten (seq values)))]
-    (thunk)))
-
-(defmacro with-proven-rows
-  "Run `body` with the sealed values in `values` bound as rows the current write may persist."
-  [values & body]
-  `(do-with-proven-rows ~values (fn [] ~@body)))
-
-(defn- describes?
-  [value instance]
-  ;; `:id` names the row an update targets; it is not part of what the checks proved
-  (every? (fn [[k v]] (= v (get instance k))) (dissoc (row value) :id)))
-
-(defn check-row-proven!
-  "Throw unless a bound sealed value of class `type` describes `instance`, a row on its way to the app DB: each entry
-  of the value's [[row]] other than `:id` equals the instance's value for that column. For a model's before-insert
-  and before-update hooks."
-  [^Class type instance]
-  (when-not (some #(and (instance? type %) (describes? % instance)) *proven-rows*)
-    (throw (ex-info (format "Refusing to write a %s row that no sealed %s value describes."
-                            (.getSimpleName type) (.getName type))
-                    {:type     (.getName type)
-                     :instance instance}))))

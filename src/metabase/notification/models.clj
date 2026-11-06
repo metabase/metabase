@@ -406,10 +406,10 @@
 ;;                                      Proven rows and trees                                      ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-;; Each table has a row type whose checks read only the row and reference data. The model hooks accept a row only
-;; when the write binds a sealed value of its row type that describes it (see [[u.rec/check-row-proven!]]). A field's
-;; schema is the entry schema of the table's Malli schema above; the entries that depend on the row's type are an
-;; ordinary check. Foreign keys are not fields: persistence assigns them.
+;; Each table has a row type whose checks read only the row and reference data. A field's schema is its entry in the
+;; table's Malli schema above; the entries that depend on the row's type are one ordinary check. The parent keys
+;; `notification_id` and `notification_handler_id` are not fields: persistence assigns them. Production code writes
+;; these tables only in the gates below, which take sealed values (lint: `:metabase/unproven-write`).
 
 (defn- entry-schemas
   "A map from each entry's key to its schema, for the entries of a `[:map props & entries]` schema."
@@ -630,8 +630,8 @@
   (u.rec/seal-all! (stored-notification-draft notification) messages))
 
 (defn row-value
-  "A sealed row value of `model`'s row type from `attributes`, a row on its way to the app DB; throws when a check
-  fails. For writes of a single row, such as a test's `with-temp`."
+  "A row value of `model`'s row type from `attributes`, a row on its way to the app DB; throws an HTTP error
+  when a check fails."
   [model attributes]
   (u.rec/seal! (row-draft (case model
                             :model/Notification             NotificationRow
@@ -642,37 +642,12 @@
                           attributes)
                messages))
 
-(defn- stored-rows
-  "Every row value in the sealed `stored` notification."
-  [stored]
-  (concat [(::notification stored)]
-          (some-> (::payload stored) vector)
-          (::subscriptions stored)
-          (mapcat (fn [h] (cons (::handler h) (::recipients h))) (::handlers stored))))
-
-(defn- check-row-proven!
-  [class instance]
-  (u.rec/check-row-proven! class instance))
-
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                              Hooks                                              ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(defn- status-only-change?
-  "Whether `changes` to a Notification touch only its `active` flag. Such an update (pausing, archiving, deactivating
-  by creator, `send_once`) needs no proven row: no check reads `active`."
-  [changes]
-  (empty? (dissoc changes :active :updated_at)))
-
-(t2/define-before-insert :model/Notification
-  [instance]
-  (check-row-proven! NotificationRow instance)
-  instance)
-
 (t2/define-before-update :model/Notification
   [instance]
-  (when-not (status-only-change? (t2/changes instance))
-    (check-row-proven! NotificationRow instance))
   (when (contains? (t2/changes instance) :active)
     (let [subscriptions (notification.db/cron-subscriptions-for-notification (:id instance))]
       (doseq [subscription subscriptions]
@@ -690,11 +665,6 @@
       :notification/card (notification.db/delete-notification-card! payload-id)))
   instance)
 
-(t2/define-before-insert :model/NotificationSubscription
-  [instance]
-  (check-row-proven! SubscriptionRow instance)
-  instance)
-
 (t2/define-after-insert :model/NotificationSubscription
   [instance]
   (notification.task.send-trigger/update-subscription-trigger! instance)
@@ -702,7 +672,6 @@
 
 (t2/define-before-update :model/NotificationSubscription
   [instance]
-  (check-row-proven! SubscriptionRow instance)
   (notification.task.send-trigger/update-subscription-trigger! instance)
   instance)
 
@@ -711,37 +680,11 @@
   (notification.task.send-trigger/delete-trigger-for-subscription! (:id instance))
   instance)
 
-(t2/define-before-insert :model/NotificationHandler
-  [instance]
-  (check-row-proven! HandlerRow instance)
-  instance)
-
-(t2/define-before-update :model/NotificationHandler
-  [instance]
-  (check-row-proven! HandlerRow instance)
-  instance)
-
-(t2/define-before-insert :model/NotificationRecipient
-  [instance]
-  (check-row-proven! RecipientRow instance)
-  instance)
-
-(t2/define-before-update :model/NotificationRecipient
-  [instance]
-  (check-row-proven! RecipientRow instance)
-  instance)
-
 (t2/define-before-insert :model/NotificationCard
   [instance]
-  (check-row-proven! NotificationCardRow instance)
   (merge {:send_condition :has_result
           :send_once      false}
          instance))
-
-(t2/define-before-update :model/NotificationCard
-  [instance]
-  (check-row-proven! NotificationCardRow instance)
-  instance)
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                          Update Spec                                            ;;
@@ -751,7 +694,7 @@
   "Spec for updating a notification."
   {:model        :model/Notification
    ;; `:creator_id` is here so PUT can flow ownership reassignment through the same spec write as
-   ;; the rest of the row. Authorization lives in the model's `before-update` hook (superuser-only).
+   ;; the rest of the row. Authorization is the write's `creator-change-allowed` check.
    :compare-cols [:active :creator_id]
    :extra-cols   [:payload_type :internal_id :payload_id]
    :nested-specs [[:payload       {:model        :model/NotificationCard
@@ -1088,38 +1031,28 @@
   [event-name]
   (notification.db/active-system-event-notifications (u/qualified-name event-name)))
 
-(defn- check-stored-notification!
-  [stored]
-  (when-not (sealed-row-of? StoredNotification stored)
-    (throw (ex-info "Notifications are written from a sealed StoredNotification." {:value stored}))))
-
 (defn- row
   [value]
   (dissoc (u.rec/row value) :id))
 
-(defn create-notification!
-  "Insert the sealed [[StoredNotification]] `stored` (see [[seal-stored-notification]]), and return the new
-  Notification."
-  [stored]
-  (check-stored-notification! stored)
-  (u.rec/with-proven-rows (stored-rows stored)
-    (t2/with-transaction [_conn]
-      (let [payload-id      (some-> (::payload stored) row notification.db/insert-notification-card!)
-            ;; the payload's id is known only now; assigning it runs the checks that read it
-            notification    (cond-> (::notification stored)
-                              payload-id (assoc ::payload_id payload-id))
-            instance        (u.rec/with-proven-rows [notification]
-                              (notification.db/insert-notification! (row notification)))
-            notification-id (:id instance)]
-        (when-let [subscriptions (seq (::subscriptions stored))]
-          (notification.db/insert-subscriptions! (map #(assoc (row %) :notification_id notification-id) subscriptions)))
-        (doseq [{::keys [handler recipients template]} (::handlers stored)]
-          (let [handler-id (notification.db/insert-handler!
-                            (cond-> (assoc (row handler) :notification_id notification-id)
-                              template (assoc :template_id (notification.db/insert-channel-template! template))))]
-            (when (seq recipients)
-              (notification.db/insert-recipients! (map #(assoc (row %) :notification_handler_id handler-id) recipients)))))
-        instance))))
+(mrec/defn create-notification!
+  "Insert the stored notification `stored`, and return the new Notification."
+  [stored :- StoredNotification]
+  (t2/with-transaction [_conn]
+    (let [payload-id      (some->> (::payload stored) row (t2/insert-returning-pk! :model/NotificationCard))
+          instance        (t2/insert-returning-instance! :model/Notification
+                                                         (cond-> (row (::notification stored))
+                                                           payload-id (assoc :payload_id payload-id)))
+          notification-id (:id instance)]
+      (when-let [subscriptions (seq (::subscriptions stored))]
+        (t2/insert! :model/NotificationSubscription (map #(assoc (row %) :notification_id notification-id) subscriptions)))
+      (doseq [{::keys [handler recipients template]} (::handlers stored)]
+        (let [handler-id (t2/insert-returning-pk! :model/NotificationHandler
+                                                  (cond-> (assoc (row handler) :notification_id notification-id)
+                                                    template (assoc :template_id (notification.db/insert-channel-template! template))))]
+          (when (seq recipients)
+            (t2/insert! :model/NotificationRecipient (map #(assoc (row %) :notification_handler_id handler-id) recipients)))))
+      instance)))
 
 (defn stored-notification->map
   "The sealed [[StoredNotification]] `stored` as a notification map in the API's shape, rows with their ids."
@@ -1133,13 +1066,23 @@
                                       (::handlers stored)))
     (::payload stored) (assoc :payload (u.rec/row (::payload stored)))))
 
-(defn update-notification!
-  "Write the sealed [[StoredNotification]] `stored` over `existing-notification`, a hydrated notification. Rows of
+(mrec/defn update-notification!
+  "Write the stored notification `stored` over `existing-notification`, a hydrated notification. Rows of
   `existing-notification` that `stored` does not hold, by id, are deleted."
-  [existing-notification stored]
-  (check-stored-notification! stored)
-  (u.rec/with-proven-rows (stored-rows stored)
-    (models.u.spec-update/do-update! existing-notification (stored-notification->map stored) notification-update-spec)))
+  [existing-notification stored :- StoredNotification]
+  (models.u.spec-update/do-update! existing-notification (stored-notification->map stored) notification-update-spec))
+
+(mrec/defn insert-recipient!
+  "Insert the recipient row value `recipient` into the NotificationHandler with `handler-id`."
+  [recipient  :- RecipientRow
+   handler-id :- ms/PositiveInt]
+  (t2/insert! :model/NotificationRecipient (assoc (row recipient) :notification_handler_id handler-id)))
+
+(mrec/defn update-creators!
+  "Write the `creator_id` of each Notification row value in `notifications` to the row with its id."
+  [notifications :- [:sequential NotificationRow]]
+  (doseq [[creator-id rows] (group-by ::creator_id notifications)]
+    (t2/update! :model/Notification :id [:in (mapv ::id rows)] {:creator_id creator-id})))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification."

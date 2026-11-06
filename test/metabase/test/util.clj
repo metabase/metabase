@@ -26,7 +26,6 @@
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.lib.core :as lib]
-   [metabase.notification.models :as models.notification]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as pgm]
@@ -511,21 +510,6 @@
                    (fn [temp-object]
                      (with-bindings {#'u.rec/*open-models* outer}
                        (f temp-object)))))))
-
-(doseq [model [:model/Notification
-               :model/NotificationCard
-               :model/NotificationSubscription
-               :model/NotificationHandler
-               :model/NotificationRecipient]]
-  ;; Notification rows are written only under a sealed row value that describes them. A temporary row's attributes are
-  ;; sealed the same way, so its row checks run as they would for production code.
-  (methodical/add-aux-method-with-unique-key!
-   #'t2.with-temp/do-with-temp* :around model
-   (fn [next-method model explicit-attributes f]
-     (let [attributes (merge (t2.with-temp/with-temp-defaults model) explicit-attributes)]
-       (u.rec/with-proven-rows [(models.notification/row-value model attributes)]
-         (next-method model explicit-attributes f))))
-   ::seal-notification-rows))
 
 (def ^:private dimension-lock
   "Serialises temporary Dimensions against each other.

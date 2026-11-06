@@ -71,30 +71,6 @@
                                            (assoc (rec/draft Row) ::id -5)]
                                           {}))))))
 
-(deftest check-row-proven!-test
-  (let [value (map->Row {::id 7 ::label "x"})]
-    (testing "a row that no bound value describes is refused"
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no sealed .*Row value describes"
-                            (u.rec/check-row-proven! Row {:id 7 :label "x"}))))
-    (testing "a bound value describes a row whose columns equal its entries; other columns are not compared"
-      (is (nil? (u.rec/with-proven-rows [value]
-                  (u.rec/check-row-proven! Row {:id 7 :label "x" :created_at :whenever})))))
-    (testing "the value's id is not compared: an insert has none yet"
-      (is (nil? (u.rec/with-proven-rows [(map->Row {::id 7 ::label "x"})]
-                  (u.rec/check-row-proven! Row {:label "x"})))))
-    (testing "a column that differs from the value's entry is refused"
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (u.rec/with-proven-rows [value]
-                     (u.rec/check-row-proven! Row {:id 7 :label "y"})))))
-    (testing "a value of another type does not describe the row"
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (u.rec/with-proven-rows [(map->Other {::id 7})]
-                     (u.rec/check-row-proven! Row {:id 7 :label "x"})))))
-    (testing "a draft is not bound"
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (u.rec/with-proven-rows [(rec/draft value)]
-                     (u.rec/check-row-proven! Row {:id 7 :label "x"})))))
-    (testing "nested bindings add to the outer ones, and nested seqs are flattened"
-      (is (nil? (u.rec/with-proven-rows [[value]]
-                  (u.rec/with-proven-rows [(map->Other {::id 1})]
-                    (u.rec/check-row-proven! Row {:id 7 :label "x"}))))))))
+(deftest row-test
+  (testing "a row type's value describes the row of its entries, with unqualified keys"
+    (is (= {:id 7 :label "x"} (u.rec/row (map->Row {::id 7 ::label "x"}))))))

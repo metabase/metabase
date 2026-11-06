@@ -1,64 +1,18 @@
 (ns metabase.notification.db
   "Application database queries for the notification module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
-  and transactions."
+  transactions, and the writes in the gates of `metabase.notification.models`, which take row values."
   (:require
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
-   [malli.util :as mut]
    [metabase.app-db.core :as mdb]
    [metabase.channel.schema :as channel.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.notification.schema :as notification.schema]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
-
-(def ^:private NotificationRow
-  "A whole Notification row for insert."
-  [:map {:closed true}
-   [:payload_type {:optional true} [:maybe [:or :keyword :string]]]
-   [:active       {:optional true} [:maybe :boolean]]
-   [:internal_id  {:optional true} [:maybe :string]]
-   [:payload_id   {:optional true} [:maybe ms/PositiveInt]]
-   [:creator_id   {:optional true} [:maybe ::lib.schema.id/user]]])
-
-(def ^:private NotificationCardRow
-  "A whole NotificationCard row for insert."
-  [:map {:closed true}
-   [:card_id         {:optional true} [:maybe ::lib.schema.id/card]]
-   [:send_once       {:optional true} [:maybe :boolean]]
-   [:send_condition  {:optional true} [:maybe [:or :keyword :string]]]
-   [:disable_links   {:optional true} [:maybe :boolean]]])
-
-(def ^:private NotificationHandlerRow
-  "A whole NotificationHandler row for insert."
-  [:map {:closed true}
-   [:channel_type    {:optional true} [:maybe [:or :keyword :string]]]
-   [:notification_id {:optional true} [:maybe ms/PositiveInt]]
-   [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
-   [:template_id     {:optional true} [:maybe ms/PositiveInt]]
-   [:active          {:optional true} [:maybe :boolean]]])
-
-(def ^:private NotificationRecipientRow
-  "A whole NotificationRecipient row for insert."
-  [:map {:closed true}
-   [:notification_handler_id {:optional true} [:maybe ms/PositiveInt]]
-   [:type                    {:optional true} [:maybe [:or :keyword :string]]]
-   [:user_id                 {:optional true} [:maybe ::lib.schema.id/user]]
-   [:permissions_group_id    {:optional true} [:maybe ms/PositiveInt]]
-   [:details                 {:optional true} [:maybe ::notification.schema/notification-recipient.details]]])
-
-(def ^:private NotificationSubscriptionRow
-  "A whole NotificationSubscription row for insert."
-  [:map {:closed true}
-   [:notification_id {:optional true} [:maybe ms/PositiveInt]]
-   [:type            {:optional true} [:maybe [:or :keyword :string]]]
-   [:event_name      {:optional true} [:maybe [:or :keyword :string]]]
-   [:cron_schedule   {:optional true} [:maybe :string]]
-   [:ui_display_type {:optional true} [:maybe [:or :keyword :string]]]])
 
 (def ^:private ChannelTemplateRow
   "A whole ChannelTemplate row for insert."
@@ -195,20 +149,18 @@
                           [:= :ns.event_name event-name]
                           [:= :ns.type "notification-subscription/system-event"]]}))
 
-(mu/defn insert-notification!
-  "Insert `notification` and return the new instance."
-  [notification :- NotificationRow]
-  (t2/insert-returning-instance! :model/Notification notification))
-
-(mu/defn update-card-notifications!
-  "Apply `changes` to the card Notifications among `notification-ids`, returning the number updated."
-  [notification-ids :- [:sequential ms/PositiveInt]
-   changes          :- (mut/select-keys ::notification.schema/notification.update [:active :creator_id])]
-  (t2/update! :model/Notification :id [:in notification-ids] :payload_type :notification/card changes))
+(mu/defn deactivate-card-notifications!
+  "Mark the card Notifications among `notification-ids` inactive, returning the number updated."
+  [notification-ids :- [:sequential ms/PositiveInt]]
+  ;; no row type checks `active`, so a status-only update needs no row value
+  #_{:clj-kondo/ignore [:metabase/unproven-write]}
+  (t2/update! :model/Notification :id [:in notification-ids] :payload_type :notification/card {:active false}))
 
 (mu/defn deactivate-notification!
   "Mark the Notification with `notification-id` inactive, returning the number updated."
   [notification-id :- ms/PositiveInt]
+  ;; no row type checks `active`, so a status-only update needs no row value
+  #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Notification :id notification-id {:active false}))
 
 (mu/defn delete-notification!
@@ -242,11 +194,6 @@
   "The `:card_id` of the NotificationCard with `notification-card-id`."
   [notification-card-id :- ::lib.schema.id/card]
   (t2/select-one-fn :card_id :model/NotificationCard :id notification-card-id))
-
-(mu/defn insert-notification-card!
-  "Insert `notification-card` and return its ID."
-  [notification-card :- NotificationCardRow]
-  (t2/insert-returning-pk! :model/NotificationCard notification-card))
 
 (mu/defn delete-notification-card!
   "Delete the NotificationCard with `notification-card-id`, returning the number deleted."
@@ -291,11 +238,6 @@
                               [:= :ns.type "notification-subscription/cron"]
                               [:= :n.active true]]}))
 
-(mu/defn insert-subscriptions!
-  "Insert the NotificationSubscription `subscriptions`, returning the number inserted."
-  [subscriptions :- [:sequential NotificationSubscriptionRow]]
-  (t2/insert! :model/NotificationSubscription subscriptions))
-
 ;;; ------------------------------------ NotificationHandler / Recipient ------------------------------------
 
 (mu/defn handlers-for-notifications
@@ -320,11 +262,6 @@
                                     [:or user-clause [:in :notification_handler.id raw-value-handler-ids]]
                                     user-clause)})))
 
-(mu/defn insert-handler!
-  "Insert `handler` and return its ID."
-  [handler :- NotificationHandlerRow]
-  (t2/insert-returning-pk! :model/NotificationHandler handler))
-
 (mu/defn recipients-for-handlers
   "The NotificationRecipients of the NotificationHandlers with `handler-ids` (nil entries are ignored)."
   [handler-ids :- [:sequential [:maybe ms/PositiveInt]]]
@@ -342,11 +279,6 @@
   []
   (t2/reducible-select [:model/NotificationRecipient :notification_handler_id :details]
                        :type :notification-recipient/raw-value))
-
-(mu/defn insert-recipients!
-  "Insert one NotificationRecipient map or a sequence of them, returning the number inserted."
-  [recipients :- [:or NotificationRecipientRow [:sequential NotificationRecipientRow]]]
-  (t2/insert! :model/NotificationRecipient recipients))
 
 (mu/defn delete-recipient!
   "Delete the NotificationRecipient with `recipient-id`, returning the number deleted."

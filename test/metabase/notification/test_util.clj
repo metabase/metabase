@@ -20,7 +20,6 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -140,7 +139,6 @@
                                                             ~channel-names)})]
      ~@body))
 
-;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 (defn create-notification!
   "Create a notification from `notification`, `subscriptions` and `handlers` in the API's shape, sealed as a stored
   notification, and return the new Notification."
@@ -149,13 +147,19 @@
    (models.notification/seal-stored-notification
     (assoc notification :subscriptions subscriptions :handlers handlers))))
 
-(defn update-row!
-  "Apply `changes` to the `model` notification row with `id`, under the sealed row value of the changed row, as
-  production writes go."
-  [model id changes]
-  (u.rec/with-proven-rows [(models.notification/row-value model (merge (t2/select-one model :id id) changes))]
-    (t2/update! model :id id changes)))
+(defn insert-row!
+  "Insert `attributes` as a `model` notification row, and return the new id. Throws when its row value fails a check."
+  [model attributes]
+  (models.notification/row-value model attributes)
+  (t2/insert-returning-pk! model attributes))
 
+(defn update-row!
+  "Apply `changes` to the `model` notification row with `id`. Throws when the changed row's row value fails a check."
+  [model id changes]
+  (models.notification/row-value model (merge (t2/select-one model :id id) changes))
+  (t2/update! model :id id changes))
+
+;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification
   "Create a temporary notification for testing."
