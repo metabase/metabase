@@ -36,24 +36,21 @@
   (let [id (t2/insert-returning-pk! :model/PulseChannel (assoc (row (::stored/channel channel)) :pulse_id pulse-id))]
     (insert-recipients! id (::stored/recipients channel))))
 
-(def ^:private schedule-columns
-  {:schedule_hour nil :schedule_day nil :schedule_frame nil})
-
 (mrec/defn ^:private update-channel!
   "Write the details, the enabled flag and the schedule of the PulseChannel with `id` from the stored channel
   `channel`, and make its recipients those of `channel`."
   [id channel :- StoredChannel]
   (t2/update! :model/PulseChannel :id id
-              (-> (merge schedule-columns (row (::stored/channel channel)))
-                  (select-keys [:details :enabled :schedule_type :schedule_hour :schedule_day :schedule_frame])))
+              (merge {:schedule_hour nil :schedule_day nil :schedule_frame nil}
+                     (dissoc (row (::stored/channel channel)) :channel_type :channel_id)))
   (let [old (pulse.db/pulse-channel-recipient-user-ids id)
         new (user-ids (::stored/recipients channel))]
     (insert-recipients! id (remove #(contains? old (:user_id (u.rec/row %))) (::stored/recipients channel)))
     (when-let [removed (seq (set/difference old new))]
       (pulse.db/delete-pulse-channel-recipients-raw! id (set removed)))))
 
-(mrec/defn ^:private insert-cards!
-  "Insert the card row values `cards` into the Pulse with `pulse-id`."
+(mrec/defn add-pulse-cards!
+  "Insert the PulseCard row values `cards` into the Pulse with `pulse-id`."
   [pulse-id cards :- [:sequential PulseCardRow]]
   (when (seq cards)
     (t2/insert! :model/PulseCard (map #(assoc (row %) :pulse_id pulse-id) cards))))
@@ -63,7 +60,7 @@
   [stored :- StoredPulse]
   (t2/with-transaction [_conn]
     (let [pulse-id (t2/insert-returning-pk! :model/Pulse (row (::stored/pulse stored)))]
-      (insert-cards! pulse-id (::stored/cards stored))
+      (add-pulse-cards! pulse-id (::stored/cards stored))
       (run! #(insert-channel! pulse-id %) (::stored/channels stored))
       pulse-id)))
 
@@ -98,7 +95,7 @@
         (t2/update! :model/Pulse :id pulse-id changes))
       (when (cards-differ? pulse-id cards)
         (pulse.db/delete-pulse-cards-for-pulse! pulse-id)
-        (insert-cards! pulse-id cards))
+        (add-pulse-cards! pulse-id cards))
       (let [channels     (::stored/channels stored)
             existing-rows (u/index-by :id (:channels existing))
             id-of        (comp :id u.rec/row ::stored/channel)
@@ -123,8 +120,3 @@
   (let [{:keys [dashboard_id] :as columns} (u.rec/row sync)]
     (t2/update! :model/Pulse {:dashboard_id dashboard_id}
                 (assoc (dissoc columns :dashboard_id) :updated_at :updated_at))))
-
-(mrec/defn add-pulse-cards!
-  "Insert the PulseCard row values `cards` into the Pulse with `pulse-id`."
-  [pulse-id cards :- [:sequential PulseCardRow]]
-  (insert-cards! pulse-id cards))
