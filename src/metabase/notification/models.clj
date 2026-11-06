@@ -4,7 +4,6 @@
   - more than one subscriptions
   - more than one handlers where each handler has a channel, optionally a template, and more than one recpients."
   (:require
-   [clojure.string :as str]
    [malli.core :as mc]
    [malli.util :as mut]
    [medley.core :as m]
@@ -22,7 +21,6 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
-   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -447,9 +445,6 @@
    ^:optional ^:no-column event_name
    ^:optional ^:no-column cron_schedule
    ^:optional ui_display_type]
-  ^{:when-extant cron_schedule}
-  u.cron/schedule
-  (cron [] cron_schedule)
   rec/checks
   (type-columns []
     "the subscription's columns fit its type"
@@ -486,15 +481,7 @@
   rec/checks
   (type-columns []
     "the recipient's columns fit its type"
-    (mrec/schema-check recipient-by-type (u.rec/row-entries [type] [user_id permissions_group_id details])))
-  ^::u.rec/permission
-  (email-domain-allowed [type-columns]
-                        "an email address recipient is in a domain the instance allows"
-                        (let [value (when (and (= :notification-recipient/raw-value (keyword type)) (rec/extant? details))
-                                      (:value details))]
-                          (if (u/email? value)
-                            (disallowed-email-problem [value])
-                            true))))
+    (mrec/schema-check recipient-by-type (u.rec/row-entries [type] [user_id permissions_group_id details]))))
 
 (rec/defproven StoredHandler
                [handler recipients ^:optional template ^:optional channel]
@@ -503,14 +490,6 @@
   (recipients [] (and (sequential? recipients) (every? #(u.rec/sealed-row-of? RecipientRow %) recipients)))
   (template [] (map? template))
   (channel [] (map? channel))
-  (email-recipients-are-addresses []
-    "an email handler's raw-value recipients are email addresses"
-    (or (not= :channel/email (::channel_type handler))
-        (let [values (keep (fn [r] (when (= :notification-recipient/raw-value (::type r))
-                                     (:value (::details r))))
-                           recipients)]
-          (or (every? u/email? values)
-              {:not-addresses (vec (remove u/email? values))}))))
   (inline-template-matches-channel-type []
     "the handler's inline template is for the handler's channel type"
     (rec/when-extant template
@@ -584,37 +563,35 @@
 (def messages
   "Translated messages for the checks of the stored notification types, by check id: each a fn of the check's failure
   data."
-  (merge u.cron/schedule-messages
-         ;; the shape check of each column is named after it
-         (u.rec/shape-messages (vals row-types))
-         {::template-matches-channel-type
-          (fn [_] (tru "The template is for a different channel than the destination."))
+  (merge ;; the shape check of each column is named after it
+   (u.rec/shape-messages (vals row-types))
+   {::template-matches-channel-type
+    (fn [_] (tru "The template is for a different channel than the destination."))
 
-          ::inline-template-matches-channel-type
-          (fn [_] (tru "The template is for a different channel than the destination."))
+    ::inline-template-matches-channel-type
+    (fn [_] (tru "The template is for a different channel than the destination."))
 
-          ::channel-matches-channel-type
-          (fn [_] (tru "The destination''s channel type does not match its channel."))
+    ::channel-matches-channel-type
+    (fn [_] (tru "The destination''s channel type does not match its channel."))
 
-          ::email-domain-allowed
-          (fn [{:keys [message]}] message)
+    ::payload-matches-payload-type
+    (fn [_] (tru "A card notification needs its card settings."))
 
-          ::email-recipients-are-addresses
-          (fn [{:keys [not-addresses]}] (tru "Not an email address: {0}" (str/join ", " not-addresses)))
+    ::payload-type-columns
+    (fn [data] (tru "The notification is not valid for its type: {0}" (u.rec/explanation-text data)))
 
-          ::payload-matches-payload-type
-          (fn [_] (tru "A card notification needs its card settings."))
-
-          ::payload-type-columns
-          (fn [data] (tru "The notification is not valid for its type: {0}" (u.rec/explanation-text data)))
-
-          ::type-columns
-          (fn [data] (tru "A schedule or recipient is not valid for its type: {0}" (u.rec/explanation-text data)))}))
+    ::type-columns
+    (fn [data] (tru "A schedule or recipient is not valid for its type: {0}" (u.rec/explanation-text data)))}))
 
 (defn seal-stored-notification
   "Seal [[stored-notification-draft]] of `notification`, or throw an HTTP error for the first failed check."
   [notification]
   (u.rec/seal-all! (stored-notification-draft notification) messages))
+
+(defn row-draft-of
+  "A draft of `model`'s row type from `attributes`, a row on its way to the app DB."
+  [model attributes]
+  (row-draft (row-types model) attributes))
 
 (defn row-value
   "A row value of `model`'s row type from `attributes`, a row on its way to the app DB; throws an HTTP error

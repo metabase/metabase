@@ -25,20 +25,25 @@
   ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
   (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+")))))
 
+(defn- every-or-failing
+  [ok? crons]
+  (let [failing (vec (remove ok? crons))]
+    (or (empty? failing) {:crons failing})))
+
 (rec/defchecks schedule
-               [cron]
+               [crons]
   rec/checks
   (cron-parses []
-    "the schedule is a valid Quartz cron string"
-    (and (string? cron) (CronExpression/isValidExpression cron)))
+    "each schedule is a valid Quartz cron string"
+    (every-or-failing #(and (string? %) (CronExpression/isValidExpression %)) crons))
 
   (cron-fires [cron-parses]
-    "the schedule fires at some time in the future"
-    (some? (.getNextValidTimeAfter (CronExpression. (str cron)) (Date.))))
+    "each schedule fires at some time in the future"
+    (every-or-failing #(some? (.getNextValidTimeAfter (CronExpression. (str %)) (Date.))) crons))
 
   (cron-at-most-once-a-minute [cron-parses]
-    "the schedule fires at most once a minute"
-    (fires-at-most-once-a-minute? cron)))
+    "each schedule fires at most once a minute"
+    (every-or-failing fires-at-most-once-a-minute? crons)))
 
 (def schedule-messages
   "Translated messages for the checks of [[schedule]], by check id: each a fn of the check's failure data."

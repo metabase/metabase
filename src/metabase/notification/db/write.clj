@@ -4,11 +4,13 @@
    [metabase.models.util.spec-update :as models.u.spec-update]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
+   [metabase.notification.write :as notification.write]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
    [toucan2.core :as t2])
   (:import
-   (metabase.notification.models NotificationRow RecipientRow StoredNotification)))
+   (metabase.notification.models NotificationRow StoredNotification)
+   (metabase.notification.write RecipientRestore)))
 
 (set! *warn-on-reflection* true)
 
@@ -42,9 +44,10 @@
   (models.u.spec-update/do-update! existing-notification (models/stored-notification->map stored) models/notification-update-spec))
 
 (mrec/defn insert-recipient!
-  "Insert the recipient row value `recipient` into the NotificationHandler with `handler-id`."
-  [recipient :- RecipientRow handler-id]
-  (t2/insert! :model/NotificationRecipient (assoc (row recipient) :notification_handler_id handler-id)))
+  "Insert the recipient that the sealed `restore` adds into the NotificationHandler with `handler-id`."
+  [restore :- RecipientRestore handler-id]
+  (t2/insert! :model/NotificationRecipient
+              (assoc (row (notification.write/restored-recipient restore)) :notification_handler_id handler-id)))
 
 (mrec/defn update-creators!
   "Write the `creator_id` of each Notification row value in `notifications` to the row with its id."

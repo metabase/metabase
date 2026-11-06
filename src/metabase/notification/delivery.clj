@@ -11,6 +11,7 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
    [metabase.permissions.core :as perms]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]))
@@ -92,6 +93,20 @@
     "each Slack target the write adds is a channel or user Metabase knows"
     (every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %)) added-slack)))
 
+(rec/defchecks emails
+               [added-emails]
+  rec/checks
+  (emails-are-addresses []
+    "each raw email address the write adds is an email address"
+    (let [not-addresses (vec (remove u/email? added-emails))]
+      (or (empty? not-addresses) {:not-addresses not-addresses})))
+
+  ^::u.rec/permission
+  (email-domains-allowed [emails-are-addresses]
+                         "each raw email address the write adds is in a domain the instance allows"
+                         (or (empty? added-emails)
+                             (models/disallowed-email-problem (vec (sort added-emails))))))
+
 (def messages
   "Translated messages for the checks of [[delivery]], by check id: each a fn of the check's failure data."
   {::channels-on-file           (fn [_] (tru "Channel not found."))
@@ -100,4 +115,6 @@
    ::recipients-active          (fn [_] (tru "A recipient is not an active user."))
    ::destinations-have-recipients (fn [_] (tru "An email or Slack destination needs at least one recipient."))
    ::slack-configured           (fn [_] (tru "Slack is not configured."))
-   ::slack-channels-known       (fn [{:keys [unknown]}] (tru "Unknown Slack channel: {0}" (str/join ", " unknown)))})
+   ::slack-channels-known       (fn [{:keys [unknown]}] (tru "Unknown Slack channel: {0}" (str/join ", " unknown)))
+   ::emails-are-addresses       (fn [{:keys [not-addresses]}] (tru "Not an email address: {0}" (str/join ", " not-addresses)))
+   ::email-domains-allowed      (fn [{:keys [message]}] message)})

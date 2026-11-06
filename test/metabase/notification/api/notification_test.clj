@@ -1434,14 +1434,14 @@
                                                     :details {:value "ngoc@example.com"}}]}]]
              (testing "on creation"
                (testing "fail if recipients does not match allowed domains"
-                 (is (= "The following email addresses are not allowed: ngoc@metabase.com"
+                 (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                         (mt/user-http-request :crowberto :post 403 "notification" (assoc notification :handlers failed-handlers)))))
                (testing "success if recipients matches allowed domains"
                  (mt/user-http-request :crowberto :post 200 "notification" (assoc notification :handlers success-handlers))))
              (testing "on update"
                (notification.tu/with-card-notification [notification {}]
                  (testing "fail if recipients does not match allowed domains"
-                   (is (= "The following email addresses are not allowed: ngoc@metabase.com"
+                   (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                           (mt/user-http-request :crowberto :put 403 (format "notification/%d" (:id notification))
                                                 (assoc notification :handlers failed-handlers)))))
                  (testing "success if recipients matches allowed domains"
@@ -1449,7 +1449,7 @@
                                          (assoc notification :handlers success-handlers)))))
              (testing "on send test"
                (testing "fail if recipients does not match allowed domains"
-                 (is (= "The following email addresses are not allowed: ngoc@metabase.com"
+                 (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                         (mt/user-http-request :crowberto :post 403 "notification/send"
                                               (assoc notification :handlers failed-handlers)))))
                (testing "success if recipients matches allowed domains"

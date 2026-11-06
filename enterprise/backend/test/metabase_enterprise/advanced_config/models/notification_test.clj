@@ -5,6 +5,7 @@
    [metabase.channel.email.messages :as messages]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.notification.write :as notification.write]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -62,14 +63,11 @@
           [notification {:handlers [{:channel_type :channel/email
                                      :recipients   []}]}]
           (let [handler-id (-> notification :handlers first :id)]
-            (testing "a recipient row with a disallowed email fails its row checks"
+            (testing "restoring a recipient with a disallowed email fails"
               (is (thrown-with-msg?
                    clojure.lang.ExceptionInfo
                    #"The following email addresses are not allowed: .*"
-                   (models.notification/row-value :model/NotificationRecipient
-                                                  {:type                    :notification-recipient/raw-value
-                                                   :details                 {:value "cam@disallowed-domain.com"}
-                                                   :notification_handler_id handler-id}))))
+                   (notification.write/recipient-restore "cam@disallowed-domain.com"))))
             (testing "POST /api/notification/unsubscribe/undo with a disallowed email fails"
               (is (= "The following email addresses are not allowed: cam@disallowed-domain.com"
                      (api:unsubscribe-undo 403 handler-id "cam@disallowed-domain.com")))
@@ -97,3 +95,20 @@
         (mt/with-premium-features #{}
           (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
             (is (nil? (models.notification/validate-email-handlers! [(handler "attacker@evil.com")])))))))))
+
+(deftest stored-address-outside-the-allow-list-is-not-judged-again-test
+  (testing "An alert whose stored address is outside the allow-list (the list changed since) can still be paused, but
+            adding such an address is refused"
+    (mt/with-premium-features #{:email-allow-list}
+      (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+        (notification.tu/with-card-notification
+          [notification {:handlers [{:channel_type :channel/email
+                                     :recipients   [{:type    :notification-recipient/raw-value
+                                                     :details {:value "old@disallowed-domain.com"}}]}]}]
+          (let [url (format "notification/%d" (:id notification))]
+            (is (false? (:active (mt/user-http-request :crowberto :put 200 url (assoc notification :active false)))))
+            (is (= "The following email addresses are not allowed: new@disallowed-domain.com"
+                   (mt/user-http-request :crowberto :put 403 url
+                                         (update-in notification [:handlers 0 :recipients] conj
+                                                    {:type    :notification-recipient/raw-value
+                                                     :details {:value "new@disallowed-domain.com"}}))))))))))

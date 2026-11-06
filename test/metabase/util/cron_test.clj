@@ -134,13 +134,13 @@
           :schedule_type   "weekly"}
          (u.cron/cron-string->schedule-map "0 0 16 ? * 3 *"))))
 
-(rec/defproven Scheduled [cron]
+(rec/defproven Scheduled [crons]
   u.cron/schedule
-  (cron [] cron))
+  (crons [] crons))
 
 (defn- failed-checks
-  [cron]
-  (let [result (rec/check (assoc (rec/draft Scheduled) ::cron cron) rec/every)]
+  [& crons]
+  (let [result (rec/check (assoc (rec/draft Scheduled) ::crons (vec crons)) rec/every)]
     (if (true? result) #{} (set (keys (:failed result))))))
 
 (deftest schedule-checks-test
@@ -156,4 +156,8 @@
   (testing "a cron that fires on more than one second of a minute fires more than once a minute"
     (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "* * * * * ? *")))
     (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0,30 * * * * ?")))
-    (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0/10 0 9 * * ?")))))
+    (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0/10 0 9 * * ?"))))
+  (testing "a list of schedules fails when any one of them fails, and none is a pass"
+    (is (= #{} (failed-checks)))
+    (is (= #{} (failed-checks "0 0 9 * * ? *" "0 0 * * * ? *")))
+    (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0 0 9 * * ? *" "* * * * * ? *")))))

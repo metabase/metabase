@@ -9,11 +9,12 @@
    [metabase.notification.delivery :as delivery]
    [metabase.notification.models :as models]
    [metabase.request.core :as request]
+   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec])
   (:import
-   (metabase.notification.models NotificationRow StoredNotification)))
+   (metabase.notification.models NotificationRow RecipientRow StoredNotification)))
 
 (set! *warn-on-reflection* true)
 
@@ -54,6 +55,19 @@
     (remove #(= (get existing-recipients (:id %) ::none)
                 (set (map recipient-key (:recipients %))))
             (:handlers notification))))
+
+(defn- cron-schedules
+  [notification]
+  (keep :cron_schedule (:subscriptions notification)))
+
+(defn- raw-emails
+  "The raw email addresses of the recipients of the email handlers of `notification`."
+  [notification]
+  (into #{}
+        (comp (mapcat :recipients)
+              (filter #(= :notification-recipient/raw-value (keyword (:type %))))
+              (keep (comp :value :details)))
+        (handlers-of notification :channel/email)))
 
 (defn- has-recipient?
   "Whether `handler` has a recipient, or is not an email or Slack handler."
@@ -181,6 +195,12 @@
     (into [] (comp (remove has-recipient?) (map #(select-keys % [:id :channel_type])))
           (changed-handlers (models/stored-notification->map notification) existing)))
 
+  delivery/emails
+  (added-emails [] (delivery/added raw-emails (models/stored-notification->map notification) existing))
+
+  u.cron/schedule
+  (crons [] (vec (delivery/added cron-schedules (models/stored-notification->map notification) existing)))
+
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (notification [] (and (instance? StoredNotification notification) (rec/sealed? notification)))
@@ -240,6 +260,7 @@
   check id: each a fn of the check's failure data."
   (merge models/messages
          delivery/messages
+         u.cron/schedule-messages
          {::creator-change-allowed   (fn [_] (tru "Only admins can change a notification''s creator."))
           ::creator-active           (fn [_] (tru "The new creator must be an active user."))
           ::creator-can-read-card    (fn [_] (tru "The new creator must be able to view the alert''s question."))
@@ -277,3 +298,31 @@
   "The existing notification `write` replaces, or nil when `write` creates one."
   [write]
   (::existing write))
+
+;;; ---------------------------------------------- Recipient restore ----------------------------------------------
+
+(rec/defproven RecipientRestore
+               [recipient]
+  delivery/emails
+  (added-emails []
+    (if (= :notification-recipient/raw-value (::models/type recipient))
+      [(:value (::models/details recipient))]
+      []))
+
+  rec/checks
+  (recipient [] (u.rec/sealed-row-of? RecipientRow recipient)))
+
+(defn recipient-restore
+  "The sealed [[RecipientRestore]] of the raw email address `email` as a recipient, which a person who unsubscribed
+  by email adds back. Throws an HTTP error when a check fails."
+  [email]
+  (u.rec/seal-all! (assoc (rec/draft RecipientRestore)
+                          ::recipient (models/row-draft-of :model/NotificationRecipient
+                                                           {:type    :notification-recipient/raw-value
+                                                            :details {:value email}}))
+                   messages))
+
+(defn restored-recipient
+  "The recipient row value that the [[RecipientRestore]] `restore` adds."
+  [restore]
+  (::recipient restore))
