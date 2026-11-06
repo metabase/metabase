@@ -75,8 +75,8 @@
   :metabase/prefer-with-dynamic-fn-redefs                    {:level :warning}
   :metabase/t2-query-namespace                               {:level :warning}
   :metabase/t2-implicit-pk                                   {:level :warning}
-  ;; A Toucan 2 write of a model in `:models` outside a gate (`metabase.util.recognitum.malli/defn` with a
-  ;; recognitum-typed parameter). See `hooks.metabase.toucan.proven-write`.
+  ;; A Toucan 2 write of a model in `:models` outside a gate: a `metabase.util.recognitum.malli/defn` with a
+  ;; recognitum-typed parameter.
   :metabase/unproven-write                                   {:level :error, :models #{}}
   ;; App-DB query hygiene: a value reaching a value slot unmarked, and a query written as
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under

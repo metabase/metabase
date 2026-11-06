@@ -1,5 +1,5 @@
 (ns hooks.metabase.toucan.proven-write
-  "Lint that a Toucan 2 write of a proven model runs inside a gate, so it is reported as `:metabase/unproven-write`.
+  "Report a Toucan 2 write of a proven model outside a gate as `:metabase/unproven-write`.
 
   A proven model is one in the `:models` set of the linter's config, a model whose rows production code writes only
   from sealed recognitum values. A gate is a `metabase.util.recognitum.malli/defn` with a recognitum-typed parameter;

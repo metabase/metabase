@@ -13,8 +13,7 @@
 (set! *warn-on-reflection* true)
 
 (core/defn schema-check
-  "`true` when `value` fits `schema`, else the humanized explanation: the result of a shape check that a field's
-  schema makes."
+  "`true` when `value` fits `schema`, else the humanized explanation."
   [schema value]
   (or (mr/validate schema value)
       (let [explanation (mr/explain schema value)]

@@ -18,8 +18,8 @@
       (recur more (conj fields x) schemas))))
 
 (defn defproven
-  "`metabase.util.recognitum.malli/defproven` as `recognitum.core/defproven`, which recognitum's own hook analyzes,
-  with the field schemas analyzed beside it."
+  "Rewrite the form as `recognitum.core/defproven` without the field schemas, for recognitum's own hook, and keep
+  those as sibling forms so that clj-kondo analyzes them."
   [{:keys [node]}]
   (let [[_macro type-name fields-node & clauses] (:children node)
         [fields schemas]                         (split-fields (:children fields-node))]
