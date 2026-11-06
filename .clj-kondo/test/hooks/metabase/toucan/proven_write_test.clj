@@ -35,19 +35,19 @@
                       #{:metabase/unproven-write}))))
   (testing "writes inside a gate, one arity or several, a single value or a sequence, are not reported"
     (is (empty? (findings! 'metabase.crate.models
-                           "(mrec/defn put! :- :int
+                           "(mrec/defn put!
                               \"Puts `row`.\"
                               [row :- Crate]
                               (t2/insert-returning-pk! :model/Crate {:label (::label row)}))
                             (mrec/defn put-all!
                               ([rows :- [:sequential Crate]] (put-all! rows 1))
-                              ([rows :- [:sequential Crate] _n :- :int]
+                              ([rows :- [:sequential Crate] _n]
                                (t2/insert! :model/Crate (map #(hash-map :label (::label %)) rows))))"
                            #{:metabase/unproven-write}))))
   (testing "an `mrec/defn` without a recognitum-typed parameter is not a gate"
     (is (= [[:metabase/unproven-write 8]]
            (findings! 'metabase.crate.models
-                      "(mrec/defn rename! [id :- :int] (t2/update! :model/Crate id {:label \"a\"}))"
+                      "(mrec/defn rename! [id] (t2/update! :model/Crate id {:label \"a\"}))"
                       #{:metabase/unproven-write}))))
   (testing "a gate does not cover a write after it"
     (is (= [[:metabase/unproven-write 9]]
@@ -83,10 +83,10 @@
 (deftest ^:parallel gate?-test
   (are [expected form] (= expected (recognitum.malli/gate? (hooks/parse-string form)))
     true  "(mrec/defn f [x :- Crate] x)"
-    true  "(mrec/defn f :- [:map] \"doc\" [x :- [:sequential Crate]] x)"
-    true  "(mrec/defn f :- Crate [x :- metabase.crate.models.Crate] x)"
-    true  "(mrec/defn f ([x :- :int] x) ([x :- :int y :- Crate] y))"
-    false "(mrec/defn f :- Crate [x :- :int] x)"
+    true  "(mrec/defn f \"doc\" [x :- [:sequential Crate]] x)"
+    true  "(mrec/defn f [x :- metabase.crate.models.Crate] x)"
+    true  "(mrec/defn f ([x] x) ([x y :- Crate] y))"
+    false "(mrec/defn f [x] x)"
+    false "(mrec/defn f ([x] x) ([x y] y))"
     false "(mrec/defn f [x :- ms/PositiveInt] x)"
-    false "(mrec/defn f [x :- [:sequential :int]] x)"
-    false "(mrec/defn f [x] x)"))
+    false "(mrec/defn f [x :- [:sequential :int]] x)"))
