@@ -62,7 +62,7 @@
 
 (defn- channel-unchanged?
   "Whether the stored channel `channel` holds what `existing-row`, the hydrated channel before the write, held: its row
-  columns and its recipients. A channel that is not rewritten keeps what the Pulse write did to it."
+  columns and its recipients."
   [existing-row {::stored/keys [channel recipients]}]
   (let [normalize (fn [k v] (if (= :details k) (into {} (remove (comp nil? val)) v) v))]
     (and (every? (fn [[k v]] (= (normalize k v) (normalize k (get existing-row k)))) (u.rec/row-columns channel))
@@ -97,6 +97,7 @@
             id-of        (comp :id u.rec/row ::stored/channel)
             kept?        (comp existing-rows id-of)]
         (run! #(insert-channel! pulse-id %) (remove kept? channels))
+        ;; rewriting an unchanged channel would undo the `enabled` flag that archiving sets
         (run! #(update-channel! (id-of %) %) (remove #(channel-unchanged? (existing-rows (id-of %)) %) (filter kept? channels)))
         (when-let [deleted (seq (set/difference (set (keys existing-rows)) (into #{} (keep id-of) channels)))]
           (binding [pulse-channel/*archive-parent-pulse-when-last-channel-is-deleted* false]
