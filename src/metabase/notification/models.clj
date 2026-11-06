@@ -748,8 +748,8 @@
     sandboxed-or-impersonated? (= viewer-id (:id recipient))
     :else                      (= tenant_id (:tenant_id recipient))))
 
-(defn- current-viewer
-  "The current user as the `viewer` of [[visible-recipient?]]."
+(defn current-viewer
+  "The current user as the `viewer` of [[visible-recipient?]], and as the `actor` of a write."
   []
   (let [superuser? (boolean api/*is-superuser?*)]
     {:id                         api/*current-user-id*

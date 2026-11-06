@@ -145,7 +145,7 @@
   payload, to `creator-id`."
   [notification creator-id]
   (assoc (rec/draft CreatorChange)
-         ::actor        (delivery/current-actor)
+         ::actor        (models/current-viewer)
          ::notification (models/row-value :model/Notification (assoc notification :creator_id creator-id))
          ::card_id      (some-> notification :payload :card_id)))
 
@@ -169,7 +169,7 @@
   "Whether the current user may edit `existing`, a stored notification. An edit also needs the new payload readable."
   [existing]
   (let [id (card-id existing)]
-    (may-edit? (delivery/current-actor) existing (when id (get (notification.db/cards-by-id [id]) id)))))
+    (may-edit? (models/current-viewer) existing (when id (get (notification.db/cards-by-id [id]) id)))))
 
 (defn- new-creator
   "The creator `notification` names when it differs from `existing`'s, or nil."
@@ -280,7 +280,7 @@
   error when it fails a check."
   [notification existing]
   (assoc (rec/draft NotificationWrite)
-         ::actor        (delivery/current-actor)
+         ::actor        (models/current-viewer)
          ::notification (u.rec/seal-all! (models/stored-notification-draft notification existing) messages)
          ::existing     existing))
 

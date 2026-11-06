@@ -270,7 +270,7 @@
   it fails a check."
   [pulse existing persist? request-channels]
   (assoc (rec/draft SubscriptionWrite)
-         ::actor          (delivery/current-actor)
+         ::actor          (models.notification/current-viewer)
          ::stored         (u.rec/seal-all! (stored/stored-pulse-draft pulse) messages)
          ::existing       existing
          ::claimed-emails (claimed-emails request-channels)

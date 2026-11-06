@@ -5,24 +5,16 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
-   [metabase.api.common :as api]
    [metabase.channel.settings :as channel.settings]
    [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
-   [metabase.permissions.core :as perms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]))
 
 (set! *warn-on-reflection* true)
-
-(defn current-actor
-  "The current user as the `actor` of a write."
-  []
-  {:id           api/*current-user-id*
-   :is_superuser (boolean api/*is-superuser?*)})
 
 (defn added
   "The values `f` gives for `new` and not for `existing` (nil on create)."
@@ -48,18 +40,13 @@
                  "a sandboxed, impersonated or tenant user adds no Slack target"
                  (or (empty? added-slack)
                      (true? (:is_superuser actor))
-                     (and (nil? (:tenant_id (rec/fetch notification.db/users-by-id (:id actor))))
-                          (not (perms/sandboxed-or-impersonated-user?)))))
+                     (and (nil? (:tenant_id actor)) (not (:sandboxed-or-impersonated? actor)))))
 
   ^::u.rec/permission
   (recipients-visible []
                       "each user the write adds as a recipient is one the actor may see"
                       (let [added (vec added-users)
-                            users (rec/fetch-each notification.db/users-by-id (vec (distinct (conj added (:id actor)))))
-                            actor (cond-> actor
-                                    (and (seq added) (not (:is_superuser actor)))
-                                    (assoc :tenant_id                  (:tenant_id (get users (:id actor)))
-                                           :sandboxed-or-impersonated? (perms/sandboxed-or-impersonated-user?)))]
+                            users (rec/fetch-each notification.db/users-by-id added)]
                         (u.rec/every-or-failing :hidden
                                                 ;; a user id with no user is judged like a user the actor may not see, so the
                                                 ;; answer does not tell the actor whether the user exists
