@@ -16,10 +16,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- row
-  [value]
-  (dissoc (u.rec/row value) :id))
-
 (defn- user-ids
   [recipients]
   (into #{} (map (comp :user_id u.rec/row)) recipients))
@@ -28,12 +24,12 @@
   "Insert the recipient row values `recipients` into the PulseChannel with `channel-id`."
   [channel-id recipients :- [:sequential PulseChannelRecipientRow]]
   (when (seq recipients)
-    (t2/insert! :model/PulseChannelRecipient (map #(assoc (row %) :pulse_channel_id channel-id) recipients))))
+    (t2/insert! :model/PulseChannelRecipient (map #(assoc (u.rec/row-columns %) :pulse_channel_id channel-id) recipients))))
 
 (mrec/defn ^:private insert-channel!
   "Insert the stored channel `channel` into the Pulse with `pulse-id`, with its recipients."
   [pulse-id channel :- StoredChannel]
-  (let [id (t2/insert-returning-pk! :model/PulseChannel (assoc (row (::stored/channel channel)) :pulse_id pulse-id))]
+  (let [id (t2/insert-returning-pk! :model/PulseChannel (assoc (u.rec/row-columns (::stored/channel channel)) :pulse_id pulse-id))]
     (insert-recipients! id (::stored/recipients channel))))
 
 (mrec/defn ^:private update-channel!
@@ -42,7 +38,7 @@
   [id channel :- StoredChannel]
   (t2/update! :model/PulseChannel :id id
               (merge {:schedule_hour nil :schedule_day nil :schedule_frame nil}
-                     (dissoc (row (::stored/channel channel)) :channel_type :channel_id)))
+                     (dissoc (u.rec/row-columns (::stored/channel channel)) :channel_type :channel_id)))
   (let [old (pulse.db/pulse-channel-recipient-user-ids id)
         new (user-ids (::stored/recipients channel))]
     (insert-recipients! id (remove #(contains? old (:user_id (u.rec/row %))) (::stored/recipients channel)))
@@ -53,13 +49,13 @@
   "Insert the PulseCard row values `cards` into the Pulse with `pulse-id`."
   [pulse-id cards :- [:sequential PulseCardRow]]
   (when (seq cards)
-    (t2/insert! :model/PulseCard (map #(assoc (row %) :pulse_id pulse-id) cards))))
+    (t2/insert! :model/PulseCard (map #(assoc (u.rec/row-columns %) :pulse_id pulse-id) cards))))
 
 (mrec/defn create-pulse!
   "Insert the stored subscription `stored`, and return the id of the new Pulse."
   [stored :- StoredPulse]
   (t2/with-transaction [_conn]
-    (let [pulse-id (t2/insert-returning-pk! :model/Pulse (row (::stored/pulse stored)))]
+    (let [pulse-id (t2/insert-returning-pk! :model/Pulse (u.rec/row-columns (::stored/pulse stored)))]
       (add-pulse-cards! pulse-id (::stored/cards stored))
       (run! #(insert-channel! pulse-id %) (::stored/channels stored))
       pulse-id)))
@@ -69,7 +65,7 @@
   columns and its recipients. A channel that is not rewritten keeps what the Pulse write did to it."
   [existing-row {::stored/keys [channel recipients]}]
   (let [normalize (fn [k v] (if (= :details k) (into {} (remove (comp nil? val)) v) v))]
-    (and (every? (fn [[k v]] (= (normalize k v) (normalize k (get existing-row k)))) (row channel))
+    (and (every? (fn [[k v]] (= (normalize k v) (normalize k (get existing-row k)))) (u.rec/row-columns channel))
          (= (user-ids recipients) (into #{} (keep :id) (:recipients existing-row))))))
 
 (defn- changed-columns
@@ -79,7 +75,7 @@
 (defn- cards-differ?
   [pulse-id cards]
   (let [old (pulse.db/pulse-card-rows pulse-id)
-        new (map row cards)]
+        new (map u.rec/row-columns cards)]
     (or (not= (count old) (count new))
         (some (fn [[o n]] (not= n (select-keys o (keys n)))) (map vector old new)))))
 
@@ -89,7 +85,7 @@
   [existing stored :- StoredPulse]
   (t2/with-transaction [_conn]
     (let [pulse-id (:id existing)
-          changes  (changed-columns existing (row (::stored/pulse stored)))
+          changes  (changed-columns existing (u.rec/row-columns (::stored/pulse stored)))
           cards    (::stored/cards stored)]
       (when (seq changes)
         (t2/update! :model/Pulse :id pulse-id changes))

@@ -186,6 +186,11 @@
   [value]
   (into {} (map (fn [[k v]] [(keyword (name k)) v])) value))
 
+(defn row-columns
+  "The row a row type's value describes, without its id: the columns of an insert or an update."
+  [value]
+  (dissoc (row value) :id))
+
 (defn sealed-row-of?
   "Whether `x` is a sealed value of `class`."
   [^Class class x]
