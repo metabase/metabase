@@ -17,7 +17,6 @@
   card->ref
   maybe-filter-pulse-recipients
   maybe-strip-sensitive-metadata
-  retrieve-alerts-for-cards
   retrieve-pulse]
  [metabase.pulse.update-alerts
   delete-alerts-if-needed!])

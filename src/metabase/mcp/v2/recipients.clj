@@ -5,7 +5,6 @@
    recipient is stored (a notification recipient vs. a pulse channel recipient), which is why the
    validation lives here and the shaping stays in each tool."
   (:require
-   [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.util :as u]))
@@ -27,12 +26,3 @@
   "The teaching message for a recipient id that no active user has."
   [user-id]
   (message/msg ["No active user with id %d — pass a user id from the people list, or an email address."] user-id))
-
-(defn classify
-  "[[classify-shape]], and a teaching error for an id no active user has — that one would otherwise surface as a
-   foreign key violation at insert time."
-  [recipient]
-  (let [[kind value :as classified] (classify-shape recipient)]
-    (when (and (= :user kind) (not (mcp.db/active-user-exists? value)))
-      (common/throw-teaching-error (inactive-user-message value)))
-    classified))

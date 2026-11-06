@@ -56,6 +56,14 @@
      result)
     (update result :channels #(sort-by :channel_type %))))
 
+(defn- pulse-table-alert
+  "`alert`, an alert stored in the pulse tables, in the legacy alert shape: its first card as `:card`."
+  [alert]
+  (let [pulse (models.pulse/retrieve-notification alert)]
+    (-> pulse
+        (assoc :card (first (:cards pulse)))
+        (dissoc :cards :disable_links))))
+
 (deftest wrapper-get-alert-test
   (mt/with-temp [:model/Channel {chn-id :id} {:type    :channel/http
                                               :details {:url "https://example.com/webhook" :auth-method "none"}}]
@@ -110,7 +118,7 @@
                   (mt/user-http-request :crowberto :get 200 (alert-url (:id notification))))
                  (sanitize-alert
                   (mt/with-current-user (mt/user->id :crowberto)
-                    (models.pulse/retrieve-alert alert))))))))))
+                    (pulse-table-alert alert))))))))))
 
 (deftest get-alerts-archived-test
   (notification.tu/with-card-notification

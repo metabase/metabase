@@ -42,15 +42,6 @@
   [frame]
   (contains? schedule-frames frame))
 
-(def ^:private schedule-types
-  "Set of the possible schedule-types allowed for a PulseChannel."
-  #{:hourly :daily :weekly :monthly})
-
-(defn schedule-type?
-  "Is `schedule-type` a valid PulseChannel schedule type?"
-  [schedule-type]
-  (contains? schedule-types schedule-type))
-
 (defn valid-schedule?
   "Is this combination of scheduling choices valid?"
   [schedule-type schedule-hour schedule-day schedule-frame]
@@ -96,16 +87,6 @@
            :name              "Webhook"
            :allows_recipients false
            :schedules         [:hourly :daily :weekly :monthly]}})
-
-(defn channel-type?
-  "Is `channel-type` a valid value as a channel type? :tv:"
-  [channel-type]
-  (contains? (set (keys channel-types)) channel-type))
-
-(defn supports-recipients?
-  "Does given `channel` type support a list of recipients? :tv:"
-  [channel]
-  (boolean (:allows_recipients (get channel-types channel))))
 
 ;; ## Entity
 

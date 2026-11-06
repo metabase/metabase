@@ -39,18 +39,6 @@
       (is (= expected
              (pulse-channel/hour-of-day? x))))))
 
-(deftest schedule-type?-test
-  (doseq [[x expected] {nil     false
-                        "abc"   false
-                        123     false
-                        "daily" false
-                        :hourly true
-                        :daily  true
-                        :weekly true}]
-    (testing x
-      (is (= expected
-             (pulse-channel/schedule-type? x))))))
-
 (deftest schedule-frame?-test
   (doseq [[x expected] {nil     false
                         "abc"   false
@@ -99,27 +87,6 @@
       (testing (cons 'valid-schedule? args)
         (is (= expected
                (apply pulse-channel/valid-schedule? args)))))))
-
-(deftest channel-type?-test
-  (doseq [[x expected] {nil     false
-                        "abc"   false
-                        123     false
-                        :sms    false
-                        "email" false
-                        :email  true
-                        :slack  true}]
-    (testing x
-      (is (= expected
-             (pulse-channel/channel-type? x))))))
-
-(deftest supports-recipients?-test
-  (doseq [[x expected] {nil    false
-                        "abc"  false
-                        :email true
-                        :slack false}]
-    (testing x
-      (is (= expected
-             (pulse-channel/supports-recipients? x))))))
 
 ;; helper functions
 

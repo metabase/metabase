@@ -297,13 +297,6 @@
       (t2/hydrate :creator :cards [:channels :recipients])
       (m/dissoc-in [:details :emails])))
 
-(mu/defn- hydrate-notifications :- [:sequential (ms/InstanceOf :model/Pulse)]
-  "Batched-hydrate multiple Pulses or Alerts."
-  [notifications :- [:sequential (ms/InstanceOf :model/Pulse)]]
-  (as-> notifications <>
-    (t2/hydrate <> :creator :cards [:channels :recipients])
-    (map #(m/dissoc-in % [:details :emails]) <>)))
-
 (mu/defn- notification->pulse :- (ms/InstanceOf :model/Pulse)
   "Take a generic `Notification`, and put it in the standard Pulse format the frontend expects. This really just
   consists of removing associated `Alert` columns."
@@ -333,45 +326,6 @@
               (contains? opts :archived)        (pulse.db/unarchived-pulse id)
               :else                             (pulse.db/pulse id))
             hydrate-notification)))
-
-(mu/defn- notification->alert :- (ms/InstanceOf :model/Pulse)
-  "Take a generic `Notification` and put it in the standard `Alert` format the frontend expects. This really just
-  consists of collapsing `:cards` into a `:card` key with whatever the first Card is."
-  [notification :- (ms/InstanceOf :model/Pulse)]
-  (-> notification
-      (assoc :card (first (:cards notification)))
-      (dissoc :cards)
-      ;; TODO (Kelvin 2025-12-19) Remove this once we support alerts on modular embedding,
-      ;; as we only currently have `disable_links` column on Subscriptions.
-      (dissoc :disable_links)))
-
-(mu/defn retrieve-alert :- [:maybe (ms/InstanceOf :model/Pulse)]
-  "Fetch a single Alert by its `id` value, do the standard hydrations, and put it in the standard `Alert` format."
-  [alert-or-id :- NotificationOrId]
-  (some-> (pulse.db/alert (u/the-id alert-or-id))
-          hydrate-notification
-          notification->alert))
-
-(def ^:private RetrieveAlertsOpts
-  [:map {:closed true}
-   [:archived? {:optional true} [:maybe :boolean]]
-   [:user-id   {:optional true} [:maybe ms/PositiveInt]]])
-
-(mu/defn retrieve-alerts :- [:sequential (ms/InstanceOf :model/Pulse)]
-  "Fetch all Alerts."
-  ([]
-   (retrieve-alerts nil))
-
-  ([{:keys [archived? user-id]
-     :or   {archived? false}} :- [:maybe RetrieveAlertsOpts]]
-   (assert boolean? archived?)
-   (for [alert (hydrate-notifications (pulse.db/alerts archived? user-id))
-         :let  [alert (notification->alert alert)]
-         ;; if for whatever reason the Alert doesn't have a Card associated with it (e.g. the Card was deleted) don't
-         ;; return the Alert -- it's basically orphaned/invalid at this point. See #13575 -- we *should* be deleting
-         ;; Alerts if their associated PulseCard is deleted, but that's not currently the case.
-         :when (:card alert)]
-     alert)))
 
 (def ^:private RetrievePulsesOpts
   [:map {:closed true}
@@ -425,29 +379,6 @@
         (update :channels
                 (fn [channels]
                   (map #(dissoc % :recipients) channels))))))
-
-(mu/defn retrieve-user-alerts-for-card
-  "Find all alerts for `card-id` that `user-id` is set to receive"
-  [{:keys [archived? card-id user-id]
-    :or   {archived? false}} :- [:map {:closed true}
-                                 [:card-id pos-int?]
-                                 [:user-id pos-int?]
-                                 [:archived? {:optional true} boolean?]]]
-  (assert boolean? archived?)
-  (map (comp notification->alert hydrate-notification)
-       (pulse.db/alerts-for-card-and-user card-id user-id archived?)))
-
-(mu/defn retrieve-alerts-for-cards
-  "Find all alerts for `card-ids`, used for admin users"
-  [{:keys [archived? card-ids]
-    :or   {archived? false}} :- [:map {:closed true}
-                                 [:card-ids [:maybe [:or
-                                                     [:sequential pos-int?]
-                                                     [:set pos-int?]]]]
-                                 [:archived? {:optional true} boolean?]]]
-  (when (seq card-ids)
-    (map (comp notification->alert hydrate-notification)
-         (pulse.db/alerts-for-cards card-ids archived?))))
 
 (mu/defn card->ref :- CardRef
   "Create a card reference from a card or id"

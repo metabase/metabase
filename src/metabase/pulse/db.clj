@@ -120,31 +120,6 @@
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select-one :model/Pulse :id pulse-id :archived false :alert_condition nil))
 
-(mu/defn alert
-  "The Pulse with `pulse-id` if it is an alert, or nil."
-  [pulse-id :- ::lib.schema.id/pulse]
-  (t2/select-one :model/Pulse, :id pulse-id, :alert_condition [:not= nil]))
-
-(mu/defn alerts
-  "The alert-type Pulses (unarchived unless `archived?`), optionally narrowed to those with a recipient or creator
-  `user-id`, ordered by lower-cased name."
-  [archived? :- :boolean
-   user-id   :- [:maybe ::lib.schema.id/user]]
-  (t2/select :model/Pulse
-             (merge {:select-distinct [:p.* [[:lower :p.name] :lower-name]]
-                     :from            [[:pulse :p]]
-                     :where           [:and
-                                       [:not= :p.alert_condition nil]
-                                       [:= :p.archived archived?]
-                                       (when user-id
-                                         [:or
-                                          [:= :p.creator_id user-id]
-                                          [:= :pcr.user_id user-id]])]
-                     :order-by        [[:lower-name :asc]]}
-                    (when user-id
-                      {:left-join [[:pulse_channel :pchan] [:= :p.id :pchan.pulse_id]
-                                   [:pulse_channel_recipient :pcr] [:= :pchan.id :pcr.pulse_channel_id]]}))))
-
 (mu/defn pulses
   "The dashboard-subscription Pulses (unarchived unless `archived?`), optionally narrowed to `dashboard-id` and/or
   those with a recipient or creator `user-id`, ordered by lower-cased name."
@@ -174,37 +149,6 @@
                                     [:= :p.creator_id user-id]
                                     [:= :pcr.user_id user-id]]])]
               :order-by        [[:lower-name :asc]]}))
-
-(mu/defn alerts-for-card-and-user
-  "The alert-type Pulses (unarchived unless `archived?`) on the Card with `card-id` that the User with `user-id` is
-  set to receive."
-  [card-id   :- ::lib.schema.id/card
-   user-id   :- ::lib.schema.id/user
-   archived? :- :boolean]
-  (t2/select :model/Pulse
-             {:select [:p.*]
-              :from   [[:pulse :p]]
-              :join   [[:pulse_card :pc] [:= :p.id :pc.pulse_id]
-                       [:pulse_channel :pchan] [:= :pchan.pulse_id :p.id]
-                       [:pulse_channel_recipient :pcr] [:= :pchan.id :pcr.pulse_channel_id]]
-              :where  [:and
-                       [:not= :p.alert_condition nil]
-                       [:= :pc.card_id card-id]
-                       [:= :pcr.user_id user-id]
-                       [:= :p.archived archived?]]}))
-
-(mu/defn alerts-for-cards
-  "The alert-type Pulses (unarchived unless `archived?`) on any of the Cards with `card-ids`."
-  [card-ids  :- [:sequential ::lib.schema.id/card]
-   archived? :- :boolean]
-  (t2/select :model/Pulse
-             {:select [:p.*]
-              :from   [[:pulse :p]]
-              :join   [[:pulse_card :pc] [:= :p.id :pc.pulse_id]]
-              :where  [:and
-                       [:not= :p.alert_condition nil]
-                       [:in :pc.card_id card-ids]
-                       [:= :p.archived archived?]]}))
 
 (mu/defn legacy-pulse-count
   "The number of unarchived Pulses that are neither dashboard subscriptions nor alerts."
@@ -239,14 +183,6 @@
                 [:= :c.archived false]]
     :order-by [[:pc.position :asc]]}))
 
-(mu/defn pulse-card-refs
-  "The Card id (as `:id`), export options, and DashboardCard id of the PulseCards of the Pulse with `pulse-id`, in
-  position order."
-  [pulse-id :- ::lib.schema.id/pulse]
-  (t2/select [:model/PulseCard [:card_id :id] :include_csv :include_xls :dashboard_card_id]
-             :pulse_id pulse-id
-             {:order-by [[:position :asc]]}))
-
 (mu/defn pulse-card-rows
   "The options of the PulseCards of the Pulse with `pulse-id`, in position order."
   [pulse-id :- ::lib.schema.id/pulse]
@@ -263,11 +199,6 @@
   "Delete the PulseCards of the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/delete! :model/PulseCard :pulse_id pulse-id))
-
-(mu/defn pulse-channels-for-pulse
-  "The PulseChannels of the Pulse with `pulse-id`."
-  [pulse-id :- ::lib.schema.id/pulse]
-  (t2/select :model/PulseChannel :pulse_id pulse-id))
 
 (mu/defn pulse-channels-for-pulses
   "The PulseChannels of the Pulses with `pulse-ids`."

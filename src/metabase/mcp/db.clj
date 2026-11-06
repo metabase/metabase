@@ -52,16 +52,6 @@
              :id [:in field-ids]
              :database_is_nullable true))
 
-(defn active-user-exists?
-  "Whether an active User with `user-id` exists."
-  [user-id]
-  (t2/exists? :model/User :id user-id :is_active true))
-
-(defn dashboard-parameters
-  "The `parameters` of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id]
-  (t2/select-one-fn :parameters :model/Dashboard :id dashboard-id))
-
 (defn browsable-database
   "The Database with `database-id` restricted by the HoneySQL `browsable-where` clause, or nil.
 
