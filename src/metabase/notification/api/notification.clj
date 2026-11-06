@@ -14,6 +14,7 @@
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -50,38 +51,6 @@
    (handler-api-input ::models.notification/NotificationHandler
                       ::models.notification/NotificationRecipient)
    {:with-id? true :update-input? true}))
-
-(defn- check-no-resource-templates!
-  "Validate that no handler uses handlebars-resource templates. That type is internal only."
-  [handlers]
-  (doseq [{:keys [template]} handlers
-          :when template
-          :let [template-type (some-> template :details :type keyword)]]
-    (when (= :email/handlebars-resource template-type)
-      (throw (ex-info "invalid template" {:status-code 400})))))
-
-(defn- check-inline-channels!
-  "Validate that an inline `:channel` or `:channel_id` handler requires the same permission as creating one."
-  [handlers]
-  (when (some #(or (:channel %) (:channel_id %)) handlers)
-    (api/check-403 (mi/can-write? :model/Channel))))
-
-(defn- handler-touches-template?
-  [{:keys [template template_id]}]
-  (or (map? template) (some? template_id)))
-
-(defn- check-handler-templates!
-  "Validate the templates carried by a notification request's `handlers`: reject internal-only
-  handlebars-resource templates (400), and require the same permission as writing a `ChannelTemplate`
-  directly (403) for any template the request creates, overwrites, or deletes. `existing-handlers`
-  (nil on create) hold templates an update may overwrite or delete, so a template on either side
-  gates the write."
-  ([handlers] (check-handler-templates! handlers nil))
-  ([handlers existing-handlers]
-   (check-no-resource-templates! handlers)
-   (when (or (some handler-touches-template? handlers)
-             (some handler-touches-template? existing-handlers))
-     (api/check-403 (mi/can-write? :model/ChannelTemplate)))))
 
 (defn get-notification
   "Get a notification by id."
@@ -174,14 +143,12 @@
          (update notification :payload #(t2/hydrate % :card)) recipients-except-creator @api/*current-user*)))))
 
 (mu/defn create-notification! :- ::models.notification/FullyHydratedNotification
-  "Create a notification with permission checks, hydration, email notifications, and event publishing."
+  "Create a notification as the current user, with hydration, email notifications, and event publishing. Throws an
+  HTTP error when a check of the write fails; its ex-data's `:failures` maps each failed check to its failure data."
   [notification-info :- ::CreateNotificationParams]
-  (api/create-check :model/Notification notification-info)
-  (let [notification (models.notification/hydrate-notification
-                      (models.notification/create-notification!
-                       (dissoc notification-info :handlers :subscriptions)
-                       (:subscriptions notification-info)
-                       (:handlers notification-info)))]
+  (let [write        (notification.write/seal-write! notification-info nil)
+        notification (models.notification/hydrate-notification
+                      (models.notification/create-notification! (notification.write/stored write)))]
     (when (card-notification? notification)
       (send-you-were-added-card-notification-email! notification))
     (events/publish-event! :event/notification-create {:object notification :user-id api/*current-user-id*})
@@ -190,7 +157,6 @@
 (api.macros/defendpoint :post "/" :- ::models.notification/FullyHydratedNotification
   "Create a new notification, return the created notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (check-handler-templates! (:handlers body))
   (create-notification!
    (-> body
        (update :payload_type keyword)
@@ -238,28 +204,28 @@
                           :user-id         api/*current-user-id*}))
 
 (defn- body-with-authoritative-ids
-  "Set the URL notification's `:id` on `body`, and its payload's `:id` when the body carries a
+  "Set the URL notification's `:id` and `:payload_id` on `body`, and its payload's `:id` when the body carries a
   payload."
   [body {:keys [id payload_id]}]
   ;; without the ids the spec-update below would treat the body as a different row and delete +
   ;; recreate it, changing primary keys out from under the caller
-  (cond-> (assoc body :id id)
+  (cond-> (assoc body :id id :payload_id payload_id)
     (and (:payload body) payload_id) (assoc-in [:payload :id] payload_id)))
 
 (mu/defn update-notification!
-  "Update notification `id` from `body` with the permission and handler-template checks and
-  post-update side effects, and return the updated hydrated notification. `body` is a whole
-  notification, not a patch: the update spec deletes the subscription and handler rows it doesn't
-  find there."
+  "Update notification `id` from `body` as the current user, with post-update side effects, and return the updated
+  hydrated notification. `body` is a whole notification, not a patch: the update spec deletes the subscription and
+  handler rows it doesn't find there. Throws an HTTP error when a check of the write fails; its ex-data's
+  `:failures` maps each failed check to its failure data."
   [id   :- ms/PositiveInt
    body :- ::NotificationApiUpdateInput]
-  (let [existing-notification (get-notification id)]
-    (api/update-check existing-notification body)
-    (check-handler-templates! (:handlers body) (:handlers existing-notification))
-    (let [body (body-with-authoritative-ids body existing-notification)]
-      (models.notification/update-notification! existing-notification body)
-      (u/prog1 (get-notification id)
-        (publish-notification-update! <> existing-notification)))))
+  (let [existing-notification (get-notification id)
+        write                 (notification.write/seal-write!
+                               (body-with-authoritative-ids body existing-notification)
+                               existing-notification)]
+    (models.notification/update-notification! existing-notification (notification.write/stored write))
+    (u/prog1 (get-notification id)
+      (publish-notification-update! <> existing-notification))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -270,8 +236,8 @@
   Return the updated notification.
 
   `creator_id` (owner) can be reassigned here only by superusers (e.g. the admin 'Edit alert'
-  modal's owner picker). `mi/can-update?` rejects a non-superuser reassignment attempt with 403;
-  the model's `before-update` hook is the backstop. Echoing back the unchanged value is fine."
+  modal's owner picker), to an active user who can read the alert's card; a non-superuser's
+  reassignment is a 403. Echoing back the unchanged value is fine."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query
    body :- ::NotificationApiUpdateInput]
@@ -311,16 +277,13 @@
 (api.macros/defendpoint :post "/send"
   "Send an unsaved notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (check-no-resource-templates! (:handlers body))
-  (check-inline-channels! (:handlers body))
-  (api/create-check :model/Notification body)
-  (models.notification/validate-email-handlers! (:handlers body))
   (let [notification (-> body
                          (assoc :creator_id api/*current-user-id*)
                          (assoc-in [:payload :disable_links]
-                                   (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
-                         promote-to-t2-instance)]
-    (notification/send-notification! notification :notification/sync? true)))
+                                   (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))]
+    ;; the notification is checked as a write, and never stored
+    (notification.write/seal-write! notification nil)
+    (notification/send-notification! (promote-to-t2-instance notification) :notification/sync? true)))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification."

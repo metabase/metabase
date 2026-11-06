@@ -1583,7 +1583,7 @@
                    :model/Notification     {nid :id}     {:payload_type :notification/card
                                                           :payload_id   nc
                                                           :creator_id   (mt/user->id :rasta)}]
-      (testing "non-superuser (the current owner) is forbidden from reassigning (403 from mi/can-update?)"
+      (testing "non-superuser (the current owner) is forbidden from reassigning (403 from the write's creator-change check)"
         (let [notification (mt/user-http-request :rasta :get 200 (format "notification/%d" nid))]
           (mt/user-http-request :rasta :put 403 (format "notification/%d" nid)
                                 (assoc notification :creator_id (mt/user->id :lucky)))

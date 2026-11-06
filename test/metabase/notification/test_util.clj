@@ -8,6 +8,7 @@
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
    [metabase.channel.render.js.svg :as js.svg]
+   [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
@@ -19,6 +20,7 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -120,15 +122,45 @@
 
 (def default-card-name "Card notification test card")
 
+(def goal-card
+  "Card attributes for a chart with a goal line, which a goal alert needs."
+  {:display                :line
+   :visualization_settings {:graph.show_goal true :graph.goal_value 10}})
+
+(defmacro with-slack-channels
+  "Run `body` with Slack configured, and its channel cache holding the channels named in `channel-names` (such as
+  \"#general\"). An alert write refuses a Slack channel the cache does not hold."
+  [channel-names & body]
+  `(mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
+                               channel.settings/slack-cached-channels-and-usernames
+                               (constantly {:channels (mapv (fn [channel-name#]
+                                                              {:display-name channel-name#
+                                                               :name         (subs channel-name# 1)
+                                                               :id           (str "C-" (subs channel-name# 1))})
+                                                            ~channel-names)})]
+     ~@body))
+
 ;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
+(defn create-notification!
+  "Create a notification from `notification`, `subscriptions` and `handlers` in the API's shape, sealed as a stored
+  notification, and return the new Notification."
+  [notification subscriptions handlers]
+  (models.notification/create-notification!
+   (models.notification/seal-stored-notification
+    (assoc notification :subscriptions subscriptions :handlers handlers))))
+
+(defn update-row!
+  "Apply `changes` to the `model` notification row with `id`, under the sealed row value of the changed row, as
+  production writes go."
+  [model id changes]
+  (u.rec/with-proven-rows [(models.notification/row-value model (merge (t2/select-one model :id id) changes))]
+    (t2/update! model :id id changes)))
+
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification
   "Create a temporary notification for testing."
   [{:keys [notification handlers subscriptions]} thunk]
-  (let [notification (models.notification/create-notification!
-                      notification
-                      subscriptions
-                      handlers)]
+  (let [notification (create-notification! notification subscriptions handlers)]
     (try
       (thunk (models.notification/hydrate-notification notification))
       (finally

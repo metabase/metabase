@@ -196,16 +196,7 @@
 
 (defn- create-notification!
   [notification]
-  (let [handlers (for [handler (:handlers notification)]
-                   (if-let [template (:template handler)]
-                     (-> handler
-                         (dissoc :template)
-                         (assoc :template_id (notification.db/insert-channel-template! template)))
-                     handler))]
-    (models.notification/create-notification!
-     (dissoc notification :handlers :subscriptions)
-     (:subscriptions notification)
-     handlers)))
+  (models.notification/create-notification! (models.notification/seal-stored-notification notification)))
 
 (defn- replace-notification!
   "Replace an existing notification with a new one"

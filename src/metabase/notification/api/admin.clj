@@ -28,11 +28,13 @@
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]
    [toucan2.realize :as t2.realize]))
 
@@ -424,14 +426,17 @@
   ;; publish side effects for. (The endpoint schema also enforces `:min 1`.)
   (if (empty? ids)
     []
-    ;; The endpoint is superuser-gated (`api/check-superuser`), which is what the model's
-    ;; before-update hook checks before permitting a `creator_id` change. (Harmless for the
-    ;; archive action, whose update-map never touches creator_id.)
     (t2/with-transaction [_conn]
       (let [before (-> (notification.db/card-notifications ids)
                        models.notification/hydrate-notification
                        vec)]
-        (notification.db/update-card-notifications! ids update-map)
+        (if-let [creator-id (:creator_id update-map)]
+          (let [changes (u.rec/seal-all! (mapv #(notification.write/creator-change-draft % creator-id) before)
+                                         notification.write/messages)]
+            (u.rec/with-proven-rows (map notification.write/creator-change-row changes)
+              (notification.db/update-card-notifications! ids update-map)))
+          ;; archiving is a status-only update, which needs no proven row
+          (notification.db/update-card-notifications! ids update-map))
         before))))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response

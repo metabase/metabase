@@ -376,6 +376,17 @@
   [template-ids :- [:sequential ms/PositiveInt]]
   (t2/select-fn->fn :id identity :model/ChannelTemplate :id [:in template-ids]))
 
+(mu/defn channel-types
+  "A map of ID to `:type` for the Channels with `channel-ids`. A batched source for recognitum checks."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (t2/select-fn->fn :id :type [:model/Channel :id :type] :id [:in channel-ids]))
+
+(mu/defn channel-template-channel-types
+  "A map of ID to `:channel_type` for the ChannelTemplates with `template-ids`. A batched source for recognitum
+  checks."
+  [template-ids :- [:sequential ms/PositiveInt]]
+  (t2/select-fn->fn :id :channel_type [:model/ChannelTemplate :id :channel_type] :id [:in template-ids]))
+
 (mu/defn channel-template-channel-type
   "The `:channel_type` of the ChannelTemplate with `template-id`."
   [template-id :- ms/PositiveInt]
@@ -725,6 +736,17 @@
   a system-created notification without a creator)."
   [user-id :- [:maybe ::lib.schema.id/user]]
   (t2/select-one [:model/User :id :first_name :last_name :email] :id [:auto/param user-id]))
+
+(mu/defn users-by-id
+  "A map of ID to User (`:id`, `:is_active`, `:is_superuser`, `:tenant_id`) for `user-ids`. A batched source for
+  recognitum checks."
+  [user-ids :- [:sequential ::lib.schema.id/user]]
+  (t2/select-fn->fn :id identity [:model/User :id :is_active :is_superuser :tenant_id] :id [:in user-ids]))
+
+(mu/defn cards-by-id
+  "A map of ID to Card for `card-ids`. A batched source for recognitum checks."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (t2/select-fn->fn :id identity :model/Card :id [:in card-ids]))
 
 (mu/defn active-users-by-id
   "A map of ID to active User for `user-ids`."

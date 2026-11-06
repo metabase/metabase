@@ -62,14 +62,14 @@
           [notification {:handlers [{:channel_type :channel/email
                                      :recipients   []}]}]
           (let [handler-id (-> notification :handlers first :id)]
-            (testing "direct insert of a disallowed email fails"
+            (testing "a recipient row with a disallowed email has no sealed row value, which every write needs"
               (is (thrown-with-msg?
                    clojure.lang.ExceptionInfo
                    #"The following email addresses are not allowed: .*"
-                   (t2/insert! :model/NotificationRecipient
-                               {:type                    :notification-recipient/raw-value
-                                :details                 {:value "cam@disallowed-domain.com"}
-                                :notification_handler_id handler-id}))))
+                   (models.notification/row-value :model/NotificationRecipient
+                                                  {:type                    :notification-recipient/raw-value
+                                                   :details                 {:value "cam@disallowed-domain.com"}
+                                                   :notification_handler_id handler-id}))))
             (testing "POST /api/notification/unsubscribe/undo with a disallowed email fails"
               (is (= "The following email addresses are not allowed: cam@disallowed-domain.com"
                      (api:unsubscribe-undo 403 handler-id "cam@disallowed-domain.com")))

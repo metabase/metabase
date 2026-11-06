@@ -12,6 +12,7 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [toucan2.core :as t2])
   (:import
    (org.quartz TriggerKey)))
@@ -29,31 +30,33 @@
 
 (deftest e2e-test
   (notification.tu/with-notification-testing-setup!
-    (mt/with-temp-scheduler!
-      (task/init! ::task.notification/SendNotifications)
-      (mt/test-helpers-set-global-values!
-        (mt/with-temp [:model/Channel {chn-id :id} {:type :channel/metabase-test}]
-          (notification.tu/with-captured-channel-send!
-            (let [captured-messages (atom [])]
-              (with-redefs [channel/send! (fn [& args]
-                                            (swap! captured-messages conj args))]
-                (let [noti (models.notification/create-notification!
-                            {:payload_type :notification/testing}
-                            [{:type :notification-subscription/cron
-                              :cron_schedule every-second}]
-                            [{:channel_id chn-id
-                              :channel_type notification.tu/test-channel-type}])]
-                  (is (not-empty (u/poll {:thunk       (fn [] @captured-messages)
-                                          :done?       seq
-                                          :timeout-ms  2000
-                                          :interval-ms 100})))
-                  (is (=? {:task         "notification-trigger"
-                           :task_details {:trigger_type                 "notification-subscription/cron"
-                                          :notification_subscription_id (mt/malli=? pos-int?)
-                                          :cron_schedule                every-second
-                                          :notification_ids             [(:id noti)]}}
-                          (u/poll {:thunk #(latest-task-history-entry "notification-trigger")
-                                   :done? (fn [task] (= [(:id noti)] (get-in task [:task_details :notification_ids])))}))))))))))))
+    ;; a stored schedule fires at most once a minute; this test needs one that fires within its timeout
+    (mt/with-dynamic-fn-redefs [u.cron/fires-at-most-once-a-minute? (constantly true)]
+      (mt/with-temp-scheduler!
+        (task/init! ::task.notification/SendNotifications)
+        (mt/test-helpers-set-global-values!
+          (mt/with-temp [:model/Channel {chn-id :id} {:type :channel/metabase-test}]
+            (notification.tu/with-captured-channel-send!
+              (let [captured-messages (atom [])]
+                (with-redefs [channel/send! (fn [& args]
+                                              (swap! captured-messages conj args))]
+                  (let [noti (notification.tu/create-notification!
+                              {:payload_type :notification/testing}
+                              [{:type :notification-subscription/cron
+                                :cron_schedule every-second}]
+                              [{:channel_id chn-id
+                                :channel_type notification.tu/test-channel-type}])]
+                    (is (not-empty (u/poll {:thunk       (fn [] @captured-messages)
+                                            :done?       seq
+                                            :timeout-ms  2000
+                                            :interval-ms 100})))
+                    (is (=? {:task         "notification-trigger"
+                             :task_details {:trigger_type                 "notification-subscription/cron"
+                                            :notification_subscription_id (mt/malli=? pos-int?)
+                                            :cron_schedule                every-second
+                                            :notification_ids             [(:id noti)]}}
+                            (u/poll {:thunk #(latest-task-history-entry "notification-trigger")
+                                     :done? (fn [task] (= [(:id noti)] (get-in task [:task_details :notification_ids])))})))))))))))))
 
 (deftest send-notification-job-completes-run-test
   (testing "the job records the run of a scheduled alert as success after its `notification-trigger` row ends (GDGT-3331)"
@@ -63,7 +66,7 @@
       (notification.tu/with-notification-testing-setup!
         (notification.tu/with-card-notification
           [notification {:subscriptions [{:type          :notification-subscription/cron
-                                          :cron_schedule every-second}]
+                                          :cron_schedule "0 * * * * ? *"}]
                          :handlers      [{:channel_type :channel/email
                                           :recipients   [{:type    :notification-recipient/user
                                                           :user_id (mt/user->id :crowberto)}]}]}]
@@ -88,7 +91,7 @@
                                                                            :dataset_query          (mt/native-query {:query "SELECT 1"})
                                                                            :visualization_settings {}
                                                                            :creator_id             (mt/user->id :crowberto)})
-                  notification (models.notification/create-notification!
+                  notification (notification.tu/create-notification!
                                 {:payload_type :notification/card
                                  :payload      {:card_id (:id card)}
                                  :creator_id   (mt/user->id :crowberto)}
@@ -134,7 +137,7 @@
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp-scheduler!
       (task/init! ::task.notification/SendNotifications)
-      (let [notification          (models.notification/create-notification!
+      (let [notification          (notification.tu/create-notification!
                                    {:payload_type :notification/testing}
                                    [{:type :notification-subscription/cron
                                      :cron_schedule "0 0 * 1/1 * ? *"}]
@@ -165,7 +168,7 @@
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp-scheduler!
       (task/init! ::task.notification/SendNotifications)
-      (let [notification          (models.notification/create-notification!
+      (let [notification          (notification.tu/create-notification!
                                    {:payload_type :notification/testing
                                     :active       true}
                                    [{:type :notification-subscription/cron
@@ -191,7 +194,7 @@
     (mt/with-temporary-setting-values [driver/report-timezone "UTC"]
       (mt/with-temp-scheduler!
         (task/init! ::task.notification/SendNotifications)
-        (let [notification    (models.notification/create-notification!
+        (let [notification    (notification.tu/create-notification!
                                {:payload_type :notification/testing}
                                [{:type :notification-subscription/cron
                                  :cron_schedule "0 0 * 1/1 * ? *"}]

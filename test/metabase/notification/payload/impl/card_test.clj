@@ -7,7 +7,6 @@
    [medley.core :as m]
    [metabase.channel.core :as channel]
    [metabase.notification.core :as notification]
-   [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.send :as notification.send]
@@ -466,7 +465,7 @@
           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification)))))}))
     (testing "if the goal is met, notification is sent then archived"
       ;; flip the condition so the goal is met now
-      (t2/update! :model/NotificationCard :id (get-in notification [:payload :id]) {:send_condition :goal_above})
+      (notification.tu/update-row! :model/NotificationCard (get-in notification [:payload :id]) {:send_condition :goal_above})
       (notification.tu/test-send-notification!
        (t2/select-one :model/Notification :id (:id notification))
        {:channel/email
@@ -574,7 +573,7 @@
     (notification.tu/with-notification-cleanup!
       (mt/with-temp [:model/Card {card-id :id} {:name          notification.tu/default-card-name
                                                 :dataset_query (mt/mbql-query products {:aggregation [[:count]]})}]
-        (let [notification (models.notification/create-notification!
+        (let [notification (notification.tu/create-notification!
                             {:payload_type :notification/card
                              :payload      {:card_id card-id}
                              :creator_id   (mt/user->id :crowberto)}
