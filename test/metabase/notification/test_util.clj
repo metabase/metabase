@@ -12,6 +12,7 @@
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
+   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.events.notification :as events.notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
@@ -143,7 +144,7 @@
   "Create a notification from `notification`, `subscriptions` and `handlers` in the API's shape, sealed as a stored
   notification, and return the new Notification."
   [notification subscriptions handlers]
-  (models.notification/create-notification!
+  (notification.db.write/create-notification!
    (models.notification/seal-stored-notification
     (assoc notification :subscriptions subscriptions :handlers handlers))))
 

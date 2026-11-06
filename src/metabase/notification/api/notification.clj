@@ -13,6 +13,7 @@
    [metabase.models.interface :as mi]
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
+   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
@@ -162,7 +163,7 @@
   [write :- NotificationWrite]
   {:pre [(nil? (notification.write/existing write))]}
   (let [notification (models.notification/hydrate-notification
-                      (models.notification/create-notification! (notification.write/stored write)))]
+                      (notification.db.write/create-notification! (notification.write/stored write)))]
     (when (card-notification? notification)
       (send-you-were-added-card-notification-email! notification))
     (events/publish-event! :event/notification-create {:object notification :user-id api/*current-user-id*})
@@ -264,7 +265,7 @@
   [write :- NotificationWrite]
   {:pre [(some? (notification.write/existing write))]}
   (let [existing-notification (notification.write/existing write)]
-    (models.notification/update-notification! existing-notification (notification.write/stored write))
+    (notification.db.write/update-notification! existing-notification (notification.write/stored write))
     (u/prog1 (get-notification (:id existing-notification))
       (publish-notification-update! <> existing-notification))))
 

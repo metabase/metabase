@@ -8,6 +8,7 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.notification.db :as notification.db]
+   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
@@ -78,7 +79,7 @@
     (let [recipients         (notification.db/raw-value-recipients-for-handler notification-handler-id)
           matching-recipient (m/find-first #(= email (-> % :details :value)) recipients)]
       (if-not matching-recipient
-        (models.notification/insert-recipient!
+        (notification.db.write/insert-recipient!
          (models.notification/row-value :model/NotificationRecipient {:type    :notification-recipient/raw-value
                                                                       :details {:value email}})
          notification-handler-id)

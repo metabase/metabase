@@ -1080,29 +1080,6 @@
   [event-name]
   (notification.db/active-system-event-notifications (u/qualified-name event-name)))
 
-(defn- row
-  [value]
-  (dissoc (u.rec/row value) :id))
-
-(mrec/defn create-notification!
-  "Insert the stored notification `stored`, and return the new Notification."
-  [stored :- StoredNotification]
-  (t2/with-transaction [_conn]
-    (let [payload-id      (some->> (::payload stored) row (t2/insert-returning-pk! :model/NotificationCard))
-          instance        (t2/insert-returning-instance! :model/Notification
-                                                         (cond-> (row (::notification stored))
-                                                           payload-id (assoc :payload_id payload-id)))
-          notification-id (:id instance)]
-      (when-let [subscriptions (seq (::subscriptions stored))]
-        (t2/insert! :model/NotificationSubscription (map #(assoc (row %) :notification_id notification-id) subscriptions)))
-      (doseq [{::keys [handler recipients template]} (::handlers stored)]
-        (let [handler-id (t2/insert-returning-pk! :model/NotificationHandler
-                                                  (cond-> (assoc (row handler) :notification_id notification-id)
-                                                    template (assoc :template_id (notification.db/insert-channel-template! template))))]
-          (when (seq recipients)
-            (t2/insert! :model/NotificationRecipient (map #(assoc (row %) :notification_handler_id handler-id) recipients)))))
-      instance)))
-
 (defn stored-notification->map
   "The sealed [[StoredNotification]] `stored` as a notification map in the API's shape, rows with their ids."
   [stored]
@@ -1114,23 +1091,6 @@
                                           channel  (assoc :channel channel)))
                                       (::handlers stored)))
     (::payload stored) (assoc :payload (u.rec/row (::payload stored)))))
-
-(mrec/defn update-notification!
-  "Write the stored notification `stored` over `existing-notification`, a hydrated notification. Rows of
-  `existing-notification` that `stored` does not hold, by id, are deleted."
-  [existing-notification stored :- StoredNotification]
-  (models.u.spec-update/do-update! existing-notification (stored-notification->map stored) notification-update-spec))
-
-(mrec/defn insert-recipient!
-  "Insert the recipient row value `recipient` into the NotificationHandler with `handler-id`."
-  [recipient :- RecipientRow handler-id]
-  (t2/insert! :model/NotificationRecipient (assoc (row recipient) :notification_handler_id handler-id)))
-
-(mrec/defn update-creators!
-  "Write the `creator_id` of each Notification row value in `notifications` to the row with its id."
-  [notifications :- [:sequential NotificationRow]]
-  (doseq [[creator-id rows] (group-by ::creator_id notifications)]
-    (t2/update! :model/Notification :id [:in (mapv ::id rows)] {:creator_id creator-id})))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification."

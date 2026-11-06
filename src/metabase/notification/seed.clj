@@ -4,6 +4,7 @@
   If a notification is changed, it will be replaced with a new one."
   (:require
    [metabase.notification.db :as notification.db]
+   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.util :as u]
@@ -196,7 +197,7 @@
 
 (defn- create-notification!
   [notification]
-  (models.notification/create-notification! (models.notification/seal-stored-notification notification)))
+  (notification.db.write/create-notification! (models.notification/seal-stored-notification notification)))
 
 (defn- replace-notification!
   "Replace an existing notification with a new one"

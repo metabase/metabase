@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.channel.rest.api.channel-test :as api.channel-test]
    [metabase.events.core :as events]
+   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -41,7 +42,7 @@
                                                                   :subscriptions []
                                                                   :handlers      []})]
         (is (thrown-with-msg? Exception #"create-notification! takes a .*StoredNotification, not a plain map"
-                              (models.notification/create-notification! (into {} stored)))))))
+                              (notification.db.write/create-notification! (into {} stored)))))))
   (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
                                                     :payload_id   1337
                                                     :creator_id   (mt/user->id :crowberto)}]
@@ -51,10 +52,10 @@
                                                                   :creator_id   (mt/user->id :rasta)})]
       (testing "a plain map in the sequence of Notification row values is refused"
         (is (thrown-with-msg? Exception #"update-creators! takes a .*NotificationRow, not a plain map"
-                              (models.notification/update-creators! [(into {} row)])))
+                              (notification.db.write/update-creators! [(into {} row)])))
         (is (= (mt/user->id :crowberto) (t2/select-one-fn :creator_id :model/Notification :id noti-id))))
       (testing "control: the creator of a Notification row value is written"
-        (models.notification/update-creators! [row])
+        (notification.db.write/update-creators! [row])
         (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id noti-id)))))))
 
 (deftest notification-type-test

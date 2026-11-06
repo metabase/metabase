@@ -27,6 +27,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.db :as notification.db]
+   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
@@ -423,7 +424,7 @@
 (mrec/defn ^:private change-creators!
   "Write each creator change in `changes`."
   [changes :- [:sequential CreatorChange]]
-  (models.notification/update-creators! (map notification.write/creator-change-row changes)))
+  (notification.db.write/update-creators! (map notification.write/creator-change-row changes)))
 
 (defn- bulk-update!
   "Apply `update-map` to all card-type notifications in `ids` in a single SQL update. Returns the
