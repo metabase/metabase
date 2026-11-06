@@ -138,25 +138,18 @@
                           (mapv #(row-draft PulseChannelRecipientRow {:user_id %}) (distinct (get by-kind true)))
                           []))))
 
-(def ^:private pulse-columns
-  [:id :creator_id :name :skip_if_empty :collection_id :collection_position :archived :dashboard_id :parameters
-   :disable_links])
-
-(def ^:private card-columns
-  [:include_csv :include_xls :dashboard_card_id :format_rows :pivot_results])
-
 (defn stored-pulse-draft
   "A draft of a [[StoredPulse]] from `pulse`, a subscription in the API's shape: its columns, `:cards` (each a card
   reference with the card's `:id`), and `:channels` (see [[channel-draft]])."
   [{:keys [cards channels] :as pulse}]
   (assoc (rec/draft StoredPulse)
          ;; a subscription with no filters stores `[]`
-         ::pulse    (row-draft PulseRow (cond-> (select-keys pulse pulse-columns)
+         ::pulse    (row-draft PulseRow (cond-> pulse
                                           (contains? pulse :parameters) (update :parameters #(or % []))))
          ::cards    (vec (map-indexed (fn [i card]
-                                        (row-draft PulseCardRow (assoc (select-keys card card-columns)
-                                                                       :card_id  (:id card)
-                                                                       :position i)))
+                                        (row-draft PulseCardRow (-> card
+                                                                    (dissoc :id)
+                                                                    (assoc :card_id (:id card) :position i))))
                                       cards))
          ::channels (mapv channel-draft channels)))
 
@@ -169,7 +162,7 @@
   "A draft of a [[PulseCardRow]] from `card`, a map with `:card_id`, `:position`, `:dashboard_card_id` and the card
   options."
   [card]
-  (row-draft PulseCardRow (select-keys card (into [:card_id :position :dashboard_card_id] card-columns))))
+  (row-draft PulseCardRow card))
 
 ;;; ----------------------------------------------- Stored to map -----------------------------------------------
 
