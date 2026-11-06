@@ -131,7 +131,16 @@
   [report messages]
   (let [failed      (sort (failed-check-ids report))
         status-code (status-code report)
-        message     (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) failed)
+        ;; the checks that carry the status's concern explain it, so their messages come first
+        concern     (case (long status-code)
+                      403 (rec/checks-of ::permission (report-class report))
+                      404 (rec/checks-of ::not-found (report-class report))
+                      (constantly true))
+        message-of  (fn [ids]
+                      (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) ids))
+        message     (or (message-of (filter concern failed))
+                        (concern-message status-code)
+                        (message-of (remove concern failed)))
         fallback    (some (fn [id] (get-in report [:failed id :doc])) failed)]
     ;; only `:status-code` reaches an API client; the rest is for callers that translate the failure
     (ex-info (or message (concern-message status-code) fallback (tru "Invalid value."))

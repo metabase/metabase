@@ -83,8 +83,23 @@
 
 (mu/defn user-emails-by-id
   "A map of User id to email for the Users with `user-ids`."
-  [user-ids :- [:set ::lib.schema.id/user]]
+  [user-ids :- [:or [:set ::lib.schema.id/user] [:sequential ::lib.schema.id/user]]]
   (t2/select-pk->fn :email :model/User, :id [:in user-ids]))
+
+(mu/defn cards-by-id
+  "A map of ID to Card for `card-ids`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (t2/select-fn->fn :id identity :model/Card :id [:in card-ids]))
+
+(mu/defn dashboards-by-id
+  "A map of ID to Dashboard for `dashboard-ids`."
+  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
+  (t2/select-fn->fn :id identity :model/Dashboard :id [:in dashboard-ids]))
+
+(mu/defn channel-types
+  "A map of ID to `:type` for the Channels with `channel-ids`."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (t2/select-fn->fn :id :type [:model/Channel :id :type] :id [:in channel-ids]))
 
 (mu/defn pulse
   "The Pulse with `pulse-id`, or nil."
@@ -240,6 +255,13 @@
   position order."
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select [:model/PulseCard [:card_id :id] :include_csv :include_xls :dashboard_card_id]
+             :pulse_id pulse-id
+             {:order-by [[:position :asc]]}))
+
+(mu/defn pulse-card-rows
+  "The options of the PulseCards of the Pulse with `pulse-id`, in position order."
+  [pulse-id :- ::lib.schema.id/pulse]
+  (t2/select [:model/PulseCard :card_id :position :include_csv :include_xls :dashboard_card_id :format_rows :pivot_results]
              :pulse_id pulse-id
              {:order-by [[:position :asc]]}))
 
