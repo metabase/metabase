@@ -79,18 +79,22 @@
                 (map #(select-keys % [:id :channel_type])))
           (:channels pulse))))
 
-(defn- may-use-collection?
-  "Whether the current user may write the collection `id`, the root collection when nil."
-  [id]
-  (if id
-    (mi/can-write? :model/Collection id)
-    (mi/can-write? collection/root-collection)))
+(defn- new-dashboard-id
+  "The dashboard of the subscription that `stored` creates, or nil for an update, a test send, or no dashboard."
+  [stored existing persist?]
+  (when (and persist? (nil? existing))
+    (:dashboard_id (stored/stored->map stored))))
+
+(defn card-download-level
+  "The download permission level of the user `user-id` for the results of `card`, a card or a card reference."
+  [card user-id]
+  (perms/download-perms-level (or (:dataset_query card) (pulse.db/card-query (:id card))) user-id))
 
 (defn- attachments-readable?
   "Whether the user `user-id` may download the results of `card` for the attachments that `card-key` asks for."
   [card {:keys [include_csv include_xls]} user-id]
   (if (or include_csv include_xls)
-    (let [level (perms/download-perms-level (or (:dataset_query card) (pulse.db/card-query (:id card))) user-id)]
+    (let [level (card-download-level card user-id)]
       (boolean (and level (not= level :no))))
     true))
 
@@ -137,20 +141,14 @@
   ^::u.rec/not-found
   (dashboard-on-file []
                      "a new subscription's dashboard exists"
-                     (let [id (:dashboard_id (stored/stored->map stored))]
-                       (or (some? existing)
-                           (not persist?)
-                           (nil? id)
-                           (some? (rec/fetch pulse.db/dashboards-by-id id)))))
+                     (let [id (new-dashboard-id stored existing persist?)]
+                       (or (nil? id) (some? (rec/fetch pulse.db/dashboards-by-id id)))))
 
   ^::u.rec/permission
   (dashboard-readable [dashboard-on-file]
                       "the actor can read a new subscription's dashboard"
-                      (let [id (:dashboard_id (stored/stored->map stored))]
-                        (or (some? existing)
-                            (not persist?)
-                            (nil? id)
-                            (boolean (mi/can-read? (rec/fetch pulse.db/dashboards-by-id id))))))
+                      (let [id (new-dashboard-id stored existing persist?)]
+                        (or (nil? id) (boolean (mi/can-read? (rec/fetch pulse.db/dashboards-by-id id))))))
 
   ^::u.rec/not-found
   (cards-on-file []
@@ -173,22 +171,23 @@
   (collection-writable [dashboard-on-file]
                        "the actor may write the collection of a new subscription with no dashboard, and the old and the new collection
                        when an update moves one"
-                       (let [pulse (stored/stored->map stored)]
+                       (let [{:keys [collection_id dashboard_id] :as pulse} (stored/stored->map stored)]
                          (or (not persist?)
-                             (some? (:dashboard_id pulse))
+                             (some? dashboard_id)
                              (if existing
                                (try
                                  (collection/check-allowed-to-change-collection existing (select-keys pulse [:collection_id]))
                                  true
                                  (catch clojure.lang.ExceptionInfo _
                                    false))
-                               (may-use-collection? (:collection_id pulse))))))
+                               (if collection_id
+                                 (mi/can-write? :model/Collection collection_id)
+                                 (mi/can-write? collection/root-collection))))))
 
   (dashboard-unchanged []
     "an update keeps the dashboard of a subscription, and its collection and position when it has a dashboard"
     (let [pulse (stored/stored->map stored)]
-      (or (not persist?)
-          (nil? existing)
+      (or (nil? existing)
           (and (= (:dashboard_id pulse) (:dashboard_id existing))
                (or (nil? (:dashboard_id pulse))
                    (and (= (:collection_id pulse) (:collection_id existing))

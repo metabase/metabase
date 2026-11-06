@@ -80,9 +80,7 @@
      (fn [pulse]
        (update pulse :cards
                (fn [cards]
-                 (mapv (fn [card] (assoc card :download_perms (case (perms/download-perms-level
-                                                                     (or (:dataset_query card) (pulse.db/card-query (:id card)))
-                                                                     api/*current-user-id*)
+                 (mapv (fn [card] (assoc card :download_perms (case (pulse.write/card-download-level card api/*current-user-id*)
                                                                 :no :none
                                                                 :ten-thousand-rows :limited
                                                                 :one-million-rows :full
