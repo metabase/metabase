@@ -29,9 +29,10 @@
    [metabase.mcp.v2.resolve :as v2.resolve]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
-   [metabase.premium-features.core :as premium-features]
+   [metabase.notification.delivery :as delivery]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.core :as pulse]
+   [metabase.pulse.write :as pulse.write]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -110,7 +111,7 @@
    `{:id user-id}` / `{:email address}` maps a pulse channel stores."
   [recipients]
   (mapv (fn [recipient]
-          (let [[kind value] (mcp.recipients/classify recipient)]
+          (let [[kind value] (mcp.recipients/classify-shape recipient)]
             (case kind
               :user  {:id value}
               :email {:email value})))
@@ -179,10 +180,6 @@
     (common/throw-teaching-error
      (message/msg [(str "A Slack subscription posts to a channel and has no recipient list "
                         "— drop recipients, or use channel \"email\" to send to people.")])))
-  (when (and (= "email" channel-type) (contains? args :recipients) (empty? recipients))
-    (common/throw-teaching-error
-     (message/msg [(str "An empty recipients list would deliver this subscription to nobody — pass at least one "
-                        "user id or email address, or omit recipients to leave the current recipients alone.")])))
   (when (and (= "email" channel-type) slack_channel)
     (common/throw-teaching-error
      (message/msg [(str "\"slack_channel\" only applies to a Slack subscription — pass channel "
@@ -241,29 +238,53 @@
 
 ;;; ------------------------------------------------ Parameters ----------------------------------------------------
 
-(defn- resolve-parameters
-  "Validate that every `{id, value}` names a parameter the dashboard actually has. A subscription
-   stores only the id and value; the dashboard's own definition of the parameter is merged in at
-   send time, so an id that matches nothing is stored and then silently ignored.
+(defn- subscription-parameters
+  "The `{id, value}` pairs the subscription stores. Whether the dashboard has each parameter, and whether the instance
+  has the feature, are checks of the write."
+  [parameters]
+  (mapv #(select-keys % [:id :value]) parameters))
 
-   Refused outright without the `dashboard-subscription-filters` feature: the send-time merge is the
-   EE half of `notification.payload.impl.dashboard/the-parameters`, and the OSS one returns the
-   dashboard's own parameters untouched. Storing the pairs there would report a filtered subscription
-   that delivers unfiltered."
-  [parameters dashboard-parameters]
-  (when (and (seq parameters) (not (premium-features/enable-dashboard-subscription-filters?)))
-    (common/throw-teaching-error
-     (message/msg [(str "Filtered subscriptions need the dashboard-subscription-filters feature, which this "
-                        "instance doesn't have — the filter values would be stored and then ignored at send "
-                        "time. Omit \"parameters\" to subscribe to the dashboard's own default filter values.")])))
-  (let [known (into #{} (map (comp u/qualified-name :id)) dashboard-parameters)]
-    (doseq [{param-id :id} parameters]
-      (when-not (contains? known param-id)
-        (common/throw-teaching-error
+;;; ------------------------------------------------ Failed checks -------------------------------------------------
+
+(defn- mcp-error
+  "The exception for `report`, the failure report of a subscription write, by priority: on update of subscription `id`
+  (nil on create), a failed `may-edit` is not found; then a check with a teaching message; then the write's HTTP error."
+  [report id]
+  (let [failed (:failed report)
+        data   #(get-in failed [% :data])]
+    (cond
+      (and id (contains? failed ::pulse.write/may-edit))
+      (common/not-found-error :model/Pulse id)
+
+      (contains? failed ::pulse.write/parameters-need-feature)
+      (common/teaching-error
+       (message/msg [(str "Filtered subscriptions need the dashboard-subscription-filters feature, which this "
+                          "instance doesn't have — the filter values would be stored and then ignored at send "
+                          "time. Omit \"parameters\" to subscribe to the dashboard's own default filter values.")]))
+
+      (contains? failed ::pulse.write/parameters-known)
+      (let [{:keys [unknown known]} (data ::pulse.write/parameters-known)]
+        (common/teaching-error
          (message/msg ["The dashboard has no parameter %s. Its parameter ids are: %s."]
-                      param-id
-                      (if (seq known) (common/list-message (sort known)) (message/raw "(none)"))))))
-    (mapv #(select-keys % [:id :value]) parameters)))
+                      (first unknown)
+                      (if (seq known) (common/list-message known) (message/raw "(none)")))))
+
+      (contains? failed ::delivery/destinations-have-recipients)
+      (common/teaching-error
+       (message/msg [(str "An empty recipients list would deliver this subscription to nobody — pass at least one "
+                          "user id or email address, or omit recipients to leave the current recipients alone.")]))
+
+      (contains? failed ::delivery/recipients-active)
+      (common/teaching-error
+       (mcp.recipients/inactive-user-message (first (sort (:inactive (data ::delivery/recipients-active))))))
+
+      :else
+      (pulse.write/report->ex-info report))))
+
+(defn- seal-write
+  "The sealed subscription write of `draft`, or throws [[mcp-error]] for subscription `id` (nil on create)."
+  [draft id]
+  (common/seal-or-throw draft #(mcp-error % id)))
 
 ;;; -------------------------------------------------- Create ------------------------------------------------------
 
@@ -300,14 +321,16 @@
                       (t2/hydrate [:dashcards :card]))
         cards     (subscription-cards dashboard)
         channel   (build-channel nil (or channel "email") true args)
-        pulse     (pulse.api/create-pulse-with-perm-checks!
-                   cards
-                   [channel]
-                   {:name          (:name dashboard)
-                    :creator_id    api/*current-user-id*
-                    :dashboard_id  (:id dashboard)
-                    :skip_if_empty (boolean skip_if_empty)
-                    :parameters    (resolve-parameters parameters (:parameters dashboard))})]
+        pulse     (-> {:cards         cards
+                       :channels      [channel]
+                       :name          (:name dashboard)
+                       :creator_id    api/*current-user-id*
+                       :dashboard_id  (:id dashboard)
+                       :skip_if_empty (boolean skip_if_empty)
+                       :parameters    (subscription-parameters parameters)}
+                      pulse.api/create-draft
+                      (seal-write nil)
+                      pulse.api/create-pulse!)]
     (:id pulse)))
 
 ;;; -------------------------------------------------- Update ------------------------------------------------------
@@ -330,7 +353,9 @@
    :model/Pulse id-or-eid
    (fn [id]
      (when (mcp.db/subscription-pulse-exists? id)
-       (api/write-check (pulse/retrieve-pulse id))))))
+       (let [pulse (pulse/retrieve-pulse id)]
+         (when (pulse.write/current-user-may-edit? pulse)
+           pulse))))))
 
 (defn- patched-channels
   "The subscription's full channel list with the targeted one replaced (or appended). The pulse
@@ -355,10 +380,7 @@
                        (contains? args :archived)      (assoc :archived (boolean archived))
 
                        (contains? args :parameters)
-                       (assoc :parameters
-                              (resolve-parameters
-                               parameters
-                               (mcp.db/dashboard-parameters (:dashboard_id subscription))))
+                       (assoc :parameters (subscription-parameters parameters))
 
                        (channel-affecting? args)
                        (assoc :channels (patched-channels (:channels subscription) channel
@@ -367,7 +389,9 @@
       (common/throw-teaching-error
        (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
                           "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
-    (pulse.api/update-pulse-with-perm-checks! (:id subscription) updates)
+    (-> (pulse.api/update-draft (:id subscription) updates)
+        (seal-write id-or-eid)
+        pulse.api/update-pulse!)
     (:id subscription)))
 
 ;;; -------------------------------------------------- Schema ------------------------------------------------------

@@ -9,7 +9,6 @@
    [metabase.api.response :as api.response]
    [metabase.channel.core :as channel]
    [metabase.channel.impl.http-test :as channel.http-test]
-   [metabase.channel.rest.api.channel-test :as api.channel-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
@@ -21,9 +20,9 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-test :as pulse-test]
    [metabase.pulse.test-util :as pulse.test-util]
+   [metabase.pulse.write :as pulse.write]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
@@ -193,7 +192,7 @@
    :schedule_type "daily"
    :schedule_hour 12
    :schedule_day  nil
-   :recipients    []})
+   :recipients    [{:email "nobody@metabase.com"}]})
 
 (def pulse-channel-email-default
   {:enabled        true
@@ -206,7 +205,7 @@
    :channel_type   "slack"
    :channel_id     nil
    :schedule_type  "hourly"
-   :details        {:channels "#general"}})
+   :details        {:channel "#general"}})
 
 (deftest create-pulse-rejects-bad-email-subject-test
   (testing "POST /api/pulse rejects an email subject that is blank, too long, or more than one line"
@@ -262,7 +261,7 @@
                                             {:channel_type  "email"
                                              :schedule_type "daily"
                                              :schedule_hour 12
-                                             :recipients    []})]
+                                             :recipients    [{:email "nobody@metabase.com"}]})]
                      :collection_id true})
                    (-> (mt/user-http-request :rasta :post 200 "pulse" {:name          "A Pulse"
                                                                        :collection_id (u/the-id collection)
@@ -279,52 +278,54 @@
                        pulse-response
                        (update :channels remove-extra-channels-fields))))))))
     (testing "dashboard subscriptions"
-      (mt/with-temp
-        [:model/Collection collection                   {}
-         :model/Card       card-1                       {}
-         :model/Card       card-2                       {}
-         :model/Dashboard  {permitted-dashboard-id :id} {:name "Birdcage KPIs" :collection_id (u/the-id collection)}
-         :model/Dashboard  {blocked-dashboard-id :id}   {:name "[redacted]"}]
-        (let [filter-params [{:id "abc123" :name "test" :type "date"}]
-              payload       {:name          "A Pulse"
-                             :collection_id (u/the-id collection)
-                             :cards         [{:id                (u/the-id card-1)
-                                              :include_csv       false
-                                              :include_xls       false
-                                              :dashboard_card_id nil}
-                                             {:id                (u/the-id card-2)
-                                              :include_csv       false
-                                              :include_xls       false
-                                              :dashboard_card_id nil}]
-                             :channels      [daily-email-channel]
-                             :dashboard_id  permitted-dashboard-id
-                             :skip_if_empty false
-                             :parameters filter-params}]
-          (api.card-test/with-cards-in-readable-collection! [card-1 card-2]
-            (mt/with-model-cleanup [:model/Pulse]
-              (testing "successful creation"
-                (is (= (merge
-                        pulse-defaults
-                        {:name          "A Pulse"
-                         :creator_id    (mt/user->id :rasta)
-                         :creator       (user-details (mt/fetch-user :rasta))
-                         :cards         (for [card [card-1 card-2]]
-                                          (assoc (pulse-card-details card)
-                                                 :collection_id true))
-                         :channels      [(merge pulse-channel-defaults
-                                                {:channel_type  "email"
-                                                 :schedule_type "daily"
-                                                 :schedule_hour 12
-                                                 :recipients    []})]
-                         :collection_id true
-                         :dashboard_id  permitted-dashboard-id
-                         :parameters  filter-params})
-                       (-> (mt/user-http-request :rasta :post 200 "pulse" payload)
-                           pulse-response
-                           (update :channels remove-extra-channels-fields)))))
-              (testing "authorization"
-                (is (= "You don't have permissions to do that."
-                       (mt/user-http-request :rasta :post 403 "pulse" (assoc payload :dashboard_id blocked-dashboard-id))))))))))))
+      (mt/with-premium-features #{:dashboard-subscription-filters}
+        (mt/with-temp
+          [:model/Collection collection                   {}
+           :model/Card       card-1                       {}
+           :model/Card       card-2                       {}
+           :model/Dashboard  {permitted-dashboard-id :id} {:name "Birdcage KPIs" :collection_id (u/the-id collection)
+                                                           :parameters [{:id "abc123" :name "test" :slug "test" :type "date/single"}]}
+           :model/Dashboard  {blocked-dashboard-id :id}   {:name "[redacted]"}]
+          (let [filter-params [{:id "abc123" :name "test" :type "date"}]
+                payload       {:name          "A Pulse"
+                               :collection_id (u/the-id collection)
+                               :cards         [{:id                (u/the-id card-1)
+                                                :include_csv       false
+                                                :include_xls       false
+                                                :dashboard_card_id nil}
+                                               {:id                (u/the-id card-2)
+                                                :include_csv       false
+                                                :include_xls       false
+                                                :dashboard_card_id nil}]
+                               :channels      [daily-email-channel]
+                               :dashboard_id  permitted-dashboard-id
+                               :skip_if_empty false
+                               :parameters filter-params}]
+            (api.card-test/with-cards-in-readable-collection! [card-1 card-2]
+              (mt/with-model-cleanup [:model/Pulse]
+                (testing "successful creation"
+                  (is (= (merge
+                          pulse-defaults
+                          {:name          "A Pulse"
+                           :creator_id    (mt/user->id :rasta)
+                           :creator       (user-details (mt/fetch-user :rasta))
+                           :cards         (for [card [card-1 card-2]]
+                                            (assoc (pulse-card-details card)
+                                                   :collection_id true))
+                           :channels      [(merge pulse-channel-defaults
+                                                  {:channel_type  "email"
+                                                   :schedule_type "daily"
+                                                   :schedule_hour 12
+                                                   :recipients    [{:email "nobody@metabase.com"}]})]
+                           :collection_id true
+                           :dashboard_id  permitted-dashboard-id
+                           :parameters  filter-params})
+                         (-> (mt/user-http-request :rasta :post 200 "pulse" payload)
+                             pulse-response
+                             (update :channels remove-extra-channels-fields)))))
+                (testing "authorization"
+                  (is (= "You don't have permissions to do that."
+                         (mt/user-http-request :rasta :post 403 "pulse" (assoc payload :dashboard_id blocked-dashboard-id)))))))))))))
 
 (defn- plain-card-ref [card]
   {:id (u/the-id card), :include_csv false, :include_xls false, :dashboard_card_id nil})
@@ -415,7 +416,7 @@
                                               {:channel_type  "email"
                                                :schedule_type "daily"
                                                :schedule_hour 12
-                                               :recipients    []})]
+                                               :recipients    [{:email "nobody@metabase.com"}]})]
                        :collection_id true})
                      (-> (mt/user-http-request :rasta :post 200 "pulse" {:name          "A Pulse"
                                                                          :collection_id (u/the-id collection)
@@ -453,7 +454,7 @@
                                                 {:channel_type  "email"
                                                  :schedule_type "daily"
                                                  :schedule_hour 12
-                                                 :recipients    []})]
+                                                 :recipients    [{:email "nobody@metabase.com"}]})]
                          :collection_id true})
                        (-> (mt/user-http-request :rasta :post 200 "pulse" {:name          "A Pulse"
                                                                            :collection_id (u/the-id collection)
@@ -675,14 +676,14 @@
                         :channels      [{:channel_type  "email"
                                          :schedule_type "daily"
                                          :schedule_hour 12
-                                         :recipients    []
+                                         :recipients    [{:email "nobody@metabase.com"}]
                                          :enabled       true}]}
                  failed-recipients [{:email "ngoc@metabase.com"}
                                     {:email "ngoc@metaba.be"}]
                  success-recipients [{:email "ngoc@example.com"}]]
              (testing "on creation"
                (testing "fail if recipients does not match allowed domains"
-                 (is (= "The following email addresses are not allowed: ngoc@metabase.com, ngoc@metaba.be"
+                 (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                         (mt/user-http-request :crowberto :post 403 "pulse"
                                               (assoc-in pulse [:channels 0 :recipients] failed-recipients)))))
                (testing "success if recipients matches allowed domains"
@@ -692,7 +693,7 @@
                (mt/with-temp [:model/Pulse {pulse-id :id} {:name          "Test Pulse"
                                                            :dashboard_id  dashboard-id}]
                  (testing "fail if recipients does not match allowed domains"
-                   (is (= "The following email addresses are not allowed: ngoc@metabase.com, ngoc@metaba.be"
+                   (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                           (mt/user-http-request :crowberto :put 403 (format "pulse/%d" pulse-id)
                                                 (assoc-in pulse [:channels 0 :recipients] failed-recipients)))))
                  (testing "success if recipients matches allowed domains"
@@ -700,7 +701,7 @@
                                          (assoc-in pulse [:channels 0 :recipients] success-recipients)))))
              (testing "on test send"
                (testing "fail if recipients does not match allowed domains"
-                 (is (= "The following email addresses are not allowed: ngoc@metabase.com, ngoc@metaba.be"
+                 (is (= "The following email addresses are not allowed: ngoc@metaba.be, ngoc@metabase.com"
                         (mt/user-http-request :crowberto :post 403 "pulse/test"
                                               (assoc-in pulse [:channels 0 :recipients] failed-recipients)))))
                (testing "success if recipients matches allowed domains"
@@ -747,45 +748,47 @@
                 (mt/user-http-request :rasta :put 400 "pulse/1" input)))))))
 
 (deftest update-test
-  (testing "PUT /api/pulse/:id"
-    (mt/with-temp [:model/Pulse                 pulse {}
-                   :model/PulseChannel          pc    {:pulse_id (u/the-id pulse)}
-                   :model/PulseChannelRecipient _     {:pulse_channel_id (u/the-id pc) :user_id (mt/user->id :rasta)}
-                   :model/Card                  card  {}]
-      (let [filter-params [{:id "123abc", :name "species", :type "string/="}]]
-        (with-pulses-in-writeable-collection! [pulse]
-          (api.card-test/with-cards-in-readable-collection! [card]
-            (is (= (merge
-                    pulse-defaults
-                    {:name          "Updated Pulse"
-                     :creator_id    (mt/user->id :rasta)
-                     :creator       (user-details (mt/fetch-user :rasta))
-                     :cards         [(assoc (pulse-card-details card)
-                                            :collection_id true)]
-                     :channels      [(merge pulse-channel-defaults
-                                            {:channel_type  "slack"
-                                             :schedule_type "hourly"
-                                             :details       {:channels "#general"}
-                                             :recipients    []})]
-                     :collection_id true
-                     :parameters    filter-params})
-                   (-> (mt/user-http-request :rasta :put 200 (format "pulse/%d" (u/the-id pulse))
-                                             {:name          "Updated Pulse"
-                                              :cards         [{:id                (u/the-id card)
-                                                               :include_csv       false
-                                                               :include_xls       false
-                                                               :dashboard_card_id nil}]
-                                              :channels      [{:enabled       true
-                                                               :channel_type  "slack"
-                                                               :schedule_type "hourly"
-                                                               :schedule_hour 12
-                                                               :schedule_day  "mon"
-                                                               :recipients    []
-                                                               :details       {:channels "#general"}}]
-                                              :skip_if_empty false
-                                              :parameters    filter-params})
-                       pulse-response
-                       (update :channels remove-extra-channels-fields))))))))))
+  (notification.tu/with-slack-channels ["#general"]
+    (mt/with-premium-features #{:dashboard-subscription-filters}
+      (testing "PUT /api/pulse/:id"
+        (mt/with-temp [:model/Pulse                 pulse {}
+                       :model/PulseChannel          pc    {:pulse_id (u/the-id pulse)}
+                       :model/PulseChannelRecipient _     {:pulse_channel_id (u/the-id pc) :user_id (mt/user->id :rasta)}
+                       :model/Card                  card  {}]
+          (let [filter-params [{:id "123abc", :name "species", :type "string/="}]]
+            (with-pulses-in-writeable-collection! [pulse]
+              (api.card-test/with-cards-in-readable-collection! [card]
+                (is (= (merge
+                        pulse-defaults
+                        {:name          "Updated Pulse"
+                         :creator_id    (mt/user->id :rasta)
+                         :creator       (user-details (mt/fetch-user :rasta))
+                         :cards         [(assoc (pulse-card-details card)
+                                                :collection_id true)]
+                         :channels      [(merge pulse-channel-defaults
+                                                {:channel_type  "slack"
+                                                 :schedule_type "hourly"
+                                                 :details       {:channel "#general"}
+                                                 :recipients    []})]
+                         :collection_id true
+                         :parameters    filter-params})
+                       (-> (mt/user-http-request :rasta :put 200 (format "pulse/%d" (u/the-id pulse))
+                                                 {:name          "Updated Pulse"
+                                                  :cards         [{:id                (u/the-id card)
+                                                                   :include_csv       false
+                                                                   :include_xls       false
+                                                                   :dashboard_card_id nil}]
+                                                  :channels      [{:enabled       true
+                                                                   :channel_type  "slack"
+                                                                   :schedule_type "hourly"
+                                                                   :schedule_hour 12
+                                                                   :schedule_day  "mon"
+                                                                   :recipients    []
+                                                                   :details       {:channel "#general"}}]
+                                                  :skip_if_empty false
+                                                  :parameters    filter-params})
+                           pulse-response
+                           (update :channels remove-extra-channels-fields))))))))))))
 
 (deftest add-card-to-existing-test
   (testing "PUT /api/pulse/:id"
@@ -942,54 +945,56 @@
                                                    {:channels [new-channel]})))))))))
 
 (deftest update-channels-add-new-channel-test
-  (testing "PUT /api/pulse/:id"
-    (testing "add a new pulse channel"
-      (mt/with-temp
-        [:model/Pulse        {pulse-id :id} {}
-         :model/PulseChannel pc             (assoc pulse-channel-email-default :pulse_id pulse-id)]
-        (is (=? [(assoc pulse-channel-email-default :id (:id pc))
-                 pulse-channel-slack-test]
-                (->> (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
-                                           {:channels [pulse-channel-slack-test pc]})
-                     :channels
-                     (sort-by :channel_type))))))))
+  (notification.tu/with-slack-channels ["#general"]
+    (testing "PUT /api/pulse/:id"
+      (testing "add a new pulse channel"
+        (mt/with-temp
+          [:model/Pulse        {pulse-id :id} {}
+           :model/PulseChannel pc             (assoc pulse-channel-email-default :pulse_id pulse-id)]
+          (is (=? [(assoc pulse-channel-email-default :id (:id pc))
+                   pulse-channel-slack-test]
+                  (->> (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
+                                             {:channels [pulse-channel-slack-test pc]})
+                       :channels
+                       (sort-by :channel_type)))))))))
 
 (deftest update-channels-add-multiple-channels-of-the-same-type-test
-  (testing "PUT /api/pulse/:id"
-    (testing "add multiple pulse channels of the same type and disable an existing channel"
-      (mt/with-temp
-        [:model/Channel      {chn-1 :id}    api.channel-test/default-test-channel
-         :model/Channel      {chn-2 :id}    (assoc api.channel-test/default-test-channel :name "Test channel 2")
-         :model/Pulse        {pulse-id :id} {}
-         :model/PulseChannel pc-email       (assoc pulse-channel-email-default :pulse_id pulse-id)
-         :model/PulseChannel pc-slack       (assoc pulse-channel-slack-test :pulse_id pulse-id)]
-        (is (=? [(assoc pulse-channel-email-default :enabled false)
-                 {:channel_type "http"
-                  :channel_id   chn-1
-                  :enabled      true
-                  :schedule_type "hourly"}
-                 {:channel_type "http"
-                  :channel_id   chn-2
-                  :enabled      true
-                  :schedule_type "hourly"}
-                 pulse-channel-slack-test]
-                (->> (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
-                                           {:channels [(assoc pc-email :enabled false)
-                                                       pc-slack
-                                                       {:channel_type "http"
-                                                        :channel_id   chn-1
-                                                        :enabled      true
-                                                        :schedule_type "hourly"}
-                                                       {:channel_type "http"
-                                                        :channel_id   chn-2
-                                                        :enabled      true
-                                                        :schedule_type "hourly"}]})
-                     :channels
-                     (sort-by (juxt :channel_type :channel_id)))))))))
+  (notification.tu/with-slack-channels ["#general"]
+    (testing "PUT /api/pulse/:id"
+      (testing "add multiple pulse channels of the same type and disable an existing channel"
+        (mt/with-temp
+          [:model/Channel      {chn-1 :id}    {:type :channel/http :details {:url "https://example.com/1" :auth-method :none}}
+           :model/Channel      {chn-2 :id}    {:type :channel/http :details {:url "https://example.com/2" :auth-method :none}}
+           :model/Pulse        {pulse-id :id} {}
+           :model/PulseChannel pc-email       (assoc pulse-channel-email-default :pulse_id pulse-id)
+           :model/PulseChannel pc-slack       (assoc pulse-channel-slack-test :pulse_id pulse-id)]
+          (is (=? [(assoc pulse-channel-email-default :enabled false)
+                   {:channel_type "http"
+                    :channel_id   chn-1
+                    :enabled      true
+                    :schedule_type "hourly"}
+                   {:channel_type "http"
+                    :channel_id   chn-2
+                    :enabled      true
+                    :schedule_type "hourly"}
+                   pulse-channel-slack-test]
+                  (->> (mt/user-http-request :crowberto :put 200 (str "pulse/" pulse-id)
+                                             {:channels [(assoc pc-email :enabled false)
+                                                         pc-slack
+                                                         {:channel_type "http"
+                                                          :channel_id   chn-1
+                                                          :enabled      true
+                                                          :schedule_type "hourly"}
+                                                         {:channel_type "http"
+                                                          :channel_id   chn-2
+                                                          :enabled      true
+                                                          :schedule_type "hourly"}]})
+                       :channels
+                       (sort-by (juxt :channel_type :channel_id))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                   UPDATING PULSE COLLECTION POSITIONS                                          |
-;;; +----------------------------------------------------------------------------------------------------------------+
+;;; +----------------------------------------------------------------------------------------------------------------+)
 
 (defmulti ^:private move-pulse-test-action
   {:arglists '([action context & args])}
@@ -999,7 +1004,7 @@
 (defmethod move-pulse-test-action :move
   [_ context pulse & {:keys [collection position]}]
   (let [pulse    (get-in context [:pulse pulse])
-        response (mt/user-http-request :rasta :put 200 (str "pulse/" (u/the-id pulse))
+        response (mt/user-http-request :crowberto :put 200 (str "pulse/" (u/the-id pulse))
                                        (merge
                                         (when collection
                                           {:collection_id (u/the-id (get-in context [:collection collection]))})
@@ -1397,7 +1402,7 @@
                :model/Channel channel {:type    :channel/http
                                        :details {:url         (str url "/test")
                                                  :auth-method :none}}]
-              (mt/user-http-request :rasta :post 200 "pulse/test"
+              (mt/user-http-request :crowberto :post 200 "pulse/test"
                                     {:name            (mt/random-name)
                                      :cards           [{:id                (:id card)
                                                         :include_csv       false
@@ -1411,8 +1416,8 @@
                                                         :schedule_day  nil
                                                         :recipients    []}]
                                      :alert_condition "rows"})
-              (is (=? {:body {:alert_creator_id   (mt/user->id :rasta)
-                              :alert_creator_name "Rasta Toucan"
+              (is (=? {:body {:alert_creator_id   (mt/user->id :crowberto)
+                              :alert_creator_name "Crowberto Corv"
                               :alert_id           nil
                               :data               {:question_id   (:id card)
                                                    :question_name (mt/malli=? string?)
@@ -1424,34 +1429,28 @@
                       (first @requests))))))))))
 
 (deftest send-test-pulse-validate-emails-test
-  (testing (str "POST /api/pulse/test should call " `pulse-channel/validate-email-domains)
-    (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues)}]
-      (mt/with-dynamic-fn-redefs [pulse-channel/validate-email-domains (fn [& _]
-                                                                         (throw (ex-info "Nope!" {:status-code 403})))]
-        ;; make sure we validate raw emails whether they're part of `:details` or part of `:recipients` -- we
-        ;; technically allow either right now
-        (doseq [channel [{:details {:emails ["test@metabase.com"]}}
-                         {:recipients [{:email "test@metabase.com"}]
-                          :details    {}}]
-                :let    [pulse-name   (mt/random-name)
-                         request-body {:name          pulse-name
-                                       :cards         [{:id                (u/the-id card)
-                                                        :include_csv       false
-                                                        :include_xls       false
-                                                        :dashboard_card_id nil}]
-                                       :channels      [(assoc channel
-                                                              :enabled       true
+  (testing "POST /api/pulse/test refuses a raw email address outside the allow-list"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:email-allow-list}
+       (mt/with-temporary-setting-values [subscription-allowed-domains "example.com"]
+         (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues)}]
+           (let [pulse-name (mt/random-name)]
+             (mt/with-fake-inbox
+               (is (= "The following email addresses are not allowed: test@metabase.com"
+                      (mt/user-http-request :rasta :post 403 "pulse/test"
+                                            {:name          pulse-name
+                                             :cards         [{:id                (u/the-id card)
+                                                              :include_csv       false
+                                                              :include_xls       false
+                                                              :dashboard_card_id nil}]
+                                             :channels      [{:enabled       true
                                                               :channel_type  "email"
                                                               :schedule_type "daily"
                                                               :schedule_hour 12
-                                                              :schedule_day  nil)]
-                                       :skip_if_empty false}]]
-          (testing (format "\nchannel =\n%s" (u/pprint-to-str channel))
-            (mt/with-fake-inbox
-              (is (= "Nope!"
-                     (mt/user-http-request :rasta :post 403 "pulse/test" request-body)))
-              (is (not (contains? (set (keys (mt/regex-email-bodies (re-pattern pulse-name))))
-                                  "test@metabase.com"))))))))))
+                                                              :recipients    [{:email "test@metabase.com"}]}]
+                                             :skip_if_empty false})))
+               (is (not (contains? (set (keys (mt/regex-email-bodies (re-pattern pulse-name))))
+                                   "test@metabase.com")))))))))))
 
 (deftest send-test-pulse-native-query-default-parameters-test
   (testing "POST /api/pulse/test should work with a native query with default parameters"
@@ -1682,20 +1681,21 @@
 
 (deftest pulse-slack-channel-persists-channel-id-test
   (testing "PUT /api/pulse persists the immutable Slack channel_id alongside the channel display name (#...)"
-    (mt/with-temp [:model/Pulse pulse {}
-                   :model/Card  card  {}]
-      (with-pulses-in-writeable-collection! [pulse]
-        (api.card-test/with-cards-in-readable-collection! [card]
-          (let [response (mt/user-http-request :rasta :put 200 (format "pulse/%d" (u/the-id pulse))
-                                               {:name          "Slack Pulse"
-                                                :cards         [{:id (u/the-id card) :include_csv false :include_xls false :dashboard_card_id nil}]
-                                                :channels      [{:enabled       true
-                                                                 :channel_type  "slack"
-                                                                 :schedule_type "hourly"
-                                                                 :recipients    []
-                                                                 :details       {:channels "#work" :channel_id "C001"}}]})]
-            (is (= {:channels "#work" :channel_id "C001"}
-                   (-> response :channels first :details)))))))))
+    (notification.tu/with-slack-channels ["#work"]
+      (mt/with-temp [:model/Pulse pulse {}
+                     :model/Card  card  {}]
+        (with-pulses-in-writeable-collection! [pulse]
+          (api.card-test/with-cards-in-readable-collection! [card]
+            (let [response (mt/user-http-request :rasta :put 200 (format "pulse/%d" (u/the-id pulse))
+                                                 {:name          "Slack Pulse"
+                                                  :cards         [{:id (u/the-id card) :include_csv false :include_xls false :dashboard_card_id nil}]
+                                                  :channels      [{:enabled       true
+                                                                   :channel_type  "slack"
+                                                                   :schedule_type "hourly"
+                                                                   :recipients    []
+                                                                   :details       {:channel "#work" :channel_id "C-work"}}]})]
+              (is (= {:channel "#work" :channel_id "C-work"}
+                     (-> response :channels first :details))))))))))
 
 ;; Subscription parameter overrides are an EE feature: the OSS `the-parameters` fallback ignores the
 ;; request's parameters and uses the dashboard defaults, so this can only pass with EE on the classpath.
@@ -1755,14 +1755,14 @@
       (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id) {:collection_id (:id coll)})
       (is (true? (:archived (mt/user-http-request :crowberto :put 200 (str "pulse/" pulse-id) {:archived true})))))))
 
-(deftest update-pulse-with-perm-checks!-validates-cards-test
-  (testing "I3: a non-coercible :cards ref is a clean 400, not a 500. `update-pulse-with-perm-checks!` is
+(deftest update-draft-validates-cards-test
+  (testing "I3: a non-coercible :cards ref is a clean 400, not a 500. `update-draft` is
             called directly (e.g. from the agent API), not only through the PUT endpoint whose schema coerces
             :cards, so a bad ref must be rejected with a :status-code before check-card-read-permissions'
             (assert (integer? card-id)) / u/the-id can throw a status-less error that surfaces as a 500."
     (mt/with-current-user (mt/user->id :crowberto)
       (doseq [bad [["not-a-card-ref"] [{:not "a card"}] [42.5]]]
-        (let [ex (try (pulse.api/update-pulse-with-perm-checks! Integer/MAX_VALUE {:cards bad})
+        (let [ex (try (pulse.api/update-draft Integer/MAX_VALUE {:cards bad})
                       nil
                       (catch clojure.lang.ExceptionInfo e e)
                       (catch Throwable e e))]
@@ -1813,6 +1813,8 @@
                    (testing "the read filter hides the other-tenant and tenantless recipients"
                      (is (= #{same-id} visible)))
                    (testing "submitting what was read back preserves the hidden recipients"
-                     (pulse.api/update-pulse-with-perm-checks! pulse-id (select-keys read-back [:channels]))
+                     (-> (pulse.api/update-draft pulse-id (select-keys read-back [:channels]))
+                         pulse.write/seal!
+                         pulse.api/update-pulse!)
                      (is (= #{same-id other-id internal-id} (recipient-ids))
                          "hidden recipients must survive; if they are gone the read filter silently deleted them"))))))))))))

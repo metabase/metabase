@@ -2,9 +2,16 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.pulse.test-util]}}}}}}
   (:require
    [medley.core :as m]
+   [metabase.api.common :as api]
    [metabase.channel.core :as channel]
+   [metabase.events.core :as events]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.test :as mt]))
+   [metabase.pulse.db.write :as pulse.db.write]
+   [metabase.pulse.models.pulse :as models.pulse]
+   [metabase.pulse.stored :as stored]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]))
 
 (set! *warn-on-reflection* true)
 
@@ -139,3 +146,28 @@
      :id "acd0dfab",
      :type "string/contains",
      :sectionId "string"}]})
+
+(defn- stored-pulse!
+  "The sealed stored subscription of `pulse`, a subscription in the API's shape. Throws when a check of a row fails."
+  [pulse]
+  (u.rec/seal-all! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %)))
+                   stored/messages))
+
+(defn create-pulse!
+  "Create the subscription `pulse`, in the API's shape, through its stored value and the create gate, and return it.
+  The checks of the stored value run; the checks of a user's write do not."
+  [{:keys [creator_id] :as pulse}]
+  (let [pulse (assoc pulse :creator_id (or creator_id (rasta-id)))]
+    (u/prog1 (models.pulse/retrieve-pulse (pulse.db.write/create-pulse! (stored-pulse! pulse)))
+      (events/publish-event! :event/subscription-create {:object <> :user-id api/*current-user-id*}))))
+
+(defn update-pulse!
+  "Write `updates`, a map with the `:id` of a subscription and the columns to change, through the update gate, and
+  return the updated subscription. `:cards` and `:channels` replace the existing ones when present."
+  [{:keys [id cards channels] :as updates}]
+  (let [existing (models.pulse/retrieve-pulse id)]
+    (pulse.db.write/update-pulse! existing (stored-pulse! (-> (merge (into {} existing) (dissoc updates :cards :channels))
+                                                              (assoc :cards (or cards (:cards existing))
+                                                                     :channels (or channels (:channels existing))))))
+    (u/prog1 (models.pulse/retrieve-pulse id)
+      (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*}))))
