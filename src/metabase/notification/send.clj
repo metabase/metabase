@@ -229,15 +229,16 @@
             (notification.db/delete-notification! id)
             (throw (ex-info "Card no longer exists, notification deleted"
                             {:notification-id id}))))
-        (let [hydrated-notification (hydrate-notification notification-info)
-              handlers              (:handlers hydrated-notification)
+        (let [stored                (hydrate-notification notification-info)
+              ;; the allow-list can be narrowed after a recipient is stored: skip those recipients, deliver the rest
+              handlers              (models.notification/without-disallowed-email-recipients (:handlers stored))
+              skipped               (- (count (mapcat :recipients (:handlers stored)))
+                                       (count (mapcat :recipients handlers)))
+              hydrated-notification (assoc stored :handlers handlers)
               failures              (volatile! [])]
-          (try
-            (models.notification/validate-email-handlers! handlers)
-            (catch clojure.lang.ExceptionInfo _e
-              (throw (ex-info "A subscription recipient is not permitted by subscription-allowed-domains"
-                              {:status-code     403
-                               :notification-id id}))))
+          (when (pos? skipped)
+            ;; no addresses in the log
+            (log/warnf "Skipping %d recipient(s) not permitted by subscription-allowed-domains" skipped))
           (task-history/with-task-history {:task          "notification-send"
                                            :task_details {:notification_id       id
                                                           :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}

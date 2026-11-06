@@ -680,16 +680,17 @@
 ;;                                            Helpers                                              ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(defn validate-email-handlers!
-  "Validate the domains of external emails for email handlers."
+(defn without-disallowed-email-recipients
+  "`handlers` without the external email recipients that the allow-list refuses ([[disallowed-email-problem]]). Other
+  recipients and handlers are unchanged."
   [handlers]
-  ;; validate email domain of all the external email recipients
-  (some->> handlers
-           (filter #(= :channel/email (:channel_type %)))
-           (mapcat :recipients)
-           (filter #(= :notification-recipient/raw-value (:type %)))
-           (map #(get-in % [:details :value]))
-           validate-email-domains!))
+  (letfn [(allowed? [{:keys [type details]}]
+            (or (not= :notification-recipient/raw-value type)
+                (true? (disallowed-email-problem [(:value details)]))))]
+    (mapv (fn [handler]
+            (cond-> handler
+              (= :channel/email (:channel_type handler)) (update :recipients #(filterv allowed? %))))
+          handlers)))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         Permissions                                             ;;

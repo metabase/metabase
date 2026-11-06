@@ -3,7 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.email.messages :as messages]
-   [metabase.notification.models :as models.notification]
+   [metabase.notification.core :as notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.notification.write :as notification.write]
    [metabase.pulse.write :as pulse.write]
@@ -71,25 +71,6 @@
                       (api:unsubscribe-undo 200 handler-id "cam@metabase.com")))
               (is (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id)))))))))
 
-(deftest validate-email-handlers!-test
-  (testing "the send-time check reuses validate-email-handlers!, which throws on a disallowed raw external recipient"
-    (let [handler (fn [email] {:channel_type :channel/email
-                               :recipients   [{:type :notification-recipient/raw-value :details {:value email}}
-                                              {:type :notification-recipient/user :user {:email "someone@evil.com"}}]})]
-      (mt/with-premium-features #{:email-allow-list}
-        (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-          (testing "throws for a disallowed external recipient"
-            (is (thrown-with-msg?
-                 clojure.lang.ExceptionInfo
-                 #"not allowed"
-                 (models.notification/validate-email-handlers! [(handler "attacker@evil.com")]))))
-          (testing "does not throw for an allowed external recipient (user recipients are never domain-checked)"
-            (is (nil? (models.notification/validate-email-handlers! [(handler "cam@metabase.com")]))))))
-      (testing "no-op without the :email-allow-list feature"
-        (mt/with-premium-features #{}
-          (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-            (is (nil? (models.notification/validate-email-handlers! [(handler "attacker@evil.com")])))))))))
-
 (deftest stored-address-outside-the-allow-list-is-not-judged-again-test
   (testing "An alert whose stored address is outside the allow-list (the list changed since) can still be paused, but
             adding such an address is refused"
@@ -106,3 +87,28 @@
                                          (update-in notification [:handlers 0 :recipients] conj
                                                     {:type    :notification-recipient/raw-value
                                                      :details {:value "new@disallowed-domain.com"}}))))))))))
+
+(deftest send-skips-only-disallowed-recipients-test
+  (testing "a send delivers to every recipient the allow-list permits, and skips only the addresses it does not"
+    ;; the rows are written before the allow-list is set: it was narrowed after they were stored
+    (notification.tu/with-card-notification
+      [notification {:notification-card {:send_condition :has_result}
+                     :handlers          [{:channel_type :channel/email
+                                          :recipients   [{:type    :notification-recipient/user
+                                                          :user_id (mt/user->id :rasta)}
+                                                         {:type    :notification-recipient/raw-value
+                                                          :details {:value "ok@metabase.com"}}
+                                                         {:type    :notification-recipient/raw-value
+                                                          :details {:value "no@disallowed.com"}}]}
+                                         {:channel_type :channel/email
+                                          :recipients   [{:type    :notification-recipient/user
+                                                          :user_id (mt/user->id :crowberto)}]}]}]
+      (mt/with-premium-features #{:email-allow-list}
+        (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+          (notification.tu/with-channel-fixtures [:channel/email]
+            (is (= #{"rasta@metabase.com" "ok@metabase.com" "crowberto@metabase.com"}
+                   (->> (notification.tu/with-captured-channel-send!
+                          (notification/send-notification! notification))
+                        :channel/email
+                        (mapcat :recipients)
+                        set)))))))))
