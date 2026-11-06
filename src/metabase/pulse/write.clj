@@ -310,13 +310,3 @@
                       ::before     (vec before)
                       ::after      (vec after))
                messages))
-
-(defn email-change-channel-id
-  "The channel that the [[ChannelEmailChange]] `change` writes."
-  [change]
-  (::channel-id change))
-
-(defn email-change-after
-  "The addresses that the [[ChannelEmailChange]] `change` leaves on its channel."
-  [change]
-  (::after change))

@@ -106,9 +106,9 @@
 (mrec/defn set-channel-emails!
   "Write the raw email addresses of the PulseChannel in `change`, a sealed change of its address list."
   [change :- ChannelEmailChange]
-  (let [channel-id (pulse.write/email-change-channel-id change)]
+  (let [{::pulse.write/keys [channel-id after]} change]
     (t2/update! :model/PulseChannel :id channel-id
-                {:details (assoc (pulse.db/pulse-channel-details channel-id) :emails (pulse.write/email-change-after change))})))
+                {:details (assoc (pulse.db/pulse-channel-details channel-id) :emails after)})))
 
 (mrec/defn sync-dashboard-pulses!
   "Copy the dashboard name and collection in `sync` to the subscriptions of the dashboard, leaving their `updated_at`
