@@ -108,7 +108,8 @@
   [type m]
   (u.rec/row-draft type keyword-columns m))
 
-(defn- recipient-key
+(defn recipient-key
+  "The key of `recipient`, a recipient in the API's shape: its user id, or else its email address."
   [recipient]
   (or (:id recipient) (:email recipient)))
 

@@ -5,7 +5,6 @@
   parameter). [[ChannelEmailChange]] is a change of the address list of one email channel, which a person makes by
   unsubscribing or by undoing an unsubscribe."
   (:require
-   [clojure.set :as set]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.notification.delivery :as delivery]
@@ -26,31 +25,23 @@
 
 (defn- channels-of
   [pulse channel-type]
-  (filter #(= channel-type (keyword (:channel_type %))) (:channels pulse)))
+  (filter #(= channel-type (:channel_type %)) (:channels pulse)))
 
-(defn- recipient-key
-  [recipient]
-  (or (:id recipient) (:email recipient)))
+(defn- email-recipients
+  [pulse]
+  (mapcat :recipients (channels-of pulse :email)))
 
 (defn- user-ids
   [pulse]
-  (for [channel (channels-of pulse :email)
-        recipient (:recipients channel)
-        :when (:id recipient)]
-    (:id recipient)))
+  (keep :id (email-recipients pulse)))
 
 (defn- raw-emails
   [pulse]
-  (for [channel (channels-of pulse :email)
-        recipient (:recipients channel)
-        :when (and (:email recipient) (not (:id recipient)))]
-    (:email recipient)))
+  (keep #(when-not (:id %) (:email %)) (email-recipients pulse)))
 
 (defn- recipient-keys
   [pulse]
-  (for [channel (channels-of pulse :email)
-        recipient (:recipients channel)]
-    (recipient-key recipient)))
+  (map stored/recipient-key (email-recipients pulse)))
 
 (defn- slack-targets
   [pulse]
@@ -71,7 +62,7 @@
 
 (defn- channel-key
   [channel]
-  [(keyword (:channel_type channel)) (set (map recipient-key (:recipients channel))) (get-in channel [:details :channel])])
+  [(:channel_type channel) (set (map stored/recipient-key (:recipients channel))) (get-in channel [:details :channel])])
 
 (defn- without-recipients
   "The channels of `pulse` that `existing` does not hold with the same recipients, and that are an email channel with
@@ -81,7 +72,7 @@
     (into []
           (comp (remove #(contains? old (channel-key %)))
                 (filter (fn [channel]
-                          (case (keyword (:channel_type channel))
+                          (case (:channel_type channel)
                             :email (empty? (:recipients channel))
                             :slack (empty? (get-in channel [:details :channel]))
                             false)))
@@ -126,7 +117,7 @@
 
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
-  (stored [] (and (instance? StoredPulse stored) (rec/sealed? stored)))
+  (stored [] (u.rec/sealed-row-of? StoredPulse stored))
   (existing [] (or (nil? existing) (map? existing)))
   (claimed-emails [] (map? claimed-emails))
   (persist? [] (boolean? persist?))
@@ -241,7 +232,7 @@
 (rec/defproven ChannelEmailChange
                [channel-id before after]
   delivery/emails
-  (added-emails [] (vec (sort (set/difference (set after) (set before)))))
+  (added-emails [] (vec (sort (delivery/added identity after before))))
 
   rec/checks
   (channel-id [] (pos-int? channel-id))

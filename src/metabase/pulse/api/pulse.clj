@@ -257,7 +257,7 @@
                ;; keyword when this is called directly with a hydrated pulse
                (if (= :email (keyword (:channel_type channel)))
                  (assoc channel :recipients
-                        (m/distinct-by (some-fn :id :email)
+                        (m/distinct-by stored/recipient-key
                                        (concat (:recipients channel) recipients-to-add)))
                  channel)))
       pulse-updates)))
