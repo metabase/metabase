@@ -113,19 +113,28 @@
       (some (rec/checks-of ::not-found type) failed)  404
       :else                                           400)))
 
+(defn- concern-message
+  "Metabase's standard message for a failure with `status-code`, or nil."
+  [status-code]
+  (case (long status-code)
+    403 (tru "You don''t have permissions to do that.")
+    404 (tru "Not found.")
+    nil))
+
 (defn report->ex-info
   "An `ex-info` with `:status-code` for the failure `report` of one value: 403 when a failed check carries the
   [[permission]] concern, else 404 when one carries [[not-found]], else 400. `messages` maps a check id to a fn of
-  that check's failure data returning its translated message; a failed check without one is named by its doc. The
-  ex-data's `:failures` maps each failed check to its failure data."
+  that check's failure data returning its translated message; without one, a 403 or 404 has Metabase's standard
+  message, and a 400 is named by the failed check's doc. The ex-data's `:failures` maps each failed check to its
+  failure data."
   [report messages]
-  (let [failed   (sort (failed-check-ids report))
-        message  (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) failed)
-        fallback (some (fn [id] (get-in report [:failed id :doc])) failed)]
+  (let [failed      (sort (failed-check-ids report))
+        status-code (status-code report)
+        message     (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) failed)
+        fallback    (some (fn [id] (get-in report [:failed id :doc])) failed)]
     ;; only `:status-code` reaches an API client; the rest is for callers that translate the failure
-    (ex-info (or message fallback (tru "Invalid value."))
-             {:status-code (status-code report)
-              :failed      (set failed)
+    (ex-info (or message (concern-message status-code) fallback (tru "Invalid value."))
+             {:status-code status-code
               :failures    (into {} (map (fn [[id {:keys [data]}]] [id data])) (:failed report))})))
 
 (defn- rethrow

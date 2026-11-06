@@ -303,15 +303,11 @@
 (def messages
   "Translated messages for the checks of [[NotificationWrite]] and [[CreatorChange]], for [[u.rec/seal!]]."
   (merge models/messages
-         {::card-on-file             (fn [_] (tru "Not found."))
-          ::may-write                (fn [_] (tru "You don''t have permissions to do that."))
-          ::creator-change-allowed   (fn [_] (tru "Only admins can change a notification''s creator."))
+         {::creator-change-allowed   (fn [_] (tru "Only admins can change a notification''s creator."))
           ::creator-active           (fn [_] (tru "The new creator must be an active user."))
           ::creator-can-read-card    (fn [_] (tru "The new creator must be able to view the alert''s question."))
           ::payload-type-unchanged   (fn [_] (tru "Update payload_type is not allowed."))
           ::no-internal-templates    (fn [_] (tru "invalid template"))
-          ::templates-writable       (fn [_] (tru "You don''t have permissions to do that."))
-          ::channels-writable        (fn [_] (tru "You don''t have permissions to do that."))
           ::channels-on-file         (fn [_] (tru "Channel not found."))
           ::slack-allowed            (fn [_] (tru "You can''t send to Slack."))
           ::recipients-visible       (fn [_] (tru "You can''t add one of these recipients."))

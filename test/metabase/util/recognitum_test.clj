@@ -23,7 +23,7 @@
   (try (thunk) nil
        (catch clojure.lang.ExceptionInfo e
          (-> (ex-data e)
-             (dissoc :failures)
+             (update :failures (comp set keys))
              (assoc :message (ex-message e))))))
 
 (deftest row-entries-test
@@ -38,13 +38,21 @@
     (is (rec/sealed? (u.rec/seal! (assoc (rec/draft Row) ::id 1) {}))))
   (testing "a shape failure is a 400 named by the check's doc"
     (is (= {:status-code 400
-            :failed      #{::shape}
+            :failures    #{::shape}
             :message     "the row has a positive id and a string label"}
            (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id -1) {})))))
-  (testing "a failed check carrying the permission concern is a 403"
-    (is (= 403 (:status-code (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 13) {}))))))
-  (testing "a failed check carrying the not-found concern is a 404"
-    (is (= 404 (:status-code (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 404) {})))))))
+  (testing "a failed check carrying the permission concern is a 403 with the standard message"
+    (is (= {:status-code 403
+            :failures    #{::allowed}
+            :message     "You don't have permissions to do that."}
+           (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 13) {})))))
+  (testing "a failed check carrying the not-found concern is a 404 with the standard message"
+    (is (= {:status-code 404
+            :failures    #{::on-file}
+            :message     "Not found."}
+           (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 404) {})))))
+  (testing "a message for the check wins over the standard message"
+    (is (= "not 13" (:message (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 13) {::allowed (fn [_] "not 13")})))))))
 
 (deftest failures-test
   (testing "the ex-data maps each failed check to its failure data"
@@ -65,7 +73,7 @@
   (testing "control: every draft seals"
     (is (every? rec/sealed? (u.rec/seal-all! [(assoc (rec/draft Row) ::id 1) (assoc (rec/draft Other) ::id 2)] {}))))
   (testing "the error is the first failed draft's, by path"
-    (is (= {:status-code 403 :failed #{::allowed} :message "the id is allowed"}
+    (is (= {:status-code 403 :failures #{::allowed} :message "You don't have permissions to do that."}
            (thrown-data #(u.rec/seal-all! [(assoc (rec/draft Row) ::id 1)
                                            (assoc (rec/draft Row) ::id 13)
                                            (assoc (rec/draft Row) ::id -5)]
