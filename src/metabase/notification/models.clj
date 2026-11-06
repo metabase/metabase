@@ -126,7 +126,7 @@
   "Entries every notification map has, whatever its `:payload_type`."
   [{:keys [with-id?]}]
   (cond->> [[:payload_type                  (ms/enum-decode-keyword notification-types)]
-            [:active       {:optional true} [:maybe :boolean]]
+            [:active       {:optional true} :boolean]
             [:internal_id  {:optional true} [:maybe :string]]
             [:creator_id   {:optional true} [:maybe ms/PositiveInt]]
             [:created_at   {:optional true} RowTimestamp]
@@ -266,7 +266,7 @@
                   [:channel_type    {:decode/json keyword} [:fn {:json-schema {:type "string"}} #(= "channel" (-> % keyword namespace))]]
                   [:channel_id      {:optional true}       [:maybe ms/PositiveInt]]
                   [:template_id     {:optional true}       [:maybe ms/PositiveInt]]
-                  [:active          {:optional true}       [:maybe :boolean]]
+                  [:active          {:optional true}       :boolean]
                   [:created_at      {:optional true}       RowTimestamp]
                   [:updated_at      {:optional true}       RowTimestamp]]
           with-id? (into [[:id {:optional true} ms/PositiveInt]]))))
@@ -400,8 +400,7 @@
   [{:keys [with-id?]}]
   (into [:map {:closed true}]
         (cond->> notification-card-entries
-          ;; nil on an unsaved notification, e.g. the one POST /api/pulse/test builds to send a test alert
-          with-id? (into [[:id {:optional true} [:maybe ms/PositiveInt]]]))))
+          with-id? (into [[:id {:optional true} ms/PositiveInt]]))))
 
 (mr/def ::NotificationCard
   "Schema for :model/NotificationCard."

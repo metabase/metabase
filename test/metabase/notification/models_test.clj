@@ -11,6 +11,7 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -399,3 +400,17 @@
                                    (:schedule_type (t2/select-one :v_alerts :entity_id (:id notification))))]
            (testing (str schedule-type " schedule with cron " cron-schedule "result" (t2/select-one :v_alerts :entity_id (:id notification)))
              (is (= schedule-type (get-schedule-type))))))))))
+
+(deftest ^:parallel not-null-columns-refuse-nil-test
+  (testing "a column the app DB declares NOT NULL refuses nil in a row value"
+    (let [passes? (fn [model row] (true? (rec/check (models.notification/row-draft-of model row) rec/every)))]
+      (testing "control: an active notification, an active handler, and card settings with an id"
+        (is (passes? :model/Notification {:payload_type :notification/system-event :active true}))
+        (is (passes? :model/NotificationHandler {:channel_type :channel/email :active true}))
+        (is (passes? :model/NotificationCard {:id 1 :card_id 1 :send_condition :has_result :send_once false})))
+      (testing "a notification whose active flag is nil"
+        (is (not (passes? :model/Notification {:payload_type :notification/system-event :active nil}))))
+      (testing "a handler whose active flag is nil"
+        (is (not (passes? :model/NotificationHandler {:channel_type :channel/email :active nil}))))
+      (testing "card settings whose id is nil"
+        (is (not (passes? :model/NotificationCard {:id nil :card_id 1 :send_condition :has_result :send_once false})))))))
