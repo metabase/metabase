@@ -8,6 +8,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec])
   (:import
    (java.util Date)
@@ -25,25 +26,20 @@
   ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
   (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+")))))
 
-(defn- every-or-failing
-  [ok? crons]
-  (let [failing (vec (remove ok? crons))]
-    (or (empty? failing) {:crons failing})))
-
 (rec/defchecks schedule
                [crons]
   rec/checks
   (cron-parses []
     "each schedule is a valid Quartz cron string"
-    (every-or-failing #(and (string? %) (CronExpression/isValidExpression %)) crons))
+    (u.rec/every-or-failing :crons #(and (string? %) (CronExpression/isValidExpression %)) crons))
 
   (cron-fires [cron-parses]
     "each schedule fires at some time in the future"
-    (every-or-failing #(some? (.getNextValidTimeAfter (CronExpression. (str %)) (Date.))) crons))
+    (u.rec/every-or-failing :crons #(some? (.getNextValidTimeAfter (CronExpression. (str %)) (Date.))) crons))
 
   (cron-at-most-once-a-minute [cron-parses]
     "each schedule fires at most once a minute"
-    (every-or-failing fires-at-most-once-a-minute? crons)))
+    (u.rec/every-or-failing :crons fires-at-most-once-a-minute? crons)))
 
 (def schedule-messages
   "Translated messages for the checks of [[schedule]], by check id: each a fn of the check's failure data."

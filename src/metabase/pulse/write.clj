@@ -173,10 +173,10 @@
                   "the actor can read each card the write adds, and the attachments it asks for"
                   (let [added (vec (delivery/added card-keys (stored/stored->map stored) existing))
                         cards (rec/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))]
-                    (delivery/every-or-failing :unreadable
-                                               #(let [card (get cards (:id %))]
-                                                  (and (mi/can-read? card) (attachments-readable? card % (:id actor))))
-                                               added)))
+                    (u.rec/every-or-failing :unreadable
+                                            #(let [card (get cards (:id %))]
+                                               (and (mi/can-read? card) (attachments-readable? card % (:id actor))))
+                                            added)))
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
@@ -218,7 +218,7 @@
                         (let [ids (vec (keys claimed-emails))]
                           (or (empty? ids)
                               (let [emails (rec/fetch-each pulse.db/user-emails-by-id ids)]
-                                (delivery/every-or-failing :mismatched #(= (get claimed-emails %) (get emails %)) ids)))))
+                                (u.rec/every-or-failing :mismatched #(= (get claimed-emails %) (get emails %)) ids)))))
 
   (parameters-need-feature []
     "the write adds subscription parameters only with the dashboard-subscription-filters feature"

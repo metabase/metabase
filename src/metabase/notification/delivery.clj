@@ -29,12 +29,6 @@
   [f new existing]
   (set/difference (set (f new)) (set (some-> existing f))))
 
-(defn every-or-failing
-  "True when `ok?` holds for every element of `xs`, else `{k failing-elements}`."
-  [k ok? xs]
-  (let [failing (vec (remove ok? xs))]
-    (or (empty? failing) {k failing})))
-
 (rec/defchecks delivery
                [actor added-users added-slack added-channels channel-ids without-recipients]
   rec/checks
@@ -66,19 +60,19 @@
                                     (and (seq added) (not (:is_superuser actor)))
                                     (assoc :tenant_id                  (:tenant_id (get users (:id actor)))
                                            :sandboxed-or-impersonated? (perms/sandboxed-or-impersonated-user?)))]
-                        (every-or-failing :hidden
-                                          ;; a user id with no user is judged like a user the actor may not see, so the
-                                          ;; answer does not tell the actor whether the user exists
-                                          #(if-let [user (get users %)]
-                                             (models/visible-recipient? actor user)
-                                             (true? (:is_superuser actor)))
-                                          added)))
+                        (u.rec/every-or-failing :hidden
+                                                ;; a user id with no user is judged like a user the actor may not see, so the
+                                                ;; answer does not tell the actor whether the user exists
+                                                #(if-let [user (get users %)]
+                                                   (models/visible-recipient? actor user)
+                                                   (true? (:is_superuser actor)))
+                                                added)))
 
   (recipients-active [recipients-visible]
     "each user the write adds as a recipient is an active user"
     (let [added (vec added-users)
           users (rec/fetch-each notification.db/users-by-id added)]
-      (every-or-failing :inactive #(true? (:is_active (get users %))) added)))
+      (u.rec/every-or-failing :inactive #(true? (:is_active (get users %))) added)))
 
   (destinations-have-recipients []
     "each email or Slack destination the write adds or changes has a recipient"
@@ -91,15 +85,14 @@
 
   (slack-channels-known [slack-configured]
     "each Slack target the write adds is a channel or user Metabase knows"
-    (every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %)) added-slack)))
+    (u.rec/every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %)) added-slack)))
 
 (rec/defchecks emails
                [added-emails]
   rec/checks
   (emails-are-addresses []
     "each raw email address the write adds is an email address"
-    (let [not-addresses (vec (remove u/email? added-emails))]
-      (or (empty? not-addresses) {:not-addresses not-addresses})))
+    (u.rec/every-or-failing :not-addresses u/email? added-emails))
 
   ^::u.rec/permission
   (email-domains-allowed [emails-are-addresses]

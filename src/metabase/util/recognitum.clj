@@ -191,6 +191,13 @@
   [^Class class x]
   (and (instance? class x) (rec/sealed? x)))
 
+(defn every-or-failing
+  "True when `ok?` holds for every element of `xs`, else `{k failing-elements}`: the result of a check over a
+  collection."
+  [k ok? xs]
+  (let [failing (vec (remove ok? xs))]
+    (or (empty? failing) {k failing})))
+
 (defn explanation-text
   "`data`, a humanized Malli explanation, as text for a user."
   [data]
