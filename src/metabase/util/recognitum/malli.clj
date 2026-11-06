@@ -84,6 +84,8 @@
 
   The schema is the field's shape check. Where the checks also give the field's shape check, the schema runs first
   and the check's body runs only when it passes. A failed schema's data is its humanized explanation."
+  {:arglists     '([T [fields*] sections* method-sections*])
+   :style/indent [2 nil nil [:defn]]}
   [type-name fields & clauses]
   (let [parsed (parse-fields fields)]
     `(rec/defproven ~type-name ~(mapv first parsed)

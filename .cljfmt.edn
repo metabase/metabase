@@ -45,6 +45,7 @@
   metabase.util.match/match-one                                          :all
   metabase.util.match/replace                                            :all
   metabase.util.match/replace-in                                         :all
+  metabase.util.recognitum.malli/defproven                               :all
   ;; TODO (Cam 2026-05-21) I'm not really sure about `defprotocol`, `deftype`, `defrecord`, `proxy`, `reify`, etc., I
   ;; think idiomatically these should probably not have blank lines but we can worry about that later
   defprotocol                                                            :all
@@ -358,6 +359,7 @@
   metabase.util.malli/with-api-error-message                                                  [[:default]]
   metabase.util.namespaces/import-fns                                                         [[:default]]
   metabase.util.queue-test/await-test-while                                                   [[:block 1]]
+  metabase.util.recognitum.malli/defproven                                                    [[:block 2] [:inner 1]]
   metabase.util/auto-retry                                                                    [[:block 1]]
   metabase.util/case-enum                                                                     [[:block 1]]
   metabase.util/for-map                                                                       [[:block 1]]
