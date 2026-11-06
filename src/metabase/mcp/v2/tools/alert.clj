@@ -28,6 +28,7 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [toucan2.core :as t2]))
@@ -125,57 +126,57 @@
 
 ;;; -------------------------------------------------- condition ---------------------------------------------------
 
-(def ^:private goal-conditions #{"goal_above" "goal_below"})
+(defn- goal-line-message
+  "The teaching message for the failed goal-line check of the alert write, from its failure data."
+  [{:keys [problem card-id display]}]
+  (case problem
+    :goal-without-value
+    (message/msg [(str "Question %d shows a goal line but has no goal value saved, so alerts "
+                       "can't compare against it — edit the chart's goal line settings and "
+                       "enter a goal number, or use the \"has_result\" condition.")]
+                 card-id)
 
-(defn- check-goal-line!
-  "A goal condition compares results to the question's goal line; without one the notification
-   backend can only fail at send time, silently. Reject it here instead, mirroring
-   [[metabase.util.ui-logic/find-goal-value]]'s reading of where a goal lives per display.
+    :no-goal-line
+    (message/msg [(str "Question %d has no goal line, so a \"goal_above\"/\"goal_below\" alert can "
+                       "never fire — set a goal on the chart, or use the \"has_result\" condition.")]
+                 card-id)
 
-   The FE alert modal gates on `graph.show_goal` instead, and toggling the goal line on persists
-   no `graph.goal_value` (the rendered 0 is a render-time default) — so a chart can draw a goal
-   line the send path can't read, and `goal-met?` throws on the nil. Until FE and BE agree, this
-   check follows the send path (goal_value) and words the show_goal-without-value case as the
-   missing number it is. It also refuses multi-series charts, which the modal doesn't offer:
-   `graph-column-index` compares against whichever series is listed first."
-  [card]
-  (let [viz (:visualization_settings card)]
-    (case (keyword (:display card))
-      (:area :bar :line)
-      (cond
-        (nil? (:graph.goal_value viz))
-        (common/throw-teaching-error
-         (if (:graph.show_goal viz)
-           (message/msg [(str "Question %d shows a goal line but has no goal value saved, so alerts "
-                              "can't compare against it — edit the chart's goal line settings and "
-                              "enter a goal number, or use the \"has_result\" condition.")]
-                        (:id card))
-           (message/msg [(str "Question %d has no goal line, so a \"goal_above\"/\"goal_below\" alert can "
-                              "never fire — set a goal on the chart, or use the \"has_result\" condition.")]
-                        (:id card))))
+    :multi-series
+    (message/msg [(str "Question %d plots more than one series, so a goal alert has no "
+                       "single value to compare against the goal — use the "
+                       "\"has_result\" condition, or edit the chart down to one series.")]
+                 card-id)
 
-        (< 1 (count (:graph.metrics viz)))
-        (common/throw-teaching-error
-         (message/msg [(str "Question %d plots more than one series, so a goal alert has no "
-                            "single value to compare against the goal — use the "
-                            "\"has_result\" condition, or edit the chart down to one series.")]
-                      (:id card))))
+    :no-goal-display
+    (message/msg [(str "Question %d is displayed as a %s, which has no goal line — "
+                       "\"goal_above\"/\"goal_below\" alerts need a line, area, bar, "
+                       "or progress chart. Use the \"has_result\" condition instead.")]
+                 card-id (u/qualified-name display))))
 
-      :progress
-      nil
+(def ^:private teaching-messages
+  "Teaching messages for failed checks of the alert write, by check id: a fn of the check's failure data."
+  {::notification.write/goal-line         goal-line-message
+   ::notification.write/recipients-active (fn [{:keys [inactive]}]
+                                            (mcp.recipients/inactive-user-message (first (sort inactive))))})
 
-      (common/throw-teaching-error
-       (message/msg [(str "Question %d is displayed as a %s, which has no goal line — "
-                          "\"goal_above\"/\"goal_below\" alerts need a line, area, bar, "
-                          "or progress chart. Use the \"has_result\" condition instead.")]
-                    (:id card) (u/qualified-name (:display card)))))))
+(defn- with-teaching-messages
+  "Call `thunk`, and turn a failed check of the alert write that has a teaching message into that teaching error."
+  [thunk]
+  (try
+    (thunk)
+    (catch clojure.lang.ExceptionInfo e
+      (let [failures (:failures (ex-data e))]
+        (if-let [msg (some (fn [[id data]] (some-> (teaching-messages id) (apply [data]))) (sort-by key failures))]
+          (common/throw-teaching-error msg)
+          (throw e))))))
 
 ;;; --------------------------------------------------- handlers ---------------------------------------------------
 
 (defn- email-recipient
   "One email-handler recipient: an integer is a Metabase user, a string is a bare email address."
   [recipient]
-  (let [[kind value] (mcp.recipients/classify recipient)]
+  ;; whether a user id names an active user is the write's `recipients-active` check
+  (let [[kind value] (mcp.recipients/classify-shape recipient)]
     (case kind
       :user  {:type :notification-recipient/user :user_id value}
       :email {:type :notification-recipient/raw-value :details {:value value}})))
@@ -252,9 +253,8 @@
 ;;; ---------------------------------------------------- create ----------------------------------------------------
 
 (defn- resolve-card
-  "Resolve `card_id` behind the card's read check. The notification model gates creation on the
-   same read, but resolving here lets the goal-line check see the card and collapses a missing
-   card into the shared not-found error."
+  "Resolve `card_id` behind the card's read check, collapsing a missing or unreadable card into the shared not-found
+   error."
   [card-id]
   (v2.resolve/resolve-and-read :model/Card card-id))
 
@@ -292,20 +292,19 @@
   [{:keys [card_id condition schedule active] :as args}]
   (let [condition      (m/remove-vals nil? condition)
         card           (resolve-card card_id)
-        send-condition (or (:type condition) "has_result")]
-    (when (goal-conditions send-condition)
-      (check-goal-line! card))
-    (let [created (notification.api/create-notification!
-                   {:payload_type  :notification/card
-                    :active        (if (some? active) (boolean active) true)
-                    :creator_id    api/*current-user-id*
-                    :payload       {:card_id        (:id card)
-                                    :send_condition (keyword send-condition)
-                                    :send_once      (boolean (:send_once condition))}
-                    :subscriptions (cron-subscription schedule)
-                    :handlers      [(build-handler args nil)]})]
-      (notify-caller-of-delivery! created)
-      (alert-response created))))
+        send-condition (or (:type condition) "has_result")
+        created        (with-teaching-messages
+                         #(notification.api/create-notification!
+                           {:payload_type  :notification/card
+                            :active        (if (some? active) (boolean active) true)
+                            :creator_id    api/*current-user-id*
+                            :payload       {:card_id        (:id card)
+                                            :send_condition (keyword send-condition)
+                                            :send_once      (boolean (:send_once condition))}
+                            :subscriptions (cron-subscription schedule)
+                            :handlers      [(build-handler args nil)]}))]
+    (notify-caller-of-delivery! created)
+    (alert-response created)))
 
 ;;; ---------------------------------------------------- update ----------------------------------------------------
 
@@ -315,16 +314,15 @@
 
    GHY-4217: unreadable, unwritable, and nonexistent all collapse to the same not-found. A
    recipient can read an alert without being able to edit it, so answering that case with a 403
-   would tell targets apart from strangers — an existence oracle. Checking write here rather than
-   letting the API's own 403 surface later is what lets the update path report every *other* 403 —
-   a disallowed email domain, a channel template the caller can't write — with its real message.
-   `can-write?` mirrors `can-update?` for the bodies this tool sends: it never reassigns
-   `creator_id` and never moves the alert to another card."
+   would tell targets apart from strangers — an existence oracle. Unreadable and nonexistent are
+   answered here; unwritable is the write's `may-write` check, which [[update!]] answers the same
+   way, so every *other* 403 — a disallowed email domain, a channel template the caller can't
+   write — keeps its real message."
   [id]
   (when-not (int? id)
     (common/throw-teaching-error (message/msg ["Alerts take a numeric id — they have no entity_id."])))
   (let [notification (mcp.db/notification-by-payload-type id :notification/card)]
-    (when-not (and notification (mi/can-read? notification) (mi/can-write? notification))
+    (when-not (and notification (mi/can-read? notification))
       (common/throw-not-found :alert id))
     (notification.api/get-notification id)))
 
@@ -340,10 +338,6 @@
         payload     (cond-> (:payload existing)
                       (:type condition)              (assoc :send_condition (keyword (:type condition)))
                       (some? (:send_once condition)) (assoc :send_once (boolean (:send_once condition))))]
-    ;; Only re-check the goal line when the caller is setting the condition: an alert whose chart
-    ;; lost its goal since it was created must still be pausable.
-    (when (goal-conditions (:type condition))
-      (check-goal-line! (resolve-card (:card_id payload))))
     (when (and delivery? (< 1 (count (:handlers existing))))
       (common/throw-teaching-error
        (message/msg [(str "This alert delivers over more than one channel, and alert_write writes a single one — "
@@ -353,22 +347,29 @@
       (common/throw-teaching-error
        (message/msg [(str "This alert runs on more than one schedule, and alert_write writes a single one — "
                           "changing its schedule here would silently drop the others. Edit it in Metabase instead.")])))
-    ;; The permission rejection [[fetch-alert]] has to hide is already spent; any 403 from here on
+    ;; Apart from `may-write`, which reads as not-found (see [[fetch-alert]]), any 403 from here on
     ;; is about the edit itself, and says so.
     ;;
     ;; `existing` and `payload` are hydrated for reads (ids, timestamps, the nested Card and User) —
     ;; the update schema is closed over a narrower write shape, so only that shape is sent back.
     ;; `:subscriptions`/`:handlers` still carry their full existing rows when untouched, since the
     ;; update spec deletes whatever a body omits.
-    (let [updated (notification.api/update-notification!
-                   id
-                   (cond-> {:payload_type  :notification/card
-                            :payload       (select-keys payload [:card_id :send_condition :send_once])
-                            :subscriptions (:subscriptions existing)
-                            :handlers      (:handlers existing)}
-                     (some? active) (assoc :active (boolean active))
-                     schedule       (assoc :subscriptions (cron-subscription schedule))
-                     delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))])))]
+    (let [updated (try
+                    (with-teaching-messages
+                      #(notification.api/update-notification!
+                        id
+                        (cond-> {:payload_type  :notification/card
+                                 :payload       (select-keys payload [:card_id :send_condition :send_once])
+                                 :subscriptions (:subscriptions existing)
+                                 :handlers      (:handlers existing)}
+                          (some? active) (assoc :active (boolean active))
+                          schedule       (assoc :subscriptions (cron-subscription schedule))
+                          delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))))
+                    (catch clojure.lang.ExceptionInfo e
+                      ;; see [[fetch-alert]]: a reader who may not edit the alert is told it was not found
+                      (if (contains? (:failed (ex-data e)) ::notification.write/may-write)
+                        (common/throw-not-found :alert id)
+                        (throw e))))]
       (when delivery?
         (notify-caller-of-delivery! updated))
       (alert-response updated))))

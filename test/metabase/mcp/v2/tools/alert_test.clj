@@ -538,7 +538,7 @@
                        :notification      {:creator_id (mt/user->id :crowberto)}
                        :notification-card {:send_condition :goal_above}
                        :handlers          []}]
-        (t2/update! :model/NotificationCard :id (:payload_id notification) {:card_id card-id})
+        (notification.tu/update-row! :model/NotificationCard (:payload_id notification) {:card_id card-id})
         (testing "the fixture really stored a goal condition — with anything else stored, the
                   assertions below pass even against code that re-checks the goal on every update,
                   and this test guards nothing"
@@ -547,11 +547,11 @@
         (is (false? (:active (tool-result (call-tool! :crowberto v2.tu/all-scopes
                                                       (wire {:method "update" :id (:id notification)
                                                              :active false}))))))
-        (testing "setting the same condition again does re-check, and now fails"
+        (testing "control: setting a goal condition the alert does not have re-checks, and now fails"
           (is (re-find #"goal"
                        (tool-error (call-tool! :crowberto v2.tu/all-scopes
                                                (wire {:method "update" :id (:id notification)
-                                                      :condition {:type "goal_above"}}))))))))))
+                                                      :condition {:type "goal_below"}}))))))))))
 
 (deftest update-switches-channel-test
   (testing "GHY-4155: switching an email alert to slack replaces the handler outright"
@@ -910,3 +910,24 @@
     (doseq [token-scopes [#{"agent:alert:create"} #{"agent:content:read"}]]
       (is (str/starts-with? (message/render (-> (registry/call-tool token-scopes nil "alert_write" {}) :error :message))
                             "Insufficient scope to call tool: \"alert_write\".")))))
+
+(deftest non-admin-creator-updates-test
+  (testing "the creator of an alert who is not an admin can update it"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {:collection_id (t2/select-one-pk :model/Collection
+                                                                                 :personal_owner_id (mt/user->id :rasta))}]
+        (let [{id :id} (tool-result (call-tool! :rasta v2.tu/all-scopes
+                                                (wire {:method   "create"
+                                                       :card_id  card-id
+                                                       :schedule (daily-schedule 9)})))]
+          (testing "an update by the creator is written"
+            (tool-result (call-tool! :rasta v2.tu/all-scopes
+                                     (wire {:method "update" :id id :condition {:send_once true}})))
+            (is (true? (t2/select-one-fn :send_once :model/NotificationCard
+                                         :id (t2/select-one-fn :payload_id :model/Notification :id id)))))
+          (testing "control: a user who may not edit the alert is told it was not found, and nothing is written"
+            (is (re-find #"not found"
+                         (tool-error (call-tool! :lucky v2.tu/all-scopes
+                                                 (wire {:method "update" :id id :condition {:send_once false}})))))
+            (is (true? (t2/select-one-fn :send_once :model/NotificationCard
+                                         :id (t2/select-one-fn :payload_id :model/Notification :id id))))))))))
