@@ -95,11 +95,6 @@
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
   (t2/select-fn->fn :id identity :model/Dashboard :id [:in dashboard-ids]))
 
-(mu/defn channel-types
-  "A map of ID to `:type` for the Channels with `channel-ids`."
-  [channel-ids :- [:sequential ms/PositiveInt]]
-  (t2/select-fn->fn :id :type [:model/Channel :id :type] :id [:in channel-ids]))
-
 (mu/defn pulse
   "The Pulse with `pulse-id`, or nil."
   [pulse-id :- ::lib.schema.id/pulse]

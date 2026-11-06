@@ -451,26 +451,33 @@
     (mrec/schema-check subscription-by-type
                        (u.rec/row-entries [type] [event_name cron_schedule ui_display_type]))))
 
+(rec/defchecks channel-type-match
+               [channel-id channel-type]
+  rec/checks
+  (channel-matches-channel-type []
+    "the destination's channel is of the destination's channel type"
+    (or (nil? channel-id)
+        ;; a channel that does not exist is the foreign key's to refuse
+        (let [found (rec/fetch notification.db/channel-types channel-id)]
+          (or (nil? found)
+              (= (name found) (name channel-type)))))))
+
 (mrec/defproven HandlerRow {:columns-of (notification-handler-schema {:with-id? true})}
   [^:optional id
    channel_type
    ^:optional channel_id
    ^:optional template_id
    ^:optional active]
+  ^{:when-extant channel_id} channel-type-match
+  (channel-id [] channel_id)
+  (channel-type [] channel_type)
+
   rec/checks
   (template-matches-channel-type []
     "the handler's template is for the handler's channel type"
     (rec/when-extant template_id
                      (or (nil? template_id)
-                         (= channel_type (:channel_type (rec/fetch notification.db/channel-templates-by-id template_id))))))
-  (channel-matches-channel-type []
-    "the handler's channel is of the handler's channel type"
-    (rec/when-extant channel_id
-                     (or (nil? channel_id)
-                         ;; a channel that does not exist is the foreign key's to refuse
-                         (let [channel-type (rec/fetch notification.db/channel-types channel_id)]
-                           (or (nil? channel-type)
-                               (= channel_type channel-type)))))))
+                         (= channel_type (:channel_type (rec/fetch notification.db/channel-templates-by-id template_id)))))))
 
 (mrec/defproven RecipientRow {:columns-of (second (notification-recipient-schema {:with-id? true}))}
   [^:optional id
