@@ -7,9 +7,7 @@
   whose model argument is a literal `:model/X`, or `[:model/X & columns]`, is checked: `t2/save!` takes an instance,
   and a model in a variable could be any model.
 
-  Kondo runs one `:analyze-call` hook per var, so this hook also runs
-  [[hooks.metabase.toucan.db-ns/lint-query-call]]. A gated write of a proven model is exempt from that hook's
-  `<module>.db` rule: the gate is where those writes are confined, and it must live where its types do."
+  Kondo runs one `:analyze-call` hook per var, so this hook also runs [[hooks.metabase.toucan.db-ns/lint-query-call]]."
   (:require
    [clj-kondo.hooks-api :as hooks]
    [hooks.metabase.toucan.db-ns :as db-ns]))
@@ -38,6 +36,5 @@
                 :message (format "`%s` writes %s, a proven model, outside a gate: write it in a `metabase.util.recognitum.malli/defn` that takes a sealed value"
                                  (hooks/sexpr fn-node) model)
                 :type :metabase/unproven-write))))
-    (db-ns/lint-query-call (cond-> input
-                             (and proven? gated?) (assoc :metabase/gated-proven-write? true)))
+    (db-ns/lint-query-call input)
     input))

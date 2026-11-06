@@ -71,14 +71,15 @@
                            #{:metabase/unproven-write})))))
 
 (deftest ^:synchronized gated-write-namespace-test
-  (testing "a gated write of a proven model may live outside `<module>.db`; an ungated one, or another model, may not"
-    (is (= [[:metabase/t2-query-namespace 9]
-            [:metabase/t2-query-namespace 10]]
-           (findings! 'metabase.crate.models
-                      "(mrec/defn put! [row :- Crate] (t2/insert! :model/Crate {:label (::label row)}))
-                       (defn put-plain! [row] (t2/insert! :model/Crate row))
-                       (mrec/defn put-other! [row :- Crate] (t2/insert! :model/Pallet {:label (::label row)}))"
-                      #{:metabase/t2-query-namespace})))))
+  (testing "a gate is no exception to the `<module>.db` rule: a gated write outside the db namespaces is reported"
+    (is (= [[:metabase/t2-query-namespace 8]]
+           (findings! 'metabase.notification.models
+                      "(mrec/defn put! [row :- Crate] (t2/insert! :model/Crate {:label (::label row)}))"
+                      #{:metabase/t2-query-namespace}))))
+  (testing "the same gate under the module's db namespace is not"
+    (is (empty? (findings! 'metabase.notification.db.write
+                           "(mrec/defn put! [row :- Crate] (t2/insert! :model/Crate {:label (::label row)}))"
+                           #{:metabase/t2-query-namespace :metabase/unproven-write})))))
 
 (deftest ^:parallel gate?-test
   (are [expected form] (= expected (recognitum.malli/gate? (hooks/parse-string form)))
