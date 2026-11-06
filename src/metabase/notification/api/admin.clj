@@ -35,8 +35,11 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
+   [metabase.util.recognitum.malli :as mrec]
    [toucan2.core :as t2]
-   [toucan2.realize :as t2.realize]))
+   [toucan2.realize :as t2.realize])
+  (:import
+   (metabase.notification.write CreatorChange)))
 
 (set! *warn-on-reflection* true)
 
@@ -417,6 +420,11 @@
     :change-creator (do (api/check (integer? creator-id) [400 "creator_id required for change-creator"])
                         {:creator_id creator-id})))
 
+(mrec/defn ^:private change-creators!
+  "Write each creator change in `changes`."
+  [changes :- [:sequential CreatorChange]]
+  (models.notification/update-creators! (map notification.write/creator-change-row changes)))
+
 (defn- bulk-update!
   "Apply `update-map` to all card-type notifications in `ids` in a single SQL update. Returns the
   hydrated before-state so the caller can drive post-commit side effects via
@@ -431,10 +439,8 @@
                        models.notification/hydrate-notification
                        vec)]
         (if-let [creator-id (:creator_id update-map)]
-          (models.notification/update-creators!
-           (map notification.write/creator-change-row
-                (u.rec/seal-all! (mapv #(notification.write/creator-change-draft % creator-id) before)
-                                 notification.write/messages)))
+          (change-creators! (u.rec/seal-all! (mapv #(notification.write/creator-change-draft % creator-id) before)
+                                             notification.write/messages))
           (notification.db/deactivate-card-notifications! ids))
         before))))
 
