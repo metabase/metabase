@@ -118,8 +118,7 @@
   (let [pulse (-> pulse
                   (update :cards #(mapv models.pulse/card->ref %))
                   without-collection-for-dashboard-subscription)]
-    (pulse.write/write-draft pulse nil {:persist?        true
-                                        :claimed-emails (pulse.write/claimed-emails (:channels pulse))})))
+    (pulse.write/write-draft pulse nil true (:channels pulse))))
 
 (mrec/defn create-pulse!
   "Create the subscription of `write`, a write with no existing subscription, publish the create events, and return
@@ -280,9 +279,7 @@
   [id updates]
   (check-card-refs! (:cards updates))
   (let [existing (api/check-404 (models.pulse/retrieve-pulse id))]
-    (pulse.write/write-draft (updated-pulse existing updates) existing
-                             {:persist?       true
-                              :claimed-emails (pulse.write/claimed-emails (:channels updates))})))
+    (pulse.write/write-draft (updated-pulse existing updates) existing true (:channels updates))))
 
 (mrec/defn update-pulse!
   "Write the update of `write`, a write with an existing subscription, publish the update event, and return the updated
@@ -309,8 +306,8 @@
                                (update :cards #(mapv models.pulse/card->ref (filter :id %)))
                                without-collection-for-dashboard-subscription)
                            nil
-                           {:persist?       false
-                            :claimed-emails (pulse.write/claimed-emails (:channels pulse))}))
+                           false
+                           (:channels pulse)))
 
 (mrec/defn send-test-pulse!
   "Send `pulse`, the subscription of `write` as the request gave it, once and without storing it."

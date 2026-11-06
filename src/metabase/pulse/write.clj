@@ -253,7 +253,7 @@
           ::parameters-known           (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (first unknown)))
           ::dashboard-unchanged        (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))}))
 
-(defn claimed-emails
+(defn- claimed-emails
   "A map from user id to the email address that `channels`, channels in the API's shape, give for that user."
   [channels]
   (into {}
@@ -265,14 +265,15 @@
 (defn write-draft
   "A draft of the current user's write of `pulse`, a subscription in the API's shape (see
   [[metabase.pulse.stored/stored-pulse-draft]]), over `existing`, the hydrated existing subscription (nil on create).
-  `persist?` is false for a test send. `claimed-emails` is [[claimed-emails]] of the request. The
-  stored subscription in the draft is sealed: throws an HTTP error when it fails a check."
-  [pulse existing {:keys [persist? claimed-emails]}]
+  `persist?` is false for a test send. `request-channels` are the channels the request gives, whose addresses for
+  users are checked against the users' own. The stored subscription in the draft is sealed: throws an HTTP error when
+  it fails a check."
+  [pulse existing persist? request-channels]
   (assoc (rec/draft SubscriptionWrite)
          ::actor          (delivery/current-actor)
          ::stored         (u.rec/seal-all! (stored/stored-pulse-draft pulse) messages)
          ::existing       existing
-         ::claimed-emails (or claimed-emails {})
+         ::claimed-emails (claimed-emails request-channels)
          ::persist?       persist?))
 
 (defn seal!
