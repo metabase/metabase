@@ -119,14 +119,17 @@
 (defn report->ex-info
   "An `ex-info` with `:status-code` for the failure `report` of one value: 403 when a failed check carries the
   [[permission]] concern, else 404 when one carries [[not-found]], else 400. `messages` maps a check id to a fn of
-  that check's failure data returning its translated message; a failed check without one is named by its doc."
+  that check's failure data returning its translated message; a failed check without one is named by its doc. The
+  ex-data's `:failures` maps each failed check to its failure data."
   [report messages]
   (let [failed   (sort (failed-check-ids report))
         message  (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) failed)
         fallback (some (fn [id] (get-in report [:failed id :doc])) failed)]
+    ;; only `:status-code` reaches an API client; the rest is for callers that translate the failure
     (ex-info (or message fallback (tru "Invalid value."))
              {:status-code (status-code report)
-              :failed      (set failed)})))
+              :failed      (set failed)
+              :failures    (into {} (map (fn [[id {:keys [data]}]] [id data])) (:failed report))})))
 
 (defn- rethrow
   [^clojure.lang.ExceptionInfo e messages]
@@ -186,12 +189,13 @@
 
 (defn- describes?
   [value instance]
-  (every? (fn [[k v]] (= v (get instance k))) (row value)))
+  ;; `:id` names the row an update targets; it is not part of what the checks proved
+  (every? (fn [[k v]] (= v (get instance k))) (dissoc (row value) :id)))
 
 (defn check-row-proven!
   "Throw unless a bound sealed value of class `type` describes `instance`, a row on its way to the app DB: each entry
-  of the value's [[row]] equals the instance's value for that column. For a model's before-insert and before-update
-  hooks."
+  of the value's [[row]] other than `:id` equals the instance's value for that column. For a model's before-insert
+  and before-update hooks."
   [^Class type instance]
   (when-not (some #(and (instance? type %) (describes? % instance)) *proven-rows*)
     (throw (ex-info (format "Refusing to write a %s row that no sealed %s value describes."

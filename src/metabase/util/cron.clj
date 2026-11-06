@@ -19,6 +19,12 @@
 ;;; |                                                SCHEDULE CHECKS                                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn fires-at-most-once-a-minute?
+  "Whether the valid Quartz cron string `cron` fires at most once a minute."
+  [cron]
+  ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
+  (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+")))))
+
 (rec/defchecks schedule
                [cron]
   rec/checks
@@ -32,8 +38,7 @@
 
   (cron-at-most-once-a-minute [cron-parses]
     "the schedule fires at most once a minute"
-    ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
-    (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+"))))))
+    (fires-at-most-once-a-minute? cron)))
 
 (def schedule-messages
   "Translated messages for the checks of [[schedule]], for [[metabase.util.recognitum/seal!]]."

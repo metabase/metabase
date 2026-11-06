@@ -22,7 +22,9 @@
   [thunk]
   (try (thunk) nil
        (catch clojure.lang.ExceptionInfo e
-         (assoc (ex-data e) :message (ex-message e)))))
+         (-> (ex-data e)
+             (dissoc :failures)
+             (assoc :message (ex-message e))))))
 
 (deftest row-entries-test
   (testing "an absent optional field is left out of the row map"
@@ -43,6 +45,12 @@
     (is (= 403 (:status-code (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 13) {}))))))
   (testing "a failed check carrying the not-found concern is a 404"
     (is (= 404 (:status-code (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 404) {})))))))
+
+(deftest failures-test
+  (testing "the ex-data maps each failed check to its failure data"
+    (is (= {::shape {:id -1}}
+           (try (u.rec/seal! (assoc (rec/draft Row) ::id -1) {})
+                (catch clojure.lang.ExceptionInfo e (:failures (ex-data e))))))))
 
 (deftest seal!-message-test
   (testing "a message fn for the failed check is called with the check's failure data"
@@ -71,6 +79,9 @@
     (testing "a bound value describes a row whose columns equal its entries; other columns are not compared"
       (is (nil? (u.rec/with-proven-rows [value]
                   (u.rec/check-row-proven! Row {:id 7 :label "x" :created_at :whenever})))))
+    (testing "the value's id is not compared: an insert has none yet"
+      (is (nil? (u.rec/with-proven-rows [(map->Row {::id 7 ::label "x"})]
+                  (u.rec/check-row-proven! Row {:label "x"})))))
     (testing "a column that differs from the value's entry is refused"
       (is (thrown? clojure.lang.ExceptionInfo
                    (u.rec/with-proven-rows [value]
