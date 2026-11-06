@@ -22,11 +22,11 @@
 (mr/def ::pulse.update
   "What an update (or insert) of a Pulse accepts: every column of `:pulse` except `id`, all optional."
   [:map {:closed true}
-   [:creator_id          {:optional true} [:maybe ::lib.schema.id/user]]
+   [:creator_id          {:optional true} ::lib.schema.id/user]
    [:name                {:optional true} [:maybe :string]]
-   [:created_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:skip_if_empty       {:optional true} [:maybe :boolean]]
+   [:created_at          {:optional true} ms/TemporalInstant]
+   [:updated_at          {:optional true} ms/TemporalInstant]
+   [:skip_if_empty       {:optional true} :boolean]
    [:alert_condition     {:optional true} [:maybe :string]]
    [:alert_first_only    {:optional true} [:maybe :boolean]]
    [:alert_above_goal    {:optional true} [:maybe :boolean]]
@@ -34,8 +34,8 @@
    [:collection_position {:optional true} [:maybe :int]]
    [:archived            {:optional true} [:maybe :boolean]]
    [:dashboard_id        {:optional true} [:maybe ::lib.schema.id/dashboard]]
-   [:parameters          {:optional true} [:maybe [:sequential ::pulse.parameter]]]
-   [:entity_id           {:optional true} [:maybe :string]]
+   [:parameters          {:optional true} [:sequential ::pulse.parameter]]
+   [:entity_id           {:optional true} :string]
    [:disable_links       {:optional true} [:maybe :boolean]]])
 
 (mr/def ::pulse-card
@@ -48,13 +48,13 @@
 (mr/def ::pulse-card.update
   "What an update (or insert) of a PulseCard accepts: every column of `:pulse_card` except `id`, all optional."
   [:map {:closed true}
-   [:pulse_id          {:optional true} [:maybe ::lib.schema.id/pulse]]
-   [:card_id           {:optional true} [:maybe ::lib.schema.id/card]]
-   [:position          {:optional true} [:maybe :int]]
-   [:include_csv       {:optional true} [:maybe :boolean]]
-   [:include_xls       {:optional true} [:maybe :boolean]]
+   [:pulse_id          {:optional true} ::lib.schema.id/pulse]
+   [:card_id           {:optional true} ::lib.schema.id/card]
+   [:position          {:optional true} :int]
+   [:include_csv       {:optional true} :boolean]
+   [:include_xls       {:optional true} :boolean]
    [:dashboard_card_id {:optional true} [:maybe ::lib.schema.id/card]]
-   [:entity_id         {:optional true} [:maybe :string]]
+   [:entity_id         {:optional true} :string]
    [:format_rows       {:optional true} [:maybe :boolean]]
    [:pivot_results     {:optional true} [:maybe :boolean]]])
 
@@ -94,17 +94,17 @@
 (mr/def ::pulse-channel.update
   "What an update (or insert) of a PulseChannel accepts: every column of `:pulse_channel` except `id`, all optional."
   [:map {:closed true}
-   [:pulse_id       {:optional true} [:maybe ::lib.schema.id/pulse]]
-   [:channel_type   {:optional true} [:maybe [:or :keyword :string]]]
-   [:details        {:optional true} [:maybe ::pulse-channel.details]]
-   [:schedule_type  {:optional true} [:maybe [:or :keyword :string]]]
+   [:pulse_id       {:optional true} ::lib.schema.id/pulse]
+   [:channel_type   {:optional true} [:or :keyword :string]]
+   [:details        {:optional true} ::pulse-channel.details]
+   [:schedule_type  {:optional true} [:or :keyword :string]]
    [:schedule_hour  {:optional true} [:maybe :int]]
    [:schedule_day   {:optional true} [:maybe :string]]
-   [:created_at     {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at     {:optional true} [:maybe ms/TemporalInstant]]
+   [:created_at     {:optional true} ms/TemporalInstant]
+   [:updated_at     {:optional true} ms/TemporalInstant]
    [:schedule_frame {:optional true} [:maybe [:or :keyword :string]]]
-   [:enabled        {:optional true} [:maybe :boolean]]
-   [:entity_id      {:optional true} [:maybe :string]]
+   [:enabled        {:optional true} :boolean]
+   [:entity_id      {:optional true} :string]
    [:channel_id     {:optional true} [:maybe ms/PositiveInt]]])
 
 (mr/def ::pulse-channel-recipient
@@ -117,5 +117,5 @@
 (mr/def ::pulse-channel-recipient.update
   "What an update (or insert) of a PulseChannelRecipient accepts: every column of `:pulse_channel_recipient` except `id`, all optional."
   [:map {:closed true}
-   [:pulse_channel_id {:optional true} [:maybe ms/PositiveInt]]
-   [:user_id          {:optional true} [:maybe ::lib.schema.id/user]]])
+   [:pulse_channel_id {:optional true} ms/PositiveInt]
+   [:user_id          {:optional true} ::lib.schema.id/user]])

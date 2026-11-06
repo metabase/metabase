@@ -31,7 +31,6 @@
    ^:optional parameters
    ^:optional disable_links]
   rec/checks
-  (creator_id [] (pos-int? creator_id))
   (name [] (not (str/blank? name))))
 
 (mrec/defproven PulseCardRow {:columns-of ::pulse.schema/pulse-card}
@@ -42,9 +41,7 @@
    ^:optional include_xls
    ^:optional dashboard_card_id
    ^:optional format_rows
-   ^:optional pivot_results]
-  rec/checks
-  (card_id [] (pos-int? card_id)))
+   ^:optional pivot_results])
 
 (mrec/defproven PulseChannelRow {:columns-of ::pulse.schema/pulse-channel}
   [^:optional id
@@ -59,7 +56,6 @@
   rec/checks
   (channel_type [] (contains? #{:email :slack :http} (keyword channel_type)))
   (schedule_type [] (contains? #{:hourly :daily :weekly :monthly} (keyword schedule_type)))
-  (enabled [] (boolean? enabled))
   (schedule-valid []
     "the schedule has the fields its type needs"
     (pulse-channel/valid-schedule? (keyword schedule_type)
@@ -69,9 +65,7 @@
 
 (mrec/defproven PulseChannelRecipientRow {:columns-of ::pulse.schema/pulse-channel-recipient}
   [^:optional id
-   user_id]
-  rec/checks
-  (user_id [] (pos-int? user_id)))
+   user_id])
 
 ;;; --------------------------------------------- Stored subscription ---------------------------------------------
 
@@ -155,7 +149,9 @@
   reference with the card's `:id`), and `:channels` (see [[channel-draft]])."
   [{:keys [cards channels] :as pulse}]
   (assoc (rec/draft StoredPulse)
-         ::pulse    (row-draft PulseRow (select-keys pulse pulse-columns))
+         ;; a subscription with no filters stores `[]`
+         ::pulse    (row-draft PulseRow (cond-> (select-keys pulse pulse-columns)
+                                          (contains? pulse :parameters) (update :parameters #(or % []))))
          ::cards    (vec (map-indexed (fn [i card]
                                         (row-draft PulseCardRow (assoc (select-keys card card-columns)
                                                                        :card_id  (:id card)
