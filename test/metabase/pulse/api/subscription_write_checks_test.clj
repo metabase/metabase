@@ -1,11 +1,14 @@
 (ns metabase.pulse.api.subscription-write-checks-test
   "Checks that every dashboard-subscription write path (`POST /api/pulse`, `PUT /api/pulse/:id`,
-  `POST /api/pulse/test`) must run on the channels it is given. Each test asserts the correct
-  behavior: the request is refused with a 4xx, nothing is stored, and nothing is sent."
+  `POST /api/pulse/test`) must run on the channels it is given: the request is refused with a 4xx, nothing is
+  stored, and nothing is sent. Also the gates that store a subscription: they take only sealed values, and store
+  what the sealed value holds."
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.channel.settings :as channel.settings]
+   [metabase.pulse.api :as pulse.api]
+   [metabase.pulse.db.write :as pulse.db.write]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -43,9 +46,6 @@
   "Issue a request as `user` and return `{:status .. :body ..}` without asserting a status."
   [user method url body]
   (select-keys (mt/user-http-request-full-response user method url body) [:status :body]))
-
-(defn- client-error? [{:keys [status]}]
-  (<= 400 status 499))
 
 (defn- stored-pulse-count [pulse-name]
   (t2/count :model/Pulse :name pulse-name))
@@ -184,3 +184,62 @@
           (pulse.test-util/with-captured-channel-send-messages!
             (is (= 400 (:status (request :rasta :post "pulse/test"
                                          (subscription-body dash-id card-id [empty-email])))))))))))
+
+;;; ------------------------------------------------ gates and stored values ----------------------------------------
+
+(deftest webhook-channel-must-be-a-webhook-test
+  (testing "A webhook channel of a subscription names a channel of the webhook type, as an alert's handler does"
+    (with-dashboard [dash-id card-id _]
+      (mt/with-temp [:model/Channel {slack-id :id}   {:type :channel/slack :details {:url "https://example.com"}}
+                     :model/Channel {webhook-id :id} {:type :channel/http :details {:url "https://example.com/hook" :auth-method :none}}]
+        (let [webhook (fn [channel-id] {:enabled true :channel_type "http" :channel_id channel-id :schedule_type "hourly"})]
+          (testing "control: a webhook channel with a webhook"
+            (is (= 200 (:status (request :crowberto :post "pulse" (subscription-body dash-id card-id [(webhook webhook-id)]))))))
+          (testing "a webhook channel with a Slack channel"
+            (is (= {:status 400 :body "The destination's channel type does not match its channel."}
+                   (request :crowberto :post "pulse" (subscription-body dash-id card-id [(webhook slack-id)]))))))))))
+
+(deftest missing-user-id-is-refused-like-a-hidden-user-test
+  (testing "A recipient id that names no user is a 403 for an actor who is not an admin, like the id of a user the actor
+            may not see"
+    (with-dashboard [dash-id card-id _]
+      (mt/with-temp [:model/User {inactive-id :id} {:is_active false}]
+        (is (= {:status 403 :body "You can't add one of these recipients."}
+               (request :rasta :post "pulse" (subscription-body dash-id card-id [(daily-email-channel [{:id 2147483000}])]))))
+        (testing "control: an inactive user the actor may see"
+          (is (= {:status 400 :body "A recipient is not an active user."}
+                 (request :rasta :post "pulse" (subscription-body dash-id card-id [(daily-email-channel [{:id inactive-id}])])))))))))
+
+(deftest test-send-address-must-match-user-test
+  (testing "POST /api/pulse/test refuses an address next to a user id that is not that user's address"
+    (with-dashboard [dash-id card-id _]
+      (let [rasta (mt/user->id :rasta)]
+        (mt/with-fake-inbox
+          (is (= {:status 403 :body (str "Wrong email address for User " rasta ".")}
+                 (request :rasta :post "pulse/test"
+                          (subscription-body dash-id card-id [(daily-email-channel [{:id rasta :email "someone-else@example.com"}])]))))
+          (testing "control: the user's own address"
+            (is (= 200 (:status (request :rasta :post "pulse/test"
+                                         (subscription-body dash-id card-id [(daily-email-channel [{:id rasta :email "rasta@metabase.com"}])])))))))))))
+
+(deftest gates-take-sealed-values-test
+  (testing "The gates refuse a plain map"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes a metabase.pulse.stored.StoredPulse, not a plain map"
+                          (pulse.db.write/create-pulse! {})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes a metabase.pulse.write.SubscriptionWrite, not a plain map"
+                          (pulse.api/create-pulse! {})))
+    (testing "control: a sealed value is written"
+      (with-dashboard [dash-id card-id _]
+        (is (pos-int? (:id (pulse.test-util/create-pulse! (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :rasta)}])])))))))))
+
+(deftest stored-subscription-is-written-as-sealed-test
+  (testing "The recipients and the schedule of a subscription are the ones of its sealed value"
+    (with-dashboard [dash-id card-id _]
+      (let [pulse (pulse.test-util/create-pulse! (subscription-body dash-id card-id [(assoc (daily-email-channel [{:id (mt/user->id :rasta)} {:email "x@example.com"}])
+                                                                                            :schedule_type "hourly"
+                                                                                            :schedule_hour 12)]))
+            channel (t2/select-one :model/PulseChannel :pulse_id (:id pulse))]
+        (is (= {:schedule_type :hourly :schedule_hour nil :details {:emails ["x@example.com"]}}
+               (select-keys channel [:schedule_type :schedule_hour :details])))
+        (is (= #{(mt/user->id :rasta)}
+               (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id (:id channel))))))))

@@ -3,13 +3,14 @@
   sandboxed users, users under connection impersonation, and tenant users. The paths are `POST /api/pulse`,
   `PUT /api/pulse/:id`, `POST /api/pulse/test`, Metabot `create_dashboard_subscription` and MCP
   `subscription_write`. Each test asserts the correct behavior: the write is refused, nothing is stored, and
-  nothing is sent."
+  nothing is sent. Also: a write is judged on what it adds, and a missing user id is answered like a hidden one."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
    [metabase-enterprise.test :as met]
    [metabase.api-scope.core :as api-scope]
+   [metabase.channel.email.messages :as messages]
    [metabase.channel.settings :as channel.settings]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
@@ -295,3 +296,62 @@
                (is (= 400 (:status (request :rasta :post "pulse/test"
                                             (assoc (subscription-body dash-id card-id [email])
                                                    :parameters params)))))))))))))
+
+;;; ------------------------------------------------- added values -------------------------------------------------
+
+(deftest missing-user-id-answers-like-a-hidden-user-test
+  (testing "A user id that names no user gets the answer of the id of a tenant user the actor may not see"
+    (mt/with-premium-features #{:tenants}
+      (mt/with-temporary-setting-values [use-tenants true]
+        (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Tenant A" :slug "tenant-a"}
+                       :model/User   {bob-id :id}    {:tenant_id tenant-id}]
+          (do-with-dashboard
+           :rasta nil
+           (fn [{:keys [dash-id card-id]}]
+             (let [post-with (fn [user-id]
+                               (request :rasta :post "pulse" (subscription-body dash-id card-id [(email-channel [{:id user-id}])])))
+                   hidden    (post-with bob-id)]
+               (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
+                 (is (= 403 (:status hidden))))
+               (is (= hidden (post-with 2147483000)))))))))))
+
+(deftest stored-address-outside-the-allow-list-is-not-judged-again-test
+  (testing "A subscription with a stored address outside the allow-list can still be edited, but an edit that adds
+            such an address is refused"
+    (mt/with-premium-features #{:email-allow-list}
+      (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+        (do-with-dashboard
+         :rasta nil
+         (fn [{:keys [dash-id card-id]}]
+           (let [pulse (pulse.test-util/create-pulse!
+                        (subscription-body dash-id card-id [(email-channel [{:email "old@disallowed-domain.com"}])]))
+                 url   (str "pulse/" (:id pulse))]
+             (is (= 200 (:status (request :crowberto :put url {:name "New name"}))))
+             (is (= {:status 403 :body "The following email addresses are not allowed: new@disallowed-domain.com"}
+                    (request :crowberto :put url
+                             {:channels [(email-channel [{:email "old@disallowed-domain.com"}
+                                                         {:email "new@disallowed-domain.com"}])]}))))))))))
+
+(deftest unsubscribe-and-undo-test
+  (testing "Unsubscribing works while another stored address is outside the allow-list, and undoing the unsubscribe
+            adds an address back only if the allow-list lets it in"
+    (mt/with-premium-features #{:email-allow-list}
+      (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+        (do-with-dashboard
+         :rasta nil
+         (fn [{:keys [dash-id card-id]}]
+           (let [pulse    (pulse.test-util/create-pulse!
+                           (subscription-body dash-id card-id [(email-channel [{:email "old@disallowed-domain.com"}
+                                                                               {:email "a@metabase.com"}])]))
+                 pulse-id (:id pulse)
+                 post!    (fn [url status email]
+                            (mt/client :post status url {:pulse-id pulse-id
+                                                         :email    email
+                                                         :hash     (messages/generate-pulse-unsubscribe-hash pulse-id email)}))
+                 emails   #(set (t2/select-one-fn (comp :emails :details) :model/PulseChannel :pulse_id pulse-id))]
+             (post! "pulse/unsubscribe" 200 "a@metabase.com")
+             (is (= #{"old@disallowed-domain.com"} (emails)))
+             (is (= "The following email addresses are not allowed: new@disallowed-domain.com"
+                    (post! "pulse/unsubscribe/undo" 403 "new@disallowed-domain.com")))
+             (post! "pulse/unsubscribe/undo" 200 "a@metabase.com")
+             (is (= #{"old@disallowed-domain.com" "a@metabase.com"} (emails))))))))))
