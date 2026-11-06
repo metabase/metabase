@@ -403,11 +403,6 @@
   [notification-ids :- [:sequential ms/PositiveInt]]
   (t2/delete! :model/Notification :id [:in notification-ids]))
 
-(mu/defn user-tenant-ids
-  "A map of User ID to `:tenant_id` for `user-ids`."
-  [user-ids :- [:set ::lib.schema.id/user]]
-  (t2/select-pk->fn :tenant_id :model/User :id [:in user-ids]))
-
 (defn user-name-and-email
   "The first name, last name, and email of the User with `user-id`, or nil."
   [user-id]

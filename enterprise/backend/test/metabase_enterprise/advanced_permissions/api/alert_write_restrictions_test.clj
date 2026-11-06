@@ -269,3 +269,40 @@
             (check-every-path-refuses-invisible-recipient! {:id (mt/user->id :rasta) :email "rasta@metabase.com"}
                                                            {:id other-id :email "other@internal.example"}
                                                            card-id)))))))
+
+(defn- recipient-user-ids
+  [notification]
+  (set (keep :user_id (mapcat :recipients (:handlers notification)))))
+
+(deftest alert-reads-hide-recipients-the-reader-may-not-see-test
+  (testing "Alert reads show a non-admin only the user recipients the subscription rule lets them see: a user with no
+            tenant sees no tenant user"
+    (mt/with-model-cleanup [:model/Notification]
+      (with-two-tenants [{:keys [bob-id]}]
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id (mt/user->id :rasta))}]
+          (let [rasta-id (mt/user->id :rasta)
+                url      #(format "notification/%d" %)
+                {id :id} (mt/user-http-request :crowberto :post 200 "notification"
+                                               (alert-body card-id [(email-handler (user-recipient rasta-id)
+                                                                                   (user-recipient bob-id))]))]
+            (testing "control: an admin sees both recipients"
+              (is (= #{rasta-id bob-id} (recipient-user-ids (mt/user-http-request :crowberto :get 200 (url id))))))
+            (testing "GET /api/notification/:id"
+              (is (= #{rasta-id} (recipient-user-ids (mt/user-http-request :rasta :get 200 (url id))))))
+            (testing "GET /api/notification"
+              (is (= #{rasta-id}
+                     (->> (mt/user-http-request :rasta :get 200 "notification" :recipient_id rasta-id)
+                          (filter #(= id (:id %)))
+                          first
+                          recipient-user-ids))))
+            (testing "the creator writes back what they were shown"
+              (mt/user-http-request :crowberto :put 200 (url id)
+                                    (assoc (mt/user-http-request :crowberto :get 200 (url id)) :creator_id rasta-id))
+              (let [response (mt/user-http-request :rasta :put 200 (url id)
+                                                   (dissoc (mt/user-http-request :rasta :get 200 (url id))
+                                                           :creator :creator_id))]
+                (testing "the response hides the tenant user"
+                  (is (= #{rasta-id} (recipient-user-ids response))))
+                (testing "the hidden recipient is kept"
+                  (is (= #{rasta-id bob-id}
+                         (recipient-user-ids (mt/user-http-request :crowberto :get 200 (url id))))))))))))))

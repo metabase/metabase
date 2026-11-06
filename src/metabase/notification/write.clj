@@ -2,9 +2,7 @@
   "A user's write of a notification. [[NotificationWrite]] holds the actor, the stored notification, and the existing
   notification it replaces; its checks are the actor's rights, and the rules for what a write adds that
   later events can make untrue of a stored notification (a Slack channel that exists, a recipient on a handler, a
-  goal line on the card). [[CreatorChange]] is an admin's change of a notification's creator.
-
-  [[visible-recipient?]] is the one rule for which users an actor may see among recipients."
+  goal line on the card). [[CreatorChange]] is an admin's change of a notification's creator."
   (:require
    [clojure.set :as set]
    [metabase.api.common :as api]
@@ -23,19 +21,6 @@
 (set! *warn-on-reflection* true)
 
 ;;; ------------------------------------------------ Recipients ------------------------------------------------
-
-(defn visible-recipient?
-  "Whether `actor` may see the user `recipient` among the recipients of an alert or a subscription. Superusers see
-  every user. Sandboxed and impersonated users see only themselves. Other users see the users of their own tenant;
-  a user with no tenant sees the users with no tenant.
-
-  `actor` holds `:id`, `:is_superuser`, `:tenant_id` and `:sandboxed-or-impersonated?`; `recipient` holds `:id` and
-  `:tenant_id`."
-  [{actor-id :id :keys [is_superuser tenant_id sandboxed-or-impersonated?]} recipient]
-  (cond
-    is_superuser               true
-    sandboxed-or-impersonated? (= actor-id (:id recipient))
-    :else                      (= tenant_id (:tenant_id recipient))))
 
 (defn current-actor
   "The current user as the `actor` of a write."
@@ -211,7 +196,7 @@
                                     (and (seq added) (not (:is_superuser actor)))
                                     (assoc :tenant_id                  (:tenant_id (get users (:id actor)))
                                            :sandboxed-or-impersonated? (perms/sandboxed-or-impersonated-user?)))]
-                        (every-or-failing :hidden #(visible-recipient? actor (or (get users %) {:id %})) added)))
+                        (every-or-failing :hidden #(models/visible-recipient? actor (or (get users %) {:id %})) added)))
 
   (recipients-active [recipients-visible]
     "each user the write adds as a recipient is an active user"

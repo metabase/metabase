@@ -238,22 +238,13 @@
   The `:channels` submitted to an update are authoritative — [[metabase.pulse.models.pulse/update-notification-channels!]]
   deletes any recipient not present — so every recipient hidden on the read path must be restored on
   the write path, or a caller who reads a pulse and submits it back silently deletes recipients it
-  never saw. Two read filters hide recipients, and each is compensated here:
+  never saw ([[metabase.pulse.models.pulse/hidden-recipients]]).
 
-  * sandboxed and connection-impersonated users see only themselves
-    (see [[metabase.pulse.models.pulse/maybe-filter-pulses-recipients]]);
-  * tenant-scoped users see only same-tenant users
-    (see [[metabase.pulse.models.pulse/hidden-cross-tenant-recipients]]).
-
-  Only Metabase-user recipients are merged back. Raw email addresses stay visible to these users
-  under both filters, so they remain the caller's to add or remove."
+  Only Metabase-user recipients are merged back. Raw email addresses stay visible, so they remain the
+  caller's to add or remove."
   [pulse-updates pulse-before-update]
   (let [existing-recipients (:recipients (email-channel pulse-before-update))
-        recipients-to-add   (concat
-                             (when (perms/sandboxed-or-impersonated-user?)
-                               (filter (fn [{id :id}] (and id (not= id api/*current-user-id*)))
-                                       existing-recipients))
-                             (models.pulse/hidden-cross-tenant-recipients existing-recipients))]
+        recipients-to-add   (models.pulse/hidden-recipients existing-recipients)]
     (if (and (seq recipients-to-add) (seq (:channels pulse-updates)))
       (assoc pulse-updates :channels
              (for [channel (:channels pulse-updates)]

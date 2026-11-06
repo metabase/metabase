@@ -12,11 +12,9 @@
    These read `metabase.api.common/*current-user*` (the dashboard side through the model read
    checks) and so must be called as the requesting user; the projections they feed are pure."
   (:require
-   [metabase.api.common :as api]
    [metabase.mcp.db :as mcp.db]
    [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
-   [metabase.permissions.core :as perms]
    [metabase.pulse.core :as pulse]
    [toucan2.core :as t2]))
 
@@ -76,40 +74,15 @@
 
 ;;; ------------------------------------------------ notification --------------------------------------------------
 
-(defn- lookup-recipient-tenant-ids
-  "Map of user id to tenant id for the `recipients` whose `:user` hydration came back nil, in one
-   query. The `:recipients-detail` hydration deliberately attaches `:user` nil for a deactivated
-   user, whose tenant must then be looked up — otherwise a deactivated recipient reads as
-   tenantless and slips past (or is wrongly dropped by) the tenant filter."
-  [recipients]
-  (mcp.db/user-id->tenant-id (into #{} (comp (remove :user) (keep :user_id)) recipients)))
-
-(defn- recipient-tenant-id
-  "The tenant of a user recipient: read off the hydrated `:user` when present, else off
-   `id->tenant-id`, the batched lookup for recipients that have no `:user`."
-  [id->tenant-id recipient]
-  (if-some [user (:user recipient)]
-    (:tenant_id user)
-    (id->tenant-id (:user_id recipient))))
-
-(defn- visible-recipients
-  "`recipients` less the ones the current user may not see: sandboxed or impersonated callers see
-   only themselves among user recipients, and a caller who belongs to a tenant sees only user
-   recipients of that tenant. Same rule as `pulse/maybe-filter-pulses-recipients`: a tenantless
-   caller sees recipients unfiltered, as before tenants existed.
-
-   `id->tenant-id` is a delay over [[lookup-recipient-tenant-ids]] shared across the notification's
-   handlers, so the lookup costs one query for the whole notification and none at all for a caller
-   the tenant filter does not apply to."
-  [id->tenant-id recipients]
-  (let [caller-tenant-id (:tenant_id @api/*current-user*)]
-    (vec (cond->> recipients
-           (perms/sandboxed-or-impersonated-user?)
-           (filter #(or (nil? (:user_id %)) (= (:user_id %) api/*current-user-id*)))
-
-           (and (not api/*is-superuser?*) (some? caller-tenant-id))
-           (filter #(or (nil? (:user_id %))
-                        (= (recipient-tenant-id @id->tenant-id %) caller-tenant-id)))))))
+(defn- recipient-visibility
+  "[[models.notification/recipient-visibility]] over the user recipients of `handlers`. The tenant of a recipient with
+  a hydrated `:user` is read off it; the `:recipients-detail` hydration attaches `:user` nil for a deactivated user,
+  whose tenant is looked up instead."
+  [handlers]
+  (let [recipients (into [] (comp (mapcat :recipients) (filter :user_id)) handlers)]
+    (models.notification/recipient-visibility
+     (map :user_id recipients)
+     (into {} (keep (fn [{:keys [user user_id]}] (when user [user_id (:tenant_id user)]))) recipients))))
 
 (defn- payload-readable?
   "Whether the current user may read the notification's payload.
@@ -128,17 +101,17 @@
   "`notification`, hydrated, with handler recipients redacted for the current user the way
    `/api/pulse` redacts them. A caller who can read the notification only as its creator or
    recipient — not its payload — loses the recipient lists entirely; otherwise individual
-   recipients are filtered by [[visible-recipients]]."
+   recipients are filtered by [[models.notification/visible-recipient?]]."
   [notification]
   (let [strip? (and (#{:notification/card :notification/dashboard} (:payload_type notification))
                     (not (payload-readable? notification)))]
     (update notification :handlers
             (fn [handlers]
-              (let [id->tenant-id (delay (lookup-recipient-tenant-ids (mapcat :recipients handlers)))]
+              (let [visible? (delay (recipient-visibility handlers))]
                 (mapv (fn [handler]
                         (if strip?
                           (dissoc handler :recipients)
-                          (update handler :recipients (partial visible-recipients id->tenant-id))))
+                          (update handler :recipients #(filterv (comp @visible? :user_id) %))))
                       handlers))))))
 
 (defn hydrate-and-redact-notification

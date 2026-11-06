@@ -79,7 +79,8 @@
        (into [] (comp
                  (map t2.realize/realize)
                  (filter mi/can-read?)))
-       models.notification/hydrate-notification))
+       models.notification/hydrate-notification
+       models.notification/filter-visible-recipients))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -119,7 +120,10 @@
   "Get a notification by id."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (-> (get-notification id)
-      api/read-check))
+      api/read-check
+      vector
+      models.notification/filter-visible-recipients
+      first))
 
 (defn- all-email-recipients [notification]
   (->> (:handlers notification)
@@ -212,6 +216,25 @@
   (cond-> (assoc body :id id :payload_id payload_id)
     (and (:payload body) payload_id) (assoc-in [:payload :id] payload_id)))
 
+(defn- with-hidden-recipients
+  "`body` with the user recipients of `existing-notification` that the current user may not see added back to the
+  handler of `body` with the same id. A read hides them, and the update deletes the recipients `body` lacks."
+  [body existing-notification]
+  (let [existing-handlers (:handlers existing-notification)
+        visible?          (models.notification/recipient-visibility
+                           (into [] (comp (mapcat :recipients) (keep :user_id)) existing-handlers))
+        hidden            (into {}
+                                (map (fn [{:keys [id recipients]}]
+                                       [id (remove (comp visible? :user_id) recipients)]))
+                                existing-handlers)]
+    (update body :handlers
+            (fn [handlers]
+              (for [{:keys [id recipients] :as handler} handlers]
+                (let [present (into #{} (keep :user_id) recipients)
+                      missing (remove (comp present :user_id) (get hidden id))]
+                  (cond-> handler
+                    (seq missing) (assoc :recipients (into (vec recipients) missing)))))))))
+
 (mu/defn update-notification!
   "Update notification `id` from `body` as the current user, with post-update side effects, and return the updated
   hydrated notification. `body` is a whole notification, not a patch: the update spec deletes the subscription and
@@ -221,7 +244,9 @@
    body :- ::NotificationApiUpdateInput]
   (let [existing-notification (get-notification id)
         write                 (notification.write/seal-write!
-                               (body-with-authoritative-ids body existing-notification)
+                               (-> body
+                                   (with-hidden-recipients existing-notification)
+                                   (body-with-authoritative-ids existing-notification))
                                existing-notification)]
     (models.notification/update-notification! existing-notification (notification.write/stored write))
     (u/prog1 (get-notification id)
@@ -241,7 +266,7 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query
    body :- ::NotificationApiUpdateInput]
-  (update-notification! id body))
+  (first (models.notification/filter-visible-recipients [(update-notification! id body)])))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

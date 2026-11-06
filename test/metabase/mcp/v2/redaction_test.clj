@@ -68,16 +68,16 @@
        (mapv :user_id)))
 
 (deftest redact-notification-hides-cross-tenant-recipients-test
-  (testing "GHY-4219: a caller who belongs to a tenant sees only that tenant's user recipients, while raw
-            email recipients — which have no tenant — always survive. Same rule as /api/pulse."
+  (testing "GHY-4219: a non-superuser sees only the user recipients of their own tenant (none for a tenantless
+            caller), while raw email recipients — which have no tenant — always survive. Same rule as /api/pulse."
     (mt/with-temp [:model/Card {card-id :id} {}]
       (let [notification (card-notification card-id
                                             [same-tenant-recipient
                                              cross-tenant-recipient
                                              email-recipient])]
         (mt/with-test-user :rasta
-          (testing "a tenantless caller sees every recipient, as before tenants existed"
-            (is (= [100 200 nil] (visible-user-ids notification))))
+          (testing "a tenantless caller sees only tenantless user recipients"
+            (is (= [100 nil] (visible-user-ids notification))))
           (testing "a tenant caller sees only its own tenant"
             (as-tenant-caller 42 #(is (= [200 nil] (visible-user-ids notification))))))
         (testing "a superuser sees every recipient"
@@ -106,9 +106,9 @@
            (mt/with-current-user caller-id
              (testing "a tenant caller keeps the same-tenant deactivated recipient and drops the other"
                (is (= [same-id nil] (visible-user-ids notification)))))
-           (testing "a tenantless caller sees every recipient, as before tenants existed"
+           (testing "a tenantless caller sees neither tenant's deactivated recipient"
              (mt/with-test-user :rasta
-               (is (= [same-id other-id nil] (visible-user-ids notification)))))))))))
+               (is (= [nil] (visible-user-ids notification)))))))))))
 
 (defn- email-handler
   [handler-id recipients]
@@ -148,9 +148,11 @@
                                                (email-handler 11 [email-recipient])]))
                   (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
                                           (email-handler 11 (deactivated-recipients [4 5 6]))]))))))
-      (testing "a tenantless caller does not run the tenant filter, so it needs no lookup at all"
-        (is (= (redaction-query-count [(email-handler 10 [email-recipient])])
-               (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))])))))))
+      (testing "a superuser sees every recipient, so it needs no lookup at all"
+        (mt/with-test-user :crowberto
+          (redaction-query-count [(email-handler 10 [email-recipient])])
+          (is (= (redaction-query-count [(email-handler 10 [email-recipient])])
+                 (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))]))))))))
 
 (defn- handlers-with-recipients
   "The hydrated-and-redacted handlers of the persisted notification `notification-id`, as the
