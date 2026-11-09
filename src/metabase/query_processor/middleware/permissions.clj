@@ -15,6 +15,7 @@
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.util :as qp.util]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -198,6 +199,19 @@
            :query-builder-and-native)
         ;; the compiled SQL of a sandboxed user's query exposes the sandbox definition
         (not (perms/sandboxed-user-for-db? database-id)))))
+
+(defn current-user-sandboxed-for-query?
+  "Whether the current user has an enforced sandbox on `query`'s database. Fails closed."
+  [{database-id :database}]
+  (boolean
+   (and *current-user-id*
+        (try
+          (if (pos-int? database-id)
+            (perms/sandboxed-user-for-db? database-id)
+            (perms/sandboxed-user?))
+          (catch Throwable e
+            (log/warnf "Treating user %d as sandboxed: sandbox check failed: %s" *current-user-id* (ex-message e))
+            true)))))
 
 (defn check-current-user-has-adhoc-native-query-perms
   "Check that the current user (if bound) has adhoc native query permissions to run `query`, or throw an
