@@ -236,6 +236,10 @@
   "`[:current-timestamp]`, the current moment at the app DB's best precision: `now()`, or `now(6)` on MySQL."
   (call-schema [:= :current-timestamp]))
 
+(mr/def ::call.current-timestamp-plus-ms
+  "`[:current-timestamp-plus-ms millis]`, the database clock plus an integer number of milliseconds."
+  (call-schema [:= :current-timestamp-plus-ms] int?))
+
 (mr/def ::call.date-add
   "`[:date-add x amount unit]`, `x` plus `amount` `unit`s."
   (call-schema [:= :date-add] expr number? ::unit))
@@ -428,6 +432,7 @@
     :cast                    ::call.cast
     :composite               ::call.composite
     :current-timestamp       ::call.current-timestamp
+    :current-timestamp-plus-ms ::call.current-timestamp-plus-ms
     :date-add                ::call.date-add
     :exists                  ::call.exists
     :not-exists              ::call.not-exists

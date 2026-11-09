@@ -653,6 +653,25 @@
   [[_ & args] context]
   (list! args context))
 
+(defn- call-current-timestamp-plus-ms!
+  "The database's current timestamp plus a whole number of milliseconds: `[:current-timestamp-plus-ms 5000]`.
+  Reads the database clock, unlike a timestamp the app server computes and binds as a parameter."
+  [[_ & [millis :as args]] context]
+  (when-not (and (= 1 (count args)) (int? millis))
+    (throw (ex-info "`:current-timestamp-plus-ms` takes one integer number of milliseconds" {:args args})))
+  ;; Spliced, never bound, so it can sit inside the Postgres interval literal.
+  (case (engine context)
+    :postgres (do (append-sql! context "(current_timestamp + interval '")
+                  (splice-number! millis context)
+                  (append-sql! context " millisecond')"))
+    ;; MySQL and MariaDB have no millisecond unit for TIMESTAMPADD.
+    :mysql    (do (append-sql! context "timestampadd(microsecond, ")
+                  (splice-number! (* 1000 millis) context)
+                  (append-sql! context ", current_timestamp)"))
+    :h2       (do (append-sql! context "dateadd(millisecond, ")
+                  (splice-number! millis context)
+                  (append-sql! context ", current_timestamp)"))))
+
 (defn- call-current-timestamp!
   "Compile the current moment at the app DB's best precision, `now()`, or `now(6)` on MySQL where `now()` has whole
   seconds."
@@ -899,6 +918,7 @@
     :cast              (call-cast! form context)
     :composite         (call-composite! form context)
     :current-timestamp (call-current-timestamp! form context)
+    :current-timestamp-plus-ms (call-current-timestamp-plus-ms! form context)
     :date-add          (call-date-add! form context)
     :exists            (call-exists! form context)
     :not-exists        (call-not-exists! form context)

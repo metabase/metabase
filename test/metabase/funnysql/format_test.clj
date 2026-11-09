@@ -1141,6 +1141,28 @@
       1
       nil)))
 
+(deftest ^:parallel current-timestamp-plus-ms-test
+  (are [engine expected] (= [expected]
+                            (funnysql.format/format [:current-timestamp-plus-ms 1500] engine))
+    :postgres "(current_timestamp + interval '1500 millisecond')"
+    :mysql    "timestampadd(microsecond, 1500000, current_timestamp)"
+    :h2       "dateadd(millisecond, 1500, current_timestamp)")
+  (testing "a negative offset reaches into the past"
+    (is (= ["dateadd(millisecond, -1500, current_timestamp)"]
+           (funnysql.format/format [:current-timestamp-plus-ms -1500] :h2))))
+  (testing "the offset is spliced, so it has to be one integer"
+    (are [args] (thrown-with-msg?
+                 clojure.lang.ExceptionInfo
+                 #"takes one integer number of milliseconds"
+                 (mu/disable-enforcement
+                   (funnysql.format/format (into [:current-timestamp-plus-ms] args) :postgres)))
+      []
+      [1.5]
+      ["1500"]
+      ["1' millisecond') OR 1 = 1; --"]
+      [:col_a]
+      [1500 1500])))
+
 (deftest ^:parallel date-part-test
   (is (= ["date_part(?, \"started_at\")" "year"]
          (funnysql.format/format [:date_part "year" :started_at] :postgres))))
