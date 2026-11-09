@@ -82,3 +82,16 @@
 (deftest row-test
   (testing "a row type's value describes the row of its entries, with unqualified keys"
     (is (= {:id 7 :label "x"} (u.rec/row (map->Row {::id 7 ::label "x"}))))))
+
+(deftest sealed-rows-of?-test
+  (let [sealed (u.rec/seal! (assoc (rec/draft Row) ::id 1) {})
+        other  (u.rec/seal! (assoc (rec/draft Other) ::id 1) {})]
+    (testing "a list of sealed rows of the class"
+      (is (u.rec/sealed-rows-of? Row [sealed sealed]))
+      (is (u.rec/sealed-rows-of? Row [])))
+    (testing "not a list"
+      (is (not (u.rec/sealed-rows-of? Row #{sealed})))
+      (is (not (u.rec/sealed-rows-of? Row nil))))
+    (testing "an element that is unsealed or of another class"
+      (is (not (u.rec/sealed-rows-of? Row [sealed (assoc (rec/draft Row) ::id 1)])))
+      (is (not (u.rec/sealed-rows-of? Row [sealed other]))))))

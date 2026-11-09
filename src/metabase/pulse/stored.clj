@@ -72,14 +72,14 @@
                [channel recipients]
   rec/checks
   (channel [] (u.rec/sealed-row-of? PulseChannelRow channel))
-  (recipients [] (and (sequential? recipients) (every? #(u.rec/sealed-row-of? PulseChannelRecipientRow %) recipients))))
+  (recipients [] (u.rec/sealed-rows-of? PulseChannelRecipientRow recipients)))
 
 (rec/defproven StoredPulse
                [pulse cards channels]
   rec/checks
   (pulse [] (u.rec/sealed-row-of? PulseRow pulse))
-  (cards [] (and (sequential? cards) (every? #(u.rec/sealed-row-of? PulseCardRow %) cards)))
-  (channels [] (and (sequential? channels) (every? #(u.rec/sealed-row-of? StoredChannel %) channels))))
+  (cards [] (u.rec/sealed-rows-of? PulseCardRow cards))
+  (channels [] (u.rec/sealed-rows-of? StoredChannel channels)))
 
 ;;; ----------------------------------------------- Dashboard sync -----------------------------------------------
 

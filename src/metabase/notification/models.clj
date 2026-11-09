@@ -478,7 +478,7 @@
                [handler recipients ^:optional template ^:optional channel]
   rec/checks
   (handler [] (u.rec/sealed-row-of? HandlerRow handler))
-  (recipients [] (and (sequential? recipients) (every? #(u.rec/sealed-row-of? RecipientRow %) recipients)))
+  (recipients [] (u.rec/sealed-rows-of? RecipientRow recipients))
   (template [] (map? template))
   (channel [] (map? channel))
   (inline-template-matches-channel-type []
@@ -491,8 +491,8 @@
   rec/checks
   (notification [] (u.rec/sealed-row-of? NotificationRow notification))
   (payload [] (u.rec/sealed-row-of? NotificationCardRow payload))
-  (subscriptions [] (and (sequential? subscriptions) (every? #(u.rec/sealed-row-of? SubscriptionRow %) subscriptions)))
-  (handlers [] (and (sequential? handlers) (every? #(u.rec/sealed-row-of? StoredHandler %) handlers)))
+  (subscriptions [] (u.rec/sealed-rows-of? SubscriptionRow subscriptions))
+  (handlers [] (u.rec/sealed-rows-of? StoredHandler handlers))
   (payload-matches-payload-type []
     "a card notification has card settings, and no other notification has them"
     (= (= :notification/card (::payload_type notification))

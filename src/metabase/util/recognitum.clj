@@ -195,6 +195,11 @@
   [^Class class x]
   (and (instance? class x) (rec/sealed? x)))
 
+(defn sealed-rows-of?
+  "Whether `xs` is sequential and each element a sealed value of `class`."
+  [^Class class xs]
+  (and (sequential? xs) (every? #(sealed-row-of? class %) xs)))
+
 (defn every-or-failing
   "True when `ok?` holds for every element of `xs`, else `{k failing-elements}`: the result of a check over a
   collection."
