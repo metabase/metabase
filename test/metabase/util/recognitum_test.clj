@@ -95,3 +95,22 @@
     (testing "an element that is unsealed or of another class"
       (is (not (u.rec/sealed-rows-of? Row [sealed (assoc (rec/draft Row) ::id 1)])))
       (is (not (u.rec/sealed-rows-of? Row [sealed other]))))))
+
+(deftest ^:parallel explanation-text-test
+  (testing "a key and its errors"
+    (is (= "active: should be a boolean"
+           (u.rec/explanation-text {:active ["should be a boolean"]}))))
+  (testing "a nested map"
+    (is (= "payload: card_id: missing required key"
+           (u.rec/explanation-text {:payload {:card_id ["missing required key"]}}))))
+  (testing "a list of maps under a key names each failing element by its index"
+    (is (= "handlers 1: recipients 0: user_id: missing required key; handlers 2: active: should be a boolean"
+           (u.rec/explanation-text {:handlers [nil
+                                               {:recipients [{:user_id ["missing required key"]}]}
+                                               {:active ["should be a boolean"]}]}))))
+  (testing "a list that holds lists stays printed as data"
+    (is (= "emails: [nil [\"should be a string\"]]"
+           (u.rec/explanation-text {:emails [nil ["should be a string"]]}))))
+  (testing "a list of maps outside any key stays printed as data"
+    (is (= "[{:path [:id], :type :malli.core/missing-key}]"
+           (u.rec/explanation-text [{:path [:id] :type :malli.core/missing-key}])))))
