@@ -192,3 +192,26 @@
                                        :parameters  [{:type   :temporal-unit
                                                       :target [:dimension !day.date]
                                                       :value  "minute"}]})))))))
+
+(deftest sandboxed-query-remap-dictionary-test
+  (testing "POST /api/dataset doesn't send a sandboxed user the labels of remapped values outside their rows"
+    (met/with-gtaps-for-user! :rasta
+      {:gtaps      {:venues {:remappings {"price" ["variable" [:field (mt/id :venues :price) nil]]}}}
+       :attributes {"price" "1"}}
+      (let [label (fn [category-id] (format "CATEGORY-LABEL-%03d" category-id))]
+        (mt/with-column-remappings [venues.category_id (into {} (map (juxt identity label)) (range 1 101))]
+          (let [visible  (->> (mt/mbql-query venues {:fields [$category_id], :filter [:= $price 1]})
+                              (mt/user-http-request :crowberto :post 202 "dataset")
+                              mt/rows
+                              (into #{} (map first)))
+                hidden   (remove visible (range 1 101))
+                response (mt/user-http-request :rasta :post 202 "dataset"
+                                               (mt/mbql-query venues {:fields [$category_id $price]}))]
+            (is (seq visible))
+            (testing "only the sandboxed rows come back, with their remapped labels"
+              (is (= #{1} (into #{} (map second) (mt/rows response))))
+              (is (= (into #{} (map label) visible)
+                     (into #{} (map #(nth % 2)) (mt/rows response)))))
+            (testing "no other category's label appears anywhere in the response"
+              (let [body (pr-str response)]
+                (is (= [] (filterv #(str/includes? body (label %)) hidden)))))))))))
