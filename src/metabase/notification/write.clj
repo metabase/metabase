@@ -11,10 +11,12 @@
    [metabase.request.core :as request]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
+   [metabase.util.recognitum.malli :as mrec]
    [recognitum.core :as rec])
   (:import
-   (metabase.notification.models NotificationRow RecipientRow StoredNotification)))
+   (metabase.notification.models StoredNotification)))
 
 (set! *warn-on-reflection* true)
 
@@ -100,29 +102,21 @@
         (true? (:is_superuser (rec/fetch notification.db/users-by-id creator)))
         (true? (rec/fetch card-readers [creator card-id])))))
 
-(rec/defproven CreatorChange
-               [actor notification card_id]
+(mrec/defproven CreatorChange [actor id :- ms/PositiveInt creator_id :- ms/PositiveInt card_id]
   creator-change
   (actor [] actor)
-  (creator [] (::models/creator_id notification))
-  (card-id [] card_id)
-
-  rec/checks
-  (notification [] (and (instance? NotificationRow notification) (rec/sealed? notification))))
+  (creator [] creator_id)
+  (card-id [] card_id))
 
 (defn creator-change-draft
   "A draft of the current user's change of the creator of `notification`, a card notification hydrated with its
   payload, to `creator-id`."
   [notification creator-id]
   (assoc (rec/draft CreatorChange)
-         ::actor        (models/current-viewer)
-         ::notification (models/row-value :model/Notification (assoc notification :creator_id creator-id))
-         ::card_id      (some-> notification :payload :card_id)))
-
-(defn creator-change-row
-  "The Notification row value that the [[CreatorChange]] `change` writes."
-  [change]
-  (::notification change))
+         ::actor      (models/current-viewer)
+         ::id         (:id notification)
+         ::creator_id creator-id
+         ::card_id    (some-> notification :payload :card_id)))
 
 ;;; ---------------------------------------------- Notification write ----------------------------------------------
 
@@ -195,7 +189,7 @@
     "an edit keeps the notification's payload type"
     (or (nil? existing)
         (= (keyword (:payload_type existing))
-           (::models/payload_type (::models/notification notification)))))
+           (:payload_type (models/stored-notification->map notification)))))
 
   (no-internal-templates []
     "a handler's inline template is not one of Metabase's internal templates"
@@ -221,8 +215,8 @@
               true))))))
 
 (def messages
-  "Translated messages for the checks of [[NotificationWrite]], [[CreatorChange]] and the stored notification types, by
-  check id: each a fn of the check's failure data."
+  "Translated messages for the checks of [[NotificationWrite]], [[CreatorChange]], [[RecipientRestore]] and
+  [[models/StoredNotification]], by check id: each a fn of the check's failure data."
   (merge models/messages
          delivery/messages
          u.cron/schedule-messages
@@ -246,7 +240,7 @@
   [notification existing]
   (assoc (rec/draft NotificationWrite)
          ::actor        (models/current-viewer)
-         ::notification (u.rec/seal-all! (models/stored-notification-draft notification existing) messages)
+         ::notification (u.rec/seal! (models/stored-notification-draft notification existing) messages)
          ::existing     existing))
 
 (defn report->ex-info
@@ -266,28 +260,12 @@
 
 ;;; ---------------------------------------------- Recipient restore ----------------------------------------------
 
-(rec/defproven RecipientRestore
-               [recipient]
+(mrec/defproven RecipientRestore [email :- :string]
   delivery/emails
-  (added-emails []
-    (if (= :notification-recipient/raw-value (::models/type recipient))
-      [(:value (::models/details recipient))]
-      []))
-
-  rec/checks
-  (recipient [] (u.rec/sealed-row-of? RecipientRow recipient)))
+  (added-emails [] [email]))
 
 (defn recipient-restore
   "The sealed [[RecipientRestore]] of the raw email address `email` as a recipient, which a person who unsubscribed
   by email adds back. Throws an HTTP error when a check fails."
   [email]
-  (u.rec/seal-all! (assoc (rec/draft RecipientRestore)
-                          ::recipient (models/row-draft-of :model/NotificationRecipient
-                                                           {:type    :notification-recipient/raw-value
-                                                            :details {:value email}}))
-                   messages))
-
-(defn restored-recipient
-  "The recipient row value that the [[RecipientRestore]] `restore` adds."
-  [restore]
-  (::recipient restore))
+  (u.rec/seal! (assoc (rec/draft RecipientRestore) ::email email) messages))

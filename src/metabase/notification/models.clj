@@ -411,181 +411,136 @@
   (notification-card-schema {:with-id? false}))
 
 ;; ------------------------------------------------------------------------------------------------;;
-;;                               Row types and stored notifications                                ;;
+;;                                      Stored notifications                                       ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-;; Each table has a row type whose checks read only the row and reference data. A field's schema is its entry in the
-;; table's Malli schema above; the entries that depend on the row's type are one check. The parent keys
-;; `notification_id` and `notification_handler_id` are not fields: persistence assigns them. Production code writes
-;; these tables only in the gates of `metabase.notification.db.write` (lint: `:metabase/unproven-write`).
+;; Production code writes these tables only in the gates of `metabase.notification.db.write` (lint:
+;; `:metabase/unproven-write`).
 
-(mrec/defproven NotificationRow {:columns-of (into [:map {}] (notification-entries {:with-id? true}))}
-  [^:optional id
-   payload_type
-   ^:optional active
-   ^:optional creator_id
-   ^:optional internal_id
-   ^:optional ^:no-column payload_id]
-  rec/checks
-  (payload-type-columns []
-    "the notification's columns fit its payload type"
-    (mrec/schema-check notification-by-payload-type (u.rec/row-entries [payload_type] [creator_id payload_id]))))
-
-(mrec/defproven NotificationCardRow {:columns-of (notification-card-schema {:with-id? true})}
-  [^:optional id
-   card_id
-   ^:optional send_condition
-   ^:optional send_once
-   ^:optional disable_links])
-
-(mrec/defproven SubscriptionRow {:columns-of (second (notification-subscription-schema {:with-id? true}))}
-  [^:optional id
-   type
-   ^:optional ^:no-column event_name
-   ^:optional ^:no-column cron_schedule
-   ^:optional ui_display_type]
-  rec/checks
-  (type-columns []
-    "the subscription's columns fit its type"
-    (mrec/schema-check subscription-by-type
-                       (u.rec/row-entries [type] [event_name cron_schedule ui_display_type]))))
-
-(mrec/defproven HandlerRow {:columns-of (notification-handler-schema {:with-id? true})}
-  [^:optional id
-   channel_type
-   ^:optional channel_id
-   ^:optional template_id
-   ^:optional active]
-  rec/checks
-  (template-matches-channel-type []
-    "the handler's template is for the handler's channel type"
-    (rec/when-extant template_id
-                     (or (nil? template_id)
-                         (= channel_type (:channel_type (rec/fetch notification.db/channel-templates-by-id template_id)))))))
-
-(mrec/defproven RecipientRow {:columns-of (second (notification-recipient-schema {:with-id? true}))}
-  [^:optional id
-   type
-   ^:optional ^:no-column user_id
-   ^:optional ^:no-column permissions_group_id
-   ^:optional ^:no-column details]
-  rec/checks
-  (type-columns []
-    "the recipient's columns fit its type"
-    (mrec/schema-check recipient-by-type (u.rec/row-entries [type] [user_id permissions_group_id details]))))
-
-(rec/defproven StoredHandler
-               [handler recipients ^:optional template ^:optional channel]
-  rec/checks
-  (handler [] (u.rec/sealed-row-of? HandlerRow handler))
-  (recipients [] (u.rec/sealed-rows-of? RecipientRow recipients))
-  (template [] (map? template))
-  (channel [] (map? channel))
-  (inline-template-matches-channel-type []
-    "the handler's inline template is for the handler's channel type"
-    (rec/when-extant template
-                     (= (::channel_type handler) (keyword (:channel_type template))))))
-
-(rec/defproven StoredNotification
-               [notification ^:optional payload subscriptions handlers]
-  rec/checks
-  (notification [] (u.rec/sealed-row-of? NotificationRow notification))
-  (payload [] (u.rec/sealed-row-of? NotificationCardRow payload))
-  (subscriptions [] (u.rec/sealed-rows-of? SubscriptionRow subscriptions))
-  (handlers [] (u.rec/sealed-rows-of? StoredHandler handlers))
-  (payload-matches-payload-type []
-    "a card notification has card settings, and no other notification has them"
-    (= (= :notification/card (::payload_type notification))
-       (rec/extant? payload))))
-
-(def ^:private row-types
-  "The row type of each notification model."
-  {:model/Notification             NotificationRow
-   :model/NotificationCard         NotificationCardRow
-   :model/NotificationSubscription SubscriptionRow
-   :model/NotificationHandler      HandlerRow
-   :model/NotificationRecipient    RecipientRow})
+(def ^:private stored-columns
+  "The columns of each row of a stored notification, by row: the columns its writers set."
+  {:notification [:id :payload_type :active :creator_id :internal_id :payload_id]
+   :payload      [:id :card_id :send_condition :send_once :disable_links]
+   :subscription [:id :type :event_name :cron_schedule :ui_display_type]
+   :handler      [:id :channel_type :channel_id :template_id :active]
+   :recipient    [:id :type :user_id :permissions_group_id :details]})
 
 (def ^:private keyword-columns
   #{:payload_type :send_condition :type :event_name :ui_display_type :channel_type})
 
-(defn- row-draft
-  "A draft of the row type `type` from `m`, a row in the API's shape. A nil `:cron_schedule` is left out, since only a
-  cron subscription has one."
-  [type m]
-  (u.rec/row-draft type keyword-columns (cond-> m
-                                          (nil? (:cron_schedule m)) (dissoc :cron_schedule))))
+(defn- stored-row
+  "`m`, a row in the API's shape, as a stored notification holds a row of kind `row`: only the [[stored-columns]] of
+  `row` that `m` holds, keyword columns as keywords. A nil `:cron_schedule` is left out, since only a cron subscription
+  has one."
+  [row m]
+  (into {}
+        (keep (fn [[k v]]
+                (when-not (and (= :cron_schedule k) (nil? v))
+                  [k (cond-> v (and (keyword-columns k) (string? v)) keyword)])))
+        (select-keys m (stored-columns row))))
 
-(defn- handler-draft
-  [templated-handler-ids {:keys [template channel recipients] :as handler}]
-  (cond-> (assoc (rec/draft StoredHandler)
-                 ::handler    (row-draft HandlerRow
-                                         (cond
-                                           ;; an inline template's id is assigned when it is written
-                                           (map? template)
-                                           (dissoc handler :template_id)
+(defn- row-schema
+  "The schema of a row of kind `row` in a stored notification: it holds only the [[stored-columns]] of `row` and
+  `children`, the map entries of the rows it nests. A column fits its entry in `table-schema`, a map schema or the
+  `:merge` of a map schema with the columns that depend on the row's type; a column with no entry there is checked by
+  its type."
+  [row table-schema & children]
+  (let [schema    (mc/schema table-schema)
+        table-map (if (= :merge (mc/type schema)) (first (mc/children schema)) schema)]
+    [:and
+     [:map-of (into [:enum] (concat (stored-columns row) (map first children))) :any]
+     (into [:map] (concat (mc/children table-map) children))]))
 
-                                           ;; [[notification-update-spec]] deletes the template of a stored handler
-                                           ;; whose new body has none, and clears its id
-                                           (and (nil? template) (contains? templated-handler-ids (:id handler)))
-                                           (assoc handler :template_id nil)
+(mr/def ::StoredNotification
+  "A notification as a [[StoredNotification]] holds it: its columns, `:payload` (a card notification's settings),
+  `:subscriptions`, and `:handlers`, each with `:recipients` and an optional inline `:template` or `:channel`."
+  (row-schema :notification (into [:map] (notification-entries {:with-id? true}))
+              [:payload {:optional true} (row-schema :payload (notification-card-schema {:with-id? true}))]
+              [:subscriptions [:sequential (row-schema :subscription (notification-subscription-schema {:with-id? true}))]]
+              [:handlers [:sequential (row-schema :handler (notification-handler-schema {:with-id? true})
+                                                  [:recipients [:sequential (row-schema :recipient (notification-recipient-schema {:with-id? true}))]]
+                                                  [:template {:optional true} :map]
+                                                  [:channel {:optional true} :map])]]))
 
-                                           :else
-                                           handler))
-                 ::recipients (mapv #(row-draft RecipientRow %) recipients))
-    (map? template) (assoc ::template template)
-    (map? channel)  (assoc ::channel channel)))
+(mrec/defproven StoredNotification [notification :- ::StoredNotification]
+  rec/checks
+  (payload-type-columns []
+    "the notification's columns fit its payload type"
+    (mrec/schema-check notification-by-payload-type notification))
+
+  (type-columns []
+    "the columns of each recipient and each subscription fit its type"
+    ;; the first failing row's explanation
+    (or (some (fn [[schema row]] (let [result (mrec/schema-check schema row)] (when-not (true? result) result)))
+              (concat (for [handler (:handlers notification), recipient (:recipients handler)] [recipient-by-type recipient])
+                      (for [subscription (:subscriptions notification)] [subscription-by-type subscription])))
+        true))
+
+  (payload-matches-payload-type []
+    "a card notification has card settings, and no other notification has them"
+    (= (= :notification/card (:payload_type notification))
+       (contains? notification :payload)))
+
+  (template-matches-channel-type []
+    "each handler's template, stored or inline, is for the handler's channel type"
+    (let [handlers  (:handlers notification)
+          templates (rec/fetch-each notification.db/channel-templates-by-id (vec (distinct (keep :template_id handlers))))]
+      (u.rec/every-or-failing :handlers
+                              (fn [{:keys [channel_type template template_id]}]
+                                (and (or (nil? template) (= channel_type (keyword (:channel_type template))))
+                                     (or (nil? template_id)
+                                         (= channel_type (keyword (:channel_type (get templates template_id)))))))
+                              handlers))))
 
 (defn stored-notification-draft
   "A draft of a [[StoredNotification]] from `notification`, a notification map in the API's shape: its own columns,
   plus `:payload` (a card notification's settings), `:subscriptions`, and `:handlers`, each with `:recipients` and an
-  optional inline `:template` or `:channel`. `existing` is the hydrated notification an update writes over."
+  optional inline `:template` or `:channel`. Keys of a row that are not its columns are dropped. `existing` is the
+  hydrated notification an update writes over."
   ([notification]
    (stored-notification-draft notification nil))
   ([{:keys [payload subscriptions handlers] :as notification} existing]
-   (let [templated-handler-ids (into #{} (comp (filter :template) (keep :id)) (:handlers existing))]
-     (cond-> (assoc (rec/draft StoredNotification)
-                    ::notification  (row-draft NotificationRow notification)
-                    ::subscriptions (mapv #(row-draft SubscriptionRow %) subscriptions)
-                    ::handlers      (mapv #(handler-draft templated-handler-ids %) handlers))
-       (= :notification/card (keyword (:payload_type notification)))
-       (assoc ::payload (row-draft NotificationCardRow (or payload {})))))))
+   (let [templated-handler-ids (into #{} (comp (filter :template) (keep :id)) (:handlers existing))
+         stored-handler        (fn [{:keys [id template channel recipients] :as handler}]
+                                 (cond-> (assoc (stored-row :handler
+                                                            (cond-> handler
+                                                              ;; an inline template's id is assigned when it is written
+                                                              (map? template)
+                                                              (dissoc :template_id)
+                                                              ;; [[notification-update-spec]] deletes a stored handler's
+                                                              ;; template when its new body has none, and clears its id
+                                                              (and (nil? template) (contains? templated-handler-ids id))
+                                                              (assoc :template_id nil)))
+                                                :recipients (mapv #(stored-row :recipient %) recipients))
+                                   (map? template) (assoc :template template)
+                                   (map? channel)  (assoc :channel channel)))]
+     (assoc (rec/draft StoredNotification)
+            ::notification
+            (cond-> (assoc (stored-row :notification notification)
+                           :subscriptions (mapv #(stored-row :subscription %) subscriptions)
+                           :handlers      (mapv stored-handler handlers))
+              (= :notification/card (keyword (:payload_type notification)))
+              (assoc :payload (stored-row :payload (or payload {}))))))))
+
+(defn stored-notification->map
+  "The notification map that the sealed [[StoredNotification]] `stored` holds."
+  [stored]
+  (::notification stored))
 
 (def messages
-  "Translated messages for the checks of the stored notification types, by check id: each a fn of the check's failure
-  data."
-  (merge ;; the shape check of each column is named after it
-   (u.rec/shape-messages (vals row-types))
-   {::template-matches-channel-type
-    (fn [_] (tru "The template is for a different channel than the destination."))
-
-    ::inline-template-matches-channel-type
-    (fn [_] (tru "The template is for a different channel than the destination."))
-
-    ::payload-matches-payload-type
-    (fn [_] (tru "A card notification needs its card settings."))
-
-    ::payload-type-columns
-    (fn [data] (tru "The notification is not valid for its type: {0}" (u.rec/explanation-text data)))
-
-    ::type-columns
-    (fn [data] (tru "A schedule or recipient is not valid for its type: {0}" (u.rec/explanation-text data)))}))
+  "Translated messages for the checks of [[StoredNotification]], by check id: each a fn of the check's failure data."
+  {::notification                  (fn [data] (tru "Invalid notification: {0}" (u.rec/explanation-text data)))
+   ::template-matches-channel-type (fn [_] (tru "The template is for a different channel than the destination."))
+   ::payload-matches-payload-type  (fn [_] (tru "A card notification needs its card settings."))
+   ::payload-type-columns          (fn [data]
+                                     (tru "The notification is not valid for its type: {0}" (u.rec/explanation-text data)))
+   ::type-columns                  (fn [data]
+                                     (tru "A schedule or recipient is not valid for its type: {0}" (u.rec/explanation-text data)))})
 
 (defn seal-stored-notification
   "Seal [[stored-notification-draft]] of `notification`, or throw an HTTP error for the first failed check."
   [notification]
-  (u.rec/seal-all! (stored-notification-draft notification) messages))
-
-(defn row-draft-of
-  "A draft of `model`'s row type from `attributes`, a row on its way to the app DB."
-  [model attributes]
-  (row-draft (row-types model) attributes))
-
-(defn row-value
-  "A row value of `model`'s row type from `attributes`, a row on its way to the app DB; throws an HTTP error
-  when a check fails."
-  [model attributes]
-  (u.rec/seal! (row-draft (row-types model) attributes) messages))
+  (u.rec/seal! (stored-notification-draft notification) messages))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                              Hooks                                              ;;
@@ -1032,18 +987,6 @@
   "Find all active notifications for a given event."
   [event-name]
   (notification.db/active-system-event-notifications (u/qualified-name event-name)))
-
-(defn stored-notification->map
-  "The sealed [[StoredNotification]] `stored` as a notification map in the API's shape, rows with their ids."
-  [stored]
-  (cond-> (assoc (u.rec/row (::notification stored))
-                 :subscriptions (mapv u.rec/row (::subscriptions stored))
-                 :handlers      (mapv (fn [{::keys [handler recipients template channel]}]
-                                        (cond-> (assoc (u.rec/row handler) :recipients (mapv u.rec/row recipients))
-                                          template (assoc :template template)
-                                          channel  (assoc :channel channel)))
-                                      (::handlers stored)))
-    (::payload stored) (assoc :payload (u.rec/row (::payload stored)))))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification."

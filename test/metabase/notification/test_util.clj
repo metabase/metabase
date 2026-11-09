@@ -148,18 +148,6 @@
    (models.notification/seal-stored-notification
     (assoc notification :subscriptions subscriptions :handlers handlers))))
 
-(defn insert-row!
-  "Insert `attributes` as a `model` notification row, and return the new id. Throws when its row value fails a check."
-  [model attributes]
-  (models.notification/row-value model attributes)
-  (t2/insert-returning-pk! model attributes))
-
-(defn update-row!
-  "Apply `changes` to the `model` notification row with `id`. Throws when the changed row's row value fails a check."
-  [model id changes]
-  (models.notification/row-value model (merge (t2/select-one model :id id) changes))
-  (t2/update! model :id id changes))
-
 ;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification

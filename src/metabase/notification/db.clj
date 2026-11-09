@@ -152,14 +152,14 @@
 (mu/defn deactivate-card-notifications!
   "Mark the card Notifications among `notification-ids` inactive, returning the number updated."
   [notification-ids :- [:sequential ms/PositiveInt]]
-  ;; a row type checks only that `active` is a boolean, so a status-only update needs no row value
+  ;; a stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value
   #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Notification :id [:in notification-ids] :payload_type :notification/card {:active false}))
 
 (mu/defn deactivate-notification!
   "Mark the Notification with `notification-id` inactive, returning the number updated."
   [notification-id :- ms/PositiveInt]
-  ;; a row type checks only that `active` is a boolean, so a status-only update needs no row value
+  ;; a stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value
   #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Notification :id notification-id {:active false}))
 
