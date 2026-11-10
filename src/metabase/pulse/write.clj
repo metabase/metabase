@@ -192,8 +192,7 @@
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
-                       "the actor may write the collection of a new subscription with no dashboard, and the old and the new collection
-                       when an update moves one"
+                       "the actor may write the collection of a new subscription with no dashboard, and the old and the new collection when an update moves one"
                        (let [{:keys [collection_id dashboard_id] :as pulse} (stored/stored->map stored)]
                          (or (some? dashboard_id)
                              (if existing
