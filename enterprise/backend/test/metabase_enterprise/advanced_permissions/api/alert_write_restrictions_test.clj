@@ -295,6 +295,15 @@
   [notification]
   (set (keep :user_id (mapcat :recipients (:handlers notification)))))
 
+(defn- mcp-get-alert
+  "Read alert `id` through MCP `get_content` as `user-id`. Returns `{:error? bool :text string}`."
+  [user-id id]
+  (let [{:keys [result error]} (mt/with-current-user user-id
+                                 (registry/call-tool v2.tu/all-scopes nil "get_content"
+                                                     {:items [{:type "alert" :id id}]}))]
+    {:error? (boolean (or error (:isError result)))
+     :text   (or (some-> error :message str) (-> result :content first :text))}))
+
 (deftest alert-reads-hide-recipients-the-reader-may-not-see-test
   (testing "Alert reads show a non-admin only the user recipients the subscription rule lets them see: a user with no
             tenant sees no tenant user"
@@ -316,6 +325,17 @@
                           (filter #(= id (:id %)))
                           first
                           recipient-user-ids))))
+            (testing "MCP get_content"
+              (testing "control: an admin's read names the tenant user"
+                (let [{:keys [error? text]} (mcp-get-alert (mt/user->id :crowberto) id)]
+                  (is (not error?) text)
+                  (is (str/includes? (str text) "bob@tenant-b.example"))))
+              (let [{:keys [error? text]} (mcp-get-alert rasta-id id)]
+                (testing "premise: the read succeeds and names the reader"
+                  (is (not error?) text)
+                  (is (str/includes? (str text) "rasta@metabase.com")))
+                (testing "a non-admin's read does not name the tenant user"
+                  (is (not (str/includes? (str text) "bob@tenant-b.example"))))))
             (testing "the creator writes back what they were shown"
               (mt/user-http-request :crowberto :put 200 (url id)
                                     (assoc (mt/user-http-request :crowberto :get 200 (url id)) :creator_id rasta-id))
@@ -369,6 +389,16 @@
                                                    (alert-body card-id [(email-handler (user-recipient user-id))]))
                [:status :body]))
 
+(defn- put-alert-with-recipient
+  "`PUT /api/notification/:id` as Rasta, which makes `user-id` the one user recipient of Rasta's alert `id`."
+  [id user-id]
+  (let [url (format "notification/%d" id)]
+    (select-keys (mt/user-http-request-full-response :rasta :put url
+                                                     (-> (mt/user-http-request :rasta :get 200 url)
+                                                         (dissoc :creator :creator_id)
+                                                         (assoc :handlers [(email-handler (user-recipient user-id))])))
+                 [:status :body])))
+
 (deftest missing-user-id-answers-like-a-hidden-user-test
   (testing "A user id that names no user gets the same answer as the id of a user the actor may not see, so the
             answer does not tell whether the user exists. An id the actor may see but that is inactive stays a 400."
@@ -376,11 +406,24 @@
       (with-two-tenants [{:keys [bob-id]}]
         (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id (mt/user->id :rasta))}
                        :model/User {inactive-id :id} {:is_active false}]
-          (let [hidden  (post-alert-with-recipient card-id bob-id)
-                missing (post-alert-with-recipient card-id 2147483000)]
-            (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
-              (is (= 403 (:status hidden))))
-            (testing "a missing user id"
-              (is (= hidden missing)))
+          (let [rasta-id (mt/user->id :rasta)
+                {id :id} (mt/user-http-request :rasta :post 200 "notification"
+                                               (alert-body card-id [(email-handler (user-recipient rasta-id))]))]
+            (doseq [[path answer-for refused?]
+                    [["POST /api/notification" #(post-alert-with-recipient card-id %) #(= 403 (:status %))]
+                     ["PUT /api/notification/:id" #(put-alert-with-recipient id %) #(= 403 (:status %))]
+                     ["MCP alert_write create"
+                      #(mcp-alert-write! rasta-id {:method     "create"
+                                                   :card_id    card-id
+                                                   :schedule   {:schedule_type "daily" :schedule_hour 9}
+                                                   :recipients [%]})
+                      :error?]]]
+              (testing path
+                (let [hidden  (answer-for bob-id)
+                      missing (answer-for 2147483000)]
+                  (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
+                    (is (refused? hidden) (pr-str hidden)))
+                  (testing "a missing user id"
+                    (is (= hidden missing))))))
             (testing "control: an inactive user Rasta may see"
               (is (= 400 (:status (post-alert-with-recipient card-id inactive-id)))))))))))
