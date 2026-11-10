@@ -311,37 +311,61 @@
                                                  (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :crowberto)))]}))]
               (mt/user-http-request :crowberto :put 400 (format "notification/%d" id)
                                     (put-body :crowberto id (constantly [mismatched])))
-              (is (not (t2/exists? :model/NotificationHandler :notification_id id :channel_id chn-id))))))))))
+              (is (not (t2/exists? :model/NotificationHandler :notification_id id :channel_id chn-id)))))
+          (testing "POST /api/notification/send"
+            (let [send! (fn [status handler]
+                          (with-no-delivery [sends]
+                            (mt/user-http-request :crowberto :post status "notification/send"
+                                                  (alert-body card-id {:handlers [handler]}))
+                            @sends))]
+              (testing "control: a webhook handler that names the webhook channel is sent"
+                (is (= 1 (send! 200 {:channel_type "channel/http" :channel_id chn-id}))))
+              (testing "a mismatched handler is refused, and nothing is sent"
+                (is (= 0 (send! 400 mismatched)))))))))))
 
 ;;; ---------------------------------------------- admin change-creator ----------------------------------------------
 
-(deftest bulk-change-creator-checks-the-new-creator-test
-  (testing "POST /api/notification/admin/bulk change-creator refuses a creator who could not own the alert"
-    (mt/with-temp [:model/User {inactive-id :id} {:is_active false}
-                   :model/User {admin-id :id}    {:is_superuser true}]
-      (notification.tu/with-card-notification
-        [notification {:card     {:collection_id (personal-collection-id :crowberto)}
-                       :handlers [{:channel_type :channel/email
-                                   :recipients   [{:type    :notification-recipient/user
-                                                   :user_id (mt/user->id :crowberto)}]}]}]
-        (let [id      (:id notification)
-              change! (fn [status creator-id]
-                        (mt/user-http-request :crowberto :post status "notification/admin/bulk"
-                                              {:notification_ids [id]
-                                               :action           "change-creator"
-                                               :creator_id       creator-id}))
-              creator #(t2/select-one-fn :creator_id :model/Notification :id id)]
-          (testing "premise: rasta cannot read the card, which is in crowberto's personal collection"
-            (is (false? (mt/with-current-user (mt/user->id :rasta)
-                          (mi/can-read? :model/Card (-> notification :payload :card_id))))))
-          (testing "an inactive user is refused"
-            (let [before (creator)]
-              (change! 400 inactive-id)
-              (is (= before (creator)))))
-          (testing "a user who cannot read the card is refused"
-            (let [before (creator)]
-              (change! 400 (mt/user->id :rasta))
-              (is (= before (creator)))))
-          (testing "control: an active user who can read the card is accepted"
-            (change! 200 admin-id)
-            (is (= admin-id (creator)))))))))
+(def ^:private creator-changes
+  "Each path by which an admin changes an alert's creator, as `[path (fn [id status creator-id])]`."
+  [["POST /api/notification/admin/bulk change-creator"
+    (fn [id status creator-id]
+      (mt/user-http-request :crowberto :post status "notification/admin/bulk"
+                            {:notification_ids [id]
+                             :action           "change-creator"
+                             :creator_id       creator-id}))]
+   ["PUT /api/notification/:id"
+    (fn [id status creator-id]
+      (let [url (format "notification/%d" id)]
+        (mt/user-http-request :crowberto :put status url
+                              (-> (mt/user-http-request :crowberto :get 200 url)
+                                  (dissoc :creator)
+                                  (assoc :creator_id creator-id)))))]])
+
+(deftest change-of-creator-checks-the-new-creator-test
+  (testing "A change of an alert's creator refuses a creator who could not own the alert"
+    (doseq [[path change-creator!] creator-changes]
+      (testing path
+        (mt/with-temp [:model/User {inactive-id :id} {:is_active false}
+                       :model/User {admin-id :id}    {:is_superuser true}]
+          (notification.tu/with-card-notification
+            [notification {:card     {:collection_id (personal-collection-id :crowberto)}
+                           :handlers [{:channel_type :channel/email
+                                       :recipients   [{:type    :notification-recipient/user
+                                                       :user_id (mt/user->id :crowberto)}]}]}]
+            (let [id      (:id notification)
+                  change! (partial change-creator! id)
+                  creator #(t2/select-one-fn :creator_id :model/Notification :id id)]
+              (testing "premise: rasta cannot read the card, which is in crowberto's personal collection"
+                (is (false? (mt/with-current-user (mt/user->id :rasta)
+                              (mi/can-read? :model/Card (-> notification :payload :card_id))))))
+              (testing "an inactive user is refused"
+                (let [before (creator)]
+                  (change! 400 inactive-id)
+                  (is (= before (creator)))))
+              (testing "a user who cannot read the card is refused"
+                (let [before (creator)]
+                  (change! 400 (mt/user->id :rasta))
+                  (is (= before (creator)))))
+              (testing "control: an active user who can read the card is accepted"
+                (change! 200 admin-id)
+                (is (= admin-id (creator)))))))))))
