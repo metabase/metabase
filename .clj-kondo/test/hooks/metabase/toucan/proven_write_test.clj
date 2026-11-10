@@ -1,93 +1,77 @@
 (ns hooks.metabase.toucan.proven-write-test
   (:require
    [clj-kondo.core :as clj-kondo]
-   [clj-kondo.hooks-api :as hooks]
-   [clojure.test :refer :all]
-   [hooks.metabase.util.recognitum.malli :as recognitum.malli]))
+   [clojure.test :refer :all]))
 
 (defn- findings!
   "`[type row]` of each finding of `types` for the source `forms` in the namespace `ns-sym`, linted with the project
-  config and `:model/Crate` as the only proven model. `forms` start on row 8."
+  config and `:model/Crate` as the only proven model, written in `metabase.crate.db.write`. `forms` start on row 5."
   [ns-sym forms types]
   (with-in-str (str "(ns " ns-sym "
-                      (:require [metabase.util.recognitum.malli :as mrec]
-                                [recognitum.core :as rec]
+                      (:require [metabase.util.recognitum :as u.rec]
                                 [toucan2.core :as t2]))
-                     (rec/defproven Crate [label]
-                       rec/checks
-                       (label [] (string? label)))\n"
+                     (defprotocol Unrelated (-put! [x]))\n"
                     forms)
     (->> (clj-kondo/run! {:lint   ["-"]
-                          :config [{:linters {:metabase/unproven-write {:models #{:model/Crate}}}}]})
+                          :config [{:linters {:metabase/unproven-write {:models {:model/Crate 'metabase.crate.db.write}}}}]})
          :findings
          (filter #(contains? types (:type %)))
          (map (juxt :type :row)))))
 
 (deftest ^:synchronized unproven-write-test
-  (testing "writes of a proven model outside a gate are reported, aliased or fully qualified, with or without columns"
-    (is (= [[:metabase/unproven-write 8]
-            [:metabase/unproven-write 9]
-            [:metabase/unproven-write 10]]
-           (findings! 'metabase.crate.models
+  (testing "writes of a proven model outside its write namespace are reported, aliased or fully qualified, with or without columns"
+    (is (= [[:metabase/unproven-write 5]
+            [:metabase/unproven-write 6]
+            [:metabase/unproven-write 7]]
+           (findings! 'metabase.crate.db
                       "(defn put! [row] (t2/insert! :model/Crate row))
                        (defn rename! [id] (toucan2.core/update! :model/Crate id {:label \"a\"}))
                        (defn put-pk! [row] (t2/insert-returning-pk! [:model/Crate :id] row))"
                       #{:metabase/unproven-write}))))
-  (testing "writes inside a gate, one arity or several, a single value or a sequence, are not reported"
-    (is (empty? (findings! 'metabase.crate.models
-                           "(mrec/defn put!
-                              \"Puts `row`.\"
-                              [row :- Crate]
-                              (t2/insert-returning-pk! :model/Crate {:label (::label row)}))
-                            (mrec/defn put-all!
-                              ([rows :- [:sequential Crate]] (put-all! rows 1))
-                              ([rows :- [:sequential Crate] _n]
-                               (t2/insert! :model/Crate (map #(hash-map :label (::label %)) rows))))"
+  (testing "writes in the write namespace, in private functions and protocol methods, are not reported"
+    (is (empty? (findings! 'metabase.crate.db.write
+                           "(defn- put! [row] (t2/insert! :model/Crate row))
+                            (defn ^:private put-all! [rows] (t2/insert! :model/Crate rows))
+                            (extend-protocol u.rec/Write
+                              String
+                              (-write! [s] (t2/insert! :model/Crate {:label s})))"
                            #{:metabase/unproven-write}))))
-  (testing "an `mrec/defn` without a recognitum-typed parameter is not a gate"
+  (testing "a public function in the write namespace is reported"
+    (is (= [[:metabase/unproven-write 5]]
+           (findings! 'metabase.crate.db.write
+                      "(defn put! [row] (t2/insert! :model/Crate row))"
+                      #{:metabase/unproven-write}))))
+  (testing "an opening with a literal reason covers the writes inside it, and only those"
     (is (= [[:metabase/unproven-write 8]]
-           (findings! 'metabase.crate.models
-                      "(mrec/defn rename! [id] (t2/update! :model/Crate id {:label \"a\"}))"
+           (findings! 'metabase.crate.db
+                      "(defn pause! [id]
+                         (u.rec/with-unproven-write [:model/Crate] \"status only\"
+                           (t2/update! :model/Crate :id id {:active false})))
+                       (defn after! [row] (t2/insert! :model/Crate row))"
                       #{:metabase/unproven-write}))))
-  (testing "a gate does not cover a write after it"
-    (is (= [[:metabase/unproven-write 9]]
-           (findings! 'metabase.crate.models
-                      "(mrec/defn put! [row :- Crate] (t2/insert! :model/Crate {:label (::label row)}))
-                       (defn put-plain! [row] (t2/insert! :model/Crate row))"
+  (testing "an opening whose reason is not a literal string is reported"
+    (is (= [[:metabase/unproven-write 5]]
+           (findings! 'metabase.crate.db
+                      "(defn pause! [id why] (u.rec/with-unproven-write [:model/Crate] why (t2/update! :model/Crate :id id {:active false})))"
                       #{:metabase/unproven-write}))))
-  (testing "models outside the set, deletes, reads, and an ignored write are not reported"
-    (is (empty? (findings! 'metabase.crate.models
+  (testing "models outside the config, deletes, and reads are not reported"
+    (is (empty? (findings! 'metabase.crate.db
                            "(defn other! [row] (t2/insert! :model/Pallet row))
                             (defn delete! [id] (t2/delete! :model/Crate :id id))
-                            (defn crate [id] (t2/select-one :model/Crate :id id))
-                            (defn pause! [id]
-                              ;; status only
-                              #_{:clj-kondo/ignore [:metabase/unproven-write]}
-                              (t2/update! :model/Crate :id id {:active false}))"
+                            (defn crate [id] (t2/select-one :model/Crate :id id))"
                            #{:metabase/unproven-write}))))
   (testing "test namespaces are not checked"
     (is (empty? (findings! 'metabase.crate.models-test
                            "(defn put! [row] (t2/insert! :model/Crate row))"
                            #{:metabase/unproven-write})))))
 
-(deftest ^:synchronized gated-write-namespace-test
-  (testing "a gate is no exception to the `<module>.db` rule: a gated write outside the db namespaces is reported"
-    (is (= [[:metabase/t2-query-namespace 8]]
+(deftest ^:synchronized write-namespace-is-a-db-namespace-test
+  (testing "a write outside the module's db namespaces is also a `<module>.db` finding"
+    (is (= [[:metabase/t2-query-namespace 5]]
            (findings! 'metabase.notification.models
-                      "(mrec/defn put! [row :- Crate] (t2/insert! :model/Crate {:label (::label row)}))"
+                      "(defn- put! [row] (t2/insert! :model/Crate row))"
                       #{:metabase/t2-query-namespace}))))
-  (testing "the same gate under the module's db namespace is not"
+  (testing "the module's db.write namespace is a db namespace"
     (is (empty? (findings! 'metabase.notification.db.write
-                           "(mrec/defn put! [row :- Crate] (t2/insert! :model/Crate {:label (::label row)}))"
-                           #{:metabase/t2-query-namespace :metabase/unproven-write})))))
-
-(deftest ^:parallel gate?-test
-  (are [expected form] (= expected (recognitum.malli/gate? (hooks/parse-string form)))
-    true  "(mrec/defn f [x :- Crate] x)"
-    true  "(mrec/defn f \"doc\" [x :- [:sequential Crate]] x)"
-    true  "(mrec/defn f [x :- metabase.crate.models.Crate] x)"
-    true  "(mrec/defn f ([x] x) ([x y :- Crate] y))"
-    false "(mrec/defn f [x] x)"
-    false "(mrec/defn f ([x] x) ([x y] y))"
-    false "(mrec/defn f [x :- ms/PositiveInt] x)"
-    false "(mrec/defn f [x :- [:sequential :int]] x)"))
+                           "(defn- put! [row] (t2/insert! :model/Pallet row))"
+                           #{:metabase/t2-query-namespace})))))

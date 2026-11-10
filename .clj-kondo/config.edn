@@ -75,9 +75,9 @@
   :metabase/prefer-with-dynamic-fn-redefs                    {:level :warning}
   :metabase/t2-query-namespace                               {:level :warning}
   :metabase/t2-implicit-pk                                   {:level :warning}
-  ;; A Toucan 2 write of a model in `:models` outside a gate: a `metabase.util.recognitum.malli/defn` with a
-  ;; recognitum-typed parameter.
-  :metabase/unproven-write                                   {:level :error, :models #{}}
+  ;; A Toucan 2 write of a model in `:models` outside the write namespace it maps to, and a public function in a
+  ;; write namespace.
+  :metabase/unproven-write                                   {:level :error, :models {}}
   ;; App-DB query hygiene: a value reaching a value slot unmarked, and a query written as
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
@@ -839,6 +839,7 @@
    metabase.util.malli.registry/def                                                                                          hooks.metabase.util.malli.registry/def
    metabase.util.malli/defn                                                                                                  hooks.clojure.core.def/lint-dynamic
    metabase.util.malli/defn-                                                                                                 hooks.clojure.core.def/lint-dynamic
+   metabase.util.recognitum/with-unproven-write                                                                              hooks.metabase.toucan.proven-write/unproven-write-opening
    metabase.util.recognitum.malli/defproven                                                                                  hooks.metabase.util.recognitum.malli/defproven
    metabase.util.recognitum.malli/defn                                                                                       hooks.metabase.util.recognitum.malli/gate-defn
    metabase.util.match/match-one                                                                                             hooks.metabase.util.match/match-one
