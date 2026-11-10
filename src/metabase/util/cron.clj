@@ -47,6 +47,40 @@
    ::cron-fires                 (fn [_] (i18n/tru "The schedule never fires."))
    ::cron-at-most-once-a-minute (fn [_] (i18n/tru "The schedule fires more than once a minute."))})
 
+(defn- names-a-year?
+  "Whether the cron string `cron` limits its fire times to some years."
+  [cron]
+  (let [fields (str/split (str/trim cron) #"\s+")]
+    (and (= 7 (count fields))
+         (not= "*" (peek fields)))))
+
+(rec/defproven CronSchedule
+               [cron year-allowed?]
+  schedule
+  (crons [] [cron])
+
+  rec/checks
+  (cron [] (string? cron))
+  (year-allowed? [] (boolean? year-allowed?))
+
+  (no-year [metabase.util.cron/cron-parses]
+    "the schedule names no year, unless the value allows one"
+    (or year-allowed? (not (names-a-year? cron)))))
+
+(def ^:private cron-schedule-messages
+  (merge schedule-messages
+         (u.rec/shape-messages [CronSchedule])
+         {::no-year (fn [_] (i18n/tru "The schedule can''t name a year."))}))
+
+(defn check-schedule
+  "The [[CronSchedule]] of the cron string `cron`. Throws a 400 when `cron` does not parse, never fires, fires more than
+  once a minute, or names a year while `year-allowed?` (default true) is false."
+  ([cron]
+   (check-schedule cron {}))
+  ([cron {:keys [year-allowed?] :or {year-allowed? true}}]
+   (u.rec/seal! (assoc (rec/draft CronSchedule) ::cron cron ::year-allowed? year-allowed?)
+                cron-schedule-messages)))
+
 (mr/def ::CronScheduleString
   (mu/with-api-error-message
    [:and

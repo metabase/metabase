@@ -12,6 +12,7 @@
    [metabase.transforms.core :as transforms.core]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.util :as transforms.u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [deferred-tru LocalizedString]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -117,9 +118,7 @@
                                                                     (ms/enum-decode-keyword ui-display-types)]
                                                                    [:tag_ids {:optional true} [:sequential ms/PositiveInt]]]]
   (log/info "Creating transform job with schedule:" schedule)
-  ;; Validate cron expression
-  (api/check-400 (transforms.core/validate-cron-expression schedule)
-                 (deferred-tru "Invalid cron expression: {0}" schedule))
+  (u.cron/check-schedule schedule)
   ;; Validate tag IDs exist if provided
   (when (seq tag_ids)
     (let [existing-tags (transforms-rest.db/existing-tag-ids tag_ids)]
@@ -191,10 +190,8 @@
     (api/write-check existing-job)
     (when (some? tag-ids)
       (api/write-check (assoc existing-job :tag_ids tag-ids)))
-    ;; Validate cron expression if provided
     (when schedule
-      (api/check-400 (transforms.core/validate-cron-expression schedule)
-                     (deferred-tru "Invalid cron expression: {0}" schedule)))
+      (u.cron/check-schedule schedule))
     ;; Validate tag IDs if provided
     (when (seq tag-ids)
       (let [existing-tags (transforms-rest.db/existing-tag-ids tag-ids)]

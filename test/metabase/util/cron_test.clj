@@ -161,3 +161,25 @@
     (is (= #{} (failed-checks)))
     (is (= #{} (failed-checks "0 0 9 * * ? *" "0 0 * * * ? *")))
     (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0 0 9 * * ? *" "* * * * * ? *")))))
+
+(defn- refusal
+  "The status code and message with which [[u.cron/check-schedule]] refuses `cron`, or nil when it accepts it."
+  [& args]
+  (try
+    (apply u.cron/check-schedule args)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      [(:status-code (ex-data e)) (ex-message e)])))
+
+(deftest check-schedule-test
+  (testing "control: a daily cron is accepted, with or without a year field"
+    (is (nil? (refusal "0 0 9 * * ? *")))
+    (is (nil? (refusal "0 0 9 * * ?" {:year-allowed? false})))
+    (is (nil? (refusal "0 0 9 * * ? *" {:year-allowed? false}))))
+  (testing "a cron that names a year is accepted by default, and refused where no year is allowed"
+    (is (nil? (refusal "0 0 9 * * ? 2099")))
+    (is (= [400 "The schedule can't name a year."] (refusal "0 0 9 * * ? 2099" {:year-allowed? false}))))
+  (testing "the three shared checks refuse with a 400"
+    (is (= [400 "The schedule is not a valid cron expression."] (refusal "not a cron")))
+    (is (= [400 "The schedule never fires."] (refusal "0 0 0 30 2 ? *")))
+    (is (= [400 "The schedule fires more than once a minute."] (refusal "* * * * * ? *" {:year-allowed? false})))))

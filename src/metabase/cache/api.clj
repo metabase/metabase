@@ -15,8 +15,6 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
 ;; Data shape
@@ -95,17 +93,6 @@
      [:ee  ::cache-strategy.ee]
      [:oss ::cache-strategy.oss]]
     ::cache-strategy.oss))
-
-(rec/defproven CacheSchedule
-               [schedule]
-  u.cron/schedule
-  (crons [] [schedule]))
-
-(defn- check-schedule!
-  "Throw a 400 when `strategy` is a schedule strategy whose cron never fires or fires more than once a minute."
-  [{:keys [schedule] :as strategy}]
-  (when (= :schedule (keyword (:type strategy)))
-    (u.rec/seal! (assoc (rec/draft CacheSchedule) ::schedule schedule) u.cron/schedule-messages)))
 
 (defn- assert-valid-models [model ids premium?]
   (cond
@@ -202,7 +189,8 @@
                                            [:strategy ::cache-strategy]]]
   (assert-valid-models model [model_id] (premium-features/enable-cache-granular-controls?))
   (check-cache-access model model_id)
-  (check-schedule! (:strategy config))
+  (when (= :schedule (keyword (get-in config [:strategy :type])))
+    (u.cron/check-schedule (get-in config [:strategy :schedule])))
   {:id (cache-config/store! api/*current-user-id* config)})
 
 (api.macros/defendpoint :delete "/" :- :nil
