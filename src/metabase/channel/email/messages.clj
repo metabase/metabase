@@ -24,7 +24,7 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.encryption :as encryption]
-   [metabase.util.i18n :as i18n :refer [trs tru]]
+   [metabase.util.i18n :as i18n :refer [trs trsn tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -450,7 +450,7 @@
 
 (defn send-broken-subscription-notification!
   "Email dashboard and subscription creators information about a broken subscription due to bad parameters"
-  [{:keys [dashboard-id dashboard-name pulse-creator dashboard-creator affected-users bad-parameters disable_links]}]
+  [{:keys [dashboard-id dashboard-name pulse-creator dashboard-creator destinations bad-parameters disable_links]}]
   (let [{:keys [siteUrl] :as context} (common-context)]
     (email/send-message!
      :subject (trs "Subscription to {0} removed" dashboard-name)
@@ -480,6 +480,10 @@
                                                     {:notification-type :email
                                                      :recipient         (:common_name pulse-creator)
                                                      :role              "Subscription Creator"}]
-                                                   (map #(assoc % :role "Subscriber") affected-users)))
+                                                   (for [{:keys [subscriber-count] :as destination} destinations]
+                                                     (cond-> (assoc destination :role "Subscriber")
+                                                       subscriber-count
+                                                       (assoc :recipient (trsn "{0} subscriber" "{0} subscribers"
+                                                                               subscriber-count))))))
                        :dashboardUrl             (format "%s/dashboard/%s" siteUrl dashboard-id)
                        :disable_links            disable_links})))))
