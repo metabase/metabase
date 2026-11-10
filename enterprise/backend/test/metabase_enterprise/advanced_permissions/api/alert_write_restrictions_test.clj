@@ -358,6 +358,62 @@
                   (is (= #{rasta-id bob-id}
                          (recipient-user-ids (mt/user-http-request :crowberto :get 200 (url id))))))))))))))
 
+(defn- listed
+  "The names in `names` (alert id to name) of the alerts `user` gets from `GET /api/notification` with `params`."
+  [names user & params]
+  (set (keep (comp names :id) (apply mt/user-http-request user :get 200 "notification" params))))
+
+(deftest recipient-filters-match-no-hidden-user-test
+  (testing "GET /api/notification: a user with no tenant who filters by a tenant user's id gets nothing through the
+            recipient half; a visible user's id and an admin's request are unchanged"
+    (mt/with-model-cleanup [:model/Notification]
+      (with-two-tenants [{:keys [bob-id]}]
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id (mt/user->id :rasta))}]
+          (let [[rasta-id lucky-id] (map mt/user->id [:rasta :lucky])
+                {id :id}            (mt/user-http-request :crowberto :post 200 "notification"
+                                                          (alert-body card-id [(email-handler (user-recipient rasta-id)
+                                                                                              (user-recipient lucky-id)
+                                                                                              (user-recipient bob-id))]))
+                listed-alerts       (partial listed {id :alert})]
+            (testing "premise: the reader reads the alert"
+              (is (= #{:alert} (listed-alerts :rasta))))
+            (testing "control: an admin's filters match the tenant user"
+              (is (= #{:alert} (listed-alerts :crowberto :recipient_id bob-id)))
+              (is (= #{:alert} (listed-alerts :crowberto :creator_or_recipient_id bob-id))))
+            (testing "control: a user the reader sees, and the reader, match"
+              (is (= #{:alert} (listed-alerts :rasta :recipient_id lucky-id)))
+              (is (= #{:alert} (listed-alerts :rasta :creator_or_recipient_id lucky-id)))
+              (is (= #{:alert} (listed-alerts :rasta :recipient_id rasta-id))))
+            (testing "recipient_id of the tenant user matches nothing"
+              (is (= #{} (listed-alerts :rasta :recipient_id bob-id))))
+            (testing "creator_or_recipient_id of the tenant user matches nothing"
+              (is (= #{} (listed-alerts :rasta :creator_or_recipient_id bob-id))))))))))
+
+(deftest sandboxed-reader-recipient-filters-test
+  (testing "GET /api/notification: a sandboxed reader, who sees only themselves among recipients, filters by another
+            user's id: the recipient half matches nothing, the creator half still matches"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [[rasta-id lucky-id] (map mt/user->id [:rasta :lucky])
+              {received :id}      (mt/user-http-request :crowberto :post 200 "notification"
+                                                        (alert-body card-id [(email-handler (user-recipient rasta-id)
+                                                                                            (user-recipient lucky-id))]))
+              {created :id}       (mt/user-http-request :lucky :post 200 "notification"
+                                                        (alert-body card-id [(email-handler (user-recipient rasta-id))]))
+              listed-alerts       (partial listed {received :alert-lucky-receives created :alert-lucky-created})]
+          (met/with-gtaps! {:gtaps {:venues {}}}
+            (testing "premise: the reader is sandboxed and reads both alerts"
+              (is (true? (perms/sandboxed-or-impersonated-user?)))
+              (is (= #{:alert-lucky-receives :alert-lucky-created} (listed-alerts :rasta))))
+            (testing "control: the reader's own id matches"
+              (is (= #{:alert-lucky-receives :alert-lucky-created} (listed-alerts :rasta :recipient_id rasta-id))))
+            (testing "control: an admin's filter matches the other user"
+              (is (= #{:alert-lucky-receives} (listed-alerts :crowberto :recipient_id lucky-id))))
+            (testing "recipient_id of another user matches nothing"
+              (is (= #{} (listed-alerts :rasta :recipient_id lucky-id))))
+            (testing "creator_or_recipient_id of another user matches what that user created"
+              (is (= #{:alert-lucky-created} (listed-alerts :rasta :creator_or_recipient_id lucky-id))))))))))
+
 (defn- stored-recipient-user-ids
   [notification-id]
   (t2/select-fn-set :user_id :model/NotificationRecipient

@@ -66,9 +66,22 @@
   [notification]
   (= :notification/card (:payload_type notification)))
 
+(defn- named-recipient-visible
+  "A `keep?` of [[models.notification/filter-visible-recipients]]: false for a notification matched only through the
+  recipient half of `recipient_id` or `creator_or_recipient_id` when `visible?` hides the user it names."
+  [{:keys [recipient_id creator_or_recipient_id]}]
+  (fn [visible? {:keys [creator_id]}]
+    ;; every notification matched here has the named user as a recipient unless that user created it, so `visible?`
+    ;; is asked only about one of its recipients, whose tenant it has
+    (and (or (nil? recipient_id) (visible? recipient_id))
+         (or (nil? creator_or_recipient_id)
+             (= creator_or_recipient_id creator_id)
+             (visible? creator_or_recipient_id)))))
+
 (defn list-notifications
   "List notifications, with the recipients `viewer` may not see removed. See `GET /` for parameters."
-  [viewer {:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive legacy-active legacy-user-id]}]
+  [viewer {:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive legacy-active legacy-user-id]
+           :as   filters}]
   (->> (notification.db/notifications-matching
         {:creator-id               creator_id
          :creator-or-recipient-id  creator_or_recipient_id
@@ -83,7 +96,7 @@
                  (map t2.realize/realize)
                  (filter mi/can-read?)))
        models.notification/hydrate-notification
-       (models.notification/filter-visible-recipients viewer)))
+       (models.notification/filter-visible-recipients viewer (named-recipient-visible filters))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -98,7 +111,11 @@
   - `creator_id`: if provided returns only notifications created by this user
   - `recipient_id`: if provided returns only notification that has recipient_id as a recipient
   - `creator_or_recipient_id`: if provided returns only notification that has user_id as creator or recipient
-  - `card_id`: if provided returns only notification that has card_id as payload"
+  - `card_id`: if provided returns only notification that has card_id as payload
+
+  For a user who is not an admin, `recipient_id` and the recipient half of `creator_or_recipient_id` match no user that
+  user may not see among recipients: `recipient_id` of such a user returns nothing, and `creator_or_recipient_id` of
+  such a user returns what that user created."
   [_route-params
    {:keys [creator_id creator_or_recipient_id recipient_id card_id include_inactive payload_type]} :-
    [:map {:closed true}

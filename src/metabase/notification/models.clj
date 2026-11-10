@@ -722,18 +722,23 @@
 
 (defn filter-visible-recipients
   "`notifications`, hydrated, with the user recipients `viewer` may not see removed from each handler. A viewer who is
-  not a superuser sees each group recipient without its members."
-  [viewer notifications]
-  (let [visible? (handler-recipient-visibility viewer (mapcat :handlers notifications))
-        shown    (if (:is_superuser viewer)
-                   identity
-                   #(m/update-existing % :permissions_group dissoc :members))]
-    (for [notification notifications]
-      (update notification :handlers
-              (fn [handlers]
-                (mapv #(cond-> % (contains? % :recipients) (update :recipients (partial into [] (comp (filter (comp visible? :user_id))
-                                                                                                      (map shown)))))
-                      handlers))))))
+  not a superuser sees each group recipient without its members. With `keep?`, only the notifications for which
+  `(keep? visible? notification)` is true, where `visible?` is the predicate on user ids of [[recipient-visibility]]
+  over the user recipients of `notifications`."
+  ([viewer notifications]
+   (filter-visible-recipients viewer (constantly true) notifications))
+  ([viewer keep? notifications]
+   (let [visible? (handler-recipient-visibility viewer (mapcat :handlers notifications))
+         shown    (if (:is_superuser viewer)
+                    identity
+                    #(m/update-existing % :permissions_group dissoc :members))]
+     (for [notification notifications
+           :when        (keep? visible? notification)]
+       (update notification :handlers
+               (fn [handlers]
+                 (mapv #(cond-> % (contains? % :recipients) (update :recipients (partial into [] (comp (filter (comp visible? :user_id))
+                                                                                                       (map shown)))))
+                       handlers)))))))
 
 (defn current-user-is-recipient?
   "Check if the current user is a recipient of a notification."
