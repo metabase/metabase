@@ -204,21 +204,20 @@
        [:dashboard_id        {:optional true} [:maybe ms/PositiveInt]]
        [:parameters          {:optional true} [:maybe [:sequential ::parameters.schema/parameter]]]]
    request]
-  (let [actor (models.notification/current-viewer)]
-    (->> (-> {:name                name
-              :cards               cards
-              :channels            channels
-              :creator_id          api/*current-user-id*
-              :skip_if_empty       skip-if-empty
-              :collection_id       collection-id
-              :collection_position collection-position
-              :dashboard_id        dashboard-id
-              :parameters          parameters
-              :disable_links       (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)}
-             (create-draft actor)
-             pulse.write/seal!
-             create-pulse!)
-         (models.pulse/maybe-filter-pulse-recipients actor))))
+  ;; no recipient filter on the response: the write's checks refuse a recipient the actor may not see
+  (-> {:name                name
+       :cards               cards
+       :channels            channels
+       :creator_id          api/*current-user-id*
+       :skip_if_empty       skip-if-empty
+       :collection_id       collection-id
+       :collection_position collection-position
+       :dashboard_id        dashboard-id
+       :parameters          parameters
+       :disable_links       (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)}
+      (create-draft (models.notification/current-viewer))
+      pulse.write/seal!
+      create-pulse!))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

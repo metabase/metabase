@@ -16,7 +16,8 @@
    [metabase.pulse.send :as pulse.send]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (use-fixtures :each (fn [thunk]
                       (notification.tu/with-send-notification-sync
@@ -225,3 +226,37 @@
           ;; Crowberto should now be removed as a recipient
           (is (= [(mt/user->id :rasta)]
                  (->> (#'api.pulse/email-channel (models.pulse/retrieve-notification pulse-id)) :recipients (map :id) sort))))))))
+
+(defn- named-recipients
+  "The user ids and raw addresses among the recipients of `pulse`'s channels."
+  [pulse]
+  (into #{} (comp (mapcat :recipients) (map #(or (:id %) (:email %)))) (:channels pulse)))
+
+(deftest create-response-holds-the-named-recipients-test
+  (testing "POST /api/pulse by a sandboxed user answers with exactly the recipients the request named, as the creator's
+            GET shows them"
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (mt/with-model-cleanup [:model/Pulse]
+        (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
+          (mt/with-temp [:model/Card          {card-id :id}     {:collection_id coll-id}
+                         :model/Dashboard     {dash-id :id}     {:collection_id coll-id}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id dash-id :card_id card-id}]
+            (testing "premise: rasta is sandboxed"
+              (is (true? (perms-util/sandboxed-or-impersonated-user?))))
+            (let [named    #{(mt/user->id :rasta) "vendor@vendor.example"}
+                  response (mt/user-http-request :rasta :post 200 "pulse"
+                                                 {:name         "Sandboxed create"
+                                                  :dashboard_id dash-id
+                                                  :cards        [{:id card-id :include_csv false :include_xls false
+                                                                  :dashboard_card_id dashcard-id}]
+                                                  :channels     [{:channel_type  "email"
+                                                                  :enabled       true
+                                                                  :schedule_type "daily"
+                                                                  :schedule_hour 9
+                                                                  :recipients    [{:id (mt/user->id :rasta)}
+                                                                                  {:email "vendor@vendor.example"}]}]})]
+              (testing "the response holds the named recipients"
+                (is (= named (named-recipients response))))
+              (testing "the creator's GET shows the same recipients"
+                (is (= (named-recipients response)
+                       (named-recipients (mt/user-http-request :rasta :get 200 (str "pulse/" (:id response))))))))))))))
