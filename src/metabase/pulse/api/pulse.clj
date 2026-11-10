@@ -88,17 +88,6 @@
                                                                 :full :full))) cards))))
      (t2/hydrate pulses :can_write))))
 
-(defn- without-collection-for-dashboard-subscription
-  "Set `:collection_id` and `:collection_position` in `pulse-data` to nil when it is a dashboard subscription.
-
-  `before-insert` takes `:collection_id` from the dashboard only when the request sends none. Without this step, the
-  permission check would demand write access to the collection in the request, even when it is the collection of the
-  dashboard. A user with view access only would get a 403. `check-dashboard-subscription-collection-keys!` rejects
-  any other collection."
-  [{:keys [dashboard_id] :as pulse-data}]
-  (cond-> pulse-data
-    dashboard_id (assoc :collection_id nil :collection_position nil)))
-
 (defn- check-card-refs!
   "Throw a 400 when `cards` holds an entry that is not a card reference: outside the REST endpoints, nothing coerces
   `:cards`."
@@ -109,17 +98,14 @@
 
 (defn create-draft
   "A draft of `actor`'s write of the new subscription `pulse`, a map with the subscription's columns, its
-  `:cards` and its `:channels`. A dashboard subscription ignores `:collection_id` and `:collection_position`. It goes in
-  the collection of its dashboard, and it has no pin position. View access to the dashboard is enough to subscribe to
-  it: https://github.com/metabase/metabase/pull/17722
+  `:cards` and its `:channels`. A dashboard subscription goes in the collection of its dashboard, and it has no pin
+  position: a `:collection_position`, or a `:collection_id` other than the dashboard's, fails the draft's checks. View
+  access to the dashboard is enough to subscribe to it: https://github.com/metabase/metabase/pull/17722
 
   Throws an HTTP error when a check of the stored subscription fails."
   [pulse actor]
   (check-card-refs! (:cards pulse))
-  (let [pulse (-> pulse
-                  (update :cards #(mapv models.pulse/card->ref %))
-                  without-collection-for-dashboard-subscription)]
-    (pulse.write/write-draft actor pulse nil (:channels pulse))))
+  (pulse.write/write-draft actor (update pulse :cards #(mapv models.pulse/card->ref %)) nil (:channels pulse)))
 
 (mrec/defn create-pulse!
   "Create the subscription of `write`, a write with no existing subscription, publish the create events, and return

@@ -205,6 +205,18 @@
                                  (mi/can-write? :model/Collection collection_id)
                                  (mi/can-write? collection/root-collection))))))
 
+  (in-dashboard-collection [dashboard-readable]
+    "a new dashboard subscription has no collection position, and no collection but its dashboard's"
+    (let [id                                         (new-dashboard-id stored existing)
+          {:keys [collection_id collection_position]} (stored/stored->map stored)]
+      (cond
+        (nil? id)                   true
+        (some? collection_position) {:collection_position collection_position}
+        (nil? collection_id)        true
+        :else                       (let [dashboard-collection-id (:collection_id (rec/fetch pulse.db/dashboards-by-id id))]
+                                      (or (= collection_id dashboard-collection-id)
+                                          {:collection-id collection_id :dashboard-collection-id dashboard-collection-id})))))
+
   (dashboard-unchanged []
     "an update keeps the dashboard of a subscription, and its collection and position when it has a dashboard"
     (let [pulse (stored/stored->map stored)]
@@ -276,7 +288,13 @@
           ::claimed-emails-match       (fn [{:keys [mismatched]}] (tru "Wrong email address for User {0}." (first mismatched)))
           ::parameters-need-feature    (fn [_] (tru "Filtered subscriptions need the dashboard-subscription-filters feature."))
           ::parameters-known           (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (first unknown)))
-          ::dashboard-unchanged        (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))}))
+          ::dashboard-unchanged        (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))
+          ::in-dashboard-collection    (fn [{:keys [collection-id dashboard-collection-id] :as data}]
+                                         (if (contains? data :collection_position)
+                                           (tru "A dashboard subscription cannot have a collection position.")
+                                           (tru "Mismatch detected between Dashboard''s `collection_id` ({0}) and `collection_id` ({1})"
+                                                dashboard-collection-id
+                                                collection-id)))}))
 
 (defn write-draft
   "A draft of `actor`'s write of `pulse`, a subscription in the API's shape (see
