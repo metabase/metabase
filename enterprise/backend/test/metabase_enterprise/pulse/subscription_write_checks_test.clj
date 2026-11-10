@@ -3,7 +3,8 @@
   sandboxed users, users under connection impersonation, and tenant users. The paths are `POST /api/pulse`,
   `PUT /api/pulse/:id`, `POST /api/pulse/test`, Metabot `create_dashboard_subscription` and MCP
   `subscription_write`. Each test asserts the correct behavior: the write is refused, nothing is stored, and
-  nothing is sent. Also: a write is judged on what it adds, and a missing user id is answered like a hidden one."
+  nothing is sent. Also: a write is judged on what it adds, a missing user id is answered like a hidden one, and a
+  scheduled send skips only the addresses that the allow-list excludes."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -20,6 +21,9 @@
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.subscriptions :as agent-subscriptions]
+   [metabase.notification.test-util :as notification.tu]
+   [metabase.pulse.models.pulse :as models.pulse]
+   [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -313,13 +317,35 @@
                        :model/User   {bob-id :id}    {:tenant_id tenant-id}]
           (do-with-dashboard!
            :rasta nil
-           (fn [{:keys [dash-id card-id]}]
-             (let [post-with (fn [user-id]
-                               (request :rasta :post "pulse" (subscription-body dash-id card-id [(email-channel [{:id user-id}])])))
-                   hidden    (post-with bob-id)]
-               (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
-                 (is (= 403 (:status hidden))))
-               (is (= hidden (post-with 2147483000)))))))))))
+           (fn [{:keys [dash-id card-id pulse-id]}]
+             (let [forbidden? #(= 403 (:status %))]
+               (pulse.test-util/with-captured-channel-send-messages!
+                 (doseq [[path answer-for refused?]
+                         [["POST /api/pulse"
+                           #(request :rasta :post "pulse" (subscription-body dash-id card-id [(email-channel [{:id %}])]))
+                           forbidden?]
+                          ["PUT /api/pulse/:id"
+                           #(request :rasta :put (str "pulse/" pulse-id) {:channels [(email-channel [{:id %}])]})
+                           forbidden?]
+                          ["POST /api/pulse/test"
+                           #(request :rasta :post "pulse/test"
+                                     (subscription-body dash-id card-id [(email-channel [{:id % :email "guess@example.com"}])]))
+                           forbidden?]
+                          ["MCP subscription_write create"
+                           #(mcp-write! :rasta {:method       "create"
+                                                :dashboard_id dash-id
+                                                :schedule     {:schedule_type "daily" :schedule_hour 9}
+                                                :recipients   [%]})
+                           :error?]
+                          ["MCP subscription_write update"
+                           #(mcp-write! :rasta {:method "update" :id pulse-id :recipients [%]})
+                           :error?]]]
+                   (testing path
+                     (let [hidden (answer-for bob-id)]
+                       (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
+                         (is (refused? hidden) (pr-str hidden)))
+                       (testing "a missing user id"
+                         (is (= hidden (answer-for 2147483000))))))))))))))))
 
 (deftest stored-address-outside-the-allow-list-is-not-judged-again-test
   (testing "A subscription with a stored address outside the allow-list can still be edited, but an edit that adds
@@ -337,6 +363,33 @@
                     (request :crowberto :put url
                              {:channels [(email-channel [{:email "old@disallowed-domain.com"}
                                                          {:email "new@disallowed-domain.com"}])]}))))))))))
+
+(defn- emailed-addresses!
+  "The addresses that the scheduled send of subscription `pulse-id` emails."
+  [pulse-id]
+  (notification.tu/with-channel-fixtures [:channel/email]
+    (->> (notification.tu/with-captured-channel-send!
+           (pulse.send/send-pulse! (models.pulse/retrieve-pulse pulse-id)))
+         :channel/email
+         (mapcat :recipients)
+         set)))
+
+(deftest scheduled-send-skips-only-addresses-outside-the-allow-list-test
+  (testing "After the allow-list is narrowed, the scheduled send of a subscription emails every recipient the list
+            permits, and skips only the addresses it excludes"
+    (do-with-dashboard!
+     :rasta nil
+     (fn [{:keys [dash-id card-id]}]
+       (let [{pulse-id :id} (mt/user-http-request :rasta :post 200 "pulse"
+                                                  (subscription-body dash-id card-id
+                                                                     [(email-channel [{:id (mt/user->id :rasta)}
+                                                                                      {:email "ok@metabase.com"}
+                                                                                      {:email "no@disallowed.com"}])]))]
+         (testing "control: with no allow-list the send reaches every address"
+           (is (= #{"rasta@metabase.com" "ok@metabase.com" "no@disallowed.com"} (emailed-addresses! pulse-id))))
+         (mt/with-premium-features #{:email-allow-list}
+           (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+             (is (= #{"rasta@metabase.com" "ok@metabase.com"} (emailed-addresses! pulse-id))))))))))
 
 (deftest unsubscribe-and-undo-test
   (testing "Unsubscribing works while another stored address is outside the allow-list, and undoing the unsubscribe
