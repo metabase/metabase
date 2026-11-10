@@ -864,21 +864,23 @@
   [_user-id]
   nil)
 
+(deftype SandboxesCell [user-id sandboxes]
+  clojure.lang.IDeref
+  (deref [_] @@sandboxes))
+
 (defn sandboxes-cell
   "The value [[with-relevant-permissions-for-user]] binds to [[*sandboxes-for-user*]]: deref returns the enforced
-  sandboxes of `user-id`, computed once and kept. Called as `(cell rows-user-id rows)`, it returns the same; when
-  nothing has computed them yet and `rows-user-id` is `user-id`, it computes them from `rows`, a delay of the user's
-  [[user-group-ids-and-impersonations]], without reading those again."
+  sandboxes of `user-id`, computed once and kept. [[fill-sandboxes-cell]] computes them from rows read already."
   [user-id]
-  (let [value (atom (delay (enforced-sandboxes-for-user user-id)))]
-    (reify
-      clojure.lang.IDeref
-      (deref [_] @@value)
-      clojure.lang.IFn
-      (invoke [this rows-user-id rows]
-        (if (= rows-user-id user-id)
-          @(swap! value #(if (realized? %) % (delay (enforced-sandboxes-for-user user-id rows))))
-          @this)))))
+  (->SandboxesCell user-id (atom (delay (enforced-sandboxes-for-user user-id)))))
+
+(defn- fill-sandboxes-cell
+  "The sandboxes `cell` holds. When nothing has computed them yet and `user-id` is the cell's user, computes them from
+  `rows`, a delay of the user's [[user-group-ids-and-impersonations]], without reading those again."
+  [^SandboxesCell cell user-id rows]
+  (if (= user-id (.-user-id cell))
+    @(swap! (.-sandboxes cell) #(if (realized? %) % (delay (enforced-sandboxes-for-user user-id rows))))
+    @cell))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *sandboxes-for-user*
@@ -893,8 +895,8 @@
    @*sandboxes-for-user*)
   ([user-id rows]
    (let [cell *sandboxes-for-user*]
-     (if (and rows (ifn? cell))
-       (cell user-id rows)
+     (if (and rows (instance? SandboxesCell cell))
+       (fill-sandboxes-cell cell user-id rows)
        @cell))))
 
 (defmacro with-relevant-permissions-for-user
