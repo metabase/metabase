@@ -2,19 +2,29 @@
   "Checks that every alert write path should make, and that some paths skip today. Each test asserts the
   check, so it fails until the path makes it."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
    [metabase.channel.settings :as channel.settings]
+   [metabase.mcp.v2.registry :as registry]
+   [metabase.mcp.v2.test-util :as v2.tu]
+   [metabase.mcp.v2.tools.alert :as tools.alert]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.create-alert :as tools.create-alert]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.models.interface :as mi]
+   [metabase.notification.api.notification :as notification.api]
    [metabase.notification.core :as notification]
+   [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.notification.write :as notification.write]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [toucan2.core :as t2]))
+
+(comment tools.alert/keep-me)
 
 (use-fixtures :once (fixtures/initialize :test-users-personal-collections :notifications))
 
@@ -369,3 +379,156 @@
               (testing "control: an active user who can read the card is accepted"
                 (change! 200 admin-id)
                 (is (= admin-id (creator)))))))))))
+
+;;; ------------------------------------------------ group recipients ------------------------------------------------
+
+(defn- group-recipient
+  [group-id]
+  {:type "notification-recipient/group" :permissions_group_id group-id})
+
+(defn- stored-group-ids
+  "The ids of the permissions groups that notification `id` stores as recipients."
+  [id]
+  (t2/select-fn-set :permissions_group_id :model/NotificationRecipient
+                    :type                    :notification-recipient/group
+                    :notification_handler_id [:in (t2/select-pks-set :model/NotificationHandler :notification_id id)]))
+
+(defn- mcp-alert-write!
+  "Call MCP `alert_write` as `user`. Returns `{:error? bool :text string}`."
+  [user args]
+  (let [{:keys [result error]} (mt/with-current-user (mt/user->id user)
+                                 (registry/call-tool v2.tu/all-scopes nil "alert_write" args))]
+    {:error? (boolean (or error (:isError result)))
+     :text   (or (some-> error :message str) (-> result :content first :text))}))
+
+(deftest only-an-admin-names-a-group-recipient-test
+  (testing "Only an admin may add a permissions group as a recipient of an alert; a write that keeps a stored group passes"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+          (let [admins (:id (perms/admin-group))
+                users  (:id (perms/all-users-group))
+                mine   (user-recipient (mt/user->id :rasta))
+                url    #(format "notification/%d" %)]
+            (testing "POST /api/notification"
+              (testing "control: an admin may name a group"
+                (mt/user-http-request :crowberto :post 200 "notification"
+                                      (alert-body card-id {:handlers [(email-handler (group-recipient admins))]})))
+              (let [before (alert-count card-id)]
+                (mt/user-http-request :rasta :post 403 "notification"
+                                      (alert-body card-id {:handlers [(email-handler mine (group-recipient admins))]}))
+                (is (= before (alert-count card-id)))))
+            (testing "PUT /api/notification/:id"
+              (let [{id :id} (mt/user-http-request :rasta :post 200 "notification"
+                                                   (alert-body card-id {:handlers [(email-handler mine)]}))]
+                (mt/user-http-request :rasta :put 403 (url id)
+                                      (put-body :rasta id (constantly [(email-handler mine (group-recipient admins))])))
+                (is (empty? (stored-group-ids id)))))
+            (testing "POST /api/notification/send"
+              (let [send! (fn [user status]
+                            (with-no-delivery [sends]
+                              (mt/user-http-request user :post status "notification/send"
+                                                    (alert-body card-id {:handlers [(email-handler mine (group-recipient admins))]}))
+                              @sends))]
+                (testing "control: an admin may send to a group"
+                  (is (= 1 (send! :crowberto 200))))
+                (is (= 0 (send! :rasta 403)))))
+            (testing "the sealed write, which MCP alert_write create and Metabot create_alert also seal"
+              (let [draft #(notification.api/create-draft
+                            {:payload_type  :notification/card
+                             :creator_id    (mt/user->id %)
+                             :payload       {:card_id card-id :send_condition :has_result :send_once false}
+                             :subscriptions [{:type :notification-subscription/cron :cron_schedule daily-cron}]
+                             :handlers      [{:channel_type :channel/email
+                                              :recipients   [{:type                 :notification-recipient/group
+                                                              :permissions_group_id admins}]}]}
+                            (mt/with-current-user (mt/user->id %) (models.notification/current-viewer)))]
+                (testing "control: an admin's write seals"
+                  (is (some? (mt/with-current-user (mt/user->id :crowberto)
+                               (notification.write/seal! (draft :crowberto))))))
+                (is (=? {:status-code 403}
+                        (try (mt/with-current-user (mt/user->id :rasta)
+                               (notification.write/seal! (draft :rasta)))
+                             (catch clojure.lang.ExceptionInfo e (ex-data e)))))))
+            (testing "a write that keeps a stored group"
+              (let [{id :id} (mt/user-http-request :rasta :post 200 "notification"
+                                                   (alert-body card-id {:handlers [(email-handler mine)]}))]
+                (mt/user-http-request :crowberto :put 200 (url id)
+                                      (put-body :crowberto id (constantly [(email-handler mine (group-recipient admins))])))
+                (testing "premise: the admin's update stored the group on the non-admin's alert"
+                  (is (= #{admins} (stored-group-ids id))))
+                (testing "PUT /api/notification/:id of the body the non-admin reads, with a new schedule, passes"
+                  (mt/user-http-request :rasta :put 200 (url id)
+                                        (-> (put-body :rasta id identity)
+                                            (update :subscriptions (partial mapv #(assoc % :cron_schedule "0 0 10 * * ? *")))))
+                  (is (= #{admins} (stored-group-ids id))))
+                (testing "MCP alert_write update passes"
+                  (let [{:keys [error? text]} (mcp-alert-write! :rasta {:method "update" :id id :condition {:send_once true}})]
+                    (is (not error?) text))
+                  (is (= #{admins} (stored-group-ids id))))
+                (testing "a second group is refused"
+                  (mt/user-http-request :rasta :put 403 (url id)
+                                        (put-body :rasta id #(update-in (vec %) [0 :recipients] conj (group-recipient users))))
+                  (is (= #{admins} (stored-group-ids id))))))))))))
+
+(defn- member-emails
+  "The emails of the members of every group recipient in `answer`, an alert as `/api/notification` answers it."
+  [answer]
+  (set (keep :email (mapcat (comp :members :permissions_group)
+                            (filter #(= "notification-recipient/group" (:type %))
+                                    (mapcat :recipients (:handlers answer)))))))
+
+(defn- answer-group-ids
+  [answer]
+  (keep :permissions_group_id (mapcat :recipients (:handlers answer))))
+
+(deftest non-admin-reads-group-recipients-without-members-test
+  (testing "A reader who is not an admin sees a group recipient without its members; an admin sees the members"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+          (let [admins   (:id (perms/admin-group))
+                member   "crowberto@metabase.com"
+                url      #(format "notification/%d" %)
+                created  (mt/user-http-request :crowberto :post 200 "notification"
+                                               (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :rasta))
+                                                                                              (group-recipient admins))]}))
+                id       (:id created)]
+            (testing "premise: Crowberto is a member of the admin group"
+              (is (t2/exists? :model/PermissionsGroupMembership :group_id admins :user_id (mt/user->id :crowberto))))
+            (testing "POST /api/notification: an admin's answer shows the members"
+              (is (contains? (member-emails created) member)))
+            ;; Rasta becomes the creator, so that Rasta may update the alert and Crowberto's email is nowhere in the
+            ;; answers but among the members.
+            (mt/user-http-request :crowberto :put 200 (url id)
+                                  (assoc (mt/user-http-request :crowberto :get 200 (url id)) :creator_id (mt/user->id :rasta)))
+            (doseq [[path read] [["GET /api/notification/:id"
+                                  #(mt/user-http-request % :get 200 (url id))]
+                                 ["GET /api/notification"
+                                  #(some (fn [n] (when (= id (:id n)) n)) (mt/user-http-request % :get 200 "notification"))]
+                                 ["PUT /api/notification/:id"
+                                  #(mt/user-http-request % :put 200 (url id)
+                                                         (dissoc (mt/user-http-request % :get 200 (url id)) :creator :creator_id))]]]
+              (testing path
+                (testing "control: an admin sees the members"
+                  (is (contains? (member-emails (read :crowberto)) member)))
+                (let [answer (read :rasta)]
+                  (testing "premise: the non-admin's answer holds the group recipient"
+                    (is (= [admins] (answer-group-ids answer))))
+                  (testing "the non-admin sees no member"
+                    (is (= #{} (member-emails answer)))))))
+            (testing "GET /api/alert/:id and GET /api/alert (deprecated) list users and addresses only"
+              (doseq [user [:crowberto :rasta]]
+                (is (not (str/includes? (pr-str (mt/user-http-request user :get 200 (format "alert/%d" id))) member)))
+                (let [listed (some #(when (= id (:id %)) %) (mt/user-http-request user :get 200 "alert"))]
+                  (is (some? listed) "premise: the list holds the alert")
+                  (is (not (str/includes? (pr-str listed) member))))))
+            (testing "MCP get_content names the group's id and no member"
+              (let [{:keys [result error]} (mt/with-current-user (mt/user->id :rasta)
+                                             (registry/call-tool v2.tu/all-scopes nil "get_content"
+                                                                 {:items [{:type "alert" :id id}]}))
+                    text                   (str (-> result :content first :text))]
+                (is (nil? error))
+                (is (str/includes? text (str "\"permissions_group_id\":" admins)))
+                (is (not (str/includes? text member)))))))))))
+

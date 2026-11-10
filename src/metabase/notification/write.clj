@@ -44,6 +44,14 @@
      :slack        (when (= :slack kind) (keep value recipients))
      :targets      (set (map recipient-key recipients))}))
 
+(defn- group-ids
+  "The ids of the permissions groups that `notification`'s handlers name as recipients."
+  [notification]
+  (for [{:keys [recipients]} (:handlers notification)
+        recipient            recipients
+        :when                (= :notification-recipient/group (keyword (:type recipient)))]
+    (:permissions_group_id recipient)))
+
 (defn- cron-schedules
   [notification]
   (keep :cron_schedule (:subscriptions notification)))
@@ -206,6 +214,12 @@
   (no-internal-templates []
     "a handler's inline template is not one of Metabase's internal templates"
     (not-any? internal-template? (:handlers (models/stored-notification->map notification))))
+
+  ^::u.rec/permission
+  (groups-admin-only []
+                     "only an admin adds a permissions group as a recipient"
+                     (or (true? (:is_superuser actor))
+                         (empty? (delivery/added group-ids (models/stored-notification->map notification) existing))))
 
   ^::u.rec/permission
   (templates-writable []

@@ -181,13 +181,16 @@
 (api.macros/defendpoint :post "/" :- ::models.notification/FullyHydratedNotification
   "Create a new notification, return the created notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (-> body
-      (update :payload_type keyword)
-      (assoc :creator_id api/*current-user-id*)
-      (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
-      (create-draft (models.notification/current-viewer))
-      notification.write/seal!
-      create-notification!))
+  (let [actor (models.notification/current-viewer)]
+    (first (models.notification/filter-visible-recipients
+            actor
+            [(-> body
+                 (update :payload_type keyword)
+                 (assoc :creator_id api/*current-user-id*)
+                 (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
+                 (create-draft actor)
+                 notification.write/seal!
+                 create-notification!)]))))
 
 (defn- notify-notification-updates!
   "Send notification emails based on changes between updated and existing notification"

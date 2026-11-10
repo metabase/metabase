@@ -721,13 +721,18 @@
                                 recipients))))
 
 (defn filter-visible-recipients
-  "`notifications`, hydrated, with the user recipients `viewer` may not see removed from each handler."
+  "`notifications`, hydrated, with the user recipients `viewer` may not see removed from each handler. A viewer who is
+  not a superuser sees each group recipient without its members."
   [viewer notifications]
-  (let [visible? (handler-recipient-visibility viewer (mapcat :handlers notifications))]
+  (let [visible? (handler-recipient-visibility viewer (mapcat :handlers notifications))
+        shown    (if (:is_superuser viewer)
+                   identity
+                   #(m/update-existing % :permissions_group dissoc :members))]
     (for [notification notifications]
       (update notification :handlers
               (fn [handlers]
-                (mapv #(cond-> % (contains? % :recipients) (update :recipients (partial filterv (comp visible? :user_id))))
+                (mapv #(cond-> % (contains? % :recipients) (update :recipients (partial into [] (comp (filter (comp visible? :user_id))
+                                                                                                      (map shown)))))
                       handlers))))))
 
 (defn current-user-is-recipient?
