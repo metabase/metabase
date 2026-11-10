@@ -13,9 +13,6 @@
 
 (set! *warn-on-reflection* true)
 
-;; Production code writes these tables only in the gates of `metabase.notification.db.write` (lint:
-;; `:metabase/unproven-write`).
-
 (def ^:private stored-columns
   "The columns of each row of a stored notification, by row: the columns its writers set. A column with no entry in
   the map part of its table schema is checked by the row's type."
