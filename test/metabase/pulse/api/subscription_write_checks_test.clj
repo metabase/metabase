@@ -216,15 +216,25 @@
 
 (deftest webhook-channel-must-be-a-webhook-test
   (testing "A webhook channel of a subscription names a channel of the webhook type, as an alert's handler does"
-    (with-dashboard [dash-id card-id _]
+    (with-dashboard [dash-id card-id pulse-id]
       (mt/with-temp [:model/Channel {slack-id :id}   {:type :channel/slack :details {:url "https://example.com"}}
                      :model/Channel {webhook-id :id} {:type :channel/http :details {:url "https://example.com/hook" :auth-method :none}}]
-        (let [webhook (fn [channel-id] {:enabled true :channel_type "http" :channel_id channel-id :schedule_type "hourly"})]
+        (let [webhook (fn [channel-id] {:enabled true :channel_type "http" :channel_id channel-id :schedule_type "hourly"})
+              refused {:status 400 :body "The destination's channel type does not match its channel."}]
           (testing "control: a webhook channel with a webhook"
             (is (= 200 (:status (request :crowberto :post "pulse" (subscription-body dash-id card-id [(webhook webhook-id)]))))))
-          (testing "a webhook channel with a Slack channel"
-            (is (= {:status 400 :body "The destination's channel type does not match its channel."}
-                   (request :crowberto :post "pulse" (subscription-body dash-id card-id [(webhook slack-id)]))))))))))
+          (testing "POST /api/pulse: a webhook channel with a Slack channel"
+            (let [body (subscription-body dash-id card-id [(webhook slack-id)])]
+              (is (= refused (request :crowberto :post "pulse" body)))
+              (testing "stores no subscription"
+                (is (zero? (stored-pulse-count (:name body)))))))
+          (testing "PUT /api/pulse/:id: a webhook channel with a Slack channel"
+            (testing "premise: the subscription has one email channel"
+              (is (= #{:email} (channel-types pulse-id))))
+            (is (= refused (request :crowberto :put (str "pulse/" pulse-id)
+                                    {:channels [(daily-email-channel [{:id (mt/user->id :rasta)}]) (webhook slack-id)]})))
+            (testing "leaves the stored channels as they were"
+              (is (= #{:email} (channel-types pulse-id))))))))))
 
 (deftest test-send-webhook-channel-must-be-a-webhook-test
   (testing "POST /api/pulse/test refuses a webhook channel that names a channel of another type"
