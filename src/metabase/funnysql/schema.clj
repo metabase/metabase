@@ -233,8 +233,8 @@
   (call-schema [:= :composite] [:+ expr]))
 
 (mr/def ::call.current-timestamp
-  "`[:current-timestamp]`, the current moment at the app DB's best precision: `now()`, or `now(6)` on MySQL."
-  (call-schema [:= :current-timestamp]))
+  "`[:current-timestamp]`, the current moment at the app DB's best precision, or `[:current-timestamp precision]`."
+  (call-schema [:= :current-timestamp] [:? [:int {:min 0, :max 6}]]))
 
 (mr/def ::call.current-timestamp-plus-ms
   "`[:current-timestamp-plus-ms millis]`, the database clock plus an integer number of milliseconds."

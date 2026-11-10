@@ -653,30 +653,44 @@
   [[_ & args] context]
   (list! args context))
 
+(defn- current-timestamp-sql
+  "`current_timestamp`, with `precision` fractional-second digits when given. MySQL and MariaDB truncate a bare
+  `current_timestamp` to whole seconds."
+  [precision]
+  (when-not (or (nil? precision) (and (int? precision) (<= 0 precision 6)))
+    (throw (ex-info "`:current-timestamp` precision must be an integer from 0 to 6" {:precision precision})))
+  (cond-> "current_timestamp"
+    precision (str "(" precision ")")))
+
 (defn- call-current-timestamp-plus-ms!
-  "The database's current timestamp plus a whole number of milliseconds: `[:current-timestamp-plus-ms 5000]`.
-  Reads the database clock, unlike a timestamp the app server computes and binds as a parameter."
+  "The database's current timestamp, to the microsecond, plus a whole number of milliseconds:
+  `[:current-timestamp-plus-ms 5000]`. Reads the database clock, unlike a timestamp the app server computes and binds
+  as a parameter. Compare it with `[:current-timestamp 6]`, which has the same base."
   [[_ & [millis :as args]] context]
   (when-not (and (= 1 (count args)) (int? millis))
     (throw (ex-info "`:current-timestamp-plus-ms` takes one integer number of milliseconds" {:args args})))
-  ;; Spliced, never bound, so it can sit inside the Postgres interval literal.
-  (case (engine context)
-    :postgres (do (append-sql! context "(current_timestamp + interval '")
-                  (splice-number! millis context)
-                  (append-sql! context " millisecond')"))
-    ;; MySQL and MariaDB have no millisecond unit for TIMESTAMPADD.
-    :mysql    (do (append-sql! context "timestampadd(microsecond, ")
-                  (splice-number! (* 1000 millis) context)
-                  (append-sql! context ", current_timestamp)"))
-    :h2       (do (append-sql! context "dateadd(millisecond, ")
-                  (splice-number! millis context)
-                  (append-sql! context ", current_timestamp)"))))
+  (let [now (current-timestamp-sql 6)]
+    ;; Spliced, never bound, so it can sit inside the Postgres interval literal.
+    (case (engine context)
+      :postgres (do (append-sql! context (str "(" now " + interval '"))
+                    (splice-number! millis context)
+                    (append-sql! context " millisecond')"))
+      ;; MySQL and MariaDB have no millisecond unit for TIMESTAMPADD.
+      :mysql    (do (append-sql! context "timestampadd(microsecond, ")
+                    (splice-number! (* 1000 millis) context)
+                    (append-sql! context (str ", " now ")")))
+      :h2       (do (append-sql! context "dateadd(millisecond, ")
+                    (splice-number! millis context)
+                    (append-sql! context (str ", " now ")"))))))
 
 (defn- call-current-timestamp!
-  "Compile the current moment at the app DB's best precision, `now()`, or `now(6)` on MySQL where `now()` has whole
-  seconds."
-  [_form context]
-  (append-sql! context (if (= (engine context) :mysql) "now(6)" "now()")))
+  "Compile the current moment at the app DB's best precision, or at an explicit precision from 0 to 6."
+  [[_ & [precision :as args]] context]
+  (when (< 1 (count args))
+    (throw (ex-info "`:current-timestamp` takes at most a precision" {:args args})))
+  (append-sql! context (if (seq args)
+                         (current-timestamp-sql precision)
+                         (if (= (engine context) :mysql) "now(6)" "now()"))))
 
 (defn- call-date-add!
   "Compile `x` plus `amount` `unit`s: a timestamp plus an interval on Postgres, `date_add` on MySQL and `dateadd` on H2,
