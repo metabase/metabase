@@ -431,9 +431,7 @@
                        models.notification/hydrate-notification
                        vec)]
         (if-let [creator-id (:creator_id update-map)]
-          (u.rec/write!
-           (u.rec/seal-all! (notification.write/creator-changes-draft (models.notification/current-viewer) before creator-id)
-                            notification.write/messages))
+          (u.rec/write! (notification.write/creator-changes (models.notification/current-viewer) before creator-id))
           (notification.db/deactivate-card-notifications! ids))
         before))))
 

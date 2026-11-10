@@ -381,6 +381,26 @@
                 (change! 200 admin-id)
                 (is (= admin-id (creator)))))))))))
 
+(deftest bulk-change-of-creator-refuses-every-alert-test
+  (testing "POST /api/notification/admin/bulk change-creator over two alerts the new creator cannot read, and one it can"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {readable :id} {}
+                     :model/Card {hidden-1 :id} {:collection_id (personal-collection-id :crowberto)}
+                     :model/Card {hidden-2 :id} {:collection_id (personal-collection-id :crowberto)}]
+        (let [ids      (mapv #(:id (mt/user-http-request :crowberto :post 200 "notification"
+                                                         (alert-body % {:handlers [(email-handler (user-recipient (mt/user->id :crowberto)))]})))
+                             [readable hidden-1 hidden-2])
+              creators #(t2/select-fn-set :creator_id :model/Notification :id [:in ids])]
+          (testing "is a 400 with the message of the failed check, and changes no alert"
+            (is (= "The new creator must be able to view the alert's question."
+                   (mt/user-http-request :crowberto :post 400 "notification/admin/bulk"
+                                         {:notification_ids ids :action "change-creator" :creator_id (mt/user->id :rasta)})))
+            (is (= #{(mt/user->id :crowberto)} (creators))))
+          (testing "control: the readable alert alone changes"
+            (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
+                                  {:notification_ids [(first ids)] :action "change-creator" :creator_id (mt/user->id :rasta)})
+            (is (= #{(mt/user->id :rasta) (mt/user->id :crowberto)} (creators)))))))))
+
 ;;; ------------------------------------------------ group recipients ------------------------------------------------
 
 (defn- group-recipient
@@ -575,3 +595,23 @@
                                         (update (put-body :rasta id identity)
                                                 :subscriptions (partial mapv #(assoc % :cron_schedule "0 0 10 * * ? *"))))
                   (is (= iid (stored-internal-id id))))))))))))
+
+;;; ------------------------------------------------ answers by kind ------------------------------------------------
+
+(deftest rest-answers-of-failed-checks-test
+  (testing "POST /api/notification answers a failed check with its status code and message"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [handlers [(email-handler (user-recipient (mt/user->id :rasta)))]
+              post     (fn [status body] (mt/user-http-request :rasta :post status "notification" body))]
+          (testing "control: a write that passes every check"
+            (is (pos-int? (:id (post 200 (alert-body card-id {:handlers handlers}))))))
+          (testing "a 400 with the message of the failed check"
+            (is (= "A notification can't set an internal id."
+                   (post 400 (assoc (alert-body card-id {:handlers handlers}) :internal_id "probe")))))
+          (testing "a 403 with the standard message"
+            (is (= "You don't have permissions to do that."
+                   (post 403 (alert-body card-id {:handlers [(email-handler (group-recipient (:id (perms/admin-group))))]})))))
+          (testing "a 404 with the standard message"
+            (is (= "Not found."
+                   (post 404 (alert-body Integer/MAX_VALUE {:handlers handlers}))))))))))

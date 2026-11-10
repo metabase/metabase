@@ -131,13 +131,6 @@
   rec/checks
   (changes [] (every? #(instance? CreatorChange %) changes)))
 
-(defn creator-changes-draft
-  "A draft of `actor`'s change of the creator of each of `notifications` to `creator-id`, as
-  [[creator-change-draft]] makes each. Seal it with `u.rec/seal-all!`, which seals the changes together."
-  [actor notifications creator-id]
-  (assoc (rec/draft CreatorChanges)
-         ::changes (mapv #(creator-change-draft actor % creator-id) notifications)))
-
 ;;; ---------------------------------------------- Notification write ----------------------------------------------
 
 (defn- may-edit?
@@ -264,6 +257,15 @@
   [draft]
   (u.rec/seal! draft messages))
 
+(defn creator-changes
+  "The sealed [[CreatorChanges]] of `actor`'s change of the creator of each of `notifications` to `creator-id`, as
+  [[creator-change-draft]] makes each. The changes are checked together; throws the HTTP error of the first, in order,
+  that fails a check."
+  [actor notifications creator-id]
+  (u.rec/seal! (assoc (rec/draft CreatorChanges)
+                      ::changes (u.rec/seal-all! (mapv #(creator-change-draft actor % creator-id) notifications) messages))
+               messages))
+
 (defn write-draft
   "A draft of `actor`'s write of `notification`, a notification map in the API's shape, over `existing`, the hydrated
   existing notification (nil on create). The stored notification in the draft is sealed: throws an HTTP error when it
@@ -277,7 +279,7 @@
 (defn report->ex-info
   "The HTTP error for `report`, the failure report of a [[NotificationWrite]] draft."
   [report]
-  (u.rec/report->ex-info (assoc report :type 'metabase.notification.write/NotificationWrite) messages))
+  (u.rec/report->ex-info NotificationWrite report messages))
 
 (defn stored
   "The stored notification `write` writes."

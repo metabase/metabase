@@ -19,6 +19,12 @@
   rec/checks
   (id [] (pos-int? id)))
 
+(def ^:private runs (atom 0))
+
+(rec/defproven Counted [id]
+  rec/checks
+  (counted [] (swap! runs inc) (if (= 7 id) (throw (ex-info "a bug in the check" {:id id})) (pos-int? id))))
+
 (defn- thrown-data
   [thunk]
   (try (thunk) nil
@@ -61,12 +67,26 @@
                                                 {::shape (fn [data] (str "bad: " data))}))))))
   (testing "an exception other than a check failure passes through"
     (is (= :recognitum/undeclared-keys
-           (:error (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 1 ::nope 2) {})))))))
+           (:error (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 1 ::nope 2) {})))))
+    (testing "a check that throws"
+      (is (= {:id 7 :failures #{} :message "a bug in the check"}
+             (thrown-data #(u.rec/seal! (assoc (rec/draft Counted) ::id 7) {}))
+             (thrown-data #(u.rec/seal-all! [(assoc (rec/draft Counted) ::id 1) (assoc (rec/draft Counted) ::id 7)] {})))))))
+
+(deftest seal-runs-each-check-once-test
+  (testing "the seal after the check runs no check again"
+    (reset! runs 0)
+    (is (rec/sealed? (u.rec/seal! (assoc (rec/draft Counted) ::id 1) {})))
+    (is (= 1 @runs)))
+  (testing "nor after the check of several drafts"
+    (reset! runs 0)
+    (is (every? rec/sealed? (u.rec/seal-all! [(assoc (rec/draft Counted) ::id 1) (assoc (rec/draft Counted) ::id 2)] {})))
+    (is (= 2 @runs))))
 
 (deftest seal-all!-test
   (testing "control: every draft seals"
     (is (every? rec/sealed? (u.rec/seal-all! [(assoc (rec/draft Row) ::id 1) (assoc (rec/draft Other) ::id 2)] {}))))
-  (testing "the error is the first failed draft's, by path"
+  (testing "the error is the first failed draft's, in order"
     (is (= {:status-code 403 :failures #{::allowed} :message "You don't have permissions to do that."}
            (thrown-data #(u.rec/seal-all! [(assoc (rec/draft Row) ::id 1)
                                            (assoc (rec/draft Row) ::id 13)

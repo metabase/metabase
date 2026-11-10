@@ -325,7 +325,7 @@
 (defn report->ex-info
   "The HTTP error for `report`, the failure report of a [[SubscriptionWrite]] draft."
   [report]
-  (u.rec/report->ex-info (assoc report :type 'metabase.pulse.write/SubscriptionWrite) messages))
+  (u.rec/report->ex-info SubscriptionWrite report messages))
 
 (defn current-user-may-edit?
   "Whether the current user may edit `existing`, a hydrated subscription."

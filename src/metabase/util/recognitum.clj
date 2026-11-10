@@ -102,20 +102,13 @@
   [report]
   (set (keys (:failed report))))
 
-(defn- report-class
-  "The class of the type a failure report names. A report names it by symbol; `defproven` imports the class into its
-  namespace under the symbol's name."
-  [{type-symbol :type}]
-  (ns-resolve (the-ns (symbol (namespace type-symbol))) (symbol (name type-symbol))))
-
 (defn- status-and-concern
-  "The status code of `report`, and a predicate on check ids: the checks that carry its concern (every check for a
-  400)."
-  [report]
-  (let [type   (report-class report)
-        failed (failed-check-ids report)]
+  "The status code of `report`, a failure report of `x`, and a predicate on check ids: the checks that carry its
+  concern (every check for a 400)."
+  [x report]
+  (let [failed (failed-check-ids report)]
     (or (some (fn [[concern status-code]]
-                (let [checks (rec/checks-of concern type)]
+                (let [checks (rec/checks-of concern x)]
                   (when (some checks failed) [status-code checks])))
               [[::permission 403] [::not-found 404]])
         [400 (constantly true)])))
@@ -129,15 +122,15 @@
     nil))
 
 (defn report->ex-info
-  "An `ex-info` with `:status-code` for the failure `report` of one value: 403 when a failed check carries the
-  [[permission]] concern, else 404 when one carries [[not-found]], else 400. `messages` maps a check id to a fn of
-  that check's failure data returning its translated message; without one, a 403 or 404 has Metabase's standard
-  message, and a 400 is named by the failed check's doc. The ex-data's `:failures` maps each failed check to its
-  failure data."
-  [report messages]
+  "An `ex-info` with `:status-code` for `report`, the failure report [[rec/check]] gives for `x`, a draft, a value or
+  the class of a type: 403 when a failed check carries the [[permission]] concern, else 404 when one carries
+  [[not-found]], else 400. `messages` maps a check id to a fn of that check's failure data returning its translated
+  message; without one, a 403 or 404 has Metabase's standard message, and a 400 is named by the failed check's doc.
+  The ex-data's `:failures` maps each failed check to its failure data."
+  [x report messages]
   (let [failed                (sort (failed-check-ids report))
         ;; the checks that carry the status's concern explain it, so their messages come first
-        [status-code concern] (status-and-concern report)
+        [status-code concern] (status-and-concern x report)
         message-of            (fn [ids]
                                 (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) ids))
         message               (or (message-of (filter concern failed))
@@ -149,30 +142,27 @@
              {:status-code status-code
               :failures    (into {} (map (fn [[id {:keys [data]}]] [id data])) (:failed report))})))
 
-(defn- rethrow
-  [^clojure.lang.ExceptionInfo e messages]
-  (let [{:keys [error failures] :as data} (ex-data e)]
-    (case error
-      :recognitum/check-failed  (throw (report->ex-info data messages))
-      ;; one HTTP error per request: the first failed value, by path
-      :recognitum/drafts-failed (throw (report->ex-info (val (first (sort-by (comp str key) failures))) messages))
-      (throw e))))
+(defn seal-or-throw
+  "The sealed value of `draft` when every check passes, else throws `(->error report)` for its failure report."
+  [draft ->error]
+  (let [report (rec/check draft rec/every)]
+    (if (true? report)
+      (rec/seal draft)
+      (throw (->error report)))))
 
 (defn seal!
-  "[[rec/seal]] of `draft`, throwing an HTTP error (see [[report->ex-info]]) when a check fails."
+  "The sealed value of `draft`, or throws the HTTP error of [[report->ex-info]] when a check fails."
   [draft messages]
-  (try
-    (rec/seal draft)
-    (catch clojure.lang.ExceptionInfo e
-      (rethrow e messages))))
+  (seal-or-throw draft #(report->ex-info draft % messages)))
 
 (defn seal-all!
-  "[[rec/seal-all]] of `shape`, throwing an HTTP error for the first failed draft when any check fails."
-  [shape messages]
-  (try
-    (rec/seal-all shape)
-    (catch clojure.lang.ExceptionInfo e
-      (rethrow e messages))))
+  "The sealed values of `drafts`, checked in one pass so that drafts that read one source share its calls, or throws
+  the HTTP error of [[report->ex-info]] for the first draft, in order, that fails a check."
+  [drafts messages]
+  (let [reports (rec/check-all drafts rec/every)]
+    (if-let [[draft report] (first (remove (comp true? second) (map vector drafts reports)))]
+      (throw (report->ex-info draft report messages))
+      (mapv rec/seal drafts))))
 
 ;;; ---------------------------------------------- Checks ----------------------------------------------
 

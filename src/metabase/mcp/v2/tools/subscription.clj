@@ -37,6 +37,7 @@
    [metabase.pulse.core :as pulse]
    [metabase.pulse.write :as pulse.write]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -261,7 +262,7 @@
                        :skip_if_empty (boolean skip_if_empty)
                        :parameters    (subscription-parameters parameters)}
                       (pulse.api/create-draft actor)
-                      (common/seal-or-throw #(mcp-error % nil))
+                      (u.rec/seal-or-throw #(mcp-error % nil))
                       pulse.api/create-pulse!)]
     (:id pulse)))
 
@@ -321,7 +322,7 @@
        (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
                           "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
     (-> (pulse.api/update-draft (:id subscription) updates actor)
-        (common/seal-or-throw #(mcp-error % id-or-eid))
+        (u.rec/seal-or-throw #(mcp-error % id-or-eid))
         pulse.api/update-pulse!)
     (:id subscription)))
 

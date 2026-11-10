@@ -34,6 +34,7 @@
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -246,7 +247,7 @@
                             :subscriptions (cron-subscription schedule)
                             :handlers      [(build-handler args nil)]}
                            (notification.api/create-draft actor)
-                           (common/seal-or-throw #(mcp-error % nil))
+                           (u.rec/seal-or-throw #(mcp-error % nil))
                            notification.api/create-notification!)]
     (notify-caller-of-delivery! created)
     (alert-response actor created)))
@@ -309,7 +310,7 @@
                         schedule       (assoc :subscriptions (cron-subscription schedule))
                         delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))
                       (notification.api/update-draft id actor)
-                      (common/seal-or-throw #(mcp-error % id))
+                      (u.rec/seal-or-throw #(mcp-error % id))
                       notification.api/update-notification!)]
       (when delivery?
         (notify-caller-of-delivery! updated))

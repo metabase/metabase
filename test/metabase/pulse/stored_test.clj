@@ -32,11 +32,11 @@
 (defn- refusal
   "The status code and message of the refusal of `pulse`, a subscription in the API's shape, or nil when it seals."
   [pulse]
-  (try (rec/seal (stored/stored-pulse-draft pulse))
+  (try (let [draft (stored/stored-pulse-draft pulse)]
+         (u.rec/seal-or-throw draft #(u.rec/report->ex-info draft % stored/messages)))
        nil
        (catch clojure.lang.ExceptionInfo e
-         (let [e (u.rec/report->ex-info (ex-data e) stored/messages)]
-           [(:status-code (ex-data e)) (ex-message e)]))))
+         [(:status-code (ex-data e)) (ex-message e)])))
 
 (deftest ^:parallel stored-pulse-rules-test
   (let [channel {:channel_type "email" :schedule_type "daily" :schedule_hour 9 :enabled true :recipients [{:id 1}]}
