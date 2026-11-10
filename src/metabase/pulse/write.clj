@@ -26,7 +26,8 @@
 
 (defn- destinations
   "The destinations, as [[delivery]] reads them, of the channels of `pulse`. An email channel's recipients are its
-  users and raw addresses, a Slack channel's is its Slack target. Only an HTTP channel names a channel for the actor's right to use it."
+  users and raw addresses, a Slack channel's is its Slack target. Only an HTTP channel names a channel for the
+  actor's right to use it."
   [pulse]
   (for [{:keys [id channel_type channel_id recipients details]} (:channels pulse)
         :let [channel_type (keyword channel_type)
