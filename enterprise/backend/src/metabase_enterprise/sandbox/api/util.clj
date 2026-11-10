@@ -43,21 +43,23 @@
   ;; if the feature isn't actually available to be enforced. (This way, we can block all requests that *would
   ;; otherwise be* sandboxed when sandboxing is turned off.)
   :feature :none
-  [user-id]
-  (when user-id
-    (let [{user-group-ids                :group-ids
-           impersonations-with-group-ids :impersonations} (perms/group-ids-and-impersonations-for-user user-id)
-          sandboxes-with-group-ids (t2/hydrate (sandbox.db/user-sandboxes-with-group-ids user-id) :table)
-          group-id->impersonations (->> impersonations-with-group-ids
-                                        (group-by :group_id))
-          group-id->sandboxes (->> sandboxes-with-group-ids
-                                   (group-by :group_id)
-                                   (m/map-vals (fn [sandboxes]
-                                                 (->> sandboxes
-                                                      (filter :table_id)
-                                                      (into #{})))))]
-      (filter #(enforce-sandbox? % user-group-ids group-id->sandboxes group-id->impersonations)
-              (reduce set/union #{} (vals group-id->sandboxes))))))
+  ([user-id]
+   (enforced-sandboxes-for-user user-id (delay (perms/user-group-ids-and-impersonations user-id))))
+  ([user-id rows]
+   (when user-id
+     (let [{user-group-ids                :group-ids
+            impersonations-with-group-ids :impersonations} @rows
+           sandboxes-with-group-ids (t2/hydrate (sandbox.db/user-sandboxes-with-group-ids user-id) :table)
+           group-id->impersonations (->> impersonations-with-group-ids
+                                         (group-by :group_id))
+           group-id->sandboxes (->> sandboxes-with-group-ids
+                                    (group-by :group_id)
+                                    (m/map-vals (fn [sandboxes]
+                                                  (->> sandboxes
+                                                       (filter :table_id)
+                                                       (into #{})))))]
+       (filter #(enforce-sandbox? % user-group-ids group-id->sandboxes group-id->impersonations)
+               (reduce set/union #{} (vals group-id->sandboxes)))))))
 
 (defn enforced-sandboxes-for-tables
   "Given collection of table-ids, return the sandboxes that should be enforced for the current user on any of the tables. A
@@ -88,14 +90,17 @@
 (defenterprise sandboxed-user?
   "Returns true if the currently logged in user has any enforced sandboxes. Throws an exception if no current user is
   bound. Uses `:feature :none` so callers can recognize a sandboxed user even when the `:sandboxes` feature is
-  temporarily unavailable (e.g. during a transient token-check failure) and fail closed instead of leaking data."
+  temporarily unavailable (e.g. during a transient token-check failure) and fail closed instead of leaking data.
+  `rows`, a delay of the current user's [[perms/user-group-ids-and-impersonations]], saves reading them again."
   :feature :none
-  []
-  (boolean
-   (when-not *is-superuser?*
-     (if *current-user-id*
-       (seq (perms/sandboxes-for-user))
-       ;; If no *current-user-id* is bound we can't check for sandboxes, so we should throw in this case to avoid
-       ;; returning `false` for users who should actually be sandboxes.
-       (throw (ex-info (str (tru "No current user found"))
-                       {:status-code 403}))))))
+  ([]
+   (sandboxed-user? nil))
+  ([rows]
+   (boolean
+    (when-not *is-superuser?*
+      (if *current-user-id*
+        (seq (perms/sandboxes-for-user *current-user-id* rows))
+        ;; If no *current-user-id* is bound we can't check for sandboxes, so we should throw in this case to avoid
+        ;; returning `false` for users who should actually be sandboxes.
+        (throw (ex-info (str (tru "No current user found"))
+                        {:status-code 403})))))))

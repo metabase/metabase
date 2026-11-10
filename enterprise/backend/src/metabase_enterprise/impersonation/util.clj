@@ -3,7 +3,6 @@
    [metabase-enterprise.impersonation.db :as impersonation.db]
    [metabase-enterprise.impersonation.driver :as impersonation.driver]
    [metabase.api.common :refer [*current-user-id* *is-superuser?*]]
-   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [tru]]))
 
@@ -39,14 +38,17 @@
   Note: this function does not check whether the impersonation is *enforced* for the current user, since another group's
   permissions may supersede it. Will throw an error if [[api/*current-user-id*]] is not bound. Uses `:feature :none` so
   callers can recognize an impersonated user even when the `:advanced-permissions` feature is temporarily unavailable
-  (e.g. during a transient token-check failure) and fail closed instead of leaking data."
+  (e.g. during a transient token-check failure) and fail closed instead of leaking data. `rows`, a delay of the
+  current user's [[user-group-ids-and-impersonations]], saves reading them again."
   :feature :none
-  []
-  (boolean
-   (when-not *is-superuser?*
-     (if *current-user-id*
-       (seq (:impersonations (perms/group-ids-and-impersonations-for-user *current-user-id*)))
-       ;; If no *current-user-id* is bound we can't check for impersonations, so we should throw in this case to avoid
-       ;; returning `false` for users who should actually be using impersonation.
-       (throw (ex-info (str (tru "No current user found"))
-                       {:status-code 403}))))))
+  ([]
+   (impersonated-user? nil))
+  ([rows]
+   (boolean
+    (when-not *is-superuser?*
+      (if *current-user-id*
+        (seq (:impersonations (if rows @rows (user-group-ids-and-impersonations *current-user-id*))))
+        ;; If no *current-user-id* is bound we can't check for impersonations, so we should throw in this case to avoid
+        ;; returning `false` for users who should actually be using impersonation.
+        (throw (ex-info (str (tru "No current user found"))
+                        {:status-code 403})))))))

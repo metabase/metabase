@@ -51,7 +51,6 @@
   download-perms-level
   full-database-permission-for-user
   full-schema-permission-for-user
-  group-ids-and-impersonations-for-user
   groups-have-permission-for-table?
   index-database-permissions
   is-superuser?
@@ -69,6 +68,7 @@
   set-table-permissions!
   table-permission-for-user
   table-permission-for-groups
+  user-group-ids-and-impersonations
   user-has-any-perms-of-type?
   user-has-permission-for-database?
   user-has-permission-for-schema?

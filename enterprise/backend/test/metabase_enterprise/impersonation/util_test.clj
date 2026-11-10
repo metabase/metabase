@@ -97,12 +97,16 @@
 
 (deftest sandboxed-or-impersonated-user?-reads-memberships-and-impersonations-once-test
   (testing "control: the counter counts one statement for one select"
-    (is (= 1 (second (answer-and-statement-count #(t2/select-one :model/User :id (mt/user->id :rasta)))))))
+    ;; the id is looked up first: in a fresh test JVM the first `user->id` creates the test users
+    (let [rasta-id (mt/user->id :rasta)]
+      (is (= 1 (second (answer-and-statement-count #(t2/select-one :model/User :id rasta-id)))))))
   (mt/with-premium-features #{:advanced-permissions :sandboxes}
     (testing "a user who is neither sandboxed nor impersonated: one read each of memberships, sandboxes, impersonations"
       (mt/with-temp [:model/User {user-id :id} {}]
         (request/with-current-user user-id
-          (is (= [false 3] (answer-and-statement-count perms/sandboxed-or-impersonated-user?))))))
+          (is (= [false 3] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))
+          (testing "a later sandbox check in the same block reads nothing"
+            (is (= [nil 0] (answer-and-statement-count (comp seq perms/sandboxes-for-user))))))))
     (testing "an impersonated user: one read each of memberships, sandboxes, impersonations"
       (with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
                              :attributes     {"KEY" "VAL"}}
@@ -115,7 +119,24 @@
     (testing (str "a sandboxed user: one read each of memberships, sandboxes, impersonations, the sandboxed table, and"
                   " the view-data permission of the user's other group")
       (met/with-gtaps-for-user! :rasta {:gtaps {:venues {}}}
-        (is (= [true 5] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))))
+        (is (= [true 5] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))
+        (testing "a later sandbox check in the same block reads nothing"
+          (is (= [1 0] (answer-and-statement-count (comp count perms/sandboxes-for-user)))))))
+    (testing (str "a call while the current user id names another user does not judge the block user's sandboxes by"
+                  " the other user's groups")
+      (met/with-gtaps-for-user! :rasta {:gtaps {:venues {}}}
+        (mt/with-temp [:model/PermissionsGroup {unrestricted-group-id :id} {}
+                       :model/PermissionsGroupMembership _ {:user_id  (mt/user->id :rasta)
+                                                            :group_id unrestricted-group-id}
+                       :model/User {other-id :id} {}]
+          (data-perms/set-database-permission! unrestricted-group-id (mt/id) :perms/view-data :unrestricted)
+          (testing "premise: another group of Rasta's lifts the sandbox"
+            (request/with-current-user (mt/user->id :rasta)
+              (is (empty? (perms/sandboxes-for-user)))))
+          (request/with-current-user (mt/user->id :rasta)
+            (binding [api/*current-user-id* other-id]
+              (perms/sandboxed-or-impersonated-user?))
+            (is (empty? (perms/sandboxes-for-user)))))))
     (testing "an admin: nothing is read"
       (with-impersonations-for-user! :crowberto {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
                                                  :attributes     {"KEY" "VAL"}}

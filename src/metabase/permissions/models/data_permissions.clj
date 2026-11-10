@@ -849,10 +849,13 @@
 
 (defenterprise enforced-sandboxes-for-user
   "Given a user-id, returns the set of sandboxes that should be enforced for the provided user ID. This result is
-  cached for the duration of a request. Empty on OSS instances."
+  cached for the duration of a request. Empty on OSS instances. `rows`, a delay of the user's
+  [[user-group-ids-and-impersonations]], saves reading them again."
   metabase-enterprise.sandbox.api.util
-  [_user-id]
-  #{})
+  ([_user-id]
+   #{})
+  ([_user-id _rows]
+   #{}))
 
 (defenterprise user-group-ids-and-impersonations
   "The IDs of the groups of the user with `user-id`, and the connection impersonations of those groups, as
@@ -861,43 +864,38 @@
   [_user-id]
   nil)
 
+(defn sandboxes-cell
+  "The value [[with-relevant-permissions-for-user]] binds to [[*sandboxes-for-user*]]: deref returns the enforced
+  sandboxes of `user-id`, computed once and kept. Called as `(cell rows-user-id rows)`, it returns the same; when
+  nothing has computed them yet and `rows-user-id` is `user-id`, it computes them from `rows`, a delay of the user's
+  [[user-group-ids-and-impersonations]], without reading those again."
+  [user-id]
+  (let [value (atom (delay (enforced-sandboxes-for-user user-id)))]
+    (reify
+      clojure.lang.IDeref
+      (deref [_] @@value)
+      clojure.lang.IFn
+      (invoke [this rows-user-id rows]
+        (if (= rows-user-id user-id)
+          @(swap! value #(if (realized? %) % (delay (enforced-sandboxes-for-user user-id rows))))
+          @this)))))
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *sandboxes-for-user*
   "Filled by `enforced-sandboxes-for-user`. Empty on OSS instances, or EE instances without the `sandboxes` feature."
   (delay nil))
 
 (defn sandboxes-for-user
-  "Derefs the *sandboxes-for-user* dynamic variable so it can be contained to this namespace"
-  []
-  @*sandboxes-for-user*)
-
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic ^:private *shared-group-ids-and-impersonations*
-  "Bound by [[with-shared-group-ids-and-impersonations]]: `{:user-id id, :value delay}`, or nil outside it."
-  nil)
-
-(defn do-with-shared-group-ids-and-impersonations
-  "Impl of [[with-shared-group-ids-and-impersonations]]."
-  [user-id thunk]
-  (binding [*shared-group-ids-and-impersonations* {:user-id user-id
-                                                   :value   (delay (user-group-ids-and-impersonations user-id))}]
-    (thunk)))
-
-(defmacro with-shared-group-ids-and-impersonations
-  "Runs `body` so that [[group-ids-and-impersonations-for-user]] of `user-id` reads the rows at most once in it, and
-  only when something asks. Bind it around one question, not a request: a change to a group membership or an
-  impersonation policy made inside `body` is not seen by a later read inside `body`."
-  [user-id & body]
-  `(do-with-shared-group-ids-and-impersonations ~user-id (fn [] ~@body)))
-
-(defn group-ids-and-impersonations-for-user
-  "[[user-group-ids-and-impersonations]] of the user with `user-id`. Read on every call, except inside
-  [[with-shared-group-ids-and-impersonations]] of the same user, which reads them once."
-  [user-id]
-  (let [{shared-user-id :user-id, shared :value} *shared-group-ids-and-impersonations*]
-    (if (and shared (= user-id shared-user-id))
-      @shared
-      (user-group-ids-and-impersonations user-id))))
+  "Derefs the *sandboxes-for-user* dynamic variable so it can be contained to this namespace. Given the user id and a
+  delay of the user's [[user-group-ids-and-impersonations]] (or nil), a request that has not computed the sandboxes
+  yet computes them from those rows."
+  ([]
+   @*sandboxes-for-user*)
+  ([user-id rows]
+   (let [cell *sandboxes-for-user*]
+     (if (and rows (ifn? cell))
+       (cell user-id rows)
+       @cell))))
 
 (defmacro with-relevant-permissions-for-user
   "Populates the per-function permission caches above (and `*sandboxes-for-user*`) for use by the cache-aware
@@ -908,7 +906,7 @@
              *db-permission-cache*     (atom {:db-ids #{} :perms {}})
              *all-db-permission-cache* (atom {})
              *perms-cache-misses-are-errors?* (or config/is-dev? config/is-test?)
-             *sandboxes-for-user*           (delay (enforced-sandboxes-for-user ~user-id))]
+             *sandboxes-for-user*           (sandboxes-cell ~user-id)]
      ~@body))
 
 ;;; ---------------------------------------- Fetching a user's permissions --------------------------------------------
