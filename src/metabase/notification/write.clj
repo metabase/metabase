@@ -215,6 +215,10 @@
     "a handler's inline template is not one of Metabase's internal templates"
     (not-any? internal-template? (:handlers (models/stored-notification->map notification))))
 
+  (no-internal-id []
+    "the write names no internal id, which only the notifications Metabase seeds carry"
+    (nil? (:internal_id (models/stored-notification->map notification))))
+
   ^::u.rec/permission
   (groups-admin-only []
                      "only an admin adds a permissions group as a recipient"
@@ -251,6 +255,7 @@
           ::creator-can-read-card    (fn [_] (tru "The new creator must be able to view the alert''s question."))
           ::payload-type-unchanged   (fn [_] (tru "You can''t change the type of a notification."))
           ::no-internal-templates    (fn [_] (tru "A destination can''t use one of Metabase''s internal templates."))
+          ::no-internal-id           (fn [_] (tru "A notification can''t set an internal id."))
           ::goal-line                (fn [_] (tru "A goal alert needs a goal line on the question''s chart."))}))
 
 (defn seal!

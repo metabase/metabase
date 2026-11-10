@@ -22,6 +22,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (comment tools.alert/keep-me)
@@ -532,3 +533,45 @@
                 (is (str/includes? text (str "\"permissions_group_id\":" admins)))
                 (is (not (str/includes? text member)))))))))))
 
+;;; --------------------------------------------------- internal id --------------------------------------------------
+
+(defn- stored-internal-id
+  "Notification `id`'s internal id as stored. The model's after-select drops `:internal_id`, so this reads the table."
+  [id]
+  (:internal_id (t2/query-one {:select [:internal_id] :from [:notification] :where [:= :id id]})))
+
+(deftest user-writes-name-no-internal-id-test
+  (testing "A write through the API names no internal_id, the key by which seeding finds its system notifications"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+          (let [iid      "system-event/not-seeded-yet"
+                handlers [(email-handler (user-recipient (mt/user->id :rasta)))]
+                url      #(format "notification/%d" %)
+                with-iid #(t2/exists? :model/Notification :internal_id iid)]
+            (testing "POST /api/notification"
+              (testing "control: an alert without an internal_id is created"
+                (mt/user-http-request :rasta :post 200 "notification" (alert-body card-id {:handlers handlers})))
+              (doseq [user [:rasta :crowberto]]
+                (testing user
+                  (let [before (alert-count card-id)]
+                    (mt/user-http-request user :post 400 "notification"
+                                          (assoc (alert-body card-id {:handlers handlers}) :internal_id iid))
+                    (is (= before (alert-count card-id)))
+                    (is (not (with-iid)))))))
+            (testing "POST /api/notification/send"
+              (with-no-delivery [sends]
+                (mt/user-http-request :rasta :post 400 "notification/send"
+                                      (assoc (alert-body card-id {:handlers handlers}) :internal_id iid))
+                (is (= 0 @sends))))
+            (testing "PUT /api/notification/:id"
+              (let [{id :id} (mt/user-http-request :rasta :post 200 "notification" (alert-body card-id {:handlers handlers}))]
+                (mt/user-http-request :rasta :put 400 (url id) (assoc (put-body :rasta id identity) :internal_id iid))
+                (is (nil? (stored-internal-id id)))
+                (testing "an update that names no internal_id keeps the stored one"
+                  (u.rec/with-unproven-write [:model/Notification] "test setup: a stored internal_id, which no API write sets"
+                    (t2/update! :model/Notification :id id {:internal_id iid}))
+                  (mt/user-http-request :rasta :put 200 (url id)
+                                        (update (put-body :rasta id identity)
+                                                :subscriptions (partial mapv #(assoc % :cron_schedule "0 0 10 * * ? *"))))
+                  (is (= iid (stored-internal-id id))))))))))))
