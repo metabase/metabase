@@ -131,9 +131,6 @@
             {:keys [error]} (metabot-create-alert! user-id card-id)]
         (is (some? error))
         (is (= before (slack-handler-count card-id)))))
-    ;; No case for MCP `alert_write` update: it refuses every non-admin update today, because its write check
-    ;; reads the payload's card id from a notification row fetched without its payload. A refusal there would
-    ;; not show the Slack check.
     (testing "MCP alert_write create"
       (let [before (slack-handler-count card-id)]
         (is (:error? (mcp-alert-write! user-id {:method        "create"
@@ -141,7 +138,16 @@
                                                 :schedule      {:schedule_type "daily" :schedule_hour 9}
                                                 :channel       "slack"
                                                 :slack_channel "#data-team"})))
-        (is (= before (slack-handler-count card-id)))))))
+        (is (= before (slack-handler-count card-id)))))
+    (testing "MCP alert_write update"
+      (let [{id :id} (mt/user-http-request user-id :post 200 "notification"
+                                           (alert-body card-id [(email-handler (user-recipient user-id))]))]
+        (testing "premise: the user may make another update of their own alert"
+          (let [{:keys [error? text]} (mcp-alert-write! user-id {:method "update" :id id :condition {:send_once true}})]
+            (is (not error?) text)))
+        (let [before (slack-handler-count card-id)]
+          (is (:error? (mcp-alert-write! user-id {:method "update" :id id :channel "slack" :slack_channel "#data-team"})))
+          (is (= before (slack-handler-count card-id))))))))
 
 ;;; ---------------------------------------------------- Slack ----------------------------------------------------
 
@@ -250,7 +256,22 @@
         (testing "no recipient row is written"
           (is (= before (recipient-row-count hidden-id))))
         (testing "the response does not name the hidden user's email"
-          (is (not (str/includes? (str text) (:email hidden)))))))))
+          (is (not (str/includes? (str text) (:email hidden)))))))
+    (testing "MCP alert_write update"
+      (let [{id :id} (mt/user-http-request writer-id :post 200 "notification"
+                                           (alert-body card-id [(email-handler (user-recipient writer-id))]))]
+        (testing "premise: the writer may make another update of their own alert"
+          (let [{:keys [error? text]} (mcp-alert-write! writer-id {:method "update" :id id :condition {:send_once true}})]
+            (is (not error?) text)))
+        (let [before                (recipient-row-count hidden-id)
+              {:keys [error? text]} (mcp-alert-write! writer-id {:method     "update"
+                                                                 :id         id
+                                                                 :recipients [writer-id hidden-id]})]
+          (is error?)
+          (testing "no recipient row is written"
+            (is (= before (recipient-row-count hidden-id))))
+          (testing "the response does not name the hidden user's email"
+            (is (not (str/includes? (str text) (:email hidden))))))))))
 
 (deftest tenant-user-cannot-add-another-tenants-user-test
   (testing "A tenant user cannot add a user of another tenant as a recipient, and is not shown that user's row"
