@@ -1,18 +1,13 @@
 (ns metabase.util.recognitum.malli
-  "Malli and recognitum together.
-
-  - [[defproven]]: `rec/defproven` with a Malli schema on any field.
-  - [[defn]]: `defn` whose parameters may name a type, asserted on every call."
-  (:refer-clojure :exclude [defn])
+  "Malli and recognitum together: [[defproven]] is `rec/defproven` with a Malli schema on any field."
   (:require
-   [clojure.core :as core]
    [malli.error :as me]
    [metabase.util.malli.registry :as mr]
    [recognitum.core :as rec]))
 
 (set! *warn-on-reflection* true)
 
-(core/defn schema-check
+(defn schema-check
   "`true` when `value` fits `schema`, else the humanized explanation."
   [schema value]
   (or (mr/validate schema value)
@@ -94,60 +89,3 @@
   (let [parsed (parse-fields fields)]
     `(rec/defproven ~type-name ~(mapv first parsed)
        ~@(rewrite-clauses clauses (into {} (filter second) parsed)))))
-
-;;; ----------------------------------------------- Gates -----------------------------------------------
-
-(core/defn check-instance!
-  "`x` when it is an instance of `cls`, else throws a 500 that says `what` (the function) refused it."
-  [^Class cls x what]
-  (if (instance? cls x)
-    x
-    (throw (ex-info (format "%s takes a %s, not %s" what (.getName cls)
-                            (cond
-                              (rec/draft? x) "a draft: seal it with rec/seal"
-                              (map? x)       "a plain map"
-                              :else          (pr-str (type x))))
-                    {:status-code 500
-                     :type        (.getName cls)}))))
-
-(core/defn- gate-arity
-  "One arity, `([params] body...)`, with each `x :- Type` or `xs :- [:sequential Type]` parameter asserted before the
-  body and its schema removed."
-  [what [params & body]]
-  (let [[pre body] (if (and (map? (first body)) (next body)) [(first body) (rest body)] [nil body])
-        [params checks]
-        (loop [[p & more] params, out [], checks []]
-          (cond
-            (nil? p)
-            [out checks]
-
-            (= :- (first more))
-            (let [schema (second more)
-                  many?  (and (vector? schema) (= :sequential (first schema)) (= 2 (count schema)))
-                  type   (if many? (second schema) schema)]
-              (when-not (and (symbol? p) (symbol? type))
-                (throw (ex-info (str what ": `:-` takes a type, as in [x :- Type] or [xs :- [:sequential Type]], not "
-                                     (pr-str [p :- schema]))
-                                {:param p})))
-              (recur (nnext more)
-                     (conj out p)
-                     (conj checks (if many?
-                                    `(run! #(check-instance! ~type % ~what) ~p)
-                                    `(check-instance! ~type ~p ~what)))))
-
-            :else
-            (recur more (conj out p) checks)))]
-    `(~params ~@(when pre [pre]) ~@checks ~@body)))
-
-(defmacro defn
-  "`defn` whose parameters may name a type: `[row :- RecipientRow]` or `[rows :- [:sequential RecipientRow]]`. Each
-  such argument is asserted to be an instance of the type, on every call, before the body runs; anything else is a
-  500."
-  {:arglists '([name doc-string? attr-map? [params*] body]
-               [name doc-string? attr-map? ([params*] body) +])}
-  [fname & more]
-  (let [what        (str (ns-name *ns*) "/" fname)
-        [head more] (split-with #(not (or (vector? %) (seq? %))) more)
-        arities     (if (vector? (first more)) [more] more)]
-    `(core/defn ~fname ~@head
-       ~@(mapv #(gate-arity what %) arities))))
