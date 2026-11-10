@@ -58,6 +58,19 @@
     (throw (ex-info "with-unproven-write takes its reason as a literal string" {:reason reason})))
   `(do-with-unproven-write ~models (fn [] ~@body)))
 
+(defn check-instance!
+  "`x` when it is an instance of `cls`; otherwise throws a 500."
+  [^Class cls x]
+  (if (instance? cls x)
+    x
+    (throw (ex-info (format "Expected a %s, not %s" (.getName cls)
+                            (cond
+                              (rec/draft? x) "a draft: seal it with rec/seal"
+                              (nil? x)       "nil"
+                              :else          (str "a " (.getName (class x)))))
+                    {:status-code 500
+                     :type        (.getName cls)}))))
+
 (defn write!
   "Write the rows of `sealed`, a sealed value of a type that [[Write]] is extended to, and return what its method
   returns. While the method runs, the thread may write the proven models that `sealed`'s type proves. Throws a 500

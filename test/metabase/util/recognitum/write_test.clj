@@ -52,6 +52,15 @@
              (u.rec/write! (sealed Note)))))
     (is (= #{} @#'u.rec/*open-models*))))
 
+(deftest check-instance!-test
+  (testing "control: a value of the class is returned"
+    (let [note (sealed Note)]
+      (is (identical? note (u.rec/check-instance! Note note)))))
+  (testing "a sealed value of another type, a draft, a plain map and nil are refused with a 500"
+    (doseq [x [(sealed Memo) (assoc (rec/draft Note) ::id 1) {::id 1} nil]]
+      (is (= {:status-code 500 :type (.getName Note)}
+             (thrown-data #(u.rec/check-instance! Note x)))))))
+
 (deftest write-extenders-are-recognitum-types-test
   (testing "every class that `u.rec/Write` is extended to is a recognitum type"
     (doseq [ns-sym (ns.find/find-namespaces (classpath/system-classpath))
