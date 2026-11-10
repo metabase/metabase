@@ -19,7 +19,10 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.recognitum :as u.rec]
-   [toucan2.core :as t2]))
+   [recognitum.core :as rec]
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.write CreatorChanges)))
 
 (use-fixtures :once (fixtures/initialize :test-users-personal-collections :notifications))
 
@@ -84,29 +87,49 @@
     (is (= "Not found."
            (mt/user-http-request :crowberto :get (format "notification/%d" Integer/MAX_VALUE))))))
 
+(defn- refusal
+  "The status code and message of the `ExceptionInfo` that `thunk` throws, or `:no-throw`."
+  [thunk]
+  (try (thunk) :no-throw
+       (catch clojure.lang.ExceptionInfo e
+         [(:status-code (ex-data e)) (ex-message e)])))
+
 (deftest write-functions-take-sealed-writes-test
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp [:model/Card {card-id :id} {}]
       (mt/with-current-user (mt/user->id :crowberto)
-        (let [draft (api.notification/create-draft
-                     {:payload_type  :notification/card
+        (let [actor  (models.notification/current-viewer)
+              body   {:payload_type  :notification/card
                       :creator_id    (mt/user->id :crowberto)
                       :payload       {:card_id card-id}
                       :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
                       :handlers      [{:channel_type :channel/email
                                        :recipients   [{:type    :notification-recipient/user
                                                        :user_id (mt/user->id :crowberto)}]}]}
-                     (models.notification/current-viewer))]
-          (testing "a draft of a write is refused"
-            (is (thrown-with-msg? AssertionError #"instance\? NotificationWrite"
-                                  (api.notification/create-notification! draft)))
-            (is (thrown-with-msg? AssertionError #"instance\? NotificationWrite"
-                                  (api.notification/send-unsaved-notification! draft)))
+              draft  (api.notification/create-draft body actor)
+              create (u.rec/seal! draft notification.write/messages)]
+          (testing "a draft of a write, or a sealed value of another write type, is refused with a 500"
+            (is (= [500 "Expected a metabase.notification.write.NotificationWrite, not a draft: seal it with rec/seal"]
+                   (refusal #(api.notification/create-notification! draft))
+                   (refusal #(api.notification/send-unsaved-notification! draft))))
+            (is (= [500 "Expected a metabase.notification.write.NotificationWrite, not a metabase.notification.write.CreatorChanges"]
+                   (refusal #(api.notification/create-notification!
+                              (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes []))))))
             (is (not (t2/exists? :model/NotificationCard :card_id card-id))))
-          (testing "control: the sealed write is created"
-            (is (= card-id (-> (api.notification/create-notification! (u.rec/seal! draft notification.write/messages))
-                               :payload
-                               :card_id)))))))))
+          (testing "a write of a new notification is refused as an update"
+            (is (= [500 "Expected a write of an existing notification, not of a new one"]
+                   (refusal #(api.notification/update-notification! create))))
+            (is (not (t2/exists? :model/NotificationCard :card_id card-id))))
+          (let [created (testing "control: the sealed write is created"
+                          (u/prog1 (api.notification/create-notification! create)
+                            (is (= card-id (-> <> :payload :card_id)))))
+                update  (u.rec/seal! (api.notification/update-draft body (:id created) actor) notification.write/messages)]
+            (testing "a write of an existing notification is refused as a create and as an unsaved send"
+              (is (= [500 "Expected a write of a new notification, not of an existing one"]
+                     (refusal #(api.notification/create-notification! update))))
+              (is (= [500 "Expected a write of a new notification, not of an existing one"]
+                     (refusal #(api.notification/send-unsaved-notification! update))))
+              (is (= 1 (t2/count :model/NotificationCard :card_id card-id))))))))))
 
 (deftest create-simple-card-notification-test
   (mt/with-model-cleanup [:model/Notification]

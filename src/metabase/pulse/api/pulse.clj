@@ -106,11 +106,21 @@
   (check-card-refs! (:cards pulse))
   (pulse.write/write-draft actor (update pulse :cards #(mapv models.pulse/card->ref %)) nil (:channels pulse)))
 
+(defn- check-write!
+  "Throws a 500 unless `write` is a sealed [[SubscriptionWrite]] that has an existing subscription iff `existing?`."
+  [write existing?]
+  (u.rec/check-instance! SubscriptionWrite write)
+  (when-not (= existing? (some? (pulse.write/existing write)))
+    (throw (ex-info (if existing?
+                      "Expected a write of an existing subscription, not of a new one"
+                      "Expected a write of a new subscription, not of an existing one")
+                    {:status-code 500}))))
+
 (defn create-pulse!
   "Create the subscription of `write`, a sealed [[SubscriptionWrite]] with no existing subscription, publish the create
-  events, and return the new subscription."
+  events, and return the new subscription. Throws a 500 for any other `write`."
   [write]
-  {:pre [(instance? SubscriptionWrite write) (nil? (pulse.write/existing write))]}
+  (check-write! write false)
   (let [stored (pulse.write/stored write)]
     (t2/with-transaction [_conn]
       ;; Adding a new pulse at `collection_position` could cause other pulses in this collection to change position,
@@ -269,9 +279,9 @@
 
 (defn update-pulse!
   "Write the update of `write`, a sealed [[SubscriptionWrite]] with an existing subscription, publish the update event,
-  and return the updated subscription."
+  and return the updated subscription. Throws a 500 for any other `write`."
   [write]
-  {:pre [(instance? SubscriptionWrite write) (some? (pulse.write/existing write))]}
+  (check-write! write true)
   (let [existing (pulse.write/existing write)
         stored   (pulse.write/stored write)
         id       (:id existing)]
@@ -285,9 +295,10 @@
       (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*}))))
 
 (defn send-test-pulse!
-  "Send the subscription of `test`, a sealed [[TestSend]], once and without storing it."
+  "Send the subscription of `test`, a sealed [[TestSend]], once and without storing it. Throws a 500 for anything
+  else."
   [test]
-  {:pre [(instance? TestSend test)]}
+  (u.rec/check-instance! TestSend test)
   (notification/with-default-options {:notification/sync? true}
     (pulse.send/send-pulse! (pulse.write/tested-pulse test))))
 

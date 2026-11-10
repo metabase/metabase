@@ -157,11 +157,21 @@
    actor        :- ::models.notification/Viewer]
   (notification.write/write-draft actor notification nil))
 
+(defn- check-write!
+  "Throws a 500 unless `write` is a sealed [[NotificationWrite]] that has an existing notification iff `existing?`."
+  [write existing?]
+  (u.rec/check-instance! NotificationWrite write)
+  (when-not (= existing? (some? (notification.write/existing write)))
+    (throw (ex-info (if existing?
+                      "Expected a write of an existing notification, not of a new one"
+                      "Expected a write of a new notification, not of an existing one")
+                    {:status-code 500}))))
+
 (defn create-notification!
   "Create the notification of `write`, a sealed [[NotificationWrite]] with no existing notification. Email its added
-  recipients, publish the create event, and return the notification hydrated."
+  recipients, publish the create event, and return the notification hydrated. Throws a 500 for any other `write`."
   [write]
-  {:pre [(instance? NotificationWrite write) (nil? (notification.write/existing write))]}
+  (check-write! write false)
   (let [notification (models.notification/hydrate-notification (u.rec/write! write))]
     (when (card-notification? notification)
       (send-you-were-added-card-notification-email! notification))
@@ -261,9 +271,9 @@
 
 (defn update-notification!
   "Write `write`, a sealed [[NotificationWrite]] of an existing notification, with post-update side effects, and
-  return the updated hydrated notification."
+  return the updated hydrated notification. Throws a 500 for any other `write`."
   [write]
-  {:pre [(instance? NotificationWrite write) (some? (notification.write/existing write))]}
+  (check-write! write true)
   (let [existing-notification (notification.write/existing write)]
     (u.rec/write! write)
     (u/prog1 (get-notification (:id existing-notification))
@@ -319,9 +329,9 @@
 
 (defn send-unsaved-notification!
   "Send the notification of `write`, a sealed [[NotificationWrite]] with no existing notification, without storing
-  it."
+  it. Throws a 500 for any other `write`."
   [write]
-  {:pre [(instance? NotificationWrite write) (nil? (notification.write/existing write))]}
+  (check-write! write false)
   (notification/send-notification!
    (promote-to-t2-instance (models.notification/stored-notification->map (notification.write/stored write)))
    :notification/sync? true))

@@ -9,10 +9,15 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.models :as models.notification]
    [metabase.pulse.api :as pulse.api]
+   ;; `send-test-pulse!` is not exported by `metabase.pulse.api`
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
+   [metabase.pulse.api.pulse :as api.pulse]
    [metabase.pulse.db.write]
    [metabase.pulse.stored :as stored]
    [metabase.pulse.test-util :as pulse.test-util]
+   [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
    [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
@@ -283,6 +288,13 @@
             (is (= 200 (:status (request :rasta :post "pulse/test"
                                          (subscription-body dash-id card-id [(daily-email-channel [{:id rasta :email "rasta@metabase.com"}])])))))))))))
 
+(defn- refusal
+  "The status code and message of the `ExceptionInfo` that `thunk` throws, or `:no-throw`."
+  [thunk]
+  (try (thunk) :no-throw
+       (catch clojure.lang.ExceptionInfo e
+         [(:status-code (ex-data e)) (ex-message e)])))
+
 (deftest writes-take-sealed-write-values-test
   (testing "A write refuses a plain map, and a stored subscription alone"
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"write! takes a sealed value, not an unsealed"
@@ -290,11 +302,32 @@
     (is (thrown-with-msg? IllegalArgumentException #"No implementation of method: :-write!"
                           (u.rec/write! (u.rec/seal! (stored/stored-pulse-draft {:creator_id 1 :name "A" :cards [] :channels []})
                                                      stored/messages))))
-    (is (thrown-with-msg? AssertionError #"instance\? SubscriptionWrite"
-                          (pulse.api/create-pulse! {})))
     (testing "control: a sealed value is written"
       (with-dashboard [dash-id card-id _]
-        (is (pos-int? (:id (pulse.test-util/create-pulse! (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :rasta)}])])))))))))
+        (is (pos-int? (:id (pulse.test-util/create-pulse! (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :rasta)}])]))))))))
+  (testing "The API functions refuse with a 500 a value that is not a sealed write of the kind they take"
+    (with-dashboard [dash-id card-id _]
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [actor   (models.notification/current-viewer)
+              body    (assoc (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :rasta)}])])
+                             :creator_id (mt/user->id :rasta))
+              create  (pulse.write/seal! (pulse.api/create-draft body actor))
+              stored  #(t2/count :model/Pulse :name (:name body))]
+          (is (= [500 "Expected a metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
+                 (refusal #(pulse.api/create-pulse! {}))))
+          (is (= [500 "Expected a write of an existing subscription, not of a new one"]
+                 (refusal #(pulse.api/update-pulse! create))))
+          (is (= [500 "Expected a metabase.pulse.write.TestSend, not a metabase.pulse.write.SubscriptionWrite"]
+                 (refusal #(api.pulse/send-test-pulse! create))))
+          (is (zero? (stored)))
+          (testing "control: the sealed write of a new subscription is created"
+            (let [pulse  (pulse.api/create-pulse! create)
+                  update (pulse.write/seal! (pulse.api/update-draft (:id pulse) {:name "renamed"} actor))]
+              (is (= 1 (stored)))
+              (testing "a write of an existing subscription is refused as a create"
+                (is (= [500 "Expected a write of a new subscription, not of an existing one"]
+                       (refusal #(pulse.api/create-pulse! update))))
+                (is (= 1 (stored)))))))))))
 
 (deftest stored-subscription-is-written-as-sealed-test
   (testing "The recipients and the schedule of a subscription are the ones of its sealed value"
