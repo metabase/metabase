@@ -171,17 +171,24 @@
        (remove empty?)
        (mapv vec)))
 
+           maybe-complete (if (last-word-complete? tokens) complete-last-word identity)]
+       (->> tokens
+            (partition-by #{"or"})
+            (remove #(= (first %) "or"))
+
 (defn to-tsquery-expr
   "Given the user input, construct a query in the Postgres tsvector query language."
   [input]
   (str
    (when input
      (let [trimmed        (str/trim input)
-           complete?      (not (str/ends-with? trimmed "\""))
+           tokens         (->> (str/replace trimmed "\\" "\\\\")
+                               split-preserving-quotes
+                               (remove str/blank?))
            ;; The prefix serves search as you type. metabase#88181 measured other prefix rules for Metabot; see it
            ;; before changing this.
            ;; TODO: decide per context whether to complete at all.
-           maybe-complete (if complete? complete-last-word identity)]
+           maybe-complete (if (last-word-complete? tokens) complete-last-word identity)]
        (->> (str/replace trimmed "\\" "\\\\")
             search-clauses
             (map process-clause)
