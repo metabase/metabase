@@ -236,49 +236,6 @@
                           (true? (:is_superuser actor))
                           (boolean (perms/current-user-has-application-permissions? :subscription)))))
 
-;;; ------------------------------------------------ Test send ------------------------------------------------
-
-(rec/defproven TestSend [actor pulse]
-  models.notification/acting
-  (actor [] actor)
-
-  delivery/delivery
-  (actor [] actor)
-  (destinations [] (destinations pulse))
-  (existing-destinations [] nil)
-
-  delivery/emails
-  (added-emails [] (delivery/added-emails (destinations pulse) nil))
-
-  subscription-content
-  (actor [] actor)
-  (claimed-emails [] (claimed-emails (:channels pulse)))
-  (added-cards [] (set (card-keys pulse)))
-  (added-parameters [] (set (parameter-ids pulse)))
-  (dashboard-id [] (:dashboard_id pulse))
-
-  rec/checks
-  (actor [] (and (map? actor) (pos-int? (:id actor))))
-  (pulse [] (map? pulse))
-
-  ^::u.rec/permission
-  (may-subscribe []
-                 "the actor holds the permission to subscribe"
-                 (boolean (models.notification/may-subscribe?))))
-
-;;; ------------------------------------------ Change of an address list ------------------------------------------
-
-(rec/defproven ChannelEmailChange [channel-id before after]
-  delivery/emails
-  (added-emails [] (vec (sort (delivery/added identity after before))))
-
-  rec/checks
-  (channel-id [] (pos-int? channel-id))
-  (before [] (every? string? before))
-  (after [] (every? string? after)))
-
-;;; ---------------------------------------------------- Drafts ----------------------------------------------------
-
 (def messages
   "Translated messages for the checks of [[SubscriptionWrite]], [[TestSend]], [[ChannelEmailChange]] and the stored
   subscription types, by check id: each a fn of the check's failure data."
@@ -310,14 +267,6 @@
          ::existing       existing
          ::claimed-emails (claimed-emails request-channels)))
 
-(defn test-draft
-  "A draft of `actor`'s [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id (placeholder
-  and iframe cards) have no card to check."
-  [actor pulse]
-  (assoc (rec/draft TestSend)
-         ::actor actor
-         ::pulse pulse))
-
 (defn seal!
   "The sealed value of `draft`, a draft of [[SubscriptionWrite]] or [[TestSend]]. Throws an HTTP error when a check
   fails."
@@ -339,15 +288,64 @@
   [write]
   (::stored write))
 
+(defn existing
+  "The existing subscription `write` replaces, or nil when `write` creates one."
+  [write]
+  (::existing write))
+
+;;; ------------------------------------------------ Test send ------------------------------------------------
+
+(rec/defproven TestSend [actor pulse]
+  models.notification/acting
+  (actor [] actor)
+
+  delivery/delivery
+  (actor [] actor)
+  (destinations [] (destinations pulse))
+  (existing-destinations [] nil)
+
+  delivery/emails
+  (added-emails [] (delivery/added-emails (destinations pulse) nil))
+
+  subscription-content
+  (actor [] actor)
+  (claimed-emails [] (claimed-emails (:channels pulse)))
+  (added-cards [] (set (card-keys pulse)))
+  (added-parameters [] (set (parameter-ids pulse)))
+  (dashboard-id [] (:dashboard_id pulse))
+
+  rec/checks
+  (actor [] (and (map? actor) (pos-int? (:id actor))))
+  (pulse [] (map? pulse))
+
+  ^::u.rec/permission
+  (may-subscribe []
+                 "the actor holds the permission to subscribe"
+                 (boolean (models.notification/may-subscribe?))))
+
+(defn test-draft
+  "A draft of `actor`'s [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id (placeholder
+  and iframe cards) have no card to check."
+  [actor pulse]
+  (assoc (rec/draft TestSend)
+         ::actor actor
+         ::pulse pulse))
+
 (defn tested-pulse
   "The subscription that the [[TestSend]] `send` sends."
   [send]
   (::pulse send))
 
-(defn existing
-  "The existing subscription `write` replaces, or nil when `write` creates one."
-  [write]
-  (::existing write))
+;;; ------------------------------------------ Change of an address list ------------------------------------------
+
+(rec/defproven ChannelEmailChange [channel-id before after]
+  delivery/emails
+  (added-emails [] (vec (sort (delivery/added identity after before))))
+
+  rec/checks
+  (channel-id [] (pos-int? channel-id))
+  (before [] (every? string? before))
+  (after [] (every? string? after)))
 
 (defn email-change
   "The sealed [[ChannelEmailChange]] of the channel `channel-id` from the addresses `before` to `after`. Throws an
