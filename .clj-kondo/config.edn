@@ -87,7 +87,11 @@
                                                                        :model/PulseCard                metabase.pulse.db.write
                                                                        :model/PulseChannel             metabase.pulse.db.write
                                                                        :model/PulseChannelRecipient    metabase.pulse.db.write}
-                                                              :opening-namespaces #{}}
+                                                              :opening-namespaces #{metabase-enterprise.audit-app.db
+                                                                                    metabase.api.db
+                                                                                    metabase.collections.db
+                                                                                    metabase.notification.db
+                                                                                    metabase.pulse.db}}
   ;; App-DB query hygiene: a value reaching a value slot unmarked, and a query written as
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
