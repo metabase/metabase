@@ -105,9 +105,12 @@
   "Fetch an alert by ID"
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (-> (notification.api/get-notification id)
-      api/read-check
-      notification->pulse))
+  (->> (notification.api/get-notification id)
+       api/read-check
+       vector
+       (models.notification/filter-visible-recipients (models.notification/current-viewer))
+       first
+       notification->pulse))
 
 (api.macros/defendpoint :delete "/:id/subscription" :- ::api/generic-204-no-content
   "For users to unsubscribe themselves from the given alert."

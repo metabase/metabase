@@ -325,6 +325,16 @@
                           (filter #(= id (:id %)))
                           first
                           recipient-user-ids))))
+            (testing "GET /api/alert/:id (deprecated)"
+              (let [alert-recipient-ids (fn [user]
+                                          (->> (mt/user-http-request user :get 200 (format "alert/%d" id))
+                                               :channels
+                                               (mapcat :recipients)
+                                               (keep :id)
+                                               set))]
+                (testing "control: an admin sees both recipients"
+                  (is (= #{rasta-id bob-id} (alert-recipient-ids :crowberto))))
+                (is (= #{rasta-id} (alert-recipient-ids :rasta)))))
             (testing "MCP get_content"
               (testing "control: an admin's read names the tenant user"
                 (let [{:keys [error? text]} (mcp-get-alert (mt/user->id :crowberto) id)]
