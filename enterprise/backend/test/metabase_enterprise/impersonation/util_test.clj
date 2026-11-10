@@ -137,6 +137,20 @@
             (binding [api/*current-user-id* other-id]
               (perms/sandboxed-or-impersonated-user?))
             (is (empty? (perms/sandboxes-for-user)))))))
+    (testing (str "a call while the current user id names a user with no sandboxes does not empty the block user's"
+                  " enforced sandboxes")
+      (met/with-gtaps-for-user! :rasta {:gtaps {:venues {}}}
+        (mt/with-temp [:model/User {other-id :id} {}]
+          (testing "premise: Rasta's sandbox is enforced"
+            (request/with-current-user (mt/user->id :rasta)
+              (is (= 1 (count (perms/sandboxes-for-user))))))
+          (testing "premise: the other user has no sandbox"
+            (request/with-current-user other-id
+              (is (empty? (perms/sandboxes-for-user)))))
+          (request/with-current-user (mt/user->id :rasta)
+            (binding [api/*current-user-id* other-id]
+              (perms/sandboxed-or-impersonated-user?))
+            (is (= 1 (count (perms/sandboxes-for-user))))))))
     (testing "an admin: nothing is read"
       (with-impersonations-for-user! :crowberto {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
                                                  :attributes     {"KEY" "VAL"}}
