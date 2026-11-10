@@ -158,7 +158,7 @@
 (mu/defn archive-pulse!
   "Archive the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse]
-  ;; a row type checks only that `archived` is a boolean, so a status-only update needs no row value
+  ;; a stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value
   #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Pulse :id pulse-id {:archived true}))
 
@@ -257,7 +257,7 @@
   "Set the enabled flag of the PulseChannels of the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse
    enabled? :- :boolean]
-  ;; a row type checks only that `enabled` is a boolean, so a status-only update needs no row value
+  ;; a stored subscription checks only that `enabled` is a boolean, so a status-only update needs no sealed value
   #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/PulseChannel :pulse_id pulse-id {:enabled enabled?}))
 

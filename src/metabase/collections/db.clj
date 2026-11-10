@@ -360,7 +360,7 @@
   records only that the user deleted them."
   [collection-ids :- [:sequential ::lib.schema.id/collection]
    archived?      :- :boolean]
-  ;; a row type checks only that `archived` is a boolean, so a status-only update needs no row value
+  ;; a stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value
   #_{:clj-kondo/ignore [:metabase/unproven-write]}
   (t2/update! :model/Pulse {:collection_id [:in collection-ids] :dashboard_id nil} {:archived archived?}))
 

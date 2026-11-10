@@ -2,26 +2,63 @@
   (:require
    [clojure.test :refer :all]
    [metabase.pulse.stored :as stored]
+   [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]))
 
 (defn- passes? [draft]
   (true? (rec/check draft rec/every)))
 
 (deftest ^:parallel not-null-columns-refuse-nil-test
-  (testing "a column the app DB declares NOT NULL refuses nil in a row value"
-    (testing "control: a card row with a card id"
-      (is (passes? (stored/card-row-draft {:card_id 1 :position 0}))))
-    (testing "a card row without a card id"
-      (is (not (passes? (stored/card-row-draft {:card_id nil :position 0})))))
-    (let [channel {:channel_type "email" :schedule_type "hourly" :enabled true :recipients []}
-          pulse   {:creator_id 1 :name "A subscription" :cards [] :channels [channel]}
-          row     (fn [p] (::stored/pulse (stored/stored-pulse-draft p)))
-          channel-row (fn [c] (::stored/channel (first (::stored/channels (stored/stored-pulse-draft
-                                                                           (assoc pulse :channels [c]))))))]
-      (testing "control: a subscription row and a channel row"
-        (is (passes? (row pulse)))
-        (is (passes? (channel-row channel))))
-      (testing "a subscription row without a creator"
-        (is (not (passes? (row (assoc pulse :creator_id nil))))))
-      (testing "a channel row whose enabled flag is nil"
-        (is (not (passes? (channel-row (assoc channel :enabled nil)))))))))
+  (testing "a column the app DB declares NOT NULL refuses nil"
+    (let [card    {:card_id 1 :dashboard_card_id 2 :position 0}
+          channel {:channel_type "email" :schedule_type "hourly" :enabled true :recipients []}
+          pulse   {:creator_id 1 :name "A subscription" :cards [{:id 1}] :channels [channel]}]
+      (testing "control: a card the dashboard-update event adds, and a subscription"
+        (is (passes? (stored/synced-card-draft card)))
+        (is (passes? (stored/stored-pulse-draft pulse))))
+      (testing "a card the dashboard-update event adds without a card id"
+        (is (not (passes? (stored/synced-card-draft (assoc card :card_id nil))))))
+      (testing "a subscription card without a card id"
+        (is (not (passes? (stored/stored-pulse-draft (assoc pulse :cards [{:id nil}]))))))
+      (testing "a subscription without a creator"
+        (is (not (passes? (stored/stored-pulse-draft (assoc pulse :creator_id nil))))))
+      (testing "a channel whose enabled flag is nil"
+        (is (not (passes? (stored/stored-pulse-draft (assoc pulse :channels [(assoc channel :enabled nil)]))))))
+      (testing "a recipient without a user id"
+        (is (not (passes? (assoc-in (stored/stored-pulse-draft pulse)
+                                    [::stored/pulse :channels 0 :recipients]
+                                    [{:user_id nil}]))))))))
+
+(defn- refusal
+  "The status code and message of the refusal of `pulse`, a subscription in the API's shape, or nil when it seals."
+  [pulse]
+  (try (rec/seal (stored/stored-pulse-draft pulse))
+       nil
+       (catch clojure.lang.ExceptionInfo e
+         (let [e (u.rec/report->ex-info (ex-data e) stored/messages)]
+           [(:status-code (ex-data e)) (ex-message e)]))))
+
+(deftest ^:parallel stored-pulse-rules-test
+  (let [channel {:channel_type "email" :schedule_type "daily" :schedule_hour 9 :enabled true :recipients [{:id 1}]}
+        pulse   {:creator_id 1 :name "A subscription" :cards [{:id 1}] :channels [channel]}
+        with    (fn [k v] (assoc pulse :channels [(assoc channel k v)]))]
+    (testing "control: a subscription that fits every rule"
+      (is (nil? (refusal pulse))))
+    (testing "each column fits its entry in the table schema"
+      (is (= [400 "Invalid subscription: cards 0: include_csv: should be a boolean"]
+             (refusal (assoc pulse :cards [{:id 1 :include_csv "yes"}])))))
+    (testing "the required columns are present"
+      (is (= [400 "Invalid subscription: name: missing required key"]
+             (refusal (dissoc pulse :name)))))
+    (testing "a key that is not a column is dropped from the draft, and refused in the stored value"
+      (is (nil? (refusal (assoc pulse :created_at "x" :cards [{:id 1 :name "a card"}]))))
+      (is (not (passes? (assoc-in (stored/stored-pulse-draft pulse) [::stored/pulse :cards 0 :name] "a card")))))
+    (testing "the name is not blank"
+      (is (= [400 "The subscription needs a name."] (refusal (assoc pulse :name " ")))))
+    (testing "the channel type is known"
+      (is (= [400 "A destination has an unknown type."] (refusal (with :channel_type "pigeon")))))
+    (testing "the schedule type is known"
+      (is (= [400 "A schedule has an unknown type."] (refusal (with :schedule_type "yearly")))))
+    (testing "the schedule has the fields its type needs"
+      (is (= [400 "The schedule is missing a field its type needs."] (refusal (with :schedule_type "weekly"))))
+      (is (nil? (refusal (assoc pulse :channels [(assoc channel :schedule_type "weekly" :schedule_day "mon")])))))))

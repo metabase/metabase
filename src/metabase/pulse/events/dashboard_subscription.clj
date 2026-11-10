@@ -35,7 +35,7 @@
   "Add the cards `cards` to the subscription `pulse-id`. When a card fails a check, log it and add none of `cards`."
   [pulse-id cards]
   (try
-    (pulse.db.write/add-pulse-cards! pulse-id (u.rec/seal-all! (mapv stored/card-row-draft cards) stored/messages))
+    (pulse.db.write/add-pulse-cards! pulse-id (u.rec/seal-all! (mapv stored/synced-card-draft cards) stored/messages))
     (catch clojure.lang.ExceptionInfo e
       (if (failed-check? e)
         (log/warnf "Not adding cards to subscription %s: %s" pulse-id (ex-message e))
@@ -60,13 +60,7 @@
                                    (for [[[card-id dashcard-id] position] (map vector
                                                                                card-id->dashcard-id
                                                                                (positions-for pulse-id))]
-                                     {:card_id           card-id
-                                      :dashboard_card_id dashcard-id
-                                      :position          position
-                                      :include_csv       false
-                                      :include_xls       false
-                                      :format_rows       false
-                                      :pivot_results     false}))]
+                                     {:card_id card-id :dashboard_card_id dashcard-id :position position}))]
         (t2/with-transaction [_conn]
           (binding [models.pulse/*allow-moving-dashboard-subscriptions* true]
             ;; TODO we probably don't need this anymore

@@ -161,7 +161,7 @@
 
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
-  (stored [] (u.rec/sealed-row-of? StoredPulse stored))
+  (stored [] (instance? StoredPulse stored))
   (existing [] (or (nil? existing) (map? existing)))
   (claimed-emails [] (map? claimed-emails))
 
@@ -286,7 +286,7 @@
   [pulse existing request-channels]
   (assoc (rec/draft SubscriptionWrite)
          ::actor          (models.notification/current-viewer)
-         ::stored         (u.rec/seal-all! (stored/stored-pulse-draft pulse) messages)
+         ::stored         (u.rec/seal! (stored/stored-pulse-draft pulse) messages)
          ::existing       existing
          ::claimed-emails (claimed-emails request-channels)))
 

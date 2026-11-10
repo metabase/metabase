@@ -1,159 +1,146 @@
 (ns metabase.pulse.stored
-  "The sealed values of a dashboard subscription as it is stored. A row type describes one row of a pulse table: its
-  fields are the columns that writers set, and its checks read only the row and reference data, so a row that a
-  writer stored before cannot fail them. [[StoredPulse]] is a whole subscription: its row, its card rows, and its
-  channels, each with its recipient rows. Production code inserts and updates these tables only in the gates of
-  [[metabase.pulse.db.write]] (lint: `:metabase/unproven-write`), except the status-only updates of `archived` and
-  `enabled`."
+  "The sealed values of a dashboard subscription as it is stored. [[StoredPulse]] holds a whole subscription as nested
+  maps in the shape of its tables: the Pulse columns, `:cards` (card rows), and `:channels` (channel rows, each with
+  `:recipients`, recipient rows). Its checks read only the subscription and reference data, so a subscription that a
+  writer stored before cannot fail them. [[DashboardSync]] and [[SyncedCard]] are what the dashboard-update event
+  writes. Production code inserts and updates these tables only in the gates of [[metabase.pulse.db.write]] (lint:
+  `:metabase/unproven-write`), except the status-only updates of `archived` and `enabled`."
   (:require
    [clojure.string :as str]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
    [recognitum.core :as rec]))
 
 (set! *warn-on-reflection* true)
 
-;;; ------------------------------------------------- Row types -------------------------------------------------
-
-(mrec/defproven PulseRow {:columns-of ::pulse.schema/pulse}
-  [^:optional id
-   creator_id
-   name
-   ^:optional skip_if_empty
-   ^:optional collection_id
-   ^:optional collection_position
-   ^:optional archived
-   ^:optional dashboard_id
-   ^:optional parameters
-   ^:optional disable_links]
-  rec/checks
-  (name [] (not (str/blank? name))))
-
-(mrec/defproven PulseCardRow {:columns-of ::pulse.schema/pulse-card}
-  [^:optional id
-   card_id
-   ^:optional position
-   ^:optional include_csv
-   ^:optional include_xls
-   ^:optional dashboard_card_id
-   ^:optional format_rows
-   ^:optional pivot_results])
-
-(mrec/defproven PulseChannelRow {:columns-of ::pulse.schema/pulse-channel}
-  [^:optional id
-   channel_type
-   ^:optional channel_id
-   ^:optional details
-   schedule_type
-   ^:optional schedule_hour
-   ^:optional schedule_day
-   ^:optional schedule_frame
-   enabled]
-  rec/checks
-  (channel_type [] (contains? pulse-channel/channel-types (keyword channel_type)))
-  (schedule_type [] (contains? #{:hourly :daily :weekly :monthly} (keyword schedule_type)))
-  (schedule-valid []
-    "the schedule has the fields its type needs"
-    (pulse-channel/valid-schedule? (keyword schedule_type)
-                                   (when (rec/extant? schedule_hour) schedule_hour)
-                                   (when (rec/extant? schedule_day) schedule_day)
-                                   (when (rec/extant? schedule_frame) (some-> schedule_frame keyword)))))
-
-(mrec/defproven PulseChannelRecipientRow {:columns-of ::pulse.schema/pulse-channel-recipient}
-  [^:optional id
-   user_id])
-
 ;;; --------------------------------------------- Stored subscription ---------------------------------------------
 
-(rec/defproven StoredChannel
-               [channel recipients]
-  rec/checks
-  (channel [] (u.rec/sealed-row-of? PulseChannelRow channel))
-  (recipients [] (u.rec/sealed-rows-of? PulseChannelRecipientRow recipients)))
-
-(rec/defproven StoredPulse
-               [pulse cards channels]
-  rec/checks
-  (pulse [] (u.rec/sealed-row-of? PulseRow pulse))
-  (cards [] (u.rec/sealed-rows-of? PulseCardRow cards))
-  (channels [] (u.rec/sealed-rows-of? StoredChannel channels)))
-
-;;; ----------------------------------------------- Dashboard sync -----------------------------------------------
-
-(mrec/defproven DashboardSync {:columns-of ::pulse.schema/pulse}
-  [dashboard_id
-   name
-   collection_id]
-  rec/checks
-  (dashboard_id [] (pos-int? dashboard_id))
-  (name [] (not (str/blank? name))))
-
-;;; --------------------------------------------------- Drafts ---------------------------------------------------
+(def ^:private stored-columns
+  "The columns of each row of a stored subscription, by row: the columns its writers set."
+  {:pulse     {:required [:creator_id :name]
+               :optional [:id :skip_if_empty :collection_id :collection_position :archived :dashboard_id :parameters
+                          :disable_links]}
+   :card      {:required [:card_id]
+               :optional [:id :position :include_csv :include_xls :dashboard_card_id :format_rows :pivot_results]}
+   :channel   {:required [:channel_type :schedule_type :enabled]
+               :optional [:id :channel_id :details :schedule_hour :schedule_day :schedule_frame]}
+   :recipient {:required [:user_id] :optional [:id]}})
 
 (def ^:private keyword-columns #{:channel_type :schedule_type :schedule_frame})
 
-(defn- row-draft
-  [type m]
-  (u.rec/row-draft type keyword-columns m))
+(defn- row-schema
+  [row table-schema & children]
+  (apply u.rec/row-schema (stored-columns row) table-schema children))
+
+(mr/def ::StoredPulse
+  "A subscription as a [[StoredPulse]] holds it: its columns, `:cards`, and `:channels`, each with `:recipients`."
+  (row-schema :pulse ::pulse.schema/pulse
+              [:cards [:sequential (row-schema :card ::pulse.schema/pulse-card)]]
+              [:channels
+               [:sequential
+                (row-schema :channel ::pulse.schema/pulse-channel
+                            [:recipients
+                             [:sequential (row-schema :recipient ::pulse.schema/pulse-channel-recipient)]])]]))
+
+(def ^:private schedule-types #{:hourly :daily :weekly :monthly})
+
+(mrec/defproven StoredPulse [pulse :- ::StoredPulse]
+  rec/checks
+  (name-not-blank []
+    "the name is not blank"
+    (not (str/blank? (:name pulse))))
+
+  (channel-types-known []
+    "each channel's type is known"
+    (every? #(contains? pulse-channel/channel-types (keyword (:channel_type %))) (:channels pulse)))
+
+  (schedule-types-known []
+    "each channel's schedule type is known"
+    (every? #(contains? schedule-types (keyword (:schedule_type %))) (:channels pulse)))
+
+  (schedule-valid [schedule-types-known]
+    "the schedule has the fields its type needs"
+    (every? (fn [{:keys [schedule_type schedule_hour schedule_day schedule_frame]}]
+              (pulse-channel/valid-schedule? (keyword schedule_type) schedule_hour schedule_day
+                                             (some-> schedule_frame keyword)))
+            (:channels pulse))))
+
+;;; ----------------------------------------------- Dashboard sync -----------------------------------------------
+
+(mrec/defproven DashboardSync [dashboard_id  :- ::lib.schema.id/dashboard
+                               name          :- ms/NonBlankString
+                               collection_id :- [:maybe ::lib.schema.id/collection]])
+
+(mrec/defproven SyncedCard [card_id           :- ::lib.schema.id/card
+                            dashboard_card_id :- [:maybe ::lib.schema.id/dashcard]
+                            position          :- :int])
+
+;;; --------------------------------------------------- Drafts ---------------------------------------------------
+
+(defn- stored-row
+  [row m]
+  (u.rec/stored-row (stored-columns row) keyword-columns m))
 
 (defn recipient-key
   "The key of `recipient`, a recipient in the API's shape: its user id, or else its email address."
   [recipient]
   (or (:id recipient) (:email recipient)))
 
-(defn- channel-draft
-  "A draft of a [[StoredChannel]] from `channel`, a channel in the API's shape: its columns and its `:recipients`,
-  each `{:id user-id}` or `{:email address}`. The raw addresses go into the row's `details`; the user ids become
-  recipient rows. The schedule fields its type does not read are left out."
+(defn- stored-channel
+  "`channel`, a channel in the API's shape, as a [[StoredPulse]] holds it: its columns and its `:recipients`, each
+  `{:id user-id}` or `{:email address}`. The raw addresses go into the row's `details`; the user ids become recipient
+  rows. The schedule fields its type does not read are left out."
   [{:keys [id channel_type channel_id details recipients schedule_type schedule_day schedule_hour schedule_frame
            enabled]}]
   (let [channel-type  (keyword channel_type)
         schedule-type (keyword schedule_type)
         by-kind       (group-by integer? (filter some? (map recipient-key recipients)))]
-    (assoc (rec/draft StoredChannel)
-           ::channel (row-draft PulseChannelRow
-                                (cond-> {:channel_type  channel-type
-                                         :schedule_type schedule-type
-                                         :enabled       enabled
-                                         :details       (cond-> (or details {})
-                                                          (= :email channel-type) (assoc :emails (get by-kind false)))}
-                                  id                                (assoc :id id)
-                                  channel_id                        (assoc :channel_id channel_id)
-                                  (not= :hourly schedule-type)      (assoc :schedule_hour schedule_hour)
-                                  (#{:weekly :monthly} schedule-type) (assoc :schedule_day schedule_day)
-                                  (= :monthly schedule-type)        (assoc :schedule_frame schedule_frame)))
-           ::recipients (if (= :email channel-type)
-                          (mapv #(row-draft PulseChannelRecipientRow {:user_id %}) (distinct (get by-kind true)))
-                          []))))
+    (assoc (stored-row :channel
+                       (cond-> {:channel_type  channel-type
+                                :schedule_type schedule-type
+                                :enabled       enabled
+                                :details       (cond-> (or details {})
+                                                 (= :email channel-type) (assoc :emails (get by-kind false)))}
+                         id                                  (assoc :id id)
+                         channel_id                          (assoc :channel_id channel_id)
+                         (not= :hourly schedule-type)        (assoc :schedule_hour schedule_hour)
+                         (#{:weekly :monthly} schedule-type) (assoc :schedule_day schedule_day)
+                         (= :monthly schedule-type)          (assoc :schedule_frame schedule_frame)))
+           :recipients (if (= :email channel-type)
+                         (mapv (fn [user-id] {:user_id user-id}) (distinct (get by-kind true)))
+                         []))))
 
 (defn stored-pulse-draft
   "A draft of a [[StoredPulse]] from `pulse`, a subscription in the API's shape: its columns, `:cards` (each a card
-  reference with the card's `:id`), and `:channels` (see [[channel-draft]])."
+  reference with the card's `:id`), and `:channels` (see [[stored-channel]])."
   [{:keys [cards channels] :as pulse}]
   (assoc (rec/draft StoredPulse)
+         ::pulse
          ;; a subscription with no filters stores `[]`
-         ::pulse    (row-draft PulseRow (cond-> pulse
-                                          (contains? pulse :parameters) (update :parameters #(or % []))))
-         ::cards    (vec (map-indexed (fn [i card]
-                                        (row-draft PulseCardRow (-> card
+         (assoc (stored-row :pulse (cond-> pulse
+                                     (contains? pulse :parameters) (update :parameters #(or % []))))
+                :cards    (vec (map-indexed (fn [i card]
+                                              (stored-row :card (-> card
                                                                     (dissoc :id)
                                                                     (assoc :card_id (:id card) :position i))))
-                                      cards))
-         ::channels (mapv channel-draft channels)))
+                                            cards))
+                :channels (mapv stored-channel channels))))
 
 (defn dashboard-sync-draft
   "A draft of the [[DashboardSync]] of `dashboard`'s name and collection to its subscriptions."
   [{:keys [id name collection_id]}]
-  (row-draft DashboardSync {:dashboard_id id :name name :collection_id collection_id}))
+  (assoc (rec/draft DashboardSync) ::dashboard_id id ::name name ::collection_id collection_id))
 
-(defn card-row-draft
-  "A draft of a [[PulseCardRow]] from `card`, a map with `:card_id`, `:position`, `:dashboard_card_id` and the card
-  options."
-  [card]
-  (row-draft PulseCardRow card))
+(defn synced-card-draft
+  "A draft of the [[SyncedCard]] of the card `card_id` on the dashboard card `dashboard_card_id`, at `position`."
+  [{:keys [card_id dashboard_card_id position]}]
+  (assoc (rec/draft SyncedCard) ::card_id card_id ::dashboard_card_id dashboard_card_id ::position position))
 
 ;;; ----------------------------------------------- Stored to map -----------------------------------------------
 
@@ -161,24 +148,23 @@
   "The sealed [[StoredPulse]] `stored` as a subscription map shaped like `retrieve-pulse`'s result: rows with their
   ids, `:cards` as card references, and `:channels` with `:recipients`."
   [stored]
-  (assoc (u.rec/row (::pulse stored))
-         :cards    (mapv (fn [card]
-                           (let [row (u.rec/row card)]
-                             (-> row (assoc :id (:card_id row)) (dissoc :card_id))))
-                         (::cards stored))
-         :channels (mapv (fn [{::keys [channel recipients]}]
-                           (let [row (u.rec/row channel)]
-                             (assoc row :recipients
-                                    (into (mapv (fn [email] {:email email}) (get-in row [:details :emails]))
-                                          (map (comp (fn [row] {:id (:user_id row)}) u.rec/row))
-                                          recipients))))
-                         (::channels stored))))
+  (let [{:keys [cards channels] :as pulse} (::pulse stored)]
+    (assoc pulse
+           :cards    (mapv (fn [card] (-> card (assoc :id (:card_id card)) (dissoc :card_id))) cards)
+           :channels (mapv (fn [{:keys [details recipients] :as channel}]
+                             (assoc channel :recipients (into (mapv (fn [email] {:email email}) (:emails details))
+                                                              (map (fn [row] {:id (:user_id row)}))
+                                                              recipients)))
+                           channels))))
 
 ;;; -------------------------------------------------- Messages --------------------------------------------------
 
 (def messages
   "Translated messages for the checks of the stored subscription types, by check id: each a fn of the check's failure
   data."
-  (merge (u.rec/shape-messages [PulseRow PulseCardRow PulseChannelRow PulseChannelRecipientRow DashboardSync])
-         {::schedule-valid
-          (fn [_] (tru "The schedule is missing a field its type needs."))}))
+  (merge (u.rec/shape-messages [DashboardSync SyncedCard])
+         {::pulse                (fn [data] (tru "Invalid subscription: {0}" (u.rec/explanation-text data)))
+          ::name-not-blank       (fn [_] (tru "The subscription needs a name."))
+          ::channel-types-known  (fn [_] (tru "A destination has an unknown type."))
+          ::schedule-types-known (fn [_] (tru "A schedule has an unknown type."))
+          ::schedule-valid       (fn [_] (tru "The schedule is missing a field its type needs."))}))

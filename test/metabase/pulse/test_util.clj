@@ -148,10 +148,9 @@
      :sectionId "string"}]})
 
 (defn- stored-pulse!
-  "The sealed stored subscription of `pulse`, a subscription in the API's shape. Throws when a check of a row fails."
+  "The sealed stored subscription of `pulse`, a subscription in the API's shape. Throws when a check fails."
   [pulse]
-  (u.rec/seal-all! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %)))
-                   stored/messages))
+  (u.rec/seal! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %))) stored/messages))
 
 (defn create-pulse!
   "Create the subscription `pulse`, in the API's shape, through its stored value and the create gate, and return it.
