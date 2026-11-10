@@ -482,6 +482,23 @@
                                          (= channel_type (keyword (:channel_type (get templates template_id)))))))
                               handlers))))
 
+(defn- stored-handler
+  "`handler`, a handler in the API's shape, as a stored notification holds it: its columns, `:recipients`, and an
+  inline `:template` or `:channel`. `templated-handler-ids` are the ids of the existing handlers that have a template."
+  [templated-handler-ids {:keys [id template channel recipients] :as handler}]
+  (cond-> (assoc (stored-row :handler
+                             (cond-> handler
+                               ;; an inline template's id is assigned when it is written
+                               (map? template)
+                               (dissoc :template_id)
+                               ;; [[notification-update-spec]] deletes a stored handler's
+                               ;; template when its new body has none, and clears its id
+                               (and (nil? template) (contains? templated-handler-ids id))
+                               (assoc :template_id nil)))
+                 :recipients (mapv #(stored-row :recipient %) recipients))
+    (map? template) (assoc :template template)
+    (map? channel)  (assoc :channel channel)))
+
 (defn stored-notification-draft
   "A draft of a [[StoredNotification]] from `notification`, a notification map in the API's shape: its own columns,
   plus `:payload` (a card notification's settings), `:subscriptions`, and `:handlers`, each with `:recipients` and an
@@ -490,25 +507,12 @@
   ([notification]
    (stored-notification-draft notification nil))
   ([{:keys [payload subscriptions handlers] :as notification} existing]
-   (let [templated-handler-ids (into #{} (comp (filter :template) (keep :id)) (:handlers existing))
-         stored-handler        (fn [{:keys [id template channel recipients] :as handler}]
-                                 (cond-> (assoc (stored-row :handler
-                                                            (cond-> handler
-                                                              ;; an inline template's id is assigned when it is written
-                                                              (map? template)
-                                                              (dissoc :template_id)
-                                                              ;; [[notification-update-spec]] deletes a stored handler's
-                                                              ;; template when its new body has none, and clears its id
-                                                              (and (nil? template) (contains? templated-handler-ids id))
-                                                              (assoc :template_id nil)))
-                                                :recipients (mapv #(stored-row :recipient %) recipients))
-                                   (map? template) (assoc :template template)
-                                   (map? channel)  (assoc :channel channel)))]
+   (let [templated-handler-ids (into #{} (comp (filter :template) (keep :id)) (:handlers existing))]
      (assoc (rec/draft StoredNotification)
             ::notification
             (cond-> (assoc (stored-row :notification notification)
                            :subscriptions (mapv #(stored-row :subscription %) subscriptions)
-                           :handlers      (mapv stored-handler handlers))
+                           :handlers      (mapv #(stored-handler templated-handler-ids %) handlers))
               (= :notification/card (keyword (:payload_type notification)))
               (assoc :payload (stored-row :payload (or payload {}))))))))
 
