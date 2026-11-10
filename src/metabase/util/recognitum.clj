@@ -1,5 +1,6 @@
 (ns metabase.util.recognitum
-  "Metabase's use of recognitum types: HTTP errors from failed checks, and the rows that row types describe."
+  "Metabase's use of recognitum types: HTTP errors from failed checks, helpers for checks and their messages, and the
+  rows that a stored value holds as plain maps."
   (:require
    [clojure.string :as str]
    [malli.core :as mc]
@@ -172,34 +173,7 @@
     (catch clojure.lang.ExceptionInfo e
       (rethrow e messages))))
 
-;;; --------------------------------------------- Row types ---------------------------------------------
-
-(defmacro row-entries
-  "In a check body of a row type: the row as a map from column keyword to value, with the `optional` fields only when
-  present. `required` and `optional` are vectors of field names."
-  [required optional]
-  `(cond-> ~(into {} (map (juxt keyword identity)) required)
-     ~@(mapcat (fn [f] [`(rec/extant? ~f) `(assoc ~(keyword f) ~f)]) optional)))
-
-(defn row
-  "The row a row type's value describes: its entries with unqualified keys."
-  [value]
-  (into {} (map (fn [[k v]] [(keyword (name k)) v])) value))
-
-(defn row-columns
-  "The row a row type's value describes, without its id: the columns of an insert or an update."
-  [value]
-  (dissoc (row value) :id))
-
-(defn sealed-row-of?
-  "Whether `x` is a sealed value of `class`."
-  [^Class class x]
-  (and (instance? class x) (rec/sealed? x)))
-
-(defn sealed-rows-of?
-  "Whether `xs` is sequential and each element a sealed value of `class`."
-  [^Class class xs]
-  (and (sequential? xs) (every? #(sealed-row-of? class %) xs)))
+;;; ---------------------------------------------- Checks ----------------------------------------------
 
 (defn every-or-failing
   "True when `ok?` holds for every element of `xs`, else `{k failing-elements}`: the result of a check over a
@@ -225,6 +199,14 @@
 
     :else
     (pr-str data)))
+
+(defn shape-messages
+  "Translated messages for the shape checks of the types `types`, by check id: each a fn of the check's failure data."
+  [types]
+  (into {}
+        (for [type  types
+              check (rec/checks-of rec/shape type)]
+          [check (fn [data] (tru "Invalid {0}: {1}" (name check) (explanation-text data)))])))
 
 ;;; -------------------------------------------- Stored rows --------------------------------------------
 
@@ -263,24 +245,3 @@
   nests."
   [row & nested]
   (apply dissoc row :id nested))
-
-(defn shape-messages
-  "Translated messages for the shape checks of the types `types`, by check id: each a fn of the check's failure data."
-  [types]
-  (into {}
-        (for [type  types
-              check (rec/checks-of rec/shape type)]
-          [check (fn [data] (tru "Invalid {0}: {1}" (name check) (explanation-text data)))])))
-
-(defn row-draft
-  "A draft of the row type `type` from `m`, a row in the API's shape: the type's columns that `m` holds, with the
-  columns in `keyword-columns` as keywords. The keys of the type are in the namespace that defines it."
-  [^Class type keyword-columns m]
-  (let [type-ns (-> (.getName type) (str/replace #"\.[^.]+$" "") (str/replace "_" "-"))]
-    (rec/clean
-     (into (rec/draft type)
-           (keep (fn [[k v]]
-                   (when (simple-keyword? k)
-                     [(keyword type-ns (name k))
-                      (if (and (keyword-columns k) (string? v)) (keyword v) v)])))
-           m))))

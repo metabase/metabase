@@ -9,8 +9,7 @@
 (rec/defproven Row [id ^:optional label]
   rec/checks
   (shape [] "the row has a positive id and a string label"
-    (let [m (u.rec/row-entries [id] [label])]
-      (or (and (pos-int? (:id m)) (string? (get m :label ""))) m)))
+    (or (and (pos-int? id) (or (not (rec/extant? label)) (string? label))) {:id id}))
   ^::u.rec/permission
   (allowed [] "the id is allowed" (not= 13 id))
   ^::u.rec/not-found
@@ -27,13 +26,6 @@
          (-> (ex-data e)
              (update :failures (comp set keys))
              (assoc :message (ex-message e))))))
-
-(deftest row-entries-test
-  (testing "an absent optional field is left out of the row map"
-    (is (= {:id 1} (u.rec/row (map->Row {::id 1})))))
-  (testing "a present nil is kept in the map a check body sees"
-    (is (= {:id 1 :label nil}
-           (get-in (rec/check (assoc (rec/draft Row) ::id 1 ::label nil) ::shape) [:failed ::shape :data])))))
 
 (deftest seal!-status-code-test
   (testing "control: a value that passes every check seals"
@@ -80,23 +72,6 @@
                                            (assoc (rec/draft Row) ::id 13)
                                            (assoc (rec/draft Row) ::id -5)]
                                           {}))))))
-
-(deftest row-test
-  (testing "a row type's value describes the row of its entries, with unqualified keys"
-    (is (= {:id 7 :label "x"} (u.rec/row (map->Row {::id 7 ::label "x"}))))))
-
-(deftest sealed-rows-of?-test
-  (let [sealed (u.rec/seal! (assoc (rec/draft Row) ::id 1) {})
-        other  (u.rec/seal! (assoc (rec/draft Other) ::id 1) {})]
-    (testing "a list of sealed rows of the class"
-      (is (u.rec/sealed-rows-of? Row [sealed sealed]))
-      (is (u.rec/sealed-rows-of? Row [])))
-    (testing "not a list"
-      (is (not (u.rec/sealed-rows-of? Row #{sealed})))
-      (is (not (u.rec/sealed-rows-of? Row nil))))
-    (testing "an element that is unsealed or of another class"
-      (is (not (u.rec/sealed-rows-of? Row [sealed (assoc (rec/draft Row) ::id 1)])))
-      (is (not (u.rec/sealed-rows-of? Row [sealed other]))))))
 
 (def ^:private columns {:required [:a :kind] :optional [:id :b :c]})
 

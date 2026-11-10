@@ -162,7 +162,7 @@
 
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
-  (notification [] (and (instance? StoredNotification notification) (rec/sealed? notification)))
+  (notification [] (instance? StoredNotification notification))
   (existing [] (or (nil? existing) (map? existing)))
 
   ^::u.rec/not-found
