@@ -6,6 +6,7 @@
    [metabase.api.common :as api]
    [metabase.permissions.db :as permissions.db]
    [metabase.permissions.models.collection-permission-graph-revision :as collection-permission-graph-revision]
+   [metabase.permissions.models.data-permissions :as data-perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -381,7 +382,9 @@
 
 (defn sandboxed-or-impersonated-user?
   "Returns a boolean if the current user uses sandboxing or connection impersonation for any database. In OSS is always
-  false. Will throw an error if [[api/*current-user-id*]] is not bound."
+  false. Will throw an error if [[api/*current-user-id*]] is not bound. Reads the user's group memberships and
+  impersonation policies at most once per call."
   []
-  (or (sandboxed-user?)
-      (impersonated-user?)))
+  (data-perms/with-shared-group-ids-and-impersonations api/*current-user-id*
+    (or (sandboxed-user?)
+        (impersonated-user?))))

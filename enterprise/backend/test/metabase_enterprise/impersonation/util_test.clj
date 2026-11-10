@@ -4,12 +4,14 @@
    [metabase-enterprise.impersonation.util :as impersonation.util]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.api.common :as api]
+   [metabase.permissions.core :as perms]
    [metabase.permissions.models.data-permissions :as data-perms]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.users :as test.users]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (defn- do-with-conn-impersonation-defs
   [group [{:keys [db-id attribute] :as impersonation-def} & more] f]
@@ -83,3 +85,38 @@
                            :attributes     {"KEY" "VAL"}}
       (mt/with-premium-features #{}
         (is (impersonation.util/impersonated-user?))))))
+
+(defn- answer-and-statement-count
+  "Calls `f` and returns `[its value, the number of app-DB statements it ran]`."
+  [f]
+  (let [answer (volatile! nil)
+        n      (t2/with-call-count [call-count]
+                 (vreset! answer (f))
+                 (call-count))]
+    [@answer n]))
+
+(deftest sandboxed-or-impersonated-user?-reads-memberships-and-impersonations-once-test
+  (testing "control: the counter counts one statement for one select"
+    (is (= 1 (second (answer-and-statement-count #(t2/select-one :model/User :id (mt/user->id :rasta)))))))
+  (mt/with-premium-features #{:advanced-permissions :sandboxes}
+    (testing "a user who is neither sandboxed nor impersonated: one read each of memberships, sandboxes, impersonations"
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (request/with-current-user user-id
+          (is (= [false 3] (answer-and-statement-count perms/sandboxed-or-impersonated-user?))))))
+    (testing "an impersonated user: one read each of memberships, sandboxes, impersonations"
+      (with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+                             :attributes     {"KEY" "VAL"}}
+        (is (= [true 3] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))
+        (testing "with the sandboxes already read in this request, only the memberships and impersonations are read"
+          (is (= [true 2] (answer-and-statement-count perms/sandboxed-or-impersonated-user?))))
+        (testing "a policy deleted after a call is seen by the next call"
+          (t2/delete! :model/ConnectionImpersonation :group_id (u/the-id &group))
+          (is (= [false 2] (answer-and-statement-count perms/sandboxed-or-impersonated-user?))))))
+    (testing (str "a sandboxed user: one read each of memberships, sandboxes, impersonations, the sandboxed table, and"
+                  " the view-data permission of the user's other group")
+      (met/with-gtaps-for-user! :rasta {:gtaps {:venues {}}}
+        (is (= [true 5] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))))
+    (testing "an admin: nothing is read"
+      (with-impersonations-for-user! :crowberto {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+                                                 :attributes     {"KEY" "VAL"}}
+        (is (= [false 0] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))))))

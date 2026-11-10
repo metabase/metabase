@@ -3,8 +3,20 @@
    [metabase-enterprise.impersonation.db :as impersonation.db]
    [metabase-enterprise.impersonation.driver :as impersonation.driver]
    [metabase.api.common :refer [*current-user-id* *is-superuser?*]]
+   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [tru]]))
+
+(defenterprise user-group-ids-and-impersonations
+  "The IDs of the groups of the user with `user-id`, and the connection impersonations of those groups, as
+  `{:group-ids #{...} :impersonations [...]}`. Uses `:feature :none` so that sandbox and impersonation checks see the
+  policies even while the `:advanced-permissions` feature is unavailable, and fail closed."
+  :feature :none
+  [user-id]
+  (let [group-ids (impersonation.db/group-ids-for-user user-id)]
+    {:group-ids      group-ids
+     :impersonations (when (seq group-ids)
+                       (impersonation.db/impersonations-for-groups group-ids))}))
 
 (defenterprise impersonation-enforced-for-db?
   "Returns a boolean if the current user has a connection impersonation policy which should be enforced for the provided
@@ -33,10 +45,7 @@
   (boolean
    (when-not *is-superuser?*
      (if *current-user-id*
-       (let [group-ids (impersonation.db/group-ids-for-user *current-user-id*)]
-         (seq
-          (when (seq group-ids)
-            (impersonation.db/impersonations-for-groups group-ids))))
+       (seq (:impersonations (perms/group-ids-and-impersonations-for-user *current-user-id*)))
        ;; If no *current-user-id* is bound we can't check for impersonations, so we should throw in this case to avoid
        ;; returning `false` for users who should actually be using impersonation.
        (throw (ex-info (str (tru "No current user found"))

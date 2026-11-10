@@ -854,6 +854,13 @@
   [_user-id]
   #{})
 
+(defenterprise user-group-ids-and-impersonations
+  "The IDs of the groups of the user with `user-id`, and the connection impersonations of those groups, as
+  `{:group-ids #{...} :impersonations [...]}`. Nil on OSS instances, which have no impersonations."
+  metabase-enterprise.impersonation.util
+  [_user-id]
+  nil)
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *sandboxes-for-user*
   "Filled by `enforced-sandboxes-for-user`. Empty on OSS instances, or EE instances without the `sandboxes` feature."
@@ -863,6 +870,34 @@
   "Derefs the *sandboxes-for-user* dynamic variable so it can be contained to this namespace"
   []
   @*sandboxes-for-user*)
+
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic ^:private *shared-group-ids-and-impersonations*
+  "Bound by [[with-shared-group-ids-and-impersonations]]: `{:user-id id, :value delay}`, or nil outside it."
+  nil)
+
+(defn do-with-shared-group-ids-and-impersonations
+  "Impl of [[with-shared-group-ids-and-impersonations]]."
+  [user-id thunk]
+  (binding [*shared-group-ids-and-impersonations* {:user-id user-id
+                                                   :value   (delay (user-group-ids-and-impersonations user-id))}]
+    (thunk)))
+
+(defmacro with-shared-group-ids-and-impersonations
+  "Runs `body` so that [[group-ids-and-impersonations-for-user]] of `user-id` reads the rows at most once in it, and
+  only when something asks. Bind it around one question, not a request: a change to a group membership or an
+  impersonation policy made inside `body` is not seen by a later read inside `body`."
+  [user-id & body]
+  `(do-with-shared-group-ids-and-impersonations ~user-id (fn [] ~@body)))
+
+(defn group-ids-and-impersonations-for-user
+  "[[user-group-ids-and-impersonations]] of the user with `user-id`. Read on every call, except inside
+  [[with-shared-group-ids-and-impersonations]] of the same user, which reads them once."
+  [user-id]
+  (let [{shared-user-id :user-id, shared :value} *shared-group-ids-and-impersonations*]
+    (if (and shared (= user-id shared-user-id))
+      @shared
+      (user-group-ids-and-impersonations user-id))))
 
 (defmacro with-relevant-permissions-for-user
   "Populates the per-function permission caches above (and `*sandboxes-for-user*`) for use by the cache-aware

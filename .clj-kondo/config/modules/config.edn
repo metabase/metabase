@@ -4382,6 +4382,7 @@
            lib.metadata
            lib.schema
            models
+           permissions
            premium-features
            query-processor
            settings
@@ -4414,7 +4415,6 @@
            queries
            query-processor
            request
-           users
            users.schema
            users.tenants
            util
@@ -4423,7 +4423,6 @@
            enterprise/api}
    :model-exports #{:model/Sandbox}
    :model-imports #{:model/Card
-                    :model/ConnectionImpersonation
                     :model/Database
                     :model/Field
                     :model/PermissionsGroupMembership

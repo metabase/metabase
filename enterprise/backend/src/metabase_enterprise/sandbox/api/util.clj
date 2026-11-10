@@ -7,7 +7,6 @@
    [metabase.api.common :refer [*current-user-id* *is-superuser?*]]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.users.models.user :as user]
    [metabase.util.i18n :refer [tru]]
    [toucan2.core :as t2]))
 
@@ -46,11 +45,9 @@
   :feature :none
   [user-id]
   (when user-id
-    (let [user-group-ids           (user/group-ids user-id)
+    (let [{user-group-ids                :group-ids
+           impersonations-with-group-ids :impersonations} (perms/group-ids-and-impersonations-for-user user-id)
           sandboxes-with-group-ids (t2/hydrate (sandbox.db/user-sandboxes-with-group-ids user-id) :table)
-
-          impersonations-with-group-ids (when (seq user-group-ids)
-                                          (sandbox.db/impersonations-for-groups user-group-ids))
           group-id->impersonations (->> impersonations-with-group-ids
                                         (group-by :group_id))
           group-id->sandboxes (->> sandboxes-with-group-ids

@@ -114,11 +114,6 @@
   [sandbox-ids :- [:set ::lib.schema.id/sandbox]]
   (t2/delete! :model/Sandbox :id [:in sandbox-ids]))
 
-(mu/defn impersonations-for-groups
-  "The ConnectionImpersonations of the groups with `group-ids`."
-  [group-ids :- [:set ms/PositiveInt]]
-  (t2/select :model/ConnectionImpersonation :group_id [:in group-ids]))
-
 (mu/defn user-group-ids
   "The IDs of the groups of the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
