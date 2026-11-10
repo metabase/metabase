@@ -100,6 +100,8 @@
   If semantic search throws, any context can fall back to the keyword engine."
   :feature :semantic-search
   [search-ctx]
+  ;; A vector-only search asked for meaning alone. Supplementing it, or falling back, would rerun its natural-language
+  ;; string through a keyword engine that reads it differently, so it returns what the vector search found, or fails.
   (tracing/with-span :search "search.semantic.execute" {:search/query-length (count (:search-string search-ctx))}
     (try
       (let [{:keys [results raw-count]}
@@ -111,7 +113,8 @@
             ;; :search-string is nil when using search to populate the list of tables for a given database in the
             ;; native query editor. Semantic search doesn't support this, so fallback in this case.
             blank?      (str/blank? (:search-string search-ctx))]
-        (if (or (>= final-count threshold)
+        (if (or (:vector-only? search-ctx)
+                (>= final-count threshold)
                 (and (not blank?)
                      (or (zero? raw-count)
                          ;; Metabot and MCP search run their keyword queries on the fallback engine themselves, and an
@@ -147,7 +150,7 @@
         (log/errorf "Error executing semantic search, falling back to appdb: %s" (ex-message e))
         (let [fallback (fallback-engine)]
           (analytics/inc! :metabase-search/semantic-error-fallback {:fallback-engine fallback})
-          (if fallback
+          (if (and fallback (not (:vector-only? search-ctx)))
             (search.engine/results (assoc search-ctx :search-engine fallback))
             (throw (ex-info "Error executing semantic search" {:type :semantic-search-error} e))))))))
 
