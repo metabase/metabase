@@ -482,19 +482,23 @@
                                          (= channel_type (keyword (:channel_type (get templates template_id)))))))
                               handlers))))
 
+(defn- with-stored-template-id
+  "`handler` with the `:template_id` its stored row gets. A handler with an inline template has none: the template's
+  id is assigned when it is written. A handler of `templated-handler-ids` with no template gets nil:
+  [[notification-update-spec]] deletes a stored handler's template when its new body has none, and clears its id."
+  [templated-handler-ids {:keys [id template] :as handler}]
+  (cond-> handler
+    (map? template)
+    (dissoc :template_id)
+
+    (and (nil? template) (contains? templated-handler-ids id))
+    (assoc :template_id nil)))
+
 (defn- stored-handler
   "`handler`, a handler in the API's shape, as a stored notification holds it: its columns, `:recipients`, and an
   inline `:template` or `:channel`. `templated-handler-ids` are the ids of the existing handlers that have a template."
-  [templated-handler-ids {:keys [id template channel recipients] :as handler}]
-  (cond-> (assoc (stored-row :handler
-                             (cond-> handler
-                               ;; an inline template's id is assigned when it is written
-                               (map? template)
-                               (dissoc :template_id)
-                               ;; [[notification-update-spec]] deletes a stored handler's
-                               ;; template when its new body has none, and clears its id
-                               (and (nil? template) (contains? templated-handler-ids id))
-                               (assoc :template_id nil)))
+  [templated-handler-ids {:keys [template channel recipients] :as handler}]
+  (cond-> (assoc (stored-row :handler (with-stored-template-id templated-handler-ids handler))
                  :recipients (mapv #(stored-row :recipient %) recipients))
     (map? template) (assoc :template template)
     (map? channel)  (assoc :channel channel)))
