@@ -7,6 +7,8 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.channel.settings :as channel.settings]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.db.write :as pulse.db.write]
    [metabase.pulse.test-util :as pulse.test-util]
@@ -50,12 +52,16 @@
 (defn- stored-pulse-count [pulse-name]
   (t2/count :model/Pulse :name pulse-name))
 
+(defn- venues-count-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))))
+
 (defmacro ^:private with-dashboard
   "Bind `dash-id` and `card-id` to a dashboard in the root collection holding one card (a count of venues), and
   `pulse-id` to an email subscription to it created by Rasta."
   [[dash-id card-id pulse-id] & body]
   `(mt/with-model-cleanup [:model/Pulse]
-     (mt/with-temp [:model/Card          {~card-id :id} {:dataset_query (mt/mbql-query ~'venues {:aggregation [[:count]]})}
+     (mt/with-temp [:model/Card          {~card-id :id} {:dataset_query (venues-count-query)}
                     :model/Dashboard     {~dash-id :id} {:parameters [{:id "p1" :name "P" :slug "p" :type "category"}]}
                     :model/DashboardCard _#             {:dashboard_id ~dash-id :card_id ~card-id}]
        (let [~pulse-id (:id (mt/user-http-request :rasta :post 200 "pulse"
@@ -188,7 +194,7 @@
 (deftest empty-channel-is-judged-by-id-test
   (testing "An update refuses an email channel with no recipient unless it keeps the id of a stored channel that
             had none. A stored empty channel of the same type does not excuse another one."
-    (with-dashboard [dash-id card-id pulse-id]
+    (with-dashboard [_dash-id _card-id pulse-id]
       (let [rasta-id    (mt/user->id :rasta)
             ;; a channel whose recipients all unsubscribed by email link stays stored with none
             empty-id    (t2/insert-returning-pk! :model/PulseChannel

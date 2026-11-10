@@ -12,6 +12,8 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.channel.email.messages :as messages]
    [metabase.channel.settings :as channel.settings]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.subscription :as tools.subscription]
@@ -89,13 +91,17 @@
                           "create_dashboard_subscription"
                           args)))
 
-(defn- do-with-dashboard
+(defn- venues-count-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))))
+
+(defn- do-with-dashboard!
   "Call `f` with the ids of a dashboard in `collection-id` that holds one card, and of an email subscription to it
   that `user` created through `POST /api/pulse` with themselves as the only recipient."
   [user collection-id f]
   (mt/with-model-cleanup [:model/Pulse]
     (mt/with-temp [:model/Card          {card-id :id} {:collection_id collection-id
-                                                       :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                                                       :dataset_query (venues-count-query)}
                    :model/Dashboard     {dash-id :id} {:collection_id collection-id
                                                        :parameters    [{:id "p1" :name "P" :slug "p" :type "category"}]}
                    :model/DashboardCard _             {:dashboard_id dash-id :card_id card-id}]
@@ -105,17 +111,17 @@
 
 ;;; ---------------------------------------------- narrowed-view users ---------------------------------------------
 
-(defn- do-as-sandboxed [f]
+(defn- do-as-sandboxed! [f]
   (met/with-gtaps! {:gtaps {:venues {}}}
     (f :rasta nil)))
 
-(defn- do-as-impersonated [f]
+(defn- do-as-impersonated! [f]
   (mt/with-premium-features #{:advanced-permissions}
     (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "role"}]
                                                    :attributes     {"role" "reader"}}
       (f :rasta nil))))
 
-(defn- do-as-tenant-user
+(defn- do-as-tenant-user!
   "Call `f` with a tenant user, their tenant collection, and a user of another tenant."
   [f]
   (mt/with-premium-features #{:tenants}
@@ -128,11 +134,11 @@
 
 ;;; ------------------------------------------------ Slack destinations --------------------------------------------
 
-(defn- check-slack-refused-on-every-path
+(defn- check-slack-refused-on-every-path!
   "Assert that `user` cannot add a Slack destination to a subscription of a dashboard in `collection-id`."
   [user collection-id]
   (with-slack
-    (do-with-dashboard
+    (do-with-dashboard!
      user collection-id
      (fn [{:keys [dash-id card-id pulse-id]}]
        (testing "premise: GET /api/pulse/form_input hides Slack from the user"
@@ -176,7 +182,7 @@
 (deftest slack-control-test
   (testing "control: a user with an unrestricted view adds a Slack destination on every path"
     (with-slack
-      (do-with-dashboard
+      (do-with-dashboard!
        :lucky nil
        (fn [{:keys [dash-id card-id pulse-id]}]
          (is (contains? (:channels (mt/user-http-request :lucky :get 200 "pulse/form_input")) :slack))
@@ -193,27 +199,27 @@
 (deftest sandboxed-user-cannot-add-slack-test
   (testing "A sandboxed user cannot create a Slack destination (docs/permissions/notifications.md; `GET
             /api/pulse/form_input` hides Slack from them)"
-    (do-as-sandboxed check-slack-refused-on-every-path)))
+    (do-as-sandboxed! check-slack-refused-on-every-path!)))
 
 (deftest impersonated-user-cannot-add-slack-test
   (testing "A user under connection impersonation cannot create a Slack destination (docs/permissions/notifications.md;
             `GET /api/pulse/form_input` hides Slack from them)"
-    (do-as-impersonated check-slack-refused-on-every-path)))
+    (do-as-impersonated! check-slack-refused-on-every-path!)))
 
 (deftest tenant-user-cannot-add-slack-test
   (testing "A tenant user cannot create a Slack destination (`GET /api/pulse/form_input` hides Slack from any user
             with a tenant)"
-    (do-as-tenant-user (fn [user coll _] (check-slack-refused-on-every-path user coll)))))
+    (do-as-tenant-user! (fn [user coll _] (check-slack-refused-on-every-path! user coll)))))
 
 ;;; ---------------------------------------------- invisible recipients --------------------------------------------
 
-(defn- check-invisible-recipient-refused-on-every-path
+(defn- check-invisible-recipient-refused-on-every-path!
   "Assert that `user` cannot add `hidden-id`, a user the read path hides from them, as a recipient of a subscription
   to a dashboard in `collection-id`. The status class is 4xx: no path enforces this today."
   [user collection-id hidden-id]
   (let [hidden-email (t2/select-one-fn :email :model/User :id hidden-id)]
     (mt/with-fake-inbox
-      (do-with-dashboard
+      (do-with-dashboard!
        user collection-id
        (fn [{:keys [dash-id card-id pulse-id]}]
          (testing "premise: the read path hides the user"
@@ -263,11 +269,11 @@
 
 (deftest tenant-user-cannot-add-other-tenant-recipient-test
   (testing "A tenant user cannot add a user of another tenant as a recipient"
-    (do-as-tenant-user (fn [user coll other] (check-invisible-recipient-refused-on-every-path user coll other)))))
+    (do-as-tenant-user! (fn [user coll other] (check-invisible-recipient-refused-on-every-path! user coll other)))))
 
 (deftest sandboxed-user-cannot-add-other-user-recipient-test
   (testing "A sandboxed user cannot add another user as a recipient: the read path shows them only themselves"
-    (do-as-sandboxed (fn [user coll] (check-invisible-recipient-refused-on-every-path user coll (mt/user->id :lucky))))))
+    (do-as-sandboxed! (fn [user coll] (check-invisible-recipient-refused-on-every-path! user coll (mt/user->id :lucky))))))
 
 ;;; ----------------------------------------------- unknown parameters ---------------------------------------------
 
@@ -275,7 +281,7 @@
   (testing "With `dashboard-subscription-filters`, a parameter id the dashboard lacks is ignored at send time, so a
             write that sets it is refused with a 400, as MCP `subscription_write` refuses it"
     (mt/with-premium-features #{:dashboard-subscription-filters}
-      (do-with-dashboard
+      (do-with-dashboard!
        :rasta nil
        (fn [{:keys [dash-id card-id pulse-id]}]
          (let [params [{:id "no-such-param" :name "X" :slug "x" :type "category" :value ["a"]}]
@@ -305,7 +311,7 @@
       (mt/with-temporary-setting-values [use-tenants true]
         (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Tenant A" :slug "tenant-a"}
                        :model/User   {bob-id :id}    {:tenant_id tenant-id}]
-          (do-with-dashboard
+          (do-with-dashboard!
            :rasta nil
            (fn [{:keys [dash-id card-id]}]
              (let [post-with (fn [user-id]
@@ -320,7 +326,7 @@
             such an address is refused"
     (mt/with-premium-features #{:email-allow-list}
       (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-        (do-with-dashboard
+        (do-with-dashboard!
          :rasta nil
          (fn [{:keys [dash-id card-id]}]
            (let [pulse (pulse.test-util/create-pulse!
@@ -337,7 +343,7 @@
             adds an address back only if the allow-list lets it in"
     (mt/with-premium-features #{:email-allow-list}
       (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-        (do-with-dashboard
+        (do-with-dashboard!
          :rasta nil
          (fn [{:keys [dash-id card-id]}]
            (let [pulse    (pulse.test-util/create-pulse!
