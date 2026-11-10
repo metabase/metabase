@@ -6,6 +6,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (mr/def ::condition-value
@@ -63,7 +64,9 @@
   [collection-id :- [:maybe ::lib.schema.id/collection]
    position :- ms/PositiveInt
    plus-or-minus :- [:enum :+ :-]]
-  (shift-positions-after! 'Pulse collection-id position plus-or-minus))
+  (u.rec/with-unproven-write [:model/Pulse]
+    "A shift of the pin positions of the other subscriptions in a collection: no check of a stored subscription reads `collection_position`"
+    (shift-positions-after! 'Pulse collection-id position plus-or-minus)))
 
 (mu/defn shift-document-positions-after!
   "Add or subtract (`plus-or-minus`) one from the collection position of the Documents in the Collection with
@@ -95,7 +98,9 @@
   [collection-id :- [:maybe ::lib.schema.id/collection]
    position :- ms/PositiveInt
    plus-or-minus :- [:enum :+ :-]]
-  (shift-positions-from! 'Pulse collection-id position plus-or-minus))
+  (u.rec/with-unproven-write [:model/Pulse]
+    "A shift of the pin positions of the other subscriptions in a collection: no check of a stored subscription reads `collection_position`"
+    (shift-positions-from! 'Pulse collection-id position plus-or-minus)))
 
 (mu/defn shift-document-positions-from!
   "Add or subtract (`plus-or-minus`) one from the collection position of the Documents in the Collection with
@@ -130,7 +135,9 @@
    lower :- ms/PositiveInt
    upper :- ms/PositiveInt
    plus-or-minus :- [:enum :+ :-]]
-  (shift-positions-between! 'Pulse collection-id lower upper plus-or-minus))
+  (u.rec/with-unproven-write [:model/Pulse]
+    "A shift of the pin positions of the other subscriptions in a collection: no check of a stored subscription reads `collection_position`"
+    (shift-positions-between! 'Pulse collection-id lower upper plus-or-minus)))
 
 (mu/defn shift-document-positions-between!
   "Add or subtract (`plus-or-minus`) one from the collection position of the Documents in the Collection with
