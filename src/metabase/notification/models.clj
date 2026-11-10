@@ -693,8 +693,7 @@
      :tenant_id                  (:tenant_id @api/*current-user*)
      :sandboxed-or-impersonated? (and (not superuser?) (perms/sandboxed-or-impersonated-user?))}))
 
-(rec/defchecks acting
-               [actor]
+(rec/defchecks acting [actor]
   rec/checks
   ^::u.rec/permission
   (actor-is-current-user []

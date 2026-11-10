@@ -91,8 +91,7 @@
 
 ;;; ---------------------------------------------- Creator change ----------------------------------------------
 
-(rec/defchecks creator-change
-               [actor creator card-id]
+(rec/defchecks creator-change [actor creator card-id]
   rec/checks
   ^::u.rec/permission
   (creator-change-allowed []
@@ -158,8 +157,7 @@
     (when (and existing creator (not= creator (:creator_id existing)))
       creator)))
 
-(rec/defproven NotificationWrite
-               [actor notification existing]
+(rec/defproven NotificationWrite [actor notification existing]
   models/acting
   (actor [] actor)
 

@@ -49,8 +49,7 @@
                 (map #(select-keys % [:id :channel_type])))
           destinations)))
 
-(rec/defchecks delivery
-               [actor destinations existing-destinations]
+(rec/defchecks delivery [actor destinations existing-destinations]
   rec/checks
   ^::u.rec/permission
   (channels-writable []
@@ -114,8 +113,7 @@
     (u.rec/every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %))
                             (added-slack destinations existing-destinations))))
 
-(rec/defchecks emails
-               [added-emails]
+(rec/defchecks emails [added-emails]
   rec/checks
   (emails-are-addresses []
     "each raw email address the write adds is an email address"

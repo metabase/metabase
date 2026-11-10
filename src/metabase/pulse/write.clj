@@ -98,8 +98,7 @@
 
 ;;; ------------------------------------------ Checks of what a send reads ------------------------------------------
 
-(rec/defchecks subscription-content
-               [actor claimed-emails added-cards added-parameters dashboard-id]
+(rec/defchecks subscription-content [actor claimed-emails added-cards added-parameters dashboard-id]
   rec/checks
   ^::u.rec/not-found
   (cards-on-file []
@@ -142,8 +141,7 @@
 
 ;;; ------------------------------------------- Subscription write -------------------------------------------
 
-(rec/defproven SubscriptionWrite
-               [actor stored existing claimed-emails]
+(rec/defproven SubscriptionWrite [actor stored existing claimed-emails]
   models.notification/acting
   (actor [] actor)
 
@@ -240,8 +238,7 @@
 
 ;;; ------------------------------------------------ Test send ------------------------------------------------
 
-(rec/defproven TestSend
-               [actor pulse]
+(rec/defproven TestSend [actor pulse]
   models.notification/acting
   (actor [] actor)
 
@@ -271,8 +268,7 @@
 
 ;;; ------------------------------------------ Change of an address list ------------------------------------------
 
-(rec/defproven ChannelEmailChange
-               [channel-id before after]
+(rec/defproven ChannelEmailChange [channel-id before after]
   delivery/emails
   (added-emails [] (vec (sort (delivery/added identity after before))))
 
