@@ -6,6 +6,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.queries.schema :as queries.schema]
    [metabase.util.malli :as mu]
+   [metabase.util.recognitum :as u.rec]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.schema :as warehouses.schema]
    [toucan2.core :as t2]))
@@ -218,13 +219,13 @@
 (mu/defn archive-pulses-of-creator!
   "Archive the unarchived Pulses created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
-  ;; a stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value
-  #_{:clj-kondo/ignore [:metabase/unproven-write]}
-  (t2/update! :model/Pulse {:creator_id user-id, :archived false} {:archived true}))
+  (u.rec/with-unproven-write [:model/Pulse]
+    "A stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value"
+    (t2/update! :model/Pulse {:creator_id user-id, :archived false} {:archived true})))
 
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
-  ;; a stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value
-  #_{:clj-kondo/ignore [:metabase/unproven-write]}
-  (t2/update! :model/Notification {:creator_id user-id :active true} {:active false}))
+  (u.rec/with-unproven-write [:model/Notification]
+    "A stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value"
+    (t2/update! :model/Notification {:creator_id user-id :active true} {:active false})))

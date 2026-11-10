@@ -98,9 +98,9 @@
                                                        :user_id (mt/user->id :crowberto)}]}]}
                      (models.notification/current-viewer))]
           (testing "a draft of a write is refused"
-            (is (thrown-with-msg? Exception #"create-notification! takes a .*NotificationWrite, not a draft"
+            (is (thrown-with-msg? AssertionError #"instance\? NotificationWrite"
                                   (api.notification/create-notification! draft)))
-            (is (thrown-with-msg? Exception #"send-unsaved-notification! takes a .*NotificationWrite, not a draft"
+            (is (thrown-with-msg? AssertionError #"instance\? NotificationWrite"
                                   (api.notification/send-unsaved-notification! draft)))
             (is (not (t2/exists? :model/NotificationCard :card_id card-id))))
           (testing "control: the sealed write is created"

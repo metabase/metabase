@@ -27,7 +27,6 @@
    [metabase.api.macros :as api.macros]
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.db :as notification.db]
-   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
@@ -432,9 +431,8 @@
                        models.notification/hydrate-notification
                        vec)]
         (if-let [creator-id (:creator_id update-map)]
-          (notification.db.write/update-creators!
-           (u.rec/seal-all! (let [actor (models.notification/current-viewer)]
-                              (mapv #(notification.write/creator-change-draft actor % creator-id) before))
+          (u.rec/write!
+           (u.rec/seal-all! (notification.write/creator-changes-draft (models.notification/current-viewer) before creator-id)
                             notification.write/messages))
           (notification.db/deactivate-card-notifications! ids))
         before))))

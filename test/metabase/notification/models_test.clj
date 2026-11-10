@@ -4,7 +4,7 @@
    [clojure.test :refer :all]
    [metabase.channel.rest.api.channel-test :as api.channel-test]
    [metabase.events.core :as events]
-   [metabase.notification.db.write :as notification.db.write]
+   [metabase.notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -12,8 +12,11 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.write CreatorChanges)))
 
 (set! *warn-on-reflection* true)
 
@@ -50,16 +53,18 @@
 ;;                                      Life cycle test                                            ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(deftest gates-take-sealed-values-test
+(deftest writes-take-sealed-write-values-test
   (mt/with-model-cleanup [:model/Notification]
-    (testing "control: a stored notification is written"
+    (testing "control: a notification written with no actor is stored"
       (is (some? (notification.tu/create-notification! {:payload_type :notification/system-event} [] []))))
-    (testing "a plain map with the stored notification's entries is refused"
-      (let [stored (models.notification/seal-stored-notification {:payload_type  :notification/system-event
-                                                                  :subscriptions []
-                                                                  :handlers      []})]
-        (is (thrown-with-msg? Exception #"create-notification! takes a .*StoredNotification, not a plain map"
-                              (notification.db.write/create-notification! (into {} stored)))))))
+    (let [notification {:payload_type :notification/system-event :subscriptions [] :handlers []}
+          insert       (notification.write/notification-without-actor notification)]
+      (testing "a plain map with a write's entries is refused"
+        (is (thrown-with-msg? Exception #"write! takes a sealed value, not an unsealed"
+                              (u.rec/write! (into {} insert)))))
+      (testing "a stored notification alone is not a write"
+        (is (thrown-with-msg? IllegalArgumentException #"No implementation of method: :-write!"
+                              (u.rec/write! (models.notification/seal-stored-notification notification)))))))
   (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
                                                     :payload_id   1337
                                                     :creator_id   (mt/user->id :crowberto)}]
@@ -67,12 +72,12 @@
                    (notification.write/seal! (notification.write/creator-change-draft (models.notification/current-viewer)
                                                                                       {:id noti-id :payload {:card_id nil}}
                                                                                       (mt/user->id :rasta))))]
-      (testing "a plain map in the sequence of creator changes is refused"
-        (is (thrown-with-msg? Exception #"update-creators! takes a .*CreatorChange, not a plain map"
-                              (notification.db.write/update-creators! [(into {} change)])))
+      (testing "a plain map among the creator changes fails the batch's check"
+        (is (thrown-with-msg? Exception #"failed 1 check"
+                              (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes [(into {} change)]))))
         (is (= (mt/user->id :crowberto) (t2/select-one-fn :creator_id :model/Notification :id noti-id))))
       (testing "control: the creator of a creator change is written"
-        (notification.db.write/update-creators! [change])
+        (u.rec/write! (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes [change])))
         (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id noti-id)))))))
 
 (deftest notification-type-test

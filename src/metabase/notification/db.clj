@@ -12,6 +12,7 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (def ^:private ChannelTemplateRow
@@ -152,16 +153,16 @@
 (mu/defn deactivate-card-notifications!
   "Mark the card Notifications among `notification-ids` inactive, returning the number updated."
   [notification-ids :- [:sequential ms/PositiveInt]]
-  ;; a stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value
-  #_{:clj-kondo/ignore [:metabase/unproven-write]}
-  (t2/update! :model/Notification :id [:in notification-ids] :payload_type :notification/card {:active false}))
+  (u.rec/with-unproven-write [:model/Notification]
+    "A stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value"
+    (t2/update! :model/Notification :id [:in notification-ids] :payload_type :notification/card {:active false})))
 
 (mu/defn deactivate-notification!
   "Mark the Notification with `notification-id` inactive, returning the number updated."
   [notification-id :- ms/PositiveInt]
-  ;; a stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value
-  #_{:clj-kondo/ignore [:metabase/unproven-write]}
-  (t2/update! :model/Notification :id notification-id {:active false}))
+  (u.rec/with-unproven-write [:model/Notification]
+    "A stored notification checks only that `active` is a boolean, so a status-only update needs no sealed value"
+    (t2/update! :model/Notification :id notification-id {:active false})))
 
 (mu/defn delete-notification!
   "Delete the Notification with `notification-id`, returning the number deleted."

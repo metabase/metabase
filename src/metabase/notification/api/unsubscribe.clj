@@ -8,11 +8,11 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.notification.db :as notification.db]
-   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
    [throttle.core :as throttle]
    [toucan2.core :as t2]))
 
@@ -79,9 +79,7 @@
     (let [recipients         (notification.db/raw-value-recipients-for-handler notification-handler-id)
           matching-recipient (m/find-first #(= email (-> % :details :value)) recipients)]
       (if-not matching-recipient
-        (notification.db.write/insert-recipient!
-         (notification.write/recipient-restore email)
-         notification-handler-id)
+        (u.rec/write! (notification.write/recipient-restore email notification-handler-id))
         (throw (ex-info (tru "Email already exist.") {:status-code 400})))))
   (events/publish-event! :event/notification-unsubscribe-undo-ex {:details {:email email}
                                                                   :object {:id notification-handler-id}})

@@ -13,14 +13,13 @@
    [metabase.models.interface :as mi]
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
-   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.recognitum.malli :as mrec]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
   (:import
@@ -158,13 +157,12 @@
    actor        :- ::models.notification/Viewer]
   (notification.write/write-draft actor notification nil))
 
-(mrec/defn create-notification!
-  "Create the notification of `write`, a write with no existing notification. Email its added recipients, publish the
-  create event, and return the notification hydrated."
-  [write :- NotificationWrite]
-  {:pre [(nil? (notification.write/existing write))]}
-  (let [notification (models.notification/hydrate-notification
-                      (notification.db.write/create-notification! (notification.write/stored write)))]
+(defn create-notification!
+  "Create the notification of `write`, a sealed [[NotificationWrite]] with no existing notification. Email its added
+  recipients, publish the create event, and return the notification hydrated."
+  [write]
+  {:pre [(instance? NotificationWrite write) (nil? (notification.write/existing write))]}
+  (let [notification (models.notification/hydrate-notification (u.rec/write! write))]
     (when (card-notification? notification)
       (send-you-were-added-card-notification-email! notification))
     (events/publish-event! :event/notification-create {:object notification :user-id api/*current-user-id*})
@@ -261,13 +259,13 @@
                                         (body-with-authoritative-ids existing-notification))
                                     existing-notification)))
 
-(mrec/defn update-notification!
-  "Write `write`, an update of an existing notification, with post-update side effects, and return the updated
-  hydrated notification."
-  [write :- NotificationWrite]
-  {:pre [(some? (notification.write/existing write))]}
+(defn update-notification!
+  "Write `write`, a sealed [[NotificationWrite]] of an existing notification, with post-update side effects, and
+  return the updated hydrated notification."
+  [write]
+  {:pre [(instance? NotificationWrite write) (some? (notification.write/existing write))]}
   (let [existing-notification (notification.write/existing write)]
-    (notification.db.write/update-notification! existing-notification (notification.write/stored write))
+    (u.rec/write! write)
     (u/prog1 (get-notification (:id existing-notification))
       (publish-notification-update! <> existing-notification))))
 
@@ -319,10 +317,11 @@
                                           %))
        (m/update-existing :subscriptions #(map (fn [x] (t2/instance :model/NotificationSubscription x)) %))))
 
-(mrec/defn send-unsaved-notification!
-  "Send the notification of `write`, a write with no existing notification, without storing it."
-  [write :- NotificationWrite]
-  {:pre [(nil? (notification.write/existing write))]}
+(defn send-unsaved-notification!
+  "Send the notification of `write`, a sealed [[NotificationWrite]] with no existing notification, without storing
+  it."
+  [write]
+  {:pre [(instance? NotificationWrite write) (nil? (notification.write/existing write))]}
   (notification/send-notification!
    (promote-to-t2-instance (models.notification/stored-notification->map (notification.write/stored write)))
    :notification/sync? true))

@@ -78,15 +78,15 @@
   ;; A Toucan 2 write of a model in `:models` outside the write namespace it maps to, a public var in a write
   ;; namespace, and a `with-unproven-write` in a production namespace outside `:opening-namespaces`.
   :metabase/unproven-write                                   {:level  :error
-                                                              :models #{:model/Notification
-                                                                        :model/NotificationCard
-                                                                        :model/NotificationHandler
-                                                                        :model/NotificationRecipient
-                                                                        :model/NotificationSubscription
-                                                                        :model/Pulse
-                                                                        :model/PulseCard
-                                                                        :model/PulseChannel
-                                                                        :model/PulseChannelRecipient}
+                                                              :models {:model/Notification             metabase.notification.db.write
+                                                                       :model/NotificationCard         metabase.notification.db.write
+                                                                       :model/NotificationHandler      metabase.notification.db.write
+                                                                       :model/NotificationRecipient    metabase.notification.db.write
+                                                                       :model/NotificationSubscription metabase.notification.db.write
+                                                                       :model/Pulse                    metabase.pulse.db.write
+                                                                       :model/PulseCard                metabase.pulse.db.write
+                                                                       :model/PulseChannel             metabase.pulse.db.write
+                                                                       :model/PulseChannelRecipient    metabase.pulse.db.write}
                                                               :opening-namespaces #{}}
   ;; App-DB query hygiene: a value reaching a value slot unmarked, and a query written as
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under

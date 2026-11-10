@@ -118,6 +118,17 @@
          ::creator_id creator-id
          ::card_id    (some-> notification :payload :card_id)))
 
+(rec/defproven CreatorChanges [changes]
+  rec/checks
+  (changes [] (every? #(instance? CreatorChange %) changes)))
+
+(defn creator-changes-draft
+  "A draft of `actor`'s change of the creator of each of `notifications` to `creator-id`, as
+  [[creator-change-draft]] makes each. Seal it with `u.rec/seal-all!`, which seals the changes together."
+  [actor notifications creator-id]
+  (assoc (rec/draft CreatorChanges)
+         ::changes (mapv #(creator-change-draft actor % creator-id) notifications)))
+
 ;;; ---------------------------------------------- Notification write ----------------------------------------------
 
 (defn- may-edit?
@@ -260,12 +271,26 @@
 
 ;;; ---------------------------------------------- Recipient restore ----------------------------------------------
 
-(mrec/defproven RecipientRestore [email :- :string]
+(mrec/defproven RecipientRestore [email :- :string handler-id :- ms/PositiveInt]
   delivery/emails
   (added-emails [] [email]))
 
 (defn recipient-restore
-  "The sealed [[RecipientRestore]] of the raw email address `email` as a recipient, which a person who unsubscribed
-  by email adds back. Throws an HTTP error when a check fails."
-  [email]
-  (u.rec/seal! (assoc (rec/draft RecipientRestore) ::email email) messages))
+  "The sealed [[RecipientRestore]] of the raw email address `email` as a recipient of the NotificationHandler with
+  `handler-id`, which a person who unsubscribed by email adds back. Throws an HTTP error when a check fails."
+  [email handler-id]
+  (u.rec/seal! (assoc (rec/draft RecipientRestore) ::email email ::handler-id handler-id) messages))
+
+;;; --------------------------------------------- Insert with no actor ---------------------------------------------
+
+(rec/defproven NotificationWithoutActor [notification]
+  rec/checks
+  (notification [] (instance? StoredNotification notification)))
+
+(defn notification-without-actor
+  "The sealed [[NotificationWithoutActor]] of `notification`, a notification map in the API's shape, which no user writes:
+  the seeding of system notifications, and test fixtures. It runs the checks of the stored notification and no check
+  of an actor's rights. Throws an HTTP error when a check fails."
+  [notification]
+  (u.rec/seal! (assoc (rec/draft NotificationWithoutActor) ::notification (models/seal-stored-notification notification))
+               messages))
