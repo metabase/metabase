@@ -3,13 +3,19 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.email.messages :as messages]
+   [metabase.mcp.v2.registry :as registry]
+   [metabase.mcp.v2.test-util :as v2.tu]
+   [metabase.mcp.v2.tools.alert :as tools.alert]
    [metabase.notification.core :as notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.notification.write :as notification.write]
    [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
+
+(comment tools.alert/keep-me)
 
 (deftest validate-email-domains-test
   (testing "A change of the address list of a subscription is judged on the addresses it adds"
@@ -86,7 +92,22 @@
                    (mt/user-http-request :crowberto :put 403 url
                                          (update-in notification [:handlers 0 :recipients] conj
                                                     {:type    :notification-recipient/raw-value
-                                                     :details {:value "new@disallowed-domain.com"}}))))))))))
+                                                     :details {:value "new@disallowed-domain.com"}})))))))))
+  (testing "MCP alert_write update pauses an alert whose stored address the allow-list now excludes"
+    (notification.tu/with-card-notification
+      [{id :id} {:handlers [{:channel_type :channel/email
+                             :recipients   [{:type    :notification-recipient/raw-value
+                                             :details {:value "old@disallowed-domain.com"}}]}]}]
+      (mt/with-premium-features #{:email-allow-list}
+        (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+          (testing "premise: the alert is active"
+            (is (true? (t2/select-one-fn :active :model/Notification :id id))))
+          (let [{:keys [result error]} (mt/with-current-user (mt/user->id :crowberto)
+                                         (registry/call-tool v2.tu/all-scopes nil "alert_write"
+                                                             (-> {:method "update" :id id :active false}
+                                                                 json/encode json/decode+kw)))]
+            (is (not (or error (:isError result))) (pr-str (or error result)))
+            (is (false? (t2/select-one-fn :active :model/Notification :id id)))))))))
 
 (deftest send-skips-only-disallowed-recipients-test
   (testing "a send delivers to every recipient the allow-list permits, and skips only the addresses it does not"
@@ -103,12 +124,22 @@
                                          {:channel_type :channel/email
                                           :recipients   [{:type    :notification-recipient/user
                                                           :user_id (mt/user->id :crowberto)}]}]}]
-      (mt/with-premium-features #{:email-allow-list}
-        (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
-          (notification.tu/with-channel-fixtures [:channel/email]
-            (is (= #{"rasta@metabase.com" "ok@metabase.com" "crowberto@metabase.com"}
-                   (->> (notification.tu/with-captured-channel-send!
-                          (notification/send-notification! notification))
-                        :channel/email
-                        (mapcat :recipients)
-                        set)))))))))
+      (let [permitted #{"rasta@metabase.com" "ok@metabase.com" "crowberto@metabase.com"}
+            emailed   (fn [send!]
+                        (notification.tu/with-channel-fixtures [:channel/email]
+                          (->> (notification.tu/with-captured-channel-send! (send!))
+                               :channel/email
+                               (mapcat :recipients)
+                               set)))]
+        (doseq [[path send!] [["the scheduled send" #(notification/send-notification! notification)]
+                              ["POST /api/notification/:id/send"
+                               #(mt/user-http-request-full-response :crowberto :post
+                                                                    (format "notification/%d/send" (:id notification))
+                                                                    {})]]]
+          (testing path
+            (mt/with-premium-features #{:email-allow-list}
+              (testing "control: with no allow-list the send reaches every address"
+                (mt/with-temporary-setting-values [subscription-allowed-domains nil]
+                  (is (= (conj permitted "no@disallowed.com") (emailed send!)))))
+              (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+                (is (= permitted (emailed send!)))))))))))
