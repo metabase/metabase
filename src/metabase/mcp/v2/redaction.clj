@@ -74,17 +74,6 @@
 
 ;;; ------------------------------------------------ notification --------------------------------------------------
 
-(defn- recipient-visibility
-  "[[models.notification/recipient-visibility]] for `viewer` over the user recipients of `handlers`. The tenant of a
-  recipient with a hydrated `:user` is read off it; the `:recipients-detail` hydration attaches `:user` nil for a
-  deactivated user, whose tenant is looked up instead."
-  [viewer handlers]
-  (let [recipients (into [] (comp (mapcat :recipients) (filter :user_id)) handlers)]
-    (models.notification/recipient-visibility
-     viewer
-     (map :user_id recipients)
-     (into {} (keep (fn [{:keys [user user_id]}] (when user [user_id (:tenant_id user)]))) recipients))))
-
 (defn- payload-readable?
   "Whether the current user may read the notification's payload.
    [[models.notification/current-user-can-read-payload?]] has no `:notification/dashboard` clause
@@ -111,7 +100,8 @@
                      (not (payload-readable? notification)))]
      (update notification :handlers
              (fn [handlers]
-               (let [visible? (delay (recipient-visibility (or viewer (models.notification/current-viewer)) handlers))]
+               (let [visible? (delay (models.notification/handler-recipient-visibility
+                                      (or viewer (models.notification/current-viewer)) handlers))]
                  (mapv (fn [handler]
                          (if strip?
                            (dissoc handler :recipients)

@@ -234,9 +234,7 @@
   `body` with the same id. A read hides them, and the update deletes the recipients `body` lacks."
   [body viewer existing-notification]
   (let [existing-handlers (:handlers existing-notification)
-        visible?          (models.notification/recipient-visibility
-                           viewer
-                           (into [] (comp (mapcat :recipients) (keep :user_id)) existing-handlers))
+        visible?          (models.notification/handler-recipient-visibility viewer existing-handlers)
         hidden            (into {}
                                 (map (fn [{:keys [id recipients]}]
                                        [id (remove (comp visible? :user_id) recipients)]))

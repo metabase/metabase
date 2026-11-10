@@ -709,12 +709,21 @@
        (or (nil? user-id)
            (visible-recipient? viewer {:id user-id :tenant_id (get tenant-ids user-id)}))))))
 
+(defn handler-recipient-visibility
+  "[[recipient-visibility]] for `viewer` over the user recipients of `handlers`, hydrated. The tenant of a recipient
+  with a hydrated `:user` is read off it; the `:recipients-detail` hydration attaches `:user` nil for a deactivated
+  user, whose tenant is looked up instead."
+  [viewer handlers]
+  (let [recipients (into [] (comp (mapcat :recipients) (filter :user_id)) handlers)]
+    (recipient-visibility viewer
+                          (map :user_id recipients)
+                          (into {} (keep (fn [{:keys [user user_id]}] (when user [user_id (:tenant_id user)])))
+                                recipients))))
+
 (defn filter-visible-recipients
   "`notifications`, hydrated, with the user recipients `viewer` may not see removed from each handler."
   [viewer notifications]
-  (let [visible? (recipient-visibility viewer
-                                       (into [] (comp (mapcat :handlers) (mapcat :recipients) (keep :user_id))
-                                             notifications))]
+  (let [visible? (handler-recipient-visibility viewer (mapcat :handlers notifications))]
     (for [notification notifications]
       (update notification :handlers
               (fn [handlers]

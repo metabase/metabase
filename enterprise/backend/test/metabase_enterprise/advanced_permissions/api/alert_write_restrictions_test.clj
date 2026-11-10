@@ -307,6 +307,40 @@
                   (is (= #{rasta-id bob-id}
                          (recipient-user-ids (mt/user-http-request :crowberto :get 200 (url id))))))))))))))
 
+(defn- stored-recipient-user-ids
+  [notification-id]
+  (t2/select-fn-set :user_id :model/NotificationRecipient
+                    :notification_handler_id [:in (t2/select-pks-set :model/NotificationHandler
+                                                                     :notification_id notification-id)]))
+
+(deftest alert-update-keeps-hidden-recipients-test
+  (testing "An update by a writer who may not see some recipients keeps them, active or deactivated, and its response
+            does not show them"
+    (mt/with-model-cleanup [:model/Notification]
+      (with-two-tenants [{:keys [bob-id]}]
+        (mt/with-temp [:model/Card {card-id :id}  {:collection_id (personal-collection-id (mt/user->id :rasta))}
+                       :model/User {carol-id :id} {:tenant_id (t2/select-one-fn :tenant_id :model/User :id bob-id)}]
+          (let [rasta-id (mt/user->id :rasta)
+                url      #(format "notification/%d" %)
+                {id :id} (mt/user-http-request :crowberto :post 200 "notification"
+                                               (alert-body card-id [(email-handler (user-recipient rasta-id)
+                                                                                   (user-recipient bob-id)
+                                                                                   (user-recipient carol-id))]))]
+            (mt/user-http-request :crowberto :put 200 (url id)
+                                  (assoc (mt/user-http-request :crowberto :get 200 (url id)) :creator_id rasta-id))
+            (t2/update! :model/User :id carol-id {:is_active false})
+            (testing "premise: the alert stores all three recipients, and the writer is shown only themselves"
+              (is (= #{rasta-id bob-id carol-id} (stored-recipient-user-ids id)))
+              (is (= #{rasta-id} (recipient-user-ids (mt/user-http-request :rasta :get 200 (url id))))))
+            (let [body     (-> (mt/user-http-request :rasta :get 200 (url id))
+                               (dissoc :creator :creator_id)
+                               (update :subscriptions (partial mapv #(assoc % :cron_schedule "0 0 10 * * ? *"))))
+                  response (mt/user-http-request :rasta :put 200 (url id) body)]
+              (testing "the response shows only the writer"
+                (is (= #{rasta-id} (recipient-user-ids response))))
+              (testing "the active and the deactivated hidden recipients are kept"
+                (is (= #{rasta-id bob-id carol-id} (stored-recipient-user-ids id)))))))))))
+
 (defn- post-alert-with-recipient
   "`POST /api/notification` as Rasta, an alert on `card-id` with the one user recipient `user-id`."
   [card-id user-id]
