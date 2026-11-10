@@ -551,6 +551,19 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (mdb/select-batched #(t2/select [:model/Table :id :name :schema :db_id] :id [:in %]) table-ids))
 
+(mu/defn table-summaries-with-publication
+  "The ID, names, schema, Database ID, description, Collection ID, and published flag of the Tables with
+  `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched
+   #(t2/select [:model/Table :t.id :t.name :t.display_name :t.schema :t.db_id :t.description
+                [:s.collection_id :collection_id]
+                [:s.is_published :is_published]]
+               {:from      [[(t2/table-name :model/Table) :t]]
+                :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
+                :where     [:in :t.id %]})
+   table-ids))
+
 (mu/defn table-curation-rows
   "The ID, Database ID, active flag, data layer, and published flag (nil when not set) of the Tables with
   `table-ids`."
@@ -1005,6 +1018,16 @@
   "The ID, name, and authority level of the Collections with `collection-ids`."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (mdb/select-batched #(t2/select [:model/Collection :id :name :authority_level] :id [:in %]) collection-ids))
+
+(mu/defn collection-path-rows
+  "The ID, name, location, and type of the Collections with `collection-ids`."
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
+  (t2/select [:model/Collection :id :name :location :type] :id [:in collection-ids]))
+
+(mu/defn collection-path-rows-with-effective-location
+  "Like [[collection-path-rows]], hydrated with each Collection's `:effective_location` for the current user."
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
+  (t2/hydrate (collection-path-rows collection-ids) :effective_location))
 
 (mu/defn collection-curation-info-by-id
   "A map of ID to the ID, authority level, location, and type of the Collections with `collection-ids`."
