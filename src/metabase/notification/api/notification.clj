@@ -14,6 +14,7 @@
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.stored :as notification.stored]
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -353,7 +354,7 @@
   [write]
   (check-write! write false)
   (notification/send-notification!
-   (promote-to-t2-instance (models.notification/stored-notification->map (notification.write/stored write)))
+   (promote-to-t2-instance (notification.stored/stored-notification->map (notification.write/stored write)))
    :notification/sync? true))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

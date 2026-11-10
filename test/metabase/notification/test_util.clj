@@ -17,6 +17,7 @@
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.send :as notification.send]
+   [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
    [metabase.notification.write :as notification.write]
    [metabase.task.core :as task]
@@ -26,7 +27,7 @@
    [recognitum.core :as rec]
    [toucan2.core :as t2])
   (:import
-   (metabase.notification.models StoredNotification)))
+   (metabase.notification.stored StoredNotification)))
 
 (set! *warn-on-reflection* true)
 
@@ -163,7 +164,7 @@
   fixture: the checks of the stored notification run, and no check of an actor's rights."
   [notification]
   (u.rec/seal! (assoc (rec/draft NotificationWithoutActor)
-                      ::notification (models.notification/seal-stored-notification notification))
+                      ::notification (notification.stored/seal-stored-notification notification))
                notification.write/messages))
 
 (defn create-notification!

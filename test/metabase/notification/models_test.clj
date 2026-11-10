@@ -6,6 +6,7 @@
    [metabase.events.core :as events]
    [metabase.notification.db.write]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.notification.write :as notification.write]
@@ -35,11 +36,11 @@
    :event_name :event/card-create})
 
 (defn- refusal
-  "The message with which [[models.notification/seal-stored-notification]] refuses `notification`; nil when it
+  "The message with which [[notification.stored/seal-stored-notification]] refuses `notification`; nil when it
   seals."
   [notification]
   (try
-    (models.notification/seal-stored-notification notification)
+    (notification.stored/seal-stored-notification notification)
     nil
     (catch clojure.lang.ExceptionInfo e
       (ex-message e))))
@@ -64,7 +65,7 @@
                               (u.rec/write! (into {} insert)))))
       (testing "a stored notification alone is not a write"
         (is (thrown-with-msg? IllegalArgumentException #"No implementation of method: :-write!"
-                              (u.rec/write! (models.notification/seal-stored-notification notification)))))))
+                              (u.rec/write! (notification.stored/seal-stored-notification notification)))))))
   (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
                                                     :payload_id   1337
                                                     :creator_id   (mt/user->id :crowberto)}]
@@ -451,7 +452,7 @@
 (deftest ^:parallel not-null-columns-refuse-nil-test
   (testing "a column the app DB declares NOT NULL refuses nil in a stored notification"
     (let [passes? (fn [notification]
-                    (true? (rec/check (models.notification/stored-notification-draft notification) rec/every)))
+                    (true? (rec/check (notification.stored/stored-notification-draft notification) rec/every)))
           card    {:payload_type :notification/card :creator_id 1}]
       (testing "control: an active notification, an active handler, and card settings with an id"
         (is (passes? {:payload_type :notification/system-event :active true}))

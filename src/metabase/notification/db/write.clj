@@ -5,6 +5,7 @@
    [metabase.models.util.spec-update :as models.u.spec-update]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
+   [metabase.notification.stored :as stored]
    [metabase.notification.write :as notification.write]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.toucan]
@@ -27,7 +28,7 @@
   "Insert the stored notification `stored`, and return the new Notification."
   [stored]
   (t2/with-transaction [_conn]
-    (let [{:keys [payload subscriptions handlers] :as notification} (models/stored-notification->map stored)
+    (let [{:keys [payload subscriptions handlers] :as notification} (stored/stored-notification->map stored)
           payload-id      (some->> payload u.rec/insert-columns (t2/insert-returning-pk! :model/NotificationCard))
           instance        (t2/insert-returning-instance!
                            :model/Notification
@@ -52,7 +53,7 @@
   "Write the stored notification `stored` over `existing`, a hydrated notification. Rows of `existing` that `stored`
   does not hold, by id, are deleted."
   [existing stored]
-  (models.u.spec-update/do-update! existing (models/stored-notification->map stored) models/notification-update-spec))
+  (models.u.spec-update/do-update! existing (stored/stored-notification->map stored) models/notification-update-spec))
 
 (extend-protocol u.rec/Write
   NotificationWrite
