@@ -122,7 +122,7 @@
    :id
    {:default []}))
 
-(defn- notification-entries
+(defn notification-entries
   "Entries every notification map has, whatever its `:payload_type`."
   [{:keys [with-id?]}]
   (cond->> [[:payload_type                  (ms/enum-decode-keyword notification-types)]
@@ -133,7 +133,7 @@
             [:updated_at   {:optional true} RowTimestamp]]
     with-id? (into [[:id {:optional true} ms/PositiveInt]])))
 
-(def ^:private notification-by-payload-type
+(def notification-by-payload-type
   "The columns of a notification that depend on its `:payload_type`."
   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
            :dispatch         (comp keyword :payload_type)}
@@ -169,7 +169,7 @@
    :event_name      (mi/transform-validator mi/transform-keyword (partial mi/assert-namespaced "event"))
    :ui_display_type (mi/transform-validator mi/transform-keyword (partial mi/assert-enum subscription-ui-display-types))})
 
-(def ^:private subscription-by-type
+(def subscription-by-type
   "The columns of a subscription that depend on its `:type`."
   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
            :dispatch         (comp keyword :type)}
@@ -184,7 +184,8 @@
      ;; enum values can change depending on UI
      [:ui_display_type {:optional true} [:maybe (into [:enum] subscription-ui-display-types)]]]]])
 
-(defn- notification-subscription-schema
+(defn notification-subscription-schema
+  "The schema of a NotificationSubscription row, with an optional `:id` when `with-id?`."
   [{:keys [with-id?]}]
   [:merge
    (into [:map {:closed true}]
@@ -258,7 +259,8 @@
       vals
       flatten))
 
-(defn- notification-handler-schema
+(defn notification-handler-schema
+  "The schema of a NotificationHandler row, with an optional `:id` when `with-id?`."
   [{:keys [with-id?]}]
   (into [:map {:closed true}]
         (cond->> [;; optional during insertion
@@ -292,7 +294,7 @@
   {:type    (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification-recipient-types))
    :details (mi/transform-encrypted-json "notification_recipient.details")})
 
-(def ^:private recipient-by-type
+(def recipient-by-type
   "The columns of a recipient that depend on its `:type`."
   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
            :dispatch         (comp keyword :type)}
@@ -326,7 +328,8 @@
      [:user_id              {:optional true} :nil]
      [:permissions_group_id {:optional true} :nil]]]])
 
-(defn- notification-recipient-schema
+(defn notification-recipient-schema
+  "The schema of a NotificationRecipient row, with an optional `:id` when `with-id?`."
   [{:keys [with-id?]}]
   [:merge
    (into [:map {:closed true}]
@@ -396,7 +399,8 @@
    [:created_at      {:optional true} RowTimestamp]
    [:updated_at      {:optional true} RowTimestamp]])
 
-(defn- notification-card-schema
+(defn notification-card-schema
+  "The schema of a NotificationCard row, with an optional `:id` when `with-id?`."
   [{:keys [with-id?]}]
   (into [:map {:closed true}]
         (cond->> notification-card-entries
