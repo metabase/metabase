@@ -6,6 +6,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (mu/defn card
@@ -158,9 +159,9 @@
 (mu/defn archive-pulse!
   "Archive the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse]
-  ;; a stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value
-  #_{:clj-kondo/ignore [:metabase/unproven-write]}
-  (t2/update! :model/Pulse :id pulse-id {:archived true}))
+  (u.rec/with-unproven-write [:model/Pulse]
+    "A stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value"
+    (t2/update! :model/Pulse :id pulse-id {:archived true})))
 
 (mu/defn pulse-cards-for-pulses
   "The non-archived Cards of the Pulses with `pulse-ids` together with their PulseCard options, in position order."
@@ -257,9 +258,9 @@
   "Set the enabled flag of the PulseChannels of the Pulse with `pulse-id`."
   [pulse-id :- ::lib.schema.id/pulse
    enabled? :- :boolean]
-  ;; a stored subscription checks only that `enabled` is a boolean, so a status-only update needs no sealed value
-  #_{:clj-kondo/ignore [:metabase/unproven-write]}
-  (t2/update! :model/PulseChannel :pulse_id pulse-id {:enabled enabled?}))
+  (u.rec/with-unproven-write [:model/PulseChannel]
+    "A stored subscription checks only that `enabled` is a boolean, so a status-only update needs no sealed value"
+    (t2/update! :model/PulseChannel :pulse_id pulse-id {:enabled enabled?})))
 
 (mu/defn delete-pulse-channel!
   "Delete the PulseChannel with `channel-id`."

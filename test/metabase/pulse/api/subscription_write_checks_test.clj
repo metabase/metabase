@@ -1,8 +1,8 @@
 (ns metabase.pulse.api.subscription-write-checks-test
   "Checks that every dashboard-subscription write path (`POST /api/pulse`, `PUT /api/pulse/:id`,
   `POST /api/pulse/test`) must run on the channels it is given: the request is refused with a 4xx, nothing is
-  stored, and nothing is sent. Also the gates that store a subscription: they take only sealed values, and store
-  what the sealed value holds."
+  stored, and nothing is sent. Also the writes that store a subscription: they take only sealed write values, and
+  store what the sealed value holds."
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
@@ -10,9 +10,11 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.pulse.api :as pulse.api]
-   [metabase.pulse.db.write :as pulse.db.write]
+   [metabase.pulse.db.write]
+   [metabase.pulse.stored :as stored]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.test :as mt]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -279,11 +281,14 @@
             (is (= 200 (:status (request :rasta :post "pulse/test"
                                          (subscription-body dash-id card-id [(daily-email-channel [{:id rasta :email "rasta@metabase.com"}])])))))))))))
 
-(deftest gates-take-sealed-values-test
-  (testing "The gates refuse a plain map"
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes a metabase.pulse.stored.StoredPulse, not a plain map"
-                          (pulse.db.write/create-pulse! {})))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes a metabase.pulse.write.SubscriptionWrite, not a plain map"
+(deftest writes-take-sealed-write-values-test
+  (testing "A write refuses a plain map, and a stored subscription alone"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"write! takes a sealed value, not an unsealed"
+                          (u.rec/write! {})))
+    (is (thrown-with-msg? IllegalArgumentException #"No implementation of method: :-write!"
+                          (u.rec/write! (u.rec/seal! (stored/stored-pulse-draft {:creator_id 1 :name "A" :cards [] :channels []})
+                                                     stored/messages))))
+    (is (thrown-with-msg? AssertionError #"instance\? SubscriptionWrite"
                           (pulse.api/create-pulse! {})))
     (testing "control: a sealed value is written"
       (with-dashboard [dash-id card-id _]

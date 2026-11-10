@@ -263,6 +263,21 @@
                  "the actor holds the permission to subscribe"
                  (boolean (models.notification/may-subscribe?))))
 
+;;; ------------------------------------------- Write with no actor -------------------------------------------
+
+(rec/defproven SubscriptionWithoutActor
+               [stored existing]
+  rec/checks
+  (stored [] (instance? StoredPulse stored))
+  (existing [] (or (nil? existing) (map? existing))))
+
+(defn without-actor
+  "The sealed [[SubscriptionWithoutActor]] of `stored`, a sealed [[StoredPulse]], over `existing`, the hydrated
+  existing subscription (nil on create): a write that runs the checks of the stored subscription and no check of an
+  actor's rights. Test fixtures write through it."
+  [stored existing]
+  (u.rec/seal! (assoc (rec/draft SubscriptionWithoutActor) ::stored stored ::existing existing) stored/messages))
+
 ;;; ------------------------------------------ Change of an address list ------------------------------------------
 
 (rec/defproven ChannelEmailChange

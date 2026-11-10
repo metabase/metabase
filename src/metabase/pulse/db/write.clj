@@ -1,6 +1,6 @@
 (ns metabase.pulse.db.write
-  "Writes of pulse rows. Each function is a gate: it takes only sealed values of a recognitum type, and writes the
-  rows they hold."
+  "Writes of pulse rows: [[u.rec/Write]] extended to the subscription write types. Write a value with
+  [[u.rec/write!]]."
   (:require
    [clojure.set :as set]
    [metabase.pulse.db :as pulse.db]
@@ -9,13 +9,18 @@
    [metabase.pulse.write :as pulse.write]
    [metabase.util :as u]
    [metabase.util.recognitum :as u.rec]
-   [metabase.util.recognitum.malli :as mrec]
    [toucan2.core :as t2])
   (:import
-   (metabase.pulse.stored DashboardSync StoredPulse SyncedCard)
-   (metabase.pulse.write ChannelEmailChange)))
+   (metabase.pulse.stored DashboardSync SyncedCards)
+   (metabase.pulse.write ChannelEmailChange SubscriptionWithoutActor SubscriptionWrite)))
 
 (set! *warn-on-reflection* true)
+
+(doseq [model [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]]
+  (u.rec/proven-model! model SubscriptionWrite SubscriptionWithoutActor))
+(u.rec/proven-model! :model/Pulse DashboardSync)
+(u.rec/proven-model! :model/PulseCard SyncedCards)
+(u.rec/proven-model! :model/PulseChannel ChannelEmailChange)
 
 (defn- user-ids
   [recipients]
@@ -37,11 +42,11 @@
     (or (not= (count old) (count new))
         (some (fn [[o n]] (not= n (select-keys o (keys n)))) (map vector old new)))))
 
-(mrec/defn ^:private write-cards-and-channels!
+(defn- write-cards-and-channels!
   "Write the cards and the channels of the stored subscription `stored` to the Pulse with `pulse-id`, over `existing`,
   the hydrated subscription before the write, or nil on create. The cards are written when they differ from the
   stored ones. A channel of `existing` that `stored` does not hold, by id, is deleted."
-  [stored :- StoredPulse pulse-id existing]
+  [stored pulse-id existing]
   (letfn [(insert-recipients! [channel-id recipients]
             (when (seq recipients)
               (t2/insert! :model/PulseChannelRecipient
@@ -74,9 +79,9 @@
         (binding [pulse-channel/*archive-parent-pulse-when-last-channel-is-deleted* false]
           (pulse.db/delete-pulse-channels! (vec deleted)))))))
 
-(mrec/defn create-pulse!
+(defn- insert-rows!
   "Insert the stored subscription `stored`, and return the id of the new Pulse."
-  [stored :- StoredPulse]
+  [stored]
   (t2/with-transaction [_conn]
     (let [pulse-id (t2/insert-returning-pk! :model/Pulse
                                             (u.rec/insert-columns (::stored/pulse stored) :cards :channels))]
@@ -87,10 +92,10 @@
   [existing new-row]
   (into {} (remove (fn [[k v]] (= v (get existing k)))) new-row))
 
-(mrec/defn update-pulse!
+(defn- update-rows!
   "Write the stored subscription `stored` over `existing`, a hydrated subscription: the columns that differ, the cards
   when they differ, and the channels. A channel of `existing` that `stored` does not hold, by id, is deleted."
-  [existing stored :- StoredPulse]
+  [existing stored]
   (t2/with-transaction [_conn]
     (let [pulse-id (:id existing)
           changes  (changed-columns existing (u.rec/insert-columns (::stored/pulse stored) :cards :channels))]
@@ -98,26 +103,35 @@
         (t2/update! :model/Pulse :id pulse-id changes))
       (write-cards-and-channels! stored pulse-id existing))))
 
-(mrec/defn add-pulse-cards!
-  "Insert the cards `cards`, sealed [[SyncedCard]]s, into the Pulse with `pulse-id`, without attachments."
-  [pulse-id cards :- [:sequential SyncedCard]]
-  (when (seq cards)
-    (t2/insert! :model/PulseCard
-                (for [{::stored/keys [card_id dashboard_card_id position]} cards]
-                  {:pulse_id pulse-id :card_id card_id :dashboard_card_id dashboard_card_id :position position
-                   :include_csv false :include_xls false :format_rows false :pivot_results false}))))
+(defn- write-subscription!
+  "Insert or update the stored subscription of `write`, a [[SubscriptionWrite]] or a [[SubscriptionWithoutActor]].
+  Returns the id of a new Pulse."
+  [write]
+  (if-let [existing (pulse.write/existing write)]
+    (update-rows! existing (pulse.write/stored write))
+    (insert-rows! (pulse.write/stored write))))
 
-(mrec/defn set-channel-emails!
-  "Write the raw email addresses of the PulseChannel in `change`, a sealed change of its address list."
-  [change :- ChannelEmailChange]
-  (let [{::pulse.write/keys [channel-id after]} change]
+(extend-protocol u.rec/Write
+  SubscriptionWrite
+  (-write! [write] (write-subscription! write))
+
+  SubscriptionWithoutActor
+  (-write! [write] (write-subscription! write))
+
+  SyncedCards
+  (-write! [{::stored/keys [pulse_id cards]}]
+    (when (seq cards)
+      (t2/insert! :model/PulseCard
+                  (for [card cards]
+                    (assoc card :pulse_id pulse_id
+                           :include_csv false :include_xls false :format_rows false :pivot_results false)))))
+
+  ChannelEmailChange
+  (-write! [{::pulse.write/keys [channel-id after]}]
     (t2/update! :model/PulseChannel :id channel-id
-                {:details (assoc (pulse.db/pulse-channel-details channel-id) :emails after)})))
+                {:details (assoc (pulse.db/pulse-channel-details channel-id) :emails after)}))
 
-(mrec/defn sync-dashboard-pulses!
-  "Copy the dashboard name and collection in `sync` to the subscriptions of the dashboard, leaving their `updated_at`
-  as it is."
-  [sync :- DashboardSync]
-  (let [{::stored/keys [dashboard_id name collection_id]} sync]
+  DashboardSync
+  (-write! [{::stored/keys [dashboard_id name collection_id]}]
     (t2/update! :model/Pulse {:dashboard_id dashboard_id}
                 {:name name :collection_id collection_id :updated_at :updated_at})))

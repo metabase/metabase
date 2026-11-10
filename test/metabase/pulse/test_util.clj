@@ -6,9 +6,10 @@
    [metabase.channel.core :as channel]
    [metabase.events.core :as events]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.db.write :as pulse.db.write]
+   [metabase.pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.stored :as stored]
+   [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.recognitum :as u.rec]))
@@ -153,20 +154,22 @@
   (u.rec/seal! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %))) stored/messages))
 
 (defn create-pulse!
-  "Create the subscription `pulse`, in the API's shape, through its stored value and the create gate, and return it.
-  The checks of the stored value run; the checks of a user's write do not."
+  "Create the subscription `pulse`, in the API's shape, through a write with no actor, and return it. The checks of
+  the stored value run; the checks of a user's write do not."
   [{:keys [creator_id] :as pulse}]
   (let [pulse (assoc pulse :creator_id (or creator_id (rasta-id)))]
-    (u/prog1 (models.pulse/retrieve-pulse (pulse.db.write/create-pulse! (stored-pulse! pulse)))
+    (u/prog1 (models.pulse/retrieve-pulse (u.rec/write! (pulse.write/without-actor (stored-pulse! pulse) nil)))
       (events/publish-event! :event/subscription-create {:object <> :user-id api/*current-user-id*}))))
 
 (defn update-pulse!
-  "Write `updates`, a map with the `:id` of a subscription and the columns to change, through the update gate, and
-  return the updated subscription. `:cards` and `:channels` replace the existing ones when present."
+  "Write `updates`, a map with the `:id` of a subscription and the columns to change, through a write with no actor,
+  and return the updated subscription. `:cards` and `:channels` replace the existing ones when present."
   [{:keys [id cards channels] :as updates}]
   (let [existing (models.pulse/retrieve-pulse id)]
-    (pulse.db.write/update-pulse! existing (stored-pulse! (-> (merge (into {} existing) (dissoc updates :cards :channels))
-                                                              (assoc :cards (or cards (:cards existing))
-                                                                     :channels (or channels (:channels existing))))))
+    (u.rec/write! (pulse.write/without-actor
+                   (stored-pulse! (-> (merge (into {} existing) (dissoc updates :cards :channels))
+                                      (assoc :cards (or cards (:cards existing))
+                                             :channels (or channels (:channels existing)))))
+                   existing))
     (u/prog1 (models.pulse/retrieve-pulse id)
       (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*}))))

@@ -12,6 +12,7 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (def ^:private PermissionsRow
@@ -360,9 +361,9 @@
   records only that the user deleted them."
   [collection-ids :- [:sequential ::lib.schema.id/collection]
    archived?      :- :boolean]
-  ;; a stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value
-  #_{:clj-kondo/ignore [:metabase/unproven-write]}
-  (t2/update! :model/Pulse {:collection_id [:in collection-ids] :dashboard_id nil} {:archived archived?}))
+  (u.rec/with-unproven-write [:model/Pulse]
+    "A stored subscription checks only that `archived` is a boolean, so a status-only update needs no sealed value"
+    (t2/update! :model/Pulse {:collection_id [:in collection-ids] :dashboard_id nil} {:archived archived?})))
 
 (mu/defn set-native-query-snippet-archived-in-collections!
   "Set `archived?` on the NativeQuerySnippets in the Collections with `collection-ids`, returning the number

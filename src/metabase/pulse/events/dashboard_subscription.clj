@@ -3,7 +3,6 @@
    [clojure.set :as set]
    [metabase.events.core :as events]
    [metabase.pulse.db :as pulse.db]
-   [metabase.pulse.db.write :as pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-card :as pulse-card]
    [metabase.pulse.stored :as stored]
@@ -25,7 +24,7 @@
   copied: a failed sync must not fail the dashboard save."
   [dashboard]
   (try
-    (pulse.db.write/sync-dashboard-pulses! (u.rec/seal! (stored/dashboard-sync-draft dashboard) stored/messages))
+    (u.rec/write! (u.rec/seal! (stored/dashboard-sync-draft dashboard) stored/messages))
     (catch clojure.lang.ExceptionInfo e
       (if (failed-check? e)
         (log/warnf "Not copying the name and collection of dashboard %s to its subscriptions: %s" (u/the-id dashboard) (ex-message e))
@@ -35,7 +34,7 @@
   "Add the cards `cards` to the subscription `pulse-id`. When a card fails a check, log it and add none of `cards`."
   [pulse-id cards]
   (try
-    (pulse.db.write/add-pulse-cards! pulse-id (u.rec/seal-all! (mapv stored/synced-card-draft cards) stored/messages))
+    (u.rec/write! (u.rec/seal! (stored/synced-cards-draft pulse-id cards) stored/messages))
     (catch clojure.lang.ExceptionInfo e
       (if (failed-check? e)
         (log/warnf "Not adding cards to subscription %s: %s" pulse-id (ex-message e))

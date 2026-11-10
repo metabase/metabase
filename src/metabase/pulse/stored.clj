@@ -2,9 +2,9 @@
   "The sealed values of a dashboard subscription as it is stored. [[StoredPulse]] holds a whole subscription as nested
   maps in the shape of its tables: the Pulse columns, `:cards` (card rows), and `:channels` (channel rows, each with
   `:recipients`, recipient rows). Its checks read only the subscription and reference data, so a subscription that a
-  writer stored before cannot fail them. [[DashboardSync]] and [[SyncedCard]] are what the dashboard-update event
-  writes. Production code inserts and updates these tables only in the gates of [[metabase.pulse.db.write]] (lint:
-  `:metabase/unproven-write`), except the status-only updates of `archived` and `enabled`."
+  writer stored before cannot fail them. [[DashboardSync]] and [[SyncedCards]] are what the dashboard-update event
+  writes. Production code inserts and updates these tables only through [[metabase.util.recognitum/write!]] of a
+  sealed value, except the status-only updates of `archived` and `enabled`."
   (:require
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -77,9 +77,11 @@
                                name          :- ms/NonBlankString
                                collection_id :- [:maybe ::lib.schema.id/collection]])
 
-(mrec/defproven SyncedCard [card_id           :- ::lib.schema.id/card
-                            dashboard_card_id :- [:maybe ::lib.schema.id/dashcard]
-                            position          :- :int])
+(mrec/defproven SyncedCards [pulse_id :- ::lib.schema.id/pulse
+                             cards    :- [:sequential [:map {:closed true}
+                                                       [:card_id ::lib.schema.id/card]
+                                                       [:dashboard_card_id [:maybe ::lib.schema.id/dashcard]]
+                                                       [:position :int]]]])
 
 ;;; --------------------------------------------------- Drafts ---------------------------------------------------
 
@@ -137,10 +139,13 @@
   [{:keys [id name collection_id]}]
   (assoc (rec/draft DashboardSync) ::dashboard_id id ::name name ::collection_id collection_id))
 
-(defn synced-card-draft
-  "A draft of the [[SyncedCard]] of the card `card_id` on the dashboard card `dashboard_card_id`, at `position`."
-  [{:keys [card_id dashboard_card_id position]}]
-  (assoc (rec/draft SyncedCard) ::card_id card_id ::dashboard_card_id dashboard_card_id ::position position))
+(defn synced-cards-draft
+  "A draft of the [[SyncedCards]] that add `cards` to the subscription `pulse-id`: each card the card `card_id` on the
+  dashboard card `dashboard_card_id`, at `position`."
+  [pulse-id cards]
+  (assoc (rec/draft SyncedCards)
+         ::pulse_id pulse-id
+         ::cards    (mapv #(select-keys % [:card_id :dashboard_card_id :position]) cards)))
 
 ;;; ----------------------------------------------- Stored to map -----------------------------------------------
 
@@ -162,7 +167,7 @@
 (def messages
   "Translated messages for the checks of the stored subscription types, by check id: each a fn of the check's failure
   data."
-  (merge (u.rec/shape-messages [DashboardSync SyncedCard])
+  (merge (u.rec/shape-messages [DashboardSync SyncedCards])
          {::pulse                (fn [data] (tru "Invalid subscription: {0}" (u.rec/explanation-text data)))
           ::name-not-blank       (fn [_] (tru "The subscription needs a name."))
           ::channel-types-known  (fn [_] (tru "A destination has an unknown type."))

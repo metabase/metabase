@@ -17,7 +17,6 @@
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.pulse.db :as pulse.db]
-   [metabase.pulse.db.write :as pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
@@ -28,7 +27,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.recognitum.malli :as mrec]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2])
   (:import
    (metabase.pulse.write SubscriptionWrite TestSend)))
@@ -107,17 +106,17 @@
   (check-card-refs! (:cards pulse))
   (pulse.write/write-draft actor (update pulse :cards #(mapv models.pulse/card->ref %)) nil (:channels pulse)))
 
-(mrec/defn create-pulse!
-  "Create the subscription of `write`, a write with no existing subscription, publish the create events, and return
-  the new subscription."
-  [write :- SubscriptionWrite]
-  {:pre [(nil? (pulse.write/existing write))]}
+(defn create-pulse!
+  "Create the subscription of `write`, a sealed [[SubscriptionWrite]] with no existing subscription, publish the create
+  events, and return the new subscription."
+  [write]
+  {:pre [(instance? SubscriptionWrite write) (nil? (pulse.write/existing write))]}
   (let [stored (pulse.write/stored write)]
     (t2/with-transaction [_conn]
       ;; Adding a new pulse at `collection_position` could cause other pulses in this collection to change position,
       ;; check that and fix it if needed
       (api/maybe-reconcile-collection-position! (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
-      (let [pulse (models.pulse/retrieve-pulse (pulse.db.write/create-pulse! stored))]
+      (let [pulse (models.pulse/retrieve-pulse (u.rec/write! write))]
         (events/publish-event! :event/subscription-create {:object pulse :user-id api/*current-user-id*})
         (events/publish-event! :event/pulse-create {:object pulse :user-id api/*current-user-id*})
         pulse))))
@@ -268,11 +267,11 @@
   (let [existing (api/check-404 (models.pulse/retrieve-pulse id))]
     (pulse.write/write-draft actor (updated-pulse existing updates actor) existing (:channels updates))))
 
-(mrec/defn update-pulse!
-  "Write the update of `write`, a write with an existing subscription, publish the update event, and return the updated
-  subscription."
-  [write :- SubscriptionWrite]
-  {:pre [(some? (pulse.write/existing write))]}
+(defn update-pulse!
+  "Write the update of `write`, a sealed [[SubscriptionWrite]] with an existing subscription, publish the update event,
+  and return the updated subscription."
+  [write]
+  {:pre [(instance? SubscriptionWrite write) (some? (pulse.write/existing write))]}
   (let [existing (pulse.write/existing write)
         stored   (pulse.write/stored write)
         id       (:id existing)]
@@ -281,13 +280,14 @@
       ;; depending on what changed.
       (api/maybe-reconcile-collection-position! (select-keys existing [:collection_id :collection_position])
                                                 (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
-      (pulse.db.write/update-pulse! existing stored))
+      (u.rec/write! write))
     (u/prog1 (models.pulse/retrieve-pulse id)
       (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*}))))
 
-(mrec/defn send-test-pulse!
-  "Send the subscription of `test`, once and without storing it."
-  [test :- TestSend]
+(defn send-test-pulse!
+  "Send the subscription of `test`, a sealed [[TestSend]], once and without storing it."
+  [test]
+  {:pre [(instance? TestSend test)]}
   (notification/with-default-options {:notification/sync? true}
     (pulse.send/send-pulse! (pulse.write/tested-pulse test))))
 
