@@ -9,6 +9,7 @@
    [metabase.pulse.write :as pulse.write]
    [metabase.util :as u]
    [metabase.util.recognitum :as u.rec]
+   [metabase.util.recognitum.toucan]
    [toucan2.core :as t2])
   (:import
    (metabase.pulse.stored DashboardSync SyncedCards)

@@ -7,6 +7,7 @@
    [metabase.notification.models :as models]
    [metabase.notification.write :as notification.write]
    [metabase.util.recognitum :as u.rec]
+   [metabase.util.recognitum.toucan]
    [toucan2.core :as t2])
   (:import
    (metabase.notification.write CreatorChanges NotificationWithoutActor NotificationWrite RecipientRestore)))
