@@ -157,42 +157,42 @@
     (when (and existing creator (not= creator (:creator_id existing)))
       creator)))
 
-(rec/defproven NotificationWrite [actor notification existing]
+(rec/defproven NotificationWrite [actor stored existing]
   models/acting
   (actor [] actor)
 
   creator-change
   (actor [] actor)
-  (creator [] (new-creator (models/stored-notification->map notification) existing))
-  (card-id [] (card-id (models/stored-notification->map notification)))
+  (creator [] (new-creator (models/stored-notification->map stored) existing))
+  (card-id [] (card-id (models/stored-notification->map stored)))
 
   delivery/delivery
   (actor [] actor)
-  (destinations [] (destinations (models/stored-notification->map notification)))
+  (destinations [] (destinations (models/stored-notification->map stored)))
   (existing-destinations [] (some-> existing destinations))
 
   delivery/emails
-  (added-emails [] (delivery/added-emails (destinations (models/stored-notification->map notification)) (some-> existing destinations)))
+  (added-emails [] (delivery/added-emails (destinations (models/stored-notification->map stored)) (some-> existing destinations)))
 
   u.cron/schedule
-  (crons [] (vec (delivery/added cron-schedules (models/stored-notification->map notification) existing)))
+  (crons [] (vec (delivery/added cron-schedules (models/stored-notification->map stored) existing)))
 
   rec/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
-  (notification [] (instance? StoredNotification notification))
+  (stored [] (instance? StoredNotification stored))
   (existing [] (or (nil? existing) (map? existing)))
 
   ^::u.rec/not-found
   (card-on-file []
                 "the alert's card exists"
-                (let [id (card-id (models/stored-notification->map notification))]
+                (let [id (card-id (models/stored-notification->map stored))]
                   (or (nil? id)
                       (some? (rec/fetch notification.db/cards-by-id id)))))
 
   ^::u.rec/permission
   (may-write [card-on-file]
              "the actor may create or edit this notification"
-             (let [new       (models/stored-notification->map notification)
+             (let [new       (models/stored-notification->map stored)
                    cards     (rec/fetch-each notification.db/cards-by-id (vec (distinct (keep card-id [new existing]))))
                    readable? (fn [n] (models/payload-readable? n (get cards (card-id n))))]
                (or (true? (:is_superuser actor))
@@ -206,32 +206,32 @@
     "an edit keeps the notification's payload type"
     (or (nil? existing)
         (= (keyword (:payload_type existing))
-           (:payload_type (models/stored-notification->map notification)))))
+           (:payload_type (models/stored-notification->map stored)))))
 
   (no-internal-templates []
     "a handler's inline template is not one of Metabase's internal templates"
-    (not-any? internal-template? (:handlers (models/stored-notification->map notification))))
+    (not-any? internal-template? (:handlers (models/stored-notification->map stored))))
 
   (no-internal-id []
     "the write names no internal id, which only the notifications Metabase seeds carry"
-    (nil? (:internal_id (models/stored-notification->map notification))))
+    (nil? (:internal_id (models/stored-notification->map stored))))
 
   ^::u.rec/permission
   (groups-admin-only []
                      "only an admin adds a permissions group as a recipient"
                      (or (true? (:is_superuser actor))
-                         (empty? (delivery/added group-ids (models/stored-notification->map notification) existing))))
+                         (empty? (delivery/added group-ids (models/stored-notification->map stored) existing))))
 
   ^::u.rec/permission
   (templates-writable []
                       "the actor may write channel templates, when the new or the existing notification has one"
-                      (or (not (or (some touches-template? (:handlers (models/stored-notification->map notification)))
+                      (or (not (or (some touches-template? (:handlers (models/stored-notification->map stored)))
                                    (some touches-template? (:handlers existing))))
                           (mi/can-write? :model/ChannelTemplate)))
 
   (goal-line [card-on-file]
     "a goal condition the write sets is on a card whose chart has one goal line"
-    (let [new       (models/stored-notification->map notification)
+    (let [new       (models/stored-notification->map stored)
           condition (some-> new :payload :send_condition keyword)
           old       (some-> existing :payload :send_condition keyword)]
       (or (not (#{:goal_above :goal_below} condition))
@@ -277,7 +277,7 @@
   [actor notification existing]
   (assoc (rec/draft NotificationWrite)
          ::actor        actor
-         ::notification (u.rec/seal! (models/stored-notification-draft notification existing) messages)
+         ::stored       (u.rec/seal! (models/stored-notification-draft notification existing) messages)
          ::existing     existing))
 
 (defn report->ex-info
@@ -288,7 +288,7 @@
 (defn stored
   "The stored notification `write` writes."
   [write]
-  (::notification write))
+  (::stored write))
 
 (defn existing
   "The existing notification `write` replaces, or nil when `write` creates one."
@@ -309,26 +309,26 @@
 
 ;;; ---------------------------------------------- System notification ----------------------------------------------
 
-(rec/defproven SystemNotification [notification]
+(rec/defproven SystemNotification [stored]
   rec/checks
-  (notification [] (instance? StoredNotification notification))
+  (stored [] (instance? StoredNotification stored))
 
-  (system-event [notification]
+  (system-event [stored]
     "a system notification's payload is a system event"
-    (= :notification/system-event (:payload_type (models/stored-notification->map notification))))
+    (= :notification/system-event (:payload_type (models/stored-notification->map stored))))
 
-  (no-creator [notification]
+  (no-creator [stored]
     "a system notification has no creator"
-    (nil? (:creator_id (models/stored-notification->map notification))))
+    (nil? (:creator_id (models/stored-notification->map stored))))
 
-  (internal-templates [notification]
+  (internal-templates [stored]
     "every handler of a system notification sends one of Metabase's internal templates, which no user's write may name"
-    (let [handlers (:handlers (models/stored-notification->map notification))]
+    (let [handlers (:handlers (models/stored-notification->map stored))]
       (and (seq handlers) (every? internal-template? handlers)))))
 
 (defn system-notification
   "The sealed [[SystemNotification]] of `notification`, a notification map in the API's shape that Metabase defines
   and seeds. Throws an HTTP error when a check fails."
   [notification]
-  (u.rec/seal! (assoc (rec/draft SystemNotification) ::notification (models/seal-stored-notification notification))
+  (u.rec/seal! (assoc (rec/draft SystemNotification) ::stored (models/seal-stored-notification notification))
                messages))
