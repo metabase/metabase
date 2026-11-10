@@ -1,6 +1,7 @@
 (ns metabase.util.recognitum
-  "Metabase's use of recognitum types: HTTP errors from failed checks, helpers for checks and their messages, and the
-  rows that a stored value holds as plain maps."
+  "Metabase's use of recognitum types: the write of a sealed value's rows through [[Write]], and the proven models
+  that only such a write may insert into or update; HTTP errors from failed checks; helpers for checks and their
+  messages; and the rows that a stored value holds as plain maps."
   (:require
    [clojure.string :as str]
    [malli.core :as mc]
