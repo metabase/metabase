@@ -3,8 +3,13 @@
    [clojure.java.classpath :as classpath]
    [clojure.test :refer :all]
    [clojure.tools.namespace.find :as ns.find]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]))
+   [metabase.util.recognitum.toucan]
+   [recognitum.core :as rec]
+   [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (rec/defproven Note [id]
   rec/checks
@@ -54,3 +59,71 @@
       (require ns-sym))
     (is (seq (extenders u.rec/Write)))
     (is (= [] (remove #(isa? % recognitum.proof.Proven) (extenders u.rec/Write))))))
+
+;;; ---------------------------------------------- The guard ----------------------------------------------
+
+(rec/defproven GroupRow [name]
+  rec/checks
+  (name [] (string? name)))
+
+(rec/defproven UnlistedGroupRow [name]
+  rec/checks
+  (name [] (string? name)))
+
+(extend-protocol u.rec/Write
+  GroupRow
+  (-write! [{::keys [name]}]
+    (t2/insert! ::guarded {:name name}))
+
+  UnlistedGroupRow
+  (-write! [{::keys [name]}]
+    (t2/insert! ::guarded {:name name})))
+
+;; two models of the permissions group table: one proven, one not
+(derive ::guarded :model/PermissionsGroup)
+(derive ::unguarded :model/PermissionsGroup)
+(u.rec/proven-model! ::guarded GroupRow)
+
+(defn- guard-refusal
+  [thunk]
+  (try (thunk) nil
+       (catch clojure.lang.ExceptionInfo e
+         (select-keys (ex-data e) [:status-code :model]))))
+
+(defn- group-row
+  [type group-name]
+  (rec/seal (assoc (rec/draft type) ::name group-name)))
+
+(deftest guard-test
+  (t2/with-transaction [_conn nil {:rollback-only true}]
+    (testing "control: write! of a value whose type proves the model inserts"
+      (u.rec/write! (group-row GroupRow "recognitum guard 1"))
+      (is (t2/exists? ::guarded :name "recognitum guard 1")))
+    (testing "an insert, an update and a save! outside write! fail with a 500"
+      (is (= {:status-code 500 :model ::guarded}
+             (guard-refusal #(t2/insert! ::guarded {:name "recognitum guard 2"}))))
+      (is (= {:status-code 500 :model ::guarded}
+             (guard-refusal #(t2/update! ::guarded {:name "recognitum guard 1"} {:name "recognitum guard 3"}))))
+      (is (= {:status-code 500 :model ::guarded}
+             (guard-refusal #(t2/save! (assoc (t2/select-one ::guarded :name "recognitum guard 1") :name "recognitum guard 4")))))
+      (is (= #{"recognitum guard 1"} (t2/select-fn-set :name ::guarded :name [:like "recognitum guard %"]))))
+    (testing "a value of a type that does not prove the model, or an opening of another model, does not open it"
+      (is (= {:status-code 500 :model ::guarded}
+             (guard-refusal #(u.rec/write! (group-row UnlistedGroupRow "recognitum guard 5")))))
+      (is (= {:status-code 500 :model ::guarded}
+             (guard-refusal #(u.rec/with-unproven-write [::note-model] "a test of the guard"
+                               (t2/insert! ::guarded {:name "recognitum guard 5"}))))))
+    (testing "an opening that names the model lets the write through"
+      (u.rec/with-unproven-write [::guarded] "a test of the guard"
+        (t2/update! ::guarded {:name "recognitum guard 1"} {:name "recognitum guard 6"}))
+      (is (t2/exists? ::guarded :name "recognitum guard 6")))
+    (testing "a delete is not guarded"
+      (t2/delete! ::guarded :name "recognitum guard 6")
+      (is (not (t2/exists? ::guarded :name "recognitum guard 6"))))
+    (testing "the guard runs no statement: an insert through write! counts what an insert of an unguarded model of the same table counts"
+      (is (= (t2/with-call-count [n]
+               (t2/insert! ::unguarded {:name "recognitum guard 7"})
+               (n))
+             (t2/with-call-count [n]
+               (u.rec/write! (group-row GroupRow "recognitum guard 8"))
+               (n)))))))

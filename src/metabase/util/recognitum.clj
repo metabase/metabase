@@ -33,6 +33,17 @@
   (doseq [^Class type types]
     (swap! proofs update (.getName type) (fnil conj #{}) model)))
 
+(defn open?
+  "Whether the current thread may insert into or update the proven model `model`: a running [[write!]] of a value
+  whose type proves it, or a [[with-unproven-write]] that names it, opened it."
+  [model]
+  (contains? *open-models* model))
+
+(defn proving-types
+  "The names of the recognitum types whose values open the proven model `model`."
+  [model]
+  (sort (keep (fn [[type models]] (when (contains? models model) type)) @proofs)))
+
 (defn do-with-unproven-write
   "Call `thunk` with the proven `models` open to inserts and updates. Use [[with-unproven-write]]."
   [models thunk]
