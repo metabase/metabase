@@ -2,6 +2,7 @@
   "Metabase's use of recognitum types: HTTP errors from failed checks, and the rows that row types describe."
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
    [metabase.util.i18n :refer [tru]]
    [recognitum.core :as rec]))
 
@@ -224,6 +225,44 @@
 
     :else
     (pr-str data)))
+
+;;; -------------------------------------------- Stored rows --------------------------------------------
+
+(defn- column-schemas
+  "A map from column to schema: the entries of the map schemas in `schema`, which is a map schema, a `:merge` of
+  schemas, or a reference to one. A schema of another kind, such as a `:multi`, gives no entries."
+  [schema]
+  (let [schema (mc/schema schema)]
+    (case (mc/type schema)
+      :map                      (into {} (map (fn [[k _props entry]] [k entry])) (mc/children schema))
+      :merge                    (into {} (map column-schemas) (mc/children schema))
+      (:malli.core/schema :ref) (column-schemas (mc/deref schema))
+      {})))
+
+(defn stored-row
+  "`m`, a row in the API's shape, as a stored value holds it: only the `columns` that `m` holds, a string in a column
+  of `keyword-columns` as a keyword. `columns` is `{:required [column ...] :optional [column ...]}`."
+  [columns keyword-columns m]
+  (into {}
+        (map (fn [[k v]] [k (cond-> v (and (contains? keyword-columns k) (string? v)) keyword)]))
+        (select-keys m (concat (:required columns) (:optional columns)))))
+
+(defn row-schema
+  "The closed map schema of a stored row with `columns` (as [[stored-row]] takes them) and `children`, the map entries
+  of the rows it nests. A column fits its entry in the map schemas of `table-schema`, a map schema, a `:merge` of
+  schemas, or a reference to one; a column with no entry there fits anything."
+  [columns table-schema & children]
+  (let [entries (column-schemas table-schema)]
+    (into [:map {:closed true}]
+          (concat (for [k (:required columns)] [k (get entries k :any)])
+                  (for [k (:optional columns)] [k {:optional true} (get entries k :any)])
+                  children))))
+
+(defn insert-columns
+  "The columns of `row`, a stored row, for an insert: without its id and without the keys `nested` of the rows it
+  nests."
+  [row & nested]
+  (apply dissoc row :id nested))
 
 (defn shape-messages
   "Translated messages for the shape checks of the types `types`, by check id: each a fn of the check's failure data."

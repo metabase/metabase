@@ -418,12 +418,13 @@
 ;; `:metabase/unproven-write`).
 
 (def ^:private stored-columns
-  "The columns of each row of a stored notification, by row: the columns its writers set."
-  {:notification [:id :payload_type :active :creator_id :internal_id :payload_id]
-   :payload      [:id :card_id :send_condition :send_once :disable_links]
-   :subscription [:id :type :event_name :cron_schedule :ui_display_type]
-   :handler      [:id :channel_type :channel_id :template_id :active]
-   :recipient    [:id :type :user_id :permissions_group_id :details]})
+  "The columns of each row of a stored notification, by row: the columns its writers set. A column with no entry in
+  the map part of its table schema is checked by the row's type."
+  {:notification {:required [:payload_type] :optional [:id :active :creator_id :internal_id :payload_id]}
+   :payload      {:required [:card_id] :optional [:id :send_condition :send_once :disable_links]}
+   :subscription {:required [:type] :optional [:id :event_name :cron_schedule :ui_display_type]}
+   :handler      {:required [:channel_type] :optional [:id :channel_id :template_id :active]}
+   :recipient    {:required [:type] :optional [:id :user_id :permissions_group_id :details]}})
 
 (def ^:private keyword-columns
   #{:payload_type :send_condition :type :event_name :ui_display_type :channel_type})
@@ -433,23 +434,12 @@
   `row` that `m` holds, keyword columns as keywords. A nil `:cron_schedule` is left out, since only a cron subscription
   has one."
   [row m]
-  (into {}
-        (keep (fn [[k v]]
-                (when-not (and (= :cron_schedule k) (nil? v))
-                  [k (cond-> v (and (keyword-columns k) (string? v)) keyword)])))
-        (select-keys m (stored-columns row))))
+  (cond-> (u.rec/stored-row (stored-columns row) keyword-columns m)
+    (nil? (:cron_schedule m)) (dissoc :cron_schedule)))
 
 (defn- row-schema
-  "The schema of a row of kind `row` in a stored notification: it holds only the [[stored-columns]] of `row` and
-  `children`, the map entries of the rows it nests. A column fits its entry in `table-schema`, a map schema or the
-  `:merge` of a map schema with the columns that depend on the row's type; a column with no entry there is checked by
-  its type."
   [row table-schema & children]
-  (let [schema    (mc/schema table-schema)
-        table-map (if (= :merge (mc/type schema)) (first (mc/children schema)) schema)]
-    [:and
-     [:map-of (into [:enum] (concat (stored-columns row) (map first children))) :any]
-     (into [:map] (concat (mc/children table-map) children))]))
+  (apply u.rec/row-schema (stored-columns row) table-schema children))
 
 (mr/def ::StoredNotification
   "A notification as a [[StoredNotification]] holds it: its columns, `:payload` (a card notification's settings),

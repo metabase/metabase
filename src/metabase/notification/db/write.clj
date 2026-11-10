@@ -6,6 +6,7 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
    [metabase.notification.write :as notification.write]
+   [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
    [toucan2.core :as t2])
   (:import
@@ -14,29 +15,29 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- columns
-  "The columns of `row`, a row of a stored notification, without its id and the rows it nests: those of an insert."
-  [row & nested]
-  (apply dissoc row :id nested))
-
 (mrec/defn create-notification!
   "Insert the stored notification `stored`, and return the new Notification."
   [stored :- StoredNotification]
   (t2/with-transaction [_conn]
     (let [{:keys [payload subscriptions handlers] :as notification} (models/stored-notification->map stored)
-          payload-id      (some->> payload columns (t2/insert-returning-pk! :model/NotificationCard))
-          instance        (t2/insert-returning-instance! :model/Notification
-                                                         (cond-> (columns notification :payload :subscriptions :handlers)
-                                                           payload-id (assoc :payload_id payload-id)))
+          payload-id      (some->> payload u.rec/insert-columns (t2/insert-returning-pk! :model/NotificationCard))
+          instance        (t2/insert-returning-instance!
+                           :model/Notification
+                           (cond-> (u.rec/insert-columns notification :payload :subscriptions :handlers)
+                             payload-id (assoc :payload_id payload-id)))
           notification-id (:id instance)]
       (when (seq subscriptions)
-        (t2/insert! :model/NotificationSubscription (map #(assoc (columns %) :notification_id notification-id) subscriptions)))
+        (t2/insert! :model/NotificationSubscription
+                    (map #(assoc (u.rec/insert-columns %) :notification_id notification-id) subscriptions)))
       (doseq [{:keys [recipients template] :as handler} handlers]
-        (let [handler-id (t2/insert-returning-pk! :model/NotificationHandler
-                                                  (cond-> (assoc (columns handler :recipients :template :channel) :notification_id notification-id)
-                                                    template (assoc :template_id (notification.db/insert-channel-template! template))))]
+        (let [handler-id (t2/insert-returning-pk!
+                          :model/NotificationHandler
+                          (cond-> (assoc (u.rec/insert-columns handler :recipients :template :channel)
+                                         :notification_id notification-id)
+                            template (assoc :template_id (notification.db/insert-channel-template! template))))]
           (when (seq recipients)
-            (t2/insert! :model/NotificationRecipient (map #(assoc (columns %) :notification_handler_id handler-id) recipients)))))
+            (t2/insert! :model/NotificationRecipient
+                        (map #(assoc (u.rec/insert-columns %) :notification_handler_id handler-id) recipients)))))
       instance)))
 
 (mrec/defn update-notification!

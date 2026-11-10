@@ -1,6 +1,8 @@
 (ns metabase.util.recognitum-test
   (:require
    [clojure.test :refer :all]
+   [malli.core :as mc]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]))
 
@@ -95,6 +97,56 @@
     (testing "an element that is unsealed or of another class"
       (is (not (u.rec/sealed-rows-of? Row [sealed (assoc (rec/draft Row) ::id 1)])))
       (is (not (u.rec/sealed-rows-of? Row [sealed other]))))))
+
+(def ^:private columns {:required [:a :kind] :optional [:id :b :c]})
+
+(deftest ^:parallel stored-row-test
+  (testing "only the listed columns that the row holds, required and optional"
+    (is (= {:a 1 :id 2}
+           (u.rec/stored-row columns #{} {:a 1 :id 2 :other 3 :created_at "x"}))))
+  (testing "a string in a keyword column becomes a keyword; a keyword and nil stay as they are"
+    (is (= {:kind :x/y :b "s" :c :k :id nil}
+           (u.rec/stored-row columns #{:kind :c :id} {:kind "x/y" :b "s" :c :k :id nil})))))
+
+(mr/def ::table
+  [:merge
+   [:map {:closed true} [:id pos-int?] [:a :int] [:created_at :string]]
+   [:multi {:dispatch :kind} [:x [:map [:b :string]]] [::mc/default :any]]])
+
+(mr/def ::table-columns
+  [:map {:closed true} [:creator_id {:optional true} pos-int?]])
+
+(mr/def ::referenced-table
+  [:merge ::table-columns [:map {:closed true} [:id pos-int?]]])
+
+(deftest ^:parallel row-schema-test
+  (let [schema (u.rec/row-schema columns ::table [:children [:sequential :map]])
+        fits?  #(mr/validate schema %)]
+    (testing "control: the required columns and a nested row"
+      (is (fits? {:a 1 :kind :x :children [{}]})))
+    (testing "a required column is required"
+      (is (not (fits? {:kind :x :children []}))))
+    (testing "an optional column may be absent, and fits its entry when present"
+      (is (fits? {:a 1 :kind :x :id 3 :children []}))
+      (is (not (fits? {:a 1 :kind :x :id 0 :children []}))))
+    (testing "a column fits its entry in the map schema of a :merge"
+      (is (not (fits? {:a "1" :kind :x :children []}))))
+    (testing "a column with no entry in a map schema fits anything: the :multi gives no entries"
+      (is (fits? {:a 1 :kind :x :b 5 :c nil :children []})))
+    (testing "a key that is neither a listed column nor a nested row is refused"
+      (is (not (fits? {:a 1 :kind :x :created_at "x" :children []}))))
+    (testing "a nested row's schema is checked"
+      (is (not (fits? {:a 1 :kind :x :children [1]})))))
+  (testing "a table schema in the registry, a :merge of a reference and a map"
+    (let [schema (u.rec/row-schema {:required [:creator_id] :optional [:id]} ::referenced-table)]
+      (is (mr/validate schema {:creator_id 1 :id 2}))
+      (is (not (mr/validate schema {:creator_id "1"})))
+      (is (not (mr/validate schema {:creator_id 1 :id "2"}))))))
+
+(deftest ^:parallel insert-columns-test
+  (testing "a row without its id and its nested rows"
+    (is (= {:a 1} (u.rec/insert-columns {:id 1 :a 1 :children []} :children)))
+    (is (= {:a 1 :children []} (u.rec/insert-columns {:id 1 :a 1 :children []})))))
 
 (deftest ^:parallel explanation-text-test
   (testing "a key and its errors"
