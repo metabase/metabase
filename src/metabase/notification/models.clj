@@ -693,6 +693,16 @@
      :tenant_id                  (:tenant_id @api/*current-user*)
      :sandboxed-or-impersonated? (and (not superuser?) (perms/sandboxed-or-impersonated-user?))}))
 
+(rec/defchecks acting
+               [actor]
+  rec/checks
+  ^::u.rec/permission
+  (actor-is-current-user []
+                         "the actor is the current user, whom the checks that read the request's user judge"
+                         (or (and (= (:id actor) api/*current-user-id*)
+                                  (= (boolean (:is_superuser actor)) (boolean api/*is-superuser?*)))
+                             {:current-user-id api/*current-user-id*})))
+
 (defn recipient-visibility
   "A predicate on user ids: whether `viewer` may see that user among recipients ([[visible-recipient?]]). A nil id, a
   recipient that is not a user, is visible. It reads the tenants of `user-ids` in one query, or none for a superuser

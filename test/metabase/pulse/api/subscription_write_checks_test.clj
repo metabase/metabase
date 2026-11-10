@@ -340,3 +340,36 @@
                (select-keys channel [:schedule_type :schedule_hour :details])))
         (is (= #{(mt/user->id :rasta)}
                (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id (:id channel))))))))
+
+;;; ------------------------------------------ the actor is the current user ------------------------------------------
+
+(defn- seal-as!
+  "The ex-data of the HTTP error of sealing `draft` with `user` bound as the current user (nil: no user), or `:sealed`."
+  [user draft]
+  (try (if user
+         (mt/with-current-user (mt/user->id user) (pulse.write/seal! draft))
+         (pulse.write/seal! draft))
+       :sealed
+       (catch clojure.lang.ExceptionInfo e
+         (ex-data e))))
+
+(deftest subscription-writes-check-that-the-actor-is-the-current-user-test
+  (testing "A draft built for Crowberto seals only with Crowberto bound as the current user"
+    (with-dashboard [dash-id card-id _]
+      (let [actor  (mt/with-current-user (mt/user->id :crowberto) (models.notification/current-viewer))
+            body   (assoc (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :crowberto)}])])
+                          :creator_id (mt/user->id :crowberto))
+            drafts {"SubscriptionWrite" #(pulse.api/create-draft body actor)
+                    "TestSend"          #(pulse.write/test-draft actor body)}]
+        (doseq [[type-name draft] drafts]
+          (testing type-name
+            (testing "control: with Crowberto bound"
+              (is (= :sealed (seal-as! :crowberto (draft)))))
+            (testing "with Rasta bound"
+              (is (=? {:status-code 403
+                       :failures    {::models.notification/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
+                      (seal-as! :rasta (draft)))))
+            (testing "with no user bound"
+              (is (=? {:status-code 403
+                       :failures    {::models.notification/actor-is-current-user {:current-user-id nil}}}
+                      (seal-as! nil (draft)))))))))))

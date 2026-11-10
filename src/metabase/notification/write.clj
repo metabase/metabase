@@ -112,6 +112,9 @@
         (true? (rec/fetch card-readers [creator card-id])))))
 
 (mrec/defproven CreatorChange [actor id :- ms/PositiveInt creator_id :- ms/PositiveInt card_id]
+  models/acting
+  (actor [] actor)
+
   creator-change
   (actor [] actor)
   (creator [] creator_id)
@@ -157,6 +160,9 @@
 
 (rec/defproven NotificationWrite
                [actor notification existing]
+  models/acting
+  (actor [] actor)
+
   creator-change
   (actor [] actor)
   (creator [] (new-creator (models/stored-notification->map notification) existing))

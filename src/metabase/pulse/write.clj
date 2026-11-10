@@ -144,6 +144,9 @@
 
 (rec/defproven SubscriptionWrite
                [actor stored existing claimed-emails]
+  models.notification/acting
+  (actor [] actor)
+
   delivery/delivery
   (actor [] actor)
   (destinations [] (destinations (stored/stored->map stored)))
@@ -239,6 +242,9 @@
 
 (rec/defproven TestSend
                [actor pulse]
+  models.notification/acting
+  (actor [] actor)
+
   delivery/delivery
   (actor [] actor)
   (destinations [] (destinations pulse))

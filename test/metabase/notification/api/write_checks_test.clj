@@ -615,3 +615,50 @@
           (testing "a 404 with the standard message"
             (is (= "Not found."
                    (post 404 (alert-body Integer/MAX_VALUE {:handlers handlers}))))))))))
+
+;;; ------------------------------------------ the actor is the current user ------------------------------------------
+
+(defn- seal-as!
+  "The ex-data of the HTTP error of sealing `draft` with `user` bound as the current user (nil: no user), or `:sealed`."
+  [user draft]
+  (try (if user
+         (mt/with-current-user (mt/user->id user) (notification.write/seal! draft))
+         (notification.write/seal! draft))
+       :sealed
+       (catch clojure.lang.ExceptionInfo e
+         (ex-data e))))
+
+(deftest alert-writes-check-that-the-actor-is-the-current-user-test
+  (testing "A draft built for Crowberto seals only with Crowberto bound as the current user"
+    (mt/with-temp [:model/Card         {card-id :id} {}
+                   :model/Notification {noti-id :id} {:payload_type :notification/card
+                                                      :payload_id   1337
+                                                      :creator_id   (mt/user->id :crowberto)}]
+      (let [actor  (mt/with-current-user (mt/user->id :crowberto) (models.notification/current-viewer))
+            body   {:payload_type  :notification/card
+                    :creator_id    (mt/user->id :crowberto)
+                    :payload       {:card_id card-id :send_condition :has_result :send_once false}
+                    :subscriptions [{:type :notification-subscription/cron :cron_schedule daily-cron}]
+                    :handlers      [{:channel_type :channel/email
+                                     :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}
+            drafts {"NotificationWrite" #(notification.api/create-draft body actor)
+                    "CreatorChange"     #(notification.write/creator-change-draft actor {:id noti-id :payload {:card_id nil}}
+                                                                                  (mt/user->id :rasta))}]
+        (doseq [[type-name draft] drafts]
+          (testing type-name
+            (testing "control: with Crowberto bound"
+              (is (= :sealed (seal-as! :crowberto (draft)))))
+            (testing "with Rasta bound"
+              (is (=? {:status-code 403
+                       :failures    {::models.notification/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
+                      (seal-as! :rasta (draft)))))
+            (testing "with no user bound"
+              (is (=? {:status-code 403
+                       :failures    {::models.notification/actor-is-current-user {:current-user-id nil}}}
+                      (seal-as! nil (draft)))))))
+        (testing "an actor whose admin flag differs from the bound user's"
+          (let [actor (mt/with-current-user (mt/user->id :rasta) (models.notification/current-viewer))]
+            (is (=? {:status-code 403
+                     :failures    {::models.notification/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
+                    (seal-as! :rasta (notification.api/create-draft (assoc body :creator_id (mt/user->id :rasta))
+                                                                    (assoc actor :is_superuser true)))))))))))
