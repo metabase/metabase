@@ -293,7 +293,11 @@
   [context profile tools]
   (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
                           (ctx-fn context))]
-    (prompts/system-prompt-inputs profile profile-context tools (:capabilities context))))
+    (prompts/system-prompt-inputs profile
+                                  (merge {:unavailable_tools (not-empty (:unavailable-tools profile))}
+                                         profile-context)
+                                  tools
+                                  (:capabilities context))))
 
 (defn system-message
   "The system message `{:role \"system\" :content \"...\"}` for the `inputs` that [[system-prompt-inputs]] returns."
