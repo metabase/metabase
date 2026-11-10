@@ -3,8 +3,7 @@
    [clj-kondo.hooks-api :as hooks]
    [clojure.string :as str]
    [hooks.clojure.core.def]
-   [hooks.common]
-   [hooks.metabase.toucan.proven-write :as proven-write]))
+   [hooks.common]))
 
 (defn- end-with-exclamation?
   [s]
@@ -54,7 +53,6 @@
 
 (defn lint-defn [x]
   (non-thread-safe-form-should-end-with-exclamation x)
-  (proven-write/lint-public-defn x)
   (hooks.clojure.core.def/lint-def* x)
   x)
 
