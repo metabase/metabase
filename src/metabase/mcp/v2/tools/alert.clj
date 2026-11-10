@@ -30,6 +30,7 @@
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
    [metabase.notification.delivery :as delivery]
+   [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
@@ -201,10 +202,10 @@
   (v2.resolve/resolve-and-read :model/Card card-id))
 
 (defn- alert-response
-  [notification]
+  [actor notification]
   (projections/project :alert :concise
                        (projections/notification-row
-                        (redaction/hydrate-and-redact-notification notification))))
+                        (redaction/hydrate-and-redact-notification actor notification))))
 
 (defn- delivery-targets
   "Where the alert's handlers deliver: recipient email addresses, plus slack channel names."
@@ -232,7 +233,8 @@
 
 (defn- create!
   [{:keys [card_id condition schedule active] :as args}]
-  (let [condition      (m/remove-vals nil? condition)
+  (let [actor          (models.notification/current-viewer)
+        condition      (m/remove-vals nil? condition)
         card           (resolve-card card_id)
         send-condition (or (:type condition) "has_result")
         created        (-> {:payload_type  :notification/card
@@ -243,11 +245,11 @@
                                             :send_once      (boolean (:send_once condition))}
                             :subscriptions (cron-subscription schedule)
                             :handlers      [(build-handler args nil)]}
-                           notification.api/create-draft
+                           (notification.api/create-draft actor)
                            (common/seal-or-throw #(mcp-error % nil))
                            notification.api/create-notification!)]
     (notify-caller-of-delivery! created)
-    (alert-response created)))
+    (alert-response actor created)))
 
 ;;; ---------------------------------------------------- update ----------------------------------------------------
 
@@ -260,13 +262,13 @@
    would tell targets apart from strangers — an existence oracle. All three are answered here,
    before the edit is checked, so every *other* 403 — a disallowed email domain, a channel
    template the caller can't write — keeps its real message."
-  [id]
+  [id actor]
   (when-not (int? id)
     (common/throw-teaching-error (message/msg ["Alerts take a numeric id — they have no entity_id."])))
   (let [notification (mcp.db/notification-by-payload-type id :notification/card)
         existing     (when (and notification (mi/can-read? notification))
                        (notification.api/get-notification id))]
-    (when-not (and existing (notification.write/current-user-may-edit? existing))
+    (when-not (and existing (notification.write/actor-may-edit? actor existing))
       (common/throw-not-found :alert id))
     existing))
 
@@ -276,8 +278,9 @@
     (common/throw-teaching-error
      (message/msg [(str "\"card_id\" can't be changed on an existing alert — "
                         "create a new alert on the other question instead.")])))
-  (let [condition   (m/remove-vals nil? condition)
-        existing    (fetch-alert id)
+  (let [actor       (models.notification/current-viewer)
+        condition   (m/remove-vals nil? condition)
+        existing    (fetch-alert id actor)
         delivery?   (boolean (some #(contains? args %) [:channel :slack_channel :recipients]))
         payload     (cond-> (:payload existing)
                       (:type condition)              (assoc :send_condition (keyword (:type condition)))
@@ -305,12 +308,12 @@
                         (some? active) (assoc :active (boolean active))
                         schedule       (assoc :subscriptions (cron-subscription schedule))
                         delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))
-                      (notification.api/update-draft id)
+                      (notification.api/update-draft id actor)
                       (common/seal-or-throw #(mcp-error % id))
                       notification.api/update-notification!)]
       (when delivery?
         (notify-caller-of-delivery! updated))
-      (alert-response updated))))
+      (alert-response actor updated))))
 
 ;;; ----------------------------------------------------- tool -----------------------------------------------------
 

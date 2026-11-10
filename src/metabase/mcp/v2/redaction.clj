@@ -75,12 +75,13 @@
 ;;; ------------------------------------------------ notification --------------------------------------------------
 
 (defn- recipient-visibility
-  "[[models.notification/recipient-visibility]] over the user recipients of `handlers`. The tenant of a recipient with
-  a hydrated `:user` is read off it; the `:recipients-detail` hydration attaches `:user` nil for a deactivated user,
-  whose tenant is looked up instead."
-  [handlers]
+  "[[models.notification/recipient-visibility]] for `viewer` over the user recipients of `handlers`. The tenant of a
+  recipient with a hydrated `:user` is read off it; the `:recipients-detail` hydration attaches `:user` nil for a
+  deactivated user, whose tenant is looked up instead."
+  [viewer handlers]
   (let [recipients (into [] (comp (mapcat :recipients) (filter :user_id)) handlers)]
     (models.notification/recipient-visibility
+     viewer
      (map :user_id recipients)
      (into {} (keep (fn [{:keys [user user_id]}] (when user [user_id (:tenant_id user)]))) recipients))))
 
@@ -101,31 +102,36 @@
   "`notification`, hydrated, with handler recipients redacted for the current user the way
    `/api/pulse` redacts them. A caller who can read the notification only as its creator or
    recipient — not its payload — loses the recipient lists entirely; otherwise individual
-   recipients are filtered by [[models.notification/visible-recipient?]]."
-  [notification]
-  (let [strip? (and (#{:notification/card :notification/dashboard} (:payload_type notification))
-                    (not (payload-readable? notification)))]
-    (update notification :handlers
-            (fn [handlers]
-              (let [visible? (delay (recipient-visibility handlers))]
-                (mapv (fn [handler]
-                        (if strip?
-                          (dissoc handler :recipients)
-                          (update handler :recipients #(filterv (comp @visible? :user_id) %))))
-                      handlers))))))
+   recipients are filtered by [[models.notification/visible-recipient?]]. `viewer` is the current user's
+   [[models.notification/current-viewer]]; without it, the filter computes it."
+  ([notification]
+   (redact-notification nil notification))
+  ([viewer notification]
+   (let [strip? (and (#{:notification/card :notification/dashboard} (:payload_type notification))
+                     (not (payload-readable? notification)))]
+     (update notification :handlers
+             (fn [handlers]
+               (let [visible? (delay (recipient-visibility (or viewer (models.notification/current-viewer)) handlers))]
+                 (mapv (fn [handler]
+                         (if strip?
+                           (dissoc handler :recipients)
+                           (update handler :recipients #(filterv (comp @visible? :user_id) %))))
+                       handlers)))))))
 
 (defn hydrate-and-redact-notification
   "`notification`, hydrated and recipient-redacted for the current user — the shape
-   [[metabase.mcp.v2.projections/notification-row]] takes."
-  [notification]
-  (redact-notification (mcp.db/hydrate-notification notification)))
+   [[metabase.mcp.v2.projections/notification-row]] takes. `viewer` is as in [[redact-notification]]."
+  ([notification]
+   (hydrate-and-redact-notification nil notification))
+  ([viewer notification]
+   (redact-notification viewer (mcp.db/hydrate-notification notification))))
 
 ;;; --------------------------------------------------- pulse ------------------------------------------------------
 
 (defn redact-pulse
-  "`pulse-row` with recipients and sensitive metadata redacted for the current user exactly as
-   `/api/pulse` redacts them."
-  [pulse-row]
-  (-> pulse-row
-      pulse/maybe-filter-pulse-recipients
-      pulse/maybe-strip-sensitive-metadata))
+  "`pulse-row` with recipients and sensitive metadata redacted for the current user, whose
+   [[models.notification/current-viewer]] is `viewer`, exactly as `/api/pulse` redacts them."
+  [viewer pulse-row]
+  (->> pulse-row
+       (pulse/maybe-filter-pulse-recipients viewer)
+       pulse/maybe-strip-sensitive-metadata))

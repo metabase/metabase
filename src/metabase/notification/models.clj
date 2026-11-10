@@ -675,8 +675,17 @@
     sandboxed-or-impersonated? (= viewer-id (:id recipient))
     :else                      (= tenant_id (:tenant_id recipient))))
 
+(mr/def ::Viewer
+  "The value of [[current-viewer]]."
+  [:map {:closed true}
+   [:id                         ms/PositiveInt]
+   [:is_superuser               :boolean]
+   [:tenant_id                  [:maybe ms/PositiveInt]]
+   [:sandboxed-or-impersonated? :boolean]])
+
 (defn current-viewer
-  "The current user as the `viewer` of [[visible-recipient?]], and as the `actor` of a write."
+  "The current user as the `viewer` of [[visible-recipient?]], and as the `actor` of a write. Use the value only in the
+  current user's block."
   []
   (let [superuser? (boolean api/*is-superuser?*)]
     {:id                         api/*current-user-id*
@@ -685,15 +694,14 @@
      :sandboxed-or-impersonated? (and (not superuser?) (perms/sandboxed-or-impersonated-user?))}))
 
 (defn recipient-visibility
-  "A predicate on user ids: whether the current user may see that user among recipients ([[visible-recipient?]]). A
-  nil id, a recipient that is not a user, is visible. It reads the tenants of `user-ids` in one query, or none for a
-  superuser or a sandboxed or impersonated user; an id outside `user-ids` and `known-tenant-ids`, a map of user id
-  to tenant the caller already has, is judged as a user with no tenant."
-  ([user-ids]
-   (recipient-visibility user-ids {}))
-  ([user-ids known-tenant-ids]
-   (let [{:keys [is_superuser sandboxed-or-impersonated?] :as viewer} (current-viewer)
-         unknown    (vec (distinct (remove #(contains? known-tenant-ids %) user-ids)))
+  "A predicate on user ids: whether `viewer` may see that user among recipients ([[visible-recipient?]]). A nil id, a
+  recipient that is not a user, is visible. It reads the tenants of `user-ids` in one query, or none for a superuser
+  or a sandboxed or impersonated user; an id outside `user-ids` and `known-tenant-ids`, a map of user id to tenant the
+  caller already has, is judged as a user with no tenant."
+  ([viewer user-ids]
+   (recipient-visibility viewer user-ids {}))
+  ([{:keys [is_superuser sandboxed-or-impersonated?] :as viewer} user-ids known-tenant-ids]
+   (let [unknown    (vec (distinct (remove #(contains? known-tenant-ids %) user-ids)))
          tenant-ids (merge known-tenant-ids
                            (when-not (or is_superuser sandboxed-or-impersonated? (empty? unknown))
                              (update-vals (notification.db/users-by-id unknown) :tenant_id)))]
@@ -702,9 +710,10 @@
            (visible-recipient? viewer {:id user-id :tenant_id (get tenant-ids user-id)}))))))
 
 (defn filter-visible-recipients
-  "`notifications`, hydrated, with the user recipients the current user may not see removed from each handler."
-  [notifications]
-  (let [visible? (recipient-visibility (into [] (comp (mapcat :handlers) (mapcat :recipients) (keep :user_id))
+  "`notifications`, hydrated, with the user recipients `viewer` may not see removed from each handler."
+  [viewer notifications]
+  (let [visible? (recipient-visibility viewer
+                                       (into [] (comp (mapcat :handlers) (mapcat :recipients) (keep :user_id))
                                              notifications))]
     (for [notification notifications]
       (update notification :handlers

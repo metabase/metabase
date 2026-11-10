@@ -109,11 +109,11 @@
   (card-id [] card_id))
 
 (defn creator-change-draft
-  "A draft of the current user's change of the creator of `notification`, a card notification hydrated with its
-  payload, to `creator-id`."
-  [notification creator-id]
+  "A draft of `actor`'s change of the creator of `notification`, a card notification hydrated with its payload, to
+  `creator-id`."
+  [actor notification creator-id]
   (assoc (rec/draft CreatorChange)
-         ::actor      (models/current-viewer)
+         ::actor      actor
          ::id         (:id notification)
          ::creator_id creator-id
          ::card_id    (some-> notification :payload :card_id)))
@@ -129,11 +129,11 @@
            (models/may-subscribe?)
            (models/payload-readable? existing card))))
 
-(defn current-user-may-edit?
-  "Whether the current user may edit `existing`, a stored notification. An edit also needs the new payload readable."
-  [existing]
+(defn actor-may-edit?
+  "Whether `actor` may edit `existing`, a stored notification. An edit also needs the new payload readable."
+  [actor existing]
   (let [id (card-id existing)]
-    (may-edit? (models/current-viewer) existing (when id (get (notification.db/cards-by-id [id]) id)))))
+    (may-edit? actor existing (when id (get (notification.db/cards-by-id [id]) id)))))
 
 (defn- new-creator
   "The creator `notification` names when it differs from `existing`'s, or nil."
@@ -234,12 +234,12 @@
   (u.rec/seal! draft messages))
 
 (defn write-draft
-  "A draft of the current user's write of `notification`, a notification map in the API's shape, over `existing`, the
-  hydrated existing notification (nil on create). The stored notification in the draft is sealed: throws an HTTP
-  error when it fails a check."
-  [notification existing]
+  "A draft of `actor`'s write of `notification`, a notification map in the API's shape, over `existing`, the hydrated
+  existing notification (nil on create). The stored notification in the draft is sealed: throws an HTTP error when it
+  fails a check."
+  [actor notification existing]
   (assoc (rec/draft NotificationWrite)
-         ::actor        (models/current-viewer)
+         ::actor        actor
          ::notification (u.rec/seal! (models/stored-notification-draft notification existing) messages)
          ::existing     existing))
 

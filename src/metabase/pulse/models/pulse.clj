@@ -302,19 +302,20 @@
         notification->pulse)))
 
 (defn hidden-recipients
-  "The Metabase-user recipients in `recipients` that [[maybe-filter-pulses-recipients]] hides from the current user.
+  "The Metabase-user recipients in `recipients` that [[maybe-filter-pulses-recipients]] hides from `viewer`.
 
   The write path uses this to restore recipients the caller was never shown; see
   [[metabase.pulse.api.pulse/maybe-add-recipients]]."
-  [recipients]
-  (let [visible? (models.notification/recipient-visibility (keep :id recipients))]
+  [viewer recipients]
+  (let [visible? (models.notification/recipient-visibility viewer (keep :id recipients))]
     (remove (comp visible? :id) recipients)))
 
 (defn maybe-filter-pulses-recipients
-  "`pulses` with the Metabase-user recipients the current user may not see removed
+  "`pulses` with the Metabase-user recipients `viewer` may not see removed
   ([[models.notification/visible-recipient?]]). Recipients that are plain email addresses stay."
-  [pulses]
+  [viewer pulses]
   (let [visible? (models.notification/recipient-visibility
+                  viewer
                   (into [] (comp (mapcat :channels) (mapcat :recipients) (keep :id)) pulses))]
     (for [pulse pulses]
       (assoc pulse :channels
@@ -323,8 +324,8 @@
 
 (defn maybe-filter-pulse-recipients
   "[[maybe-filter-pulses-recipients]] for a single pulse."
-  [pulse]
-  (first (maybe-filter-pulses-recipients [pulse])))
+  [viewer pulse]
+  (first (maybe-filter-pulses-recipients viewer [pulse])))
 
 (defn maybe-strip-sensitive-metadata
   "If the current user does not have collection read permissions for the pulse, but can still read the pulse due to

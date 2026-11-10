@@ -95,7 +95,8 @@
                       :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
                       :handlers      [{:channel_type :channel/email
                                        :recipients   [{:type    :notification-recipient/user
-                                                       :user_id (mt/user->id :crowberto)}]}]})]
+                                                       :user_id (mt/user->id :crowberto)}]}]}
+                     (models.notification/current-viewer))]
           (testing "a draft of a write is refused"
             (is (thrown-with-msg? Exception #"create-notification! takes a .*NotificationWrite, not a draft"
                                   (api.notification/create-notification! draft)))

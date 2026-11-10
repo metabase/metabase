@@ -32,6 +32,7 @@
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.notification.delivery :as delivery]
+   [metabase.notification.models :as models.notification]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.core :as pulse]
    [metabase.pulse.write :as pulse.write]
@@ -247,7 +248,7 @@
     (vec cards)))
 
 (defn- create!
-  [{:keys [dashboard_id channel parameters skip_if_empty] :as args}]
+  [{:keys [dashboard_id channel parameters skip_if_empty] :as args} actor]
   (let [dashboard (-> (v2.resolve/resolve-and-read :model/Dashboard dashboard_id)
                       (t2/hydrate [:dashcards :card]))
         cards     (subscription-cards dashboard)
@@ -259,7 +260,7 @@
                        :dashboard_id  (:id dashboard)
                        :skip_if_empty (boolean skip_if_empty)
                        :parameters    (subscription-parameters parameters)}
-                      pulse.api/create-draft
+                      (pulse.api/create-draft actor)
                       (common/seal-or-throw #(mcp-error % nil))
                       pulse.api/create-pulse!)]
     (:id pulse)))
@@ -300,7 +301,7 @@
           (build-channel (m/find-first same-type? existing-channels) channel-type enabled? args))))
 
 (defn- update!
-  [id-or-eid {:keys [channel parameters skip_if_empty archived] :as args}]
+  [id-or-eid {:keys [channel parameters skip_if_empty archived] :as args} actor]
   (let [subscription (fetch-subscription id-or-eid)
         archived?    (if (contains? args :archived)
                        (boolean archived)
@@ -319,7 +320,7 @@
       (common/throw-teaching-error
        (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
                           "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
-    (-> (pulse.api/update-draft (:id subscription) updates)
+    (-> (pulse.api/update-draft (:id subscription) updates actor)
         (common/seal-or-throw #(mcp-error % id-or-eid))
         pulse.api/update-pulse!)
     (:id subscription)))
@@ -446,15 +447,17 @@
    :args           subscription-write-args-schema}
   [args {:keys [token-scopes]}]
   (let [[op a b] (v2.write/dispatch-write subscription-write-entry args)
+        _        (case op
+                   :create (check-query-execute-scope! token-scopes (message/raw "Creating a subscription"))
+                   :update (when-let [reason (execute-scope-trigger b)]
+                             (check-query-execute-scope! token-scopes reason)))
+        actor    (models.notification/current-viewer)
         id       (case op
-                   :create (do (check-query-execute-scope! token-scopes (message/raw "Creating a subscription"))
-                               (create! a))
-                   :update (do (when-let [reason (execute-scope-trigger b)]
-                                 (check-query-execute-scope! token-scopes reason))
-                               (update! a b)))]
+                   :create (create! a actor)
+                   :update (update! a b actor))]
     (common/success-content
      (v2.write/readback token-scopes [metabot.scope/agent-content-read]
                         (projections/project :subscription :concise
                                              (projections/subscription-row
-                                              (redaction/redact-pulse (pulse/retrieve-pulse id))))
+                                              (redaction/redact-pulse actor (pulse/retrieve-pulse id))))
                         nil))))

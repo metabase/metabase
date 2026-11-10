@@ -12,6 +12,7 @@
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]))
@@ -80,7 +81,7 @@
          :handlers      [{:channel_type :channel/slack
                           :recipients   [{:type    :notification-recipient/raw-value
                                           :details {:value channel}}]}]}
-        notification.api/create-draft
+        (notification.api/create-draft (models.notification/current-viewer))
         notification.write/seal!
         notification.api/create-notification!)))
 

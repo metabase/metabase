@@ -433,7 +433,8 @@
                        vec)]
         (if-let [creator-id (:creator_id update-map)]
           (notification.db.write/update-creators!
-           (u.rec/seal-all! (mapv #(notification.write/creator-change-draft % creator-id) before)
+           (u.rec/seal-all! (let [actor (models.notification/current-viewer)]
+                              (mapv #(notification.write/creator-change-draft actor % creator-id) before))
                             notification.write/messages))
           (notification.db/deactivate-card-notifications! ids))
         before))))

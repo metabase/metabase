@@ -13,6 +13,7 @@
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.notification.core :as notification]
+   [metabase.notification.models :as models.notification]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.pulse.db :as pulse.db]
@@ -72,7 +73,7 @@
                                                                  :dashboard-id dashboard-id
                                                                  :user-id      (when creator-or-recipient api/*current-user-id*)})
                                   (filter (if creator-or-recipient mi/can-read? mi/can-write?))
-                                  models.pulse/maybe-filter-pulses-recipients)
+                                  (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer)))
         pulses               (if creator-or-recipient
                                (map models.pulse/maybe-strip-sensitive-metadata pulses)
                                pulses)]
@@ -107,18 +108,18 @@
                     {:status-code 400}))))
 
 (defn create-draft
-  "A draft of the current user's write of the new subscription `pulse`, a map with the subscription's columns, its
+  "A draft of `actor`'s write of the new subscription `pulse`, a map with the subscription's columns, its
   `:cards` and its `:channels`. A dashboard subscription ignores `:collection_id` and `:collection_position`. It goes in
   the collection of its dashboard, and it has no pin position. View access to the dashboard is enough to subscribe to
   it: https://github.com/metabase/metabase/pull/17722
 
   Throws an HTTP error when a check of the stored subscription fails."
-  [pulse]
+  [pulse actor]
   (check-card-refs! (:cards pulse))
   (let [pulse (-> pulse
                   (update :cards #(mapv models.pulse/card->ref %))
                   without-collection-for-dashboard-subscription)]
-    (pulse.write/write-draft pulse nil (:channels pulse))))
+    (pulse.write/write-draft actor pulse nil (:channels pulse))))
 
 (mrec/defn create-pulse!
   "Create the subscription of `write`, a write with no existing subscription, publish the create events, and return
@@ -203,20 +204,21 @@
        [:dashboard_id        {:optional true} [:maybe ms/PositiveInt]]
        [:parameters          {:optional true} [:maybe [:sequential ::parameters.schema/parameter]]]]
    request]
-  (-> {:name                name
-       :cards               cards
-       :channels            channels
-       :creator_id          api/*current-user-id*
-       :skip_if_empty       skip-if-empty
-       :collection_id       collection-id
-       :collection_position collection-position
-       :dashboard_id        dashboard-id
-       :parameters          parameters
-       :disable_links       (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)}
-      create-draft
-      pulse.write/seal!
-      create-pulse!
-      models.pulse/maybe-filter-pulse-recipients))
+  (let [actor (models.notification/current-viewer)]
+    (->> (-> {:name                name
+              :cards               cards
+              :channels            channels
+              :creator_id          api/*current-user-id*
+              :skip_if_empty       skip-if-empty
+              :collection_id       collection-id
+              :collection_position collection-position
+              :dashboard_id        dashboard-id
+              :parameters          parameters
+              :disable_links       (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)}
+             (create-draft actor)
+             pulse.write/seal!
+             create-pulse!)
+         (models.pulse/maybe-filter-pulse-recipients actor))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -229,8 +231,7 @@
                     [:id ms/PositiveInt]]]
   (api/let-404 [pulse (models.pulse/retrieve-pulse id)]
     (api/check-403 (mi/can-read? pulse))
-    (-> pulse
-        models.pulse/maybe-filter-pulse-recipients
+    (-> (models.pulse/maybe-filter-pulse-recipients (models.notification/current-viewer) pulse)
         models.pulse/maybe-strip-sensitive-metadata
         (t2/hydrate :can_write))))
 
@@ -244,9 +245,9 @@
 
   Only Metabase-user recipients are merged back. Raw email addresses stay visible, so they remain the
   caller's to add or remove."
-  [pulse-updates pulse-before-update]
+  [pulse-updates pulse-before-update viewer]
   (let [existing-recipients (:recipients (email-channel pulse-before-update))
-        recipients-to-add   (models.pulse/hidden-recipients existing-recipients)]
+        recipients-to-add   (models.pulse/hidden-recipients viewer existing-recipients)]
     (if (and (seq recipients-to-add) (seq (:channels pulse-updates)))
       (assoc pulse-updates :channels
              (for [channel (:channels pulse-updates)]
@@ -261,9 +262,10 @@
 
 (defn- updated-pulse
   "`existing` with `updates` applied: the columns and `:cards` and `:channels` that `updates` holds. A nil `:name`,
-  `:skip_if_empty`, `:parameters`, `:cards` or `:channels` leaves the existing value."
-  [existing updates]
-  (let [updates (maybe-add-recipients updates existing)]
+  `:skip_if_empty`, `:parameters`, `:cards` or `:channels` leaves the existing value. The recipients `viewer` may not
+  see stay."
+  [existing updates viewer]
+  (let [updates (maybe-add-recipients updates existing viewer)]
     (-> (merge existing
                (select-keys updates [:collection_id :collection_position :archived])
                (into {} (filter (comp some? val)) (select-keys updates [:name :skip_if_empty :parameters])))
@@ -271,15 +273,15 @@
                :channels (or (:channels updates) (:channels existing))))))
 
 (defn update-draft
-  "A draft of the current user's update of subscription `id` with `updates`, a map of the columns to change and the new
-  `:cards` and `:channels`, which replace the existing ones but keep the recipients the current user may not see. A
+  "A draft of `actor`'s update of subscription `id` with `updates`, a map of the columns to change and the new `:cards`
+  and `:channels`, which replace the existing ones but keep the recipients `actor` may not see. A
   dashboard subscription stays in the collection of its dashboard, and it has no pin position: an update with another
   `:collection_id` or `:collection_position` fails the draft's checks. Values equal to the stored ones are accepted.
   Throws an HTTP error when a check of the stored subscription fails, or when there is no subscription."
-  [id updates]
+  [id updates actor]
   (check-card-refs! (:cards updates))
   (let [existing (api/check-404 (models.pulse/retrieve-pulse id))]
-    (pulse.write/write-draft (updated-pulse existing updates) existing (:channels updates))))
+    (pulse.write/write-draft actor (updated-pulse existing updates actor) existing (:channels updates))))
 
 (mrec/defn update-pulse!
   "Write the update of `write`, a write with an existing subscription, publish the update event, and return the updated
@@ -322,10 +324,11 @@
                      [:collection_position {:optional true} [:maybe ms/PositiveInt]]
                      [:archived      {:default false} [:maybe :boolean]]
                      [:parameters    {:optional true} [:maybe [:sequential ::parameters.schema/parameter]]]]]
-  (-> (update-draft id pulse-updates)
-      pulse.write/seal!
-      update-pulse!
-      models.pulse/maybe-filter-pulse-recipients))
+  (let [actor (models.notification/current-viewer)]
+    (->> (-> (update-draft id pulse-updates actor)
+             pulse.write/seal!
+             update-pulse!)
+         (models.pulse/maybe-filter-pulse-recipients actor))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -392,7 +395,7 @@
                   (assoc :creator_id api/*current-user-id*)
                   (assoc :disable_links
                          (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))]
-    (-> (pulse.write/test-draft pulse)
+    (-> (pulse.write/test-draft (models.notification/current-viewer) pulse)
         pulse.write/seal!
         send-test-pulse!))
   {:ok true})

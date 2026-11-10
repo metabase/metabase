@@ -279,23 +279,23 @@
           ::dashboard-unchanged        (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))}))
 
 (defn write-draft
-  "A draft of the current user's write of `pulse`, a subscription in the API's shape (see
+  "A draft of `actor`'s write of `pulse`, a subscription in the API's shape (see
   [[metabase.pulse.stored/stored-pulse-draft]]), over `existing`, the hydrated existing subscription (nil on create).
   `request-channels` are the channels the request gives, whose addresses for users are checked against the users' own.
   The stored subscription in the draft is sealed: throws an HTTP error when it fails a check."
-  [pulse existing request-channels]
+  [actor pulse existing request-channels]
   (assoc (rec/draft SubscriptionWrite)
-         ::actor          (models.notification/current-viewer)
+         ::actor          actor
          ::stored         (u.rec/seal! (stored/stored-pulse-draft pulse) messages)
          ::existing       existing
          ::claimed-emails (claimed-emails request-channels)))
 
 (defn test-draft
-  "A draft of the current user's [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id
-  (placeholder and iframe cards) have no card to check."
-  [pulse]
+  "A draft of `actor`'s [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id (placeholder
+  and iframe cards) have no card to check."
+  [actor pulse]
   (assoc (rec/draft TestSend)
-         ::actor (models.notification/current-viewer)
+         ::actor actor
          ::pulse pulse))
 
 (defn seal!

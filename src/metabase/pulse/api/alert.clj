@@ -7,6 +7,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.models :as models.notification]
    [metabase.pulse.db :as pulse.db]
    [metabase.util.cron :as u.cron]
    [metabase.util.malli.schema :as ms]))
@@ -89,6 +90,7 @@
                   user_id
                   api/*current-user-id*)]
     (->> (notification.api/list-notifications
+          (models.notification/current-viewer)
           {:payload_type   :notification/card
            :legacy-user-id user-id
            :legacy-active  (not archived)})

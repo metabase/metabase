@@ -13,6 +13,7 @@
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
    [metabase.premium-features.core :as premium-features]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.write :as pulse.write]
@@ -55,7 +56,7 @@
          :skip_if_empty false
          :cards         (map (partial pulse-card dashboard-id) dashcards)
          :channels      [(make-slack-channel schedule channel)]}
-        pulse.api/create-draft
+        (pulse.api/create-draft (models.notification/current-viewer))
         pulse.write/seal!
         pulse.api/create-pulse!)))
 

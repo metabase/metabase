@@ -5,6 +5,7 @@
    [metabase.api.common :as api]
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.models.pulse :as models.pulse]
@@ -514,7 +515,7 @@
        :channels   [{:enabled true :channel_type :email :schedule_type :hourly
                      :recipients [{:id api/*current-user-id*}]}]
        :creator_id api/*current-user-id*}
-      pulse.api/create-draft
+      (pulse.api/create-draft (models.notification/current-viewer))
       (rec/check ::pulse.write/cards-readable)
       true?))
 
@@ -591,7 +592,7 @@
                                                  {:id internal-id}
                                                  {:email "ext@example.com"}]}]}]]
            (mt/with-current-user caller-id
-             (let [kept (-> (models.pulse/maybe-filter-pulses-recipients pulses)
+             (let [kept (-> (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer) pulses)
                             first :channels first :recipients)]
                (testing "same-tenant Metabase user survives"
                  (is (some #(= same-id (:id %)) kept)))
@@ -604,5 +605,5 @@
            (testing "an internal (tenantless) non-superuser sees only other internal users and raw emails"
              (mt/with-current-user internal-id
                (is (= [{:id internal-id} {:email "ext@example.com"}]
-                      (-> (models.pulse/maybe-filter-pulses-recipients pulses)
+                      (-> (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer) pulses)
                           first :channels first :recipients)))))))))))

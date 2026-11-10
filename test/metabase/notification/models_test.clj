@@ -64,7 +64,8 @@
                                                     :payload_id   1337
                                                     :creator_id   (mt/user->id :crowberto)}]
     (let [change (mt/with-current-user (mt/user->id :crowberto)
-                   (notification.write/seal! (notification.write/creator-change-draft {:id noti-id :payload {:card_id nil}}
+                   (notification.write/seal! (notification.write/creator-change-draft (models.notification/current-viewer)
+                                                                                      {:id noti-id :payload {:card_id nil}}
                                                                                       (mt/user->id :rasta))))]
       (testing "a plain map in the sequence of creator changes is refused"
         (is (thrown-with-msg? Exception #"update-creators! takes a .*CreatorChange, not a plain map"

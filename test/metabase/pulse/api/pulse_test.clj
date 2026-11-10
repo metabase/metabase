@@ -14,6 +14,7 @@
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions :as perms]
@@ -1774,7 +1775,7 @@
             status-less error that surfaces as a 500."
     (mt/with-current-user (mt/user->id :crowberto)
       (doseq [bad [["not-a-card-ref"] [{:not "a card"}] [42.5]]]
-        (let [ex (try (pulse.api/update-draft Integer/MAX_VALUE {:cards bad})
+        (let [ex (try (pulse.api/update-draft Integer/MAX_VALUE {:cards bad} (models.notification/current-viewer))
                       nil
                       (catch clojure.lang.ExceptionInfo e e)
                       (catch Throwable e e))]
@@ -1819,13 +1820,13 @@
              (with-redefs [mi/can-write? (constantly true)
                            mi/current-user-has-full-permissions? (constantly true)]
                (mt/with-current-user caller-id
-                 (let [read-back (-> (models.pulse/retrieve-pulse pulse-id)
-                                     models.pulse/maybe-filter-pulse-recipients)
+                 (let [actor     (models.notification/current-viewer)
+                       read-back (models.pulse/maybe-filter-pulse-recipients actor (models.pulse/retrieve-pulse pulse-id))
                        visible   (->> read-back :channels (mapcat :recipients) (keep :id) set)]
                    (testing "the read filter hides the other-tenant and tenantless recipients"
                      (is (= #{same-id} visible)))
                    (testing "submitting what was read back preserves the hidden recipients"
-                     (-> (pulse.api/update-draft pulse-id (select-keys read-back [:channels]))
+                     (-> (pulse.api/update-draft pulse-id (select-keys read-back [:channels]) actor)
                          pulse.write/seal!
                          pulse.api/update-pulse!)
                      (is (= #{same-id other-id internal-id} (recipient-ids))

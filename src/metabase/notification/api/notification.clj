@@ -68,8 +68,8 @@
   (= :notification/card (:payload_type notification)))
 
 (defn list-notifications
-  "List notifications. See `GET /` for parameters."
-  [{:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive legacy-active legacy-user-id]}]
+  "List notifications, with the recipients `viewer` may not see removed. See `GET /` for parameters."
+  [viewer {:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive legacy-active legacy-user-id]}]
   (->> (notification.db/notifications-matching
         {:creator-id               creator_id
          :creator-or-recipient-id  creator_or_recipient_id
@@ -84,7 +84,7 @@
                  (map t2.realize/realize)
                  (filter mi/can-read?)))
        models.notification/hydrate-notification
-       models.notification/filter-visible-recipients))
+       (models.notification/filter-visible-recipients viewer)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -109,7 +109,8 @@
     [:card_id                 {:optional true} ms/PositiveInt]
     [:include_inactive        {:optional true} ms/BooleanValue]
     [:payload_type            {:optional true} [:maybe (into [:enum] models.notification/notification-types)]]]]
-  (list-notifications {:creator_id              creator_id
+  (list-notifications (models.notification/current-viewer)
+                      {:creator_id              creator_id
                        :recipient_id            recipient_id
                        :creator_or_recipient_id creator_or_recipient_id
                        :card_id                 card_id
@@ -123,11 +124,11 @@
 (api.macros/defendpoint :get "/:id"
   "Get a notification by id."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (-> (get-notification id)
-      api/read-check
-      vector
-      models.notification/filter-visible-recipients
-      first))
+  (->> (get-notification id)
+       api/read-check
+       vector
+       (models.notification/filter-visible-recipients (models.notification/current-viewer))
+       first))
 
 (defn- all-email-recipients [notification]
   (->> (:handlers notification)
@@ -151,10 +152,11 @@
          (update notification :payload #(t2/hydrate % :card)) recipients-except-creator @api/*current-user*)))))
 
 (mu/defn create-draft
-  "A draft of the current user's write of the new notification `notification`. Throws an HTTP error when a check of
-  the stored notification fails."
-  [notification :- ::CreateNotificationParams]
-  (notification.write/write-draft notification nil))
+  "A draft of `actor`'s write of the new notification `notification`. Throws an HTTP error when a check of the stored
+  notification fails."
+  [notification :- ::CreateNotificationParams
+   actor        :- ::models.notification/Viewer]
+  (notification.write/write-draft actor notification nil))
 
 (mrec/defn create-notification!
   "Create the notification of `write`, a write with no existing notification. Email its added recipients, publish the
@@ -175,7 +177,7 @@
       (update :payload_type keyword)
       (assoc :creator_id api/*current-user-id*)
       (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
-      create-draft
+      (create-draft (models.notification/current-viewer))
       notification.write/seal!
       create-notification!))
 
@@ -228,11 +230,12 @@
     (and (:payload body) payload_id) (assoc-in [:payload :id] payload_id)))
 
 (defn- with-hidden-recipients
-  "`body` with the user recipients of `existing-notification` that the current user may not see added back to the
-  handler of `body` with the same id. A read hides them, and the update deletes the recipients `body` lacks."
-  [body existing-notification]
+  "`body` with the user recipients of `existing-notification` that `viewer` may not see added back to the handler of
+  `body` with the same id. A read hides them, and the update deletes the recipients `body` lacks."
+  [body viewer existing-notification]
   (let [existing-handlers (:handlers existing-notification)
         visible?          (models.notification/recipient-visibility
+                           viewer
                            (into [] (comp (mapcat :recipients) (keep :user_id)) existing-handlers))
         hidden            (into {}
                                 (map (fn [{:keys [id recipients]}]
@@ -247,14 +250,16 @@
                     (seq missing) (assoc :recipients (into (vec recipients) missing)))))))))
 
 (mu/defn update-draft
-  "A draft of the current user's update of notification `id` to `body`. `body` is a whole notification, not a patch:
-  the update deletes the subscription and handler rows it doesn't find there, but keeps the user recipients the
-  current user may not see. Throws an HTTP error when a check of the stored notification fails."
-  [body :- ::NotificationApiUpdateInput
-   id   :- ms/PositiveInt]
+  "A draft of `actor`'s update of notification `id` to `body`. `body` is a whole notification, not a patch: the update
+  deletes the subscription and handler rows it doesn't find there, but keeps the user recipients `actor` may not see.
+  Throws an HTTP error when a check of the stored notification fails."
+  [body  :- ::NotificationApiUpdateInput
+   id    :- ms/PositiveInt
+   actor :- ::models.notification/Viewer]
   (let [existing-notification (get-notification id)]
-    (notification.write/write-draft (-> body
-                                        (with-hidden-recipients existing-notification)
+    (notification.write/write-draft actor
+                                    (-> body
+                                        (with-hidden-recipients actor existing-notification)
                                         (body-with-authoritative-ids existing-notification))
                                     existing-notification)))
 
@@ -282,11 +287,12 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query
    body :- ::NotificationApiUpdateInput]
-  (first (models.notification/filter-visible-recipients
-          [(-> body
-               (update-draft id)
-               notification.write/seal!
-               update-notification!)])))
+  (let [actor (models.notification/current-viewer)]
+    (first (models.notification/filter-visible-recipients
+            actor
+            [(-> (update-draft body id actor)
+                 notification.write/seal!
+                 update-notification!)]))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -333,7 +339,7 @@
   (-> body
       (assoc :creator_id api/*current-user-id*)
       (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
-      create-draft
+      (create-draft (models.notification/current-viewer))
       notification.write/seal!
       send-unsaved-notification!))
 
