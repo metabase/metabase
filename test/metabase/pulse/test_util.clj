@@ -6,13 +6,15 @@
    [metabase.channel.core :as channel]
    [metabase.events.core :as events]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.db.write]
+   [metabase.pulse.db.write :as pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.stored :as stored]
-   [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.recognitum :as u.rec]))
+   [metabase.util.recognitum :as u.rec]
+   [recognitum.core :as rec])
+  (:import
+   (metabase.pulse.stored StoredPulse)))
 
 (set! *warn-on-reflection* true)
 
@@ -153,12 +155,34 @@
   [pulse]
   (u.rec/seal! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %))) stored/messages))
 
+(rec/defproven SubscriptionWithoutActor [stored existing]
+  rec/checks
+  (stored [] (instance? StoredPulse stored))
+  (existing [] (or (nil? existing) (map? existing))))
+
+(extend-protocol u.rec/Write
+  SubscriptionWithoutActor
+  (-write! [{::keys [stored existing]}]
+    (if existing
+      (#'pulse.db.write/update-rows! existing stored)
+      (#'pulse.db.write/insert-rows! stored))))
+
+(doseq [model [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]]
+  (u.rec/proven-model! model SubscriptionWithoutActor))
+
+(defn- without-actor!
+  "The sealed [[SubscriptionWithoutActor]] of `stored`, a sealed [[StoredPulse]], over `existing`, the hydrated
+  existing subscription (nil on create), for a test fixture: the checks of the stored subscription run, and no check of
+  an actor's rights."
+  [stored existing]
+  (u.rec/seal! (assoc (rec/draft SubscriptionWithoutActor) ::stored stored ::existing existing) stored/messages))
+
 (defn create-pulse!
   "Create the subscription `pulse`, in the API's shape, through a write with no actor, and return it. The checks of
   the stored value run; the checks of a user's write do not."
   [{:keys [creator_id] :as pulse}]
   (let [pulse (assoc pulse :creator_id (or creator_id (rasta-id)))]
-    (u/prog1 (models.pulse/retrieve-pulse (u.rec/write! (pulse.write/without-actor (stored-pulse! pulse) nil)))
+    (u/prog1 (models.pulse/retrieve-pulse (u.rec/write! (without-actor! (stored-pulse! pulse) nil)))
       (events/publish-event! :event/subscription-create {:object <> :user-id api/*current-user-id*}))))
 
 (defn update-pulse!
@@ -166,7 +190,7 @@
   and return the updated subscription. `:cards` and `:channels` replace the existing ones when present."
   [{:keys [id cards channels] :as updates}]
   (let [existing (models.pulse/retrieve-pulse id)]
-    (u.rec/write! (pulse.write/without-actor
+    (u.rec/write! (without-actor!
                    (stored-pulse! (-> (merge (into {} existing) (dissoc updates :cards :channels))
                                       (assoc :cards (or cards (:cards existing))
                                              :channels (or channels (:channels existing)))))

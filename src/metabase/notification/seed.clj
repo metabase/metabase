@@ -197,7 +197,7 @@
 
 (defn- create-notification!
   [notification]
-  (u.rec/write! (notification.write/notification-without-actor notification)))
+  (u.rec/write! (notification.write/system-notification notification)))
 
 (defn- replace-notification!
   "Replace an existing notification with a new one"

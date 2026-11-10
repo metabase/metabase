@@ -2,7 +2,8 @@
   "A user's write of a notification. [[NotificationWrite]] holds the actor, the stored notification, and the existing
   notification (nil on create). Its checks are the actor's rights, and rules on what the write adds that later events
   can make false (a Slack channel exists, a handler has a recipient, the card has a goal line). [[CreatorChange]] is
-  a change of a notification's creator, which only an admin may make."
+  a change of a notification's creator, which only an admin may make. [[SystemNotification]] is a notification that
+  Metabase seeds."
   (:require
    [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
@@ -281,16 +282,28 @@
   [email handler-id]
   (u.rec/seal! (assoc (rec/draft RecipientRestore) ::email email ::handler-id handler-id) messages))
 
-;;; --------------------------------------------- Insert with no actor ---------------------------------------------
+;;; ---------------------------------------------- System notification ----------------------------------------------
 
-(rec/defproven NotificationWithoutActor [notification]
+(rec/defproven SystemNotification [notification]
   rec/checks
-  (notification [] (instance? StoredNotification notification)))
+  (notification [] (instance? StoredNotification notification))
 
-(defn notification-without-actor
-  "The sealed [[NotificationWithoutActor]] of `notification`, a notification map in the API's shape, which no user writes:
-  the seeding of system notifications, and test fixtures. It runs the checks of the stored notification and no check
-  of an actor's rights. Throws an HTTP error when a check fails."
+  (system-event [notification]
+    "a system notification's payload is a system event"
+    (= :notification/system-event (:payload_type (models/stored-notification->map notification))))
+
+  (no-creator [notification]
+    "a system notification has no creator"
+    (nil? (:creator_id (models/stored-notification->map notification))))
+
+  (internal-templates [notification]
+    "every handler of a system notification sends one of Metabase's internal templates, which no user's write may name"
+    (let [handlers (:handlers (models/stored-notification->map notification))]
+      (and (seq handlers) (every? internal-template? handlers)))))
+
+(defn system-notification
+  "The sealed [[SystemNotification]] of `notification`, a notification map in the API's shape that Metabase defines
+  and seeds. Throws an HTTP error when a check fails."
   [notification]
-  (u.rec/seal! (assoc (rec/draft NotificationWithoutActor) ::notification (models/seal-stored-notification notification))
+  (u.rec/seal! (assoc (rec/draft SystemNotification) ::notification (models/seal-stored-notification notification))
                messages))

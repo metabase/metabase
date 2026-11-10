@@ -12,7 +12,7 @@
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
-   [metabase.notification.db.write]
+   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.events.notification :as events.notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
@@ -23,7 +23,10 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.recognitum :as u.rec]
-   [toucan2.core :as t2]))
+   [recognitum.core :as rec]
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.models StoredNotification)))
 
 (set! *warn-on-reflection* true)
 
@@ -142,12 +145,32 @@
                                                             ~channel-names)})]
      ~@body))
 
+(rec/defproven NotificationWithoutActor [notification]
+  rec/checks
+  (notification [] (instance? StoredNotification notification)))
+
+(extend-protocol u.rec/Write
+  NotificationWithoutActor
+  (-write! [{::keys [notification]}]
+    (#'notification.db.write/insert-rows! notification)))
+
+(doseq [model [:model/Notification :model/NotificationCard :model/NotificationSubscription
+               :model/NotificationHandler :model/NotificationRecipient]]
+  (u.rec/proven-model! model NotificationWithoutActor))
+
+(defn notification-without-actor!
+  "The sealed [[NotificationWithoutActor]] of `notification`, a notification map in the API's shape, for a test
+  fixture: the checks of the stored notification run, and no check of an actor's rights."
+  [notification]
+  (u.rec/seal! (assoc (rec/draft NotificationWithoutActor)
+                      ::notification (models.notification/seal-stored-notification notification))
+               notification.write/messages))
+
 (defn create-notification!
   "Create a notification from `notification`, `subscriptions` and `handlers` in the API's shape, through a write with
   no actor, and return the new Notification."
   [notification subscriptions handlers]
-  (u.rec/write! (notification.write/notification-without-actor
-                 (assoc notification :subscriptions subscriptions :handlers handlers))))
+  (u.rec/write! (notification-without-actor! (assoc notification :subscriptions subscriptions :handlers handlers))))
 
 ;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}

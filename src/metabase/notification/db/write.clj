@@ -10,13 +10,16 @@
    [metabase.util.recognitum.toucan]
    [toucan2.core :as t2])
   (:import
-   (metabase.notification.write CreatorChanges NotificationWithoutActor NotificationWrite RecipientRestore)))
+   (metabase.notification.write CreatorChanges NotificationWrite RecipientRestore SystemNotification)))
 
 (set! *warn-on-reflection* true)
 
 (doseq [model [:model/Notification :model/NotificationCard :model/NotificationSubscription
                :model/NotificationHandler :model/NotificationRecipient]]
-  (u.rec/proven-model! model NotificationWrite NotificationWithoutActor))
+  (u.rec/proven-model! model NotificationWrite))
+(doseq [model [:model/Notification :model/NotificationSubscription :model/NotificationHandler
+               :model/NotificationRecipient]]
+  (u.rec/proven-model! model SystemNotification))
 (u.rec/proven-model! :model/NotificationRecipient RecipientRestore)
 (u.rec/proven-model! :model/Notification CreatorChanges)
 
@@ -58,9 +61,9 @@
       (update-rows! existing (notification.write/stored write))
       (insert-rows! (notification.write/stored write))))
 
-  NotificationWithoutActor
-  (-write! [insert]
-    (insert-rows! (notification.write/stored insert)))
+  SystemNotification
+  (-write! [system]
+    (insert-rows! (notification.write/stored system)))
 
   RecipientRestore
   (-write! [{::notification.write/keys [email handler-id]}]

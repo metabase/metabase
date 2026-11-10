@@ -13,12 +13,12 @@
    [toucan2.core :as t2])
   (:import
    (metabase.pulse.stored DashboardSync SyncedCards)
-   (metabase.pulse.write ChannelEmailChange SubscriptionWithoutActor SubscriptionWrite)))
+   (metabase.pulse.write ChannelEmailChange SubscriptionWrite)))
 
 (set! *warn-on-reflection* true)
 
 (doseq [model [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]]
-  (u.rec/proven-model! model SubscriptionWrite SubscriptionWithoutActor))
+  (u.rec/proven-model! model SubscriptionWrite))
 (u.rec/proven-model! :model/Pulse DashboardSync)
 (u.rec/proven-model! :model/PulseCard SyncedCards)
 (u.rec/proven-model! :model/PulseChannel ChannelEmailChange)
@@ -104,20 +104,12 @@
         (t2/update! :model/Pulse :id pulse-id changes))
       (write-cards-and-channels! stored pulse-id existing))))
 
-(defn- write-subscription!
-  "Insert or update the stored subscription of `write`, a [[SubscriptionWrite]] or a [[SubscriptionWithoutActor]].
-  Returns the id of a new Pulse."
-  [write]
-  (if-let [existing (pulse.write/existing write)]
-    (update-rows! existing (pulse.write/stored write))
-    (insert-rows! (pulse.write/stored write))))
-
 (extend-protocol u.rec/Write
   SubscriptionWrite
-  (-write! [write] (write-subscription! write))
-
-  SubscriptionWithoutActor
-  (-write! [write] (write-subscription! write))
+  (-write! [write]
+    (if-let [existing (pulse.write/existing write)]
+      (update-rows! existing (pulse.write/stored write))
+      (insert-rows! (pulse.write/stored write))))
 
   SyncedCards
   (-write! [{::stored/keys [pulse_id cards]}]

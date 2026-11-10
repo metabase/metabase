@@ -58,7 +58,7 @@
     (testing "control: a notification written with no actor is stored"
       (is (some? (notification.tu/create-notification! {:payload_type :notification/system-event} [] []))))
     (let [notification {:payload_type :notification/system-event :subscriptions [] :handlers []}
-          insert       (notification.write/notification-without-actor notification)]
+          insert       (notification.tu/notification-without-actor! notification)]
       (testing "a plain map with a write's entries is refused"
         (is (thrown-with-msg? Exception #"write! takes a sealed value, not an unsealed"
                               (u.rec/write! (into {} insert)))))
