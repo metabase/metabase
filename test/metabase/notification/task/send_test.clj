@@ -13,6 +13,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2])
   (:import
    (org.quartz TriggerKey)))
@@ -180,12 +181,16 @@
           (is (not-empty notification-triggers)))
         (testing "skips triggers for inactive notifications"
           ;; Deactivate the notification
-          (t2/update! :model/Notification :id (:id notification) {:active false})
+          (u.rec/with-unproven-write [:model/Notification]
+            "test setup: deactivates the notification"
+            (t2/update! :model/Notification :id (:id notification) {:active false}))
           (notification.task.send-trigger/init-send-notification-triggers!)
           (is (empty? (notification.tu/send-notification-triggers subscription-id))))
         (testing "recreates triggers when notification is reactivated"
           ;; Reactivate the notification
-          (t2/update! :model/Notification :id (:id notification) {:active true})
+          (u.rec/with-unproven-write [:model/Notification]
+            "test setup: reactivates the notification"
+            (t2/update! :model/Notification :id (:id notification) {:active true}))
           (notification.task.send-trigger/init-send-notification-triggers!)
           (is (= notification-triggers (notification.tu/send-notification-triggers subscription-id))))))))
 

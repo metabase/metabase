@@ -28,6 +28,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
@@ -1222,7 +1223,9 @@
             (is (= nil (search-for-pulses pulse))))
           (testing "Even as a dashboard subscription, the pulse is not found."
             (mt/with-temp [:model/Dashboard dashboard {}]
-              (t2/update! :model/Pulse :id (:id pulse) {:dashboard_id (:id dashboard)})
+              (u.rec/with-unproven-write [:model/Pulse]
+                "test setup: turns the pulse into a dashboard subscription"
+                (t2/update! :model/Pulse :id (:id pulse) {:dashboard_id (:id dashboard)}))
               (is (= nil (search-for-pulses pulse))))))))))
 
 (deftest filter-by-creator-test

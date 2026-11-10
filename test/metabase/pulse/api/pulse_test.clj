@@ -32,6 +32,7 @@
    [metabase.test.mock.util :refer [pulse-channel-defaults]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -389,7 +390,9 @@
           (mt/user-http-request :rasta :put 403 (str "pulse/" pulse-id) {:collection_id other-id})
           (is (= src-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))
         (testing "cannot un-archive a pulse in a collection it cannot write"
-          (t2/update! :model/Pulse :id pulse-id {:archived true})
+          (u.rec/with-unproven-write [:model/Pulse]
+            "test setup: an archived subscription"
+            (t2/update! :model/Pulse :id pulse-id {:archived true}))
           (perms/revoke-collection-permissions! (perms-group/all-users) src-id)
           (mt/user-http-request :rasta :put 403 (str "pulse/" pulse-id) {:archived false})
           (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id))))))))
@@ -655,7 +658,9 @@
                                                 :skip_if_empty true})
                 stored   #(mt/derecordize (t2/select-one [:model/Pulse :archived :skip_if_empty :collection_id]
                                                          :id id))]
-            (t2/update! :model/Pulse :id id {:archived true})
+            (u.rec/with-unproven-write [:model/Pulse]
+              "test setup: an archived subscription"
+              (t2/update! :model/Pulse :id id {:archived true}))
             (let [before (stored)]
               (is (= {:archived true, :skip_if_empty true, :collection_id coll-a} before))
               (mt/user-http-request :crowberto :put 400 (str "pulse/" id) {:collection_id coll-s})
@@ -872,7 +877,9 @@
              (t2/select-one-fn :collection_position :model/Pulse :id (u/the-id pulse)))))
     (testing "...and unset (unpin) it as well?"
       (pulse-test/with-pulse-in-collection! [_ collection pulse]
-        (t2/update! :model/Pulse :id (u/the-id pulse) {:collection_position 1})
+        (u.rec/with-unproven-write [:model/Pulse]
+          "test setup: a pinned subscription to unpin"
+          (t2/update! :model/Pulse :id (u/the-id pulse) {:collection_position 1}))
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
         (mt/user-http-request :rasta :put 200 (str "pulse/" (u/the-id pulse))
                               {:collection_position nil})
@@ -885,7 +892,9 @@
         (is (= nil
                (t2/select-one-fn :collection_position :model/Pulse :id (u/the-id pulse))))
         (testing "shouldn't be able to unset (unpin) a Pulse"
-          (t2/update! :model/Pulse :id (u/the-id pulse) {:collection_position 1})
+          (u.rec/with-unproven-write [:model/Pulse]
+            "test setup: a pinned subscription to unpin"
+            (t2/update! :model/Pulse :id (u/the-id pulse) {:collection_position 1}))
           (mt/user-http-request :rasta :put 403 (str "pulse/" (u/the-id pulse))
                                 {:collection_position nil})
           (is (= 1
@@ -904,7 +913,9 @@
   (testing "Can we unarchive a Pulse?"
     (pulse-test/with-pulse-in-collection! [_ collection pulse]
       (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-      (t2/update! :model/Pulse :id (u/the-id pulse) {:archived true})
+      (u.rec/with-unproven-write [:model/Pulse]
+        "test setup: an archived subscription to unarchive"
+        (t2/update! :model/Pulse :id (u/the-id pulse) {:archived true}))
       (mt/user-http-request :rasta :put 200 (str "pulse/" (u/the-id pulse))
                             {:archived false})
       (is (= false
@@ -1809,7 +1820,9 @@
                                                              :schedule_hour 12
                                                              :details       {}}]
            (doseq [uid [same-id other-id internal-id]]
-             (t2/insert! :model/PulseChannelRecipient {:pulse_channel_id chan-id :user_id uid}))
+             (u.rec/with-unproven-write [:model/PulseChannelRecipient]
+               "test setup: recipients stored before the update"
+               (t2/insert! :model/PulseChannelRecipient {:pulse_channel_id chan-id :user_id uid})))
            (let [recipient-ids #(t2/select-fn-set :user_id :model/PulseChannelRecipient
                                                   :pulse_channel_id chan-id)]
              (is (= #{same-id other-id internal-id} (recipient-ids))

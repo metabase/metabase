@@ -9,6 +9,7 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util.cron :as u.cron]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -225,7 +226,9 @@
                    :recipients    [{:email "foo@bar.com"} {:id (mt/user->id :rasta)}]})))))
       (testing "hourly schedules don't require day/hour settings (should be nil), fully change recipients"
         (mt/with-temp [:model/PulseChannel {channel-id :id} {:pulse_id pulse-id, :details {:emails ["foo@bar.com"]}}]
-          (t2/insert! :model/PulseChannelRecipient {:pulse_channel_id channel-id :user_id (mt/user->id :rasta)})
+          (u.rec/with-unproven-write [:model/PulseChannelRecipient]
+            "test setup: a recipient of the channel"
+            (t2/insert! :model/PulseChannelRecipient {:pulse_channel_id channel-id :user_id (mt/user->id :rasta)}))
           (is (= (merge default-pulse-channel
                         {:recipients    [(user-details :crowberto)]
                          :channel_type  :email
@@ -350,14 +353,20 @@
         (is (= #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id])}
                (send-pulse-triggers pulse-id))))
       (testing "updating the schedule of a trigger will remove it from the existing trigger and create a new one"
-        (t2/update! :model/PulseChannel :id pc-id daily-at-7pm)
+        (u.rec/with-unproven-write [:model/PulseChannel]
+          "test: the act; the update hook moves the trigger"
+          (t2/update! :model/PulseChannel :id pc-id daily-at-7pm))
         (is (=? #{(pulse->trigger-info pulse-id daily-at-7pm [pc-id])}
                 (send-pulse-triggers pulse-id))))
       (testing "disable PC will delete its trigger"
-        (t2/update! :model/PulseChannel :id pc-id {:enabled false})
+        (u.rec/with-unproven-write [:model/PulseChannel]
+          "test: the act; the update hook deletes the trigger"
+          (t2/update! :model/PulseChannel :id pc-id {:enabled false}))
         (is (empty? (send-pulse-triggers pulse-id))))
       (testing "reenable PC will add its trigger"
-        (t2/update! :model/PulseChannel :id pc-id {:enabled true})
+        (u.rec/with-unproven-write [:model/PulseChannel]
+          "test: the act; the update hook restores the trigger"
+          (t2/update! :model/PulseChannel :id pc-id {:enabled true}))
         (is (=? #{(pulse->trigger-info pulse-id daily-at-7pm [pc-id])}
                 (send-pulse-triggers pulse-id))))
       (testing "remove the trigger if PC is deleted"
@@ -390,11 +399,15 @@
           (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
                   (send-pulse-triggers pulse-id)))
           (testing "change schedule of a trigger will remove it from the existing trigger and create a new one"
-            (t2/update! :model/PulseChannel :id pc-id-2 daily-at-7pm)
+            (u.rec/with-unproven-write [:model/PulseChannel]
+              "test: the act; the update hook moves the trigger"
+              (t2/update! :model/PulseChannel :id pc-id-2 daily-at-7pm))
             (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1])
                       (pulse->trigger-info pulse-id daily-at-7pm [pc-id-2])}
                     (send-pulse-triggers pulse-id))))
           (testing "change it back to the original schedule will remove the trigger and update channel-ids of the existing one"
-            (t2/update! :model/PulseChannel :id pc-id-2 daily-at-6pm)
+            (u.rec/with-unproven-write [:model/PulseChannel]
+              "test: the act; the update hook moves the trigger back"
+              (t2/update! :model/PulseChannel :id pc-id-2 daily-at-6pm))
             (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
                     (send-pulse-triggers pulse-id)))))))))

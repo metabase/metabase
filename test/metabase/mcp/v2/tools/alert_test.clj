@@ -19,6 +19,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -538,7 +539,9 @@
                        :notification      {:creator_id (mt/user->id :crowberto)}
                        :notification-card {:send_condition :goal_above}
                        :handlers          []}]
-        (t2/update! :model/NotificationCard :id (:payload_id notification) {:card_id card-id})
+        (u.rec/with-unproven-write [:model/NotificationCard]
+          "test setup: points a goal alert at a card without a goal line"
+          (t2/update! :model/NotificationCard :id (:payload_id notification) {:card_id card-id}))
         (testing "the fixture really stored a goal condition — with anything else stored, the
                   assertions below pass even against code that re-checks the goal on every update,
                   and this test guards nothing"

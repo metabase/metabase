@@ -14,6 +14,7 @@
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [ring.util.codec :as codec]
    [toucan2.core :as t2]))
 
@@ -465,7 +466,9 @@
           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification)))))}))
     (testing "if the goal is met, notification is sent then archived"
       ;; flip the condition so the goal is met now
-      (t2/update! :model/NotificationCard :id (get-in notification [:payload :id]) {:send_condition :goal_above})
+      (u.rec/with-unproven-write [:model/NotificationCard]
+        "test setup: makes the goal met before the send"
+        (t2/update! :model/NotificationCard :id (get-in notification [:payload :id]) {:send_condition :goal_above}))
       (notification.tu/test-send-notification!
        (t2/select-one :model/Notification :id (:id notification))
        {:channel/email

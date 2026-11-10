@@ -346,35 +346,45 @@
     (task/init! ::task.notification/SendNotifications)
     (mt/with-temp [:model/Notification {noti-id :id}]
       (testing "a trigger is created when create a notification subscription"
-        (let [sub-id (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
-                                                                               :cron_schedule   "0 * * * * ? *"
-                                                                               :notification_id noti-id})]
+        (let [sub-id (u.rec/with-unproven-write [:model/NotificationSubscription]
+                       "test: the act; the insert hook creates the trigger"
+                       (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
+                                                                                 :cron_schedule   "0 * * * * ? *"
+                                                                                 :notification_id noti-id}))]
           (is (= [(notification.tu/subscription->trigger-info
                    sub-id
                    "0 * * * * ? *")]
                  (notification.tu/send-notification-triggers sub-id)))
           (testing "update trigger when cron schedule is changed"
-            (t2/update! :model/NotificationSubscription :id sub-id {:cron_schedule "1 * * * * ? *"})
+            (u.rec/with-unproven-write [:model/NotificationSubscription]
+              "test: the act; the update hook moves the trigger"
+              (t2/update! :model/NotificationSubscription :id sub-id {:cron_schedule "1 * * * * ? *"}))
             (is (= [(notification.tu/subscription->trigger-info
                      sub-id
                      "1 * * * * ? *")]
                    (notification.tu/send-notification-triggers sub-id))))
           (testing "delete the trigger when type changes"
-            (t2/update! :model/NotificationSubscription :id sub-id {:type :notification-subscription/system-event
-                                                                :cron_schedule nil
-                                                                :event_name :event/card-create})
+            (u.rec/with-unproven-write [:model/NotificationSubscription]
+              "test: the act; the update hook removes the trigger"
+              (t2/update! :model/NotificationSubscription :id sub-id {:type :notification-subscription/system-event
+                                                                  :cron_schedule nil
+                                                                  :event_name :event/card-create}))
             (is (empty? (notification.tu/send-notification-triggers sub-id))))))
       (testing "delete the trigger when delete subscription"
-        (let [sub-id (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
-                                                                               :cron_schedule   "0 * * * * ? *"
-                                                                               :notification_id noti-id})]
+        (let [sub-id (u.rec/with-unproven-write [:model/NotificationSubscription]
+                       "test setup: a subscription whose trigger the delete removes"
+                       (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
+                                                                                 :cron_schedule   "0 * * * * ? *"
+                                                                                 :notification_id noti-id}))]
           (is (not-empty (notification.tu/send-notification-triggers sub-id)))
           (t2/delete! :model/NotificationSubscription :id sub-id)
           (is (empty? (notification.tu/send-notification-triggers sub-id)))))
       (testing "delete notification will delete all subscription triggers"
-        (let [sub-id (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
-                                                                               :cron_schedule   "0 * * * * ? *"
-                                                                               :notification_id noti-id})]
+        (let [sub-id (u.rec/with-unproven-write [:model/NotificationSubscription]
+                       "test setup: a subscription whose trigger the delete removes"
+                       (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
+                                                                                 :cron_schedule   "0 * * * * ? *"
+                                                                                 :notification_id noti-id}))]
           (is (not-empty (notification.tu/send-notification-triggers sub-id)))
           (t2/delete! :model/Notification :id noti-id)
           (is (empty? (notification.tu/send-notification-triggers sub-id))))))))
@@ -385,9 +395,11 @@
     (mt/with-temporary-setting-values [report-timezone "Asia/Ho_Chi_Minh"]
       (mt/with-temp [:model/Notification {noti-id :id}]
         (testing "trigger timezone is report timezone"
-          (let [sub-id (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
-                                                                                 :cron_schedule   "0 * * * * ? *"
-                                                                                 :notification_id noti-id})]
+          (let [sub-id (u.rec/with-unproven-write [:model/NotificationSubscription]
+                         "test: the act; the insert hook creates the trigger"
+                         (t2/insert-returning-pk! :model/NotificationSubscription {:type            :notification-subscription/cron
+                                                                                   :cron_schedule   "0 * * * * ? *"
+                                                                                   :notification_id noti-id}))]
             (is (= [(notification.tu/subscription->trigger-info
                      sub-id
                      "0 * * * * ? *"
@@ -406,10 +418,14 @@
       (testing "sanity check that it has a trigger to begin with"
         (is (= 2 (count (notification.tu/notification-triggers id)))))
       (testing "disabled notification should remove triggers"
-        (t2/update! :model/Notification :id id {:active false})
+        (u.rec/with-unproven-write [:model/Notification]
+          "test: the act; the update hook removes the triggers"
+          (t2/update! :model/Notification :id id {:active false}))
         (is (empty? (notification.tu/notification-triggers id))))
       (testing "activate notification should restore triggers"
-        (t2/update! :model/Notification :id id {:active true})
+        (u.rec/with-unproven-write [:model/Notification]
+          "test: the act; the update hook restores the triggers"
+          (t2/update! :model/Notification :id id {:active true}))
         (is (= 2 (count (notification.tu/notification-triggers id))))))))
 
 (deftest v-alerts-schedule-type-test

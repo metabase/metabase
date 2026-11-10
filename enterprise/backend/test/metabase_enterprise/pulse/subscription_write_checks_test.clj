@@ -26,6 +26,7 @@
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.test :as mt]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -227,9 +228,11 @@
        user collection-id
        (fn [{:keys [dash-id card-id pulse-id]}]
          (testing "premise: the read path hides the user"
-           (t2/insert! :model/PulseChannelRecipient
-                       {:pulse_channel_id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)
-                        :user_id          hidden-id})
+           (u.rec/with-unproven-write [:model/PulseChannelRecipient]
+             "test setup: a recipient the actor may not see, stored as an earlier write could have stored it"
+             (t2/insert! :model/PulseChannelRecipient
+                         {:pulse_channel_id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)
+                          :user_id          hidden-id}))
            (is (not (str/includes? (pr-str (mt/user-http-request user :get 200 (str "pulse/" pulse-id)))
                                    hidden-email)))
            (t2/delete! :model/PulseChannelRecipient :user_id hidden-id))

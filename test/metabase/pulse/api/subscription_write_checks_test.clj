@@ -199,9 +199,11 @@
     (with-dashboard [_dash-id _card-id pulse-id]
       (let [rasta-id    (mt/user->id :rasta)
             ;; a channel whose recipients all unsubscribed by email link stays stored with none
-            empty-id    (t2/insert-returning-pk! :model/PulseChannel
-                                                 {:pulse_id pulse-id :channel_type :email :schedule_type :daily
-                                                  :schedule_hour 9 :details {} :enabled true})
+            empty-id    (u.rec/with-unproven-write [:model/PulseChannel]
+                          "test setup: a channel left with no recipients"
+                          (t2/insert-returning-pk! :model/PulseChannel
+                                                   {:pulse_id pulse-id :channel_type :email :schedule_type :daily
+                                                    :schedule_hour 9 :details {} :enabled true}))
             rasta-chan  (t2/select-one-fn :id :model/PulseChannel :pulse_id pulse-id :id [:not= empty-id])
             with-id     (fn [id channel] (assoc channel :id id))
             rasta-email (daily-email-channel [{:id rasta-id}])

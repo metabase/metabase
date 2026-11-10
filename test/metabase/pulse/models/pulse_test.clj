@@ -15,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.test.mock.util :refer [pulse-channel-defaults]]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
@@ -68,8 +69,12 @@
                                                          :details  {:other  "stuff"
                                                                     :emails ["foo@bar.com"]}}
                    :model/Card         {card-id :id}    {:name "Test Card"}]
-      (t2/insert! :model/PulseCard, :pulse_id pulse-id, :card_id card-id, :position 0)
-      (t2/insert! :model/PulseChannelRecipient, :pulse_channel_id channel-id, :user_id (mt/user->id :rasta))
+      (u.rec/with-unproven-write [:model/PulseCard]
+        "test setup: the pulse that retrieve-pulse returns"
+        (t2/insert! :model/PulseCard, :pulse_id pulse-id, :card_id card-id, :position 0))
+      (u.rec/with-unproven-write [:model/PulseChannelRecipient]
+        "test setup: the pulse that retrieve-pulse returns"
+        (t2/insert! :model/PulseChannelRecipient, :pulse_channel_id channel-id, :user_id (mt/user->id :rasta)))
       (is (= (merge
               pulse-defaults
               {:creator_id (mt/user->id :rasta)
@@ -373,7 +378,9 @@
         (testing "emails on the same channel as deleted User\n"
           (do-with-objects
            (fn [{:keys [archived? user-id pulse-channel-id]}]
-             (t2/update! :model/PulseChannel :id pulse-channel-id {:details {:emails ["foo@bar.com"]}})
+             (u.rec/with-unproven-write [:model/PulseChannel]
+               "test setup: the channel's email addresses"
+               (t2/update! :model/PulseChannel :id pulse-channel-id {:details {:emails ["foo@bar.com"]}}))
              (testing "make the User inactive"
                (is (pos? (t2/update! :model/User :id user-id {:is_active false}))))
              (testing "Pulse should not be archived"
@@ -398,11 +405,15 @@
       (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
              (pulse-channel-test/send-pulse-triggers pulse-id)))
       (testing "archived pulse will disable pulse channels and remove triggers"
-        (t2/update! :model/Pulse :id pulse-id {:archived true})
+        (u.rec/with-unproven-write [:model/Pulse]
+          "test: the act; the update hook disables the channels"
+          (t2/update! :model/Pulse :id pulse-id {:archived true}))
         (is (false? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
         (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id))))
       (testing "re-enabled pulse will re-enable pulse channels and add triggers"
-        (t2/update! :model/Pulse :id pulse-id {:archived false})
+        (u.rec/with-unproven-write [:model/Pulse]
+          "test: the act; the update hook enables the channels"
+          (t2/update! :model/Pulse :id pulse-id {:archived false}))
         (is (true? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
         (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
                (pulse-channel-test/send-pulse-triggers pulse-id))))
@@ -443,7 +454,9 @@
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
                #"A Pulse can only go in Collections in the \"default\"(?: or :[a-z\-]+)+ namespace."
-               (t2/insert! :model/Pulse (assoc (mt/with-temp-defaults :model/Pulse) :collection_id collection-id, :name pulse-name))))
+               (u.rec/with-unproven-write [:model/Pulse]
+                 "test: the act; the insert hook refuses the collection"
+                 (t2/insert! :model/Pulse (assoc (mt/with-temp-defaults :model/Pulse) :collection_id collection-id, :name pulse-name)))))
           (finally
             (t2/delete! :model/Pulse :name pulse-name)))))
     (testing "Shouldn't be able to move a Pulse to a non-normal Collection"
