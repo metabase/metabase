@@ -28,6 +28,7 @@
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util :as u]
@@ -250,7 +251,10 @@
         page-rows    (notification.db/admin-notifications-page base-filters limit offset)
         total        (or (notification.db/admin-notifications-count base-filters) 0)
         decorated    (decorate-runs page-rows)
-        hydrated     (models.notification/hydrate-notification (mapv #(apply dissoc % admin-list-keys) decorated))]
+        hydrated     (->> decorated
+                          (mapv #(apply dissoc % admin-list-keys))
+                          models.notification/hydrate-notification
+                          (notification.recipients/visible-notifications (models.notification/current-viewer)))]
     {:data    (mapv (fn [notification row]
                       (splice-creator-active (merge notification (select-keys row admin-list-keys))))
                     hydrated
@@ -389,8 +393,11 @@
   for a missing or non-card notification."
   [id]
   (when-let [row (notification.db/admin-notification-detail-row id)]
-    (let [decorated     (-> (models.notification/hydrate-notification [(apply dissoc row admin-list-keys)])
-                            first
+    (let [shown         (->> [(apply dissoc row admin-list-keys)]
+                             models.notification/hydrate-notification
+                             (notification.recipients/visible-notifications (models.notification/current-viewer))
+                             first)
+          decorated     (-> shown
                             (merge (select-keys row admin-list-keys))
                             splice-creator-active)
           check-history (check-history-for-notification id)

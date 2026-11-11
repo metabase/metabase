@@ -15,6 +15,7 @@
    [metabase.mcp.db :as mcp.db]
    [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.pulse.core :as pulse]
    [toucan2.core :as t2]))
 
@@ -94,33 +95,19 @@
   (and (#{:notification/card :notification/dashboard} (:payload_type notification))
        (not (payload-readable? notification))))
 
-(defn- handler-with-visible-recipients
-  "`handler` with `:recipients` the vector of its recipients whose `:user_id` passes `visible?`."
-  [visible? handler]
-  (update handler :recipients #(filterv (comp visible? :user_id) %)))
-
-(defn- handlers-with-visible-recipients
-  "`handlers`, hydrated, as a vector, each with only the recipients `viewer` may see; a nil `viewer` is the current
-  user. Reads nothing when `handlers` is empty."
-  [viewer handlers]
-  (if (empty? handlers)
-    []
-    (let [visible? (models.notification/handler-recipient-visibility
-                    (or viewer (models.notification/current-viewer)) handlers)]
-      (mapv #(handler-with-visible-recipients visible? %) handlers))))
-
 (defn redact-notification
   "`notification`, hydrated, with handler recipients redacted for the current user the way
    `/api/pulse` redacts them. A caller who can read the notification only as its creator or
    recipient — not its payload — loses the recipient lists entirely; otherwise individual
-   recipients are filtered by [[models.notification/visible-recipient?]]. `viewer` is the current user's
+   recipients pass through [[notification.recipients/visible-notifications]]. `viewer` is the current user's
    [[models.notification/current-viewer]]; without it, the filter computes it."
   ([notification]
    (redact-notification nil notification))
   ([viewer notification]
    (if (recipients-hidden? notification)
      (update notification :handlers (partial mapv #(dissoc % :recipients)))
-     (update notification :handlers #(handlers-with-visible-recipients viewer %)))))
+     (first (notification.recipients/visible-notifications (or viewer (models.notification/current-viewer))
+                                                           [notification])))))
 
 (defn hydrate-and-redact-notification
   "`notification`, hydrated and recipient-redacted for the current user — the shape

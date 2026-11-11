@@ -609,36 +609,6 @@
                           (into {} (keep (fn [{:keys [user user_id]}] (when user [user_id (:tenant_id user)])))
                                 recipients))))
 
-(defn- recipients-seen-by
-  "`recipients`, of one handler, as `viewer` sees them: a vector of those whose `:user_id` passes `visible?`, each
-  group recipient without its members unless `viewer` is a superuser."
-  [recipients viewer visible?]
-  (let [shown (filterv (comp visible? :user_id) recipients)]
-    (if (:is_superuser viewer)
-      shown
-      (mapv #(m/update-existing % :permissions_group dissoc :members) shown))))
-
-(defn- notification-seen-by
-  "`notification` as `viewer` sees it: `:handlers` a vector, the `:recipients` of each handler that has them reduced to
-  [[recipients-seen-by]] `viewer`."
-  [viewer visible? notification]
-  (assoc notification :handlers
-         (mapv (fn [handler] (m/update-existing handler :recipients recipients-seen-by viewer visible?))
-               (:handlers notification))))
-
-(defn filter-visible-recipients
-  "`notifications`, hydrated, with the user recipients `viewer` may not see removed from each handler. A viewer who is
-  not a superuser sees each group recipient without its members. With `keep?`, only the notifications for which
-  `(keep? visible? notification)` is true, where `visible?` is the predicate on user ids of [[recipient-visibility]]
-  over the user recipients of `notifications`."
-  ([viewer notifications]
-   (filter-visible-recipients viewer (constantly true) notifications))
-  ([viewer keep? notifications]
-   (let [visible? (handler-recipient-visibility viewer (mapcat :handlers notifications))]
-     (for [notification notifications
-           :when        (keep? visible? notification)]
-       (notification-seen-by viewer visible? notification)))))
-
 (defn current-user-is-recipient?
   "Check if the current user is a recipient of a notification."
   [notification]

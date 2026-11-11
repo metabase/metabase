@@ -8,6 +8,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.notification.api :as notification.api]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.pulse.db :as pulse.db]
    [metabase.util.cron :as u.cron]
    [metabase.util.malli.schema :as ms]))
@@ -108,7 +109,7 @@
   (->> (notification.api/get-notification id)
        api/read-check
        vector
-       (models.notification/filter-visible-recipients (models.notification/current-viewer))
+       (notification.recipients/visible-notifications (models.notification/current-viewer))
        first
        notification->pulse))
 

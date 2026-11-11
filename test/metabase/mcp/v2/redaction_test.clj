@@ -15,10 +15,6 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private same-tenant-recipient
-  "A user recipient in the caller's tenant — the predefined test users all have a nil `tenant_id`."
-  {:type :notification-recipient/user :user_id 100 :user {:id 100 :tenant_id nil}})
-
 (def ^:private cross-tenant-recipient
   {:type :notification-recipient/user :user_id 200 :user {:id 200 :tenant_id 42}})
 
@@ -67,23 +63,34 @@
        :recipients
        (mapv :user_id)))
 
+(defn- user-recipient
+  "A user recipient with its hydrated `:user`."
+  [user-id tenant-id]
+  {:type :notification-recipient/user :user_id user-id :user {:id user-id :tenant_id tenant-id}})
+
 (deftest redact-notification-hides-cross-tenant-recipients-test
-  (testing "GHY-4219: a non-superuser sees only the user recipients of their own tenant (for a tenantless caller,
+  ;; the rule reads the recipients' users from the app DB, so they must exist, and a tenant user needs a tenant: EE only
+  (mt/when-ee-evailable
+   (testing "GHY-4219: a non-superuser sees only the user recipients of their own tenant (for a tenantless caller,
             the tenantless users), while raw email recipients, which have no tenant, always survive. Same rule as
             /api/pulse."
-    (mt/with-temp [:model/Card {card-id :id} {}]
-      (let [notification (card-notification card-id
-                                            [same-tenant-recipient
-                                             cross-tenant-recipient
-                                             email-recipient])]
-        (mt/with-test-user :rasta
-          (testing "a tenantless caller sees only tenantless user recipients"
-            (is (= [100 nil] (visible-user-ids notification))))
-          (testing "a tenant caller sees only its own tenant"
-            (as-tenant-caller 42 #(is (= [200 nil] (visible-user-ids notification))))))
-        (testing "a superuser sees every recipient"
-          (mt/with-test-user :crowberto
-            (is (= [100 200 nil] (visible-user-ids notification)))))))))
+     (mt/with-premium-features #{:tenants}
+       (mt/with-temp [:model/Tenant {tenant-id :id} {:name "MCP redaction T0" :slug "mcp-redaction-t0"}
+                      :model/User   {same-id :id}   {}
+                      :model/User   {cross-id :id}  {:tenant_id tenant-id}
+                      :model/Card   {card-id :id}   {}]
+         (let [notification (card-notification card-id
+                                               [(user-recipient same-id nil)
+                                                (user-recipient cross-id tenant-id)
+                                                email-recipient])]
+           (mt/with-test-user :rasta
+             (testing "a tenantless caller sees only tenantless user recipients"
+               (is (= [same-id nil] (visible-user-ids notification))))
+             (testing "a tenant caller sees only its own tenant"
+               (as-tenant-caller tenant-id #(is (= [cross-id nil] (visible-user-ids notification))))))
+           (testing "a superuser sees every recipient"
+             (mt/with-test-user :crowberto
+               (is (= [same-id cross-id nil] (visible-user-ids notification)))))))))))
 
 (deftest deactivated-recipient-tenant-is-looked-up-test
   ;; Tenants are enterprise-only: :model/Tenant is not on the OSS classpath, so guard the body out
@@ -237,7 +244,7 @@
                                 (is (contains? handler :recipients))
                                 (is (= [] (:recipients handler)))))))
         (testing "stripped projects without the key at all"
-          (let [handler (-> (card-notification card-id [same-tenant-recipient])
+          (let [handler (-> (card-notification card-id [cross-tenant-recipient])
                             ;; What `redact-notification` does when the caller cannot read the
                             ;; payload; done by hand here so the assertion needs no extra fixture.
                             (update :handlers (partial mapv #(dissoc % :recipients)))

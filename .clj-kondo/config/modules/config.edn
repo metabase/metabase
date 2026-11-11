@@ -1918,6 +1918,7 @@
            metabase.notification.init
            metabase.notification.models
            metabase.notification.payload.core
+           metabase.notification.recipients
            metabase.notification.write}
    :uses #{analytics
            analytics.interface

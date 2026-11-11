@@ -14,6 +14,7 @@
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.notification.stored :as notification.stored]
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
@@ -68,7 +69,7 @@
   (= :notification/card (:payload_type notification)))
 
 (defn- named-recipient-visible
-  "A `keep?` of [[models.notification/filter-visible-recipients]]: false for a notification matched only through the
+  "A `keep?` of [[notification.recipients/visible-notifications]]: false for a notification matched only through the
   recipient half of `recipient_id` or `creator_or_recipient_id` when `visible?` hides the user it names."
   [{:keys [recipient_id creator_or_recipient_id]}]
   (fn [visible? {:keys [creator_id]}]
@@ -97,7 +98,7 @@
                  (map t2.realize/realize)
                  (filter mi/can-read?)))
        models.notification/hydrate-notification
-       (models.notification/filter-visible-recipients viewer (named-recipient-visible filters))))
+       (notification.recipients/visible-notifications viewer (named-recipient-visible filters))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -144,7 +145,7 @@
   (->> (get-notification id)
        api/read-check
        vector
-       (models.notification/filter-visible-recipients (models.notification/current-viewer))
+       (notification.recipients/visible-notifications (models.notification/current-viewer))
        first))
 
 (defn- all-email-recipients [notification]
@@ -200,7 +201,7 @@
   "Create a new notification, return the created notification."
   [_route _query body :- ::CreateNotificationParams request]
   (let [actor (models.notification/current-viewer)]
-    (first (models.notification/filter-visible-recipients
+    (first (notification.recipients/visible-notifications
             actor
             [(-> body
                  (update :payload_type keyword)
@@ -318,7 +319,7 @@
    _query
    body :- ::NotificationApiUpdateInput]
   (let [actor (models.notification/current-viewer)]
-    (first (models.notification/filter-visible-recipients
+    (first (notification.recipients/visible-notifications
             actor
             [(-> (update-draft body id actor)
                  notification.write/seal!
