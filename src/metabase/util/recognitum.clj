@@ -121,6 +121,15 @@
     404 (tru "Not found.")
     nil))
 
+(defn- first-message
+  "The first non-nil message that `messages` gives for a check of `ids`, from that check's failure data in `report`;
+  nil when there is none."
+  [report messages ids]
+  (some (fn [id]
+          (when-let [message-fn (get messages id)]
+            (message-fn (get-in report [:failed id :data]))))
+        ids))
+
 (defn report->ex-info
   "An `ex-info` with `:status-code` for `report`, the failure report [[rec/check]] gives for `x`, a draft, a value or
   the class of a type: 403 when a failed check carries the [[permission]] concern, else 404 when one carries
@@ -131,11 +140,9 @@
   (let [failed                (sort (failed-check-ids report))
         ;; the checks that carry the status's concern explain it, so their messages come first
         [status-code concern] (status-and-concern x report)
-        message-of            (fn [ids]
-                                (some (fn [id] (when-let [f (get messages id)] (f (get-in report [:failed id :data])))) ids))
-        message               (or (message-of (filter concern failed))
+        message               (or (first-message report messages (filter concern failed))
                                   (concern-message status-code)
-                                  (message-of (remove concern failed)))
+                                  (first-message report messages (remove concern failed)))
         fallback              (some (fn [id] (get-in report [:failed id :doc])) failed)]
     ;; only `:status-code` reaches an API client; the rest is for callers that translate the failure
     (ex-info (or message fallback (tru "Invalid value."))
