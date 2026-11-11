@@ -514,7 +514,7 @@
                 (true? (disallowed-email-problem [(:value details)]))))]
     (mapv (fn [handler]
             (cond-> handler
-              (= :channel/email (:channel_type handler)) (update :recipients #(filterv allowed? %))))
+              (= :channel/email (:channel_type handler)) (update :recipients (partial filterv allowed?))))
           handlers)))
 
 ;; ------------------------------------------------------------------------------------------------;;
