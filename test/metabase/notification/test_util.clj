@@ -16,6 +16,7 @@
    [metabase.notification.events.notification :as events.notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.notification.send :as notification.send]
    [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
@@ -180,7 +181,9 @@
   [{:keys [notification handlers subscriptions]} thunk]
   (let [notification (create-notification! notification subscriptions handlers)]
     (try
-      (thunk (models.notification/hydrate-notification notification))
+      (thunk (notification.recipients/show-every-recipient
+              "a test's own notification, which it may send back as a request body"
+              (models.notification/hydrate-notification notification)))
       (finally
         (t2/delete! :model/Notification :id (:id notification))))))
 

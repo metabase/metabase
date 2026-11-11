@@ -18,6 +18,7 @@
 (defn- notification->pulse
   "Convert a notification to the legacy pulse structure for backward compatibility."
   [notification]
+  (notification.recipients/check-filtered! notification)
   (let [subscription      (-> notification :subscriptions first)
         notification-card (-> notification :payload)
         card              (->> notification :payload :card_id pulse.db/card)]
