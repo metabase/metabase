@@ -62,3 +62,23 @@
     (testing "the schedule has the fields its type needs"
       (is (= [400 "The schedule is missing a field its type needs."] (refusal (with :schedule_type "weekly"))))
       (is (nil? (refusal (assoc pulse :channels [(assoc channel :schedule_type "weekly" :schedule_day "mon")])))))))
+
+(deftest ^:parallel only-a-channel-that-allows-recipients-holds-them-test
+  (testing "A stored channel holds recipient rows exactly when its type allows recipients"
+    (let [email  {:channel_type "email" :schedule_type "daily" :schedule_hour 9 :enabled true :recipients [{:id 1}]}
+          slack  {:channel_type "slack" :schedule_type "daily" :schedule_hour 9 :enabled true
+                  :details {:channel "#general"} :recipients [{:id 1} {:email "a@example.com"}]}
+          pulse  {:creator_id 1 :name "A subscription" :cards [{:id 1}] :channels [email slack]}
+          stored (::stored/pulse (stored/stored-pulse-draft pulse))]
+      (testing "the email channel holds its user, and the Slack channel holds no recipients and no addresses"
+        (is (= [[{:user_id 1}] false nil]
+               [(get-in stored [:channels 0 :recipients])
+                (contains? (get-in stored [:channels 1]) :recipients)
+                (get-in stored [:channels 1 :details :emails])])))
+      (testing "control: the draft seals"
+        (is (nil? (refusal pulse))))
+      (testing "a stored Slack channel with recipients is refused"
+        (is (not (passes? (assoc-in (stored/stored-pulse-draft pulse) [::stored/pulse :channels 1 :recipients] [])))))
+      (testing "a stored email channel without recipients is refused"
+        (is (not (passes? (update-in (stored/stored-pulse-draft pulse) [::stored/pulse :channels 0]
+                                     dissoc :recipients))))))))

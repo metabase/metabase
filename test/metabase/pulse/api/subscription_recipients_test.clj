@@ -133,48 +133,93 @@
   [pulse]
   {:name (:name pulse) :channels (mapv channel-body (:channels pulse))})
 
+(defn- do-with-subscription
+  "Call `f` with the ids of a subscription that `reader` created on a new dashboard: `:pulse-id`; `:email-id`, an email
+  channel with Lucky and `:hidden-id`, a user of a tenant; `:slack-id`, a Slack channel with `:slack-user-id`, a user
+  with no tenant who is on no other channel. Needs the `:tenants` feature."
+  [reader f]
+  (mt/with-temp [:model/Tenant              {tenant-id :id}      {:name "Subfix T" :slug "subfix-t"}
+                 :model/User                {hidden-id :id}      {:tenant_id tenant-id}
+                 :model/User                {slack-user-id :id}  {}
+                 :model/Card                {card-id :id}        {}
+                 :model/Dashboard           {dashboard-id :id}   {}
+                 :model/Pulse               {pulse-id :id}       {:dashboard_id dashboard-id
+                                                                  :creator_id   (mt/user->id reader)}
+                 :model/PulseCard           _                    {:pulse_id pulse-id :card_id card-id}
+                 :model/PulseChannel        {email-id :id}       {:pulse_id      pulse-id
+                                                                  :channel_type  :email
+                                                                  :schedule_type :daily
+                                                                  :schedule_hour 9
+                                                                  :details       {}}
+                 :model/PulseChannel        {slack-id :id}       {:pulse_id      pulse-id
+                                                                  :channel_type  :slack
+                                                                  :schedule_type :daily
+                                                                  :schedule_hour 9
+                                                                  :details       {:channel "#general"}}
+                 :model/PulseChannelRecipient _ {:pulse_channel_id email-id :user_id (mt/user->id :lucky)}
+                 :model/PulseChannelRecipient _ {:pulse_channel_id email-id :user_id hidden-id}
+                 :model/PulseChannelRecipient _ {:pulse_channel_id slack-id :user_id slack-user-id}]
+    (let [ids {:pulse-id pulse-id :email-id email-id :slack-id slack-id :hidden-id hidden-id
+               :slack-user-id slack-user-id}]
+      (testing (str "premise: the email channel stores Lucky and a user of a tenant, the Slack channel a user with no "
+                    "tenant who is on no other channel")
+        (is (= [#{(mt/user->id :lucky) hidden-id} #{slack-user-id}]
+               [(stored-user-ids email-id) (stored-user-ids slack-id)])))
+      (f ids))))
+
+(defn- channel-without-user
+  "`channel`, of the body of an update, without the user `user-id` among its recipients when it is an email channel."
+  [user-id channel]
+  (cond-> channel
+    (= "email" (:channel_type channel)) (update :recipients (partial into [] (remove (comp #{user-id} :id))))))
+
+(defn- read-without-lucky
+  "`read`, the body of a GET of a subscription, as the body of an update that removes Lucky from its email channel."
+  [read]
+  (update (update-body read) :channels (partial mapv (partial channel-without-user (mt/user->id :lucky)))))
+
 (deftest a-read-judges-every-user-recipient-test
   (testing (str "A read shows each user recipient that the reader may see, on a channel of any type, and an update "
-                "with the body read keeps the users of the email channel that the read hid")
+                "with the body read keeps the stored recipient rows")
     (mt/when-ee-evailable
      (mt/with-premium-features #{:tenants}
        (doseq [reader [:crowberto :rasta]]
          (testing (str "reader " reader)
-           (mt/with-temp [:model/Tenant              {tenant-id :id}      {:name "Subfix T" :slug "subfix-t"}
-                          :model/User                {hidden-id :id}      {:tenant_id tenant-id}
-                          :model/User                {slack-user-id :id}  {}
-                          :model/Card                {card-id :id}        {}
-                          :model/Dashboard           {dashboard-id :id}   {}
-                          :model/Pulse               {pulse-id :id}       {:dashboard_id dashboard-id
-                                                                           :creator_id   (mt/user->id reader)}
-                          :model/PulseCard           _                    {:pulse_id pulse-id :card_id card-id}
-                          :model/PulseChannel        {email-id :id}       {:pulse_id      pulse-id
-                                                                           :channel_type  :email
-                                                                           :schedule_type :daily
-                                                                           :schedule_hour 9
-                                                                           :details       {}}
-                          :model/PulseChannel        {slack-id :id}       {:pulse_id      pulse-id
-                                                                           :channel_type  :slack
-                                                                           :schedule_type :daily
-                                                                           :schedule_hour 9
-                                                                           :details       {:channel "#general"}}
-                          :model/PulseChannelRecipient _ {:pulse_channel_id email-id :user_id (mt/user->id :lucky)}
-                          :model/PulseChannelRecipient _ {:pulse_channel_id email-id :user_id hidden-id}
-                          :model/PulseChannelRecipient _ {:pulse_channel_id slack-id :user_id slack-user-id}]
-             (let [lucky-id (mt/user->id :lucky)
-                   admin?   (= :crowberto reader)]
-               (testing (str "premise: the email channel stores Lucky and a user of a tenant, the Slack channel a "
-                             "user with no tenant who is on no other channel")
-                 (is (= [#{lucky-id hidden-id} #{slack-user-id}]
-                        [(stored-user-ids email-id) (stored-user-ids slack-id)])))
-               (let [read (mt/user-http-request reader :get 200 (str "pulse/" pulse-id))]
-                 (testing "the read shows the user of the Slack channel, whom every reader may see"
-                   (is (= #{slack-user-id} (channel-user-ids read "slack"))))
-                 (testing "the read shows the user of a tenant to the admin only"
-                   (is (= (if admin? #{lucky-id hidden-id} #{lucky-id}) (channel-user-ids read "email"))))
-                 (mt/user-http-request reader :put 200 (str "pulse/" pulse-id) (update-body read))
-                 (testing "an update with the body read keeps every recipient row of the email channel"
-                   (is (= #{lucky-id hidden-id} (stored-user-ids email-id)))))))))))))
+           (do-with-subscription
+            reader
+            (fn [{:keys [pulse-id email-id slack-id hidden-id slack-user-id]}]
+              (let [lucky-id (mt/user->id :lucky)
+                    read     (mt/user-http-request reader :get 200 (str "pulse/" pulse-id))]
+                (testing "the read shows the user of the Slack channel, whom every reader may see"
+                  (is (= #{slack-user-id} (channel-user-ids read "slack"))))
+                (testing "the read shows the user of a tenant to the admin only"
+                  (is (= (if (= :crowberto reader) #{lucky-id hidden-id} #{lucky-id}) (channel-user-ids read "email"))))
+                (mt/user-http-request reader :put 200 (str "pulse/" pulse-id) (update-body read))
+                (testing "an update with the body read keeps every recipient row of the email channel"
+                  (is (= #{lucky-id hidden-id} (stored-user-ids email-id))))
+                (testing "an update with the body read keeps the recipient row of the Slack channel"
+                  (is (= #{slack-user-id} (stored-user-ids slack-id)))))))))))))
+
+(deftest an-update-keeps-the-recipient-rows-of-a-channel-that-is-not-email-test
+  (testing (str "An update writes the recipient rows of the email channel only: it keeps the user rows of a Slack "
+                "channel, whatever its body")
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:tenants}
+       (doseq [reader                         [:crowberto :rasta]
+               [update-name body-fn lucky-kept?] [["a rename, with no channels" (constantly {:name "Renamed"}) true]
+                                                  ["an archive, with no channels" (constantly {:archived true}) true]
+                                                  ["the body read, without Lucky" read-without-lucky false]]]
+         (testing (str "reader " reader ", " update-name)
+           (do-with-subscription
+            reader
+            (fn [{:keys [pulse-id email-id slack-id hidden-id slack-user-id]}]
+              (let [read (mt/user-http-request reader :get 200 (str "pulse/" pulse-id))]
+                (mt/user-http-request reader :put 200 (str "pulse/" pulse-id) (body-fn read))
+                (testing "the Slack channel keeps its recipient row"
+                  (is (= #{slack-user-id} (stored-user-ids slack-id))))
+                (testing "the email channel loses Lucky only when the body removes him, and keeps the hidden user"
+                  (is (= (if lucky-kept? #{(mt/user->id :lucky) hidden-id} #{hidden-id})
+                         (stored-user-ids email-id)))))))))))))
 
 (deftest subscription-writes-with-the-audit-log-on-test
   (testing "With the audit log on, a subscription's create, update and archive succeed and record every recipient"

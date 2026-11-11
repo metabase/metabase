@@ -1,10 +1,10 @@
 (ns metabase.pulse.stored
   "The sealed values of a dashboard subscription as it is stored. [[StoredPulse]] holds a whole subscription as nested
   maps in the shape of its tables: the Pulse columns, `:cards` (card rows), and `:channels` (channel rows, each with
-  `:recipients`, recipient rows). Its checks read only the subscription and reference data, so a subscription that a
-  writer stored before cannot fail them. [[DashboardSync]] and [[SyncedCards]] are what the dashboard-update event
-  writes. Production code inserts and updates these tables only through [[metabase.util.recognitum/write!]] of a
-  sealed value, except the status-only updates of `archived` and `enabled`."
+  `:recipients`, recipient rows, when its type owns them). Its checks read only the subscription and reference data,
+  so a subscription that a writer stored before cannot fail them. [[DashboardSync]] and [[SyncedCards]] are what the
+  dashboard-update event writes. Production code inserts and updates these tables only through
+  [[metabase.util.recognitum/write!]] of a sealed value, except the status-only updates of `archived` and `enabled`."
   (:require
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -39,16 +39,28 @@
   (apply u.rec/row-schema (stored-columns row) table-schema children))
 
 (mr/def ::StoredPulse
-  "A subscription as a [[StoredPulse]] holds it: its columns, `:cards`, and `:channels`, each with `:recipients`."
+  "A subscription as a [[StoredPulse]] holds it: its columns, `:cards`, and `:channels`, each with `:recipients` when
+  its type owns recipient rows."
   (row-schema :pulse ::pulse.schema/pulse
               [:cards [:sequential (row-schema :card ::pulse.schema/pulse-card)]]
               [:channels
                [:sequential
                 (row-schema :channel ::pulse.schema/pulse-channel
-                            [:recipients
+                            [:recipients {:optional true}
                              [:sequential (row-schema :recipient ::pulse.schema/pulse-channel-recipient)]])]]))
 
 (def ^:private schedule-types #{:hourly :daily :weekly :monthly})
+
+(defn- owns-recipients?
+  "Whether a channel of `channel-type` owns its recipient rows and its raw addresses: true only for a type that allows
+  recipients."
+  [channel-type]
+  (true? (get-in pulse-channel/channel-types [(keyword channel-type) :allows_recipients])))
+
+(defn- recipients-where-owned?
+  "Whether `channel`, a stored channel, holds `:recipients` exactly when its type owns recipient rows."
+  [channel]
+  (= (owns-recipients? (:channel_type channel)) (contains? channel :recipients)))
 
 (mrec/defproven StoredPulse [pulse :- ::StoredPulse]
   rec/checks
@@ -69,7 +81,11 @@
     (every? (fn [{:keys [schedule_type schedule_hour schedule_day schedule_frame]}]
               (pulse-channel/valid-schedule? (keyword schedule_type) schedule_hour schedule_day
                                              (some-> schedule_frame keyword)))
-            (:channels pulse))))
+            (:channels pulse)))
+
+  (recipients-where-owned [channel-types-known]
+    "a channel holds recipients exactly when its type owns recipient rows"
+    (every? recipients-where-owned? (:channels pulse))))
 
 ;;; ----------------------------------------------- Dashboard sync -----------------------------------------------
 
@@ -95,28 +111,28 @@
   (or (:id recipient) (:email recipient)))
 
 (defn- stored-channel
-  "`channel`, a channel in the API's shape, as a [[StoredPulse]] holds it: its columns and its `:recipients`, each
-  `{:id user-id}` or `{:email address}`. The raw addresses go into the row's `details`; the user ids become recipient
-  rows. The schedule fields its type does not read are left out."
+  "`channel`, a channel in the API's shape, as a [[StoredPulse]] holds it: its columns, and, when its type owns
+  recipient rows, its `:recipients`, each `{:id user-id}` or `{:email address}`. The raw addresses go into the row's
+  `details`; the user ids become recipient rows. A channel of another type holds no `:recipients`, and the recipients
+  the request gives for it are dropped. The schedule fields its type does not read are left out."
   [{:keys [id channel_type channel_id details recipients schedule_type schedule_day schedule_hour schedule_frame
            enabled]}]
   (let [channel-type  (keyword channel_type)
         schedule-type (keyword schedule_type)
+        owns?         (owns-recipients? channel-type)
         by-kind       (group-by integer? (filter some? (map recipient-key recipients)))]
-    (assoc (stored-row :channel
-                       (cond-> {:channel_type  channel-type
-                                :schedule_type schedule-type
-                                :enabled       enabled
-                                :details       (cond-> (or details {})
-                                                 (= :email channel-type) (assoc :emails (get by-kind false)))}
-                         id                                  (assoc :id id)
-                         channel_id                          (assoc :channel_id channel_id)
-                         (not= :hourly schedule-type)        (assoc :schedule_hour schedule_hour)
-                         (#{:weekly :monthly} schedule-type) (assoc :schedule_day schedule_day)
-                         (= :monthly schedule-type)          (assoc :schedule_frame schedule_frame)))
-           :recipients (if (= :email channel-type)
-                         (mapv (fn [user-id] {:user_id user-id}) (distinct (get by-kind true)))
-                         []))))
+    (cond-> (stored-row :channel
+                        (cond-> {:channel_type  channel-type
+                                 :schedule_type schedule-type
+                                 :enabled       enabled
+                                 :details       (cond-> (or details {})
+                                                  owns? (assoc :emails (get by-kind false)))}
+                          id                                  (assoc :id id)
+                          channel_id                          (assoc :channel_id channel_id)
+                          (not= :hourly schedule-type)        (assoc :schedule_hour schedule_hour)
+                          (#{:weekly :monthly} schedule-type) (assoc :schedule_day schedule_day)
+                          (= :monthly schedule-type)          (assoc :schedule_frame schedule_frame)))
+      owns? (assoc :recipients (mapv (fn [user-id] {:user_id user-id}) (distinct (get by-kind true)))))))
 
 (defn stored-pulse-draft
   "A draft of a [[StoredPulse]] from `pulse`, a subscription in the API's shape: its columns, `:cards` (each a card
@@ -176,4 +192,5 @@
           ::name-not-blank       (fn [_] (tru "The subscription needs a name."))
           ::channel-types-known  (fn [_] (tru "A destination has an unknown type."))
           ::schedule-types-known (fn [_] (tru "A schedule has an unknown type."))
-          ::schedule-valid       (fn [_] (tru "The schedule is missing a field its type needs."))}))
+          ::schedule-valid       (fn [_] (tru "The schedule is missing a field its type needs."))
+          ::recipients-where-owned (fn [_] (tru "A destination''s recipients do not fit its type."))}))

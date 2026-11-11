@@ -29,12 +29,13 @@
 
 (defn- channel-unchanged?
   "Whether `channel`, a stored channel row, holds what `existing-row`, the hydrated channel before the write, held: its
-  columns and its recipients."
+  columns, and its recipients when it holds `:recipients`."
   [existing-row {:keys [recipients] :as channel}]
   (let [normalize (fn [k v] (if (= :details k) (into {} (remove (comp nil? val)) v) v))]
     (and (every? (fn [[k v]] (= (normalize k v) (normalize k (get existing-row k))))
                  (u.rec/insert-columns channel :recipients))
-         (= (user-ids recipients) (into #{} (keep :id) (:recipients existing-row))))))
+         (or (not (contains? channel :recipients))
+             (= (user-ids recipients) (into #{} (keep :id) (:recipients existing-row)))))))
 
 (defn- cards-differ?
   [pulse-id cards]
@@ -46,7 +47,8 @@
 (defn- write-cards-and-channels!
   "Write the cards and the channels of the stored subscription `stored` to the Pulse with `pulse-id`, over `existing`,
   the hydrated subscription before the write, or nil on create. The cards are written when they differ from the
-  stored ones. A channel of `existing` that `stored` does not hold, by id, is deleted."
+  stored ones. A channel of `existing` that `stored` does not hold, by id, is deleted. The recipient rows of a channel
+  are written only when `stored` holds its `:recipients`."
   [stored pulse-id existing]
   (letfn [(insert-recipients! [channel-id recipients]
             (when (seq recipients)
@@ -57,14 +59,17 @@
                                                          (assoc (u.rec/insert-columns channel :recipients)
                                                                 :pulse_id pulse-id))
                                 (:recipients channel)))
-          (update-channel! [{:keys [id recipients] :as channel}]
+          (replace-recipients! [channel-id recipients]
+            (let [old (pulse.db/pulse-channel-recipient-user-ids channel-id)]
+              (insert-recipients! channel-id (remove #(contains? old (:user_id %)) recipients))
+              (when-let [removed (seq (set/difference old (user-ids recipients)))]
+                (pulse.db/delete-pulse-channel-recipients-raw! channel-id (set removed)))))
+          (update-channel! [{:keys [id] :as channel}]
             (t2/update! :model/PulseChannel :id id
                         (merge {:schedule_hour nil :schedule_day nil :schedule_frame nil}
                                (u.rec/insert-columns channel :recipients :channel_type :channel_id)))
-            (let [old (pulse.db/pulse-channel-recipient-user-ids id)]
-              (insert-recipients! id (remove #(contains? old (:user_id %)) recipients))
-              (when-let [removed (seq (set/difference old (user-ids recipients)))]
-                (pulse.db/delete-pulse-channel-recipients-raw! id (set removed)))))]
+            (when (contains? channel :recipients)
+              (replace-recipients! id (:recipients channel))))]
     (let [{:keys [cards channels]} (::stored/pulse stored)
           existing-channels        (u/index-by :id (:channels existing))
           kept?                    (comp existing-channels :id)]
