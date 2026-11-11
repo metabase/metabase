@@ -87,6 +87,28 @@
     (mi/superuser?)
     (models.notification/current-user-can-read-payload? notification)))
 
+(defn- recipients-hidden?
+  "Whether the current user reads `notification`, a card or dashboard notification, only as its creator or a
+  recipient, not through its payload, and so sees no recipient lists."
+  [notification]
+  (and (#{:notification/card :notification/dashboard} (:payload_type notification))
+       (not (payload-readable? notification))))
+
+(defn- handler-with-visible-recipients
+  "`handler` with `:recipients` the vector of its recipients whose `:user_id` passes `visible?`."
+  [visible? handler]
+  (update handler :recipients #(filterv (comp visible? :user_id) %)))
+
+(defn- handlers-with-visible-recipients
+  "`handlers`, hydrated, as a vector, each with only the recipients `viewer` may see; a nil `viewer` is the current
+  user. Reads nothing when `handlers` is empty."
+  [viewer handlers]
+  (if (empty? handlers)
+    []
+    (let [visible? (models.notification/handler-recipient-visibility
+                    (or viewer (models.notification/current-viewer)) handlers)]
+      (mapv #(handler-with-visible-recipients visible? %) handlers))))
+
 (defn redact-notification
   "`notification`, hydrated, with handler recipients redacted for the current user the way
    `/api/pulse` redacts them. A caller who can read the notification only as its creator or
@@ -96,17 +118,9 @@
   ([notification]
    (redact-notification nil notification))
   ([viewer notification]
-   (let [strip? (and (#{:notification/card :notification/dashboard} (:payload_type notification))
-                     (not (payload-readable? notification)))]
-     (update notification :handlers
-             (fn [handlers]
-               (let [visible? (delay (models.notification/handler-recipient-visibility
-                                      (or viewer (models.notification/current-viewer)) handlers))]
-                 (mapv (fn [handler]
-                         (if strip?
-                           (dissoc handler :recipients)
-                           (update handler :recipients #(filterv (comp @visible? :user_id) %))))
-                       handlers)))))))
+   (if (recipients-hidden? notification)
+     (update notification :handlers (partial mapv #(dissoc % :recipients)))
+     (update notification :handlers #(handlers-with-visible-recipients viewer %)))))
 
 (defn hydrate-and-redact-notification
   "`notification`, hydrated and recipient-redacted for the current user — the shape
