@@ -24,7 +24,7 @@
 
 ;;; ------------------------------------------- What a write adds -------------------------------------------
 
-(defn- destinations
+(defn destinations
   "The destinations, as [[delivery]] reads them, of the channels of `pulse`. An email channel's recipients are its
   users and raw addresses, a Slack channel's is its Slack target. Only an HTTP channel names a channel for the
   actor's right to use it."

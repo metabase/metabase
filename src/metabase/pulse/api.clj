@@ -29,10 +29,11 @@
 (def ^{:arglists '([request respond raise])} pulse-routes
   "`/api/pulse` routes. `/api/pulse/unsubscribe/*` does not require authentication, so you can unsubscribe without being
   logged in."
-  (handlers/routes
-   (handlers/route-map-handler
-    {"/unsubscribe" 'metabase.pulse.api.unsubscribe})
-   (routes.common/+auth metabase.pulse.api.pulse/routes)))
+  (notification.api/+recipients-filtered
+   (handlers/routes
+    (handlers/route-map-handler
+     {"/unsubscribe" 'metabase.pulse.api.unsubscribe})
+    (routes.common/+auth metabase.pulse.api.pulse/routes))))
 
 (def ^{:arglists '([request respond raise])} alert-routes
   "`/api/alert` routes."

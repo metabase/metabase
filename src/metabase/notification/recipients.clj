@@ -1,11 +1,13 @@
 (ns metabase.notification.recipients
-  "The recipients of stored alerts as a reader may see them. [[visible-notifications]] is the one way to put the
-  recipients of a hydrated alert into a response: it runs the write's check `recipients-visible` on the stored
-  recipients, as if the reader had added each of them, and returns the recipients that pass as plain maps.
+  "The recipients of stored alerts and dashboard subscriptions as a reader may see them. [[hidden-user-ids]] runs the
+  write's check `recipients-visible` on the stored recipients, as if the reader had added each of them.
+  [[visible-notifications]] is the one way to put the recipients of a hydrated alert into a response, and
+  `metabase.pulse.models.pulse/maybe-filter-pulses-recipients` the one way for a subscription: each returns the
+  recipients that pass as plain maps.
 
-  A recipient that [[visible-notifications]] did not make a plain map is a `:model/NotificationRecipient` row, and
-  a response may not hold one: the JSON encoder refuses it, and [[check-filtered!]] and [[unfiltered-recipient-error]]
-  find it in a converter's input or a whole response body."
+  A response may not hold a recipient that neither function made a plain map: a `:model/NotificationRecipient` row,
+  or a `:model/User` row in the `:recipients` of a subscription's channel. The JSON encoder refuses the first, and
+  [[check-filtered!]] and [[unfiltered-recipient-error]] find either in a converter's input or a whole response body."
   (:require
    [medley.core :as m]
    [metabase.models.interface :as mi]
@@ -28,10 +30,10 @@
   (destinations [] (sequential? destinations)))
 
 (defn- view-draft
-  [viewer notification]
+  [viewer destinations]
   (assoc (rec/draft RecipientView)
          ::viewer       viewer
-         ::destinations (vec (notification.write/destinations notification))))
+         ::destinations (vec destinations)))
 
 (defn- report-hidden-user-ids
   "The set of user ids that `report`, the report of a [[RecipientView]] check, hides. Throws when the report fails
@@ -49,12 +51,14 @@
       :else
       (throw (ex-info "Could not decide which recipients the viewer may see" {:report report})))))
 
-(defn- hidden-user-ids
-  "For each of `notifications`, hydrated, the set of user ids among its recipients that `viewer` may not see, as the
-  write's check `recipients-visible` judges them, in one run of the checks."
-  [viewer notifications]
+(defn hidden-user-ids
+  "For each of `destination-lists`, the destinations of one stored alert or subscription as [[delivery/delivery]]
+  reads them, the set of user ids among their `:users` that `viewer`, a value of
+  [[metabase.notification.models/current-viewer]], may not see, as the write's check `recipients-visible` judges them,
+  in one run of the checks. Throws when the check cannot decide."
+  [viewer destination-lists]
   (map report-hidden-user-ids
-       (rec/check-all (mapv #(view-draft viewer %) notifications) delivery/recipients-visible)))
+       (rec/check-all (mapv #(view-draft viewer %) destination-lists) delivery/recipients-visible)))
 
 (defn- shown-recipient
   "`recipient` as a plain map, as `viewer` sees it: a group recipient without its members unless `viewer` is a
@@ -85,37 +89,62 @@
   ([viewer notifications]
    (visible-notifications viewer (constantly true) notifications))
   ([viewer keep? notifications]
-   (for [[notification hidden] (map vector notifications (hidden-user-ids viewer notifications))
+   (for [[notification hidden] (map vector
+                                    notifications
+                                    (hidden-user-ids viewer (map notification.write/destinations notifications)))
          :when                 (keep? (complement hidden) notification)]
      (shown-notification viewer hidden notification))))
 
 ;;; ------------------------------------------- The guard -------------------------------------------
 
-(def ^:private unfiltered-message
+(def ^:private unfiltered-alert-message
   (str "A response held recipients of an alert that were not filtered for the reader. This is a bug in the code that "
        "built the response, not in the request: that code must get the alert from "
        "metabase.notification.recipients/visible-notifications."))
 
+(def ^:private unfiltered-subscription-message
+  (str "A response held recipients of a dashboard subscription that were not filtered for the reader. This is a bug "
+       "in the code that built the response, not in the request: that code must get the subscription from "
+       "metabase.pulse.models.pulse/maybe-filter-pulses-recipients."))
+
 (defn- unfiltered-error
   [recipient]
-  (ex-info unfiltered-message {:status-code 500 :recipient-id (:id recipient)}))
+  (if (t2/instance-of? :model/User recipient)
+    (ex-info unfiltered-subscription-message {:status-code 500 :user-id (:id recipient)})
+    (ex-info unfiltered-alert-message {:status-code 500 :recipient-id (:id recipient)})))
 
 (methodical/defmethod mi/to-json :model/NotificationRecipient
   "A recipient row that reaches the JSON encoder skipped [[visible-notifications]]."
   [recipient _json-generator]
   (throw (unfiltered-error recipient)))
 
+(defn- user-row?
+  [x]
+  (t2/instance-of? :model/User x))
+
+(defn- unfiltered-recipient
+  "The recipient that `node`, one node of a value, shows unfiltered: `node` itself when it is a recipient row of an
+  alert; the first user row in its value when it is the map entry `:recipients` of a subscription's channel, which the
+  `:recipients` hydration fills with user rows; otherwise nil."
+  [node]
+  (cond
+    (t2/instance-of? :model/NotificationRecipient node)
+    node
+
+    (and (map-entry? node) (= :recipients (key node)) (sequential? (val node)))
+    (m/find-first user-row? (val node))))
+
 (defn unfiltered-recipient-error
-  "The 500 for the first recipient row in `x`, a notification, a response body or any other value, that skipped
-  [[visible-notifications]]; nil when `x` holds none."
+  "The 500 for the first recipient in `x`, an alert, a subscription, a response body or any other value, that skipped
+  [[visible-notifications]] or `metabase.pulse.models.pulse/maybe-filter-pulses-recipients`; nil when `x` holds none."
   [x]
   (some->> (tree-seq coll? seq x)
-           (m/find-first #(t2/instance-of? :model/NotificationRecipient %))
+           (some unfiltered-recipient)
            unfiltered-error))
 
 (defn check-filtered!
-  "`x` when it holds no recipient row that skipped [[visible-notifications]]; otherwise throws
-  [[unfiltered-recipient-error]]."
+  "`x` when it holds no recipient that skipped [[visible-notifications]] or
+  `metabase.pulse.models.pulse/maybe-filter-pulses-recipients`; otherwise throws [[unfiltered-recipient-error]]."
   [x]
   (when-let [error (unfiltered-recipient-error x)]
     (throw error))

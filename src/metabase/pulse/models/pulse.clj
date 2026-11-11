@@ -26,10 +26,12 @@
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.recipients :as notification.recipients]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.schema :as pulse.schema]
+   [metabase.pulse.write :as pulse.write]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
@@ -310,17 +312,37 @@
   (let [visible? (models.notification/recipient-visibility viewer (keep :id recipients))]
     (remove (comp visible? :id) recipients)))
 
+(defn- shown-user-id?
+  "A predicate on the user ids of recipients: true for a user among the `:users` of `destinations` that is not in
+  `hidden`, and for nil, a recipient that is not a user. A user that no destination names was not judged, and is not
+  shown."
+  [destinations hidden]
+  (let [judged (set (mapcat :users destinations))]
+    (fn [user-id]
+      (or (nil? user-id)
+          (and (contains? judged user-id) (not (contains? hidden user-id)))))))
+
+(defn- shown-pulse
+  "`pulse` with the `:recipients` of each channel reduced to those whose `:id` passes `shown?`, as plain maps."
+  [pulse shown?]
+  (assoc pulse :channels
+         (for [channel (:channels pulse)]
+           (assoc channel :recipients (into [] (comp (filter (comp shown? :id)) (map #(into {} %)))
+                                            (:recipients channel))))))
+
 (defn maybe-filter-pulses-recipients
-  "`pulses` with the Metabase-user recipients `viewer` may not see removed
-  ([[models.notification/visible-recipient?]]). Recipients that are plain email addresses stay."
+  "`pulses`, hydrated, with the Metabase-user recipients removed that `viewer`, a value of
+  [[models.notification/current-viewer]], may not see, as the write's check `recipients-visible` judges them, and every
+  other recipient a plain map. Recipients that are plain email addresses stay. This is the one way to put the
+  recipients of a subscription into a response: a response that holds a user row among a channel's `:recipients` is
+  a 500. Throws when the check cannot decide."
   [viewer pulses]
-  (let [visible? (models.notification/recipient-visibility
-                  viewer
-                  (into [] (comp (mapcat :channels) (mapcat :recipients) (keep :id)) pulses))]
-    (for [pulse pulses]
-      (assoc pulse :channels
-             (for [channel (:channels pulse)]
-               (assoc channel :recipients (filter (comp visible? :id) (:recipients channel))))))))
+  (let [destination-lists (mapv (comp vec pulse.write/destinations) pulses)]
+    (mapv (fn [pulse destinations hidden]
+            (shown-pulse pulse (shown-user-id? destinations hidden)))
+          pulses
+          destination-lists
+          (notification.recipients/hidden-user-ids viewer destination-lists))))
 
 (defn maybe-filter-pulse-recipients
   "[[maybe-filter-pulses-recipients]] for a single pulse."

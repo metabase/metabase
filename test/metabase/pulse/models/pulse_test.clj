@@ -600,10 +600,11 @@
          ;; id/email/name fields — no :tenant_id — so the recipients here carry ids only. The
          ;; filter must work on that shape, which is why it looks tenant membership up from the
          ;; app DB instead of reading it off the map.
-         (let [pulses [{:channels [{:recipients [{:id same-id}
-                                                 {:id other-id}
-                                                 {:id internal-id}
-                                                 {:email "ext@example.com"}]}]}]]
+         (let [pulses [{:channels [{:channel_type :email
+                                    :recipients   [{:id same-id}
+                                                   {:id other-id}
+                                                   {:id internal-id}
+                                                   {:email "ext@example.com"}]}]}]]
            (mt/with-current-user caller-id
              (let [kept (-> (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer) pulses)
                             first :channels first :recipients)]
