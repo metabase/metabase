@@ -28,6 +28,17 @@
             (is (= (mi/can-read? (t2/hydrate (t2/select-one :model/Table :id table-id) :can_read)) (mi/can-read? (t2/hydrate row :can_read)))
                 (str "can-read? disagrees for " user))))))))
 
+(deftest card-result-metadata-test
+  (testing "returns the stored result_metadata for each card id, and nothing for a missing id"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {card-id :id} {:database_id   (mt/id)
+                                                :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}]
+        (let [stored  (t2/select-one-fn :result_metadata :model/Card :id card-id)
+              missing Integer/MAX_VALUE]
+          (is (seq stored) "precondition: the card has result_metadata")
+          (is (= {card-id stored}
+                 (metabot.db/card-result-metadata #{card-id missing}))))))))
+
 (deftest legacy-metric-lookups-test
   (testing "Metric sources keep their query stages, and both lookups skip dimension upgrades"
     (let [mp (mt/metadata-provider)]
