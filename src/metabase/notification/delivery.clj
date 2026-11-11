@@ -82,15 +82,17 @@
   ^::u.rec/permission
   (recipients-visible []
                       "each user the write adds as a recipient is one the actor may see"
-                      (let [added (vec (added-users destinations existing-destinations))
-                            users (rec/fetch-each notification.db/users-by-id added)]
-                        (u.rec/every-or-failing :hidden
-                                                ;; a user id with no user is judged like a user the actor may not see, so the
-                                                ;; answer does not tell the actor whether the user exists
-                                                #(if-let [user (get users %)]
-                                                   (models/visible-recipient? actor user)
-                                                   (true? (:is_superuser actor)))
-                                                added)))
+                      (let [others (vec (disj (added-users destinations existing-destinations) (:id actor)))]
+                        ;; an admin sees every user, and every user sees itself
+                        (or (true? (:is_superuser actor))
+                            (empty? others)
+                            (let [users (rec/fetch-each notification.db/users-by-id others)]
+                              (u.rec/every-or-failing :hidden
+                                                      ;; a user id with no user is judged like a user the actor may not
+                                                      ;; see, so the answer does not tell the actor whether the user
+                                                      ;; exists
+                                                      #(some->> (get users %) (models/visible-recipient? actor))
+                                                      others)))))
 
   (recipients-active [recipients-visible]
     "each user the write adds as a recipient is an active user"

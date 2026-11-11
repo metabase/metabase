@@ -29,7 +29,7 @@
   (-> (select-keys recipient [:type :user_id :permissions_group_id :details])
       (update :type keyword)))
 
-(defn- destinations
+(defn destinations
   "The destinations, as [[delivery]] reads them, of the handlers of `notification`."
   [notification]
   (for [{:keys [id channel_type channel_id channel recipients]} (:handlers notification)
