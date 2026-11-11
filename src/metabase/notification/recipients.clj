@@ -2,11 +2,10 @@
   "The recipients of stored alerts as a reader may see them. [[visible-notifications]] is the one way to put the
   recipients of a hydrated alert into a response: it runs the write's check `recipients-visible` on the stored
   recipients, as if the reader had added each of them, and returns the recipients that pass as plain maps.
-  [[show-every-recipient]] is the named exception, for code whose response must hold every recipient.
 
-  A recipient that neither function made a plain map is a `:model/NotificationRecipient` row, and a response may not
-  hold one: the JSON encoder refuses it, and [[check-filtered!]] and [[unfiltered-recipient-error]] find it in a
-  converter's input or a whole response body."
+  A recipient that [[visible-notifications]] did not make a plain map is a `:model/NotificationRecipient` row, and
+  a response may not hold one: the JSON encoder refuses it, and [[check-filtered!]] and [[unfiltered-recipient-error]]
+  find it in a converter's input or a whole response body."
   (:require
    [medley.core :as m]
    [metabase.models.interface :as mi]
@@ -90,47 +89,33 @@
          :when                 (keep? (complement hidden) notification)]
      (shown-notification viewer hidden notification))))
 
-(defn- plain-maps
-  [rows]
-  (mapv #(into {} %) rows))
-
-(defn show-every-recipient
-  "`notification`, hydrated, with every recipient a plain map: none removed, and no check run. The named exception to
-  [[visible-notifications]], for code whose response must hold every recipient whatever the reader may see. `reason`
-  is a literal string that says why."
-  [reason notification]
-  (assert (and (string? reason) (seq reason)))
-  (assoc notification :handlers
-         (mapv (fn [handler] (m/update-existing handler :recipients plain-maps))
-               (:handlers notification))))
-
 ;;; ------------------------------------------- The guard -------------------------------------------
 
 (def ^:private unfiltered-message
   (str "A response held recipients of an alert that were not filtered for the reader. This is a bug in the code that "
        "built the response, not in the request: that code must get the alert from "
-       "metabase.notification.recipients/visible-notifications, or name its reason with show-every-recipient."))
+       "metabase.notification.recipients/visible-notifications."))
 
 (defn- unfiltered-error
   [recipient]
   (ex-info unfiltered-message {:status-code 500 :recipient-id (:id recipient)}))
 
 (methodical/defmethod mi/to-json :model/NotificationRecipient
-  "A recipient row that reaches the JSON encoder skipped [[visible-notifications]] and [[show-every-recipient]]."
+  "A recipient row that reaches the JSON encoder skipped [[visible-notifications]]."
   [recipient _json-generator]
   (throw (unfiltered-error recipient)))
 
 (defn unfiltered-recipient-error
   "The 500 for the first recipient row in `x`, a notification, a response body or any other value, that skipped
-  [[visible-notifications]] and [[show-every-recipient]]; nil when `x` holds none."
+  [[visible-notifications]]; nil when `x` holds none."
   [x]
   (some->> (tree-seq coll? seq x)
            (m/find-first #(t2/instance-of? :model/NotificationRecipient %))
            unfiltered-error))
 
 (defn check-filtered!
-  "`x` when it holds no recipient row that skipped [[visible-notifications]] and [[show-every-recipient]]; otherwise
-  throws [[unfiltered-recipient-error]]."
+  "`x` when it holds no recipient row that skipped [[visible-notifications]]; otherwise throws
+  [[unfiltered-recipient-error]]."
   [x]
   (when-let [error (unfiltered-recipient-error x)]
     (throw error))

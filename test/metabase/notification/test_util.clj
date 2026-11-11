@@ -16,7 +16,6 @@
    [metabase.notification.events.notification :as events.notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
-   [metabase.notification.recipients :as notification.recipients]
    [metabase.notification.send :as notification.send]
    [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
@@ -174,6 +173,13 @@
   [notification subscriptions handlers]
   (u.rec/write! (notification-without-actor! (assoc notification :subscriptions subscriptions :handlers handlers))))
 
+(defn plain-recipients
+  "`notification`, hydrated, with every recipient a plain map and none removed. No check of a reader runs."
+  [notification]
+  (assoc notification :handlers
+         (mapv (fn [handler] (m/update-existing handler :recipients #(mapv (partial into {}) %)))
+               (:handlers notification))))
+
 ;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
 (defn do-with-temp-notification
@@ -181,9 +187,8 @@
   [{:keys [notification handlers subscriptions]} thunk]
   (let [notification (create-notification! notification subscriptions handlers)]
     (try
-      (thunk (notification.recipients/show-every-recipient
-              "a test's own notification, which it may send back as a request body"
-              (models.notification/hydrate-notification notification)))
+      ;; tests send their notification back as a request body, and the JSON encoder refuses a recipient row
+      (thunk (plain-recipients (models.notification/hydrate-notification notification)))
       (finally
         (t2/delete! :model/Notification :id (:id notification))))))
 

@@ -8,6 +8,7 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.notification.recipients :as notification.recipients]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
@@ -17,7 +18,7 @@
 (def ^:private unfiltered-message
   (str "A response held recipients of an alert that were not filtered for the reader. This is a bug in the code that "
        "built the response, not in the request: that code must get the alert from "
-       "metabase.notification.recipients/visible-notifications, or name its reason with show-every-recipient."))
+       "metabase.notification.recipients/visible-notifications."))
 
 (defn- alert-body
   [card-id user-ids]
@@ -107,7 +108,7 @@
           (testing "control: a body with the recipients shown as plain maps"
             (is (= [:respond 200]
                    (wrapped-route-result
-                    {:data [(notification.recipients/show-every-recipient "a test's control" hydrated)]})))))))))
+                    {:data [(notification.tu/plain-recipients hydrated)]})))))))))
 
 (deftest the-filter-does-not-fail-open-test
   (testing "When the check cannot decide, visible-notifications throws and shows no recipient"
