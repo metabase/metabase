@@ -34,14 +34,14 @@
   [notification]
   (for [{:keys [id channel_type channel_id channel recipients]} (:handlers notification)
         :let [kind    (keyword (name (keyword channel_type)))
-              of-type (fn [recipient-type] (filter #(= recipient-type (keyword (:type %))) recipients))
+              by-type (group-by (comp keyword :type) recipients)
               value   (comp :value :details)]]
     {:id           id
      :channel_type kind
      :channel-id   channel_id
      :channel-ref  (or channel_id channel)
-     :users        (keep :user_id (of-type :notification-recipient/user))
-     :emails       (when (= :email kind) (keep value (of-type :notification-recipient/raw-value)))
+     :users        (keep :user_id (by-type :notification-recipient/user))
+     :emails       (when (= :email kind) (keep value (by-type :notification-recipient/raw-value)))
      :slack        (when (= :slack kind) (keep value recipients))
      :targets      (set (map recipient-key recipients))}))
 
