@@ -180,6 +180,15 @@
   (let [failing (vec (remove ok? xs))]
     (or (empty? failing) {k failing})))
 
+(defn- labelled-explanations
+  "The `[label explanation]` pairs of `v`, the explanation under the key `k`. When `v` is a list of maps, each a failing
+  element's explanation or nil for one that passes, one pair for each failing element, labelled with `k` and its
+  index; else one pair, labelled `k`."
+  [k v]
+  (if (and (sequential? v) (some map? v) (every? (some-fn nil? map?) v))
+    (keep-indexed (fn [i x] (when x [(str (name k) " " i) x])) v)
+    [[(name k) v]]))
+
 (defn explanation-text
   "`data`, a humanized Malli explanation, as text for a user. Under a key, the explanation of a list of maps names each
   failing element by its index: `handlers 0: active: should be a boolean`."
@@ -187,9 +196,7 @@
   (cond
     (map? data)
     (str/join "; " (for [[k v]     data
-                         [label v] (if (and (sequential? v) (some map? v) (every? (some-fn nil? map?) v))
-                                     (keep-indexed (fn [i x] (when x [(str (name k) " " i) x])) v)
-                                     [[(name k) v]])]
+                         [label v] (labelled-explanations k v)]
                      (str label ": " (explanation-text v))))
 
     (and (sequential? data) (every? string? data))
