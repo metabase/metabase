@@ -48,6 +48,12 @@
                                                   [:template {:optional true} :map]
                                                   [:channel {:optional true} :map])]]))
 
+(defn- schema-failure
+  "The explanation of [[mrec/schema-check]] when `row` does not fit `schema`, else nil."
+  [[schema row]]
+  (let [result (mrec/schema-check schema row)]
+    (when-not (true? result) result)))
+
 (mrec/defproven StoredNotification [notification :- ::StoredNotification]
   rec/checks
   (payload-type-columns []
@@ -57,7 +63,7 @@
   (type-columns []
     "the columns of each recipient and each subscription fit its type"
     ;; the first failing row's explanation
-    (or (some (fn [[schema row]] (let [result (mrec/schema-check schema row)] (when-not (true? result) result)))
+    (or (some schema-failure
               (concat (for [handler (:handlers notification), recipient (:recipients handler)] [models/recipient-by-type recipient])
                       (for [subscription (:subscriptions notification)] [models/subscription-by-type subscription])))
         true))
