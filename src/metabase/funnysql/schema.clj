@@ -352,7 +352,6 @@
    [:phraseto_tsquery 1 2]
    [:plainto_tsquery 1 2]
    [:querytree 1 1]
-   [:quote_literal 1 1]
    [:rand 0 1]
    [:random 0 0]
    [:regexp_replace 3 4]
