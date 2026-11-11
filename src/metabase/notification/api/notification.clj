@@ -258,23 +258,26 @@
   (cond-> (assoc body :id id :payload_id payload_id)
     (and (:payload body) payload_id) (assoc-in [:payload :id] payload_id)))
 
+(defn- with-recipients-added
+  "`handler` with each recipient of `hidden` whose user it does not name appended to its recipients."
+  [handler hidden]
+  (let [present (into #{} (keep :user_id) (:recipients handler))
+        missing (remove (comp present :user_id) hidden)]
+    (cond-> handler
+      (seq missing) (assoc :recipients (into (vec (:recipients handler)) missing)))))
+
 (defn- with-hidden-recipients
   "`body` with the user recipients of `existing-notification` that `viewer` may not see added back to the handler of
   `body` with the same id. A read hides them, and the update deletes the recipients `body` lacks."
   [body viewer existing-notification]
   (let [existing-handlers (:handlers existing-notification)
         visible?          (models.notification/handler-recipient-visibility viewer existing-handlers)
-        hidden            (into {}
-                                (map (fn [{:keys [id recipients]}]
-                                       [id (remove (comp visible? :user_id) recipients)]))
-                                existing-handlers)]
-    (update body :handlers
-            (fn [handlers]
-              (for [{:keys [id recipients] :as handler} handlers]
-                (let [present (into #{} (keep :user_id) recipients)
-                      missing (remove (comp present :user_id) (get hidden id))]
-                  (cond-> handler
-                    (seq missing) (assoc :recipients (into (vec recipients) missing)))))))))
+        hidden-by-handler (into {}
+                                (for [{:keys [id recipients]} existing-handlers]
+                                  [id (remove (comp visible? :user_id) recipients)]))]
+    (assoc body :handlers
+           (for [handler (:handlers body)]
+             (with-recipients-added handler (get hidden-by-handler (:id handler)))))))
 
 (mu/defn update-draft
   "A draft of `actor`'s update of notification `id` to `body`. `body` is a whole notification, not a patch: the update
