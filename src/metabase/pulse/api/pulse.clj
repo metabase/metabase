@@ -236,13 +236,14 @@
   The `:channels` submitted to an update are authoritative — [[metabase.pulse.db.write/update-pulse!]]
   deletes any recipient not present — so every recipient hidden on the read path must be restored on
   the write path, or a caller who reads a pulse and submits it back silently deletes recipients it
-  never saw ([[metabase.pulse.models.pulse/hidden-recipients]]).
+  never saw. The recipients merged back are the user recipients of the email channel that
+  [[metabase.pulse.models.pulse/maybe-filter-pulses-recipients]] removes for `viewer`.
 
   Only Metabase-user recipients are merged back. Raw email addresses stay visible, so they remain the
   caller's to add or remove."
   [pulse-updates pulse-before-update viewer]
-  (let [existing-recipients (:recipients (email-channel pulse-before-update))
-        recipients-to-add   (models.pulse/hidden-recipients viewer existing-recipients)]
+  (let [hidden            (models.pulse/hidden-user-ids viewer pulse-before-update)
+        recipients-to-add (filter (comp hidden :id) (:recipients (email-channel pulse-before-update)))]
     (if (and (seq recipients-to-add) (seq (:channels pulse-updates)))
       (assoc pulse-updates :channels
              (for [channel (:channels pulse-updates)]

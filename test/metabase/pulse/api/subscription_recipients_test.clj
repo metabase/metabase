@@ -1,7 +1,9 @@
 (ns metabase.pulse.api.subscription-recipients-test
-  "A read of a dashboard subscription that skips `maybe-filter-pulses-recipients` fails, and shows no recipient."
+  "A read of a dashboard subscription shows the recipients that `maybe-filter-pulses-recipients` leaves, and a read
+  that skips it fails and shows no recipient."
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.redaction :as redaction]
    [metabase.notification.models :as models.notification]
@@ -104,6 +106,75 @@
           (mt/with-dynamic-fn-redefs [models.pulse/maybe-filter-pulses-recipients skip-the-filter]
             (testing "an answer built without the filter is a 500 with the guard's message"
               (is (= unfiltered-message (:message (mt/user-http-request :rasta :post 500 "pulse" body)))))))))))
+
+(defn- stored-user-ids
+  "The user ids of the recipient rows of the channel `channel-id`."
+  [channel-id]
+  (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id channel-id))
+
+(defn- channel-user-ids
+  "The user ids among the recipients of the channel of type `channel-type`, a string, in `pulse`, a response body."
+  [pulse channel-type]
+  (set (keep :id (:recipients (m/find-first (comp #{channel-type} :channel_type) (:channels pulse))))))
+
+(defn- recipient-body
+  [recipient]
+  (select-keys recipient [:id :email]))
+
+(defn- channel-body
+  [channel]
+  (assoc (select-keys channel [:id :channel_type :enabled :details
+                               :schedule_type :schedule_day :schedule_hour :schedule_frame])
+         :recipients (mapv recipient-body (:recipients channel))))
+
+(defn- update-body
+  "`pulse`, the body of a GET of a subscription, as the body of PUT /api/pulse/:id: its name and its channels, with
+  the keys that the endpoint takes."
+  [pulse]
+  {:name (:name pulse) :channels (mapv channel-body (:channels pulse))})
+
+(deftest a-read-judges-every-user-recipient-test
+  (testing (str "A read shows each user recipient that the reader may see, on a channel of any type, and an update "
+                "with the body read keeps the users of the email channel that the read hid")
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:tenants}
+       (doseq [reader [:crowberto :rasta]]
+         (testing (str "reader " reader)
+           (mt/with-temp [:model/Tenant              {tenant-id :id}      {:name "Subfix T" :slug "subfix-t"}
+                          :model/User                {hidden-id :id}      {:tenant_id tenant-id}
+                          :model/User                {slack-user-id :id}  {}
+                          :model/Card                {card-id :id}        {}
+                          :model/Dashboard           {dashboard-id :id}   {}
+                          :model/Pulse               {pulse-id :id}       {:dashboard_id dashboard-id
+                                                                           :creator_id   (mt/user->id reader)}
+                          :model/PulseCard           _                    {:pulse_id pulse-id :card_id card-id}
+                          :model/PulseChannel        {email-id :id}       {:pulse_id      pulse-id
+                                                                           :channel_type  :email
+                                                                           :schedule_type :daily
+                                                                           :schedule_hour 9
+                                                                           :details       {}}
+                          :model/PulseChannel        {slack-id :id}       {:pulse_id      pulse-id
+                                                                           :channel_type  :slack
+                                                                           :schedule_type :daily
+                                                                           :schedule_hour 9
+                                                                           :details       {:channel "#general"}}
+                          :model/PulseChannelRecipient _ {:pulse_channel_id email-id :user_id (mt/user->id :lucky)}
+                          :model/PulseChannelRecipient _ {:pulse_channel_id email-id :user_id hidden-id}
+                          :model/PulseChannelRecipient _ {:pulse_channel_id slack-id :user_id slack-user-id}]
+             (let [lucky-id (mt/user->id :lucky)
+                   admin?   (= :crowberto reader)]
+               (testing (str "premise: the email channel stores Lucky and a user of a tenant, the Slack channel a "
+                             "user with no tenant who is on no other channel")
+                 (is (= [#{lucky-id hidden-id} #{slack-user-id}]
+                        [(stored-user-ids email-id) (stored-user-ids slack-id)])))
+               (let [read (mt/user-http-request reader :get 200 (str "pulse/" pulse-id))]
+                 (testing "the read shows the user of the Slack channel, whom every reader may see"
+                   (is (= #{slack-user-id} (channel-user-ids read "slack"))))
+                 (testing "the read shows the user of a tenant to the admin only"
+                   (is (= (if admin? #{lucky-id hidden-id} #{lucky-id}) (channel-user-ids read "email"))))
+                 (mt/user-http-request reader :put 200 (str "pulse/" pulse-id) (update-body read))
+                 (testing "an update with the body read keeps every recipient row of the email channel"
+                   (is (= #{lucky-id hidden-id} (stored-user-ids email-id)))))))))))))
 
 (deftest subscription-writes-with-the-audit-log-on-test
   (testing "With the audit log on, a subscription's create, update and archive succeed and record every recipient"

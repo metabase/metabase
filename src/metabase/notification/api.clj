@@ -34,7 +34,7 @@
     (handler request (partial respond-unless-unfiltered respond raise) raise)))
 
 (def ^{:arglists '([handler])} +recipients-filtered
-  "Wrap `routes` so that a response whose body holds a recipient of an alert or a subscription that was not filtered
+  "Wrap `handler` so that a response whose body holds a recipient of an alert or a subscription that was not filtered
   for the reader is a 500 with the guard's message. The check runs before the body is encoded, so the error replaces
   the response's status."
   (routes.common/wrap-middleware-for-open-api-spec-generation recipients-filtered))
