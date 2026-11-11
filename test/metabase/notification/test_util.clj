@@ -173,11 +173,16 @@
   [notification subscriptions handlers]
   (u.rec/write! (notification-without-actor! (assoc notification :subscriptions subscriptions :handlers handlers))))
 
+(defn- plain-maps
+  "`recipients`, of one handler, as a vector of plain maps."
+  [recipients]
+  (mapv #(into {} %) recipients))
+
 (defn plain-recipients
   "`notification`, hydrated, with every recipient a plain map and none removed. No check of a reader runs."
   [notification]
   (assoc notification :handlers
-         (mapv (fn [handler] (m/update-existing handler :recipients #(mapv (partial into {}) %)))
+         (mapv (fn [handler] (m/update-existing handler :recipients plain-maps))
                (:handlers notification))))
 
 ;; the `!` calls only create and delete this helper's own temp notification, so parallel use is safe
