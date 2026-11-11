@@ -80,14 +80,19 @@
       :progress          nil
       :no-goal-display)))
 
+(defn- one-user-card-readers
+  "For each `[user-id card-id]` of `user+card-ids`, all of the user `user-id`, the pair of it and whether that user can
+  read the card in `cards`, a map of card id to card."
+  [cards user-id user+card-ids]
+  (request/with-current-user user-id
+    (mapv (fn [[_ card-id :as k]] [k (boolean (some-> (get cards card-id) mi/can-read?))]) user+card-ids)))
+
 (defn- card-readers
   "A source: for each `[user-id card-id]`, whether that user can read that card."
   [user+card-ids]
   (let [cards (notification.db/cards-by-id (vec (distinct (map second user+card-ids))))]
     (into {}
-          (mapcat (fn [[user-id ks]]
-                    (request/with-current-user user-id
-                      (mapv (fn [[_ id :as k]] [k (boolean (some-> (get cards id) mi/can-read?))]) ks))))
+          (mapcat (fn [[user-id ks]] (one-user-card-readers cards user-id ks)))
           (group-by first user+card-ids))))
 
 ;;; ---------------------------------------------- Creator change ----------------------------------------------
