@@ -81,8 +81,8 @@
       :no-goal-display)))
 
 (defn- one-user-card-readers
-  "For each `[user-id card-id]` of `user+card-ids`, all of the user `user-id`, the pair of it and whether that user can
-  read the card in `cards`, a map of card id to card."
+  "Whether the user `user-id` can read each card that `user+card-ids` names: a vector of `[[user-id card-id] readable?]`,
+  one for each pair of `user+card-ids`. Every pair names `user-id`. `cards` maps a card id to its card."
   [cards user-id user+card-ids]
   (request/with-current-user user-id
     (mapv (fn [[_ card-id :as k]] [k (boolean (some-> (get cards card-id) mi/can-read?))]) user+card-ids)))
