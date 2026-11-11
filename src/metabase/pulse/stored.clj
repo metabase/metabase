@@ -149,6 +149,14 @@
 
 ;;; ----------------------------------------------- Stored to map -----------------------------------------------
 
+(defn- channel-recipients
+  "The recipients of `channel`, a stored channel, in the API's shape: `{:email address}` for each raw address in its
+  `details`, then `{:id user-id}` for each of its recipient rows."
+  [{:keys [details recipients]}]
+  (into (mapv (fn [email] {:email email}) (:emails details))
+        (map (fn [row] {:id (:user_id row)}))
+        recipients))
+
 (defn stored->map
   "The sealed [[StoredPulse]] `stored` as a subscription map shaped like `retrieve-pulse`'s result: rows with their
   ids, `:cards` as card references, and `:channels` with `:recipients`."
@@ -156,11 +164,7 @@
   (let [{:keys [cards channels] :as pulse} (::pulse stored)]
     (assoc pulse
            :cards    (mapv (fn [card] (-> card (assoc :id (:card_id card)) (dissoc :card_id))) cards)
-           :channels (mapv (fn [{:keys [details recipients] :as channel}]
-                             (assoc channel :recipients (into (mapv (fn [email] {:email email}) (:emails details))
-                                                              (map (fn [row] {:id (:user_id row)}))
-                                                              recipients)))
-                           channels))))
+           :channels (mapv #(assoc % :recipients (channel-recipients %)) channels))))
 
 ;;; -------------------------------------------------- Messages --------------------------------------------------
 
