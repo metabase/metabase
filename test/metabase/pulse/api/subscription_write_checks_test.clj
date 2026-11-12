@@ -303,7 +303,7 @@
 (defn- raw-emails [pulse-id]
   (set (t2/select-one-fn (comp :emails :details) :model/PulseChannel :pulse_id pulse-id :channel_type :email)))
 
-(defn- test-send-of
+(defn- test-send-of!
   "`POST /api/pulse/test` by `user` of a subscription to `dash-id` and `card-id` with `address` as its one recipient,
   as a test send of the saved subscription `id`. Returns `[response link]`: the response as [[request]] gives it, and
   the `[pulse-id hash]` of the unsubscribe link of the email sent, or nil."
@@ -315,75 +315,79 @@
                                                     :id id))))]
     [@response (email-unsubscribe-link sent)]))
 
-(defmacro ^:private with-hidden-subscription
-  "Bind `victim-id` to an email subscription that Crowberto creates on a dashboard in a collection that non-admins
-  cannot read, and `rasta-dash` and `rasta-card` to a dashboard and a card that every user may write."
-  [[victim-id rasta-dash rasta-card] & body]
-  `(mt/with-non-admin-groups-no-root-collection-perms
-     (mt/with-fake-inbox
-       (mt/with-model-cleanup [:model/Pulse]
-         (mt/with-temp [:model/Collection    admin-coll#     {}
-                        :model/Dashboard     {victim-dash# :id} {:collection_id (:id admin-coll#)}
-                        :model/Card          {victim-card# :id} {:collection_id (:id admin-coll#) :dataset_query (venues-count-query)}
-                        :model/DashboardCard {victim-dc# :id}   {:dashboard_id victim-dash# :card_id victim-card#}
-                        :model/Collection    rasta-coll#     {}
-                        :model/Dashboard     {~rasta-dash :id}  {:collection_id (:id rasta-coll#)}
-                        :model/Card          {~rasta-card :id}  {:collection_id (:id rasta-coll#) :dataset_query (venues-count-query)}]
-           (perms/grant-collection-readwrite-permissions! (perms/all-users-group) rasta-coll#)
-           (let [~victim-id (:id (mt/user-http-request :crowberto :post 200 "pulse"
-                                                       (assoc-in (subscription-body victim-dash# victim-card#
-                                                                                    [(daily-email-channel [{:id (mt/user->id :crowberto)}])])
-                                                                 [:cards 0 :dashboard_card_id] victim-dc#)))]
-             ~@body))))))
+(defn- do-with-hidden-subscription!
+  "Call `f` with the id of an email subscription that Crowberto creates on a dashboard in a collection that non-admins
+  cannot read, and the ids of a dashboard and a card that every user may write."
+  [f]
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-fake-inbox
+      (mt/with-model-cleanup [:model/Pulse]
+        (mt/with-temp [:model/Collection    admin-coll         {}
+                       :model/Dashboard     {victim-dash :id}  {:collection_id (:id admin-coll)}
+                       :model/Card          {victim-card :id}  {:collection_id (:id admin-coll) :dataset_query (venues-count-query)}
+                       :model/DashboardCard {victim-dc :id}    {:dashboard_id victim-dash :card_id victim-card}
+                       :model/Collection    rasta-coll         {}
+                       :model/Dashboard     {rasta-dash :id}   {:collection_id (:id rasta-coll)}
+                       :model/Card          {rasta-card :id}   {:collection_id (:id rasta-coll) :dataset_query (venues-count-query)}]
+          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) rasta-coll)
+          (f (:id (mt/user-http-request :crowberto :post 200 "pulse"
+                                        (assoc-in (subscription-body victim-dash victim-card
+                                                                     [(daily-email-channel [{:id (mt/user->id :crowberto)}])])
+                                                  [:cards 0 :dashboard_card_id] victim-dc)))
+             rasta-dash
+             rasta-card))))))
 
 (deftest test-send-gives-no-way-to-join-a-subscription-the-actor-cannot-read-test
   (testing "POST /api/pulse/test with the id of a subscription the actor cannot read gives no unsubscribe link with
             which the unsubscribe undo adds the actor's address to that subscription"
-    (with-hidden-subscription [victim-id rasta-dash rasta-card]
-      (let [address "outsider@example.com"]
-        (testing "premise: Rasta cannot read the subscription"
-          (mt/user-http-request :rasta :get 403 (str "pulse/" victim-id)))
-        (testing "premise: the subscription has an email channel without the address"
-          (is (some? (t2/select-one-pk :model/PulseChannel :pulse_id victim-id :channel_type :email)))
-          (is (not (contains? (raw-emails victim-id) address))))
-        (testing "control: the undo refuses a hash the server did not make"
-          (is (= "Invalid hash."
-                 (mt/client :post 400 "pulse/unsubscribe/undo" {:pulse-id victim-id :email address :hash "00ff"}))))
-        (let [[response [link-id hash]] (test-send-of :rasta rasta-dash rasta-card address victim-id)]
-          (testing "the test send is refused"
-            (is (= 403 (:status response))))
-          (testing "the test email holds no unsubscribe link signed for the subscription and the address"
-            (is (not= (messages/generate-pulse-unsubscribe-hash victim-id address) hash)))
-          (testing "the undo with the link of the test email leaves the subscription's addresses as they were"
-            (when hash
-              (mt/client :post "pulse/unsubscribe/undo" {:pulse-id link-id :email address :hash hash}))
-            (is (not (contains? (raw-emails victim-id) address)))))))))
+    (do-with-hidden-subscription!
+     (fn [victim-id rasta-dash rasta-card]
+       (let [address "outsider@example.com"]
+         (testing "premise: Rasta cannot read the subscription"
+           (mt/user-http-request :rasta :get 403 (str "pulse/" victim-id)))
+         (testing "premise: the subscription has an email channel without the address"
+           (is (some? (t2/select-one-pk :model/PulseChannel :pulse_id victim-id :channel_type :email)))
+           (is (not (contains? (raw-emails victim-id) address))))
+         (testing "control: the undo refuses a hash the server did not make"
+           (is (= "Invalid hash."
+                  (mt/client :post 400 "pulse/unsubscribe/undo" {:pulse-id victim-id :email address :hash "00ff"}))))
+         (let [[response [link-id hash]] (test-send-of! :rasta rasta-dash rasta-card address victim-id)]
+           (testing "the test send is refused"
+             (is (= 403 (:status response))))
+           (testing "the test email holds no unsubscribe link signed for the subscription and the address"
+             (is (not= (messages/generate-pulse-unsubscribe-hash victim-id address) hash)))
+           (testing "the undo with the link of the test email leaves the subscription's addresses as they were"
+             (when hash
+               (mt/client :post "pulse/unsubscribe/undo" {:pulse-id link-id :email address :hash hash}))
+             (is (not (contains? (raw-emails victim-id) address))))))))))
 
 (deftest test-send-of-a-saved-subscription-keeps-its-unsubscribe-link-test
   (testing "POST /api/pulse/test with the id of a subscription the actor may edit sends an email whose unsubscribe link
             is signed for that subscription and the address"
-    (with-hidden-subscription [victim-id rasta-dash rasta-card]
-      (let [address  "outsider@example.com"
-            rasta-id (:id (mt/user-http-request :rasta :post 200 "pulse"
-                                                (subscription-body rasta-dash rasta-card
-                                                                   [(daily-email-channel [{:id (mt/user->id :rasta)}])])))]
-        (doseq [[label user id] [["the creator, of their own subscription" :rasta rasta-id]
-                                 ["an admin, of a subscription another user created" :crowberto rasta-id]
-                                 ["an admin, of a subscription in a collection non-admins cannot read" :crowberto victim-id]]]
-          (testing label
-            (let [[response link] (test-send-of user rasta-dash rasta-card address id)]
-              (is (= {:status 200 :body {:ok true}} response))
-              (is (= [id (messages/generate-pulse-unsubscribe-hash id address)] link)))))))))
+    (do-with-hidden-subscription!
+     (fn [victim-id rasta-dash rasta-card]
+       (let [address  "outsider@example.com"
+             rasta-id (:id (mt/user-http-request :rasta :post 200 "pulse"
+                                                 (subscription-body rasta-dash rasta-card
+                                                                    [(daily-email-channel [{:id (mt/user->id :rasta)}])])))]
+         (doseq [[label user id] [["the creator, of their own subscription" :rasta rasta-id]
+                                  ["an admin, of a subscription another user created" :crowberto rasta-id]
+                                  ["an admin, of a subscription in a collection non-admins cannot read" :crowberto victim-id]]]
+           (testing label
+             (let [[response link] (test-send-of! user rasta-dash rasta-card address id)]
+               (is (= {:status 200 :body {:ok true}} response))
+               (is (= [id (messages/generate-pulse-unsubscribe-hash id address)] link))))))))))
 
 (deftest test-send-answers-alike-for-a-missing-and-a-hidden-subscription-test
   (testing "POST /api/pulse/test answers an id that names no subscription as it answers the id of a subscription the
             actor may not edit, so the answer does not tell whether the subscription exists"
-    (with-hidden-subscription [victim-id rasta-dash rasta-card]
-      (let [missing-id Integer/MAX_VALUE]
-        (testing "premise: no subscription has the id"
-          (is (not (t2/exists? :model/Pulse :id missing-id))))
-        (is (= (first (test-send-of :rasta rasta-dash rasta-card "outsider@example.com" victim-id))
-               (first (test-send-of :rasta rasta-dash rasta-card "outsider@example.com" missing-id))))))))
+    (do-with-hidden-subscription!
+     (fn [victim-id rasta-dash rasta-card]
+       (let [missing-id Integer/MAX_VALUE]
+         (testing "premise: no subscription has the id"
+           (is (not (t2/exists? :model/Pulse :id missing-id))))
+         (is (= (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" victim-id))
+                (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" missing-id)))))))))
 
 (defn- refusal
   "The status code and message of the `ExceptionInfo` that `thunk` throws, or `:no-throw`."
