@@ -268,14 +268,15 @@
       (seq missing) (assoc :recipients (into (vec (:recipients handler)) missing)))))
 
 (defn- with-hidden-recipients
-  "`body` with the user recipients of `existing-notification` that `viewer` may not see added back to the handler of
-  `body` with the same id. A read hides them, and the update deletes the recipients `body` lacks."
+  "`body` with the user recipients of `existing-notification` that a read hides from `viewer`
+  ([[notification.recipients/hidden-user-ids]]) added back to the handler of `body` with the same id. The update
+  deletes the recipients `body` lacks."
   [body viewer existing-notification]
-  (let [existing-handlers (:handlers existing-notification)
-        visible?          (models.notification/handler-recipient-visibility viewer existing-handlers)
+  (let [hidden            (first (notification.recipients/hidden-user-ids
+                                  viewer [(notification.write/destinations existing-notification)]))
         hidden-by-handler (into {}
-                                (for [{:keys [id recipients]} existing-handlers]
-                                  [id (remove (comp visible? :user_id) recipients)]))]
+                                (for [{:keys [id recipients]} (:handlers existing-notification)]
+                                  [id (filter (comp hidden :user_id) recipients)]))]
     (assoc body :handlers
            (for [handler (:handlers body)]
              (with-recipients-added handler (get hidden-by-handler (:id handler)))))))

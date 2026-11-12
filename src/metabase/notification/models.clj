@@ -582,33 +582,6 @@
                                   (= (boolean (:is_superuser actor)) (boolean api/*is-superuser?*)))
                              {:current-user-id api/*current-user-id*})))
 
-(defn recipient-visibility
-  "A predicate on user ids: whether `viewer` may see that user among recipients ([[visible-recipient?]]). A nil id, a
-  recipient that is not a user, is visible. It reads the tenants of `user-ids` in one query, or none for a superuser
-  or a sandboxed or impersonated user; an id outside `user-ids` and `known-tenant-ids`, a map of user id to tenant the
-  caller already has, is judged as a user with no tenant."
-  ([viewer user-ids]
-   (recipient-visibility viewer user-ids {}))
-  ([{:keys [is_superuser sandboxed-or-impersonated?] :as viewer} user-ids known-tenant-ids]
-   (let [unknown    (vec (distinct (remove #(contains? known-tenant-ids %) user-ids)))
-         tenant-ids (merge known-tenant-ids
-                           (when-not (or is_superuser sandboxed-or-impersonated? (empty? unknown))
-                             (update-vals (notification.db/users-by-id unknown) :tenant_id)))]
-     (fn [user-id]
-       (or (nil? user-id)
-           (visible-recipient? viewer {:id user-id :tenant_id (get tenant-ids user-id)}))))))
-
-(defn handler-recipient-visibility
-  "[[recipient-visibility]] for `viewer` over the user recipients of `handlers`, hydrated. The tenant of a recipient
-  with a hydrated `:user` is read off it; the `:recipients-detail` hydration attaches `:user` nil for a deactivated
-  user, whose tenant is looked up instead."
-  [viewer handlers]
-  (let [recipients (into [] (comp (mapcat :recipients) (filter :user_id)) handlers)]
-    (recipient-visibility viewer
-                          (map :user_id recipients)
-                          (into {} (keep (fn [{:keys [user user_id]}] (when user [user_id (:tenant_id user)])))
-                                recipients))))
-
 (defn current-user-is-recipient?
   "Check if the current user is a recipient of a notification."
   [notification]
