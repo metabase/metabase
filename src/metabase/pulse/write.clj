@@ -3,8 +3,9 @@
   the existing subscription (nil on create). Its checks are the actor's rights, and rules on what the write adds that
   later events can make false (Metabase knows a Slack target, a channel has a recipient, the dashboard has a
   parameter). [[TestSend]] is a send of an unsaved subscription: it has the checks of a write that concern delivery,
-  and none of a stored subscription's. [[ChannelEmailChange]] is a change of the address list of one email channel,
-  which a person makes by unsubscribing or by undoing an unsubscribe."
+  none of a stored subscription's, and, when it names a saved subscription by `:id`, the check that the actor may edit
+  that subscription. [[ChannelEmailChange]] is a change of the address list of one email channel, which a person
+  makes by unsubscribing or by undoing an unsubscribe."
   (:require
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
@@ -97,6 +98,11 @@
   (boolean (or (models.notification/may-subscribe?)
                (perms/current-user-has-application-permissions? :monitoring))))
 
+(defn- may-edit?
+  "Whether the current user may edit `subscription`, a subscription row; false for nil."
+  [subscription]
+  (boolean (some-> subscription mi/can-write?)))
+
 ;;; ------------------------------------------ Checks of what a send reads ------------------------------------------
 
 (rec/defchecks subscription-content [actor claimed-emails added-cards added-parameters dashboard-id]
@@ -177,7 +183,7 @@
   ^::u.rec/permission
   (may-edit [may-subscribe]
             "the actor may edit the existing subscription"
-            (or (nil? existing) (boolean (mi/can-write? existing))))
+            (or (nil? existing) (may-edit? existing)))
 
   ^::u.rec/not-found
   (dashboard-on-file []
@@ -281,7 +287,7 @@
 (defn current-user-may-edit?
   "Whether the current user may edit `existing`, a hydrated subscription."
   [existing]
-  (boolean (and (may-subscribe-or-monitor?) (mi/can-write? existing))))
+  (and (may-subscribe-or-monitor?) (may-edit? existing)))
 
 (defn stored
   "The stored subscription `write` writes."
@@ -321,7 +327,14 @@
   ^::u.rec/permission
   (may-subscribe []
                  "the actor holds the permission to subscribe"
-                 (boolean (models.notification/may-subscribe?))))
+                 (boolean (models.notification/may-subscribe?)))
+
+  ;; the email's unsubscribe link is signed for the subscription `:id` names, and the link's undo adds an address to it
+  ^::u.rec/permission
+  (may-edit [may-subscribe]
+            "the actor may edit the saved subscription that `:id` names; an id that names none fails alike"
+            (let [id (:id pulse)]
+              (or (nil? id) (may-edit? (rec/fetch pulse.db/subscriptions-by-id id))))))
 
 (defn test-draft
   "A draft of `actor`'s [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id (placeholder
