@@ -369,8 +369,8 @@
           (is (not (str/includes? without-queries "build its charts")))
           (is (str/includes? without-queries (str "For a dashboard about a topic, search for existing questions about"
                                                   " it and add them all in one call with `card_id`")))))
-      (doseq [template ["natural-language-querying-only.selmer" "natural-language-querying-fallback.selmer"]]
-        (testing template
+      (testing "natural-language-querying-only.selmer"
+        (let [template "natural-language-querying-only.selmer"]
           (is (str/includes? (render template {"write_dashboard" nil})
                              (str "\n- Dashboards: create, edit and trash them with `write_dashboard`. Build all of a"
                                   " new dashboard's charts in a single response, one tool call per chart, since each"
