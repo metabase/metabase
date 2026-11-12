@@ -20,7 +20,7 @@
       (let [profile (profiles/get-profile :embedding_next)]
         (is (some? profile))
         (is (= :embedding_next (:name profile)))
-        (is (= "anthropic/claude-sonnet-4-6" (:model profile)))
+        (is (= "anthropic/claude-haiku-5-5" (:model profile)))
         (is (= 20 (:max-iterations profile)))
         (is (vector? (:tools profile)))
         (is (contains? (tool-names profile) "construct_notebook_query"))
@@ -31,7 +31,7 @@
       (let [profile (profiles/get-profile :internal)]
         (is (some? profile))
         (is (= :internal (:name profile)))
-        (is (= "anthropic/claude-sonnet-4-6" (:model profile)))
+        (is (= "anthropic/claude-haiku-5-5" (:model profile)))
         (is (= 20 (:max-iterations profile)))
         (is (vector? (:tools profile)))
         ;; Should have more tools than embedding_next profile
@@ -42,7 +42,7 @@
     (testing "retrieves sql profile"
       (let [profile (profiles/get-profile :sql)]
         (is (=? {:name :sql
-                 :model "anthropic/claude-sonnet-4-6"
+                 :model "anthropic/claude-haiku-5-5"
                  :max-iterations int?
                  :required-tool-call? true}
                 profile))
@@ -53,7 +53,7 @@
         (is (some? profile))
         ;; the :name stays :nlq even when redirected to the fallback, so telemetry/recents are unaffected
         (is (= :nlq (:name profile)))
-        (is (= "anthropic/claude-sonnet-4-6" (:model profile)))
+        (is (= "anthropic/claude-haiku-5-5" (:model profile)))
         (is (= 20 (:max-iterations profile)))
         ;; In tests the library index can't answer, so :nlq is transparently served the general-search
         ;; fallback; the curated/fallback swap by availability is covered by nlq-data-discovery-fallback-test.
@@ -64,7 +64,7 @@
       (let [profile (profiles/get-profile :slackbot)]
         (is (some? profile))
         (is (= :slackbot (:name profile)))
-        (is (= "anthropic/claude-sonnet-4-6" (:model profile)))
+        (is (= "anthropic/claude-haiku-5-5" (:model profile)))
         (is (= 20 (:max-iterations profile)))
         (is (vector? (:tools profile)))
         (is (contains? (tool-names profile) "search"))
