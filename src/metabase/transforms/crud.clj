@@ -5,6 +5,7 @@
   (:require
    [clojure.string :as str]
    [malli.util :as mut]
+   [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]
@@ -13,6 +14,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.types.isa :as lib.types.isa]
+   [metabase.models.interface :as mi]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.db :as transforms.db]
@@ -20,7 +22,7 @@
    [metabase.transforms.models.transform :as transform.model]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.util :as transforms.u]
-   [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -43,6 +45,26 @@
     (throw (ex-info (:error error)
                     (assoc error
                            :status-code 400)))))
+
+(defn- target-key
+  "Where `transform` writes: its target database, schema, and table name."
+  [transform]
+  (when-let [db-id (transforms-base.i/target-db-id transform)]
+    ;; no need to resolve a nil schema to the database's default: `validate-target-schema!` rejects a nil schema
+    ;; wherever the database has schemas
+    [db-id (get-in transform [:target :schema]) (get-in transform [:target :name])]))
+
+(defn- check-target-unclaimed!
+  "Refuse a target that another transform already writes to, since one run would silently overwrite the other's table."
+  [transform]
+  (when-let [[db-id schema table-name] (target-key transform)]
+    (when-let [other (m/find-first #(and (not= (:id %) (:id transform))
+                                         (= [schema table-name] [(-> % :target :schema) (-> % :target :name)]))
+                                   (transforms.db/transform-targets-on-database db-id))]
+      (throw (ex-info (if (mi/can-read? :model/Transform (:id other))
+                        (tru "The transform ''{0}'' already writes to that table." (:name other))
+                        (tru "Another transform already writes to that table."))
+                      {:status-code 409})))))
 
 (mu/defn validate-target-schema! :- :nil
   "Require a non-blank `:target.schema` when the target database supports schemas.
@@ -191,6 +213,7 @@
                             ;; Set owner_user_id to current user if not explicitly provided
                             owner-user-id (when-not (:owner_email body)
                                             (or (:owner_user_id body) creator-id))
+                            _             (check-target-unclaimed! body)
                             transform     (first
                                            (transform.model/create-transforms!
                                             [(cond-> (assoc (select-keys body [:name :description :source :target :run_trigger
@@ -223,6 +246,8 @@
                       ;; we must validate on a full transform object
                       (check-feature-enabled! definition)
                       (check-references definition (written-parts body))
+                      (when (not= (target-key old) (target-key new))
+                        (check-target-unclaimed! new))
                       (transform.model/update-transform! id (cond-> (dissoc body :tag_ids)
                                                               (contains? body :tag_ids) (assoc :tag_ids (:tag_ids body))))
                       (api/check (not (and (not= (target-fields old) (target-fields new))
