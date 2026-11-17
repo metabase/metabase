@@ -1,6 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from "bun:test";
 
 import type { NormalizedTest } from "./contract.ts";
+import * as retry from "./fetchWithRetry.ts";
 import {
   type FailedTest,
   type GateResult,
@@ -222,25 +231,22 @@ describe("junitFailuresToFailedTests", () => {
 });
 
 describe("fetchQuarantineList", () => {
-  const originalFetch = globalThis.fetch;
   const originalLog = console.log;
   const originalError = console.error;
   const originalRepository = process.env.GITHUB_REPOSITORY;
-  let requestedUrls: string[] = [];
+  let logged: string[] = [];
 
   beforeEach(() => {
-    requestedUrls = [];
+    logged = [];
     delete process.env.GITHUB_REPOSITORY;
-    // The retry loop really sleeps between attempts. Freeze the clock so these
-    // tests exercise the production backoff (no shortened delays) while
-    // deciding for themselves when each sleep ends.
-    jest.useFakeTimers();
+    console.log = (...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    };
+    console.error = () => {};
   });
 
   afterEach(() => {
-    jest.clearAllTimers();
-    jest.useRealTimers();
-    globalThis.fetch = originalFetch;
+    mock.restore();
     console.log = originalLog;
     console.error = originalError;
     if (originalRepository === undefined) {
@@ -250,176 +256,179 @@ describe("fetchQuarantineList", () => {
     }
   });
 
-  /**
-   * Serve one canned outcome per call — a `Response` to return or an `Error` to
-   * throw — and mute the gate's logging for the duration of the test. Each
-   * requested URL is recorded in `requestedUrls`.
-   */
-  function stubFetch(outcomes: (Response | Error)[]): () => number {
-    const calls: number[] = [];
-    console.log = () => {};
-    console.error = () => {};
-    globalThis.fetch = (async (input: string | URL | Request) => {
-      requestedUrls.push(String(input));
-      const outcome = outcomes[calls.length];
-      calls.push(1);
+  function respondWith(outcome: Response | Error) {
+    return spyOn(retry, "fetchWithRetry").mockImplementation(async () => {
       if (outcome instanceof Error) {
         throw outcome;
       }
       return outcome;
-    }) as unknown as typeof fetch;
-    return () => calls.length;
+    });
   }
 
-  /**
-   * Hand the event loop a real turn. `useFakeTimers` freezes `setTimeout` but
-   * leaves `setImmediate` alone, so this is what lets the awaits inside the
-   * retry loop actually run while the clock is stopped.
-   */
-  const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve));
+  type FetchWithRetrySpy = ReturnType<typeof respondWith>;
 
-  /**
-   * Settle a `fetchQuarantineList` call on the frozen clock: let its pending
-   * awaits run, fire whichever backoff timer that parked it, and repeat until
-   * it resolves. Bounded, so a call that never settles fails loudly instead of
-   * hanging the suite.
-   */
-  async function settle<T>(pending: Promise<T>): Promise<T> {
-    let done = false;
-    void pending.then(
-      () => (done = true),
-      () => (done = true),
-    );
-    for (let pass = 0; pass < 10 && !done; pass++) {
-      await macrotask();
-      if (!done) {
-        jest.runAllTimers();
-      }
+  function requestOf(spy: FetchWithRetrySpy) {
+    const call = spy.mock.calls[0];
+    if (!call) {
+      throw new Error("fetchWithRetry was not called");
     }
-    if (!done) {
-      throw new Error("fetchQuarantineList never settled");
+    const [input, init = {}] = call;
+    return { input, init };
+  }
+
+  function shouldRetryOf(spy: FetchWithRetrySpy) {
+    const { shouldRetry } = requestOf(spy).init;
+    if (!shouldRetry) {
+      throw new Error("fetchQuarantineList passed no shouldRetry");
     }
-    return pending;
+    return shouldRetry;
   }
 
   const okList = (entries: QuarantineEntry[]) =>
     new Response(JSON.stringify({ tests: entries }), { status: 200 });
-  const errorStatus = (status: number) => new Response("", { status });
-  const econnreset = () => new Error("The socket connection was closed unexpectedly");
+  const status = (code: number) => new Response("", { status: code });
 
-  const fetchList = () =>
-    settle(
-      fetchQuarantineList({
-        baseUrl: "https://ci-conductor.example",
-        suite: "e2e",
-      }),
-    );
+  const fetchList = (opts: { secret?: string } = {}) =>
+    fetchQuarantineList({
+      baseUrl: "https://ci-conductor.example",
+      suite: "e2e",
+      ...opts,
+    });
 
-  it("requests the suite's list for metabase/metabase by default", async () => {
-    stubFetch([okList([])]);
+  it("requests the suite's list from /api/quarantine once", async () => {
+    const spy = respondWith(okList([]));
 
-    await settle(
-      fetchQuarantineList({
-        baseUrl: "https://ci-conductor.example//",
-        suite: "be tests&more",
-      }),
-    );
+    await fetchQuarantineList({
+      baseUrl: "https://ci-conductor.example//",
+      suite: "be tests&more",
+    });
 
-    expect(requestedUrls).toEqual([
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(requestOf(spy).input).toBe(
       "https://ci-conductor.example/api/quarantine?suite=be%20tests%26more&repo=metabase%2Fmetabase",
-    ]);
+    );
   });
 
   it("scopes the request to GITHUB_REPOSITORY when it is set", async () => {
     process.env.GITHUB_REPOSITORY = "metabase/other repo";
-    stubFetch([okList([])]);
+    const spy = respondWith(okList([]));
 
     await fetchList();
 
-    expect(requestedUrls).toEqual([
+    expect(requestOf(spy).input).toBe(
       "https://ci-conductor.example/api/quarantine?suite=e2e&repo=metabase%2Fother%20repo",
-    ]);
+    );
   });
 
   it("falls back to metabase/metabase when GITHUB_REPOSITORY is blank", async () => {
     process.env.GITHUB_REPOSITORY = "";
-    stubFetch([okList([])]);
+    const spy = respondWith(okList([]));
 
     await fetchList();
 
-    expect(requestedUrls).toEqual([
+    expect(requestOf(spy).input).toBe(
       "https://ci-conductor.example/api/quarantine?suite=e2e&repo=metabase%2Fmetabase",
-    ]);
+    );
   });
 
-  it("returns the list without retrying when the first call succeeds", async () => {
-    const calls = stubFetch([okList([quarantined("a")])]);
+  it("sends the secret header when given a secret", async () => {
+    const spy = respondWith(okList([]));
 
-    expect(await fetchList()).toEqual([quarantined("a")]);
-    expect(calls()).toBe(1);
+    await fetchList({ secret: "shh" });
+
+    expect(requestOf(spy).init.headers).toEqual({ "x-internal-secret": "shh" });
   });
 
-  it("retries a dropped connection and returns the list from a later attempt", async () => {
-    const calls = stubFetch([
-      econnreset(),
-      econnreset(),
-      okList([quarantined("a")]),
-    ]);
+  it("sends no secret header without a secret", async () => {
+    const spy = respondWith(okList([]));
 
-    expect(await fetchList()).toEqual([quarantined("a")]);
-    expect(calls()).toBe(3);
+    await fetchList();
+
+    expect(requestOf(spy).init.headers).toEqual({});
   });
 
-  it("gives up with null once every attempt has failed", async () => {
-    const calls = stubFetch([econnreset(), econnreset(), econnreset()]);
+  it("asks for 3 attempts, a 500ms backoff base and a 15s timeout", async () => {
+    const spy = respondWith(okList([]));
 
-    expect(await fetchList()).toBeNull();
-    expect(calls()).toBe(3);
-  });
+    await fetchList();
 
-  it("retries a 5xx", async () => {
-    const calls = stubFetch([errorStatus(502), okList([])]);
-
-    expect(await fetchList()).toEqual([]);
-    expect(calls()).toBe(2);
-  });
-
-  it("retries a 429", async () => {
-    const calls = stubFetch([errorStatus(429), okList([])]);
-
-    expect(await fetchList()).toEqual([]);
-    expect(calls()).toBe(2);
-  });
-
-  it("does not retry a 4xx — the request itself is wrong", async () => {
-    const calls = stubFetch([errorStatus(401), okList([quarantined("a")])]);
-
-    expect(await fetchList()).toBeNull();
-    expect(calls()).toBe(1);
-  });
-
-  it("waits out the backoff window before retrying, rather than hammering", async () => {
-    const calls = stubFetch([errorStatus(503), okList([])]);
-    const pending = fetchQuarantineList({
-      baseUrl: "https://ci-conductor.example",
-      suite: "e2e",
+    expect(requestOf(spy).init).toMatchObject({
+      retries: 2,
+      baseDelay: 500,
+      timeout: 15_000,
     });
+  });
 
-    await macrotask();
-    expect(calls()).toBe(1);
+  it("retries a 5xx and a 429", async () => {
+    const spy = respondWith(okList([]));
+    await fetchList();
+    const shouldRetry = shouldRetryOf(spy);
 
-    // Half-jittered backoff off a 500ms base puts the first retry somewhere in
-    // [250ms, 500ms) — early enough to keep the gate snappy, late enough to let
-    // a blip pass. Asserting the bounds holds for any jitter draw.
-    jest.advanceTimersByTime(249);
-    await macrotask();
-    expect(calls()).toBe(1);
+    for (const code of [500, 502, 503, 504, 429]) {
+      expect(shouldRetry(status(code))).toBe(true);
+    }
+  });
 
-    jest.advanceTimersByTime(251);
-    await macrotask();
-    expect(calls()).toBe(2);
+  it("does not retry a 4xx — the request itself is wrong — or a success", async () => {
+    const spy = respondWith(okList([]));
+    await fetchList();
+    const shouldRetry = shouldRetryOf(spy);
 
-    expect(await settle(pending)).toEqual([]);
+    for (const code of [200, 400, 401, 403, 404]) {
+      expect(shouldRetry(status(code))).toBe(false);
+    }
+  });
+
+  it("logs each non-ok status it is asked about, and nothing for a success", async () => {
+    const spy = respondWith(okList([]));
+    await fetchList();
+    const shouldRetry = shouldRetryOf(spy);
+
+    shouldRetry(status(200));
+    expect(logged).toEqual([]);
+
+    shouldRetry(status(502));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain(
+      "/api/quarantine?suite=e2e&repo=metabase/metabase → 502",
+    );
+    expect(logged[0]).not.toContain("ci-conductor.example");
+  });
+
+  it("returns the list", async () => {
+    respondWith(okList([quarantined("a")]));
+
+    expect(await fetchList()).toEqual([quarantined("a")]);
+  });
+
+  it("defaults to an empty list when the response omits tests", async () => {
+    respondWith(new Response(JSON.stringify({ count: 0 }), { status: 200 }));
+
+    expect(await fetchList()).toEqual([]);
+  });
+
+  it("returns null when the final response is not ok", async () => {
+    respondWith(status(503));
+
+    expect(await fetchList()).toBeNull();
+  });
+
+  it("returns null for a 4xx", async () => {
+    respondWith(status(401));
+
+    expect(await fetchList()).toBeNull();
+  });
+
+  it("returns null instead of throwing when every attempt failed", async () => {
+    respondWith(new Error("The socket connection was closed unexpectedly"));
+
+    expect(await fetchList()).toBeNull();
+  });
+
+  it("returns null instead of throwing when the body is not JSON", async () => {
+    respondWith(new Response("<html>", { status: 200 }));
+
+    expect(await fetchList()).toBeNull();
   });
 });
 
