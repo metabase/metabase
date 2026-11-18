@@ -130,6 +130,11 @@
   [pulse-channel-id :- ms/PositiveInt]
   (t2/select-one-fn :pulse_id :model/PulseChannel :id [:auto/param pulse-channel-id]))
 
+(mu/defn alert
+  "The Pulse with `pulse-id` if it is an alert, or nil."
+  [pulse-id :- ::lib.schema.id/pulse]
+  (t2/select-one :model/Pulse, :id pulse-id, :alert_condition [:not= nil]))
+
 (mu/defn unarchived-pulse
   "The unarchived Pulse with `pulse-id`, or nil."
   [pulse-id :- ::lib.schema.id/pulse]
