@@ -3,6 +3,8 @@
   maps in the shape of its tables: the Notification columns, `:payload` (a card notification's settings),
   `:subscriptions`, and `:handlers`, each with `:recipients` and an optional inline `:template` or `:channel`."
   (:require
+   ;; registers the dashboard schema that the card schema refers to, which [[StoredNotification]] builds at load
+   [metabase.dashboards.schema]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
    [metabase.util.i18n :refer [tru]]
