@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -22,7 +23,8 @@
    :schedule_type "daily"
    :schedule_hour 12
    :enabled       true
-   :recipients    []})
+   ;; an email destination needs a recipient
+   :recipients    [{:email "subscriber@example.com"}]})
 
 (defn- rows-since [before]
   (t2/select [:model/AuditLog :topic :model :model_id :user_id :details] :id [:> before] {:order-by [[:id :asc]]}))
@@ -42,7 +44,7 @@
           (testing "creating a subscription stores subscription-create only"
             (is (=? [{:topic :subscription-create :model "Pulse" :model_id pulse-id :user_id rasta
                       :details {:archived false :name "Subscription" :dashboard_id dashboard-id :parameters []
-                                :channel ["email"] :schedule ["daily"] :recipients [[]]}}]
+                                :channel ["email"] :schedule ["daily"] :recipients [[{:email "subscriber@example.com"}]]}}]
                     (rows-since before))))
           (testing "changing the pulse, its channels and their recipients stores one row"
             (let [before (max-id)]
@@ -90,7 +92,9 @@
                    :model/PulseChannel _ {:pulse_id alert-id :channel_type :email :schedule_type :daily :schedule_hour 1}]
       (let [before (max-id)]
         (mt/with-current-user (mt/user->id :rasta)
-          (t2/update! :model/Pulse :id alert-id {:alert_first_only true}))
+          (u.rec/with-unproven-write [:model/Pulse]
+            "test: the act; no writer of an alert's columns passes a sealed value"
+            (t2/update! :model/Pulse :id alert-id {:alert_first_only true})))
         (is (=? [{:topic :alert-update :model "Card" :model_id alert-id :user_id (mt/user->id :rasta)
                   :details {:name "Alerted card" :card_id card-id :channel ["email"]}}]
                 (rows-since before)))))))

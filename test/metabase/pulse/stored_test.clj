@@ -56,9 +56,9 @@
     (testing "the name is not blank"
       (is (= [400 "The subscription needs a name."] (refusal (assoc pulse :name " ")))))
     (testing "the channel type is known"
-      (is (= [400 "A destination has an unknown type."] (refusal (with :channel_type "pigeon")))))
+      (is (=? [400 #"channel_type"] (refusal (with :channel_type "pigeon")))))
     (testing "the schedule type is known"
-      (is (= [400 "A schedule has an unknown type."] (refusal (with :schedule_type "yearly")))))
+      (is (=? [400 #"schedule_type"] (refusal (with :schedule_type "yearly")))))
     (testing "the schedule has the fields its type needs"
       (is (= [400 "The schedule is missing a field its type needs."] (refusal (with :schedule_type "weekly"))))
       (is (nil? (refusal (assoc pulse :channels [(assoc channel :schedule_type "weekly" :schedule_day "mon")])))))))

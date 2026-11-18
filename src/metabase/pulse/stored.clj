@@ -49,8 +49,6 @@
                             [:recipients {:optional true}
                              [:sequential (row-schema :recipient ::pulse.schema/pulse-channel-recipient)]])]]))
 
-(def ^:private schedule-types #{:hourly :daily :weekly :monthly})
-
 (defn- owns-recipients?
   "Whether a channel of `channel-type` owns its recipient rows and its raw addresses: true only for a type that allows
   recipients."
@@ -68,19 +66,11 @@
     "the name is not blank"
     (not (str/blank? (:name pulse))))
 
-  (channel-types-known []
-    "each channel's type is known"
-    (every? #(contains? pulse-channel/channel-types (keyword (:channel_type %))) (:channels pulse)))
-
-  (schedule-types-known []
-    "each channel's schedule type is known"
-    (every? #(contains? schedule-types (keyword (:schedule_type %))) (:channels pulse)))
-
-  (schedule-valid [schedule-types-known]
+  (schedule-valid []
     "the schedule has the fields its type needs"
     (every? pulse.schema/schedule-fits-type? (:channels pulse)))
 
-  (recipients-where-owned [channel-types-known]
+  (recipients-where-owned []
     "a channel holds recipients exactly when its type owns recipient rows"
     (every? recipients-where-owned? (:channels pulse))))
 
@@ -187,7 +177,5 @@
   (merge (u.rec/shape-messages [DashboardSync SyncedCards])
          {::pulse                (fn [data] (tru "Invalid subscription: {0}" (u.rec/explanation-text data)))
           ::name-not-blank       (fn [_] (tru "The subscription needs a name."))
-          ::channel-types-known  (fn [_] (tru "A destination has an unknown type."))
-          ::schedule-types-known (fn [_] (tru "A schedule has an unknown type."))
           ::schedule-valid       (fn [_] (tru "The schedule is missing a field its type needs."))
           ::recipients-where-owned (fn [_] (tru "A destination''s recipients do not fit its type."))}))

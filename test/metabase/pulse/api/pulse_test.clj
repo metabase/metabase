@@ -1818,18 +1818,19 @@
   fixture."
   [[:rename           (fn [_] {:name "Renamed"})]
    [:archive          (fn [_] {:archived true})]
-   [:add-recipient    (fn [{:keys [recipient-id new-recipient-id]}]
+   [:add-recipient    (fn [{:keys [recipient-id second-recipient-id new-recipient-id]}]
                         {:channels [{:enabled       true
                                      :channel_type  "email"
                                      :schedule_type "daily"
                                      :schedule_hour 8
-                                     :recipients    [{:id recipient-id} {:id new-recipient-id}]}]})]
-   [:remove-recipient (fn [_]
+                                     :recipients    [{:id recipient-id} {:id second-recipient-id} {:id new-recipient-id}]}]})]
+   ;; an email destination keeps at least one recipient, so the removal leaves one
+   [:remove-recipient (fn [{:keys [recipient-id]}]
                         {:channels [{:enabled       true
                                      :channel_type  "email"
                                      :schedule_type "daily"
                                      :schedule_hour 8
-                                     :recipients    []}]})]
+                                     :recipients    [{:id recipient-id}]}]})]
    [:readable-card    (fn [{:keys [readable-card-id]}]
                         {:cards [{:id readable-card-id :include_csv false :include_xls false :dashboard_card_id nil}]})]
    [:unreadable-card  (fn [{:keys [unreadable-card-id]}]
@@ -1840,7 +1841,7 @@
                         {:collection_id read-only-collection-id})]])
 
 (defn- do-with-update-fixture!
-  "Call `(f ids)` with a pulse created by rasta in a collection All Users can write, one recipient, and the other
+  "Call `(f ids)` with a pulse created by rasta in a collection All Users can write, two recipients, and the other
   collections and cards the attempts of [[update-attempts]] refer to."
   [f]
   (mt/with-non-admin-groups-no-root-collection-perms
@@ -1860,13 +1861,16 @@
                                                                    :schedule_type "daily"
                                                                    :schedule_hour 8}
                    :model/PulseChannelRecipient _                 {:pulse_channel_id channel-id
-                                                                   :user_id (mt/user->id :lucky)}]
+                                                                   :user_id (mt/user->id :lucky)}
+                   :model/PulseChannelRecipient _                 {:pulse_channel_id channel-id
+                                                                   :user_id (mt/user->id :crowberto)}]
       (auth-identity/set-password! other-id "p@ssw0rd-Test-1234")
       (doseq [id [collection-id writable-collection-id]]
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) id))
       (perms/grant-collection-read-permissions! (perms-group/all-users) read-only-collection-id)
       (f {:pulse-id                pulse-id
           :recipient-id            (mt/user->id :lucky)
+          :second-recipient-id     (mt/user->id :crowberto)
           :new-recipient-id        new-recipient-id
           :credentials             {:admin     (mt/user->credentials :crowberto)
                                     :creator   (mt/user->credentials :rasta)
