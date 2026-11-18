@@ -26,6 +26,7 @@
    [metabase.app-db.custom-migrations.metrics-v2 :as metrics-v2]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
    [metabase.app-db.custom-migrations.reserve-at-symbol-user-attributes :as reserve-at-symbol-user-attributes]
+   [metabase.app-db.custom-migrations.sandbox-rollback :as sandbox-rollback]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
    [metabase.app-db.quartz]
    [metabase.app-db.setting :as mdb.setting]
@@ -2351,3 +2352,7 @@
     (t2/query {:update :dashboardcard_series
                :set    {:position position}
                :where  [:= :id id]})))
+
+(define-reversible-migration BlockSandboxesWithoutSourceQuestionOnRollback
+  nil
+  (sandbox-rollback/block-sandboxes-without-source-question!))

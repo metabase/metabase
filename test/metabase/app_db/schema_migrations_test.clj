@@ -5786,3 +5786,121 @@
       (testing "worktree view shows data_layer of table"
         (is (= "final"
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest sandbox-source-question-set-null-test
+  (testing "e9kgvh..qd3wz8: deleting a source question leaves its sandbox; rollback blocks a sandbox left without one"
+    (impl/test-migrations ["e9kgvh" "qd3wz8"] [migrate!]
+      (let [user-id     (t2/insert-returning-pk! :core_user {:first_name    "Sandbox"
+                                                             :last_name     "Admin"
+                                                             :email         (mt/random-email)
+                                                             :entity_id     (u/generate-nano-id)
+                                                             :date_joined   [:now]
+                                                             :password      "password"
+                                                             :password_salt "salt"})
+            db-id       (t2/insert-returning-pk! :metabase_database {:name       "Sandboxed DB"
+                                                                     :engine     "h2"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+            table!      (fn [table-name]
+                          (t2/insert-returning-pk! :metabase_table {:active       true
+                                                                    :db_id        db-id
+                                                                    :schema       "PUBLIC"
+                                                                    :name         table-name
+                                                                    :display_name table-name
+                                                                    :created_at   [:now]
+                                                                    :updated_at   [:now]}))
+            sandboxed   (table! "sandboxed")
+            other       (table! "other")
+            card!       (fn []
+                          (t2/insert-returning-pk! :report_card {:name                   "Source question"
+                                                                 :entity_id              (u/generate-nano-id)
+                                                                 :display                "table"
+                                                                 :dataset_query          "{}"
+                                                                 :visualization_settings "{}"
+                                                                 :creator_id             user-id
+                                                                 :database_id            db-id
+                                                                 :created_at             [:now]
+                                                                 :updated_at             [:now]}))
+            group!      (fn []
+                          (let [group-id (t2/insert-returning-pk! :permissions_group {:name      (mt/random-name)
+                                                                                      :entity_id (u/generate-nano-id)})]
+                            (t2/insert! :data_permissions
+                                        (concat
+                                         (for [[table-id value] {sandboxed "sandboxed", other "unrestricted"}]
+                                           {:group_id   group-id
+                                            :perm_type  "perms/view-data"
+                                            :db_id      db-id
+                                            :schema_name "PUBLIC"
+                                            :table_id   table-id
+                                            :perm_value value})
+                                         [{:group_id   group-id
+                                           :perm_type  "perms/create-queries"
+                                           :db_id      db-id
+                                           :perm_value "query-builder"}
+                                          {:group_id   group-id
+                                           :perm_type  "perms/download-results"
+                                           :db_id      db-id
+                                           :perm_value "one-million-rows"}]))
+                            group-id))
+            sandbox!    (fn [group-id row]
+                          (t2/insert-returning-pk! :sandboxes (merge {:group_id             group-id
+                                                                      :table_id             sandboxed
+                                                                      :attribute_remappings "{}"}
+                                                                     row)))
+            perms       (fn [group-id]
+                          (into {}
+                                (map (juxt (juxt :perm_type :table_id) :perm_value))
+                                (t2/select :data_permissions :group_id group-id)))
+            db-group!   (fn []
+                          (let [group-id (t2/insert-returning-pk! :permissions_group {:name      (mt/random-name)
+                                                                                      :entity_id (u/generate-nano-id)})]
+                            (t2/insert! :data_permissions
+                                        (for [[perm-type value] {"perms/view-data"        "unrestricted"
+                                                                 "perms/create-queries"   "query-builder"
+                                                                 "perms/download-results" "one-million-rows"}]
+                                          {:group_id group-id, :perm_type perm-type, :db_id db-id, :perm_value value}))
+                            group-id))
+            kept-card   (card!)
+            gone-card   (card!)
+            kept-group  (group!)
+            gone-group  (group!)
+            attr-group  (group!)
+            failed-group (db-group!)
+            kept        (sandbox! kept-group {:card_id kept-card, :dataset_query "{}", :conversion_state "closed"})
+            orphaned    (sandbox! gone-group {:card_id gone-card, :dataset_query "{}", :conversion_state "closed"})
+            attr-only   (sandbox! attr-group {:conversion_state "closed"})
+            failed      (sandbox! failed-group {:conversion_state "failed"})
+            kept-perms  (perms kept-group)]
+        (migrate!)
+        (testing "deleting a source question leaves its sandbox, without a source question"
+          (t2/delete! :report_card :id gone-card)
+          (is (=? {:card_id nil} (t2/select-one :sandboxes :id orphaned))))
+        (testing "rollback"
+          (migrate! :down 64)
+          (testing "removes a sandbox with a sandbox query and no source question, blocking its group's access"
+            (is (not (t2/exists? :sandboxes :id orphaned)))
+            (is (= {["perms/view-data" sandboxed]        "blocked"
+                    ["perms/view-data" other]            "unrestricted"
+                    ["perms/create-queries" sandboxed]   "no"
+                    ["perms/create-queries" other]       "query-builder"
+                    ["perms/download-results" sandboxed] "no"
+                    ["perms/download-results" other]     "one-million-rows"}
+                   (perms gone-group))))
+          (testing "removes a failed conversion with no source question, blocking access at table level"
+            (is (not (t2/exists? :sandboxes :id failed)))
+            (is (= {["perms/view-data" sandboxed]        "blocked"
+                    ["perms/view-data" other]            "unrestricted"
+                    ["perms/create-queries" sandboxed]   "no"
+                    ["perms/create-queries" other]       "query-builder"
+                    ["perms/download-results" sandboxed] "no"
+                    ["perms/download-results" other]     "one-million-rows"}
+                   (perms failed-group))))
+          (testing "keeps a sandbox whose source question exists, and its group's access"
+            (is (t2/exists? :sandboxes :id kept))
+            (is (= kept-perms (perms kept-group))))
+          (testing "keeps an attribute-only sandbox"
+            (is (t2/exists? :sandboxes :id attr-only)))
+          (testing "deleting a source question deletes its sandbox again"
+            (t2/delete! :report_card :id kept-card)
+            (is (not (t2/exists? :sandboxes :id kept)))))))))
