@@ -666,7 +666,9 @@
            "Sandboxes"
            (mt/user-http-request :crowberto :put 402 "permissions/graph"
                                  (assoc (data-perms.graph/api-graph)
-                                        :sandboxes [{:group_id group-id, :table_id table-id, :card_id 1}]))))))))
+                                        :sandboxes [{:group_id      group-id
+                                                     :table_id      table-id
+                                                     :dataset_query nil}]))))))))
 
 (deftest update-perms-graph-blocked-view-data-test
   (testing "PUT /api/permissions/graph"

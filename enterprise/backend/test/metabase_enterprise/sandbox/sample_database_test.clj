@@ -102,25 +102,27 @@
   (testing "docs/permissions/row-and-column-security-examples.md — 'Custom example 2: Filtering rows and columns'"
     (do-with-sample-database
      (fn [db]
-       (let [orders-id (table-id db "ORDERS")]
+       (let [orders-id (table-id db "ORDERS")
+             ;; "Create a SQL question with a variable" selecting a subset of columns, WHERE user_id = {{user_id}}.
+             query     {:database (:id db)
+                        :type     :native
+                        :native   {:query         (str "SELECT id, created_at, product_id, quantity, total, user_id "
+                                                       "FROM orders WHERE user_id = {{user_id}}")
+                                   :template-tags {"user_id" {:name         "user_id"
+                                                              :display-name "User ID"
+                                                              :type         :number}}}}]
          (mt/with-temp
            [:model/PermissionsGroup           group {:name "Customers"}
             :model/User                        user  {:login_attributes {"user_id" cloyd-user-id}}
             :model/PermissionsGroupMembership  _     {:group_id (:id group) :user_id (:id user)}
-            ;; "Create a SQL question with a variable" selecting a subset of columns, WHERE user_id = {{user_id}}.
-            :model/Card {card-id :id} {:database_id (:id db)
-                                       :dataset_query
-                                       {:database (:id db)
-                                        :type     :native
-                                        :native   {:query (str "SELECT id, created_at, product_id, quantity, total, user_id "
-                                                               "FROM orders WHERE user_id = {{user_id}}")
-                                                   :template-tags {"user_id" {:name         "user_id"
-                                                                              :display-name "User ID"
-                                                                              :type         :number}}}}}
-            ;; "Use a saved question to create a custom view" + map {{user_id}} to the user_id attribute.
+            :model/Card {card-id :id} {:database_id (:id db), :dataset_query query}
+            ;; "Use a saved question to create a custom view" copies its query into the sandbox, and maps
+            ;; {{user_id}} to the user_id attribute.
             :model/Sandbox _ {:group_id             (:id group)
                               :table_id             orders-id
                               :card_id              card-id
+                              :dataset_query        query
+                              :conversion_state     :closed
                               :attribute_remappings {"user_id" [:variable [:template-tag "user_id"]]}}]
            (mt/with-no-data-perms-for-all-users!
              (data-perms/set-database-permission! group (:id db) :perms/view-data :unrestricted)

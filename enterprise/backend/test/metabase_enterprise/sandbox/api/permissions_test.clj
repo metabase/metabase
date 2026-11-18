@@ -183,16 +183,22 @@
   (testing "PUT /api/permissions/graph in OSS preserves stored EE sandbox config on rows it never surfaces"
     (mt/with-model-cleanup [:model/Sandbox]
       (mt/with-temp [:model/PermissionsGroup {gid :id} {}
-                     :model/Card {cid1 :id} {}
-                     :model/Card {cid2 :id} {}]
+                     :model/Card {cid1 :id} {:dataset_query (mt/mbql-query orders)}
+                     :model/Card {cid2 :id} {:dataset_query (mt/mbql-query people)}]
         (mt/with-premium-features #{:advanced-permissions :sandboxes}
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
            (-> (data-perms.graph/api-graph)
                (assoc-in [:groups gid (mt/id) :view-data]
                          {"PUBLIC" {(mt/id :orders) :sandboxed (mt/id :people) :sandboxed}})
-               (assoc :sandboxes [{:table_id (mt/id :orders) :group_id gid :card_id cid1 :attribute_remappings {"foo" 1}}
-                                  {:table_id (mt/id :people) :group_id gid :card_id cid2 :attribute_remappings {"foo" 1}}]))))
+               (assoc :sandboxes [{:table_id             (mt/id :orders)
+                                   :group_id             gid
+                                   :source_question_id   cid1
+                                   :attribute_remappings {"foo" 1}}
+                                  {:table_id             (mt/id :people)
+                                   :group_id             gid
+                                   :source_question_id   cid2
+                                   :attribute_remappings {"foo" 1}}]))))
         (mt/with-premium-features #{}
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
@@ -232,7 +238,9 @@
                 sandbox-venues (fn [graph]
                                  (-> graph
                                      (assoc-in [:groups gid (mt/id) :view-data] (venues-sandboxed-view-data))
-                                     (assoc :sandboxes [{:table_id (mt/id :venues) :group_id gid :card_id cid}])))]
+                                     (assoc :sandboxes [{:table_id           (mt/id :venues)
+                                                         :group_id           gid
+                                                         :source_question_id cid}])))]
             (perms/set-database-permission! gid (mt/id) :perms/create-queries :query-builder)
             (testing "when the sandbox and native access are granted in the same request"
               (is (= native-with-sandbox-error

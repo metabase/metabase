@@ -7,8 +7,7 @@
    [metabase-enterprise.sandbox.query-processor.middleware.sandboxing :as sandboxing]
    [metabase.api.common :as api]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
-   [metabase.warehouse-schema.models.field :as field]
-   [toucan2.core :as t2]))
+   [metabase.warehouse-schema.models.field :as field]))
 
 (comment api/keep-me)
 
@@ -32,9 +31,7 @@
         (sandboxing/assert-one-sandbox-per-table sandboxes)
         ;; there should be only one gtap per table and we only need one table here
         ;; see docs in [[metabase.permissions.models.permissions]] for more info
-        (let [sandbox (first sandboxes)]
-          (cond-> sandbox
-            (sandbox/reads-card? sandbox) (t2/hydrate :card)))))))
+        (first sandboxes)))))
 
 (defn- attributes-for-fingerprint
   [native? attribute-remappings]
@@ -45,9 +42,8 @@
                  [k (get login-attributes k)])))))
 
 (defn- field->sandbox-attributes-for-current-user
-  "The sandbox fingerprint of the current user for `field`'s table: `[sandbox-id content-hash attributes]`, or
-  `[card-id card-updated-at attributes]` for a sandbox still read through its card. Nil when the sandbox has no
-  content hash.
+  "The sandbox fingerprint of the current user for `field`'s table: `[sandbox-id content-hash attributes]`. Nil for a
+  sandbox that failed conversion.
 
   The query processor applies *every* attribute remapping when it runs the sandboxed query —
   including remappings whose target is a column of a joined table, or a column referenced by
@@ -90,7 +86,7 @@
 
 (defenterprise sandbox-token-for-table
   "The sandbox fingerprint of the current user on `table-id` (see [[field->sandbox-attributes-for-current-user]]),
-  its second element, a content hash or a card's `:updated_at`, as a string, which
+  its second element, the content hash, as a string, which
   [[metabase.permissions.data-access-token]] digests before anything stores it, read from the same enforced sandboxes
   and attributes as the FieldValues cache without reading the Table: nil when no sandbox is enforced for them there,
   and a user-scoped indeterminate token, never nil, when one is enforced but its attributes are not found."

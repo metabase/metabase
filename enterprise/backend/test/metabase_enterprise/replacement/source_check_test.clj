@@ -102,10 +102,6 @@
         (is (false? (:success result)))
         (is (some #{:affects-gtap-policies} (:errors result)))))))
 
-(defn- delete-source-question! [sandbox-id card-id]
-  (t2/update! :model/Sandbox :id sandbox-id {:card_id nil})
-  (t2/delete! :model/Card :id card-id))
-
 (defn- affects-sandboxes? [old-table-kw new-table-kw]
   (boolean (some #{:affects-gtap-policies}
                  (:errors (replacement.source-check/check-replace-source
@@ -122,14 +118,14 @@
       (testing query-type
         (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
                        :model/Card             {card-id :id}    {:dataset_query query}
-                       :model/Sandbox          {sandbox-id :id} {:table_id         (mt/id :venues)
-                                                                 :group_id         group-id
-                                                                 :card_id          card-id
-                                                                 :dataset_query    query
-                                                                 :conversion_state :closed}]
+                       :model/Sandbox          _ {:table_id         (mt/id :venues)
+                                                  :group_id         group-id
+                                                  :card_id          card-id
+                                                  :dataset_query    query
+                                                  :conversion_state :closed}]
           (is (affects-sandboxes? :categories :users))
           (testing "and still after its source question is deleted"
-            (delete-source-question! sandbox-id card-id)
+            (t2/delete! :model/Card :id card-id)
             (is (affects-sandboxes? :categories :users)))
           (testing "a table no sandbox query reads is not affected"
             (is (not (affects-sandboxes? :checkins :users)))))))))

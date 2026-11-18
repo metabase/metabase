@@ -24,13 +24,11 @@
    [metabase.lib.schema.util :as lib.schema.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
-   [metabase.queries.models.card :as queries.card]
    [metabase.query-processor :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.util :as qp.util]
-   [metabase.query-processor.util.persisted-cache :as qp.persisted]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -178,34 +176,6 @@
                       {:query query}
                       e)))))
 
-(mu/defn card-id->underlying-query :- ::lib.schema/query
-  "Return the source query info for Card with `card-id`. Pass true as the optional second arg `log?` to enable
-  logging. (The circularity check calls this and will print more than desired)"
-  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   card-id               :- ::lib.schema.id/card]
-  (let [;; todo: we need to cache this. We are running this in preprocess, compile, and then again
-        card           (or (lib.metadata/card metadata-providerable card-id)
-                           (throw (ex-info (tru "Card {0} does not exist." card-id)
-                                           {:card-id card-id})))
-        persisted-info (:lib/persisted-info card)
-        persisted?     (qp.persisted/can-substitute? card persisted-info)
-        query          (lib/card->underlying-query metadata-providerable card)]
-    (log/debugf "Fetched query from Card %s" card-id)
-    (cond-> query
-      ;; This will be applied, if still appropriate, by the persistence middleware
-      persisted?
-      (assoc :persisted-info/native
-             (qp.persisted/persisted-info-native-query
-              (u/the-id (lib.metadata/database metadata-providerable))
-              persisted-info)))))
-
-(mu/defn- card-sandbox->query :- ::lib.schema/query
-  [metadata-providerable          :- ::lib.schema.metadata/metadata-providerable
-   {card-id :card_id :as sandbox} :- ::sandbox]
-  (update (card-id->underlying-query metadata-providerable card-id)
-          :parameters
-          concat
-          (sandbox->parameters metadata-providerable sandbox)))
 (def ^:private passed-through-sources
   #{:source/previous-stage :source/native :source/card})
 
@@ -273,8 +243,8 @@
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
-(defn- check-not-failed-conversion [{state :conversion_state, sandbox-id :id, table-id :table_id}]
-  (when (= state :failed)
+(defn- check-not-failed-conversion [{sandbox-id :id, table-id :table_id, :as sandbox}]
+  (when (sandbox/failed-conversion? sandbox)
     (throw (ex-info (tru "Ask your admin for help - there is a problem with permissions configuration.")
                     {:type       qp.error-type/bad-configuration
                      :sandbox-id sandbox-id
@@ -282,19 +252,12 @@
 
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
-  [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
-   {card-id :card_id, :as sandbox} :- ::sandbox]
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   sandbox               :- ::sandbox]
   (check-not-failed-conversion sandbox)
-  (-> (cond
-        (seq (:dataset_query sandbox))
+  (-> (if (seq (:dataset_query sandbox))
         (ensure-native-queries-have-metadata (stored-sandbox->query metadata-providerable sandbox)
                                              #(sandbox/update-sandboxes! [{:id (:id sandbox), :result_metadata %}]))
-
-        card-id
-        (ensure-native-queries-have-metadata (card-sandbox->query metadata-providerable sandbox)
-                                             #(queries.card/update-cards! [{:id card-id, :result_metadata %}] {:writer :sync}))
-
-        :else
         (table-sandbox->query metadata-providerable sandbox))
       (assoc-in [:middleware :disable-remaps?] true)
       preprocess-query))

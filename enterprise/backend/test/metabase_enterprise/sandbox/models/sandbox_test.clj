@@ -31,13 +31,6 @@
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
-(defn- create-and-delete-sandbox!
-  "Create `sandbox` through [[sandboxes/create-sandboxes!]], delete it again, and return `:ok`."
-  [sandbox]
-  (let [[{sandbox-id :id}] (sandboxes/create-sandboxes! [sandbox])]
-    (t2/delete! :model/Sandbox :id sandbox-id)
-    :ok))
-
 (deftest disallow-changing-table-id-test
   (testing "You can't change the table_id of a sandbox after it has been created."
     (mt/with-temp [:model/Sandbox gtap {:table_id (mt/id :venues)
@@ -73,26 +66,6 @@
       (is (= {"cat" (mt/id :venues :category_id)}
              (t2/select-one-fn :attribute_remappings :model/Sandbox :id sandbox-id))))))
 
-(deftest card-columns-checked-only-when-card-changes-test
-  (testing "an update checks the sandbox Card's columns against the Table only when it sets the Card"
-    (let [mp    (mt/metadata-provider)
-          query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
-      (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
-                     :model/Card             {card-id :id}  {:dataset_query   query
-                                                             :result_metadata (qp.preprocess/query->expected-cols query)}
-                     :model/Card             {other-id :id} {:dataset_query   query
-                                                             :result_metadata (qp.preprocess/query->expected-cols query)}
-                     :model/Sandbox          {sandbox-id :id} {:table_id (mt/id :venues) :group_id group-id :card_id card-id}]
-        (let [checks (atom 0)]
-          (mt/with-dynamic-fn-redefs [sandboxes/table-field-names->cols (let [f (mt/original-fn #'sandboxes/table-field-names->cols)]
-                                                                          (fn [database-id table-id] (swap! checks inc) (f database-id table-id)))]
-            (sandboxes/update-sandboxes! [{:id sandbox-id :attribute_remappings {"cat" "CATEGORY_ID"}}])
-            (is (= 0 @checks))
-            (sandboxes/update-sandboxes! [{:id sandbox-id :card_id card-id}])
-            (is (= 0 @checks))
-            (sandboxes/update-sandboxes! [{:id sandbox-id :card_id other-id}])
-            (is (= 1 @checks))))))))
-
 (deftest insert-removes-native-access-of-each-group-test
   (mt/with-temp [:model/PermissionsGroup {group-1 :id} {}
                  :model/PermissionsGroup {group-2 :id} {}
@@ -115,24 +88,28 @@
       (finally
         (t2/delete! :model/Sandbox :group_id [:in #{group-1 group-2 group-3}])))))
 
+(defn- save-sandbox-write! [write]
+  (mt/with-model-cleanup [:model/Sandbox]
+    (-> (lib/normalize ::sandbox.schema/sandbox.write write)
+        sandboxes/prepare-sandbox-write
+        sandboxes/save-prepared-sandbox-write!)
+    :ok))
+
+(defn- create-sandbox-with-query! [query]
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
+    (save-sandbox-write! {:table_id      (mt/id :venues)
+                          :group_id      group-id
+                          :dataset_query query})))
+
+(defn- update-sandbox-with-query! [query]
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                 :model/Sandbox          gtap           {:table_id (mt/id :venues), :group_id group-id}]
+    (save-sandbox-write! {:id (:id gtap), :dataset_query query})))
+
 (deftest disallow-queries-that-add-columns-test
   (testing "Don't allow saving a Sandboxing query that contains columns not in the Table it replaces (#13715)"
-    (doseq [[msg f] {"Create a new GTAP"
-                     (fn [query]
-                       (mt/with-temp [:model/Card card {:dataset_query   query
-                                                        :result_metadata (qp.preprocess/query->expected-cols query)}]
-                         (create-and-delete-sandbox! {:table_id (mt/id :venues)
-                                                      :group_id (u/the-id (perms-group/all-users))
-                                                      :card_id  (:id card)})))
-
-                     "Update an existing GTAP"
-                     (fn [query]
-                       (mt/with-temp [:model/Card                   card {:dataset_query   query
-                                                                          :result_metadata (qp.preprocess/query->expected-cols query)}
-                                      :model/Sandbox gtap {:table_id (mt/id :venues)
-                                                           :group_id (u/the-id (perms-group/all-users))}]
-                         (sandboxes/update-sandboxes! [{:id (:id gtap) :card_id (:id card)}])
-                         :ok))
+    (doseq [[msg f] {"Create a new GTAP"      create-sandbox-with-query!
+                     "Update an existing GTAP" update-sandbox-with-query!
 
                      "Update query for Card associated with an existing GTAP"
                      (fn [query]
@@ -159,24 +136,16 @@
 (deftest disallow-queries-that-change-types-test
   (testing "Don't allow saving a Sandboxing query that changes the type of a column vs. the type in the Table it replaces (#13715)"
     (mt/with-premium-features #{:sandboxes}
-      (doseq [[msg f] {"Create a new GTAP"
-                       (fn [metadata]
-                         (mt/with-temp [:model/Card card {:dataset_query   (mt/mbql-query venues)
-                                                          :result_metadata metadata}]
-                           (create-and-delete-sandbox! {:table_id (mt/id :venues)
-                                                        :group_id (u/the-id (perms-group/all-users))
-                                                        :card_id  (:id card)})))
-
-                       "Update an existing GTAP"
-                       (fn [metadata]
-                         (mt/with-temp [:model/Card                   card {:dataset_query   (mt/mbql-query venues)
-                                                                            :result_metadata metadata}
-                                        :model/Sandbox gtap {:table_id (mt/id :venues)
-                                                             :group_id (u/the-id (perms-group/all-users))}]
-                           (sandboxes/update-sandboxes! [{:id (:id gtap) :card_id (:id card)}])
-                           :ok))
-
-                       "Update query for Card associated with an existing GTAP"
+      (doseq [[msg f] {"Create a new GTAP"      create-sandbox-with-query!
+                       "Update an existing GTAP" update-sandbox-with-query!}]
+        (testing (str "\n" msg "\n")
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"Sandbox Questions can't return columns that have different types than the Table they are sandboxing"
+               (f (mt/native-query {:query "SELECT 'not a number' AS ID FROM VENUES"}))))
+          (testing "type changes to a descendant type = ok"
+            (is (= :ok (f (mt/native-query {:query "SELECT CAST(ID AS BIGINT) AS ID FROM VENUES"})))))))
+      (doseq [[msg f] {"Update query for Card associated with an existing GTAP"
                        (fn [metadata]
                          (mt/with-temp [:model/Card                   card {:dataset_query   (mt/mbql-query venues)
                                                                             :result_metadata (qp.preprocess/query->expected-cols (mt/mbql-query venues))}
@@ -616,10 +585,16 @@
                 (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg
                                       (update-check :model/Measure measure {:definition (sum-of-price 2)})))))))))))
 
-(deftest non-admin-cannot-rewrite-a-policy-snippet-through-the-api-test
-  (testing "SEC-1094: a non-admin with native access to an unrelated Database only cannot rewrite a policy snippet"
-    (mt/with-temp [:model/NativeQuerySnippet snippet {:content "ID = 1"}]
-      (met/with-gtaps! {:gtaps {:venues {:query (snippet-query snippet)}}}
+(defn- copy-source-question! [group card-id]
+  (let [sandbox-id (t2/select-one-pk :model/Sandbox :table_id (mt/id :venues) :group_id (:id group))]
+    (mt/user-http-request :crowberto :put 200 (str "mt/gtap/" sandbox-id) {:source_question_id card-id})))
+
+(deftest non-admin-may-rewrite-a-former-policy-snippet-through-the-api-test
+  (testing "SEC-1094: a non-admin may rewrite a snippet a sandbox query was copied from, and the sandbox is unchanged"
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (mt/with-temp [:model/NativeQuerySnippet snippet {:content "ID = 1"}
+                     :model/Card               card    {:dataset_query (snippet-query snippet)}]
+        (copy-source-question! &group (:id card))
         (mt/with-temp [:model/Database                  other-db {}
                        :model/PermissionsGroup          editors  {}
                        :model/User                      editor   {}
@@ -629,10 +604,9 @@
           (letfn [(sandboxed-row-count []
                     (count (mt/rows (mt/user-http-request :rasta :post 202 "dataset" (mt/mbql-query venues)))))]
             (is (= 1 (sandboxed-row-count)))
-            (is (= forbidden-message
-                   (mt/user-http-request editor :put 403 (str "native-query-snippet/" (:id snippet))
-                                         {:content "1 = 1"})))
-            (is (= "ID = 1" (t2/select-one-fn :content :model/NativeQuerySnippet :id (:id snippet))))
+            (is (= "1 = 1"
+                   (:content (mt/user-http-request editor :put 200 (str "native-query-snippet/" (:id snippet))
+                                                   {:content "1 = 1"}))))
             (is (= 1 (sandboxed-row-count)))))))))
 
 (defn- api-venues-col
@@ -651,53 +625,50 @@
 (defn- sandboxed-venues-field-names []
   (mapv :name (:fields (mt/user-http-request :rasta :get 200 (str "table/" (mt/id :venues) "/query_metadata")))))
 
-(deftest non-admin-cannot-widen-a-policy-card-column-allow-list-through-the-api-test
-  (testing "a non-admin who curates the policy Card cannot widen the sandbox's column allow-list via :result_metadata"
-    (mt/with-premium-features #{:sandboxes}
-      (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
-        (perms/grant-collection-readwrite-permissions! (:id &group) collection/root-collection)
-        (let [card-id  (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues) :group_id (:id &group))
-              original (t2/select-one-fn :result_metadata :model/Card :id card-id)
-              latitude (api-venues-col "LATITUDE")]
+(defn- with-former-policy-card! [f]
+  (mt/with-premium-features #{:sandboxes}
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (mt/with-temp [:model/Card {card-id :id} (let [query (sbx.tu/restricted-column-query (mt/id))]
+                                                 {:dataset_query   query
+                                                  :result_metadata (qp.preprocess/query->expected-cols query)})]
+        (copy-source-question! &group card-id)
+        (f &group card-id)))))
+
+(deftest non-admin-may-widen-a-former-policy-card-result-metadata-test
+  (testing "a non-admin who curates a source question may change its :result_metadata, and the sandbox's columns
+           are unchanged"
+    (with-former-policy-card!
+      (fn [group card-id]
+        (perms/grant-collection-readwrite-permissions! (:id group) collection/root-collection)
+        (let [original (t2/select-one-fn :result_metadata :model/Card :id card-id)
+              widened  (conj (vec original) (api-venues-col "LATITUDE"))]
           (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names)))
-          (is (= forbidden-message
-                 (mt/user-http-request :rasta :put 403 (str "card/" card-id)
-                                       {:result_metadata (conj (vec original) latitude)})))
-          (is (= original (t2/select-one-fn :result_metadata :model/Card :id card-id)))
+          (mt/user-http-request :rasta :put 200 (str "card/" card-id) {:result_metadata widened})
+          (is (= ["ID" "NAME" "CATEGORY_ID" "LATITUDE"]
+                 (mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id))))
           (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names))))))))
 
-(deftest non-admin-may-still-make-cosmetic-edits-to-a-policy-card-test
-  (testing "a non-admin may rename a policy Card while sending back the result metadata it was served"
-    (mt/with-premium-features #{:sandboxes}
-      (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
-        (perms/grant-collection-readwrite-permissions! (:id &group) collection/root-collection)
-        (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues) :group_id (:id &group))
-              served  (mt/user-http-request :rasta :get 200 (str "card/" card-id))]
+(deftest non-admin-may-make-cosmetic-edits-to-a-former-policy-card-test
+  (testing "a non-admin may rename a source question while sending back the result metadata it was served"
+    (with-former-policy-card!
+      (fn [group card-id]
+        (perms/grant-collection-readwrite-permissions! (:id group) collection/root-collection)
+        (let [served (mt/user-http-request :rasta :get 200 (str "card/" card-id))]
           (is (= "Renamed"
                  (:name (mt/user-http-request :rasta :put 200 (str "card/" card-id)
                                               {:name            "Renamed"
                                                :result_metadata (:result_metadata served)}))))
           (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names))))))))
 
-(deftest running-a-policy-card-with-drifted-metadata-as-a-non-admin-test
-  (testing "a non-admin running a policy Card whose stored metadata has drifted gets results, but the QP's metadata
-           write-back is refused so the Card's column allow-list is unchanged"
-    (mt/with-premium-features #{:sandboxes}
-      (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
-        (perms/grant-collection-read-permissions! (:id &group) collection/root-collection)
-        (let [card-id      (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues) :group_id (:id &group))
-              stored-names #(mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id))
-              run-card     (fn [user]
-                             (mt/rows (mt/user-http-request user :post 202 (format "card/%d/query" card-id))))]
-          (mt/with-test-user :crowberto
-            (t2/update! :model/Card :id card-id {:result_metadata (venues-cols "ID" "NAME")}))
-          (testing "the non-admin's query succeeds"
-            (is (seq (run-card :rasta))))
-          (testing "the drifted metadata is not overwritten by the non-admin's run"
-            (is (= ["ID" "NAME"] (stored-names))))
-          (testing "an admin's run does write it back"
-            (is (seq (run-card :crowberto)))
-            (is (= ["ID" "NAME" "CATEGORY_ID"] (stored-names)))))))))
+(deftest running-a-former-policy-card-with-drifted-metadata-test
+  (testing "running a source question whose stored metadata has drifted leaves the sandbox's columns unchanged"
+    (with-former-policy-card!
+      (fn [group card-id]
+        (perms/grant-collection-read-permissions! (:id group) collection/root-collection)
+        (mt/with-test-user :crowberto
+          (t2/update! :model/Card :id card-id {:result_metadata (venues-cols "ID" "NAME")}))
+        (is (seq (mt/rows (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id)))))
+        (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names)))))))
 
 (defn- with-mixed-policies!
   "Two sandboxes on VENUES, one per group, whose dependency chains mix every entity kind and are spread over six
@@ -1009,35 +980,6 @@
                                                                              (take n table-ids)))))))]
               (run 2)
               (is (= (run 4) (run 16))))))))))
-
-(deftest create-sandboxes-with-cards-statement-count-test
-  (testing "sandboxes with Cards on fresh Tables are checked against the Database of each Table in as many statements for 2 rows as for 6"
-    (mt/with-premium-features #{:sandboxes}
-      (let [mp    (mt/metadata-provider)
-            query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
-        (mt/with-temp [:model/Database {db-id :id}   {}
-                       :model/Card     {card-id :id} {:dataset_query   query
-                                                      :result_metadata (qp.preprocess/query->expected-cols query)}]
-          (mt/with-model-cleanup [:model/Sandbox :model/PermissionsGroup :model/Table]
-            (let [checked (atom #{})
-                  run     (fn [n]
-                            (let [table-ids (vec (t2/insert-returning-pks! :model/Table
-                                                                           (for [i (range n)]
-                                                                             (merge (mt/with-temp-defaults :model/Table)
-                                                                                    {:db_id db-id :schema "PUBLIC" :name (format "S%d_%d" n i)}))))
-                                  group-ids (vec (t2/insert-returning-pks! :model/PermissionsGroup
-                                                                           (for [i (range n)] {:name (format "sandbox card count %d %d" n i)})))]
-                              (mt/with-dynamic-fn-redefs [sandboxes/table-field-names->cols (fn [database-id _table-id]
-                                                                                              (swap! checked conj database-id)
-                                                                                              {})]
-                                (t2/with-call-count [call-count]
-                                  (sandboxes/create-sandboxes! (mapv (fn [group-id table-id]
-                                                                       {:group_id group-id :table_id table-id :card_id card-id})
-                                                                     group-ids table-ids))
-                                  (call-count)))))]
-              (run 1)
-              (is (= (run 2) (run 6)))
-              (is (= #{db-id} @checked)))))))))
 
 (deftest create-sandboxes!-refuses-worktree-card-test
   (mt/with-premium-features #{:sandboxes}

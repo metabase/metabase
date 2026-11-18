@@ -106,10 +106,8 @@
             (is (= #{"CATEGORY_ID" "ID" "NAME"}
                    (source-names (metric-dimensions)))))
           (testing "missing sandbox metadata fails closed"
-            (let [sandbox (t2/select-one :model/Sandbox :table_id (mt/id :venues))]
-              (mt/with-test-user :crowberto
-                (t2/update! :model/Card :id (:card_id sandbox) {:result_metadata nil}))
-              (is (empty? (metric-dimensions))))))))))
+            (t2/update! :model/Sandbox :table_id (mt/id :venues) {:result_metadata nil})
+            (is (empty? (mt/with-test-user :rasta (metric-dimensions))))))))))
 
 (deftest sandboxed-metric-dimension-through-one-visible-fk-test
   (testing "a card metric whose sandbox hides one of two FK columns to a table gives a Reference that builds"

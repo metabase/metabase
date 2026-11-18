@@ -1,7 +1,7 @@
 (ns metabase-enterprise.sandbox.models.sandbox
   "Model definition for sandboxes, aka Group Table Access Policies (old name). A sandbox is used to control access to a
   certain Table for a certain PermissionsGroup. Whenever a member of that group attempts to query the Table in question,
-  a Saved Question specified by the GTAP is instead used as the source of the query.
+  the sandbox query is instead used as the source of the query.
 
   See documentation in [[metabase.permissions.models.permissions]] for more information about the Metabase permissions
   system."
@@ -64,10 +64,14 @@
    :result_metadata      mi/transform-result-metadata
    :conversion_state     mi/transform-keyword})
 
-(defn reads-card?
-  "Whether `sandbox` reads its policy through its card at query time, rather than storing its own."
+(defn- unconverted-card-sandbox? [sandbox]
+  (and (nil? (:conversion_state sandbox)) (some? (:card_id sandbox))))
+
+(defn failed-conversion?
+  "Whether `sandbox` has no usable policy, and so denies every query on its table."
   [sandbox]
-  (nil? (:conversion_state sandbox)))
+  (or (= :failed (:conversion_state sandbox))
+      (unconverted-card-sandbox? sandbox)))
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
@@ -107,7 +111,7 @@
                            :actual        (:base_type col)
                            :response/keys #{:expected :actual}})))))))
 
-(mu/defn- check-columns-match-table-of-database
+(mu/defn check-columns-match-table
   "Throws a 400 when a column of `result-metadata-columns` has a base type that does not derive from that of the
   same-named column of the Table with `table-id` of the Database with `database-id`, ignoring columns the Table lacks."
   [database-id             :- [:maybe ::lib.schema.id/database]
@@ -118,31 +122,6 @@
             :let  [table-col (get table-cols (:name col))]
             :when table-col]
       (check-column-types-match col table-col))))
-
-(defn- columns-check-inputs
-  "The result metadata of the Cards and the Database ids of the Tables of those of the sandbox `rows` that have a Card,
-  as `[card-id->result-metadata table-id->database-id]`, each read once."
-  [rows]
-  (if-let [rows (not-empty (filterv (every-pred :card_id reads-card?) rows))]
-    [(sandbox.db/cards-result-metadata (mapv :card_id rows))
-     (sandbox.db/table-database-ids (mapv :table_id rows))]
-    [{} {}]))
-
-(defn- check-sandbox-columns
-  "Throws a 400 when the Card of the sandbox `row` returns columns whose types differ from those of its Table, given the
-  inputs [[columns-check-inputs]] read. A sandbox that stores its own query is not checked against its Card."
-  [[card-id->result-metadata table-id->database-id] {card-id :card_id, table-id :table_id, :as row}]
-  (when (and card-id (reads-card? row))
-    (when-let [result-metadata (not-empty (card-id->result-metadata card-id))]
-      (check-columns-match-table-of-database (table-id->database-id table-id) table-id result-metadata))))
-
-(mu/defn check-columns-match-table
-  "Make sure the result metadata data columns for the Card associated with the `sandbox` match up with the columns in
-  the Table that's getting sandboxed."
-  [sandbox :- [:map
-               [:card_id {:optional true} [:maybe ::lib.schema.id/card]]
-               [:table_id ::lib.schema.id/table]]]
-  (check-sandbox-columns (columns-check-inputs [sandbox]) sandbox))
 
 (t2/define-before-update :model/Sandbox
   [sandbox]
@@ -206,7 +185,7 @@
             :when (not= original-result-metadata new-result-metadata)
             {table-id :table_id} gtaps-using-this-card]
       (try
-        (check-columns-match-table-of-database (table-id->database-id table-id) table-id new-result-metadata)
+        (check-columns-match-table (table-id->database-id table-id) table-id new-result-metadata)
         (catch clojure.lang.ExceptionInfo e
           (throw (ex-info (str (tru "Cannot update Card: Card is used for Sandboxing, and updates would violate sandbox rules.")
                                " "
@@ -334,16 +313,6 @@
     (when-not (sandbox.db/default-worktree-cards-exist? card-ids)
       (throw (ex-info (tru "A sandbox can only use a Card of the default worktree.") {:status-code 400})))))
 
-(defn- check-new-sandboxes
-  "Throws a 400 unless every row of `rows` satisfies these rules, with the refusal of the first row that breaks one:
-
-  - its Card is of the default worktree
-  - its Card's columns match its Table"
-  [rows]
-  (check-sandbox-cards rows)
-  (let [inputs (columns-check-inputs rows)]
-    (run! #(check-sandbox-columns inputs %) rows)))
-
 (defn- remove-native-access-of-groups!
   "Take native query access away from the group of each of `rows` on the Database of its Table where it has it, and
   return the rows, with the Databases and permissions of all rows read once and written together."
@@ -360,8 +329,8 @@
                                        :query-builder)))
   rows)
 
-(defn- content-hash [{query :dataset_query, remappings :attribute_remappings, state :conversion_state}]
-  (when (= state :closed)
+(defn- content-hash [{query :dataset_query, remappings :attribute_remappings, :as sandbox}]
+  (when-not (failed-conversion? sandbox)
     (-> [(some-> (not-empty query) lib-be/query-hash codecs/bytes->hex)
          (lib.schema.util/sorted-maps (or (sandbox.schema/normalize-attribute-remappings remappings) {})
                                       lib.schema.common/unfussy-sorted-map)]
@@ -370,13 +339,13 @@
         codecs/bytes->hex)))
 
 (mu/defn create-sandboxes! :- [:sequential ::sandbox.schema/sandbox]
-  "Insert the Sandbox `rows` in one transaction and return them in order, publishing their create event; a Card whose
-  columns do not match the Table is a 400, and the group loses native query access to the Database of the Table where
-  it has it. Each row gets its content hash."
+  "Insert the Sandbox `rows` in one transaction and return them in order, publishing their create event; a Card not of
+  the default worktree is a 400, and the group loses native query access to the Database of the Table where it has it.
+  Each row gets its content hash."
   [rows :- [:sequential ::sandbox.schema/sandbox.create]]
   (mdb/create-batched! :model/Sandbox rows
                        {:before-create (fn [rows]
-                                         (check-new-sandboxes rows)
+                                         (check-sandbox-cards rows)
                                          (mapv #(assoc % :content_hash (content-hash %))
                                                (remove-native-access-of-groups! rows)))
                         :after-create  #(events/publish-event! :event/sandbox-create (events/create-event %))}))
@@ -386,25 +355,13 @@
   of the first row that breaks one, in this order for each:
 
   - a new Card is of the default worktree
-  - a new Card's columns match the Table of the Sandbox
   - the Sandbox keeps its Table and its group"
   [updates id->stored]
   (check-sandbox-cards updates)
-  (let [card-changed? (fn [{id :id :as row}]
-                        (when-let [before (id->stored id)]
-                          (and (contains? row :card_id)
-                               (not= (:card_id row) (:card_id before))
-                               (reads-card? (merge before row)))))
-        inputs        (columns-check-inputs (for [{id :id :as row} updates
-                                                  :when (card-changed? row)]
-                                              (merge (id->stored id) (dissoc row :id))))]
-    (doseq [{id :id :as row} updates
-            :let [before  (id->stored id)
-                  changes (dissoc row :id)]
-            :when before]
-      (when (card-changed? row)
-        (check-sandbox-columns inputs (merge before changes)))
-      (t2.before-update/before-update :model/Sandbox (merge before changes)))))
+  (doseq [{id :id :as row} updates
+          :let [before (id->stored id)]
+          :when before]
+    (t2.before-update/before-update :model/Sandbox (merge before (dissoc row :id)))))
 
 (defn- prepare-sandbox-updates
   "The `updates` of the Sandboxes `id->stored`, after [[check-sandbox-updates]], each with the content hash it gives its
@@ -421,7 +378,7 @@
 
 (mu/defn update-sandboxes! :- :nil
   "Apply `updates`, each the id of a Sandbox and the columns to set, in one transaction, publishing their update event;
-  a new Card whose columns do not match the Table is a 400, the refusal of the first refused row being the one thrown.
+  a new Card not of the default worktree is a 400.
   With `:unconverted-only?`, a Sandbox that no longer reads its card is left out."
   ([updates :- [:sequential ::sandbox.schema/sandbox.update]]
    (update-sandboxes! updates {}))
@@ -431,7 +388,7 @@
                         {:before-update (fn [updates id->stored]
                                           (prepare-sandbox-updates
                                            (cond->> updates
-                                             unconverted-only? (filterv #(some-> (id->stored (:id %)) reads-card?)))
+                                             unconverted-only? (filterv #(some-> (id->stored (:id %)) unconverted-card-sandbox?)))
                                            id->stored))
                          :reread?       true
                          :after-update  (fn [updates id->stored id->updated]
@@ -447,25 +404,20 @@
 (defn source-question-id
   "The id of the question `sandbox`'s query was copied from, or nil."
   [sandbox]
-  (when-not (reads-card? sandbox)
+  (when-not (unconverted-card-sandbox? sandbox)
     (:card_id sandbox)))
 
 (defn attribute-only?
-  "Whether `sandbox` has no query or card, and so restricts no columns."
+  "Whether `sandbox` has no sandbox query, and so restricts no columns."
   [sandbox]
-  (if (reads-card? sandbox)
-    (nil? (:card_id sandbox))
-    (and (= :closed (:conversion_state sandbox))
-         (nil? (:dataset_query sandbox)))))
+  (and (nil? (:dataset_query sandbox))
+       (not (failed-conversion? sandbox))))
 
 (defn fingerprint-basis
-  "`[id version native?]` for the sandbox fingerprint: the id and content hash of a sandbox with its own query, or
-  the id and `:updated_at` of the `:card` hydrated on a sandbox read through its card. Nil without a content hash."
+  "`[id content-hash native?]` for the sandbox fingerprint, or nil for a failed conversion."
   [sandbox]
-  (if (reads-card? sandbox)
-    [(:card_id sandbox) (-> sandbox :card :updated_at) (= :native (get-in sandbox [:card :query_type]))]
-    (when-let [content-hash (:content_hash sandbox)]
-      [(:id sandbox) content-hash (lib/native-only-query? (:dataset_query sandbox))])))
+  (when-let [content-hash (or (:content_hash sandbox) (content-hash sandbox))]
+    [(:id sandbox) content-hash (boolean (some-> (:dataset_query sandbox) lib/native-only-query?))]))
 
 (defn- bad-request [msg]
   (ex-info msg {:status-code 400, :message msg}))
@@ -490,7 +442,7 @@
           cols                            (or cols (when (lib/native-only-query? closed)
                                                      (native-columns closed)))]
       (when (seq cols)
-        (check-columns-match-table-of-database db-id table-id cols))
+        (check-columns-match-table db-id table-id cols))
       {:dataset_query    closed
        :result_metadata  cols
        :conversion_state :closed
@@ -506,15 +458,14 @@
     query))
 
 (defn- policy-form [write]
-  (let [forms (filter #(contains? write %) [:dataset_query :source_question_id :card_id])]
+  (let [forms (filter #(contains? write %) [:dataset_query :source_question_id])]
     (when (next forms)
-      (throw (bad-request (tru "A sandbox write can carry only one of dataset_query, source_question_id and card_id."))))
+      (throw (bad-request (tru "A sandbox write can carry only one of dataset_query and source_question_id."))))
     (first forms)))
 
 (defn- policy-changes
-  "The columns `write` sets on `sandbox` for the policy form it carries. A `card_id` the sandbox already records as its
-  source question is no change."
-  [{table-id :table_id, :as sandbox} write]
+  "The columns `write` sets on a sandbox for the policy form it carries."
+  [table-id write]
   (case (policy-form write)
     :dataset_query      (if-let [query (:dataset_query write)]
                           (assoc (close-for-table table-id query) :card_id nil)
@@ -525,12 +476,6 @@
                            :query_updated_at (t/offset-date-time)})
     :source_question_id (let [card-id (:source_question_id write)]
                           (assoc (close-for-table table-id (source-question-query card-id)) :card_id card-id))
-    :card_id            (when (or (reads-card? sandbox) (not= (:card_id write) (:card_id sandbox)))
-                          {:card_id          (:card_id write)
-                           :dataset_query    nil
-                           :result_metadata  nil
-                           :conversion_state nil
-                           :query_updated_at nil})
     nil                 nil))
 
 (mr/def ::prepared-write
@@ -542,7 +487,7 @@
   "Run the checks of saving `write`, a sandbox for the Table with `table-id`, without saving it."
   [table-id :- ::lib.schema.id/table
    write    :- ::sandbox.schema/sandbox.write]
-  (policy-changes {:table_id table-id} write)
+  (policy-changes table-id write)
   nil)
 
 (defn- prepare-write
@@ -551,9 +496,9 @@
   (if stored
     {:id      (:id stored)
      :changes (merge (select-keys write [:attribute_remappings])
-                     (policy-changes stored write))}
+                     (policy-changes (:table_id stored) write))}
     {:changes (merge (select-keys write [:table_id :group_id :attribute_remappings])
-                     (policy-changes write write))}))
+                     (policy-changes (:table_id write) write))}))
 
 (mu/defn prepare-sandbox-write :- ::prepared-write
   "Close the query `write` carries and work out the changes to save. Saving is [[save-prepared-sandbox-write!]], so that
@@ -576,7 +521,9 @@
   "`sandbox` as the API returns it."
   [sandbox :- [:maybe ::sandbox.schema/sandbox]]
   (when sandbox
-    (assoc sandbox :source_question_id (source-question-id sandbox))))
+    (-> sandbox
+        (assoc :source_question_id (source-question-id sandbox))
+        (dissoc :card_id))))
 
 (defenterprise prepare-sandbox-writes
   "Close the queries `sandboxes` of a permissions graph carry, ready for [[upsert-sandboxes-for-graph!]]. The stored

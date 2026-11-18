@@ -90,21 +90,14 @@
           (is (= (count all-checkins-fields) (count (get result (mt/id :checkins))))))))))
 
 (deftest empty-result-metadata-integration-test
-  (testing "/api/table/:id/query_metadata returns zero fields when the sandbox source card has nil
-           result_metadata. Pins the fail-closed contract end-to-end through the API surface."
+  (testing "/api/table/:id/query_metadata returns zero fields when the sandbox has nil result_metadata. Pins the
+           fail-closed contract end-to-end through the API surface."
     (met/with-gtaps! {:gtaps      {:venues
                                    {:remappings {:cat [:variable [:field (mt/id :venues :category_id) nil]]}
                                     :query      (mt.tu/restricted-column-query (mt/id))}}
                       :attributes {:cat 50}}
-      (let [card (t2/select-one :model/Card
-                                {:select [:c.id]
-                                 :from   [[(t2/table-name :model/Sandbox) :s]]
-                                 :join   [[(t2/table-name :model/PermissionsGroup) :pg] [:= :s.group_id :pg.id]
-                                          [(t2/table-name :model/Card) :c] [:= :c.id :s.card_id]]
-                                 :where  [:= :pg.id (u/the-id &group)]})]
-        ;; Forcibly clear result_metadata to simulate the async-not-yet-complete or failed-extraction state.
-        (mt/with-test-user :crowberto
-          (t2/update! :model/Card :id (:id card) {:result_metadata nil}))
+      (t2/update! :model/Sandbox :group_id (u/the-id &group) {:result_metadata nil})
+      (do
         (testing "sandboxed user sees zero fields (fail-closed)"
           (let [{:keys [fields]} (mt/user-http-request :rasta :get 200
                                                        (format "table/%d/query_metadata"
@@ -117,7 +110,7 @@
             (is (= 6 (count fields)))))))))
 
 (deftest find-sandbox-column-sources-batch-test
-  (testing "find-sandbox-column-sources returns a {table-id => source} map for the current user's card-backed sandboxes"
+  (testing "find-sandbox-column-sources returns a {table-id => sandbox} map for the current user's sandboxes"
     (met/with-gtaps! {:gtaps      {:venues
                                    {:remappings {:cat [:variable [:field (mt/id :venues :category_id) nil]]}
                                     :query      (mt.tu/restricted-column-query (mt/id))}}

@@ -6,7 +6,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.queries.core :as queries]
-   [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -54,7 +53,12 @@
              {:order-by [[:id :asc]]}))
 
 (def ^:private failed-conversion-clause
-  [:= :sandboxes.conversion_state "failed"])
+  "SQL form of [[metabase-enterprise.sandbox.models.sandbox/failed-conversion?]]."
+  [:or
+   [:= :sandboxes.conversion_state "failed"]
+   [:and
+    [:= :sandboxes.conversion_state nil]
+    [:not= :sandboxes.card_id nil]]])
 
 (mu/defn failed-conversion-sandbox-count :- :int
   "How many Sandboxes failed conversion."
@@ -210,12 +214,6 @@
   "A map of Card ID to the query-related columns of the Cards with `card-ids`."
   [card-ids :- [:set ::lib.schema.id/card]]
   (u/index-by :id (queries/cards-queries-info card-ids :include [:database_id])))
-
-(mu/defn cards-result-metadata :- [:map-of ::lib.schema.id/card [:maybe ::queries.schema/card.result-metadata]]
-  "The result metadata of each Card with an id among `card-ids`, by Card id."
-  [card-ids :- [:sequential {:min 1} ::lib.schema.id/card]]
-  (mdb/select-batched-map #(t2/select-pk->fn :result_metadata :model/Card :id [:in %])
-                          card-ids))
 
 (mu/defn sandboxing-cards
   "The `:id`, `:dataset_query`, and `:database_id` of the Cards Sandboxes are built on."

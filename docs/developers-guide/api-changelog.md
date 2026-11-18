@@ -204,6 +204,29 @@ summary: Breaking changes to the Metabase API, listed by release.
 - The sandbox host used by custom visualizations and data apps is now at
   `GET /api/ee/browser-sandboxing/sandbox-host`, replacing `GET /api/ee/custom-viz-plugin/sandbox-host`.
 
+- A sandbox (row and column security) stores its own query instead of reading a saved question on every query. This
+  changes `POST /api/mt/gtap`, `PUT /api/mt/gtap/:id`, `POST /api/mt/gtap/validate` and the `sandboxes` of
+  `PUT /api/permissions/graph`:
+  - A write that includes `card_id`, even `null`, is refused with `400 Bad Request`. A write states the policy in
+    one of these forms instead:
+    - `dataset_query`: an MBQL or native query. Saved content it uses (source cards, models, metrics, segments,
+      measures, snippets and `{{#card}}` tags) is expanded once, when the sandbox is saved.
+    - `source_question_id`: copy the query of that saved question, once. Later changes to the question, or
+      deleting it, do not change the sandbox.
+    - `dataset_query: null`: an attribute-only sandbox, with no query.
+    - neither key: the stored query is left as it is, and only `attribute_remappings` change.
+  - A write that carries both `dataset_query` and `source_question_id` is refused with `400`.
+  - Reads (`GET /api/mt/gtap`, `GET /api/mt/gtap/:id`, and the sandboxes returned by the writes) no longer return
+    `card_id`. They return `source_question_id` (the question the query was copied from, or `null`), and
+    `dataset_query`, `result_metadata`, `content_hash`, `conversion_state` (`closed`, `failed`, or `null` for an
+    attribute-only sandbox saved before this release) and `query_updated_at`.
+  - Deleting a sandbox's source question, directly or with the dashboard or document that holds it, no longer
+    deletes the sandbox.
+  - Every existing sandbox is converted to store its query at upgrade. One whose question could not be converted has
+    `conversion_state` `failed`, and queries on its table fail for the sandboxed group until an admin saves it again.
+  - The `sandbox_details` of the query log (`query_execution.sandbox_details` and usage analytics' `v_query_log`)
+    record `content_hash` and `source_question_id` instead of `card_id`.
+
 ## Metabase 0.65.0
 
 - `POST /api/transform` and `PUT /api/transform/:id` answer a target table that already exists with

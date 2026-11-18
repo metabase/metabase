@@ -166,7 +166,8 @@
     [:id                   {:optional true} ms/PositiveInt]
     [:group_id             {:optional true} ms/PositiveInt]
     [:table_id             {:optional true} ms/PositiveInt]
-    [:card_id              {:optional true} [:maybe ms/PositiveInt]]
+    [:card_id              {:optional true}
+     (mu/refuse #(tru "A sandbox no longer takes card_id. Use source_question_id or dataset_query."))]
     [:dataset_query        {:optional true} [:or :nil ::lib-be.schema/maybe-legacy-query]]
     [:source_question_id   {:optional true} ms/PositiveInt]
     [:attribute_remappings {:optional true} [:maybe [:ref ::attribute-remappings]]]

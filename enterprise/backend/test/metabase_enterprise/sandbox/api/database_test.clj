@@ -5,37 +5,12 @@
    [clojure.test :refer :all]
    [metabase-enterprise.sandbox.test-util :as mt.tu]
    [metabase-enterprise.test :as met]
-   [metabase.queries.models.card :as queries.card]
-   [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.test :as mt]
-   [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util :as u]))
 
 (defn- venues-field-names [response]
   (let [venues (some #(when (= "VENUES" (u/upper-case-en (:name %))) %) (:tables response))]
     (set (map (comp u/upper-case-en :name) (:fields venues)))))
-
-(defn- recompute-native-sandbox-metadata!
-  "Native sandbox cards populate `result_metadata` asynchronously. Compute + save it synchronously so tests
-  don't race the `metabase.queries.models.card.metadata/metadata-sync-wait-ms` window. Mirrors the dance in
-  metabase-enterprise.sandbox.api.table-test/native-query-metadata-test."
-  [group]
-  (let [card (t2/select-one :model/Card
-                            {:select [:c.id :c.dataset_query :c.entity_id :c.card_schema
-                                      ;; required alongside :card_schema for the Card schema upgrade
-                                      :c.type :c.database_id :c.result_metadata
-                                      :c.dimensions :c.dimension_mappings]
-                             :from   [[(t2/table-name :model/Sandbox) :s]]
-                             :join   [[(t2/table-name :model/PermissionsGroup) :pg] [:= :s.group_id :pg.id]
-                                      [(t2/table-name :model/Card) :c] [:= :c.id :s.card_id]]
-                             :where  [:= :pg.id (u/the-id group)]})
-        {:keys [metadata metadata-future]} (@#'card.metadata/maybe-async-recomputed-metadata
-                                            (:dataset_query card)
-                                            (:result_metadata card))]
-    (mt/with-test-user :crowberto
-      (if metadata
-        (t2/update! :model/Card :id (u/the-id card) {:result_metadata metadata})
-        (queries.card/save-metadata-async! [{:future metadata-future :card card}])))))
 
 (deftest database-metadata-respects-column-sandbox-test
   (testing "GET /api/database/:id/metadata excludes columns hidden by a column-restricting sandbox."
@@ -99,7 +74,6 @@
                                     :query      (mt/native-query
                                                  {:query "SELECT CATEGORY_ID, ID, NAME from venues;"})}}
                       :attributes {:cat 50}}
-      (recompute-native-sandbox-metadata! &group)
       (let [response (mt/user-http-request :rasta :get 200 (format "database/%d/metadata" (mt/id)))]
         (is (= #{"CATEGORY_ID" "ID" "NAME"}
                (venues-field-names response)))))))
@@ -112,7 +86,6 @@
                                     :query      (mt/native-query
                                                  {:query "SELECT CATEGORY_ID, ID, NAME from venues;"})}}
                       :attributes {:cat 50}}
-      (recompute-native-sandbox-metadata! &group)
       (let [response (mt/user-http-request :rasta :get 200
                                            (format "database/%d?include=tables.fields" (mt/id)))]
         (is (= #{"CATEGORY_ID" "ID" "NAME"}

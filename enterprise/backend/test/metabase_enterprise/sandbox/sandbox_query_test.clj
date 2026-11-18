@@ -122,6 +122,41 @@
                group card-id
                #(t2/update! :model/NativeQuerySnippet :id snippet-id {:content "ID > 90"})))))))))
 
+(defn- check-deletion-leaves-sandbox! [group card-id delete!]
+  (let [{id :id} (save-sandbox! group :venues {:source_question_id card-id})
+        rows     (venues-rows)]
+    (is (= [96 97 98 99 100] (map first rows)))
+    (delete!)
+    (is (not (t2/exists? :model/Card :id card-id)))
+    (is (=? {:id id, :source_question_id nil, :conversion_state "closed"}
+            (mt/user-http-request :crowberto :get 200 (str "mt/gtap/" id))))
+    (is (= rows (venues-rows)))))
+
+(defn- above-95-query []
+  (lib/filter (venues-query) (lib/> (lib.metadata/field (mt/metadata-provider) (mt/id :venues :id)) 95)))
+
+(deftest deleting-the-source-question-leaves-the-sandbox-test
+  (testing "Deleting a source question leaves its sandbox in place and enforcing"
+    (testing "directly"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (above-95-query)}]
+            (check-deletion-leaves-sandbox! group card-id #(t2/delete! :model/Card :id card-id))))))
+    (testing "through the dashboard that owns it"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Dashboard {dash-id :id} {}
+                         :model/Card      {card-id :id} {:dashboard_id  dash-id
+                                                         :dataset_query (above-95-query)}]
+            (check-deletion-leaves-sandbox! group card-id #(t2/delete! :model/Dashboard :id dash-id))))))
+    (testing "through the document that owns it"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Document {doc-id :id} {}
+                         :model/Card     {card-id :id} {:document_id   doc-id
+                                                        :dataset_query (above-95-query)}]
+            (check-deletion-leaves-sandbox! group card-id #(t2/delete! :model/Document :id doc-id))))))))
+
 (defn- id-below-query [n]
   (mt/mbql-query venues {:fields [$id $name $category_id], :filter [:< $id n]}))
 
@@ -146,16 +181,37 @@
                    (:content_hash (update-sandbox! id {:attribute_remappings
                                                        {"cat" [:dimension (mt/$ids venues $category_id)]}}))))))))))
 
-(deftest resending-the-stored-card-id-test
-  (testing "A write resending the card_id a sandbox already records is no change to its sandbox query"
+(def ^:private card-id-refusal
+  "A sandbox no longer takes card_id. Use source_question_id or dataset_query.")
+
+(deftest card-id-is-refused-test
+  (testing "A write carrying card_id is refused, naming the fields that replace it"
     (with-sandboxed-rasta! {}
       (fn [group]
         (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
           (let [{id :id, :as saved} (save-sandbox! group :venues {:source_question_id card-id})]
-            (is (= saved (update-sandbox! id {:card_id card-id})))
-            (let [{id :id, :as saved} (update-sandbox! id {:dataset_query (id-below-query 3)})]
-              (is (= saved (update-sandbox! id {:card_id nil}))))
-            (is (= [1 2] (map first (venues-rows))))))))))
+            (testing "on create"
+              (is (= card-id-refusal
+                     (mt/user-http-request :crowberto :post 400 "mt/gtap"
+                                           {:group_id (:id group), :table_id (mt/id :venues), :card_id card-id}))))
+            (testing "on update, even when it is the source question"
+              (doseq [card-id [card-id nil]]
+                (is (= card-id-refusal
+                       (mt/user-http-request :crowberto :put 400 (str "mt/gtap/" id) {:card_id card-id})))))
+            (testing "through the permissions graph"
+              (is (= card-id-refusal
+                     (mt/user-http-request :crowberto :put 400 "permissions/graph"
+                                           (assoc (data-perms.graph/api-graph)
+                                                  :sandboxes [{:id id, :card_id card-id}])))))
+            (testing "on validate"
+              (is (= card-id-refusal
+                     (mt/user-http-request :crowberto :post 400 "mt/gtap/validate"
+                                           {:table_id (mt/id :venues), :card_id card-id}))))
+            (testing "and reads do not return it"
+              (is (not (contains? saved :card_id)))
+              (is (not-any? #(contains? % :card_id) (mt/user-http-request :crowberto :get 200 "mt/gtap")))
+              (is (= saved (mt/user-http-request :crowberto :get 200 (str "mt/gtap/" id)))))
+            (is (= [1 2 3 4] (map first (venues-rows))))))))))
 
 (deftest explicit-empty-query-test
   (testing "An explicit empty query makes the sandbox attribute-only"
@@ -168,7 +224,6 @@
             (is (=? {:dataset_query      nil
                      :result_metadata    nil
                      :source_question_id nil
-                     :card_id            nil
                      :conversion_state   "closed"}
                     (update-sandbox! id {:dataset_query nil})))
             (testing "every column and every row of category 11 comes back"
@@ -216,7 +271,7 @@
                                                :native   {:query "SELECT 'not a number' AS ID FROM VENUES"}}}))))
       (testing "A write carrying more than one policy form is refused"
         (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
-          (is (= "A sandbox write can carry only one of dataset_query, source_question_id and card_id."
+          (is (= "A sandbox write can carry only one of dataset_query and source_question_id."
                  (refused group {:dataset_query (id-below-query 5), :source_question_id card-id})))))
       (testing "nothing was saved"
         (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))))))
@@ -270,7 +325,7 @@
             (is (= written (mt/user-http-request :crowberto :get 200 (str "mt/gtap/" id))))
             (is (= [1 2 3 4] (map first (venues-rows))))
             (testing "and a query written through it replaces the stored one and clears the source question"
-              (is (=? {:source_question_id nil, :card_id nil}
+              (is (=? {:source_question_id nil}
                       (graph-write! group {:id id, :dataset_query (id-below-query 3)})))
               (is (= [1 2] (map first (venues-rows)))))))))))
 
@@ -372,6 +427,9 @@
                   (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))
                 (testing "when it is archived"
                   (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+                  (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))
+                (testing "when it is deleted"
+                  (t2/delete! :model/Card :id card-id)
                   (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))))))))))
 
 (deftest failed-conversion-sandbox-restricts-every-column-test
@@ -421,7 +479,6 @@
                     :query-log       [(entry card-id)]}
                    (logged-sandbox-details)))
             (testing "deleting the source question changes only the provenance"
-              (t2/update! :model/Sandbox :id sandbox-id {:card_id nil})
               (t2/delete! :model/Card :id card-id)
               (is (= {:query-execution [(entry nil)]
                       :query-log       [(entry nil)]}

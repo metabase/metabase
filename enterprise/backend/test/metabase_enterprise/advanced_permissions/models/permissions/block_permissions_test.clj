@@ -444,10 +444,10 @@
 (deftest native-sandboxes-still-block-other-joined-tables
   (mt/with-premium-features #{:advanced-permissions :sandboxes}
     (mt/with-no-data-perms-for-all-users!
-      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/native-query {:query "SELECT ID FROM CHECKINS"})}
-                     :model/Sandbox _ {:group_id             (u/the-id (perms/all-users-group))
+      (mt/with-temp [:model/Sandbox _ {:group_id             (u/the-id (perms/all-users-group))
                                        :table_id             (mt/id :checkins)
-                                       :card_id              card-id
+                                       :dataset_query        (mt/native-query {:query "SELECT ID FROM CHECKINS"})
+                                       :conversion_state     :closed
                                        :attribute_remappings {}}
                      :model/Card {query-card-id :id} {:dataset_query (mt/mbql-query checkins
                                                                        {:aggregation [[:count]]

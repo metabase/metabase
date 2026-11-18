@@ -867,7 +867,6 @@
              (is (= #{[:table (mt/id :orders)] [:table (mt/id :people)]}
                     (sandbox-dependencies sandbox-id))))
            (testing "deleting the source question leaves the dependencies as they are"
-             (sandbox/update-sandboxes! [{:id sandbox-id :card_id nil}])
              (t2/delete! :model/Card :id card-id)
              (deps.test/synchronously-run-dependency-job!)
              (is (= #{[:table (mt/id :orders)] [:table (mt/id :people)]}

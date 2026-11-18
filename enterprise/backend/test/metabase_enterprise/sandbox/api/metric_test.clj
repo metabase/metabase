@@ -5,8 +5,7 @@
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.test :as mt]
    [metabase.test.data :as data]
-   [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [metabase.test.fixtures :as fixtures]))
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
@@ -31,7 +30,7 @@
 ;;; ------------------------------------------------- Sandbox Column Filtering Tests -------------------------------------------------
 
 (deftest sandbox-filters-dimension-columns-test
-  (testing "Sandboxed user only sees dimensions for columns allowed by the sandbox source card"
+  (testing "Sandboxed user only sees dimensions for columns allowed by the sandbox query"
     (met/with-gtaps!
       {:gtaps {:venues {:query (data/$ids venues
                                  {:database (data/id)
@@ -49,10 +48,10 @@
         (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric)))
         (let [dims       (metric-dimensions :rasta (:id metric))
               dim-names  (dimension-names dims)]
-          (testing "should include columns from sandbox source card"
+          (testing "should include columns from sandbox query"
             (is (contains? dim-names "Name"))
             (is (contains? dim-names "Category ID")))
-          (testing "should NOT include columns excluded from sandbox source card"
+          (testing "should NOT include columns excluded from sandbox query"
             (is (not (contains? dim-names "Price")))
             (is (not (contains? dim-names "Latitude")))))))))
 
@@ -61,29 +60,26 @@
     (met/with-gtaps!
       {:gtaps {:venues {:query (mt/native-query
                                 {:query "SELECT ID, NAME, CATEGORY_ID FROM VENUES"})}}}
-      ;; Run the native sandbox source card to populate its result_metadata
-      (let [sandbox (t2/select-one :model/Sandbox :table_id (data/id :venues))]
-        (mt/user-http-request :crowberto :post 202 (str "card/" (:card_id sandbox) "/query"))
-        (mt/with-temp [:model/Card metric {:name          "Venues Count"
-                                           :type          :metric
-                                           :database_id   (data/id)
-                                           :table_id      (data/id :venues)
-                                           :dataset_query {:database (data/id)
-                                                           :type     :query
-                                                           :query    {:source-table (data/id :venues)
-                                                                      :aggregation  [[:count]]}}}]
-          (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric)))
-          (let [dims      (metric-dimensions :rasta (:id metric))
-                dim-names (dimension-names dims)]
-            (testing "should include columns from native sandbox source card"
-              (is (contains? dim-names "Name"))
-              (is (contains? dim-names "Category ID")))
-            (testing "should NOT include columns excluded from native sandbox"
-              (is (not (contains? dim-names "Price")))
-              (is (not (contains? dim-names "Latitude"))))))))))
+      (mt/with-temp [:model/Card metric {:name          "Venues Count"
+                                         :type          :metric
+                                         :database_id   (data/id)
+                                         :table_id      (data/id :venues)
+                                         :dataset_query {:database (data/id)
+                                                         :type     :query
+                                                         :query    {:source-table (data/id :venues)
+                                                                    :aggregation  [[:count]]}}}]
+        (mt/user-http-request :crowberto :get 200 (str "metric/" (:id metric)))
+        (let [dims      (metric-dimensions :rasta (:id metric))
+              dim-names (dimension-names dims)]
+          (testing "should include columns from native sandbox query"
+            (is (contains? dim-names "Name"))
+            (is (contains? dim-names "Category ID")))
+          (testing "should NOT include columns excluded from native sandbox"
+            (is (not (contains? dim-names "Price")))
+            (is (not (contains? dim-names "Latitude")))))))))
 
 (deftest attribute-sandbox-does-not-restrict-columns-test
-  (testing "Attribute-based sandbox (no source card) shows all dimension columns"
+  (testing "Attribute-based sandbox (no sandbox query) shows all dimension columns"
     (met/with-gtaps!
       {:gtaps      {:venues {:remappings {:cat ["variable" [:field (data/id :venues :category_id) nil]]}}}
        :attributes {"cat" 50}}

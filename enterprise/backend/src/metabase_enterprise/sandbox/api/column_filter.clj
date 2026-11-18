@@ -1,13 +1,12 @@
 (ns metabase-enterprise.sandbox.api.column-filter
   "Centralized helpers for filtering column metadata returned to sandboxed users.
 
-  A sandbox query, or the saved question (Card) a card-backed sandbox reads, can select a subset of the columns in
-  the sandboxed table. When that happens, any UI surface that lists columns must hide the columns the sandbox doesn't
-  expose. This namespace provides the lookup + filter primitives used by every such endpoint.
+  A sandbox query can select a subset of the columns in the sandboxed table. When that happens, any UI surface that
+  lists columns must hide the columns the sandbox doesn't expose. This namespace provides the lookup + filter primitives used by every such endpoint.
 
   ## Fail-closed semantics
 
-  If the column source for a (user, table) has `:result_metadata` `nil` or `[]`, the allowed-column set is empty and
+  If the sandbox for a (user, table) has `:result_metadata` `nil` or `[]`, the allowed-column set is empty and
   every field is filtered out. This is intentional.
 
   *Fail-open* (returning all columns when the allowed set is unknowable) would silently
@@ -15,23 +14,18 @@
   at all — a security regression. *Fail-loud* (throwing 503) would require every FE
   surface to handle a new error state. Fail-closed is the conservative middle.
 
-  Sandboxed users see zero columns until the columns are known, e.g. while a card's metadata is still computing or
+  Sandboxed users see zero columns until the columns are known, e.g. before a native sandbox query first runs or
   after a sandbox fails conversion."
   (:require
-   [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
-
-(def ^:private Card
-  ::queries.schema/card)
 
 (def ^:private PartialField
   "A Field, as hydrated onto another Field's `:target`/`:name_field` -- only some columns are fetched for these,
@@ -53,26 +47,15 @@
     [:id   {:optional true} ms/PositiveInt]
     [:name {:optional true} :string]]])
 
-(def ^:private ColumnSource
-  [:or Card ::sandbox.schema/sandbox])
-
-(mu/defn find-sandbox-column-sources :- [:map-of ms/PositiveInt ColumnSource]
-  "Return `{table-id => column-source}` for the `table-ids` whose sandbox for the current user restricts columns. The
-  source is the sandbox itself when it stores its own query, else the Card it reads. Tables with no sandbox or an
-  attribute-only one are absent. Reads `perms/sandboxes-for-user`, the per-request cache, so returns `{}` outside a
-  request (background tasks, REPL) even when sandboxes are configured."
+(mu/defn find-sandbox-column-sources :- [:map-of ms/PositiveInt ::sandbox.schema/sandbox]
+  "`{table-id => sandbox}` for the `table-ids` whose sandbox for the current user restricts columns. `{}` outside a
+  request."
   [table-ids :- [:set ms/PositiveInt]]
-  (let [sandboxes   (remove sandbox/attribute-only? (filter (comp table-ids :table_id) (perms/sandboxes-for-user)))
-        card-ids    (into #{} (comp (filter sandbox/reads-card?) (keep :card_id)) sandboxes)
-        cards-by-id (when (seq card-ids)
-                      (sandbox.db/cards-by-id card-ids))]
-    (into {}
-          (keep (fn [{:keys [table_id card_id], :as sandbox}]
-                  (if (sandbox/reads-card? sandbox)
-                    (when-let [card (get cards-by-id card_id)]
-                      [table_id card])
-                    [table_id sandbox])))
-          sandboxes)))
+  (into {}
+        (comp (filter (comp table-ids :table_id))
+              (remove sandbox/attribute-only?)
+              (map (juxt :table_id identity)))
+        (perms/sandboxes-for-user)))
 
 (defn- allowed-id-set [{result-metadata :result_metadata}]
   (into #{} (keep u/id) result-metadata))
@@ -81,10 +64,9 @@
   (into #{} (map :name) result-metadata))
 
 (mu/defn filter-fields-by-source
-  "Filter `fields` to those exposed by `source`, a sandbox or its Card: by field id for MBQL queries and by name for
-  native ones. Returns `fields` unchanged when `source` is nil, and an empty seq when its `:result_metadata` is
-  nil/empty (fail-closed; see ns docstring)."
-  [source :- [:maybe ColumnSource]
+  "Filter `fields` to those `source`, a sandbox, exposes: by id for MBQL, by name for native. Unchanged when `source` is
+  nil; empty when it has no `:result_metadata` (fail-closed)."
+  [source :- [:maybe ::sandbox.schema/sandbox]
    fields :- [:sequential Field]]
   (let [query (:dataset_query source)]
     (cond
@@ -105,7 +87,7 @@
 
 (mu/defn batch-filter-fields-by-table
   "Return the `{table-id => fields}` map with each table's fields filtered to those visible to the current user.
-  Filters per the user's sandbox configuration, using at most one DB query, for the Cards of card-backed sandboxes."
+  Filters per the user's sandbox configuration."
   [fields-by-table :- [:map-of ms/PositiveInt [:sequential Field]]]
   (let [source-by-table (find-sandbox-column-sources (set (keys fields-by-table)))]
     (into {}

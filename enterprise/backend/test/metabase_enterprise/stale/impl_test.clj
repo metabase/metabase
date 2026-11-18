@@ -505,11 +505,11 @@
              :sort-direction :asc})))))
 
 (deftest questions-used-as-data-source-for-sandboxes-are-excluded
-  (met/with-gtaps! {:gtaps {:categories {:query (mt/mbql-query categories {:filter [:< $id 3]})}}}
-    (let [gtap-card-id (:id (t2/query-one {:select [:c.id]
-                                           :from   [[(t2/table-name :model/Card) :c]]
-                                           :left-join [[(t2/table-name :model/Sandbox) :s] [:= :s.card_id :c.id]]
-                                           :where     [:= :s.group_id (:id &group)]}))]
+  (met/with-gtaps! {:gtaps {:categories {}}}
+    (mt/with-temp [:model/Card {gtap-card-id :id} {:dataset_query (mt/mbql-query categories {:filter [:< $id 3]})}]
+      (mt/user-http-request :crowberto :put 200
+                            (str "mt/gtap/" (t2/select-one-pk :model/Sandbox :group_id (:id &group)))
+                            {:source_question_id gtap-card-id})
       (t2/update! :model/Card :id gtap-card-id {:last_used_at (datetime-months-ago 7)})
       (is (= {:rows []
               :total 0}

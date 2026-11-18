@@ -55,8 +55,16 @@
 (defn- venues-rows []
   (rows-as-rasta :venues))
 
+(defn- card-rows [card-id]
+  (mt/with-test-user :crowberto
+    (sort-by first (mt/rows (qp/process-query (t2/select-one-fn :dataset_query :model/Card :id card-id))))))
+
 (def ^:private blocked-message
   #"Ask your admin for help - there is a problem with permissions configuration\.")
+
+(defn- check-unconverted-sandbox-denies! []
+  (testing "before conversion, the sandbox denies access"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo blocked-message (venues-rows)))))
 
 (defn- categories-below-query [n]
   (lib/filter (table-query :categories) (lib/< (id-field :categories) n)))
@@ -70,8 +78,9 @@
       (fn [group]
         (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-above-query 95)}]
           (let [sandbox-id (card-sandbox! group card-id)
-                before     (venues-rows)]
+                before     (card-rows card-id)]
             (is (= [96 97 98 99 100] (map first before)))
+            (check-unconverted-sandbox-denies!)
             (testing "at startup"
               (startup/def-startup-logic! ::sandbox.init/ConvertCardSandboxes))
             (is (=? {:conversion_state :closed
@@ -86,8 +95,9 @@
 
 (defn- check-converted! [group card-id]
   (let [sandbox-id (card-sandbox! group card-id)
-        before     (venues-rows)]
+        before     (card-rows card-id)]
     (is (= [96 97 98 99 100] (map first before)))
+    (check-unconverted-sandbox-denies!)
     (conversion/convert-card-sandboxes!)
     (let [{query :dataset_query, :as sandbox} (t2/select-one :model/Sandbox :id sandbox-id)]
       (is (=? {:conversion_state :closed, :card_id card-id} sandbox))
@@ -260,7 +270,7 @@
             (mt/with-dynamic-fn-redefs [sql-jdbc.conn/db->pooled-connection-spec
                                         (fn [& _] (throw (ex-info "Connected to the warehouse" {})))]
               (testing "running a query does connect"
-                (is (thrown-with-msg? Exception #"Connected to the warehouse" (venues-rows))))
+                (is (thrown-with-msg? Exception #"Connected to the warehouse" (card-rows mbql-id))))
               (conversion/convert-card-sandboxes!))
             (is (= [:closed :closed :closed]
                    (map #(t2/select-one-fn :conversion_state :model/Sandbox :id %) ids)))))))))

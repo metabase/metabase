@@ -1257,7 +1257,7 @@
                                                             [table-id (if (= table-id (mt/id :venues)) :sandboxed :unrestricted)]))}
                           :create-queries :query-builder
                           :download       {:schemas :full}})
-               (assoc :sandboxes [{:table_id (mt/id :venues) :group_id gid :card_id cid}])))
+               (assoc :sandboxes [{:table_id (mt/id :venues) :group_id gid :source_question_id cid}])))
           (testing "the graph API stored create-queries as a single DB-level row"
             (is (= [{:table_id nil :perm_value :query-builder}]
                    (t2/select [:model/DataPermissions :table_id :perm_value]

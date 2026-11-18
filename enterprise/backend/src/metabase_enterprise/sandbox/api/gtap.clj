@@ -88,19 +88,17 @@
   sandbox is saved, but doesn't actually save the sandbox."
   [_route-params
    _query-params
-   {:keys [table_id card_id], :as body} :- [:merge
-                                            (mut/select-keys ::sandbox.schema/sandbox.write
-                                                             [:card_id :dataset_query :source_question_id])
-                                            [:map [:table_id ms/PositiveInt]]]]
-  (when (or card_id (:source_question_id body) (:dataset_query body))
+   {:keys [table_id], :as body} :- [:merge
+                                    (mut/select-keys ::sandbox.schema/sandbox.write
+                                                     [:card_id :dataset_query :source_question_id])
+                                    [:map [:table_id ms/PositiveInt]]]]
+  (when (or (:source_question_id body) (:dataset_query body))
     (let [db (sandbox.db/database-of-table table_id)]
       (when (not (driver.u/supports? (:engine db) :saved-question-sandboxing db))
         (throw (ex-info (tru "Sandboxing with a saved question is not enabled for this database.")
                         {:status-code 400
                          :message     (tru "Sandboxing with a saved question is not enabled for this database.")})))))
-  (sandbox/check-sandbox-write table_id body)
-  (sandbox/check-columns-match-table {:table_id table_id
-                                      :card_id  card_id}))
+  (sandbox/check-sandbox-write table_id body))
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete a GTAP entry."

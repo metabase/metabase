@@ -464,7 +464,8 @@
 
 (deftest e2e-test-9
   (mt/test-drivers (e2e-test-drivers)
-    (testing "When no card_id is included in the GTAP, should default to a query against the table, with the GTAP criteria applied"
+    (testing "When the sandbox has no sandbox query, should default to a query against the table, with the GTAP criteria
+             applied"
       (met/with-gtaps! {:gtaps {:venues (dissoc (venues-category-mbql-gtap-def) :query)}
                         :attributes {"cat" 50}}
         (is (= [[10]]
@@ -606,7 +607,7 @@
 
 (deftest e2e-fks-test-3
   (mt/test-drivers (sandboxing-fk-drivers)
-    (testing "Test that the FK related table can be a \"default\" GTAP, i.e. a GTAP where the `card_id` is nil"
+    (testing "Test that the FK related table can be a \"default\" GTAP, i.e. one with no sandbox query"
       (met/with-gtaps! {:gtaps {:checkins (checkins-user-mbql-gtap-def)
                                 :venues (dissoc (venues-price-mbql-gtap-def) :query)}
                         :attributes {"user" 5, "price" 1}}
@@ -854,13 +855,10 @@
                                                   :remappings {"venue_id" [:variable [:template-tag "sandbox"]]}}
                                        :checkins {}}
                           :attributes {"venue_id" 1}})
-        (let [venues-gtap-card-id (t2/select-one-fn :card_id :model/Sandbox
-                                                    :group_id (:id &group)
-                                                    :table_id (mt/id :venues))]
-          (is (integer? venues-gtap-card-id))
-          (testing "GTAP Card should not yet current have result_metadata"
+        (let [sandbox-id (t2/select-one-pk :model/Sandbox :group_id (:id &group) :table_id (mt/id :venues))]
+          (testing "the sandbox should not yet have result_metadata"
             (is (= nil
-                   (t2/select-one-fn :result_metadata :model/Card :id venues-gtap-card-id))))
+                   (t2/select-one-fn :result_metadata :model/Sandbox :id sandbox-id))))
           (fails-without-token (mt/run-mbql-query venues
                                  {:fields   [$id $name] ; joined fields get appended automatically because we specify :all :below
                                   :joins    [{:fields       :all
@@ -880,7 +878,7 @@
                                    :alias        "Venue"}]
                        :order-by [[:asc $id]]
                        :limit    3})))))
-          (testing "After running the query the first time, result_metadata should have been saved for the GTAP Card"
+          (testing "After running the query the first time, result_metadata should have been saved for the sandbox"
             (is (=? [{:name      "ID"
                       :base_type :type/BigInteger}
                      {:name      "NAME"
@@ -889,7 +887,7 @@
                      {:name "LATITUDE"}
                      {:name "LONGITUDE"}
                      {:name "PRICE"}]
-                    (t2/select-one-fn :result_metadata :model/Card :id venues-gtap-card-id)))))))))
+                    (t2/select-one-fn :result_metadata :model/Sandbox :id sandbox-id)))))))))
 
 (defn- do-with-sql-gtap! [sql f]
   (met/with-gtaps! (mt/$ids
@@ -902,13 +900,10 @@
                                        :remappings {"venue_id" [:variable [:template-tag "sandbox"]]}}
                               :checkins {}}
                       :attributes {"venue_id" 1}})
-    (let [venues-gtap-card-id (t2/select-one-fn :card_id :model/Sandbox
-                                                :group_id (:id &group)
-                                                :table_id (mt/id :venues))]
-      (is (integer? venues-gtap-card-id))
-      (testing "GTAP Card should not yet current have result_metadata"
+    (let [sandbox-id (t2/select-one-pk :model/Sandbox :group_id (:id &group) :table_id (mt/id :venues))]
+      (testing "the sandbox should not yet have result_metadata"
         (is (= nil
-               (t2/select-one-fn :result_metadata :model/Card :id venues-gtap-card-id))))
+               (t2/select-one-fn :result_metadata :model/Sandbox :id sandbox-id))))
       (f {:run-query (fn []
                        (mt/run-mbql-query venues
                          {:fields [$id $name]
@@ -1185,24 +1180,21 @@
                                               (mt/id :products :title))
               (do-tests))))))))
 
-(defn- set-query-metadata-for-gtap-card!
-  "Find the GTAP Card associated with Group and table-name and add `:result_metadata` to it. Because we (probably) need
-  a parameter in order to run the query to get metadata, pass `param-name` and `param-value` template tag parameters
-  when running the query."
+(defn- set-query-metadata-for-sandbox!
+  "Find the sandbox of `group` on `table-name` and add `:result_metadata` to it. Because we (probably) need a parameter
+  in order to run the query to get metadata, pass `param-name` and `param-value` template tag parameters when running
+  the query."
   [group table-name param-name param-value]
-  (let [card-id (t2/select-one-fn :card_id :model/Sandbox
-                                  :group_id (u/the-id group), :table_id (mt/id table-name))
-        card (t2/select-one :model/Card :id (u/the-id card-id))
-        results (mt/with-test-user :crowberto
-                  (-> (:dataset_query card)
-                      (assoc :parameters [{:type :category
-                                           :target [:variable [:template-tag param-name]]
-                                           :value param-value}])
-                      qp/process-query))
+  (let [sandbox  (t2/select-one :model/Sandbox :group_id (u/the-id group), :table_id (mt/id table-name))
+        results  (mt/with-test-user :crowberto
+                   (-> (:dataset_query sandbox)
+                       (assoc :parameters [{:type   :category
+                                            :target [:variable [:template-tag param-name]]
+                                            :value  param-value}])
+                       qp/process-query))
         metadata (get-in results [:data :results_metadata :columns])]
     (is (seq metadata))
-    (mt/with-test-user :crowberto
-      (t2/update! :model/Card :id card-id {:result_metadata metadata}))))
+    (t2/update! :model/Sandbox :id (:id sandbox) {:result_metadata metadata})))
 
 (deftest native-fk-remapping-test
   (testing "FK remapping should still work for questions with native sandboxes (EE #520)"
@@ -1222,11 +1214,11 @@
           (is (nil? (-> (get-in mbql-sandbox-results [:data :cols])
                         (nth 3)
                         :fingerprint))))
-        (doseq [orders-gtap-card-has-metadata? [true false]
-                products-gtap-card-has-metadata? [true false]]
-          (testing (format "\nwith GTAP metadata for Orders? %s Products? %s"
-                           (pr-str orders-gtap-card-has-metadata?)
-                           (pr-str products-gtap-card-has-metadata?))
+        (doseq [orders-sandbox-has-metadata?   [true false]
+                products-sandbox-has-metadata? [true false]]
+          (testing (format "\nwith sandbox metadata for Orders? %s Products? %s"
+                           (pr-str orders-sandbox-has-metadata?)
+                           (pr-str products-sandbox-has-metadata?))
             (met/with-gtaps! {:gtaps {:orders {:query (mt/native-query
                                                        {:query "SELECT * FROM ORDERS WHERE USER_ID={{uid}} AND TOTAL > 10"
                                                         :template-tags {"uid" {:display-name "User ID"
@@ -1242,10 +1234,10 @@
                                                                                  :type :text}}})
                                                  :remappings {"user_cat" [:variable [:template-tag "cat"]]}}}
                               :attributes {"user_id" "1", "user_cat" "Widget"}}
-              (when orders-gtap-card-has-metadata?
-                (set-query-metadata-for-gtap-card! &group :orders "uid" 1))
-              (when products-gtap-card-has-metadata?
-                (set-query-metadata-for-gtap-card! &group :products "cat" "Widget"))
+              (when orders-sandbox-has-metadata?
+                (set-query-metadata-for-sandbox! &group :orders "uid" 1))
+              (when products-sandbox-has-metadata?
+                (set-query-metadata-for-sandbox! &group :products "cat" "Widget"))
               (qp.store/with-metadata-provider (remap-metadata-provider)
                 (testing "Sandboxed results should be the same as they would be if the sandbox was MBQL"
                   (letfn [(format-col [col]
@@ -1333,9 +1325,7 @@
   (testing "Make sure Sandboxing works in combination with caching (#18579)"
     (mt/with-model-cleanup [[:model/QueryCache :updated_at]]
       (met/with-gtaps! {:gtaps {:venues {:query (mt/mbql-query venues {:order-by [[:asc $id]], :limit 5})}}}
-        (let [card-id (t2/select-one-fn :card_id :model/Sandbox :group_id (u/the-id &group))
-              _ (is (pos-int? card-id))
-              query (t2/select-one-fn :dataset_query :model/Card :id card-id)
+        (let [query (t2/select-one-fn :dataset_query :model/Sandbox :group_id (u/the-id &group))
               run-query (fn []
                           (let [results (qp/process-query (assoc query :cache-strategy {:type :ttl
                                                                                         :multiplier 60
@@ -1343,7 +1333,7 @@
                                                                                         :min_duration_ms 0}))]
                             {:cached? (boolean (:cached (:cache/details results)))
                              :num-rows (count (mt/rows results))}))]
-          (testing "Make sure the underlying card for the GTAP returns cached results without sandboxing"
+          (testing "Make sure the sandbox query returns cached results without sandboxing"
             (mt/with-current-user nil
               (testing "First run -- should not be cached"
                 (is (= {:cached? false, :num-rows 5}
@@ -1351,7 +1341,7 @@
               (testing "Should be cached by now"
                 (is (= {:cached? true, :num-rows 5}
                        (run-query))))))
-          (testing "Ok, now try to access the Table that is sandboxed by the cached Card"
+          (testing "Ok, now try to access the Table that is sandboxed by the cached query"
             ;; this should *NOT* be cached because we're generating a nested query with sandboxing in play.
             (is (= {:cached? false, :num-rows 5}
                    (run-query)))))))))
@@ -1620,17 +1610,14 @@
       (is (= 10 (count (mt/rows (qp/process-query (mt/mbql-query venues)))))))))
 
 (deftest native-sandbox-no-query-metadata-streaming-test
-  (testing "A sandbox powered by a native query source card can be used via the streaming API even if the card has no
-           stored results_metadata (#49985)"
+  (testing "A native sandbox query can be used via the streaming API even if the sandbox has no stored results_metadata
+           (#49985)"
     (met/with-gtaps! {:gtaps {:venues (venues-category-native-sandbox-def)}
                       :attributes {"cat" 50}}
-      (let [sandbox-card-id (t2/select-one-fn :card_id
-                                              :model/Sandbox
-                                              :group_id (:id &group)
-                                              :table_id (mt/id :venues))]
-        (is (nil? (t2/select-one-fn :result_metadata :model/Card :id sandbox-card-id)))
+      (let [sandbox-id (t2/select-one-pk :model/Sandbox :group_id (:id &group) :table_id (mt/id :venues))]
+        (is (nil? (t2/select-one-fn :result_metadata :model/Sandbox :id sandbox-id)))
         (is (= 10 (count (mt/rows (streaming.test-util/process-query-basic-streaming :api (mt/mbql-query venues))))))
-        (is (not (nil? (t2/select-one-fn :result_metadata :model/Card :id sandbox-card-id))))))))
+        (is (not (nil? (t2/select-one-fn :result_metadata :model/Sandbox :id sandbox-id))))))))
 
 (deftest filter-by-column-sandboxing-test
   (mt/test-drivers (mt/normal-drivers)
@@ -1841,7 +1828,7 @@
 
 (deftest jwt-attributes-attributes-only-gtap-test
   (mt/test-drivers (e2e-test-drivers)
-    (testing "Attributes-only GTAPs (no card_id) work with jwt_attributes"
+    (testing "Attributes-only GTAPs (no sandbox query) work with jwt_attributes"
       (met/with-gtaps! {:gtaps {:venues (dissoc (venues-category-mbql-gtap-def) :query)}}
         (testing "Basic attributes-only GTAP with jwt_attributes"
           (tu/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:jwt_attributes {"cat" 50}
@@ -2150,14 +2137,12 @@
                             (format-honeysql {:select [:*], :from [[(identifier table-key)]]}))})
 
 (deftest join-native-sandbox-with-empty-result-metadata-test
-  (testing "A native sandbox card with empty result metadata should return columns (#74173)"
+  (testing "A native sandbox query with empty result metadata should return columns (#74173)"
     (mt/test-drivers (mt/normal-driver-select {:+parent :sql, :+features [:nested-queries :left-join :inner-join]})
       (met/with-gtaps! {:gtaps {:categories (select-star-native-sandbox-def :categories)
                                 :venues     (select-star-native-sandbox-def :venues)}}
-        (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :categories))
-              mp      (lib.tu/merged-mock-metadata-provider
-                       (mt/metadata-provider)
-                       {:cards [{:id card-id, :result-metadata []}]})
+        (t2/update! :model/Sandbox :group_id (u/the-id &group) :table_id (mt/id :categories) {:result_metadata []})
+        (let [mp                 (mt/metadata-provider)
               categories         (lib.metadata/table mp (mt/id :categories))
               venues             (lib.metadata/table mp (mt/id :venues))
               category-id        (lib.metadata/field mp (mt/id :categories :id))

@@ -3,17 +3,19 @@
   (:require
    [malli.core :as mc]
    [mb.hawk.parallel]
+   [metabase-enterprise.sandbox.models.sandbox :as sandbox]
+   [metabase-enterprise.sandbox.schema :as sandbox.schema]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
-   [metabase.queries.models.card :as card]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.users :as test.users]
    [metabase.test.util :as tu]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (defn do-with-user-attributes! [test-user-name-or-user-id attributes-map thunk]
   (mb.hawk.parallel/assert-test-is-not-parallel "with-user-attributes!")
@@ -30,37 +32,26 @@
   [test-user-name-or-user-id attributes-map & body]
   `(do-with-user-attributes! ~test-user-name-or-user-id ~attributes-map (fn [] ~@body)))
 
+(defn- save-sandbox! [group table-kw query remappings]
+  (request/as-admin
+    (sandbox/save-prepared-sandbox-write!
+     (sandbox/prepare-sandbox-write
+      (lib/normalize ::sandbox.schema/sandbox.write {:group_id             (u/the-id group)
+                                                     :table_id             (data/id table-kw)
+                                                     :dataset_query        query
+                                                     :attribute_remappings remappings})))))
+
 (defn- do-with-gtap-defs!
   [group [[table-kw {:keys [query remappings]} :as gtap-def] & more] f]
   (if-not gtap-def
     (f)
-    (let [do-with-card (fn [f]
-                         (cond
-                           (not query)
-                           (f nil)
-
-                           (lib/native-only-query? (lib/query (mt/metadata-provider) query))
-                           (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
-                             (f card-id))
-
-                           :else
-                           (mt/with-model-cleanup [:model/Card]
-                             (let [[{card-id :id}] (card/create-cards! [{:creator_id             (test.users/user->id :rasta)
-                                                                         :database_id            (data/id)
-                                                                         :dataset_query          (lib/query (mt/metadata-provider) query)
-                                                                         :display                :table
-                                                                         :name                   (str "Sandbox " (name table-kw))
-                                                                         :visualization_settings {}}])]
-                               (f card-id)))))]
-      (do-with-card
-       (fn [card-id]
-         (mt/with-temp [:model/Sandbox _gtap {:group_id             (u/the-id group)
-                                              :table_id             (data/id table-kw)
-                                              :card_id              card-id
-                                              :attribute_remappings remappings}]
-           (data-perms/set-database-permission! group (data/id) :perms/view-data :unrestricted)
-           (data-perms/set-table-permission! group (data/id table-kw) :perms/create-queries :query-builder)
-           (do-with-gtap-defs! group more f)))))))
+    (let [{sandbox-id :id} (save-sandbox! group table-kw query remappings)]
+      (try
+        (data-perms/set-database-permission! group (data/id) :perms/view-data :unrestricted)
+        (data-perms/set-table-permission! group (data/id table-kw) :perms/create-queries :query-builder)
+        (do-with-gtap-defs! group more f)
+        (finally
+          (t2/delete! :model/Sandbox :id sandbox-id))))))
 
 (def ^:private WithGTAPsArgs
   "Schema for valid arguments to `with-gtaps`."
@@ -101,7 +92,6 @@
                   ;; set user login_attributes
                   (with-user-attributes! test-user-name-or-user-id attributes
                     (mt/with-additional-premium-features #{:sandboxes}
-                      ;; create Cards/GTAPs from defs
                       (do-with-gtap-defs!
                        group gtaps
                        (fn []
@@ -135,8 +125,8 @@
 
   * `:gtaps` is a map of test ID table name -> gtap def. Both `:query` and `:remappings` are optional.
 
-    * If `:query` is specified, a corresponding Card is created, and the GTAP is saved with that `:card_id`.
-      Otherwise Card ID is nil and the GTAP uses the source table directly.
+    * If `:query` is specified, the sandbox is saved with it as its sandbox query. Otherwise the sandbox is
+      attribute-only and uses the source table directly.
 
     * `:remappings`, if specified, is saved as the `:attribute_remappings` property of the GTAP.
 

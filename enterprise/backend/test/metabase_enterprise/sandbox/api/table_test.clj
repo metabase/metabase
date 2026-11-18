@@ -8,8 +8,6 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
-   [metabase.queries.models.card :as queries.card]
-   [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -71,23 +69,6 @@
                                    {:query (mt/native-query {:query "SELECT CATEGORY_ID, ID, NAME from venues;"})
                                     :remappings {:cat [:variable [:field (mt/id :venues :category_id) nil]]}}}
                       :attributes {:cat 50}}
-      ;; Fetch the card and manually compute & save the metadata
-      (let [card (t2/select-one :model/Card
-                                {:select [:c.id :c.dataset_query :c.entity_id :c.card_schema
-                                          ;; required alongside :card_schema for the Card schema upgrade
-                                          :c.type :c.database_id :c.result_metadata
-                                          :c.dimensions :c.dimension_mappings]
-                                 :from   [[(t2/table-name :model/Sandbox) :s]]
-                                 :join   [[(t2/table-name :model/PermissionsGroup) :pg] [:= :s.group_id :pg.id]
-                                          [(t2/table-name :model/Card) :c] [:= :c.id :s.card_id]]
-                                 :where  [:= :pg.id (u/the-id &group)]})
-            {:keys [metadata metadata-future]} (@#'card.metadata/maybe-async-recomputed-metadata
-                                                (:dataset_query card)
-                                                (:result_metadata card))]
-        (mt/with-test-user :crowberto
-          (if metadata
-            (t2/update! :model/Card :id (u/the-id card) {:result_metadata metadata})
-            (queries.card/save-metadata-async! [{:future metadata-future :card card}]))))
       (testing "Users with restricted access to the columns of a table via a native query sandbox should only see
                columns included in the sandboxing question"
         (is (= #{"CATEGORY_ID" "ID" "NAME"}

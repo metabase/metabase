@@ -9,6 +9,8 @@
    [metabase.models.interface :as mi]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema]))
@@ -79,12 +81,13 @@
     [:group_id ms/PositiveInt]]])
 
 (mr/def ::sandbox.write
-  "The body of a sandbox write. It carries at most one of `dataset_query`, `source_question_id` and `card_id`."
+  "The body of a sandbox write. It carries at most one of `dataset_query` and `source_question_id`."
   [:map {:closed true}
    [:id                   {:optional true} ms/PositiveInt]
    [:table_id             {:optional true} ms/PositiveInt]
    [:group_id             {:optional true} ms/PositiveInt]
-   [:card_id              {:optional true} [:maybe ms/PositiveInt]]
+   [:card_id              {:optional true}
+    (mu/refuse #(tru "A sandbox no longer takes card_id. Use source_question_id or dataset_query."))]
    [:dataset_query        {:optional true} [:or :nil ::lib-be.schema/maybe-legacy-query]]
    [:source_question_id   {:optional true} ms/PositiveInt]
    [:attribute_remappings {:optional true} ::attribute-remappings]])

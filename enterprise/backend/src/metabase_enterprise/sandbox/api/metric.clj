@@ -11,7 +11,7 @@
    [metabase.util :as u]))
 
 (defn- allowed-field-ids
-  "Extract the set of allowed field IDs from the result_metadata of a sandbox or its source card.
+  "Extract the set of allowed field IDs from the result_metadata of a sandbox.
    Tries field IDs first; falls back to resolving column names against the table's fields
    (for native queries whose result_metadata lacks :id).
    Returns nil when result_metadata is absent."
@@ -36,7 +36,7 @@
    Uses :feature :none so this code runs even when the :sandboxes feature is unavailable.
    When the feature is off but sandboxes are configured, returns empty sets to block all
    dimensions from sandboxed tables (fail closed). When the feature is on, resolves
-   allowed fields from the sandbox's result_metadata, or its card's."
+   allowed fields from the sandbox's result_metadata."
   :feature :none
   [table-ids]
   (when-let [sandboxes (seq (filter #(contains? table-ids (:table_id %))
