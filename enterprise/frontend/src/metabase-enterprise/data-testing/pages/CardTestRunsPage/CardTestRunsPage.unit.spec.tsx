@@ -4,7 +4,6 @@ import fetchMock from "fetch-mock";
 import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
-  setupDatabasesEndpoints,
   setupGetCardTestEndpoint,
   setupGetCardTestEndpointError,
   setupGetCardTestEndpointWithResponse,
@@ -30,7 +29,6 @@ import {
   createMockDataTestRun,
   createMockDataTestRunUser,
   createMockDataTestRunWithUser,
-  createMockDatabase,
   createMockListDataTestRunsResponse,
 } from "metabase-types/api/mocks";
 
@@ -51,9 +49,6 @@ function setup({
 }: SetupOpts = {}) {
   let currentTest = test;
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupDatabasesEndpoints([
-    createMockDatabase({ id: 1, native_permissions: "write" }),
-  ]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

@@ -59,19 +59,12 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   tests?: CardTest[];
-  canRunNativeQueries?: boolean;
   listRequest?: "succeeds" | "fails" | "slow";
 };
 
-function setup({
-  tests = [],
-  canRunNativeQueries = true,
-  listRequest = "succeeds",
-}: SetupOpts = {}) {
+function setup({ tests = [], listRequest = "succeeds" }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  const database = createSampleDatabase({
-    native_permissions: canRunNativeQueries ? "write" : "none",
-  });
+  const database = createSampleDatabase();
   const card = createMockCard({
     id: CARD_ID,
     type: "metric",
@@ -308,10 +301,16 @@ describe("CardTestListPage", () => {
     ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
   });
 
-  it("hides the row menu from users who can't run native queries on the database", async () => {
+  it("hides the row menu from users who can't run the tests", async () => {
     setup({
-      tests: [createMockCardTest({ id: 1, card_id: CARD_ID, name: "Refunds" })],
-      canRunNativeQueries: false,
+      tests: [
+        createMockCardTest({
+          id: 1,
+          card_id: CARD_ID,
+          name: "Refunds",
+          can_run: false,
+        }),
+      ],
     });
 
     const row = await findRow("Refunds");
