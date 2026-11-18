@@ -436,6 +436,15 @@
   (mdb/delete-batched! :model/Sandbox sandbox-ids
                        {:before-delete #(events/publish-event! :event/sandbox-delete (events/delete-event %))}))
 
+(defn fingerprint-basis
+  "`[id version native?]` for the sandbox fingerprint: the id and content hash of a sandbox with its own query, or
+  the id and `:updated_at` of the `:card` hydrated on a sandbox read through its card. Nil without a content hash."
+  [sandbox]
+  (if (reads-card? sandbox)
+    [(:card_id sandbox) (-> sandbox :card :updated_at) (= :native (get-in sandbox [:card :query_type]))]
+    (when-let [content-hash (:content_hash sandbox)]
+      [(:id sandbox) content-hash (lib/native-only-query? (:dataset_query sandbox))])))
+
 (defn- bad-request [msg]
   (ex-info msg {:status-code 400, :message msg}))
 

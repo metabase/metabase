@@ -130,6 +130,39 @@
               (testing "but the cached result is blocked"
                 (mt/user-http-request :rasta :get 403 (format "exploration/query/%d" (:id query)))))))))))
 
+(defn- save-price-sandbox-query!
+  [group n]
+  (let [id (t2/select-one-pk :model/Sandbox :group_id (:id group) :table_id (mt/id :venues))]
+    (mt/user-http-request :crowberto :put 200 (str "mt/gtap/" id)
+                          {:dataset_query        (let [mp (mt/metadata-provider)]
+                                                   (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                       (lib/filter (lib/< (lib.metadata/field mp (mt/id :venues :id)) n))))
+                           :attribute_remappings {"price" [:dimension [:field (mt/id :venues :price) nil]]}})))
+
+(defn- rasta-venues-token
+  []
+  (mt/with-test-user :rasta
+    (perms/data-access-token {:database-id (mt/id) :table-ids #{(mt/id :venues)}})))
+
+(deftest sandbox-query-viewers-and-cached-result-test
+  (testing "Under a sandbox query, a viewer may stream a cached result only with the creator's lens"
+    (met/with-gtaps-for-user! :rasta {:gtaps {:venues {}}, :attributes {"price" "1"}}
+      (save-price-sandbox-query! &group 50)
+      (with-done-exploration!
+        {:creator-id (mt/user->id :lucky) :data-access-token (rasta-venues-token)}
+        (fn [{:keys [query]}]
+          (testing "same attribute values: the cached result streams"
+            (mt/user-http-request :rasta :get 202 (format "exploration/query/%d" (:id query))))
+          (testing "a different attribute value: blocked"
+            (sandbox.tu/with-user-attributes! :rasta {"price" "2"}
+              (mt/user-http-request :rasta :get 403 (format "exploration/query/%d" (:id query)))))
+          (testing "saving an identical sandbox query again: still streams"
+            (save-price-sandbox-query! &group 50)
+            (mt/user-http-request :rasta :get 202 (format "exploration/query/%d" (:id query))))
+          (testing "after the sandbox query is replaced: blocked"
+            (save-price-sandbox-query! &group 40)
+            (mt/user-http-request :rasta :get 403 (format "exploration/query/%d" (:id query)))))))))
+
 (defn- exploration-derived-data
   "The bits of `GET /api/exploration/:id` that are derived from the creator's query results."
   [body]
