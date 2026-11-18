@@ -25,6 +25,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.events.core :as events]
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
@@ -36,7 +37,6 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
-   [toucan2.core :as t2]
    [toucan2.realize :as t2.realize]))
 
 (set! *warn-on-reflection* true)
@@ -433,7 +433,7 @@
   ;; publish side effects for. (The endpoint schema also enforces `:min 1`.)
   (if (empty? ids)
     []
-    (t2/with-transaction [_conn]
+    (events/with-batched-events
       (let [before (-> (notification.db/card-notifications ids)
                        models.notification/hydrate-notification
                        vec)]

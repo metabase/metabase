@@ -19,4 +19,6 @@
   maybe-strip-sensitive-metadata
   retrieve-pulse]
  [metabase.pulse.update-alerts
-  delete-alerts-if-needed!])
+  delete-alerts-if-card-changed!
+  alerts-of-card-being-changed
+  notify-alerts-deleted!])

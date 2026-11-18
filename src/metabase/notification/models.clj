@@ -9,6 +9,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.channel.models.channel :as models.channel]
+   [metabase.events.core :as events]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.models.interface :as mi]
    [metabase.models.util.spec-update :as models.u.spec-update]
@@ -21,6 +22,7 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -44,9 +46,40 @@
                :model/NotificationCard]]
   (doto model
     (derive :metabase/model)
+    (derive :hook/events)
     (derive (if (= model :model/NotificationSubscription)
               :hook/created-at-timestamped?
               :hook/timestamped?))))
+
+(defmethod events/spec :model/Notification
+  [_model]
+  {:create :event/notification-row-create
+   :update :event/notification-row-update
+   :delete :event/notification-row-delete})
+
+(defmethod events/spec :model/NotificationCard
+  [_model]
+  {:create :event/notification-card-create
+   :update :event/notification-card-update
+   :delete :event/notification-card-delete})
+
+(defmethod events/spec :model/NotificationHandler
+  [_model]
+  {:create :event/notification-handler-create
+   :update :event/notification-handler-update
+   :delete :event/notification-handler-delete})
+
+(defmethod events/spec :model/NotificationRecipient
+  [_model]
+  {:create :event/notification-recipient-create
+   :update :event/notification-recipient-update
+   :delete :event/notification-recipient-delete})
+
+(defmethod events/spec :model/NotificationSubscription
+  [_model]
+  {:create :event/notification-subscription-create
+   :update :event/notification-subscription-update
+   :delete :event/notification-subscription-delete})
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                       :model/Notification                                       ;;
@@ -80,6 +113,116 @@
 (t2/define-after-select :model/Notification
   [notification]
   (dissoc notification :internal_id))
+
+(defn notification-entries
+  "Entries every notification map has, whatever its `:payload_type`."
+  [{:keys [with-id?]}]
+  (cond->> [[:payload_type                  (ms/enum-decode-keyword notification-types)]
+            [:active       {:optional true} :boolean]
+            [:internal_id  {:optional true} [:maybe :string]]
+            [:creator_id   {:optional true} [:maybe ms/PositiveInt]]
+            [:created_at   {:optional true} RowTimestamp]
+            [:updated_at   {:optional true} RowTimestamp]]
+    with-id? (into [[:id {:optional true} ms/PositiveInt]])))
+
+(def notification-by-payload-type
+  "The columns of a notification that depend on its `:payload_type`."
+  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
+           :dispatch         (comp keyword :payload_type)}
+   [:notification/system-event
+    [:map [:payload_id {:optional true} nil?]]]
+   [:notification/card
+    ;; both optional during creation
+    [:map
+     [:payload_id {:optional true} int?]
+     [:creator_id {:optional true} int?]]]
+   [:notification/testing :any]])
+
+(mr/def ::Notification
+  [:merge
+   (into [:map {:closed true}] (notification-entries {:with-id? true}))
+   notification-by-payload-type])
+
+;;; ---------------------------------------------- Permissions ----------------------------------------------
+
+(defn- payload-readable-fn
+  "A function of a notification, whether the current user can read its payload, with the Cards of the payloads of
+  `notifications` read together."
+  [notifications]
+  (let [card-ids       (into #{}
+                             (comp (filter #(= :notification/card (:payload_type %)))
+                                   (keep #(-> % :payload :card_id)))
+                             notifications)
+        readable-cards (into #{} (map :id) (when (seq card-ids) (mi/readable (notification.db/cards card-ids))))]
+    (fn [notification]
+      (case (:payload_type notification)
+        :notification/card
+        (contains? readable-cards (-> notification :payload :card_id))
+
+        :notification/system-event
+        (mi/superuser?)
+
+        :notification/testing
+        true))))
+
+(defn current-user-can-read-payload?
+  "Check if the current user can read the payload of a notification."
+  [notification]
+  (boolean ((payload-readable-fn [notification]) notification)))
+
+(defn current-user-is-recipient?
+  "Check if the current user is a recipient of a notification."
+  [notification]
+  (->> (:handlers (t2/hydrate notification [:handlers :recipients]))
+       (mapcat :recipients)
+       (map :user_id)
+       distinct
+       (some #{(mi/current-user-id)})
+       boolean))
+
+(defn current-user-is-creator?
+  "Check if the current user is the creator of a notification."
+  [notification]
+  (= (:creator_id notification) (mi/current-user-id)))
+
+(methodical/defmethod t2/batched-hydrate [:model/Notification :can_read]
+  "Whether the current user reads each of `notifications`: a superuser, the creator or a recipient, the recipients
+  answered together."
+  [_model _k notifications]
+  (let [rows          (remove nil? notifications)
+        candidates    (when-not (mi/superuser?) (remove current-user-is-creator? rows))
+        recipient-ids (into #{}
+                            (comp (filter (fn [notification]
+                                            (some #(some #{(mi/current-user-id)} (map :user_id (:recipients %)))
+                                                  (:handlers notification))))
+                                  (map :id))
+                            (when (seq candidates) (t2/hydrate (vec candidates) [:handlers :recipients])))]
+    (for [notification notifications]
+      (when notification
+        (vary-meta notification assoc :can_read
+                   (boolean (or (mi/superuser?)
+                                (current-user-is-creator? notification)
+                                (contains? recipient-ids (:id notification)))))))))
+
+(methodical/defmethod t2/batched-hydrate [:model/Notification :can_write]
+  "Whether the current user writes each of `notifications`: a superuser, or the creator with subscription permissions
+  who can read the payload, the payloads answered together."
+  [_model _k notifications]
+  (let [rows          (remove nil? notifications)
+        candidates    (when-not (mi/superuser?) (filter current-user-is-creator? rows))
+        subscription? (or (empty? candidates)
+                          (not (premium-features/enable-advanced-permissions?))
+                          (perms/current-user-has-application-permissions? :subscription))
+        readable?     (payload-readable-fn (when subscription? candidates))]
+    (for [notification notifications]
+      (when notification
+        (assoc notification :can_write
+               (boolean (or (mi/superuser?)
+                            (and (current-user-is-creator? notification)
+                                 subscription?
+                                 (readable? notification)))))))))
+
+;;; ---------------------------------------------- Hydration ----------------------------------------------
 
 (methodical/defmethod t2/batched-hydrate [:model/Notification :subscriptions]
   "Batch hydration NotificationSubscriptions for a list of Notifications."
@@ -119,35 +262,6 @@
               (notification.db/handlers-for-notifications (map :id notifications)))
    :id
    {:default []}))
-
-(defn notification-entries
-  "Entries every notification map has, whatever its `:payload_type`."
-  [{:keys [with-id?]}]
-  (cond->> [[:payload_type                  (ms/enum-decode-keyword notification-types)]
-            [:active       {:optional true} :boolean]
-            [:internal_id  {:optional true} [:maybe :string]]
-            [:creator_id   {:optional true} [:maybe ms/PositiveInt]]
-            [:created_at   {:optional true} RowTimestamp]
-            [:updated_at   {:optional true} RowTimestamp]]
-    with-id? (into [[:id {:optional true} ms/PositiveInt]])))
-
-(def notification-by-payload-type
-  "The columns of a notification that depend on its `:payload_type`."
-  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-           :dispatch         (comp keyword :payload_type)}
-   [:notification/system-event
-    [:map [:payload_id {:optional true} nil?]]]
-   [:notification/card
-    ;; both optional during creation
-    [:map
-     [:payload_id {:optional true} int?]
-     [:creator_id {:optional true} int?]]]
-   [:notification/testing :any]])
-
-(mr/def ::Notification
-  [:merge
-   (into [:map {:closed true}] (notification-entries {:with-id? true}))
-   notification-by-payload-type])
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                               :model/NotificationSubscription                                   ;;
@@ -381,7 +495,7 @@
    [:notification_id {:optional true} [:maybe ms/PositiveInt]]
    ;; the hydrated Card, echoed back by clients on update; nothing here reads it
    [:card            {:optional true} [:maybe [:merge
-                                               ::queries.schema/card.update
+                                               ::queries.schema/card
                                                [:map {:closed true}
                                                 [:id                     ms/PositiveInt]
                                                 ;; a metric's Card row describes its query on the way out of the database
@@ -532,15 +646,9 @@
   card is not on file."
   [notification card]
   (case (keyword (:payload_type notification))
-    :notification/card         (boolean (some-> card mi/can-read?))
+    :notification/card         (boolean (some-> card (t2/hydrate :can_read) mi/can-read?))
     :notification/system-event (mi/superuser?)
     :notification/testing      true))
-
-(defn current-user-can-read-payload?
-  "Check if the current user can read the payload of a notification."
-  [notification]
-  (let [card-id (-> notification :payload :card_id)]
-    (payload-readable? notification (when card-id (get (notification.db/cards-by-id [card-id]) card-id)))))
 
 (defn visible-recipient?
   "Whether `viewer` may see the user `recipient` among the recipients of an alert or a subscription. Superusers see
@@ -581,42 +689,6 @@
                          (or (and (= (:id actor) api/*current-user-id*)
                                   (= (boolean (:is_superuser actor)) (boolean api/*is-superuser?*)))
                              {:current-user-id api/*current-user-id*})))
-
-(defn current-user-is-recipient?
-  "Check if the current user is a recipient of a notification."
-  [notification]
-  (->> (:handlers (t2/hydrate notification [:handlers :recipients]))
-       (mapcat :recipients)
-       (map :user_id)
-       distinct
-       (some #{(mi/current-user-id)})
-       boolean))
-
-(defn current-user-is-creator?
-  "Check if the current user is the creator of a notification."
-  [notification]
-  (= (:creator_id notification) (mi/current-user-id)))
-
-(defmethod mi/can-read? :model/Notification
-  ([notification]
-   (or
-    (mi/superuser?)
-    (current-user-is-creator? notification)
-    (current-user-is-recipient? notification)))
-  ([_ pk]
-   (mi/can-read? (notification.db/notification pk))))
-
-(defmethod mi/can-write? :model/Notification
-  ;; superuser, or the creator with subscription permissions who can read the payload
-  ([notification]
-   (or
-    (mi/superuser?)
-    (and
-     (current-user-is-creator? notification)
-     (may-subscribe?)
-     (current-user-can-read-payload? notification))))
-  ([_model pk]
-   (mi/can-write? (notification.db/notification pk))))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         Public APIs                                             ;;

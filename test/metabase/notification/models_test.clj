@@ -252,7 +252,8 @@
 
 (deftest cross-check-channel-type-and-template-type-test
   (testing "can't create a handler with a template that has different channel type"
-    (mt/with-temp [:model/Channel         chn-1  {:type    :channel/slack}
+    (mt/with-temp [:model/Channel         chn-1  {:type    :channel/slack
+                                                  :details {:channel "#general"}}
                    :model/ChannelTemplate tmpl-1 notification.tu/channel-template-email-with-handlebars-body]
       (is (= "The template is for a different channel than the destination."
              (refusal (system-event-notification [] [{:channel_type :channel/slack

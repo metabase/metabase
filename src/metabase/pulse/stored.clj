@@ -78,10 +78,7 @@
 
   (schedule-valid [schedule-types-known]
     "the schedule has the fields its type needs"
-    (every? (fn [{:keys [schedule_type schedule_hour schedule_day schedule_frame]}]
-              (pulse-channel/valid-schedule? (keyword schedule_type) schedule_hour schedule_day
-                                             (some-> schedule_frame keyword)))
-            (:channels pulse)))
+    (every? pulse.schema/schedule-fits-type? (:channels pulse)))
 
   (recipients-where-owned [channel-types-known]
     "a channel holds recipients exactly when its type owns recipient rows"

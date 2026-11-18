@@ -10,7 +10,6 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as channel.slack]
    [metabase.embedding.util :as embed.util]
-   [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
@@ -71,7 +70,9 @@
         pulses               (->> (models.pulse/retrieve-pulses {:archived?    archived?
                                                                  :dashboard-id dashboard-id
                                                                  :user-id      (when creator-or-recipient api/*current-user-id*)})
-                                  (filter (if creator-or-recipient mi/can-read? mi/can-write?))
+                                  (#(if creator-or-recipient
+                                      (mi/readable %)
+                                      (mi/writable %)))
                                   (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer)))
         pulses               (if creator-or-recipient
                                (map models.pulse/maybe-strip-sensitive-metadata pulses)
@@ -117,8 +118,8 @@
                     {:status-code 500}))))
 
 (defn create-pulse!
-  "Create the subscription of `write`, a sealed [[SubscriptionWrite]] with no existing subscription, publish the create
-  events, and return the new subscription. Throws a 500 for any other `write`."
+  "Create the subscription of `write`, a sealed [[SubscriptionWrite]] with no existing subscription, and return the new
+  subscription. Throws a 500 for any other `write`."
   [write]
   (check-write! write false)
   (let [stored (pulse.write/stored write)]
@@ -126,25 +127,7 @@
       ;; Adding a new pulse at `collection_position` could cause other pulses in this collection to change position,
       ;; check that and fix it if needed
       (api/maybe-reconcile-collection-position! (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
-      (let [pulse (models.pulse/retrieve-pulse (u.rec/write! write))]
-        (events/publish-event! :event/subscription-create {:object pulse :user-id api/*current-user-id*})
-        (events/publish-event! :event/pulse-create {:object pulse :user-id api/*current-user-id*})
-        pulse))))
-
-(def ^:private PulseChannelType
-  [:enum "email" "slack" "http"])
-
-(def ^:private PulseScheduleType
-  [:enum "hourly" "daily" "weekly" "monthly"])
-
-(def ^:private PulseScheduleDay
-  [:enum "sun" "mon" "tue" "wed" "thu" "fri" "sat"])
-
-(def ^:private PulseScheduleFrame
-  [:enum "first" "mid" "last"])
-
-(def ^:private PulseScheduleHour
-  [:int {:min 0 :max 23}])
+      (models.pulse/retrieve-pulse (u.rec/write! write)))))
 
 (def ^:private PulseChannelRecipient
   [:map {:closed true}
@@ -165,16 +148,16 @@
   "The fields of a channel that a subscription write reads."
   [:map {:closed true}
    [:id             {:optional true}   [:maybe ms/PositiveInt]]
-   [:channel_type                      PulseChannelType]
+   [:channel_type                      ::pulse.schema/pulse-channel.channel-type]
    [:enabled        {:optional true}   [:maybe :boolean]]
    [:pulse_id       {:optional true}   [:maybe ms/PositiveInt]]
    [:channel_id     {:optional true}   [:maybe ms/PositiveInt]]
    [:details        {:optional true}   [:maybe PulseChannelDetails]]
    [:recipients     {:optional true}   [:sequential PulseChannelRecipient]]
-   [:schedule_type  {:optional true}   [:maybe PulseScheduleType]]
-   [:schedule_day   {:optional true}   [:maybe PulseScheduleDay]]
-   [:schedule_hour  {:optional true}   [:maybe PulseScheduleHour]]
-   [:schedule_frame {:optional true}   [:maybe PulseScheduleFrame]]])
+   [:schedule_type  {:optional true}   [:maybe ::pulse.schema/pulse-channel.schedule-type]]
+   [:schedule_day   {:optional true}   [:maybe ::pulse.schema/pulse-channel.schedule-day]]
+   [:schedule_hour  {:optional true}   [:maybe ::pulse.schema/pulse-channel.schedule-hour]]
+   [:schedule_frame {:optional true}   [:maybe ::pulse.schema/pulse-channel.schedule-frame]]])
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -225,7 +208,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/let-404 [pulse (models.pulse/retrieve-pulse id)]
-    (api/check-403 (mi/can-read? pulse))
+    (api/check-403 (mi/can-read? (t2/hydrate pulse :can_read)))
     (-> (models.pulse/maybe-filter-pulse-recipients (models.notification/current-viewer) pulse)
         models.pulse/maybe-strip-sensitive-metadata
         (t2/hydrate :can_write))))
@@ -280,8 +263,8 @@
     (pulse.write/write-draft actor (updated-pulse existing updates actor) existing (:channels updates))))
 
 (defn update-pulse!
-  "Write the update of `write`, a sealed [[SubscriptionWrite]] with an existing subscription, publish the update event,
-  and return the updated subscription. Throws a 500 for any other `write`."
+  "Write the update of `write`, a sealed [[SubscriptionWrite]] with an existing subscription, and return the updated
+  subscription. Throws a 500 for any other `write`."
   [write]
   (check-write! write true)
   (let [existing (pulse.write/existing write)
@@ -293,8 +276,7 @@
       (api/maybe-reconcile-collection-position! (select-keys existing [:collection_id :collection_position])
                                                 (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
       (u.rec/write! write))
-    (u/prog1 (models.pulse/retrieve-pulse id)
-      (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*}))))
+    (models.pulse/retrieve-pulse id)))
 
 (defn send-test-pulse!
   "Send the subscription of `test`, a sealed [[TestSend]], once and without storing it. Throws a 500 for anything
@@ -405,7 +387,8 @@
   (api/let-404 [pulse-id (pulse.db/pulse-id id)
                 pc-id    (pulse.db/email-pulse-channel-id pulse-id)
                 pcr-id   (pulse.db/pulse-channel-recipient-id pc-id api/*current-user-id*)]
-    (pulse.db/delete-pulse-channel-recipient! pcr-id))
+    (binding [api/*current-user-id* nil]
+      (pulse.db/delete-pulse-channel-recipient! pcr-id)))
   api/generic-204-no-content)
 
 (def ^{:arglists '([request respond raise])} routes

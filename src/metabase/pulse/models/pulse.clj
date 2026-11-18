@@ -40,7 +40,7 @@
 
 (set! *warn-on-reflection* true)
 
-;;; ----------------------------------------------- Entity & Lifecycle -----------------------------------------------
+;;; ------------------------------------------------------- Setup ----------------------------------------------------------
 
 (methodical/defmethod t2/table-name :model/Pulse [_model] :pulse)
 (methodical/defmethod t2/model-for-automagic-hydration [:default :pulse]  [_original-model _k] :model/Pulse)
@@ -49,7 +49,13 @@
   (derive :metabase/model)
   (derive :hook/timestamped?)
   (derive :hook/entity-id)
-  (derive ::mi/read-policy.full-perms-for-perms-set))
+  (derive :hook/events))
+
+(defmethod events/spec :model/Pulse
+  [_model]
+  {:create :event/pulse-create
+   :update :event/pulse-update
+   :delete :event/pulse-delete})
 
 (def ^:private transform-pulse-parameters
   "Toucan 2 transform for a Pulse's `:parameters`, normalized like a Dashboard's but with each `:type` optional."
@@ -60,64 +66,49 @@
 (t2/deftransforms :model/Pulse
   {:parameters transform-pulse-parameters})
 
-(t2/define-before-insert :model/Pulse
-  [notification]
-  (let [defaults      {:parameters []}
-        dashboard-id  (:dashboard_id notification)
-        collection-id (if dashboard-id
-                        (pulse.db/dashboard-collection-id dashboard-id)
-                        (:collection_id notification))
-        notification  (->> (for [[k v] notification
-                                 :when (some? v)]
-                             {k v})
-                           (apply merge defaults {:collection_id collection-id}))]
-    (u/prog1 notification
-      (collection/check-allowed-content :model/Pulse (:collection_id notification))
-      (collection/check-collection-namespace :model/Pulse (:collection_id notification)))))
+;;; ------------------------------------------------------- Hooks ----------------------------------------------------------
 
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic *allow-moving-dashboard-subscriptions*
-  "If true, allows the collection_id on a dashboard subscription to be modified. This should
-  only be done when the associated dashboard is being moved to a new collection."
-  false)
+(defn- check-no-alert-columns
+  "Throws a 400 when `pulse`, as an update leaves it beside its stored columns, is a dashboard subscription with a
+  column of an alert."
+  [{:keys [dashboard_id alert_condition alert_first_only alert_above_goal]}]
+  (when (and dashboard_id (some some? [alert_condition alert_first_only alert_above_goal]))
+    (throw (ex-info (tru "A dashboard subscription cannot have the columns of an alert.")
+                    {:status-code 400}))))
+
+(defn- new-pulse
+  "`pulse`, a row an INSERT writes, without its nil columns, with the defaults of a Pulse, and filed in the Collection
+  of its Dashboard when it is a dashboard subscription."
+  [{:keys [dashboard_id] :as pulse}]
+  (merge {:parameters []}
+         (into {} (filter (comp some? val)) pulse)
+         {:collection_id (if dashboard_id
+                           (pulse.db/dashboard-collection-id dashboard_id)
+                           (:collection_id pulse))}))
+
+(t2/define-before-insert :model/Pulse
+  [pulse]
+  (u/prog1 (new-pulse pulse)
+    (collection/check-collection-for :model/Pulse <>)))
 
 (t2/define-before-update :model/Pulse
-  [notification]
-  (let [{:keys [collection_id dashboard_id]} (t2/original notification)
-        changes                              (t2/changes notification)]
-    (collection/check-allowed-content :model/Pulse (:collection_id changes))
-    (when (and dashboard_id
-               (contains? notification :collection_id)
-               (not= (:collection_id notification) collection_id)
-               (not *allow-moving-dashboard-subscriptions*))
-      (throw (ex-info (tru "collection ID of a dashboard subscription cannot be directly modified") notification)))
+  [pulse]
+  (let [changes (t2/changes pulse)]
+    (when (contains? changes :collection_id)
+      (collection/check-collection-for :model/Pulse pulse))
+    (when (some #(contains? changes %) [:dashboard_id :alert_condition :alert_first_only :alert_above_goal])
+      (check-no-alert-columns pulse))
     (when (contains? changes :archived)
-      (if (:archived changes)
-        (pulse.db/set-pulse-channels-enabled! (u/the-id notification) false)
-        (pulse.db/set-pulse-channels-enabled! (u/the-id notification) true)))
-    (when (and dashboard_id
-               (contains? notification :dashboard_id)
-               (not= (:dashboard_id notification) dashboard_id))
-      (throw (ex-info (tru "dashboard ID of a dashboard subscription cannot be modified") notification))))
-  (u/prog1 notification
-    (collection/check-collection-namespace :model/Pulse (:collection_id notification))))
+      (pulse.db/set-pulse-channels-enabled! (u/the-id pulse) (not (:archived changes))))
+    (cond-> pulse
+      (contains? changes :archived) (assoc :archived_directly (mi/archived-directly pulse #(collection/archived? (:collection_id pulse)))))))
 
 (t2/define-before-delete :model/Pulse
   [pulse]
   ;; to trigger deleting the scheduled jobs
   (pulse.db/delete-pulse-channels-for-pulse! (u/the-id pulse)))
 
-(defn- alert->card
-  "Return the Card associated with an Alert, fetching it if needed, for permissions-checking purposes."
-  [alert]
-  (or
-   ;; if `card` is already present as a top-level key we can just use that directly
-   (:card alert)
-   ;; otherwise fetch the associated `:cards` (if not already fetched) and then pull the first one out, since Alerts
-   ;; can only have one Card
-   (-> (t2/hydrate alert :cards) :cards first)
-   ;; if there's still not a Card, throw an Exception!
-   (throw (Exception. (tru "Invalid Alert: Alert does not have a Card associated with it")))))
+;;; ---------------------------------------------------- Permissions -----------------------------------------------------
 
 (defn is-alert?
   "Whether `notification` is an Alert (as opposed to a regular Pulse)."
@@ -132,42 +123,99 @@
 ;;; non-admin can write a Dashboard Subscription only if they are its creator. (Admins have full read and write
 ;;; permissions for all objects.) These checks are handled by the `can-read?` and `can-write?` methods below.
 
-(defmethod mi/perms-objects-set :model/Pulse
-  [notification read-or-write]
-  (if (is-alert? notification)
-    (mi/perms-objects-set (alert->card notification) read-or-write)
-    (perms/perms-objects-set-for-parent-collection (:collection_id notification) read-or-write)))
+(defn- alert-cards
+  "A map from the id of each of `alerts` to its Card, the Cards of those without one fetched together."
+  [alerts]
+  (let [missing (into [] (remove :card) alerts)]
+    (into (into {} (keep #(when (:card %) [(:id %) (:card %)])) alerts)
+          (map (fn [alert]
+                 [(:id alert)
+                  (or (first (:cards alert))
+                      (throw (Exception. (tru "Invalid Alert: Alert does not have a Card associated with it"))))]))
+          (when (seq missing) (t2/hydrate missing :cards)))))
+
+(defn- check-collection-key
+  "Throws a 500 unless `owner`, a Pulse or the Card of an Alert, has the `:collection_id` its permission checks read."
+  [owner]
+  (api/check-500 (contains? owner :collection_id) "No :collection_id is set for the Collection check of a Pulse."))
+
+(defn- collection-ids-permitting
+  "The ids among `collection-ids` of the Collections the current user has `permission` on, from one permission query."
+  [collection-ids permission]
+  (when (seq collection-ids)
+    (let [permissions (perms/collection-permissions-for-user (api/current-user-info) (vec (distinct collection-ids))
+                                                             {:root-namespace nil})]
+      (into #{}
+            (filter #(perms/collection-permission-at-least? (get permissions %) permission))
+            (keys permissions)))))
+
+(defn- collection-permits?
+  "Whether the current user has `permission` on the Collection of `notification`: its Card's for an Alert, its own
+  otherwise."
+  [notification permission]
+  (let [owner (if (is-alert? notification) (get (alert-cards [notification]) (:id notification)) notification)]
+    (check-collection-key owner)
+    (contains? (collection-ids-permitting [(:collection_id owner)] permission) (:collection_id owner))))
 
 (defn- current-user-is-creator?
   [notification]
   (= api/*current-user-id* (:creator_id notification)))
 
-(defn- current-user-is-recipient?
-  [notification]
-  (let [channels (:channels (t2/hydrate notification [:channels :recipients]))
-        recipient-ids (for [{recipients :recipients} channels
-                            recipient recipients]
-                        (:id recipient))]
-    (boolean
-     (some #{api/*current-user-id*} recipient-ids))))
+(defn- recipient-pulse-ids
+  "The ids among `pulses` of those the current user is a recipient of, their channels and recipients fetched together."
+  [pulses]
+  (into #{}
+        (comp (filter (fn [pulse]
+                        (some (fn [{:keys [recipients]}] (some #(= api/*current-user-id* (:id %)) recipients))
+                              (:channels pulse))))
+              (map :id))
+        (when (seq pulses) (t2/hydrate (vec pulses) [:channels :recipients]))))
 
-(defmethod mi/can-read? :model/Pulse
-  [notification]
-  (if (is-alert? notification)
-    (mi/current-user-has-full-permissions? :read notification)
-    (or api/*is-superuser?*
-        (current-user-is-creator? notification)
-        (current-user-is-recipient? notification))))
+(methodical/defmethod t2/batched-hydrate [:model/Pulse :can_read]
+  "Whether the current user reads each of `pulses`: an Alert as its Card, a Dashboard Subscription as its creator or
+  recipient, answered together."
+  [_model _k pulses]
+  (let [rows          (remove nil? pulses)
+        alerts        (filter is-alert? rows)
+        cards         (alert-cards alerts)
+        _             (run! check-collection-key (vals cards))
+        readable      (collection-ids-permitting (map :collection_id (vals cards)) :read)
+        candidates    (when-not api/*is-superuser?*
+                        (remove #(or (is-alert? %) (current-user-is-creator? %)) rows))
+        recipient-ids (recipient-pulse-ids candidates)]
+    (for [pulse pulses]
+      (when pulse
+        (vary-meta pulse assoc :can_read
+                   (boolean
+                    (if (is-alert? pulse)
+                      (contains? readable (:collection_id (get cards (:id pulse))))
+                      (or api/*is-superuser?*
+                          (current-user-is-creator? pulse)
+                          (contains? recipient-ids (:id pulse))))))))))
 
 ;; Non-admins should be able to create subscriptions, and update subscriptions that they created, but not edit anyone
 ;; else's subscriptions (except for unsubscribing themselves, which uses a custom API).
-(defmethod mi/can-write? :model/Pulse
-  [notification]
-  (if (is-alert? notification)
-    (mi/current-user-has-full-permissions? :write notification)
-    (or api/*is-superuser?*
-        (and (mi/current-user-has-full-permissions? :read notification)
-             (current-user-is-creator? notification)))))
+(methodical/defmethod t2/batched-hydrate [:model/Pulse :can_write]
+  "Whether the current user writes each of `pulses`: an Alert as the content of its Card's Collection, a Dashboard
+  Subscription as its creator, answered together."
+  [_model _k pulses]
+  (let [rows          (remove nil? pulses)
+        cards         (alert-cards (filter is-alert? rows))
+        _             (run! check-collection-key (vals cards))
+        writable      (collection/content-writable-collection-ids (map :collection_id (vals cards))
+                                                                  {:root-namespace nil, :audit-rules? false})
+        subscriptions (when-not api/*is-superuser?* (remove is-alert? rows))
+        _             (run! check-collection-key subscriptions)
+        readable      (collection-ids-permitting (map :collection_id subscriptions) :read)]
+    (for [pulse pulses]
+      (when pulse
+        (assoc pulse :can_write
+               (boolean
+                (if (is-alert? pulse)
+                  (contains? writable (:collection_id (get cards (:id pulse))))
+                  (or api/*is-superuser?*
+                      (and (contains? readable (:collection_id pulse))
+                           (current-user-is-creator? pulse))))))))))
 
 ;;; ---------------------------------------------------- Schemas -----------------------------------------------------
 
@@ -355,7 +403,7 @@
   "If the current user does not have collection read permissions for the pulse, but can still read the pulse due to
   being the creator or a recipient, we return it with some metadata removed."
   [pulse]
-  (if (mi/current-user-has-full-permissions? :read pulse)
+  (if (collection-permits? pulse :read)
     pulse
     (-> (dissoc pulse :cards)
         (update :channels
@@ -375,8 +423,8 @@
 ;;; ------------------------------------------ Other Persistence Functions -------------------------------------------
 
 (defn archive-pulse!
-  "Archive the Pulse with `pulse-id`, publish the update event, and return the Pulse."
+  "Archive the Pulse with `pulse-id`, and return the Pulse."
   [pulse-id]
-  (pulse.db/archive-pulse! pulse-id)
-  (u/prog1 (retrieve-pulse pulse-id)
-    (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*})))
+  (events/with-batched-events
+    (pulse.db/archive-pulse! pulse-id))
+  (retrieve-pulse pulse-id))

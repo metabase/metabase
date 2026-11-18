@@ -57,6 +57,15 @@
                       ::models.notification/NotificationRecipient)
    {:with-id? true :update-input? true}))
 
+(mr/def ::send-status
+  [:enum :sent :skipped])
+
+(mr/def ::SendNotificationResponse
+  "Response schema for the `send/` and `:id/send/` endpoints"
+  [:map {:closed true}
+   [:status ::send-status]
+   [:skip_reason {:optional true} [:maybe string?]]])
+
 (defn get-notification
   "Get a notification by id."
   [id]
@@ -94,9 +103,8 @@
          ;; legacy-active and legacy-user-id only used by alert api, will be removed soon
          :legacy-active            legacy-active
          :legacy-user-id           legacy-user-id})
-       (into [] (comp
-                 (map t2.realize/realize)
-                 (filter mi/can-read?)))
+       (into [] (map t2.realize/realize))
+       mi/readable
        models.notification/hydrate-notification
        (notification.recipients/visible-notifications viewer (named-recipient-visible filters))))
 
@@ -188,13 +196,12 @@
 
 (defn create-notification!
   "Create the notification of `write`, a sealed [[NotificationWrite]] with no existing notification. Email its added
-  recipients, publish the create event, and return the notification hydrated. Throws a 500 for any other `write`."
+  recipients, and return the notification hydrated. Throws a 500 for any other `write`."
   [write]
   (check-write! write false)
   (let [notification (models.notification/hydrate-notification (u.rec/write! write))]
     (when (card-notification? notification)
       (send-you-were-added-card-notification-email! notification))
-    (events/publish-event! :event/notification-create {:object notification :user-id api/*current-user-id*})
     notification))
 
 (api.macros/defendpoint :post "/" :- ::models.notification/FullyHydratedNotification
@@ -326,11 +333,7 @@
                  notification.write/seal!
                  update-notification!)]))))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :post "/:id/send"
+(api.macros/defendpoint :post "/:id/send" :- ::SendNotificationResponse
   "Send a notification by id."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query
@@ -355,18 +358,14 @@
 
 (defn send-unsaved-notification!
   "Send the notification of `write`, a sealed [[NotificationWrite]] with no existing notification, without storing
-  it. Throws a 500 for any other `write`."
+  it, and return the send's status. Throws a 500 for any other `write`."
   [write]
   (check-write! write false)
   (notification/send-notification!
    (promote-to-t2-instance (notification.stored/stored-notification->map (notification.write/stored write)))
    :notification/sync? true))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :post "/send"
+(api.macros/defendpoint :post "/send" :- ::SendNotificationResponse
   "Send an unsaved notification."
   [_route _query body :- ::CreateNotificationParams request]
   (-> body

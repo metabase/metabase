@@ -38,8 +38,7 @@
               (let [response (mt/user-http-request user :post 400 "transform-job"
                                                    {:name     "Bad Cron Job"
                                                     :schedule "invalid cron"})]
-                (is (string? response))
-                (is (= "The schedule is not a valid cron expression." response))))
+                (is (=? {:errors {:schedule some?}} response))))
             (testing "Validates tag IDs exist"
               (let [response (mt/user-http-request user :post 400 "transform-job"
                                                    {:name     "Job with bad tags"
@@ -171,8 +170,7 @@
               (testing "Validates cron expression"
                 (let [response (mt/user-http-request user :put 400 (str "transform-job/" (:id job))
                                                      {:schedule "invalid"})]
-                  (is (string? response))
-                  (is (= "The schedule is not a valid cron expression." response)))))))))))
+                  (is (=? {:errors {:schedule some?}} response)))))))))))
 
 (deftest schedule-must-fire-at-most-once-a-minute-test
   (testing "POST and PUT /api/transform-job refuse a cron that fires more than once a minute or never fires: the

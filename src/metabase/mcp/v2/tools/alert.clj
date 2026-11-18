@@ -267,7 +267,7 @@
   (when-not (int? id)
     (common/throw-teaching-error (message/msg ["Alerts take a numeric id — they have no entity_id."])))
   (let [notification (mcp.db/notification-by-payload-type id :notification/card)
-        existing     (when (and notification (mi/can-read? notification))
+        existing     (when (and notification (mi/can-read? (t2/hydrate notification :can_read)))
                        (notification.api/get-notification id))]
     (when-not (and existing (notification.write/actor-may-edit? actor existing))
       (common/throw-not-found :alert id))

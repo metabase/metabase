@@ -10,11 +10,13 @@
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
+   [metabase.pulse.schema :as pulse.schema]
    [metabase.pulse.test-util :as pulse.tu]
    [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
    [metabase.test.mock.util :refer [pulse-channel-defaults]]
    [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]
    [toucan2.core :as t2]))
@@ -59,6 +61,7 @@
    :dashboard_id        nil
    :skip_if_empty       false
    :archived            false
+   :archived_directly   false
    :parameters          []
    :disable_links       false})
 
@@ -66,8 +69,7 @@
   (testing "this should cover all the basic Pulse attributes"
     (mt/with-temp [:model/Pulse        {pulse-id :id}   {:name "Lodi Dodi"}
                    :model/PulseChannel {channel-id :id} {:pulse_id pulse-id
-                                                         :details  {:other  "stuff"
-                                                                    :emails ["foo@bar.com"]}}
+                                                         :details  {:emails ["user@example.com"]}}
                    :model/Card         {card-id :id}    {:name "Test Card"}]
       (u.rec/with-unproven-write [:model/PulseCard]
         "test setup: the pulse that retrieve-pulse returns"
@@ -96,8 +98,7 @@
                                    {:schedule_type :daily
                                     :schedule_hour 15
                                     :channel_type  :email
-                                    :details       {:other "stuff"}
-                                    :recipients    [{:email "foo@bar.com"}
+                                    :recipients    [{:email "user@example.com"}
                                                     (dissoc (user-details :rasta) :is_superuser :is_qbnewb :is_data_analyst)]})]})
              (-> (dissoc (models.pulse/retrieve-pulse pulse-id) :id :pulse_id :created_at :updated_at)
                  (update :creator  dissoc :date_joined :last_login :tenant_id)
@@ -176,17 +177,18 @@
     (mt/with-temp [:model/Card card {:name "Test Card"}]
       (mt/with-model-cleanup [:model/Pulse]
         (mt/with-premium-features #{:audit-app}
-          (let [pulse (pulse.tu/create-pulse! {:cards         [(models.pulse/card->ref card)]
-                                               :channels      [{:channel_type  :email
-                                                                :schedule_type :daily
-                                                                :schedule_hour 18
-                                                                :enabled       true
-                                                                :recipients    [{:email "foo@bar.com"}]}]
-                                               :name          "pulse-name"
-                                               :creator_id    (mt/user->id :rasta)
-                                               :skip_if_empty false})]
-            (is (= {:topic    :subscription-create
-                    :user_id  nil
+          (let [pulse (mt/with-current-user (mt/user->id :rasta)
+                        (pulse.tu/create-pulse! {:cards         [(models.pulse/card->ref card)]
+                                                 :channels      [{:channel_type  :email
+                                                                  :schedule_type :daily
+                                                                  :schedule_hour 18
+                                                                  :enabled       true
+                                                                  :recipients    [{:email "foo@bar.com"}]}]
+                                                 :name          "pulse-name"
+                                                 :creator_id    (mt/user->id :rasta)
+                                                 :skip_if_empty false}))]
+            (is (= {:topic    :pulse-create
+                    :user_id  (mt/user->id :rasta)
                     :model    "Pulse"
                     :model_id (u/the-id pulse)
                     :details  {:archived     false
@@ -196,7 +198,7 @@
                                :channel      ["email"],
                                :schedule     ["daily"],
                                :recipients   [[{:email "foo@bar.com"}]]}}
-                   (mt/latest-audit-log-entry :subscription-create (u/the-id pulse))))))))))
+                   (mt/latest-audit-log-entry :pulse-create (u/the-id pulse))))))))))
 
 (deftest create-dashboard-subscription-test
   (testing "Make sure that the dashboard_id is set correctly when creating a Dashboard Subscription pulse"
@@ -269,18 +271,19 @@
                                           :recipients    [{:email "foo@bar.com"}
                                                           (dissoc (user-details :crowberto) :is_superuser :is_qbnewb :tenant_id :is_data_analyst)]})]})
              (mt/derecordize
-              (update-pulse-then-select! {:id            (u/the-id pulse)
-                                          :name          "We like to party"
-                                          :cards         (map models.pulse/card->ref [card-2 card-1])
-                                          :channels      [{:channel_type  :email
-                                                           :schedule_type :daily
-                                                           :schedule_hour 18
-                                                           :enabled       true
-                                                           :recipients    [{:email "foo@bar.com"}
-                                                                           {:id (mt/user->id :crowberto)}]}]
-                                          :skip_if_empty false}))))
+              (mt/with-current-user (mt/user->id :rasta)
+                (update-pulse-then-select! {:id            (u/the-id pulse)
+                                            :name          "We like to party"
+                                            :cards         (map models.pulse/card->ref [card-2 card-1])
+                                            :channels      [{:channel_type  :email
+                                                             :schedule_type :daily
+                                                             :schedule_hour 18
+                                                             :enabled       true
+                                                             :recipients    [{:email "foo@bar.com"}
+                                                                             {:id (mt/user->id :crowberto)}]}]
+                                            :skip_if_empty false})))))
       (is (= {:topic    :subscription-update
-              :user_id  nil
+              :user_id  (mt/user->id :rasta)
               :model    "Pulse"
               :model_id (u/the-id pulse)
               :details  {:archived     false
@@ -296,16 +299,6 @@
                                           :common_name "Crowberto Corv"
                                           :id          (mt/user->id :crowberto)}]]}}
              (mt/latest-audit-log-entry :subscription-update (u/the-id pulse)))))))
-
-(deftest dashboard-subscription-update-test
-  (testing "collection_id and dashboard_id of a dashboard subscription cannot be directly modified"
-    (mt/with-temp [:model/Collection {collection-id :id} {}
-                   :model/Dashboard  {dashboard-id :id} {}
-                   :model/Pulse      {pulse-id :id} {:dashboard_id dashboard-id :collection_id collection-id}]
-      (is (thrown-with-msg? Exception #"collection ID of a dashboard subscription cannot be directly modified"
-                            (t2/update! :model/Pulse :id pulse-id {:collection_id (inc collection-id)})))
-      (is (thrown-with-msg? Exception #"dashboard ID of a dashboard subscription cannot be modified"
-                            (t2/update! :model/Pulse :id pulse-id {:dashboard_id (inc dashboard-id)}))))))
 
 (deftest no-archived-cards-test
   (testing "make sure fetching a Pulse doesn't return any archived cards"
@@ -422,6 +415,66 @@
         (is (false? (t2/exists? :model/PulseChannel :id pc-id)))
         (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id)))))))
 
+(defn- status-code
+  "The `:status-code` of the exception `thunk` throws, or nil when it throws none."
+  [thunk]
+  (try
+    (thunk)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (:status-code (ex-data e)))))
+
+(defn- insert-pulse!
+  "Insert a Pulse made of the defaults of one and `overrides`, and return its id."
+  [overrides]
+  (u.rec/with-unproven-write [:model/Pulse]
+    "test: the act; the insert hook derives the collection"
+    (t2/insert-returning-pk! :model/Pulse (merge (mt/with-temp-defaults :model/Pulse) overrides))))
+
+(deftest dashboard-subscription-collection-is-derived-on-insert-test
+  (mt/with-temp [:model/Collection {collection-id :id}       {}
+                 :model/Collection {other-collection-id :id} {}
+                 :model/Dashboard  {dashboard-id :id}        {:collection_id collection-id}
+                 :model/Dashboard  {other-dashboard-id :id}  {:collection_id other-collection-id}]
+    (mt/with-model-cleanup [:model/Pulse]
+      (testing "a dashboard subscription goes in the collection of its dashboard, whatever the row names"
+        (let [pulse-id (insert-pulse! {:dashboard_id dashboard-id :collection_id other-collection-id})]
+          (is (= collection-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id)))))
+      (testing "one INSERT of several dashboard subscriptions files each with its own dashboard"
+        (let [ids (u.rec/with-unproven-write [:model/Pulse]
+                    "test: the act; the insert hook derives each collection"
+                    (t2/insert-returning-pks! :model/Pulse
+                                              [(merge (mt/with-temp-defaults :model/Pulse) {:dashboard_id dashboard-id})
+                                               (merge (mt/with-temp-defaults :model/Pulse) {:dashboard_id other-dashboard-id})]))]
+          (is (= [collection-id other-collection-id]
+                 (mapv #(t2/select-one-fn :collection_id :model/Pulse :id %) ids)))))
+      (testing "a pulse without a dashboard keeps the collection of the row"
+        (let [pulse-id (insert-pulse! {:collection_id other-collection-id})]
+          (is (= other-collection-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))))))
+
+(deftest dashboard-subscription-update-shape-test
+  (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
+    (mt/with-model-cleanup [:model/Pulse]
+      (testing "update cannot give dashboard subscription the columns of an alert"
+        (let [pulse-id (insert-pulse! {:dashboard_id dashboard-id})
+              update!  #(u.rec/with-unproven-write [:model/Pulse]
+                          "test: the act; the update hook refuses the columns of an alert"
+                          (t2/update! :model/Pulse :id pulse-id %))]
+          (doseq [changes [{:alert_condition "rows"}
+                           {:alert_first_only false}
+                           {:alert_above_goal true}]]
+            (testing (pr-str changes)
+              (is (= 400 (status-code #(update! changes))))))
+          (is (=? {:alert_condition nil :alert_first_only nil :alert_above_goal nil}
+                  (t2/select-one :model/Pulse :id pulse-id)))
+          (testing "while name goes through"
+            (is (= 1 (update! {:name "Renamed"})))))))))
+
+(deftest ^:parallel pulse-parameters-schema-test
+  (testing "parameters are sequence of maps with id"
+    (is (not (mr/validate ::pulse.schema/pulse.update {:parameters [{:value 1}]})))
+    (is (mr/validate ::pulse.schema/pulse.update {:parameters [{:id "abc" :value 1}]}))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                   Pulse Collections Permissions Tests                                          |
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -492,29 +545,29 @@
   (with-dashboard-subscription-in-collection! [_ collection dashboard subscription]
     (testing "An admin has read and write access to any dashboard subscription"
       (binding [api/*is-superuser?* true]
-        (is (mi/can-read? subscription))
-        (is (mi/can-write? subscription))))
+        (is (mi/can-read? (t2/hydrate subscription :can_read)))
+        (is (mi/can-write? (t2/hydrate subscription :can_write)))))
+    (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
     (mt/with-current-user (mt/user->id :rasta)
-      (binding [api/*current-user-permissions-set* (delay #{(perms/collection-read-path collection)})]
-        (testing "A non-admin has read and write access to a subscription they created"
-          (is (mi/can-read? subscription))
-          (is (mi/can-write? subscription)))
-        (testing "A non-admin has read-only access to a subscription they are a recipient of"
-          ;; Create a new Dashboard Subscription with an admin creator but non-admin recipient
-          (mt/with-temp [:model/Pulse                subscription            {:collection_id (u/the-id collection)
-                                                                              :dashboard_id  (u/the-id dashboard)
-                                                                              :creator_id    (mt/user->id :crowberto)}
-                         :model/PulseChannel          {pulse-channel-id :id} {:pulse_id (u/the-id subscription)}
-                         :model/PulseChannelRecipient _                      {:pulse_channel_id pulse-channel-id
-                                                                              :user_id (mt/user->id :rasta)}]
-            (is (mi/can-read? subscription))
-            (is (not (mi/can-write? subscription)))))
-        (testing "A non-admin doesn't have read or write access to a subscription they aren't a creator or recipient of"
-          (mt/with-temp [:model/Pulse subscription {:collection_id (u/the-id collection)
-                                                    :dashboard_id  (u/the-id dashboard)
-                                                    :creator_id    (mt/user->id :crowberto)}]
-            (is (not (mi/can-read? subscription)))
-            (is (not (mi/can-write? subscription)))))))))
+      (testing "A non-admin has read and write access to a subscription they created"
+        (is (mi/can-read? (t2/hydrate subscription :can_read)))
+        (is (mi/can-write? (t2/hydrate subscription :can_write))))
+      (testing "A non-admin has read-only access to a subscription they are a recipient of"
+        ;; Create a new Dashboard Subscription with an admin creator but non-admin recipient
+        (mt/with-temp [:model/Pulse                subscription            {:collection_id (u/the-id collection)
+                                                                            :dashboard_id  (u/the-id dashboard)
+                                                                            :creator_id    (mt/user->id :crowberto)}
+                       :model/PulseChannel          {pulse-channel-id :id} {:pulse_id (u/the-id subscription)}
+                       :model/PulseChannelRecipient _                      {:pulse_channel_id pulse-channel-id
+                                                                            :user_id (mt/user->id :rasta)}]
+          (is (mi/can-read? (t2/hydrate subscription :can_read)))
+          (is (not (mi/can-write? (t2/hydrate subscription :can_write))))))
+      (testing "A non-admin doesn't have read or write access to a subscription they aren't a creator or recipient of"
+        (mt/with-temp [:model/Pulse subscription {:collection_id (u/the-id collection)
+                                                  :dashboard_id  (u/the-id dashboard)
+                                                  :creator_id    (mt/user->id :crowberto)}]
+          (is (not (mi/can-read? (t2/hydrate subscription :can_read))))
+          (is (not (mi/can-write? (t2/hydrate subscription :can_write)))))))))
 
 (defn- can-read-cards?
   "Whether the current user can read `cards` and the attachments they ask for, as a new subscription of them."

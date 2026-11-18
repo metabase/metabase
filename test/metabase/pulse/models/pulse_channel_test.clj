@@ -2,57 +2,20 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
-   [metabase.pulse.models.pulse-channel :as pulse-channel]
+   [metabase.pulse.schema :as pulse.schema]
    [metabase.pulse.task.send-pulses :as task.send-pulses]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
    [metabase.pulse.test-util :as pulse.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util.cron :as u.cron]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
-;; Test out our predicate functions
-
-(deftest day-of-week?-test
-  (doseq [[x expected] {nil   false
-                        []    false
-                        {}    false
-                        "abc" false
-                        "mon" true
-                        :mon  false}]
-    (testing x
-      (is (= expected
-             (pulse-channel/day-of-week? x))))))
-
-(deftest hour-of-day?-test
-  (doseq [[x expected] {nil   false
-                        500   false
-                        -12   false
-                        8.5   false
-                        "abc" false
-                        11    true
-                        0     true
-                        23    true}]
-    (testing x
-      (is (= expected
-             (pulse-channel/hour-of-day? x))))))
-
-(deftest schedule-frame?-test
-  (doseq [[x expected] {nil     false
-                        "abc"   false
-                        123     false
-                        "first" false
-                        :first  true
-                        :mid    true
-                        :last   true}]
-    (testing x
-      (is (= expected
-             (pulse-channel/schedule-frame? x))))))
-
-(deftest valid-schedule?-test
+(deftest schedule-fits-type?-test
   (doseq [[group args->expected] {"nil"
                                   {[nil nil nil nil]  false
                                    [:foo nil nil nil] false}
@@ -85,9 +48,10 @@
                                    [:monthly 12 "fri" :last]  true}}
           [args expected]        args->expected]
     (testing group
-      (testing (cons 'valid-schedule? args)
+      (testing (cons 'schedule-fits-type? args)
         (is (= expected
-               (apply pulse-channel/valid-schedule? args)))))))
+               (pulse.schema/schedule-fits-type? (zipmap [:schedule_type :schedule_hour :schedule_day :schedule_frame] args))))))))
+
 
 ;; helper functions
 
@@ -411,3 +375,17 @@
               (t2/update! :model/PulseChannel :id pc-id-2 daily-at-6pm))
             (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
                     (send-pulse-triggers pulse-id)))))))))
+
+(defn- channel-row
+  "A PulseChannel row with every schedule column, nil unless `overrides` sets it."
+  [overrides]
+  (merge {:channel_type :email :schedule_type :daily :schedule_hour 8 :schedule_day nil :schedule_frame nil} overrides))
+
+(deftest ^:parallel channel-schema-test
+  (doseq [[testing-name overrides] {"channel type that does not exist"       {:channel_type :sms}
+                                    "schedule type that does not exist"      {:schedule_type :yearly}
+                                    "hour past end of day"                   {:schedule_type :daily, :schedule_hour 24}
+                                    "details with key no channel has"        {:details {:bogus true}}
+                                    "details with emails that is not a list" {:details {:emails "a@example.com"}}}]
+    (testing testing-name
+      (is (not (mr/validate ::pulse.schema/pulse-channel.update (channel-row overrides)))))))

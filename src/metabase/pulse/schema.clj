@@ -3,6 +3,7 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.schema :as parameters.schema]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -33,10 +34,14 @@
    [:collection_id       {:optional true} [:maybe ::lib.schema.id/collection]]
    [:collection_position {:optional true} [:maybe :int]]
    [:archived            {:optional true} [:maybe :boolean]]
+   [:archived_directly   {:optional true} [:maybe :boolean]]
    [:dashboard_id        {:optional true} [:maybe ::lib.schema.id/dashboard]]
    [:parameters          {:optional true} [:sequential ::pulse.parameter]]
    [:entity_id           {:optional true} :string]
    [:disable_links       {:optional true} [:maybe :boolean]]])
+
+(mr/def ::pulse-card.position
+  ms/IntGreaterThanOrEqualToZero)
 
 (mr/def ::pulse-card
   "A PulseCard as selected from the app DB: every column of `:pulse_card`."
@@ -50,7 +55,7 @@
   [:map {:closed true}
    [:pulse_id          {:optional true} ::lib.schema.id/pulse]
    [:card_id           {:optional true} ::lib.schema.id/card]
-   [:position          {:optional true} :int]
+   [:position          {:optional true} ::pulse-card.position]
    [:include_csv       {:optional true} :boolean]
    [:include_xls       {:optional true} :boolean]
    [:dashboard_card_id {:optional true} [:maybe ::lib.schema.id/card]]
@@ -84,6 +89,53 @@
    [:subject         {:optional true} [:maybe ::email-subject]]
    [:emails          {:optional true} [:maybe [:sequential :string]]]])
 
+(mr/def ::pulse-channel.channel-type
+  [:or [:enum "email" "slack" "http"] [:enum :email :slack :http]])
+
+(mr/def ::pulse-channel.schedule-type-name
+  [:enum "hourly" "daily" "weekly" "monthly"])
+
+(mr/def ::pulse-channel.schedule-type
+  [:or ::pulse-channel.schedule-type-name [:enum :hourly :daily :weekly :monthly]])
+
+(mr/def ::pulse-channel.schedule-hour
+  [:int {:min 0 :max 23}])
+
+(mr/def ::pulse-channel.schedule-day
+  [:enum "sun" "mon" "tue" "wed" "thu" "fri" "sat"])
+
+(mr/def ::pulse-channel.schedule-frame-name
+  [:enum "first" "mid" "last"])
+
+(mr/def ::pulse-channel.schedule-frame
+  [:or ::pulse-channel.schedule-frame-name [:enum :first :mid :last]])
+
+(defn schedule-fits-type?
+  "Whether the hour, day and frame of the PulseChannel `channel` are those its `:schedule_type` takes."
+  [{:keys [schedule_type schedule_hour schedule_day schedule_frame]}]
+  (let [frame (some-> schedule_frame keyword)
+        hour? (and (integer? schedule_hour) (<= 0 schedule_hour 23))
+        day?  (contains? #{"sun" "mon" "tue" "wed" "thu" "fri" "sat"} schedule_day)]
+    (case (some-> schedule_type keyword)
+      :hourly  true
+      :daily   hour?
+      :weekly  (and hour? day?)
+      :monthly (and hour?
+                    (contains? #{:first :mid :last} frame)
+                    (or (not= :mid frame) (nil? schedule_day)))
+      false)))
+
+(defn check-schedule
+  "Returns `channel`, throwing a 400 when it holds every schedule column and its hour, day and frame are not those its
+  schedule type takes."
+  [channel]
+  (when (and (map? channel)
+             (every? #(contains? channel %) [:schedule_type :schedule_hour :schedule_day :schedule_frame])
+             (not (schedule-fits-type? channel)))
+    (throw (ex-info (tru "Invalid schedule: the schedule type does not take this hour, day or week of the month.")
+                    {:status-code 400})))
+  channel)
+
 (mr/def ::pulse-channel
   "A PulseChannel as selected from the app DB: every column of `:pulse_channel`."
   [:merge
@@ -95,14 +147,14 @@
   "What an update (or insert) of a PulseChannel accepts: every column of `:pulse_channel` except `id`, all optional."
   [:map {:closed true}
    [:pulse_id       {:optional true} ::lib.schema.id/pulse]
-   [:channel_type   {:optional true} [:or :keyword :string]]
+   [:channel_type   {:optional true} ::pulse-channel.channel-type]
    [:details        {:optional true} ::pulse-channel.details]
-   [:schedule_type  {:optional true} [:or :keyword :string]]
-   [:schedule_hour  {:optional true} [:maybe :int]]
-   [:schedule_day   {:optional true} [:maybe :string]]
+   [:schedule_type  {:optional true} ::pulse-channel.schedule-type]
+   [:schedule_hour  {:optional true} [:maybe ::pulse-channel.schedule-hour]]
+   [:schedule_day   {:optional true} [:maybe ::pulse-channel.schedule-day]]
    [:created_at     {:optional true} ms/TemporalInstant]
    [:updated_at     {:optional true} ms/TemporalInstant]
-   [:schedule_frame {:optional true} [:maybe [:or :keyword :string]]]
+   [:schedule_frame {:optional true} [:maybe ::pulse-channel.schedule-frame]]
    [:enabled        {:optional true} :boolean]
    [:entity_id      {:optional true} :string]
    [:channel_id     {:optional true} [:maybe ms/PositiveInt]]])
