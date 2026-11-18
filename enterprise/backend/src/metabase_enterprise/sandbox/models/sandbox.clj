@@ -436,6 +436,14 @@
   (mdb/delete-batched! :model/Sandbox sandbox-ids
                        {:before-delete #(events/publish-event! :event/sandbox-delete (events/delete-event %))}))
 
+(defn attribute-only?
+  "Whether `sandbox` has no query or card, and so restricts no columns."
+  [sandbox]
+  (if (reads-card? sandbox)
+    (nil? (:card_id sandbox))
+    (and (= :closed (:conversion_state sandbox))
+         (nil? (:dataset_query sandbox)))))
+
 (defn fingerprint-basis
   "`[id version native?]` for the sandbox fingerprint: the id and content hash of a sandbox with its own query, or
   the id and `:updated_at` of the `:card` hydrated on a sandbox read through its card. Nil without a content hash."

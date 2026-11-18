@@ -288,3 +288,101 @@
                                                                   :type     :native
                                                                   :native   {:query "SELECT 'x' AS ID FROM VENUES"}}}))))
           (is (nil? (t2/select-one :model/Sandbox :group_id (:id group)))))))))
+
+(defn- native-venues-query [sql]
+  (lib/native-query (mt/metadata-provider) sql))
+
+(defn- venues-fields-query [& field-kws]
+  (let [mp (mt/metadata-provider)]
+    (lib/with-fields (venues-query) (for [k field-kws] (lib.metadata/field mp (mt/id :venues k))))))
+
+(defn- with-venues-metric! [f]
+  (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                              :dataset_query (lib/aggregate (venues-query) (lib/count))}]
+    (f metric-id)))
+
+(defn- table-metadata-columns []
+  (->> (mt/user-http-request :rasta :get 200 (str "table/" (mt/id :venues) "/query_metadata"))
+       :fields
+       (into #{} (map :name))))
+
+(defn- database-metadata-columns []
+  (->> (mt/user-http-request :rasta :get 200 (str "database/" (mt/id) "/metadata"))
+       :tables
+       (some #(when (= (mt/id :venues) (:id %)) %))
+       :fields
+       (into #{} (map :name))))
+
+(defn- metric-dimension-columns [metric-id]
+  (into #{}
+        (map :name)
+        (:dimensions (mt/user-http-request :rasta :get 200 (str "metric/" metric-id)))))
+
+(def ^:private all-venues-columns #{"ID" "NAME" "CATEGORY_ID" "LATITUDE" "LONGITUDE" "PRICE"})
+
+(deftest sandbox-query-restricts-table-metadata-test
+  (testing "A sandboxed user's table metadata omits the columns the sandbox query does not return"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (let [{id :id} (save-sandbox! group :venues {:dataset_query (venues-fields-query :id :name :category_id)})]
+          (is (= #{"ID" "NAME" "CATEGORY_ID"} (table-metadata-columns)))
+          (testing "and so does its database metadata"
+            (is (= #{"ID" "NAME" "CATEGORY_ID"} (database-metadata-columns))))
+          (testing "for a native sandbox query"
+            (update-sandbox! id {:dataset_query (native-venues-query "SELECT ID, PRICE FROM VENUES")})
+            (is (= #{"ID" "PRICE"} (table-metadata-columns))))
+          (testing "for an attribute-only sandbox, none"
+            (update-sandbox! id {:dataset_query nil})
+            (is (= all-venues-columns (table-metadata-columns)))))))))
+
+(deftest sandbox-query-restricts-metric-dimensions-test
+  (testing "Metric permission checks treat the columns the sandbox query does not return as restricted"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (with-venues-metric!
+          (fn [metric-id]
+            (let [{id :id} (save-sandbox! group :venues {:dataset_query (venues-fields-query :id :name :category_id)})]
+              (is (= #{"ID" "NAME" "CATEGORY_ID"} (metric-dimension-columns metric-id)))
+              (testing "for a native sandbox query"
+                (update-sandbox! id {:dataset_query (native-venues-query "SELECT ID, PRICE FROM VENUES")})
+                (is (= #{"ID" "PRICE"} (metric-dimension-columns metric-id))))
+              (testing "for an attribute-only sandbox, none"
+                (update-sandbox! id {:dataset_query nil})
+                (is (= all-venues-columns (metric-dimension-columns metric-id)))))))))))
+
+(deftest source-question-changes-do-not-reach-restricted-columns-test
+  (testing "Changing the source question does not change the columns a sandboxed user's metadata restricts"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (with-venues-metric!
+          (fn [metric-id]
+            (mt/with-temp [:model/Card       {card-id :id} {:dataset_query (venues-fields-query :id :name :category_id)}
+                           :model/Collection {coll-id :id} {}]
+              (save-sandbox! group :venues {:source_question_id card-id})
+              (let [restricted #{"ID" "NAME" "CATEGORY_ID"}]
+                (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id)))
+                (testing "when a non-admin edits it to return other columns"
+                  (request/with-current-user (mt/user->id :lucky)
+                    (t2/update! :model/Card :id card-id {:dataset_query (venues-fields-query :id :price)}))
+                  (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))
+                (testing "when it is moved"
+                  (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:collection_id coll-id})
+                  (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))
+                (testing "when it is archived"
+                  (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+                  (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))))))))))
+
+(deftest failed-conversion-sandbox-restricts-every-column-test
+  (testing "A sandbox that failed conversion hides every column, unlike an attribute-only one"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (with-venues-metric!
+          (fn [metric-id]
+            (let [{id :id} (save-sandbox! group :venues {:dataset_query (venues-fields-query :id :name :category_id)})]
+              (t2/query-one {:update :sandboxes
+                             :set    {:conversion_state "failed"
+                                      :dataset_query    nil
+                                      :result_metadata  nil
+                                      :content_hash     nil}
+                             :where  [:= :id id]})
+              (is (= #{} (table-metadata-columns) (metric-dimension-columns metric-id))))))))))
