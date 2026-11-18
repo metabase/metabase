@@ -71,7 +71,7 @@
   "Run `body` with sending replaced by a stub that counts calls into the atom bound to `sends`."
   [[sends] & body]
   `(let [~sends (atom 0)]
-     (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _#] (swap! ~sends inc) :done)]
+     (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _#] (swap! ~sends inc) {:status :sent})]
        ~@body)))
 
 (def ^:private fake-slack-channels

@@ -3,7 +3,6 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.schema :as parameters.schema]
-   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -124,17 +123,6 @@
                     (contains? #{:first :mid :last} frame)
                     (or (not= :mid frame) (nil? schedule_day)))
       false)))
-
-(defn check-schedule
-  "Returns `channel`, throwing a 400 when it holds every schedule column and its hour, day and frame are not those its
-  schedule type takes."
-  [channel]
-  (when (and (map? channel)
-             (every? #(contains? channel %) [:schedule_type :schedule_hour :schedule_day :schedule_frame])
-             (not (schedule-fits-type? channel)))
-    (throw (ex-info (tru "Invalid schedule: the schedule type does not take this hour, day or week of the month.")
-                    {:status-code 400})))
-  channel)
 
 (mr/def ::pulse-channel
   "A PulseChannel as selected from the app DB: every column of `:pulse_channel`."
