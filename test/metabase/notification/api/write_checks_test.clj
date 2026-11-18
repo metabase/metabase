@@ -368,7 +368,7 @@
                   creator #(t2/select-one-fn :creator_id :model/Notification :id id)]
               (testing "premise: rasta cannot read the card, which is in crowberto's personal collection"
                 (is (false? (mt/with-current-user (mt/user->id :rasta)
-                              (mi/can-read? :model/Card (-> notification :payload :card_id))))))
+                              (mi/can-read? (t2/hydrate (t2/select-one :model/Card :id (-> notification :payload :card_id)) :can_read))))))
               (testing "an inactive user is refused"
                 (let [before (creator)]
                   (change! 400 inactive-id)

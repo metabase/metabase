@@ -85,7 +85,8 @@
   one for each pair of `user+card-ids`. Every pair names `user-id`. `cards` maps a card id to its card."
   [cards user-id user+card-ids]
   (request/with-current-user user-id
-    (mapv (fn [[_ card-id :as k]] [k (boolean (some-> (get cards card-id) mi/can-read?))]) user+card-ids)))
+    (let [readable (into #{} (map :id) (mi/readable (keep (comp cards second) user+card-ids)))]
+      (mapv (fn [[_ card-id :as k]] [k (contains? readable card-id)]) user+card-ids))))
 
 (defn- card-readers
   "A source: for each `[user-id card-id]`, whether that user can read that card."
@@ -233,7 +234,7 @@
                       "the actor may write channel templates, when the new or the existing notification has one"
                       (or (not (or (some touches-template? (:handlers (stored/stored-notification->map stored)))
                                    (some touches-template? (:handlers existing))))
-                          (mi/can-write? :model/ChannelTemplate)))
+                          (models/new-row-writable? :model/ChannelTemplate)))
 
   (goal-line [card-on-file]
     "a goal condition the write sets is on a card whose chart has one goal line"

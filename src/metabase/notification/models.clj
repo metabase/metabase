@@ -22,7 +22,6 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
-   [metabase.util.cron :as u.cron]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -640,6 +639,11 @@
   []
   (or (not (premium-features/enable-advanced-permissions?))
       (perms/current-user-has-application-permissions? :subscription)))
+
+(defn new-row-writable?
+  "Whether the current user may write a new row of `model`, as its `:can_write` hydration answers."
+  [model]
+  (mi/can-write? (t2/hydrate (t2/instance model {}) :can_write)))
 
 (defn payload-readable?
   "Whether the current user can read the payload of `notification`; `card` is its card, nil when it has none or the

@@ -17,7 +17,8 @@
    [metabase.pulse.stored :as stored]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec])
+   [recognitum.core :as rec]
+   [toucan2.core :as t2])
   (:import
    (metabase.pulse.stored StoredPulse)))
 
@@ -101,7 +102,7 @@
 (defn- may-edit?
   "Whether the current user may edit `subscription`, a subscription row; false for nil."
   [subscription]
-  (boolean (some-> subscription mi/can-write?)))
+  (boolean (some-> subscription (t2/hydrate :can_write) mi/can-write?)))
 
 ;;; ------------------------------------------ Checks of what a send reads ------------------------------------------
 
@@ -125,11 +126,12 @@
   ^::u.rec/permission
   (cards-readable [cards-on-file]
                   "the actor can read each card the write adds, and the attachments it asks for"
-                  (let [added (vec added-cards)
-                        cards (rec/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))]
+                  (let [added    (vec added-cards)
+                        cards    (rec/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))
+                        readable (into #{} (map :id) (mi/readable (vals cards)))]
                     (u.rec/every-or-failing :unreadable
-                                            #(let [card (get cards (:id %))]
-                                               (and (mi/can-read? card) (attachments-readable? card % (:id actor))))
+                                            #(and (contains? readable (:id %))
+                                                  (attachments-readable? (get cards (:id %)) % (:id actor)))
                                             added)))
 
   (parameters-need-feature []
@@ -195,7 +197,7 @@
   (dashboard-readable [dashboard-on-file]
                       "the actor can read a new subscription's dashboard"
                       (let [id (new-dashboard-id stored existing)]
-                        (or (nil? id) (boolean (mi/can-read? (rec/fetch pulse.db/dashboards-by-id id))))))
+                        (or (nil? id) (boolean (mi/can-read? (t2/hydrate (rec/fetch pulse.db/dashboards-by-id id) :can_read))))))
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
@@ -203,14 +205,8 @@
                        (let [{:keys [collection_id dashboard_id] :as pulse} (stored/stored->map stored)]
                          (or (some? dashboard_id)
                              (if existing
-                               (try
-                                 (collection/check-allowed-to-change-collection existing (select-keys pulse [:collection_id]))
-                                 true
-                                 (catch clojure.lang.ExceptionInfo _
-                                   false))
-                               (if collection_id
-                                 (mi/can-write? :model/Collection collection_id)
-                                 (mi/can-write? collection/root-collection))))))
+                               (collection/can-move? existing (select-keys pulse [:collection_id]))
+                               (collection/can-write-collection-or-root? collection_id {:root-namespace nil})))))
 
   (in-dashboard-collection [dashboard-readable]
     "a new dashboard subscription has no collection position, and no collection but its dashboard's"

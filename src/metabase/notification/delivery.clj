@@ -12,7 +12,6 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase.channel.settings :as channel.settings]
-   [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
    [metabase.util :as u]
@@ -54,7 +53,7 @@
   ^::u.rec/permission
   (channels-writable []
                      "the actor may write channels, when the write names a channel that the existing value does not"
-                     (or (empty? (added-channels destinations existing-destinations)) (mi/can-write? :model/Channel)))
+                     (or (empty? (added-channels destinations existing-destinations)) (models/new-row-writable? :model/Channel)))
 
   ^::u.rec/not-found
   (channels-on-file [channels-writable]

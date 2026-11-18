@@ -4,9 +4,9 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.db :as permissions.db]
    [metabase.permissions.models.collection-permission-graph-revision :as collection-permission-graph-revision]
-   [metabase.permissions.data-permissions :as data-perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]

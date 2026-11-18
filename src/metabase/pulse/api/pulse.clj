@@ -22,7 +22,6 @@
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.stored :as stored]
    [metabase.pulse.write :as pulse.write]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
