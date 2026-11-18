@@ -3,7 +3,7 @@ import { t } from "ttag";
 
 import { Group, Icon, type SelectProps, Tooltip } from "metabase/ui";
 import type {
-  GroupTableAccessPolicy,
+  GroupTableAccessPolicyWrite,
   StructuredUserAttributes,
   Tenant,
 } from "metabase-types/api";
@@ -29,8 +29,9 @@ export const getPolicyKeyFromParams = ({
   tableId,
 }: GroupTableAccessPolicyParams) => `${groupId}:${tableId}`;
 
-export const getPolicyKey = (policy: GroupTableAccessPolicy) =>
-  `${policy.group_id}:${policy.table_id}`;
+export const getPolicyKey = (
+  policy: Pick<GroupTableAccessPolicyWrite, "group_id" | "table_id">,
+) => `${policy.group_id}:${policy.table_id}`;
 
 export const renderUserAttributesForSelect: SelectProps["renderOption"] = ({
   option,

@@ -1,7 +1,7 @@
 import { createMockState } from "__support__/state";
 import { PLUGIN_DATA_PERMISSIONS, reinitialize } from "metabase/plugins";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
-import type { GroupTableAccessPolicy } from "metabase-types/api";
+import type { GroupTableAccessPolicyWrite } from "metabase-types/api";
 
 import { initializePlugin } from "./index";
 
@@ -17,16 +17,15 @@ const mockHasPremiumFeature = hasPremiumFeature as jest.MockedFunction<
 const createPolicy = (
   groupId: number,
   tableId: number,
-): GroupTableAccessPolicy => ({
+): GroupTableAccessPolicyWrite => ({
   id: tableId,
   group_id: groupId,
   table_id: tableId,
-  card_id: null,
+  dataset_query: null,
   attribute_remappings: {},
-  permission_id: null,
 });
 
-const createSandboxesState = (policies: GroupTableAccessPolicy[]) => ({
+const createSandboxesState = (policies: GroupTableAccessPolicyWrite[]) => ({
   ...createMockState(),
   plugins: {
     shared: { attributes: null },

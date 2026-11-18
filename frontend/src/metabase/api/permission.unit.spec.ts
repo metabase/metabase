@@ -28,7 +28,12 @@ const MARKETING_GROUP_ID = 5;
 const ORDERS_POLICY_DRAFT: Omit<GroupTableAccessPolicy, "id"> = {
   group_id: MARKETING_GROUP_ID,
   table_id: ORDERS_ID,
-  card_id: null,
+  source_question_id: null,
+  dataset_query: null,
+  result_metadata: null,
+  content_hash: null,
+  conversion_state: "closed",
+  query_updated_at: null,
   attribute_remappings: {
     user_id: [
       "dimension",

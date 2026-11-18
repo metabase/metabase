@@ -3,6 +3,7 @@ import {
   DataPermissionValue,
   type Database,
   type Group,
+  type GroupTableAccessPolicy,
   type GroupsPermissions,
   type Impersonation,
   type PermissionsGraph,
@@ -49,3 +50,20 @@ export const createMockImpersonation = (
     ...data,
   };
 };
+
+export const createMockGroupTableAccessPolicy = (
+  opts?: Partial<GroupTableAccessPolicy>,
+): GroupTableAccessPolicy => ({
+  id: 1,
+  group_id: 1,
+  table_id: 1,
+  source_question_id: null,
+  dataset_query: null,
+  result_metadata: null,
+  content_hash: null,
+  conversion_state: "closed",
+  query_updated_at: null,
+  attribute_remappings: {},
+  permission_id: null,
+  ...opts,
+});

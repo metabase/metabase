@@ -1,6 +1,6 @@
 import type {
   FieldReference,
-  GroupTableAccessPolicy,
+  GroupTableAccessPolicyWrite,
   Table,
 } from "metabase-types/api";
 
@@ -10,16 +10,13 @@ type Options = {
   tenancyColumnNames: Record<string, string>;
 };
 
-type Sandbox = Pick<
-  GroupTableAccessPolicy,
-  "table_id" | "group_id" | "card_id" | "attribute_remappings"
->;
-
 /**
  * Generates sandboxes for tenancy isolation for defining the permissions graph.
  */
-export function getTenancyIsolationSandboxes(options: Options): Sandbox[] {
-  const sandboxes: Sandbox[] = [];
+export function getTenancyIsolationSandboxes(
+  options: Options,
+): GroupTableAccessPolicyWrite[] {
+  const sandboxes: GroupTableAccessPolicyWrite[] = [];
 
   const { tenancyColumnNames, chosenTables, groupIds } = options;
 
@@ -52,7 +49,7 @@ export function getTenancyIsolationSandboxes(options: Options): Sandbox[] {
       ];
 
       sandboxes.push({
-        card_id: null,
+        dataset_query: null,
         group_id: groupId,
         table_id: parseInt(tableId, 10),
         attribute_remappings: {

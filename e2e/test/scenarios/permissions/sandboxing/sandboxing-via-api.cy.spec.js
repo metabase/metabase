@@ -122,7 +122,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       }).then(({ body: { id: QUESTION_ID } }) => {
         cy.sandboxTable({
           table_id: PEOPLE_ID,
-          card_id: QUESTION_ID,
+          source_question_id: QUESTION_ID,
           group_id: DATA_GROUP,
           attribute_remappings: {
             [USER_ATTRIBUTE]: ["dimension", ["template-tag", TTAG_NAME]],
@@ -306,7 +306,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       }).then(({ body: { id: QUESTION_ID } }) => {
         cy.sandboxTable({
           table_id: PEOPLE_ID,
-          card_id: QUESTION_ID,
+          source_question_id: QUESTION_ID,
           group_id: DATA_GROUP,
           attribute_remappings: {
             [USER_ATTRIBUTE]: ["dimension", ["template-tag", TTAG_NAME]],
@@ -642,7 +642,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         }).then(({ body: { id: CARD_ID } }) => {
           cy.sandboxTable({
             table_id: ORDERS_ID,
-            card_id: CARD_ID,
+            source_question_id: CARD_ID,
             attribute_remappings: {
               attr_uid: ["dimension", ["field", ORDERS.USER_ID, null]],
             },
@@ -659,7 +659,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         }).then(({ body: { id: CARD_ID } }) => {
           cy.sandboxTable({
             table_id: PRODUCTS_ID,
-            card_id: CARD_ID,
+            source_question_id: CARD_ID,
             attribute_remappings: {
               attr_cat: ["dimension", ["field", PRODUCTS.CATEGORY, null]],
             },
@@ -717,7 +717,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
 
           cy.sandboxTable({
             table_id: ORDERS_ID,
-            card_id: CARD_ID,
+            source_question_id: CARD_ID,
             attribute_remappings: {
               attr_uid: ["variable", ["template-tag", "sandbox"]],
             },
@@ -744,7 +744,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
 
           cy.sandboxTable({
             table_id: PRODUCTS_ID,
-            card_id: CARD_ID,
+            source_question_id: CARD_ID,
             attribute_remappings: {
               attr_cat: ["variable", ["template-tag", "sandbox"]],
             },
@@ -1282,7 +1282,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       }).then(({ body: card }) => {
         cy.sandboxTable({
           table_id: PEOPLE_ID,
-          card_id: card.id,
+          source_question_id: card.id,
           group_id: COLLECTION_GROUP,
         });
       });

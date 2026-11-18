@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useAsyncFn } from "react-use";
 import { c, jt, t } from "ttag";
 import _ from "underscore";
@@ -40,14 +40,19 @@ import * as Urls from "metabase/urls";
 import { getName } from "metabase/utils/name";
 import { useTableCard } from "metabase-enterprise/sandboxes/hooks/use-table-card";
 import type {
-  GroupTableAccessPolicyDraft,
+  AttributeRemappingsDraft,
   GroupTableAccessPolicyParams,
+  PolicyQuestionSource,
 } from "metabase-enterprise/sandboxes/types";
 import * as Lib from "metabase-lib";
 import type {
+  CardId,
   GroupId,
   GroupTableAccessPolicy,
+  GroupTableAccessPolicyForm,
+  GroupTableAccessPolicyWrite,
   IconName,
+  ParameterTarget,
   Table,
   UserAttributeKey,
 } from "metabase-types/api";
@@ -59,68 +64,143 @@ import {
 
 import S from "./EditSandboxingModal.module.css";
 
-const getNormalizedPolicy = (
-  policy: GroupTableAccessPolicy | GroupTableAccessPolicyDraft,
-  shouldUseSavedQuestion: boolean,
-): GroupTableAccessPolicy => {
-  // Unjustified type cast. FIXME
-  return {
-    ...policy,
-    card_id: shouldUseSavedQuestion ? policy.card_id : null,
-    attribute_remappings: _.pick(
-      policy.attribute_remappings,
-      (value, key) => value != null && key != null,
-    ),
-  } as GroupTableAccessPolicy;
+const POLICY_MODES = ["column", "saved-question"] as const;
+type PolicyMode = (typeof POLICY_MODES)[number];
+
+const isPolicyMode = (value: string): value is PolicyMode =>
+  POLICY_MODES.some((mode) => mode === value);
+
+const hasSandboxQuery = (policy: GroupTableAccessPolicy | undefined) =>
+  policy?.dataset_query != null;
+
+const isAttributeOnly = (policy: GroupTableAccessPolicy) =>
+  !hasSandboxQuery(policy) && policy.conversion_state !== "failed";
+
+const getInitialMode = (
+  policy: GroupTableAccessPolicy | undefined,
+  draft: GroupTableAccessPolicyWrite | undefined,
+): PolicyMode => {
+  if (draft?.source_question_id != null) {
+    return "saved-question";
+  }
+  if (draft?.dataset_query === null) {
+    return "column";
+  }
+  return policy == null || isAttributeOnly(policy)
+    ? "column"
+    : "saved-question";
 };
 
-const getDraftPolicy = ({
-  tableId,
-  groupId,
-}: GroupTableAccessPolicyParams): GroupTableAccessPolicyDraft => {
-  return {
-    table_id: parseInt(String(tableId)),
-    group_id: parseInt(String(groupId)),
-    card_id: null,
-    attribute_remappings: { "": null },
-  };
+const getPolicyForm = (
+  mode: PolicyMode,
+  copiedQuestionId: CardId | null,
+  policy: GroupTableAccessPolicy | undefined,
+): GroupTableAccessPolicyForm => {
+  if (mode === "saved-question") {
+    return copiedQuestionId != null
+      ? { source_question_id: copiedQuestionId }
+      : {};
+  }
+  return policy != null && isAttributeOnly(policy)
+    ? {}
+    : { dataset_query: null };
 };
+
+const getTargetQuestionSource = (
+  copiedQuestionId: CardId | null,
+  policy: GroupTableAccessPolicy | undefined,
+): PolicyQuestionSource | null => {
+  if (copiedQuestionId != null) {
+    return { questionId: copiedQuestionId };
+  }
+  if (policy?.dataset_query != null) {
+    return {
+      questionObject: {
+        display: "table",
+        dataset_query: policy.dataset_query,
+        visualization_settings: {},
+      },
+    };
+  }
+  if (policy?.source_question_id != null) {
+    return { questionId: policy.source_question_id };
+  }
+  return null;
+};
+
+const getCompleteRemappings = (
+  remappings: AttributeRemappingsDraft,
+): GroupTableAccessPolicyWrite["attribute_remappings"] =>
+  Object.fromEntries(
+    Object.entries(remappings).filter(
+      (entry): entry is [UserAttributeKey, ParameterTarget] =>
+        entry[0] !== "" && Array.isArray(entry[1]),
+    ),
+  );
 
 const isPolicyValid = (
-  policy: GroupTableAccessPolicy,
-  shouldUseSavedQuestion: boolean,
+  write: GroupTableAccessPolicyWrite,
+  mode: PolicyMode,
+  policy: GroupTableAccessPolicy | undefined,
 ) => {
-  if (shouldUseSavedQuestion) {
-    return policy.card_id != null;
+  if (mode === "saved-question") {
+    return write.source_question_id != null || hasSandboxQuery(policy);
   }
 
-  return Object.entries(policy.attribute_remappings).length > 0;
+  return Object.entries(write.attribute_remappings).length > 0;
 };
+
+const hasPolicyForm = (write: GroupTableAccessPolicyWrite) =>
+  write.source_question_id !== undefined || write.dataset_query !== undefined;
 
 export interface EditSandboxingModalProps {
   policy?: GroupTableAccessPolicy;
+  draft?: GroupTableAccessPolicyWrite;
   attributes: UserAttributeKey[];
   params: GroupTableAccessPolicyParams;
   onCancel: () => void;
-  onSave: (policy: GroupTableAccessPolicy) => void;
+  onSave: (write: GroupTableAccessPolicyWrite) => void;
 }
 
 const EditSandboxingModal = ({
-  policy: originalPolicy,
+  policy,
+  draft,
   attributes,
   params,
   onCancel,
   onSave,
 }: EditSandboxingModalProps) => {
-  const [policy, setPolicy] = useState<
-    GroupTableAccessPolicy | GroupTableAccessPolicyDraft
-  >(originalPolicy ?? getDraftPolicy(params));
-  const [shouldUseSavedQuestion, setShouldUseSavedQuestion] = useState(
-    policy.card_id != null,
+  const [mode, setMode] = useState<PolicyMode>(() =>
+    getInitialMode(policy, draft),
+  );
+  const [copiedQuestionId, setCopiedQuestionId] = useState<CardId | null>(
+    draft?.source_question_id ?? null,
+  );
+  const [attributeRemappings, setAttributeRemappings] =
+    useState<AttributeRemappingsDraft>(
+      () => (draft ?? policy)?.attribute_remappings ?? { "": null },
+    );
+  const shouldUseSavedQuestion = mode === "saved-question";
+  const questionId = shouldUseSavedQuestion
+    ? (copiedQuestionId ?? policy?.source_question_id ?? null)
+    : null;
+  const targetQuestionSource = useMemo(
+    () =>
+      shouldUseSavedQuestion
+        ? getTargetQuestionSource(copiedQuestionId, policy)
+        : null,
+    [shouldUseSavedQuestion, copiedQuestionId, policy],
   );
 
-  const normalizedPolicy = getNormalizedPolicy(policy, shouldUseSavedQuestion);
-  const isValid = isPolicyValid(normalizedPolicy, shouldUseSavedQuestion);
+  const policyId = policy?.id ?? draft?.id;
+  const write: GroupTableAccessPolicyWrite = {
+    ...(policyId != null && { id: policyId }),
+    table_id: parseInt(String(params.tableId)),
+    group_id: parseInt(String(params.groupId)),
+    attribute_remappings: getCompleteRemappings(attributeRemappings),
+    ...getPolicyForm(mode, copiedQuestionId, policy),
+  };
+  const isValid = isPolicyValid(write, mode, policy);
 
   const [showPickerModal, { turnOn: showModal, turnOff: hideModal }] =
     useToggle(false);
@@ -128,38 +208,40 @@ const EditSandboxingModal = ({
   const [validatePolicy] = useValidateGroupTableAccessPolicyMutation();
 
   const [{ error }, savePolicy] = useAsyncFn(async () => {
-    const shouldValidate = normalizedPolicy.card_id != null;
-    if (shouldValidate) {
-      await validatePolicy(normalizedPolicy).unwrap();
+    if (write.source_question_id != null) {
+      await validatePolicy({
+        table_id: write.table_id,
+        source_question_id: write.source_question_id,
+      }).unwrap();
     }
-    onSave(normalizedPolicy);
-  }, [normalizedPolicy, validatePolicy]);
+    onSave(write);
+  }, [write, validatePolicy]);
 
   const remainingAttributesOptions = attributes.filter(
-    (attribute) => !(attribute in policy.attribute_remappings),
+    (attribute) => !(attribute in attributeRemappings),
   );
 
   const hasAttributesOptions = attributes.length > 0;
-  const hasValidMappings =
-    Object.keys(normalizedPolicy.attribute_remappings || {}).length > 0;
+  const hasValidMappings = Object.keys(write.attribute_remappings).length > 0;
 
   const canSave =
     isValid &&
-    (!_.isEqual(originalPolicy, normalizedPolicy) ||
-      normalizedPolicy.id == null);
+    (policy == null ||
+      hasPolicyForm(write) ||
+      !_.isEqual(policy.attribute_remappings, write.attribute_remappings));
 
   const { data: policyCard, isFetching: loadingCard } = useGetCardQuery(
-    policy.card_id != null ? { id: policy.card_id } : skipToken,
+    questionId != null ? { id: questionId } : skipToken,
   );
-  const { data: policyTable, isFetching: loadingTabe } = useGetTableQuery(
-    policy.table_id != null ? { id: policy.table_id } : skipToken,
-  );
+  const { data: policyTable, isFetching: loadingTable } = useGetTableQuery({
+    id: write.table_id,
+  });
 
   const hasSavedQuestionSandboxingFeature = policyTable?.db?.features?.includes(
     "saved-question-sandboxing",
   );
 
-  if (loadingCard || loadingTabe) {
+  if (loadingCard || loadingTable) {
     return (
       <Center>
         <Loader />
@@ -183,10 +265,12 @@ const EditSandboxingModal = ({
                 className={CS.pb1}
               >{t`How do you want to filter this table?`}</h4>
               <Radio.Group
-                value={shouldUseSavedQuestion ? "saved-question" : "column"}
-                onChange={(value) =>
-                  setShouldUseSavedQuestion(value === "saved-question")
-                }
+                value={mode}
+                onChange={(value) => {
+                  if (isPolicyMode(value)) {
+                    setMode(value);
+                  }
+                }}
               >
                 <Stack gap="sm">
                   <Radio
@@ -263,12 +347,10 @@ const EditSandboxingModal = ({
             {showPickerModal && (
               <QuestionPickerModal
                 value={
-                  policyCard && policy.card_id != null
-                    ? getQuestionPickerValue(policyCard)
-                    : undefined
+                  policyCard ? getQuestionPickerValue(policyCard) : undefined
                 }
                 onChange={(newCard) => {
-                  setPolicy({ ...policy, card_id: newCard.id });
+                  setCopiedQuestionId(newCard.id);
                   hideModal();
                 }}
                 onClose={hideModal}
@@ -284,7 +366,7 @@ const EditSandboxingModal = ({
             )}
           </div>
         )}
-        {(!shouldUseSavedQuestion || policy.card_id != null) &&
+        {(!shouldUseSavedQuestion || targetQuestionSource != null) &&
           (hasAttributesOptions || hasValidMappings ? (
             <div>
               {shouldUseSavedQuestion && (
@@ -293,13 +375,11 @@ const EditSandboxingModal = ({
                 </div>
               )}
               <DataAttributeMappingEditor
-                value={policy.attribute_remappings}
+                value={attributeRemappings}
                 policyTable={policyTable}
-                onChange={(attribute_remappings) =>
-                  setPolicy({ ...policy, attribute_remappings })
-                }
+                onChange={setAttributeRemappings}
                 shouldUseSavedQuestion={shouldUseSavedQuestion}
-                policy={policy}
+                questionSource={targetQuestionSource}
                 attributesOptions={remainingAttributesOptions}
               />
             </div>
@@ -313,7 +393,12 @@ const EditSandboxingModal = ({
             />
           ))}
         {isValid && (
-          <PolicySummary policy={normalizedPolicy} policyTable={policyTable} />
+          <PolicySummary
+            write={write}
+            questionId={questionId}
+            questionSource={targetQuestionSource}
+            policyTable={policyTable}
+          />
         )}
       </Stack>
 
@@ -357,11 +442,18 @@ const PermissionsGroupName = ({ groupId }: { groupId: GroupId }) => {
 };
 
 interface PolicySummaryProps {
-  policy: GroupTableAccessPolicy;
+  write: GroupTableAccessPolicyWrite;
+  questionId: CardId | null;
+  questionSource: PolicyQuestionSource | null;
   policyTable: Table | undefined;
 }
 
-const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
+const PolicySummary = ({
+  write,
+  questionId,
+  questionSource,
+  policyTable,
+}: PolicySummaryProps) => {
   const tc = useTranslateContent();
   const headingId = _.uniqueId();
   return (
@@ -376,25 +468,27 @@ const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
         icon="group"
         content={jt`Users in ${(
           <strong key="group-name">
-            <PermissionsGroupName groupId={policy.group_id} />
+            <PermissionsGroupName groupId={write.group_id} />
           </strong>
         )} can view`}
       />
       <SummaryRow
         icon="table"
         content={
-          policy.card_id
+          questionId != null
             ? jt`rows in the ${(
                 <strong key="question-name">
-                  <QuestionName id={policy.card_id} />
+                  <QuestionName id={questionId} />
                 </strong>
               )} question`
-            : jt`rows in the ${(
-                <strong key="table-name">{tc(getName(policyTable))}</strong>
-              )} table`
+            : questionSource?.questionObject != null
+              ? t`rows returned by this sandbox's query`
+              : jt`rows in the ${(
+                  <strong key="table-name">{tc(getName(policyTable))}</strong>
+                )} table`
         }
       />
-      {Object.entries(policy.attribute_remappings).map(
+      {Object.entries(write.attribute_remappings).map(
         ([attribute, target], index) => (
           <SummaryRow
             key={attribute}
@@ -404,7 +498,7 @@ const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
                 ? jt`where ${(
                     <TargetName
                       key="target"
-                      policy={policy}
+                      questionSource={questionSource}
                       policyTable={policyTable}
                       target={target}
                     />
@@ -416,7 +510,7 @@ const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
                 : jt`and ${(
                     <TargetName
                       key="target"
-                      policy={policy}
+                      questionSource={questionSource}
                       policyTable={policyTable}
                       target={target}
                     />
@@ -434,12 +528,16 @@ const PolicySummary = ({ policy, policyTable }: PolicySummaryProps) => {
 };
 
 interface TargetNameProps {
-  policy: GroupTableAccessPolicy;
+  questionSource: PolicyQuestionSource | null;
   policyTable: Table | undefined;
   target: any[];
 }
 
-const TargetName = ({ policy, policyTable, target }: TargetNameProps) => {
+const TargetName = ({
+  questionSource,
+  policyTable,
+  target,
+}: TargetNameProps) => {
   const tableCard = useTableCard(policyTable);
   if (Array.isArray(target)) {
     if (
@@ -459,8 +557,10 @@ const TargetName = ({ policy, policyTable, target }: TargetNameProps) => {
       return (
         <QuestionLoader
           questionHash={undefined}
-          questionId={policy.card_id}
-          questionObject={policy.card_id == null ? tableCard : null}
+          questionId={questionSource?.questionId}
+          questionObject={
+            questionSource ? (questionSource.questionObject ?? null) : tableCard
+          }
           includeSensitiveFields
         >
           {({ question }) => {

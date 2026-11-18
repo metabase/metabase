@@ -2,7 +2,7 @@ import type {
   DatabaseId,
   FieldId,
   GroupId,
-  GroupTableAccessPolicy,
+  GroupTableAccessPolicyWrite,
   TableId,
 } from "metabase-types/api";
 
@@ -13,10 +13,6 @@ export interface UpdateTenantDataAccessOptions {
   /** Tables to enable sandboxing (row-level security) for */
   sandboxedTables?: SandboxedTableConfig[];
 }
-
-/** Input type for creating/updating sandbox policies via the API */
-type SandboxPolicyInput = Partial<Pick<GroupTableAccessPolicy, "id">> &
-  Omit<GroupTableAccessPolicy, "id" | "permission_id">;
 
 type SandboxedTableConfig = {
   /**
@@ -140,12 +136,12 @@ export function buildPermissionsGraph(
 export const buildSandboxPolicies = (
   groupId: GroupId,
   sandboxedTables: SandboxedTableConfig[] = [],
-): SandboxPolicyInput[] =>
+): GroupTableAccessPolicyWrite[] =>
   sandboxedTables.map((table) => ({
     ...(table.id != null && { id: table.id }),
     table_id: Number(table.tableId),
     group_id: groupId,
-    card_id: null,
+    dataset_query: null,
     attribute_remappings: {
       organization_id: ["dimension", ["field", table.filterFieldId, null]],
     },

@@ -1055,7 +1055,7 @@ describe("scenarios - setup guide", () => {
                       cy.request("POST", "/api/mt/gtap", {
                         table_id: ordersTableId,
                         group_id: allExternalUsersGroup.id,
-                        card_id: null,
+                        dataset_query: null,
                         attribute_remappings: {
                           organization_id: [
                             "dimension",

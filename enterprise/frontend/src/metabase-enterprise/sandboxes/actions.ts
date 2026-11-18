@@ -13,7 +13,7 @@ import {
   createThunkAction,
   handleActions,
 } from "metabase/redux";
-import type { GroupTableAccessPolicy } from "metabase-types/api";
+import type { GroupTableAccessPolicyWrite } from "metabase-types/api";
 import {
   DataPermission,
   DataPermissionType,
@@ -42,17 +42,18 @@ export const updateTableSandboxingPermission = createThunkAction(
 );
 
 const UPDATE_POLICY = "metabase-enterprise/sandboxes/UPDATE_POLICY";
-export const updatePolicy = createAction<GroupTableAccessPolicy>(UPDATE_POLICY);
+export const updatePolicy =
+  createAction<GroupTableAccessPolicyWrite>(UPDATE_POLICY);
 
 // handleActions types the whole map with one payload generic, so handlers
 // narrow this union structurally
 type SandboxesReducerPayload =
-  | GroupTableAccessPolicy
+  | GroupTableAccessPolicyWrite
   | UpdateDataPermissionPayload
   | undefined;
 
 const groupTableAccessPolicies = handleActions<
-  Record<string, GroupTableAccessPolicy>,
+  Record<string, GroupTableAccessPolicyWrite>,
   SandboxesReducerPayload
 >(
   {

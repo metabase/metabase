@@ -12,7 +12,7 @@ const { STATIC_ORDERS_ID } = SAMPLE_DB_TABLES;
 const { COLLECTION_GROUP } = USER_GROUPS;
 
 type SandboxTableOptions = {
-  card_id?: CardId | null;
+  source_question_id?: CardId;
   group_id?: GroupId;
   table_id?: TableId;
   attribute_remappings?: Record<string, ParameterTarget>;
@@ -30,7 +30,7 @@ Cypress.Commands.add(
   "sandboxTable",
   ({
     attribute_remappings = {},
-    card_id = null,
+    source_question_id,
     group_id = COLLECTION_GROUP,
     table_id = STATIC_ORDERS_ID,
   } = {}) => {
@@ -59,7 +59,9 @@ Cypress.Commands.add(
         });
         cy.request("POST", "/api/mt/gtap", {
           attribute_remappings,
-          card_id,
+          ...(source_question_id != null
+            ? { source_question_id }
+            : { dataset_query: null }),
           group_id,
           table_id,
         });

@@ -768,7 +768,7 @@ describe("tenant users", () => {
     }).then(({ body: { id: QUESTION_ID } }) => {
       cy.sandboxTable({
         table_id: STATIC_PRODUCTS_ID,
-        card_id: QUESTION_ID,
+        source_question_id: QUESTION_ID,
         group_id: ALL_EXTERNAL_USERS_GROUP_ID,
         attribute_remappings: {
           "@tenant.slug": ["variable", ["template-tag", TTAG_NAME]],

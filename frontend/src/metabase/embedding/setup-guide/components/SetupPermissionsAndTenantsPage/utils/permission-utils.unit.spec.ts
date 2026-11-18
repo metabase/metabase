@@ -1,4 +1,7 @@
-import { buildPermissionsGraph } from "./permission-utils";
+import {
+  buildPermissionsGraph,
+  buildSandboxPolicies,
+} from "./permission-utils";
 
 describe("buildPermissionsGraph", () => {
   const groupId = 10;
@@ -151,5 +154,45 @@ describe("buildPermissionsGraph", () => {
         },
       },
     });
+  });
+});
+
+describe("buildSandboxPolicies", () => {
+  it("makes each sandbox attribute-only, filtered by the tenant column", () => {
+    expect(
+      buildSandboxPolicies(7, [
+        {
+          tableId: 10,
+          databaseId: 1,
+          schemaName: "PUBLIC",
+          filterFieldId: 100,
+        },
+        {
+          id: 3,
+          tableId: 11,
+          databaseId: 1,
+          schemaName: "PUBLIC",
+          filterFieldId: 101,
+        },
+      ]),
+    ).toEqual([
+      {
+        table_id: 10,
+        group_id: 7,
+        dataset_query: null,
+        attribute_remappings: {
+          organization_id: ["dimension", ["field", 100, null]],
+        },
+      },
+      {
+        id: 3,
+        table_id: 11,
+        group_id: 7,
+        dataset_query: null,
+        attribute_remappings: {
+          organization_id: ["dimension", ["field", 101, null]],
+        },
+      },
+    ]);
   });
 });

@@ -84,7 +84,7 @@ const EXPECTED_PERMISSION_GROUP = {
 };
 
 const EXPECTED_PERMISSION_SANDBOX = {
-  card_id: null,
+  dataset_query: null,
   group_id: 1,
   table_id: 3,
   attribute_remappings: {

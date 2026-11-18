@@ -1,7 +1,10 @@
 import type {
+  CardId,
   CollectionId,
   Database,
   DatabaseId,
+  DatasetColumn,
+  DatasetQuery,
   SchemaName,
   TableId,
 } from "metabase-types/api";
@@ -171,16 +174,34 @@ export type CollectionPermissions = {
 
 export type CollectionPermission = "write" | "read" | "none";
 
+export type SandboxConversionState = "closed" | "failed";
+
 export type GroupTableAccessPolicy = {
   id: number;
   group_id: number;
   table_id: number;
-  card_id: number | null;
+  source_question_id: CardId | null;
+  dataset_query: DatasetQuery | null;
+  result_metadata: DatasetColumn[] | null;
+  content_hash: string | null;
+  conversion_state: SandboxConversionState | null;
+  query_updated_at: string | null;
   attribute_remappings: {
     [key: UserAttributeKey]: ParameterTarget;
   };
   permission_id: number | null;
 };
+
+/** `dataset_query: null` makes the sandbox attribute-only; omitting both keys leaves the stored query untouched. */
+export type GroupTableAccessPolicyForm =
+  | { source_question_id: CardId; dataset_query?: never }
+  | { dataset_query: DatasetQuery | null; source_question_id?: never }
+  | { source_question_id?: never; dataset_query?: never };
+
+export type GroupTableAccessPolicyWrite = Pick<
+  GroupTableAccessPolicy,
+  "group_id" | "table_id" | "attribute_remappings"
+> & { id?: number } & GroupTableAccessPolicyForm;
 
 export type Impersonation = {
   db_id: DatabaseId;

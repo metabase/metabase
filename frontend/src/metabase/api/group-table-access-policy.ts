@@ -1,4 +1,8 @@
-import type { GroupTableAccessPolicy } from "metabase-types/api";
+import type {
+  GroupTableAccessPolicy,
+  GroupTableAccessPolicyForm,
+  TableId,
+} from "metabase-types/api";
 
 import { Api } from "./api";
 import { listTag } from "./tags";
@@ -33,7 +37,7 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
     }),
     validateGroupTableAccessPolicy: builder.mutation<
       void,
-      GroupTableAccessPolicy
+      { table_id: TableId } & GroupTableAccessPolicyForm
     >({
       query: (body) => ({
         method: "POST",

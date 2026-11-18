@@ -9,39 +9,38 @@ import {
 } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
 import type { DataAttributeMap } from "metabase-enterprise/sandboxes/types";
-import type {
-  GroupTableAccessPolicy,
-  ParameterTarget,
-} from "metabase-types/api";
+import type { ParameterTarget } from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
+  createMockGroupTableAccessPolicy,
   createMockTable,
 } from "metabase-types/api/mocks";
 
 import { DataAttributeMappingEditor } from "./DataAttributeMappingEditor";
 
-const tablePolicy: GroupTableAccessPolicy = {
+const SOURCE_QUESTION_ID = 2;
+
+const tablePolicy = createMockGroupTableAccessPolicy({
   id: 1,
   permission_id: 1,
   table_id: 1,
   group_id: 3,
-  card_id: null,
   attribute_remappings: {
     color: ["dimension", ["field", 11, null]],
   },
-};
+});
 
-const cardPolicy: GroupTableAccessPolicy = {
+const cardPolicy = createMockGroupTableAccessPolicy({
   id: 2,
   permission_id: 2,
   table_id: 0,
   group_id: 3,
-  card_id: 2,
+  source_question_id: SOURCE_QUESTION_ID,
   attribute_remappings: {
     color: ["dimension", ["field", 22, null]],
   },
-};
+});
 const policyTable = createMockTable();
 
 const options = ["type", "color", "personal", "other"];
@@ -71,7 +70,11 @@ const Wrapper = ({
       policyTable={policyTable}
       onChange={handleChange}
       shouldUseSavedQuestion={shouldUseSavedQuestion}
-      policy={policy}
+      questionSource={
+        policy.source_question_id != null
+          ? { questionId: policy.source_question_id }
+          : null
+      }
       attributesOptions={options.filter(
         (option) => !valueAttrs.includes(option),
       )}
@@ -84,8 +87,7 @@ const setup = async ({
 }: {
   shouldUseSavedQuestion: boolean;
 }) => {
-  // Unjustified type cast. FIXME
-  const card = createMockCard({ id: cardPolicy.card_id as number });
+  const card = createMockCard({ id: SOURCE_QUESTION_ID });
   const cardQueryMetadata = createMockCardQueryMetadata({});
   setupTableQueryMetadataEndpoint(createMockTable());
   setupCardQueryMetadataEndpoint(card, cardQueryMetadata);

@@ -2,10 +2,12 @@ import type { UpdateDataPermissionParams } from "metabase/permissions";
 import type { EnterpriseSharedState } from "metabase-enterprise/shared/reducer";
 import type { EnterpriseState } from "metabase-enterprise/shared/types";
 import type {
+  CardId,
   GroupId,
-  GroupTableAccessPolicy,
+  GroupTableAccessPolicyWrite,
   ParameterTarget,
   TableId,
+  UnsavedCard,
   UserAttributeKey,
 } from "metabase-types/api";
 
@@ -24,19 +26,18 @@ export type GroupTableAccessPolicyParams = {
 export interface SandboxesState extends EnterpriseState {
   plugins: {
     sandboxingPlugin: {
-      groupTableAccessPolicies: Record<string, GroupTableAccessPolicy>;
+      groupTableAccessPolicies: Record<string, GroupTableAccessPolicyWrite>;
     };
     shared: EnterpriseSharedState;
   };
 }
 
-export type GroupTableAccessPolicyDraft = Pick<
-  GroupTableAccessPolicy,
-  "card_id" | "table_id" | "group_id"
-> & {
-  attribute_remappings: {
-    [key: string]: string | ParameterTarget | null;
-  };
+export type PolicyQuestionSource =
+  | { questionId: CardId; questionObject?: never }
+  | { questionObject: UnsavedCard; questionId?: never };
+
+export type AttributeRemappingsDraft = {
+  [key: UserAttributeKey]: string | ParameterTarget | null;
 };
 
 export type MappingEditorEntry<T = string> = {

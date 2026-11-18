@@ -22,6 +22,7 @@ import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   DatabaseFeature,
   GroupTableAccessPolicy,
+  GroupTableAccessPolicyWrite,
 } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
@@ -29,6 +30,7 @@ import {
   createMockCardQueryMetadata,
   createMockCollection,
   createMockGroup,
+  createMockGroupTableAccessPolicy,
 } from "metabase-types/api/mocks";
 import {
   PEOPLE,
@@ -61,15 +63,43 @@ const TEST_CARD = createMockCard({
   ),
 });
 
+const QUERY_POLICY = createMockGroupTableAccessPolicy({
+  id: 1,
+  table_id: PEOPLE_ID,
+  group_id: 1,
+  source_question_id: TEST_CARD.id,
+  dataset_query: TEST_CARD.dataset_query,
+  conversion_state: "closed",
+  permission_id: 50,
+  attribute_remappings: {
+    foo: ["dimension", ["field", 13, null]],
+  },
+});
+
+const ATTRIBUTE_ONLY_POLICY = createMockGroupTableAccessPolicy({
+  id: 1,
+  table_id: PEOPLE_ID,
+  group_id: 1,
+  conversion_state: "closed",
+  permission_id: 50,
+  attribute_remappings: {
+    foo: ["dimension", ["field", 13, null]],
+  },
+});
+
+interface SetupOpts {
+  shouldMockQuestions?: boolean;
+  policy?: GroupTableAccessPolicy;
+  draft?: GroupTableAccessPolicyWrite;
+  features?: DatabaseFeature[];
+}
+
 const setup = async ({
   shouldMockQuestions = false,
   policy = undefined,
+  draft = undefined,
   features = COMMON_DATABASE_FEATURES,
-}: {
-  shouldMockQuestions?: boolean;
-  policy?: GroupTableAccessPolicy;
-  features?: DatabaseFeature[];
-} = {}) => {
+}: SetupOpts = {}) => {
   mockGetBoundingClientRect();
   const database = createSampleDatabase({ features: features });
 
@@ -107,7 +137,7 @@ const setup = async ({
     );
   }
 
-  const onSave = jest.fn();
+  const onSave = jest.fn<void, [GroupTableAccessPolicyWrite]>();
 
   renderWithProviders(
     <EditSandboxingModal
@@ -116,6 +146,7 @@ const setup = async ({
       attributes={attributes}
       params={params}
       policy={policy}
+      draft={draft}
     />,
   );
 
@@ -124,147 +155,145 @@ const setup = async ({
   return { onSave };
 };
 
+const pickTestCard = async () => {
+  await screen.findByTestId("entity-picker-modal");
+  await userEvent.click(
+    await screen.findByRole("link", { name: /sandbox question/i }),
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "Select" }));
+};
+
+const save = async () => {
+  await userEvent.click(await screen.findByText("Save"));
+  await waitFor(() => {
+    expect(screen.queryByText("Saving...")).not.toBeInTheDocument();
+  });
+};
+
+const getValidateBodies = () =>
+  fetchMock.callHistory
+    .calls("path:/api/mt/gtap/validate")
+    .map((call): unknown => JSON.parse(String(call.options.body)));
+
 describe("EditSandboxingModal", () => {
   afterEach(() => {
     jest.clearAllMocks();
   });
 
-  describe("EditSandboxingModal", () => {
-    describe("creating new policy", () => {
-      it("should allow creating a new policy", async () => {
-        const { onSave } = await setup();
+  describe("creating new policy", () => {
+    it("should save a column filter as an attribute-only sandbox", async () => {
+      const { onSave } = await setup();
 
-        expect(
-          screen.getByText("Filter by a column in the table"),
-        ).toBeInTheDocument();
+      expect(
+        screen.getByText("Filter by a column in the table"),
+      ).toBeInTheDocument();
 
-        expect(
-          await screen.findByText(
-            "Use a saved question to create a custom view for this table",
-          ),
-        ).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          "Use a saved question to create a custom view for this table",
+        ),
+      ).toBeInTheDocument();
 
-        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
-        await userEvent.click(await screen.findByText("Pick a column"));
-        await userEvent.click(await screen.findByText("ID"));
+      await userEvent.click(await screen.findByText("Pick a column"));
+      await userEvent.click(await screen.findByText("ID"));
 
-        await userEvent.click(
-          screen.getByPlaceholderText("Pick a user attribute"),
-        );
-        await userEvent.click(await screen.findByText("foo"));
+      await userEvent.click(
+        screen.getByPlaceholderText("Pick a user attribute"),
+      );
+      await userEvent.click(await screen.findByText("foo"));
 
-        await userEvent.click(screen.getByText("Save"));
+      await save();
 
-        await waitFor(() =>
-          expect(onSave).toHaveBeenCalledWith({
-            attribute_remappings: {
-              foo: [
-                "dimension",
-                ["field", PEOPLE.ID, { "base-type": "type/BigInteger" }],
-                { "stage-number": 0 },
-              ],
-            },
-            card_id: null,
-            group_id: 1,
-            table_id: PEOPLE_ID,
-          }),
-        );
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledWith({
+        attribute_remappings: {
+          foo: [
+            "dimension",
+            ["field", PEOPLE.ID, { "base-type": "type/BigInteger" }],
+            { "stage-number": 0 },
+          ],
+        },
+        dataset_query: null,
+        group_id: 1,
+        table_id: PEOPLE_ID,
       });
+      expect(getValidateBodies()).toEqual([]);
+    });
 
-      it("should not allow sandboxing with a question if that feature is not enabled", async () => {
-        const { onSave } = await setup({ features: [] });
+    it("should not allow sandboxing with a question if that feature is not enabled", async () => {
+      const { onSave } = await setup({ features: [] });
 
-        expect(
-          screen.queryByText("Filter by a column in the table"),
-        ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Filter by a column in the table"),
+      ).not.toBeInTheDocument();
 
-        expect(
-          screen.queryByText(
-            "Use a saved question to create a custom view for this table",
-          ),
-        ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "Use a saved question to create a custom view for this table",
+        ),
+      ).not.toBeInTheDocument();
 
-        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
-        await userEvent.click(await screen.findByText("Pick a column"));
-        await userEvent.click(await screen.findByText("ID"));
+      await userEvent.click(await screen.findByText("Pick a column"));
+      await userEvent.click(await screen.findByText("ID"));
 
-        await userEvent.click(
-          screen.getByPlaceholderText("Pick a user attribute"),
-        );
-        await userEvent.click(await screen.findByText("foo"));
+      await userEvent.click(
+        screen.getByPlaceholderText("Pick a user attribute"),
+      );
+      await userEvent.click(await screen.findByText("foo"));
 
-        await userEvent.click(screen.getByText("Save"));
+      await save();
 
-        await waitFor(() =>
-          expect(onSave).toHaveBeenCalledWith({
-            attribute_remappings: {
-              foo: [
-                "dimension",
-                ["field", PEOPLE.ID, { "base-type": "type/BigInteger" }],
-                { "stage-number": 0 },
-              ],
-            },
-            card_id: null,
-            group_id: 1,
-            table_id: PEOPLE_ID,
-          }),
-        );
+      expect(onSave).toHaveBeenCalledWith({
+        attribute_remappings: {
+          foo: [
+            "dimension",
+            ["field", PEOPLE.ID, { "base-type": "type/BigInteger" }],
+            { "stage-number": 0 },
+          ],
+        },
+        dataset_query: null,
+        group_id: 1,
+        table_id: PEOPLE_ID,
       });
+    });
 
-      it("should allow creating a new policy based on a card", async () => {
-        const { onSave } = await setup({ shouldMockQuestions: true });
+    it("should copy the query of a picked question", async () => {
+      const { onSave } = await setup({ shouldMockQuestions: true });
 
-        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
-        await userEvent.click(
-          await screen.findByText(
-            "Use a saved question to create a custom view for this table",
-          ),
-        );
+      await userEvent.click(
+        await screen.findByText(
+          "Use a saved question to create a custom view for this table",
+        ),
+      );
 
-        await userEvent.click(await screen.findByText("Select a question"));
-        await screen.findByTestId("entity-picker-modal");
-        await userEvent.click(
-          await screen.findByRole("link", { name: /sandbox question/i }),
-        );
-        await userEvent.click(
-          await screen.findByRole("button", { name: "Select" }),
-        );
+      await userEvent.click(await screen.findByText("Select a question"));
+      await pickTestCard();
+      await save();
 
-        await userEvent.click(await screen.findByText("Save"));
-
-        await waitFor(() => {
-          expect(screen.queryByText("Saving...")).not.toBeInTheDocument();
-        });
-
-        await waitFor(() => {
-          expect(onSave).toHaveBeenCalledWith({
-            attribute_remappings: {},
-            card_id: 1,
-            group_id: 1,
-            table_id: PEOPLE_ID,
-          });
-        });
+      expect(getValidateBodies()).toEqual([
+        { table_id: PEOPLE_ID, source_question_id: TEST_CARD.id },
+      ]);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledWith({
+        attribute_remappings: {},
+        source_question_id: TEST_CARD.id,
+        group_id: 1,
+        table_id: PEOPLE_ID,
       });
     });
   });
 
   describe("editing policies", () => {
-    it("should allow editing an existing policy", async () => {
+    it("should copy a picked question into an attribute-only sandbox", async () => {
       const { onSave } = await setup({
         shouldMockQuestions: true,
-        policy: {
-          id: 1,
-          table_id: 1,
-          group_id: 1,
-          card_id: null,
-          permission_id: 50,
-          attribute_remappings: {
-            foo: ["dimension", ["field", 13, null]],
-          },
-        },
+        policy: ATTRIBUTE_ONLY_POLICY,
       });
 
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -276,46 +305,177 @@ describe("EditSandboxingModal", () => {
       );
 
       await userEvent.click(await screen.findByText("Select a question"));
-      await screen.findByTestId("entity-picker-modal");
-      await userEvent.click(
-        await screen.findByRole("link", { name: /sandbox question/i }),
-      );
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Select" }),
-      );
-
-      await userEvent.click(await screen.findByText("Save"));
-
-      await waitFor(() => {
-        expect(screen.queryByText("Saving...")).not.toBeInTheDocument();
-      });
+      await pickTestCard();
+      await save();
 
       expect(onSave).toHaveBeenCalledWith({
         id: 1,
         attribute_remappings: {
           foo: ["dimension", ["field", 13, null]],
         },
-        permission_id: 50,
-        card_id: 1,
+        source_question_id: TEST_CARD.id,
         group_id: 1,
-        table_id: 1,
+        table_id: PEOPLE_ID,
+      });
+    });
+
+    it("should show the source question of a sandbox query", async () => {
+      await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
+
+      expect(
+        screen.getByRole("radio", {
+          name: "Use a saved question to create a custom view for this table",
+        }),
+      ).toBeChecked();
+      expect(screen.getByTestId("custom-view-picker-button")).toHaveTextContent(
+        "sandbox question",
+      );
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("should edit the mappings of a sandbox query whose source question is gone", async () => {
+      const { onSave } = await setup({
+        policy: createMockGroupTableAccessPolicy({
+          ...QUERY_POLICY,
+          source_question_id: null,
+        }),
+      });
+
+      expect(screen.getByTestId("mapping-editor")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByLabelText("Remove mapping"));
+      await save();
+
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        attribute_remappings: {},
+        group_id: 1,
+        table_id: PEOPLE_ID,
+      });
+    });
+
+    it("should send neither policy form when only attribute mappings change", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: QUERY_POLICY,
+      });
+
+      await userEvent.click(screen.getByLabelText("Remove mapping"));
+      await save();
+
+      expect(getValidateBodies()).toEqual([]);
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        attribute_remappings: {},
+        group_id: 1,
+        table_id: PEOPLE_ID,
+      });
+    });
+
+    it("should send neither policy form when an attribute-only sandbox's mappings change", async () => {
+      const { onSave } = await setup({
+        policy: createMockGroupTableAccessPolicy({
+          ...ATTRIBUTE_ONLY_POLICY,
+          conversion_state: null,
+          attribute_remappings: {
+            foo: ["dimension", ["field", 13, null]],
+            bar: ["dimension", ["field", 14, null]],
+          },
+        }),
+      });
+
+      await userEvent.click(screen.getAllByLabelText("Remove mapping")[1]);
+      await save();
+
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        attribute_remappings: {
+          foo: ["dimension", ["field", 13, null]],
+        },
+        group_id: 1,
+        table_id: PEOPLE_ID,
+      });
+    });
+
+    it("should send the explicit empty query when switching to a column filter", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: QUERY_POLICY,
+      });
+
+      await userEvent.click(
+        screen.getByText("Filter by a column in the table"),
+      );
+      await save();
+
+      expect(getValidateBodies()).toEqual([]);
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        attribute_remappings: {
+          foo: ["dimension", ["field", 13, null]],
+        },
+        dataset_query: null,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+      });
+    });
+
+    it("should copy the question again when it is picked again", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: QUERY_POLICY,
+      });
+
+      await userEvent.click(screen.getByTestId("custom-view-picker-button"));
+      await pickTestCard();
+      await save();
+
+      expect(getValidateBodies()).toEqual([
+        { table_id: PEOPLE_ID, source_question_id: TEST_CARD.id },
+      ]);
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        attribute_remappings: {
+          foo: ["dimension", ["field", 13, null]],
+        },
+        source_question_id: TEST_CARD.id,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+      });
+    });
+
+    it("should keep a pending copy when reopened from an unsaved draft", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: ATTRIBUTE_ONLY_POLICY,
+        draft: {
+          id: 1,
+          table_id: PEOPLE_ID,
+          group_id: 1,
+          source_question_id: TEST_CARD.id,
+          attribute_remappings: {},
+        },
+      });
+
+      expect(screen.getByTestId("custom-view-picker-button")).toHaveTextContent(
+        "sandbox question",
+      );
+
+      await save();
+
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        attribute_remappings: {},
+        source_question_id: TEST_CARD.id,
+        group_id: 1,
+        table_id: PEOPLE_ID,
       });
     });
 
     describe("selected question menu", () => {
-      const policyWithCard: GroupTableAccessPolicy = {
-        id: 1,
-        table_id: 1,
-        group_id: 1,
-        card_id: TEST_CARD.id,
-        permission_id: 50,
-        attribute_remappings: {
-          foo: ["dimension", ["field", 13, null]],
-        },
-      };
-
       it("should allow opening the selected question in a new tab", async () => {
-        await setup({ shouldMockQuestions: true, policy: policyWithCard });
+        await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
 
         await userEvent.click(screen.getByLabelText("Question options"));
 
@@ -327,7 +487,7 @@ describe("EditSandboxingModal", () => {
       });
 
       it("should allow choosing a different question from the menu", async () => {
-        await setup({ shouldMockQuestions: true, policy: policyWithCard });
+        await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
 
         await userEvent.click(screen.getByLabelText("Question options"));
         await userEvent.click(
@@ -342,7 +502,7 @@ describe("EditSandboxingModal", () => {
       });
 
       it("should open the question picker when clicking the button outside the menu trigger", async () => {
-        await setup({ shouldMockQuestions: true, policy: policyWithCard });
+        await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
 
         await userEvent.click(screen.getByTestId("custom-view-picker-button"));
 

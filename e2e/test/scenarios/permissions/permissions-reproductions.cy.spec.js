@@ -504,7 +504,7 @@ describe("issue 24966", () => {
 
       cy.sandboxTable({
         table_id: PRODUCTS_ID,
-        card_id: id,
+        source_question_id: id,
         attribute_remappings: {
           attr_cat: ["variable", ["template-tag", "category"]],
         },

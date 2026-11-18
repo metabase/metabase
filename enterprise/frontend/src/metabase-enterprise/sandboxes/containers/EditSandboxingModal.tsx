@@ -12,7 +12,7 @@ import { useDispatch, useSelector } from "metabase/redux";
 import { Modal } from "metabase/ui";
 import { parseIntParam } from "metabase/urls";
 import { getGroupTableAccessPolicy } from "metabase-enterprise/sandboxes/selectors";
-import type { GroupTableAccessPolicy } from "metabase-types/api";
+import type { GroupTableAccessPolicyWrite } from "metabase-types/api";
 
 import { updatePolicy, updateTableSandboxingPermission } from "../actions";
 import EditSandboxingModal from "../components/EditSandboxingModal";
@@ -57,8 +57,6 @@ const EditSandboxingModalBody = ({
     return <LoadingAndErrorWrapper error={t`Invalid table id`} />;
   }
 
-  const policy = draftPolicy ?? fetchedPolicy ?? undefined;
-
   const isLoading = isPoliciesLoading || isAttributesLoading;
   const error = policiesError || attributesError;
 
@@ -70,8 +68,8 @@ const EditSandboxingModalBody = ({
     return <LoadingAndErrorWrapper loading />;
   }
 
-  const handleSave = async (policy: GroupTableAccessPolicy) => {
-    dispatch(updatePolicy(policy));
+  const handleSave = async (write: GroupTableAccessPolicyWrite) => {
+    dispatch(updatePolicy(write));
     dispatch(
       updateTableSandboxingPermission({
         groupId,
@@ -88,7 +86,8 @@ const EditSandboxingModalBody = ({
 
   return (
     <EditSandboxingModal
-      policy={policy}
+      policy={fetchedPolicy ?? undefined}
+      draft={draftPolicy}
       attributes={attributes || []}
       params={{ groupId, tableId }}
       onCancel={onClose}
