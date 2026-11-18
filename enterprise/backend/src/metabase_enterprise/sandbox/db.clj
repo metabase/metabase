@@ -45,6 +45,14 @@
                                            card-ids))
     {}))
 
+(mu/defn unconverted-card-sandboxes
+  "The Sandboxes still read through a card."
+  []
+  (t2/select [:model/Sandbox :id :table_id :card_id]
+             :conversion_state nil
+             :card_id          [:not= nil]
+             {:order-by [[:id :asc]]}))
+
 (mu/defn user-sandboxes-with-group-ids
   "The Sandboxes of the groups of the User with `user-id`, each with the `:group_id` of the membership."
   [user-id :- ::lib.schema.id/user]

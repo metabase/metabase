@@ -236,36 +236,47 @@
     (-> result :data :results_metadata :columns not-empty)))
 
 (mu/defn- ensure-native-queries-have-metadata :- ::lib.schema/query
-  "Add `:source-metadata` to a `source-query` if needed. If the source metadata had to be resolved (because Card with
-  `card-id`) didn't already have it, save it so we don't have to resolve it again next time around."
-  [query   :- ::lib.schema/query
-   card-id :- [:maybe ::lib.schema.id/card]]
+  "Add stage metadata to a native-only query that lacks it, saving the columns with `save!`."
+  [query :- ::lib.schema/query
+   save! :- fn?]
   (or (when (= (count (:stages query)) 1)
         (let [first-stage (lib/query-stage query 0)]
           (when (and (lib/native-stage? first-stage)
                      (empty? (get-in first-stage [:lib/stage-metadata :columns])))
             (when-let [cols (not-empty (native-query-metadata query))]
-              (when card-id
-                (log/infof "Saving results metadata for Sandbox Card %d" card-id)
-                ;; TODO (Cam 9/9/25) -- we should switch to saving Lib-style metadata in the app DB instead of legacy
-                ;; style in the near future
-                ;;
-                ;; `cols` come from running the Card's own query, not from the caller, so this is a server-side write
-                ;; and must not trip the guard that refuses non-admin edits to a sandbox's result metadata.
-                (request/as-admin
-                  (queries.card/update-cards! [{:id card-id :result_metadata cols}] {:writer :sync})))
+              ;; TODO (Cam 9/9/25) -- we should switch to saving Lib-style metadata in the app DB instead of legacy
+              ;; style in the near future
+              ;;
+              ;; `cols` come from the sandbox's own query, so this is a server-side write.
+              (log/info "Saving the columns of a native sandbox query")
+              (request/as-admin
+                (save! cols))
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
+
+(defn- check-not-failed-conversion [{state :conversion_state, sandbox-id :id, table-id :table_id}]
+  (when (= state :failed)
+    (throw (ex-info (tru "The sandbox on this table could not be converted to store its own query. An admin must save it again.")
+                    {:type       qp.error-type/bad-configuration
+                     :sandbox-id sandbox-id
+                     :table-id   table-id}))))
 
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (-> ((cond
-         (seq (:dataset_query sandbox)) stored-sandbox->query
-         card-id                        card-sandbox->query
-         :else                          table-sandbox->query) metadata-providerable sandbox)
-      (ensure-native-queries-have-metadata (when-not (seq (:dataset_query sandbox)) card-id))
+  (check-not-failed-conversion sandbox)
+  (-> (cond
+        (seq (:dataset_query sandbox))
+        (ensure-native-queries-have-metadata (stored-sandbox->query metadata-providerable sandbox)
+                                             #(sandbox/update-sandboxes! [{:id (:id sandbox), :result_metadata %}]))
+
+        card-id
+        (ensure-native-queries-have-metadata (card-sandbox->query metadata-providerable sandbox)
+                                             #(queries.card/update-cards! [{:id card-id, :result_metadata %}] {:writer :sync}))
+
+        :else
+        (table-sandbox->query metadata-providerable sandbox))
       (assoc-in [:middleware :disable-remaps?] true)
       preprocess-query))
 

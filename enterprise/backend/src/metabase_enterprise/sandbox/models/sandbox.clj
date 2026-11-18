@@ -421,14 +421,22 @@
 
 (mu/defn update-sandboxes! :- :nil
   "Apply `updates`, each the id of a Sandbox and the columns to set, in one transaction, publishing their update event;
-  a new Card whose columns do not match the Table is a 400, the refusal of the first refused row being the one thrown."
-  [updates :- [:sequential ::sandbox.schema/sandbox.update]]
-  (mdb/update-batched! :model/Sandbox updates
-                       {:before-update prepare-sandbox-updates
-                        :reread?       true
-                        :after-update  (fn [updates id->stored id->updated]
-                                         (events/publish-event! :event/sandbox-update
-                                                                (events/update-event id->stored updates {:objects id->updated})))}))
+  a new Card whose columns do not match the Table is a 400, the refusal of the first refused row being the one thrown.
+  With `:unconverted-only?`, a Sandbox that no longer reads its card is left out."
+  ([updates :- [:sequential ::sandbox.schema/sandbox.update]]
+   (update-sandboxes! updates {}))
+  ([updates                      :- [:sequential ::sandbox.schema/sandbox.update]
+    {:keys [unconverted-only?]} :- [:map {:closed true} [:unconverted-only? {:optional true} :boolean]]]
+   (mdb/update-batched! :model/Sandbox updates
+                        {:before-update (fn [updates id->stored]
+                                          (prepare-sandbox-updates
+                                           (cond->> updates
+                                             unconverted-only? (filterv #(some-> (id->stored (:id %)) reads-card?)))
+                                           id->stored))
+                         :reread?       true
+                         :after-update  (fn [updates id->stored id->updated]
+                                          (events/publish-event! :event/sandbox-update
+                                                                 (events/update-event id->stored updates {:objects id->updated})))})))
 
 (mu/defn delete-sandboxes! :- :nil
   "Delete the Sandboxes with `sandbox-ids` in one transaction, publishing their delete event."

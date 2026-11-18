@@ -4747,6 +4747,7 @@
            queries
            query-processor
            request
+           startup
            users
            users.schema
            users.tenants
