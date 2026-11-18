@@ -466,17 +466,19 @@
   "Build the [[metabase.lib.schema/sandboxing.details.entry]] for one applied Sandbox. The user's actual attribute
   values are included only when [[analytics.settings/analytics-pii-retention-enabled]] is set, mirroring how that
   setting gates other user-specific data in Usage Analytics."
-  [{table-id   :table_id
-    card-id    :card_id
-    group-id   :group_id
-    sandbox-id :id
-    remappings :attribute_remappings} :- ::sandbox]
+  [{table-id     :table_id
+    group-id     :group_id
+    sandbox-id   :id
+    content-hash :content_hash
+    remappings   :attribute_remappings
+    :as          sandbox} :- ::sandbox]
   (let [login-attributes (api/current-user-attributes)
         include-values?  (analytics.settings/analytics-pii-retention-enabled)]
-    {:table_id   table-id
-     :sandbox_id sandbox-id
-     :group_id   group-id
-     :card_id    card-id
+    {:table_id           table-id
+     :sandbox_id         sandbox-id
+     :group_id           group-id
+     :content_hash       content-hash
+     :source_question_id (sandbox/source-question-id sandbox)
      :attributes (into {}
                        (map (fn [[attr-name target]]
                               [attr-name (cond-> {:field_id (target->field-id target)}

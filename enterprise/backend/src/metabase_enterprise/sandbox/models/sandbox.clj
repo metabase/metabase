@@ -444,6 +444,12 @@
   (mdb/delete-batched! :model/Sandbox sandbox-ids
                        {:before-delete #(events/publish-event! :event/sandbox-delete (events/delete-event %))}))
 
+(defn source-question-id
+  "The id of the question `sandbox`'s query was copied from, or nil."
+  [sandbox]
+  (when-not (reads-card? sandbox)
+    (:card_id sandbox)))
+
 (defn attribute-only?
   "Whether `sandbox` has no query or card, and so restricts no columns."
   [sandbox]
@@ -570,7 +576,7 @@
   "`sandbox` as the API returns it."
   [sandbox :- [:maybe ::sandbox.schema/sandbox]]
   (when sandbox
-    (assoc sandbox :source_question_id (when-not (reads-card? sandbox) (:card_id sandbox)))))
+    (assoc sandbox :source_question_id (source-question-id sandbox))))
 
 (defenterprise prepare-sandbox-writes
   "Close the queries `sandboxes` of a permissions graph carry, ready for [[upsert-sandboxes-for-graph!]]. The stored
@@ -621,6 +627,7 @@
   {:type  :sandbox
    :items sandbox.db/dependency-sandbox-items
 
+   :hydrate      sandbox.dependencies/hydrate
    :dependencies sandbox.dependencies/dependencies
 
-   :dependency-columns #{:card_id}})
+   :dependency-columns #{:dataset_query}})

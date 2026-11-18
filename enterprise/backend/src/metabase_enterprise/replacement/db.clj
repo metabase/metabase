@@ -3,6 +3,7 @@
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions."
   (:require
    [metabase-enterprise.replacement.schema :as replacement.schema]
+   [metabase-enterprise.sandbox.schema]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
@@ -78,13 +79,6 @@
   [card-id :- ::lib.schema.id/card]
   (t2/select-one :model/Card :id card-id))
 
-(mu/defn card-with-table-exists?
-  "Whether one of the Cards with `card-ids` is on the Table with `table-id`."
-  [card-ids :- [:set ::lib.schema.id/card]
-   table-id :- ::lib.schema.id/table]
-  (boolean (some #(t2/exists? :model/Card :id [:in %] :table_id table-id)
-                 (mdb/select-partitions card-ids))))
-
 (mu/defn transform
   "The Transform with `transform-id`, or nil."
   [transform-id :- ::lib.schema.id/transform]
@@ -117,10 +111,10 @@
   [table-id :- ::lib.schema.id/table]
   (t2/exists? :model/Sandbox :table_id table-id))
 
-(mu/defn sandbox-card-ids
-  "The IDs of the Cards Sandboxes are built on."
+(mu/defn sandboxes-with-queries :- [:sequential :metabase-enterprise.sandbox.schema/sandbox]
+  "The Sandboxes that store a sandbox query."
   []
-  (t2/select-fn-set :card_id :model/Sandbox :card_id [:not= nil]))
+  (t2/select :model/Sandbox :dataset_query [:not= nil]))
 
 (mu/defn persisted-info-for-card
   "The PersistedInfo of the Card with `card-id`, or nil."

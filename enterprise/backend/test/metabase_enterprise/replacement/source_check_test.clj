@@ -6,6 +6,8 @@
    [metabase-enterprise.replacement.usages :as replacement.usages]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
@@ -100,24 +102,37 @@
         (is (false? (:success result)))
         (is (some #{:affects-gtap-policies} (:errors result)))))))
 
-(deftest gtap-scoping-card-blocks-replacement-test
-  (testing "table referenced by a sandbox scoping card produces :affects-gtap-policies"
-    (mt/with-temp [:model/Database         {db-id :id}    {}
-                   :model/Table            {t1-id :id}    {:db_id db-id}
-                   :model/Table            {t2-id :id}    {:db_id db-id}
-                   :model/Table            {t3-id :id}    {:db_id db-id}
-                   :model/Field            _               {:table_id t1-id :name "id" :base_type :type/Integer
-                                                            :effective_type :type/Integer}
-                   :model/Field            _               {:table_id t2-id :name "id" :base_type :type/Integer
-                                                            :effective_type :type/Integer}
-                   :model/PermissionsGroup {group-id :id}  {}
-                   ;; Scoping card queries t1 (source table) but sandboxes t3
-                   :model/Card             {card-id :id}   {:database_id db-id :table_id t1-id}
-                   :model/Sandbox          _                {:table_id t3-id :group_id group-id :card_id card-id}]
-      (let [result (replacement.source-check/check-replace-source
-                    [:table t1-id] [:table t2-id])]
-        (is (false? (:success result)))
-        (is (some #{:affects-gtap-policies} (:errors result)))))))
+(defn- delete-source-question! [sandbox-id card-id]
+  (t2/update! :model/Sandbox :id sandbox-id {:card_id nil})
+  (t2/delete! :model/Card :id card-id))
+
+(defn- affects-sandboxes? [old-table-kw new-table-kw]
+  (boolean (some #{:affects-gtap-policies}
+                 (:errors (replacement.source-check/check-replace-source
+                           [:table (mt/id old-table-kw)] [:table (mt/id new-table-kw)])))))
+
+(deftest sandbox-query-reading-table-blocks-replacement-test
+  (testing "a table read by a sandbox query on another table produces :affects-gtap-policies"
+    (doseq [[query-type query] {"MBQL"   (let [mp (mt/metadata-provider)]
+                                           (lib/join (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                     (lib.metadata/table mp (mt/id :categories))))
+                                "native" (mt/native-query
+                                          {:query (str "SELECT VENUES.* FROM VENUES"
+                                                       " JOIN CATEGORIES ON VENUES.CATEGORY_ID = CATEGORIES.ID")})}]
+      (testing query-type
+        (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
+                       :model/Card             {card-id :id}    {:dataset_query query}
+                       :model/Sandbox          {sandbox-id :id} {:table_id         (mt/id :venues)
+                                                                 :group_id         group-id
+                                                                 :card_id          card-id
+                                                                 :dataset_query    query
+                                                                 :conversion_state :closed}]
+          (is (affects-sandboxes? :categories :users))
+          (testing "and still after its source question is deleted"
+            (delete-source-question! sandbox-id card-id)
+            (is (affects-sandboxes? :categories :users)))
+          (testing "a table no sandbox query reads is not affected"
+            (is (not (affects-sandboxes? :checkins :users)))))))))
 
 (deftest no-gtap-policy-no-error-test
   (testing "table without sandbox policies does not produce :affects-gtap-policies"

@@ -12,9 +12,11 @@
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.util :as qp.util]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (defn- save-sandbox! [group table-kw body]
@@ -386,3 +388,41 @@
                                       :content_hash     nil}
                              :where  [:= :id id]})
               (is (= #{} (table-metadata-columns) (metric-dimension-columns metric-id))))))))))
+
+(defn- logged-sandbox-details []
+  (binding [qp.util/*execute-async?* false]
+    (mt/with-test-user :rasta
+      (qp/process-query (qp/userland-query (mt/mbql-query venues {:aggregation [[:count]]})
+                                           {:context :ad-hoc, :executed-by (mt/user->id :rasta)})))
+    (let [qe-id (t2/select-one-pk :model/QueryExecution :executor_id (mt/user->id :rasta) {:order-by [[:id :desc]]})]
+      {:query-execution (t2/select-one-fn :sandbox_details :model/QueryExecution :id qe-id)
+       :query-log       (-> (t2/query-one {:select [:sandbox_details] :from [:v_query_log] :where [:= :entity_id qe-id]})
+                            :sandbox_details
+                            json/decode)})))
+
+(deftest sandbox-details-record-the-sandbox-query-test
+  (testing "A query run under a sandbox logs its id, content hash and source question"
+    (with-sandboxed-rasta! {"cat" "11"}
+      (fn [group]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues {:filter [:> $id 5]})}]
+          (let [remappings       {"cat" [:dimension (mt/$ids venues $category_id)]}
+                {sandbox-id :id} (save-sandbox! group :venues {:source_question_id   card-id
+                                                               :attribute_remappings remappings})
+                content-hash     (t2/select-one-fn :content_hash :model/Sandbox :id sandbox-id)
+                entry            (fn [source-question-id]
+                                   {"table_id"           (mt/id :venues)
+                                    "sandbox_id"         sandbox-id
+                                    "group_id"           (:id group)
+                                    "content_hash"       content-hash
+                                    "source_question_id" source-question-id
+                                    "attributes"         {"cat" {"field_id" (mt/id :venues :category_id)}}})]
+            (is (string? content-hash))
+            (is (= {:query-execution [(entry card-id)]
+                    :query-log       [(entry card-id)]}
+                   (logged-sandbox-details)))
+            (testing "deleting the source question changes only the provenance"
+              (t2/update! :model/Sandbox :id sandbox-id {:card_id nil})
+              (t2/delete! :model/Card :id card-id)
+              (is (= {:query-execution [(entry nil)]
+                      :query-log       [(entry nil)]}
+                     (logged-sandbox-details))))))))))

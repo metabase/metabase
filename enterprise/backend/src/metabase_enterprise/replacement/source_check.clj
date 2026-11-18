@@ -1,5 +1,6 @@
 (ns metabase-enterprise.replacement.source-check
   (:require
+   [metabase-enterprise.dependencies.calculation :as deps.calculation]
    [metabase-enterprise.replacement.db :as replacement.db]
    [metabase-enterprise.replacement.entity :as replacement.entity]
    [metabase-enterprise.replacement.schema :as replacement.schema]
@@ -15,14 +16,11 @@
 (set! *warn-on-reflection* true)
 
 (mu/defn- has-gtap-policies? :- :boolean
-  "Returns true if any sandbox (GTAP) policy references `table-id`, either directly
-  via `sandbox.table_id` or indirectly via a scoping card whose `table_id` matches."
+  "Whether a sandbox is defined on `table-id`, or a sandbox query reads it."
   [table-id :- ::lib.schema.id/table]
   (or (replacement.db/sandbox-exists-for-table? table-id)
-      (let [sandbox-card-ids (replacement.db/sandbox-card-ids)]
-        (boolean
-         (when (seq sandbox-card-ids)
-           (replacement.db/card-with-table-exists? sandbox-card-ids table-id))))))
+      (boolean (some #(contains? (:table (deps.calculation/calculate-deps :sandbox %)) table-id)
+                     (deps.calculation/hydrate-entities :sandbox (replacement.db/sandboxes-with-queries))))))
 
 (mu/defn- has-incoming-fks? :- :boolean
   "Returns true if any active field on an active table has a FK pointing to a field in `table-id`."

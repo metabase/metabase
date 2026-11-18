@@ -838,35 +838,47 @@
              (deps.test/synchronously-run-dependency-job!)
              (is (empty? (t2/select :model/Dependency :from_entity_id document-id :from_entity_type :document))))))))))
 
-(deftest sandbox-update-sets-correct-dependencies
+(defn- sandbox-dependencies [sandbox-id]
+  (t2/select-fn-set (juxt :to_entity_type :to_entity_id) :model/Dependency
+                    :from_entity_type :sandbox :from_entity_id sandbox-id))
+
+(deftest sandbox-depends-on-the-tables-its-query-reads-test
   (mt/with-premium-features #{:sandboxes}
     (deps.test/run-with-dependencies-setup!
-     (fn [_]
-       (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "sandbox group"}
-                      :model/Card {card1-id :id} {}
-                      :model/Card {card2-id :id} {}
-                      :model/Sandbox {sandbox-id :id} {:group_id group-id
-                                                       :table_id (mt/id :products)
-                                                       :card_id card1-id}]
-         (assert-pending :sandbox sandbox-id)
-         (deps.test/synchronously-run-dependency-job!)
-         (is (=? #{{:from_entity_type :sandbox
-                    :from_entity_id sandbox-id
-                    :to_entity_type :card
-                    :to_entity_id card1-id}}
-                 (into #{} (map #(dissoc % :id)
-                                (t2/select :model/Dependency :from_entity_id sandbox-id :from_entity_type :sandbox)))))
-         (sandbox/update-sandboxes! [{:id sandbox-id :card_id card2-id}])
-         (deps.test/synchronously-run-dependency-job!)
-         (is (=? #{{:from_entity_type :sandbox
-                    :from_entity_id sandbox-id
-                    :to_entity_type :card
-                    :to_entity_id card2-id}}
-                 (into #{} (map #(dissoc % :id)
-                                (t2/select :model/Dependency :from_entity_id sandbox-id :from_entity_type :sandbox)))))
-         (sandbox/delete-sandboxes! [sandbox-id])
-         (deps.test/synchronously-run-dependency-job!)
-         (is (empty? (t2/select :model/Dependency :from_entity_id sandbox-id :from_entity_type :sandbox))))))))
+     (fn [mp]
+       (let [products-query (lib/query mp (lib.metadata/table mp (mt/id :products)))
+             orders-query   (lib/native-query mp "SELECT * FROM ORDERS JOIN PEOPLE ON ORDERS.USER_ID = PEOPLE.ID")]
+         (mt/with-temp [:model/PermissionsGroup {group-id :id}   {:name "sandbox group"}
+                        :model/Card             {card-id :id}    {:dataset_query products-query}
+                        :model/Sandbox          {sandbox-id :id} {:group_id         group-id
+                                                                  :table_id         (mt/id :products)
+                                                                  :card_id          card-id
+                                                                  :dataset_query    products-query
+                                                                  :conversion_state :closed}]
+           (assert-pending :sandbox sandbox-id)
+           (deps.test/synchronously-run-dependency-job!)
+           (testing "a sandbox depends on the table its query reads, not on its source question"
+             (is (= #{[:table (mt/id :products)]}
+                    (sandbox-dependencies sandbox-id))))
+           (testing "a new sandbox query is recomputed"
+             (sandbox/update-sandboxes! [{:id sandbox-id :dataset_query orders-query}])
+             (assert-pending :sandbox sandbox-id)
+             (deps.test/synchronously-run-dependency-job!)
+             (is (= #{[:table (mt/id :orders)] [:table (mt/id :people)]}
+                    (sandbox-dependencies sandbox-id))))
+           (testing "deleting the source question leaves the dependencies as they are"
+             (sandbox/update-sandboxes! [{:id sandbox-id :card_id nil}])
+             (t2/delete! :model/Card :id card-id)
+             (deps.test/synchronously-run-dependency-job!)
+             (is (= #{[:table (mt/id :orders)] [:table (mt/id :people)]}
+                    (sandbox-dependencies sandbox-id))))
+           (testing "an attribute-only sandbox depends on nothing"
+             (sandbox/update-sandboxes! [{:id sandbox-id :dataset_query nil}])
+             (deps.test/synchronously-run-dependency-job!)
+             (is (empty? (sandbox-dependencies sandbox-id))))
+           (sandbox/delete-sandboxes! [sandbox-id])
+           (deps.test/synchronously-run-dependency-job!)
+           (is (empty? (sandbox-dependencies sandbox-id)))))))))
 
 (deftest card-marks-pending-on-create-and-stale-on-update-test
   (testing "a created card is pending for the dependency job, and any update makes it pending again"

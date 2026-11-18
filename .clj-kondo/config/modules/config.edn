@@ -4458,7 +4458,8 @@
            transforms.schema
            util
            warehouses.schema
-           enterprise/dependencies}
+           enterprise/dependencies
+           enterprise/permissions.sandbox}
    :model-imports #{:model/Card
                     :model/Field
                     :model/PersistedInfo

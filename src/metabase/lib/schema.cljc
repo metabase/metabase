@@ -578,17 +578,19 @@
   [:sequential [:ref :metabase.legacy-mbql.schema/legacy-column-metadata]])
 
 (mr/def ::sandboxing.details.entry
-  "Audit-log entry describing one applied sandbox (row-level restriction): which Table it sandboxes, which sandbox/group/Card it came from, and which login attributes were remapped to which Fields. An attribute's `:value` is the user's actual attribute value, recorded only when `analytics-pii-retention-enabled` is set."
+  "Audit-log entry describing one applied sandbox (row-level restriction): which Table it sandboxes, which sandbox and group it came from, its content hash and source question, and which login attributes were remapped to which Fields. An attribute's `:value` is the user's actual attribute value, recorded only when `analytics-pii-retention-enabled` is set."
   [:map {:closed true}
-   [:table_id   [:ref ::id/table]]
-   [:sandbox_id [:maybe :int]]
-   [:group_id   [:maybe :int]]
-   [:card_id    [:maybe [:ref ::id/card]]]
-   [:attributes [:map-of
-                 #_attribute-name :string
-                 #_remapping      [:map {:closed true}
-                                   [:field_id [:maybe [:ref ::id/field]]]
-                                   [:value    {:optional true} [:maybe [:ref ::lib.schema.parameter/parameter.value]]]]]]])
+   [:table_id           [:ref ::id/table]]
+   [:sandbox_id         [:maybe :int]]
+   [:group_id           [:maybe :int]]
+   [:content_hash       [:maybe :string]]
+   [:source_question_id [:maybe [:ref ::id/card]]]
+   [:attributes         [:map-of
+                         #_attribute-name :string
+                         #_remapping      [:map {:closed true}
+                                           [:field_id [:maybe [:ref ::id/field]]]
+                                           [:value    {:optional true}
+                                            [:maybe [:ref ::lib.schema.parameter/parameter.value]]]]]]])
 
 (mr/def ::sandboxing.details
   "Audit-log details for the sandboxes (row-level restrictions) applied to a query, keyed by the Table ID each one sandboxes. Stashed on the query by the enterprise sandboxing middleware and copied into the results metadata so the restrictions can be recorded in the QueryExecution log."

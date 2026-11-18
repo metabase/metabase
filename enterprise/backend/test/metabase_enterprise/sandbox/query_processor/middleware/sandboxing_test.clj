@@ -1526,11 +1526,11 @@
                 (is (not (contains? (:data result) :sandbox_details)))))
             (let [saved-qe (qe)]
               (is (=? {:is_sandboxed    true
-                       :sandbox_details [{:table_id   (mt/id :orders)
-                                          :sandbox_id pos-int?
-                                          :group_id   pos-int?
-                                          :card_id    nil
-                                          :attributes {"user_id" {:field_id (mt/id :orders :user_id)}}}]}
+                       :sandbox_details [{:table_id           (mt/id :orders)
+                                          :sandbox_id         pos-int?
+                                          :group_id           pos-int?
+                                          :source_question_id nil
+                                          :attributes         {"user_id" {:field_id (mt/id :orders :user_id)}}}]}
                       saved-qe))
               (is (not (contains? (get-in saved-qe [:sandbox_details 0 :attributes "user_id"]) :value))))))
         (testing "the user's attribute values are included when analytics-pii-retention-enabled is set"

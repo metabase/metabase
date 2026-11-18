@@ -483,13 +483,21 @@
 
 (deftest upstream-deps-sandbox-test
   (mt/with-premium-features #{:sandboxes}
-    (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "sandbox group"}
-                   :model/Card {sandbox-card-id :id} {}
-                   :model/Sandbox sandbox {:group_id group-id
-                                           :table_id (mt/id :products)
-                                           :card_id sandbox-card-id}]
-      (is (= {:card #{sandbox-card-id}}
-             (calculate-deps :sandbox sandbox))))))
+    (let [mp    (mt/metadata-provider)
+          query (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+      (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "sandbox group"}
+                     :model/Card {source-question-id :id} {:dataset_query query}
+                     :model/Sandbox sandbox {:group_id         group-id
+                                             :table_id         (mt/id :products)
+                                             :card_id          source-question-id
+                                             :dataset_query    query
+                                             :conversion_state :closed}]
+        (testing "a sandbox query's tables, and not its source question"
+          (is (= {:card #{} :measure #{} :segment #{} :table #{(mt/id :products)}}
+                 (calculate-deps :sandbox sandbox))))
+        (testing "an attribute-only sandbox has none"
+          (is (= {}
+                 (calculate-deps :sandbox (assoc sandbox :dataset_query nil)))))))))
 
 (defn- segment-definition
   "A full query on the Table with `table-id` with one filter for each of `filter-fns`, called with the metadata provider and the query."
