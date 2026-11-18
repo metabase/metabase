@@ -117,9 +117,9 @@
           (t2/delete! :model/ConnectionImpersonation :group_id (u/the-id &group))
           (is (= [false 2] (answer-and-statement-count perms/sandboxed-or-impersonated-user?))))))
     (testing (str "a sandboxed user: one read each of memberships, sandboxes, impersonations, the sandboxed table, and"
-                  " the view-data permission of the user's other group")
+                  " the database and the table rows of the view-data permission of the user's other group")
       (met/with-gtaps-for-user! :rasta {:gtaps {:venues {}}}
-        (is (= [true 5] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))
+        (is (= [true 6] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))
         (testing "a later sandbox check in the same block reads nothing"
           (is (= [1 0] (answer-and-statement-count (comp count perms/sandboxes-for-user)))))))
     (testing (str "a call while the current user id names another user does not judge the block user's sandboxes by"
