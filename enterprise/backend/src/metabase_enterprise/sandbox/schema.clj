@@ -1,10 +1,13 @@
 (ns metabase-enterprise.sandbox.schema
   (:require
    [malli.util :as mut]
+   [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.models.interface :as mi]
+   [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -46,6 +49,11 @@
    [:table_id             {:optional true} [:maybe ::lib.schema.id/table]]
    [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
    [:attribute_remappings {:optional true} [:maybe ::sandbox.attribute-remappings]]
+   [:dataset_query        {:optional true} [:maybe ::lib.schema/query]]
+   [:result_metadata      {:optional true} [:maybe ::queries.schema/card.result-metadata]]
+   [:content_hash         {:optional true} [:maybe :string]]
+   [:conversion_state     {:optional true} [:maybe [:enum :closed :failed]]]
+   [:query_updated_at     {:optional true} [:maybe ms/TemporalInstant]]
    [:table                {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]])
 
 (mr/def ::sandbox.update
@@ -55,7 +63,12 @@
    [:group_id             {:optional true} [:maybe ms/PositiveInt]]
    [:table_id             {:optional true} [:maybe ::lib.schema.id/table]]
    [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
-   [:attribute_remappings {:optional true} [:maybe ::sandbox.attribute-remappings]]])
+   [:attribute_remappings {:optional true} [:maybe ::sandbox.attribute-remappings]]
+   [:dataset_query        {:optional true} [:maybe ::lib.schema/query]]
+   [:result_metadata      {:optional true} [:maybe ::queries.schema/card.result-metadata]]
+   [:content_hash         {:optional true} [:maybe :string]]
+   [:conversion_state     {:optional true} [:maybe [:enum :closed :failed]]]
+   [:query_updated_at     {:optional true} [:maybe ms/TemporalInstant]]])
 
 (mr/def ::sandbox.create
   "What creating a Sandbox takes: the columns of an update without the `:id`, and its group and Table."
@@ -64,3 +77,14 @@
    [:map {:closed true}
     [:table_id ::lib.schema.id/table]
     [:group_id ms/PositiveInt]]])
+
+(mr/def ::sandbox.write
+  "The body of a sandbox write. It carries at most one of `dataset_query`, `source_question_id` and `card_id`."
+  [:map {:closed true}
+   [:id                   {:optional true} ms/PositiveInt]
+   [:table_id             {:optional true} ms/PositiveInt]
+   [:group_id             {:optional true} ms/PositiveInt]
+   [:card_id              {:optional true} [:maybe ms/PositiveInt]]
+   [:dataset_query        {:optional true} [:or :nil ::lib-be.schema/maybe-legacy-query]]
+   [:source_question_id   {:optional true} ms/PositiveInt]
+   [:attribute_remappings {:optional true} ::attribute-remappings]])

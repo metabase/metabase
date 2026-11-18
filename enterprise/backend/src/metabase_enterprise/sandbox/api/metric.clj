@@ -4,6 +4,7 @@
    dimensions from sandboxed tables to only fields in the sandbox source card."
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.util :as u]))
@@ -43,17 +44,18 @@
       ;; Feature unavailable — block all dimensions from every sandboxed table
       (into {} (map (fn [{:keys [table_id]}] [table_id #{}])) sandboxes)
       ;; Feature available — resolve allowed fields from source cards
-      (let [card-ids    (into #{} (keep :card_id) sandboxes)
+      (let [card-id     #(when (sandbox/reads-card? %) (:card_id %))
+            card-ids    (into #{} (keep card-id) sandboxes)
             cards-by-id (when (seq card-ids)
                           (update-vals (sandbox.db/cards-result-metadata (vec card-ids))
                                        (fn [result-metadata] {:result_metadata result-metadata})))]
         (not-empty
          (into {}
-               (keep (fn [{:keys [table_id card_id]}]
-                       (if-not card_id
+               (keep (fn [{:keys [table_id], :as policy}]
+                       (if-not (card-id policy)
                          ;; Attribute-only sandbox — no column restriction
                          nil
                          ;; Source-card sandbox — resolve allowed fields, or block all if unresolvable
-                         [table_id (or (source-card-allowed-field-ids table_id (get cards-by-id card_id))
+                         [table_id (or (source-card-allowed-field-ids table_id (get cards-by-id (card-id policy)))
                                        #{})])))
                sandboxes))))))

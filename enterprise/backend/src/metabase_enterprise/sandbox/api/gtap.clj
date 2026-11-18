@@ -1,6 +1,7 @@
 (ns metabase-enterprise.sandbox.api.gtap
   "`/api/mt/gtap` endpoints, for CRUD operations and the like on GTAPs (Group Table Access Policies)."
   (:require
+   [malli.util :as mut]
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
@@ -9,7 +10,6 @@
    [metabase.api.open-api :as open-api]
    [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :as premium-features]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]))
 
@@ -28,8 +28,8 @@
                                    [:group_id {:optional true} [:maybe ms/PositiveInt]]
                                    [:table_id {:optional true} [:maybe ms/PositiveInt]]]]
   (if (and group_id table_id)
-    (sandbox.db/sandbox-for-group-and-table group_id table_id)
-    (sandbox.db/sandboxes)))
+    (sandbox/for-api (sandbox.db/sandbox-for-group-and-table group_id table_id))
+    (map sandbox/for-api (sandbox.db/sandboxes))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -39,7 +39,7 @@
   "Fetch GTAP by `id`"
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (api/check-404 (sandbox.db/sandbox id)))
+  (sandbox/for-api (api/check-404 (sandbox.db/sandbox id))))
 
 ;; TODO - not sure what other endpoints we might need, e.g. for fetching the list above but for a given group or Table
 
@@ -51,34 +51,24 @@
   "Create a new GTAP."
   [_route-params
    _query-params
-   body :- [:map {:closed true}
-            [:table_id             ms/PositiveInt]
-            [:card_id              {:optional true} [:maybe ms/PositiveInt]]
-            [:group_id             ms/PositiveInt]
-            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]]]
-  (first (sandbox/create-sandboxes! [(select-keys body [:table_id :card_id :group_id :attribute_remappings])])))
+   body :- [:merge
+            (mut/dissoc ::sandbox.schema/sandbox.write :id)
+            [:map
+             [:table_id ms/PositiveInt]
+             [:group_id ms/PositiveInt]]]]
+  (sandbox/for-api (sandbox/save-prepared-sandbox-write! (sandbox/prepare-sandbox-write body))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
-  "Update a GTAP entry. The only things you're allowed to update for a GTAP are the Card being used (`card_id`) or the
-  parameter mappings; changing `table_id` or `group_id` would effectively be deleting this entry and creating a new
-  one. If that's what you want to do, do so explicitly with appropriate calls to the `DELETE` and `POST` endpoints."
+  "Update a sandbox. Fields left out of the body are unchanged; `table_id` and `group_id` cannot change."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   body :- [:map {:closed true}
-            [:card_id              {:optional true} [:maybe ms/PositiveInt]]
-            [:attribute_remappings {:optional true} ::sandbox.schema/attribute-remappings]]]
-  (api/check-404 (sandbox.db/sandbox id))
-  ;; Only update `card_id` and/or `attribute_remappings` if the values are present in the body of the request.
-  ;; This allows existing values to be "cleared" by being set to nil
-  (if (some #(contains? body %) [:card_id :attribute_remappings])
-    (do (sandbox/update-sandboxes! [(assoc (u/select-keys-when body :present #{:card_id :attribute_remappings}) :id id)])
-        (sandbox.db/sandbox id))
-    (sandbox.db/sandbox id)))
+   body :- (-> ::sandbox.schema/sandbox.write (mut/dissoc :id) (mut/dissoc :table_id) (mut/dissoc :group_id))]
+  (sandbox/for-api (sandbox/save-prepared-sandbox-write! (sandbox/prepare-sandbox-write (assoc body :id id)))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -89,15 +79,17 @@
   sandbox is saved, but doesn't actually save the sandbox."
   [_route-params
    _query-params
-   {:keys [table_id card_id]} :- [:map {:closed true}
-                                  [:table_id ms/PositiveInt]
-                                  [:card_id  {:optional true} [:maybe ms/PositiveInt]]]]
-  (when card_id
+   {:keys [table_id card_id], :as body} :- [:merge
+                                            (mut/select-keys ::sandbox.schema/sandbox.write
+                                                             [:card_id :dataset_query :source_question_id])
+                                            [:map [:table_id ms/PositiveInt]]]]
+  (when (or card_id (:source_question_id body) (:dataset_query body))
     (let [db (sandbox.db/database-of-table table_id)]
       (when (not (driver.u/supports? (:engine db) :saved-question-sandboxing db))
         (throw (ex-info (tru "Sandboxing with a saved question is not enabled for this database.")
                         {:status-code 400
                          :message     (tru "Sandboxing with a saved question is not enabled for this database.")})))))
+  (sandbox/check-sandbox-write table_id body)
   (sandbox/check-columns-match-table {:table_id table_id
                                       :card_id  card_id}))
 

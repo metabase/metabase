@@ -1,0 +1,65 @@
+databaseChangeLog:
+  - changeSet:
+      id: al6p3w
+      author: johnswanson
+      comment: Add the sandbox query to sandboxes
+      changes:
+        - addColumn:
+            tableName: sandboxes
+            columns:
+              - column:
+                  name: dataset_query
+                  type: ${text.type}
+                  remarks: The closed query that replaces the table for the sandboxed group, as JSON
+
+  - changeSet:
+      id: l8rmts
+      author: johnswanson
+      comment: Add the columns the sandbox query returns to sandboxes
+      changes:
+        - addColumn:
+            tableName: sandboxes
+            columns:
+              - column:
+                  name: result_metadata
+                  type: ${text.type}
+                  remarks: The columns the sandbox query returns, as JSON
+
+  - changeSet:
+      id: bi442x
+      author: johnswanson
+      comment: Add the content hash to sandboxes
+      changes:
+        - addColumn:
+            tableName: sandboxes
+            columns:
+              - column:
+                  name: content_hash
+                  type: varchar(64)
+                  remarks: Hash of the sandbox query and the attribute remappings
+
+  - changeSet:
+      id: cmzr10
+      author: johnswanson
+      comment: Add the conversion state to sandboxes
+      changes:
+        - addColumn:
+            tableName: sandboxes
+            columns:
+              - column:
+                  name: conversion_state
+                  type: varchar(32)
+                  remarks: closed when the sandbox owns its query or is attribute-only, failed when conversion failed, null before conversion
+
+  - changeSet:
+      id: ak2wk8
+      author: johnswanson
+      comment: Add the time the sandbox query was last written to sandboxes
+      changes:
+        - addColumn:
+            tableName: sandboxes
+            columns:
+              - column:
+                  name: query_updated_at
+                  type: ${timestamp_type}
+                  remarks: When the sandbox query was last written

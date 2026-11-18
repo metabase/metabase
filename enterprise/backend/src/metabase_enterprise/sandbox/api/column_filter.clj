@@ -23,6 +23,7 @@
   card — which is what we want, given the alternative is leaking every column."
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -57,10 +58,10 @@
 
 (mu/defn find-sandbox-source-cards :- [:map-of ms/PositiveInt :map]
   "Return `{table-id => sandbox-source-card}` for the `table-ids` that have a Card-backed sandbox for the current user.
-  Tables with no sandbox, or with attribute-only sandboxes (no `card_id`), are absent. Reads `perms/sandboxes-for-user`,
+  Tables with no sandbox, an attribute-only sandbox, or a sandbox that stores its own query are absent. Reads `perms/sandboxes-for-user`,
   the per-request cache, so returns `{}` outside a request (background tasks, REPL) even when sandboxes are configured."
   [table-ids :- [:set ms/PositiveInt]]
-  (let [sandboxes (filter (comp table-ids :table_id) (perms/sandboxes-for-user))
+  (let [sandboxes (filter (every-pred sandbox/reads-card? (comp table-ids :table_id)) (perms/sandboxes-for-user))
         card-ids  (into #{} (keep :card_id) sandboxes)]
     (if (seq card-ids)
       (let [cards-by-id (sandbox.db/cards-by-id card-ids)]

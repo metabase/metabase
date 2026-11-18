@@ -51,6 +51,12 @@
   (api/check-404 (empty? (perms/hidden-tenant-group-ids [group-id])))
   (data-perms.graph/api-graph {:group-id group-id}))
 
+(defenterprise prepare-sandbox-writes
+  "OSS implementation of `prepare-sandbox-writes`. Errors since this is an enterprise feature."
+  metabase-enterprise.sandbox.models.sandbox
+  [_sandboxes]
+  (throw (premium-features/ee-feature-error (tru "Sandboxes"))))
+
 (defenterprise upsert-sandboxes-for-graph!
   "OSS implementation of `upsert-sandboxes-for-graph!`. Errors since this is an enterprise feature."
   metabase-enterprise.sandbox.models.sandbox
@@ -90,28 +96,29 @@
    new-graph :- ::permissions-rest.schema/graph-update-request]
   (api/check-superuser)
   (perms/check-tenant-groups-visible (keys (:groups new-graph)))
-  (t2/with-transaction [_conn]
-    (let [group-ids (-> new-graph :groups keys)
-          old-graph (data-perms.graph/api-graph {:group-ids group-ids})
-          [old new] (data/diff (:groups old-graph)
-                               (:groups new-graph))
-          old       (or old {})
-          new       (or new {})]
-      (perms/log-permissions-changes old new)
-      (when-not force (perms/check-revision-numbers old-graph new-graph))
-      (data-perms.graph/update-data-perms-graph! {:groups new})
-      (perms/save-perms-revision! :model/PermissionsRevision (:revision old-graph) old new)
-      (let [sandbox-updates        (:sandboxes new-graph)
-            sandboxes              (when sandbox-updates
-                                     (upsert-sandboxes-for-graph! sandbox-updates))
-            impersonation-updates  (:impersonations new-graph)
-            impersonations         (when impersonation-updates
-                                     (upsert-connection-impersonations-for-graph! impersonation-updates))
-            group-ids (-> new-graph :groups keys)]
-        (merge {:revision (perms/latest-permissions-revision-id)}
-               (when-not skip-graph {:groups (:groups (data-perms.graph/api-graph {:group-ids group-ids}))})
-               (when sandboxes {:sandboxes sandboxes})
-               (when impersonations {:impersonations impersonations}))))))
+  ;; closing a sandbox query can run it, which should not happen inside the transaction
+  (let [sandbox-updates (some-> (:sandboxes new-graph) prepare-sandbox-writes)]
+    (t2/with-transaction [_conn]
+      (let [group-ids (-> new-graph :groups keys)
+            old-graph (data-perms.graph/api-graph {:group-ids group-ids})
+            [old new] (data/diff (:groups old-graph)
+                                 (:groups new-graph))
+            old       (or old {})
+            new       (or new {})]
+        (perms/log-permissions-changes old new)
+        (when-not force (perms/check-revision-numbers old-graph new-graph))
+        (data-perms.graph/update-data-perms-graph! {:groups new})
+        (perms/save-perms-revision! :model/PermissionsRevision (:revision old-graph) old new)
+        (let [sandboxes              (when sandbox-updates
+                                       (upsert-sandboxes-for-graph! sandbox-updates))
+              impersonation-updates  (:impersonations new-graph)
+              impersonations         (when impersonation-updates
+                                       (upsert-connection-impersonations-for-graph! impersonation-updates))
+              group-ids (-> new-graph :groups keys)]
+          (merge {:revision (perms/latest-permissions-revision-id)}
+                 (when-not skip-graph {:groups (:groups (data-perms.graph/api-graph {:group-ids group-ids}))})
+                 (when sandboxes {:sandboxes sandboxes})
+                 (when impersonations {:impersonations impersonations})))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          PERMISSIONS GROUP ENDPOINTS                                           |

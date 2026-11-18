@@ -2202,6 +2202,7 @@
    :uses #{api
            app-db
            audit-app
+           lib.be
            lib.schema
            permissions
            premium-features
