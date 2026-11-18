@@ -10,7 +10,7 @@ import {
   createMockDataTestRowsData,
 } from "metabase-types/api/mocks";
 
-import { TransformTestInputsSection } from "./TransformTestInputsSection";
+import { DataTestInputsSection } from "./DataTestInputsSection";
 
 type SetupOpts = {
   inputs: DataTestInput[];
@@ -18,10 +18,15 @@ type SetupOpts = {
 
 function setup({ inputs }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  renderWithProviders(<TransformTestInputsSection inputs={inputs} />);
+  renderWithProviders(
+    <DataTestInputsSection
+      description="The transform reads this test data instead of the real tables."
+      inputs={inputs}
+    />,
+  );
 }
 
-describe("TransformTestInputsSection", () => {
+describe("DataTestInputsSection", () => {
   it("shows a fixture input as a reference to its test fixture", () => {
     setup({
       inputs: [
