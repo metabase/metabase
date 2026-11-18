@@ -3,6 +3,7 @@
   [[u.rec/write!]]."
   (:require
    [clojure.set :as set]
+   [metabase.events.core :as events]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.stored :as stored]
@@ -88,7 +89,7 @@
 (defn- insert-rows!
   "Insert the stored subscription `stored`, and return the id of the new Pulse."
   [stored]
-  (t2/with-transaction [_conn]
+  (events/with-batched-events
     (let [pulse-id (t2/insert-returning-pk! :model/Pulse
                                             (u.rec/insert-columns (::stored/pulse stored) :cards :channels))]
       (write-cards-and-channels! stored pulse-id nil)
@@ -102,7 +103,7 @@
   "Write the stored subscription `stored` over `existing`, a hydrated subscription: the columns that differ, the cards
   when they differ, and the channels. A channel of `existing` that `stored` does not hold, by id, is deleted."
   [existing stored]
-  (t2/with-transaction [_conn]
+  (events/with-batched-events
     (let [pulse-id (:id existing)
           changes  (changed-columns existing (u.rec/insert-columns (::stored/pulse stored) :cards :channels))]
       (when (seq changes)

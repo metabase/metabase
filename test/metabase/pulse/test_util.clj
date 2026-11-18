@@ -2,15 +2,12 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.pulse.test-util]}}}}}}
   (:require
    [medley.core :as m]
-   [metabase.api.common :as api]
    [metabase.channel.core :as channel]
-   [metabase.events.core :as events]
    [metabase.notification.test-util :as notification.tu]
    [metabase.pulse.db.write :as pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.stored :as stored]
    [metabase.test :as mt]
-   [metabase.util :as u]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec])
   (:import
@@ -182,8 +179,7 @@
   the stored value run; the checks of a user's write do not."
   [{:keys [creator_id] :as pulse}]
   (let [pulse (assoc pulse :creator_id (or creator_id (rasta-id)))]
-    (u/prog1 (models.pulse/retrieve-pulse (u.rec/write! (without-actor! (stored-pulse! pulse) nil)))
-      (events/publish-event! :event/subscription-create {:object <> :user-id api/*current-user-id*}))))
+    (models.pulse/retrieve-pulse (u.rec/write! (without-actor! (stored-pulse! pulse) nil)))))
 
 (defn update-pulse!
   "Write `updates`, a map with the `:id` of a subscription and the columns to change, through a write with no actor,
@@ -195,5 +191,4 @@
                                       (assoc :cards (or cards (:cards existing))
                                              :channels (or channels (:channels existing)))))
                    existing))
-    (u/prog1 (models.pulse/retrieve-pulse id)
-      (events/publish-event! :event/subscription-update {:object <> :user-id api/*current-user-id*}))))
+    (models.pulse/retrieve-pulse id)))

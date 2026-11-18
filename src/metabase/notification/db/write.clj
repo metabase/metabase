@@ -2,6 +2,7 @@
   "Writes of notifications: [[u.rec/Write]] extended to the notification write types. Write a value with
   [[u.rec/write!]]."
   (:require
+   [metabase.events.core :as events]
    [metabase.models.util.spec-update :as models.u.spec-update]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
@@ -27,7 +28,7 @@
 (defn- insert-rows!
   "Insert the stored notification `stored`, and return the new Notification."
   [stored]
-  (t2/with-transaction [_conn]
+  (events/with-batched-events
     (let [{:keys [payload subscriptions handlers] :as notification} (stored/stored-notification->map stored)
           payload-id      (some->> payload u.rec/insert-columns (t2/insert-returning-pk! :model/NotificationCard))
           instance        (t2/insert-returning-instance!
@@ -53,7 +54,8 @@
   "Write the stored notification `stored` over `existing`, a hydrated notification. Rows of `existing` that `stored`
   does not hold, by id, are deleted."
   [existing stored]
-  (models.u.spec-update/do-update! existing (stored/stored-notification->map stored) models/notification-update-spec))
+  (events/with-batched-events
+    (models.u.spec-update/do-update! existing (stored/stored-notification->map stored) models/notification-update-spec)))
 
 (extend-protocol u.rec/Write
   NotificationWrite
@@ -75,5 +77,6 @@
 
   CreatorChanges
   (-write! [{::notification.write/keys [changes]}]
-    (doseq [[creator-id changes] (group-by ::notification.write/creator_id changes)]
-      (t2/update! :model/Notification :id [:in (mapv ::notification.write/id changes)] {:creator_id creator-id}))))
+    (events/with-batched-events
+      (doseq [[creator-id changes] (group-by ::notification.write/creator_id changes)]
+        (t2/update! :model/Notification :id [:in (mapv ::notification.write/id changes)] {:creator_id creator-id})))))
