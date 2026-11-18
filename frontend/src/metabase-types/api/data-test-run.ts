@@ -2,7 +2,7 @@ import type { DatabaseId } from "./database";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type { UserId, UserInfo } from "./user";
 
-export type DataTestType = "transform";
+export type DataTestType = "transform" | "card";
 export type DataTestId = number;
 export type DataTestRunId = number;
 
