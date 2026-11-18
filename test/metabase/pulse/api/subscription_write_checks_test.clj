@@ -17,6 +17,7 @@
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.pulse.api.pulse :as api.pulse]
    [metabase.pulse.db.write]
+   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.stored :as stored]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.pulse.write :as pulse.write]
@@ -474,3 +475,51 @@
               (is (=? {:status-code 403
                        :failures    {::models.notification/actor-is-current-user {:current-user-id nil}}}
                       (seal-as! nil (draft)))))))))))
+
+(deftest write-address-must-match-user-test
+  (testing "POST /api/pulse and PUT /api/pulse/:id refuse an address next to a user id that is not that user's address"
+    (with-dashboard [dash-id card-id pulse-id]
+      (let [rasta  (mt/user->id :rasta)
+            wrong  [(daily-email-channel [{:id rasta :email "someone-else@example.com"}])]
+            own    [(daily-email-channel [{:id rasta :email "rasta@metabase.com"}])]
+            stored #(mt/derecordize (t2/select-one [:model/PulseChannel :details :schedule_hour] :pulse_id pulse-id))
+            refusal {:status 403 :body (str "Wrong email address for User " rasta ".")}]
+        (testing "POST /api/pulse"
+          (let [body (subscription-body dash-id card-id wrong)]
+            (is (= refusal (request :rasta :post "pulse" body)))
+            (is (zero? (stored-pulse-count (:name body))))))
+        (testing "PUT /api/pulse/:id"
+          (let [before (stored)]
+            (is (= refusal (request :rasta :put (str "pulse/" pulse-id) {:channels (assoc-in wrong [0 :schedule_hour] 10)})))
+            (is (= before (stored)))))
+        (testing "control: the user's own address"
+          (is (= 200 (:status (request :rasta :post "pulse" (subscription-body dash-id card-id own)))))
+          (is (= 200 (:status (request :rasta :put (str "pulse/" pulse-id) {:channels (assoc-in own [0 :schedule_hour] 10)}))))
+          (is (= 10 (:schedule_hour (stored)))))))))
+
+(deftest update-keeps-the-dashboard-and-collection-of-a-dashboard-subscription-test
+  (testing "A write of an existing dashboard subscription refuses another dashboard, collection or collection position"
+    (with-dashboard [_dash-id _card-id pulse-id]
+      (mt/with-temp [:model/Dashboard  {other-dash-id :id} {}
+                     :model/Collection {coll-id :id}       {}]
+        (mt/with-current-user (mt/user->id :rasta)
+          (let [actor    (models.notification/current-viewer)
+                existing (models.pulse/retrieve-pulse pulse-id)
+                refusal  (fn [changes]
+                           (try
+                             (pulse.write/seal! (pulse.write/write-draft actor
+                                                                         (-> (merge existing changes)
+                                                                             (update :cards #(mapv models.pulse/card->ref %)))
+                                                                         existing
+                                                                         (:channels existing)))
+                             nil
+                             (catch clojure.lang.ExceptionInfo e
+                               [(:status-code (ex-data e)) (ex-message e)])))]
+            (testing "control: the subscription as stored seals"
+              (is (nil? (refusal {}))))
+            (doseq [changes [{:dashboard_id other-dash-id}
+                             {:collection_id coll-id}
+                             {:collection_position 1}]]
+              (testing (pr-str changes)
+                (is (= [400 "A dashboard subscription can't change its dashboard or its collection."]
+                       (refusal changes)))))))))))

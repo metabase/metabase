@@ -86,3 +86,27 @@
       (testing "a stored email channel without recipients is refused"
         (is (not (passes? (update-in (stored/stored-pulse-draft pulse) [::stored/pulse :channels 0]
                                      dissoc :recipients))))))))
+
+(deftest ^:parallel schedule-fits-its-type-test
+  (let [pulse (fn [schedule]
+                {:creator_id 1 :name "A subscription" :cards [{:id 1}]
+                 :channels   [(merge {:channel_type "email" :enabled true :recipients [{:id 1}]} schedule)]})]
+    (testing "a schedule without a field its type needs, or a mid-month schedule with a day"
+      (doseq [schedule [{:schedule_type "daily"}
+                        {:schedule_type "weekly" :schedule_hour 8}
+                        {:schedule_type "monthly" :schedule_hour 8}
+                        {:schedule_type "monthly" :schedule_hour 8 :schedule_frame "mid" :schedule_day "mon"}]]
+        (testing (pr-str schedule)
+          (is (= [400 "The schedule is missing a field its type needs."] (refusal (pulse schedule)))))))
+    (testing "an hour past the end of the day"
+      (let [[status message] (refusal (pulse {:schedule_type "daily" :schedule_hour 24}))]
+        (is (= 400 status))
+        (is (re-find #"schedule_hour" message))))
+    (testing "control: schedules that fit their type"
+      (doseq [schedule [{:schedule_type "hourly"}
+                        {:schedule_type "daily" :schedule_hour 0}
+                        {:schedule_type "weekly" :schedule_hour 8 :schedule_day "mon"}
+                        {:schedule_type "monthly" :schedule_hour 8 :schedule_frame "mid"}
+                        {:schedule_type "monthly" :schedule_hour 8 :schedule_frame "last" :schedule_day "fri"}]]
+        (testing (pr-str schedule)
+          (is (nil? (refusal (pulse schedule)))))))))

@@ -389,3 +389,29 @@
                                     "details with emails that is not a list" {:details {:emails "a@example.com"}}}]
     (testing testing-name
       (is (not (mr/validate ::pulse.schema/pulse-channel.update (channel-row overrides)))))))
+
+(deftest refused-schedule-changes-no-channel-and-no-trigger-test
+  (with-send-pulse-setup!
+    (mt/with-temp [:model/Pulse                 {pulse-id :id} {}
+                   :model/PulseChannel          {pc-id :id}    (merge {:pulse_id pulse-id :channel_type :email} daily-at-6pm)
+                   :model/PulseChannelRecipient _              {:pulse_channel_id pc-id :user_id (mt/user->id :rasta)}]
+      (let [channel  (fn [schedule]
+                       (merge {:id pc-id :enabled true :channel_type :email :recipients [{:id (mt/user->id :rasta)}]}
+                              schedule))
+            row      #(mt/derecordize (t2/select-one [:model/PulseChannel :schedule_type :schedule_hour :schedule_day
+                                                      :schedule_frame]
+                                                     :id pc-id))
+            before   (row)
+            triggers (send-pulse-triggers pulse-id)]
+        (testing "premise: the channel has its trigger"
+          (is (= #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id])} triggers)))
+        (testing "an update to a monthly schedule without a frame is refused"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The schedule is missing a field its type needs\."
+                                (pulse.tu/update-pulse! {:id       pulse-id
+                                                         :channels [(channel {:schedule_type :monthly :schedule_hour 8})]})))
+          (testing "and changes neither the channel nor its trigger"
+            (is (= before (row)))
+            (is (= triggers (send-pulse-triggers pulse-id)))))
+        (testing "control: an update to a schedule that fits its type moves the trigger"
+          (pulse.tu/update-pulse! {:id pulse-id :channels [(channel daily-at-7pm)]})
+          (is (= #{(pulse->trigger-info pulse-id daily-at-7pm [pc-id])} (send-pulse-triggers pulse-id))))))))
