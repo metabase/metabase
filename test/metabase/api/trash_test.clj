@@ -88,7 +88,7 @@
                     :schedule_type "daily"
                     :schedule_hour 12
                     :schedule_day  nil
-                    :recipients    []}]
+                    :recipients    [{:id (mt/user->id :rasta)}]}]
    :skip_if_empty false
    :parameters    [{:id "abc123" :name "test" :type "date"}]})
 

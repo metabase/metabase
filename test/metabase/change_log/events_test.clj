@@ -19,6 +19,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
+   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2])
   (:import
    (java.sql Connection Types)))
@@ -71,9 +72,11 @@
           (mt/with-temp [:model/Pulse     pulse {}
                          :model/Card      card  {:database_id (:id db)}
                          :model/PulseCard pc    {:pulse_id (:id pulse), :card_id (:id card), :include_csv false}]
-            (is (= [] (logged-by #(t2/update! :model/PulseCard :id (:id pc) {:include_csv false}))))
-            (is (= [["pulse_card" (:id pc) "update"]]
-                   (logged-by #(t2/update! :model/PulseCard :id (:id pc) {:include_csv true}))))))
+            (u.rec/with-unproven-write [:model/PulseCard]
+              "test: the act; the change log of a raw update"
+              (is (= [] (logged-by #(t2/update! :model/PulseCard :id (:id pc) {:include_csv false}))))
+              (is (= [["pulse_card" (:id pc) "update"]]
+                     (logged-by #(t2/update! :model/PulseCard :id (:id pc) {:include_csv true})))))))
         (testing "an update that sets only ignored columns logs nothing"
           (mt/with-temp [:model/Field f {:table_id (:id t)}]
             (is (= [] (logged-by #(t2/update! :model/Field :id (:id f) {:fingerprint_version 99}))))
@@ -98,8 +101,10 @@
         (testing "an insert that does not return the key throws in dev and test"
           (mt/with-temp [:model/Pulse pulse {}
                          :model/Card  card  {}]
-            (let [insert! #(t2/insert-returning-instance! [:model/PulseCard :include_csv]
-                                                          {:pulse_id (:id pulse), :card_id (:id card), :position 0})]
+            (let [insert! #(u.rec/with-unproven-write [:model/PulseCard]
+                             "test: the act; the change log of a raw insert"
+                             (t2/insert-returning-instance! [:model/PulseCard :include_csv]
+                                                            {:pulse_id (:id pulse), :card_id (:id card), :position 0}))]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"row key missing" (insert!)))
               (testing "and in production it still inserts, and warns instead of logging"
                 (with-redefs [config/is-prod? true]
