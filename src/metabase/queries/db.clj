@@ -635,10 +635,8 @@
                                 [(t2/table-name :model/Pulse) :pulse] [:and
                                                                        [:= :pulse_card.pulse_id :pulse.id]
                                                                        [:= :pulse.archived false]]
-                                :sandboxes [:= :sandboxes.card_id :card.id]
                                 [(t2/table-name :model/Collection) :collection] [:= :collection.id :card.collection_id]]
                     :where [:and
-                            [:= :sandboxes.id nil]
                             [:= :pulse.id nil]
                             [:= :mr.id nil]
                             [:= :card.archived false]

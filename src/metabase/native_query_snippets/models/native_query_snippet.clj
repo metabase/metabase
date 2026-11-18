@@ -18,7 +18,6 @@
    [metabase.native-query-snippets.models.native-query-snippet.permissions :as snippet.perms]
    [metabase.native-query-snippets.schema :as native-query-snippets.schema]
    [metabase.native-query-snippets.serialization :as native-query-snippets.serialization]
-   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -152,35 +151,17 @@
   (and (snippet.perms/can-create? model snippet)
        (not (remote-sync/read-only?))))
 
-(defenterprise sandboxes-allow-snippet-update?
-  "Whether sandboxing lets the current user apply `changes` to `snippet`, which OSS always does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_snippet _changes]
-  true)
-
-(defenterprise sandboxes-allow-snippets-update?
-  "Whether sandboxing lets the current user apply `changes` to every one of `snippets`, which OSS always does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_snippets _changes]
-  true)
-
 (defn- unsynced-change?
   "Whether `changes` touch no synced column of `snippet`, which a read-only instance still accepts from a user the
   other rules of the update allow."
   [snippet changes]
   (not (remote-sync/synced-changes? :model/NativeQuerySnippet snippet changes)))
 
-(defn- can-update-apart-from-sandboxes?
-  "Whether the current user may apply `changes` to `snippet` as far as every rule but sandboxing goes."
+(defmethod mi/can-update? :model/NativeQuerySnippet
   [snippet changes]
   (and (or (mi/can-write? snippet)
            (unsynced-change? snippet changes))
        (snippet.perms/can-update? snippet changes)))
-
-(defmethod mi/can-update? :model/NativeQuerySnippet
-  [snippet changes]
-  (and (can-update-apart-from-sandboxes? snippet changes)
-       (sandboxes-allow-snippet-update? snippet changes)))
 
 (defn- snippet-perms-allow-update-all?
   "Whether the snippet permissions let the current user apply `changes` to every one of `snippets`, as
@@ -196,12 +177,12 @@
   [_model snippets changes]
   (or (empty? snippets)
       (and (every? #(or (mi/can-write? %) (unsynced-change? % changes)) snippets)
-           (snippet-perms-allow-update-all? snippets changes)
-           (sandboxes-allow-snippets-update? snippets changes))))
+           (snippet-perms-allow-update-all? snippets changes))))
 
+;; Archiving or restoring a Collection takes its snippets along, which asks nothing of the snippet permissions.
 (defmethod mi/can-update-followers? :model/NativeQuerySnippet
-  [_model snippets changes]
-  (sandboxes-allow-snippets-update? snippets changes))
+  [_model _snippets _changes]
+  true)
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 

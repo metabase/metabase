@@ -8,7 +8,6 @@
   (:require
    [buddy.core.codecs :as codecs]
    [buddy.core.hash :as buddy-hash]
-   [clojure.set :as set]
    [java-time.api :as t]
    [malli.util :as mut]
    [medley.core :as m]
@@ -133,125 +132,6 @@
       (throw (ex-info (tru "You cannot change the group of a sandbox.")
                       {:id (:id sandbox), :status-code 400})))
     sandbox))
-
-;;; --------------------------------------------- Sandbox dependency set ---------------------------------------------
-
-(defn- sandbox-dependency-set
-  "The sandbox dependency set: every Card, snippet, Segment, and Measure some sandbox's policy reads at any depth, as a
-  map of entity kind (`:card`, `:snippet`, `:segment`, `:measure`) to ids. The Cards sandboxes name directly are in
-  `:card` alongside everything those Cards read."
-  []
-  ;; Each Card gets its own walk because the metadata provider is scoped to a single Database, and sandboxing Cards span
-  ;; Databases. A possible future optimization: Cards, Segments, and Measures belong to one Database, so a check on one
-  ;; of those could walk only the sandboxing Cards on the same Database. Snippets are not tied to a Database, so a
-  ;; snippet check would still need every sandboxing Card.
-  (let [cards (sandbox.db/sandboxing-cards)]
-    (-> (transduce (keep (fn [{:keys [dataset_query database_id]}]
-                           (when (seq dataset_query)
-                             (lib/all-referenced-entity-ids-recursive
-                              (lib/query (lib-be/application-database-metadata-provider database_id) dataset_query)))))
-                   (completing (partial merge-with set/union))
-                   {:card (into #{} (map :id) cards), :snippet #{}, :segment #{}, :measure #{}}
-                   cards)
-        (select-keys [:card :snippet :segment :measure]))))
-
-(defn- non-admin-affects-sandboxing-with-any?
-  "Whether the current user is a non-admin and one of the `entity-kind` (`:card`, `:snippet`, `:segment`, or `:measure`)
-  entities with `ids` is in the sandbox dependency set, which is computed once for all of them."
-  [entity-kind ids]
-  (boolean (and (seq ids)
-                api/*current-user-id*
-                (not api/*is-superuser?*)
-                (some (get (sandbox-dependency-set) entity-kind) ids))))
-
-(defn- non-admin-affects-sandboxing?
-  "Whether the current user is a non-admin and the `entity-kind` entity with `id` is in the sandbox dependency set."
-  [entity-kind id]
-  (non-admin-affects-sandboxing-with-any? entity-kind (when id [id])))
-
-(defenterprise pre-update-check-sandboxes-constraints
-  "Throws when a change of the result metadata of any of `card-changes`, `[stored-card changes]` pairs, gives a Card
-  result metadata that no longer matches the Tables of the sandboxes that use it, with the sandboxes and their Tables
-  read together."
-  :feature :sandboxes
-  [card-changes]
-  (let [checked               (filterv (fn [[_ changes]] (contains? changes :result_metadata)) card-changes)
-        id->sandboxes         (sandbox.db/sandboxes-using-cards (mapv (comp :id first) checked))
-        table-ids             (into [] (comp cat (map :table_id)) (vals id->sandboxes))
-        table-id->database-id (if (seq table-ids) (sandbox.db/table-database-ids table-ids) {})]
-    (doseq [[{card-id :id original-result-metadata :result_metadata} {new-result-metadata :result_metadata}] checked
-            :let [gtaps-using-this-card (not-empty (get id->sandboxes card-id))]
-            :when gtaps-using-this-card
-            :when (not= original-result-metadata new-result-metadata)
-            {table-id :table_id} gtaps-using-this-card]
-      (try
-        (check-columns-match-table (table-id->database-id table-id) table-id new-result-metadata)
-        (catch clojure.lang.ExceptionInfo e
-          (throw (ex-info (str (tru "Cannot update Card: Card is used for Sandboxing, and updates would violate sandbox rules.")
-                               " "
-                               (.getMessage e))
-                          (ex-data e)
-                          e)))))))
-
-(defenterprise sandboxes-allow-result-metadata-write?
-  "Whether sandboxing lets the current user store result metadata for the Card with `card-id`: only an admin may for one
-  in the sandbox dependency set."
-  :feature :sandboxes
-  [card-id]
-  (not (non-admin-affects-sandboxing? :card card-id)))
-
-(defenterprise sandboxes-allow-card-update?
-  "Whether sandboxing lets the current user apply `changes`, the `:dataset_query`, `:archived` or `:result_metadata` of
-  a Card that really change, to a Card: only an admin may change them on one in the sandbox dependency set."
-  :feature :sandboxes
-  [{card-id :id} changes]
-  (not (and (some #(contains? changes %) [:dataset_query :archived :result_metadata])
-            (non-admin-affects-sandboxing? :card card-id))))
-
-(defenterprise sandboxes-allow-cards-update?
-  "Whether sandboxing lets the current user change the `:dataset_query`, `:archived` or `:result_metadata` of every one
-  of `cards`: only an admin may when one of them is in the sandbox dependency set."
-  :feature :sandboxes
-  [cards]
-  (not (non-admin-affects-sandboxing-with-any? :card (keep :id cards))))
-
-(defenterprise sandboxes-allow-card-delete?
-  "Whether sandboxing lets the current user delete a Card: only an admin may delete one in the sandbox dependency set."
-  :feature :sandboxes
-  [{card-id :id}]
-  (not (non-admin-affects-sandboxing? :card card-id)))
-
-(defenterprise sandboxes-allow-snippet-update?
-  "Whether sandboxing lets the current user apply `changes` to a snippet: only an admin may change the `:content`,
-  `:name` or `:archived` of one in the sandbox dependency set."
-  :feature :sandboxes
-  [{snippet-id :id} changes]
-  (not (and (some #(contains? changes %) [:content :name :archived])
-            (non-admin-affects-sandboxing? :snippet snippet-id))))
-
-(defenterprise sandboxes-allow-snippets-update?
-  "Whether sandboxing lets the current user apply `changes` to every one of `snippets`: only an admin may change the
-  `:content`, `:name` or `:archived` of one in the sandbox dependency set."
-  :feature :sandboxes
-  [snippets changes]
-  (not (and (some #(contains? changes %) [:content :name :archived])
-            (non-admin-affects-sandboxing-with-any? :snippet (keep :id snippets)))))
-
-(defenterprise sandboxes-allow-segment-update?
-  "Whether sandboxing lets the current user apply `changes` to a Segment: only an admin may change the `:definition`
-  or `:archived` of one in the sandbox dependency set."
-  :feature :sandboxes
-  [{segment-id :id} changes]
-  (not (and (some #(contains? changes %) [:definition :archived])
-            (non-admin-affects-sandboxing? :segment segment-id))))
-
-(defenterprise sandboxes-allow-measure-update?
-  "Whether sandboxing lets the current user apply `changes` to a Measure: only an admin may change the `:definition`
-  or `:archived` of one in the sandbox dependency set."
-  :feature :sandboxes
-  [{measure-id :id} changes]
-  (not (and (some #(contains? changes %) [:definition :archived])
-            (non-admin-affects-sandboxing? :measure measure-id))))
 
 ;;; ----------------------------------------------- Permissions graph ------------------------------------------------
 

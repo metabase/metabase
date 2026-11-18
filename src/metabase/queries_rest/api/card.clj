@@ -734,9 +734,8 @@
   "Hard delete a Card. To soft delete, use `PUT /api/queries/:id`"
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (let [card (api/write-check :model/Card id)]
-    (api/check-403 (queries/can-delete? card))
-    (queries.card/delete-cards! [id]))
+  (api/write-check :model/Card id)
+  (queries.card/delete-cards! [id])
   api/generic-204-no-content)
 
 ;;; -------------------------------------------- Bulk Collections Update ---------------------------------------------

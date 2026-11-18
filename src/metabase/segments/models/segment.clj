@@ -101,18 +101,11 @@
   [_model {:keys [definition]}]
   (definition-writable? definition))
 
-(defenterprise sandboxes-allow-segment-update?
-  "Whether sandboxing lets the current user apply `changes` to `segment`, which OSS always does."
-  metabase-enterprise.sandbox.models.sandbox
-  [_segment _changes]
-  true)
-
 (defmethod mi/can-update? :model/Segment
   [segment changes]
   (and (mi/can-write? segment)
        (or (not (contains? changes :definition))
-           (definition-writable? (:definition changes)))
-       (sandboxes-allow-segment-update? segment changes)))
+           (definition-writable? (:definition changes)))))
 
 (defenterprise delete-segment-tests-for-segments!
   "Delete the tests of the segments with `segment-ids`. No-op in OSS."

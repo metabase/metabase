@@ -33,17 +33,6 @@
    table-id  :- ::lib.schema.id/table]
   (mdb/select-batched #(t2/select :model/Sandbox :group_id [:in %] :table_id table-id) group-ids))
 
-(mu/defn sandboxes-using-cards
-  "A map of Card id to the `:id` and `:table_id` of the Sandboxes built on it, for the Cards with `card-ids` that have
-  some."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (if (seq card-ids)
-    (group-by :card_id (mdb/select-batched #(t2/select [:model/Sandbox :id :table_id :card_id]
-                                                       :card_id [:in %]
-                                                       :conversion_state nil)
-                                           card-ids))
-    {}))
-
 (mu/defn unconverted-card-sandboxes
   "The Sandboxes still read through a card."
   []
@@ -214,20 +203,6 @@
   "A map of Card ID to the query-related columns of the Cards with `card-ids`."
   [card-ids :- [:set ::lib.schema.id/card]]
   (u/index-by :id (queries/cards-queries-info card-ids :include [:database_id])))
-
-(mu/defn sandboxing-cards
-  "The `:id`, `:dataset_query`, and `:database_id` of the Cards Sandboxes are built on."
-  []
-  (t2/select :model/Card
-             {:select [:c.id :c.dataset_query :c.database_id :c.card_schema
-                       ;; required alongside :card_schema for the Card schema upgrade
-                       :c.type :c.entity_id :c.result_metadata :c.dimensions :c.dimension_mappings]
-              :from   [[(t2/table-name :model/Card) :c]]
-              :where  [:exists ^:allow-subquery {:select [[[:inline 1]]]
-                                                 :from   [[(t2/table-name :model/Sandbox) :s]]
-                                                 :where  [:and
-                                                          [:= :s.card_id :c.id]
-                                                          [:= :s.conversion_state nil]]}]}))
 
 (mu/defn dependency-sandbox-items :- [:maybe :map]
   "The query of the Sandboxes the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`, both the

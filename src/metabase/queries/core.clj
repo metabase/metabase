@@ -36,7 +36,6 @@
   cards-queries-info
   not-referenced-run]
  [metabase.queries.models.card
-  can-delete?
   card-read-check-columns
   check-shared-dashboard-timeline-permissions!
   check-new-dashboard-questions-timeline-permissions

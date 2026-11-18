@@ -504,24 +504,14 @@
              :sort-column    :name
              :sort-direction :asc})))))
 
-(deftest questions-used-as-data-source-for-sandboxes-are-excluded
+(deftest source-questions-of-sandboxes-are-included
   (met/with-gtaps! {:gtaps {:categories {}}}
-    (mt/with-temp [:model/Card {gtap-card-id :id} {:dataset_query (mt/mbql-query categories {:filter [:< $id 3]})}]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query categories {:filter [:< $id 3]})}]
       (mt/user-http-request :crowberto :put 200
                             (str "mt/gtap/" (t2/select-one-pk :model/Sandbox :group_id (:id &group)))
-                            {:source_question_id gtap-card-id})
-      (t2/update! :model/Card :id gtap-card-id {:last_used_at (datetime-months-ago 7)})
-      (is (= {:rows []
-              :total 0}
-             (stale/find-candidates
-              {:collection-ids #{nil}
-               :cutoff-date    (date-months-ago 6)
-               :limit          10
-               :offset         0
-               :sort-column    :name
-               :sort-direction :asc})))
-      (t2/delete! :model/Sandbox :card_id gtap-card-id)
-      (is (= {:rows [{:model :model/Card :id gtap-card-id}]
+                            {:source_question_id card-id})
+      (t2/update! :model/Card :id card-id {:last_used_at (datetime-months-ago 7)})
+      (is (= {:rows  [{:model :model/Card :id card-id}]
               :total 1}
              (stale/find-candidates
               {:collection-ids #{nil}

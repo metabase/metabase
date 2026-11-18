@@ -22,9 +22,9 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
-   [metabase.queries.core :as queries]
-   [metabase.queries.models.card :as queries.card]
+   [metabase.query-processor :as qp]
    [metabase.query-processor.preprocess :as qp.preprocess]
+   [metabase.request.core :as request]
    [metabase.revisions.test-util :as revisions.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -109,17 +109,7 @@
 (deftest disallow-queries-that-add-columns-test
   (testing "Don't allow saving a Sandboxing query that contains columns not in the Table it replaces (#13715)"
     (doseq [[msg f] {"Create a new GTAP"      create-sandbox-with-query!
-                     "Update an existing GTAP" update-sandbox-with-query!
-
-                     "Update query for Card associated with an existing GTAP"
-                     (fn [query]
-                       (mt/with-temp [:model/Card                   card {:dataset_query   (mt/mbql-query venues)
-                                                                          :result_metadata (qp.preprocess/query->expected-cols (mt/mbql-query venues))}
-                                      :model/Sandbox _    {:table_id (mt/id :venues)
-                                                           :group_id (u/the-id (perms-group/all-users))
-                                                           :card_id  (:id card)}]
-                         (t2/update! :model/Card :id (:id card) {:dataset_query query})
-                         :ok))}]
+                     "Update an existing GTAP" update-sandbox-with-query!}]
       (testing (str "\n" msg "\n")
         (testing "sanity check"
           (is (= :ok
@@ -144,27 +134,7 @@
                #"Sandbox Questions can't return columns that have different types than the Table they are sandboxing"
                (f (mt/native-query {:query "SELECT 'not a number' AS ID FROM VENUES"}))))
           (testing "type changes to a descendant type = ok"
-            (is (= :ok (f (mt/native-query {:query "SELECT CAST(ID AS BIGINT) AS ID FROM VENUES"})))))))
-      (doseq [[msg f] {"Update query for Card associated with an existing GTAP"
-                       (fn [metadata]
-                         (mt/with-temp [:model/Card                   card {:dataset_query   (mt/mbql-query venues)
-                                                                            :result_metadata (qp.preprocess/query->expected-cols (mt/mbql-query venues))}
-                                        :model/Sandbox _    {:table_id (mt/id :venues)
-                                                             :group_id (u/the-id (perms-group/all-users))
-                                                             :card_id  (:id card)}]
-                           (queries.card/update-cards! [{:id (:id card) :result_metadata metadata}])
-                           :ok))}]
-        (testing (str "\n" msg "\n")
-          (is (thrown-with-msg?
-               clojure.lang.ExceptionInfo
-               #"Sandbox Questions can't return columns that have different types than the Table they are sandboxing"
-               (f (-> (vec (qp.preprocess/query->expected-cols (mt/mbql-query venues)))
-                      (assoc-in [0 :base_type] :type/Text)))))
-          (testing "type changes to a descendant type = ok"
-            (is (= :ok
-                   (f
-                    (-> (vec (qp.preprocess/query->expected-cols (mt/mbql-query venues)))
-                        (assoc-in [0 :base_type] :type/BigInteger)))))))))))
+            (is (= :ok (f (mt/native-query {:query "SELECT CAST(ID AS BIGINT) AS ID FROM VENUES"}))))))))))
 
 (deftest add-sandboxes-to-permissions-graph-test
   (mt/with-premium-features #{:sandboxes}
@@ -205,22 +175,38 @@
                  {(mt/id)
                   {:view-data :unrestricted}}}))))))))
 
-;;; ------------------------------------------ sandbox dependency set guard -------------------------------------------
 
-(def ^:private forbidden-msg
-  #"You don't have permissions to do that")
-(def ^:private forbidden-message
-  "You don't have permissions to do that.")
+;;; ------------------------------------- content a sandbox query was copied from -------------------------------------
 
-(defn- untouched-test
-  "Asserts a non-admin may still write an unrelated entity of the same kind: `write` is called with the map from
-  `with-policy` and must return the number of rows it writes."
-  [with-policy write]
-  (testing "an unrelated entity of the same kind is untouched"
-    (with-policy
-      (fn [policy]
-        (mt/with-test-user :rasta
-          (is (= 1 (write policy))))))))
+(defn- venues-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+
+(defn- copy-source-question! [group card-id]
+  (let [sandbox-id (t2/select-one-pk :model/Sandbox :table_id (mt/id :venues) :group_id (:id group))]
+    (mt/user-http-request :crowberto :put 200 (str "mt/gtap/" sandbox-id) {:source_question_id card-id})))
+
+(defn- sandboxed-rows
+  ([] (sandboxed-rows (mt/user->id :rasta)))
+  ([user-id]
+   (request/with-current-user user-id
+     (frequencies (mt/rows (qp/process-query (venues-query)))))))
+
+(defn- non-admin-writes-test!
+  "`ops` returns `[op-name thunk]` pairs, each thunk returning the number of rows it writes."
+  [with-source-question ops]
+  (mt/with-premium-features #{:sandboxes}
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (with-source-question
+        (fn [{:keys [source-question] :as entities}]
+          (copy-source-question! &group (:id source-question))
+          (let [rows (sandboxed-rows)]
+            (is (seq rows))
+            (request/with-current-user (mt/user->id :lucky)
+              (doseq [[op-name f] (ops entities)]
+                (testing op-name
+                  (is (= 1 (f)))
+                  (is (= rows (sandboxed-rows))))))))))))
 
 (defn- snippet-query
   "A native query on VENUES filtered by `{{snippet: <snippet-name>}}`; Lib resolves the tag's `:snippet-id` by name."
@@ -232,218 +218,144 @@
   [& col-names]
   (filterv (comp (set col-names) :name) (qp.preprocess/query->expected-cols (mt/mbql-query venues))))
 
-(defn- with-card-policy [f]
-  (mt/with-temp [:model/PermissionsGroup group {}
-                 :model/Card             card  {:dataset_query   (mt/mbql-query venues)
-                                                :result_metadata (venues-cols "ID" "NAME")}
-                 :model/Card             other {:dataset_query (mt/mbql-query venues)}
-                 :model/Sandbox          _     {:table_id (mt/id :venues), :group_id (:id group), :card_id (:id card)}]
-    (f {:card card, :other other})))
+(defn- id-above [n]
+  (let [mp (mt/metadata-provider)]
+    (lib/filter (venues-query) (lib/> (lib.metadata/field mp (mt/id :venues :id)) n))))
 
-(deftest only-admins-delete-sandbox-source-card-test
-  (mt/with-premium-features #{:sandboxes}
-    (testing "a non-admin who writes the card may not delete it, through the permission question or the endpoint"
-      (with-card-policy
-        (fn [{:keys [card]}]
-          (mt/with-test-user :rasta
-            (is (false? (boolean (queries/can-delete? card)))))
-          (is (= "You don't have permissions to do that."
-                 (mt/user-http-request :rasta :delete 403 (str "card/" (:id card)))))
-          (is (t2/exists? :model/Card :id (:id card))))))
-    (testing "an admin may delete it"
-      (with-card-policy
-        (fn [{:keys [card]}]
-          (mt/with-test-user :crowberto
-            (is (true? (boolean (queries/can-delete? card)))))
-          (mt/user-http-request :crowberto :delete 204 (str "card/" (:id card)))
-          (is (not (t2/exists? :model/Card :id (:id card)))))))
-    (testing "a non-admin may delete an unrelated card"
-      (with-card-policy
-        (fn [{:keys [other]}]
-          (mt/user-http-request :rasta :delete 204 (str "card/" (:id other)))
-          (is (not (t2/exists? :model/Card :id (:id other)))))))
-    (untouched-test
-     with-card-policy
-     (fn [{:keys [other]}]
-       (t2/update! :model/Card :id (:id other) {:dataset_query (mt/mbql-query venues {:limit 1})})))))
+(defn- with-curator!
+  "Calls `f` with a Collection `:coll` and another `:other` that Lucky, not an admin, curates, with query builder access
+  to the test Database."
+  [f]
+  (mt/with-temp [:model/Collection               coll     {}
+                 :model/Collection               other    {}
+                 :model/PermissionsGroup         curators {}
+                 :model/PermissionsGroupMembership _      {:user_id (mt/user->id :lucky), :group_id (:id curators)}]
+    (perms/set-database-permission! curators (mt/id) :perms/view-data :unrestricted)
+    (perms/set-database-permission! curators (mt/id) :perms/create-queries :query-builder)
+    (doseq [c [coll other]]
+      (perms/grant-collection-readwrite-permissions! curators c))
+    (f {:coll coll, :other other})))
 
-(deftest only-admins-pass-update-check-on-sandbox-source-card-test
-  (mt/with-premium-features #{:sandboxes}
-    (letfn [(update-check [card changes]
-              (api/update-check (t2/select-one :model/Card :id (:id card)) changes))
-            (guarded-changes []
-              [["query"           {:dataset_query (mt/mbql-query venues {:limit 1})}]
-               ["result metadata" {:result_metadata (venues-cols "ID" "NAME" "LATITUDE")}]
-               ["archive"         {:archived true}]])]
-      (testing "a non-admin is refused"
-        (with-card-policy
-          (fn [{:keys [card]}]
-            (mt/with-test-user :rasta
-              (doseq [[change-name changes] (guarded-changes)]
-                (testing change-name
-                  (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg (update-check card changes)))))))))
-      (testing "an admin may do all of it"
-        (with-card-policy
-          (fn [{:keys [card]}]
-            (mt/with-test-user :crowberto
-              (doseq [[change-name changes] (guarded-changes)]
-                (testing change-name
-                  (is (true? (update-check card changes)))))))))
-      (testing "a value the card already has is no change"
-        (with-card-policy
-          (fn [{:keys [card]}]
-            (mt/with-test-user :rasta
-              (is (true? (update-check card {:dataset_query   (:dataset_query card)
-                                             :result_metadata (:result_metadata card)
-                                             :archived        false
-                                             :name            "Renamed"})))))))
-      (testing "an unrelated card is untouched"
-        (with-card-policy
-          (fn [{:keys [other]}]
-            (mt/with-test-user :rasta
-              (is (true? (update-check other {:dataset_query (mt/mbql-query venues {:limit 1})}))))))))))
+(deftest non-admin-may-change-a-former-source-question-test
+  (testing "a non-admin with collection access may edit, move, archive and delete a source question"
+    (mt/with-premium-features #{:sandboxes}
+      (met/with-gtaps! {:gtaps {:venues {}}}
+        (with-curator!
+          (fn [{:keys [coll other]}]
+            (mt/with-temp [:model/Card card {:collection_id (:id coll)
+                                             :dataset_query (id-above 95)}]
+              (copy-source-question! &group (:id card))
+              (let [rows (sandboxed-rows)
+                    url  (str "card/" (:id card))]
+                (is (= 5 (count rows)))
+                (doseq [[op-name f] [["edit"    #(mt/user-http-request :lucky :put 200 url {:dataset_query (id-above 50)})]
+                                     ["move"    #(mt/user-http-request :lucky :put 200 url {:collection_id (:id other)})]
+                                     ["archive" #(mt/user-http-request :lucky :put 200 url {:archived true})]
+                                     ["delete"  #(mt/user-http-request :lucky :delete 204 url)]]]
+                  (testing op-name
+                    (f)
+                    (is (= rows (sandboxed-rows)))))
+                (is (not (t2/exists? :model/Card :id (:id card))))))))))))
 
-(deftest only-admins-change-sandbox-source-card-through-every-write-path-test
-  (mt/with-premium-features #{:sandboxes}
-    (with-card-policy
-      (fn [{:keys [card]}]
-        (let [card-id (:id card)
-              query   (:dataset_query card)]
-          (testing "PUT /api/card/:id"
-            (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dataset_query (mt/mbql-query venues {:limit 1})})
-            (is (= query (t2/select-one-fn :dataset_query :model/Card :id card-id))))
-          (testing "POST /api/revision/revert"
-            (revisions.tu/push-revision! {:object       (t2/select-one :model/Card :id card-id)
-                                          :entity       :model/Card
-                                          :id           card-id
-                                          :user-id      (mt/user->id :crowberto)
-                                          :is-creation? true})
-            (let [first-revision-id (t2/select-one-fn :id :model/Revision :model "Card" :model_id card-id)]
-              (t2/update! :model/Card :id card-id {:dataset_query (mt/mbql-query venues {:limit 2})})
-              (let [changed (t2/select-one-fn :dataset_query :model/Card :id card-id)]
-                (revisions.tu/push-revision! {:object       (t2/select-one :model/Card :id card-id)
-                                              :entity       :model/Card
-                                              :id           card-id
-                                              :user-id      (mt/user->id :crowberto)
-                                              :is-creation? false})
-                (mt/user-http-request :rasta :post 403 "revision/revert" {:entity      :card
-                                                                          :id          card-id
-                                                                          :revision_id first-revision-id})
-                (is (= changed (t2/select-one-fn :dataset_query :model/Card :id card-id))))))
-          (testing "PUT /api/agent/v1/question/:id"
-            (mt/user-http-request :rasta :put 403 (str "agent/v1/question/" card-id) {:archived true})
-            (is (false? (t2/select-one-fn :archived :model/Card :id card-id))))
-          (testing "the question_write MCP tool"
-            (mt/with-test-user :rasta
-              (let [{:keys [result error]} (registry/call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"
-                                                               {:method "update" :id card-id :archived true})]
-                (is (or (:isError result) error) (some-> error :message message/render))
-                (is (false? (t2/select-one-fn :archived :model/Card :id card-id)))))))))))
+(deftest non-admin-may-change-a-former-source-question-through-every-write-path-test
+  (testing "a non-admin may revert, archive and restore a source question through each write path, and the sandbox is
+           unchanged"
+    (mt/with-premium-features #{:sandboxes}
+      (met/with-gtaps! {:gtaps {:venues {}}}
+        (with-curator!
+          (fn [{:keys [coll]}]
+            (mt/with-temp [:model/Card card {:collection_id (:id coll)
+                                             :dataset_query (id-above 95)}]
+              (copy-source-question! &group (:id card))
+              (let [card-id (:id card)
+                    rows    (sandboxed-rows)]
+                (is (= 5 (count rows)))
+                (testing "POST /api/revision/revert"
+                  (revisions.tu/push-revision! {:object       (t2/select-one :model/Card :id card-id)
+                                                :entity       :model/Card
+                                                :id           card-id
+                                                :user-id      (mt/user->id :crowberto)
+                                                :is-creation? true})
+                  (let [first-revision-id (t2/select-one-fn :id :model/Revision :model "Card" :model_id card-id)
+                        original          (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+                    (t2/update! :model/Card :id card-id {:dataset_query (id-above 50)})
+                    (revisions.tu/push-revision! {:object       (t2/select-one :model/Card :id card-id)
+                                                  :entity       :model/Card
+                                                  :id           card-id
+                                                  :user-id      (mt/user->id :crowberto)
+                                                  :is-creation? false})
+                    (mt/user-http-request :lucky :post 200 "revision/revert" {:entity      :card
+                                                                              :id          card-id
+                                                                              :revision_id first-revision-id})
+                    (is (= original (t2/select-one-fn :dataset_query :model/Card :id card-id)))
+                    (is (= rows (sandboxed-rows)))))
+                (testing "PUT /api/agent/v1/question/:id"
+                  (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
+                    (mt/user-http-request :lucky :put 200 (str "agent/v1/question/" card-id) {:archived true}))
+                  (is (true? (t2/select-one-fn :archived :model/Card :id card-id)))
+                  (is (= rows (sandboxed-rows))))
+                (testing "the question_write MCP tool"
+                  (mt/with-test-user :lucky
+                    (let [{:keys [result error]} (registry/call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"
+                                                                     {:method "update" :id card-id :archived false})]
+                      (is (not (or (:isError result) error)) (some-> error :message message/render))
+                      (is (false? (t2/select-one-fn :archived :model/Card :id card-id)))))
+                  (is (= rows (sandboxed-rows))))))))))))
 
-(defn- do-with-snippet-policy!
-  "Call `f` with a policy whose snippet `outer` splices in snippet `inner`, which in turn reads Card `nested-card`
-  through a `{{#card}}` tag."
+(defn- with-snippet-source-question!
+  "A source question whose snippet `outer` splices in snippet `inner`, which in turn reads Card `nested-card` through a
+  `{{#card}}` tag."
   [f]
   (let [inner-name (mt/random-name)
         outer-name (mt/random-name)]
-    (mt/with-temp [:model/PermissionsGroup group       {}
-                   :model/Card             nested-card {:dataset_query (mt/mbql-query venues {:limit 1})}]
+    (mt/with-temp [:model/Card nested-card {:dataset_query (mt/mbql-query venues {:limit 1})}]
       (mt/with-model-cleanup [:model/NativeQuerySnippet]
-        (let [[inner]       (native-query-snippet/create-snippets!
-                             [{:name       inner-name
-                               :content    (format "ID IN (SELECT ID FROM {{#%d-nested}})" (:id nested-card))
-                               :creator_id (mt/user->id :crowberto)}])
-              [outer other] (native-query-snippet/create-snippets!
-                             [{:name       outer-name
-                               :content    (format "{{snippet: %s}}" inner-name)
-                               :creator_id (mt/user->id :crowberto)}
-                              {:name       (mt/random-name)
-                               :content    "1 = 1"
-                               :creator_id (mt/user->id :crowberto)}])]
-          (mt/with-temp [:model/Card    policy {:dataset_query (snippet-query outer)}
-                         :model/Sandbox _      {:table_id (mt/id :venues)
-                                                :group_id (:id group)
-                                                :card_id  (:id policy)}]
-            (f {:inner inner, :outer outer, :other other, :nested-card nested-card})))))))
+        (let [[inner] (native-query-snippet/create-snippets!
+                       [{:name       inner-name
+                         :content    (format "ID IN (SELECT ID FROM {{#%d-nested}})" (:id nested-card))
+                         :creator_id (mt/user->id :crowberto)}])
+              [outer] (native-query-snippet/create-snippets!
+                       [{:name       outer-name
+                         :content    (format "{{snippet: %s}}" inner-name)
+                         :creator_id (mt/user->id :crowberto)}])]
+          (mt/with-temp [:model/Card source-question {:dataset_query (snippet-query outer)}]
+            (f {:source-question source-question, :inner inner, :outer outer, :nested-card nested-card})))))))
 
-(deftest only-admins-change-card-read-by-sandbox-through-snippet-test
-  (mt/with-premium-features #{:sandboxes}
-    (letfn [(update-check [nested-card]
-              (api/update-check (t2/select-one :model/Card :id (:id nested-card)) {:dataset_query (mt/mbql-query venues)}))]
-      (testing "a non-admin is refused the query of the nested Card"
-        (do-with-snippet-policy!
-         (fn [{:keys [nested-card]}]
-           (mt/with-test-user :rasta
-             (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg (update-check nested-card)))))))
-      (testing "an admin may change it"
-        (do-with-snippet-policy!
-         (fn [{:keys [nested-card]}]
-           (mt/with-test-user :crowberto
-             (is (true? (update-check nested-card))))))))))
+(deftest non-admin-may-change-a-snippet-a-sandbox-query-used-test
+  (non-admin-writes-test!
+   with-snippet-source-question!
+   (fn [{:keys [inner outer nested-card]}]
+     [["content"                       #(t2/update! :model/NativeQuerySnippet :id (:id outer) {:content "1 = 1"})]
+      ["name"                          #(t2/update! :model/NativeQuerySnippet :id (:id outer) {:name (mt/random-name)})]
+      ["archive"                       #(t2/update! :model/NativeQuerySnippet :id (:id outer) {:archived true})]
+      ["content of the nested snippet" #(t2/update! :model/NativeQuerySnippet :id (:id inner) {:content "2 = 2"})]
+      ["query of the nested Card"      #(t2/update! :model/Card :id (:id nested-card)
+                                                    {:dataset_query (mt/mbql-query venues)})]
+      ["delete"                        #(t2/delete! :model/NativeQuerySnippet :id (:id outer))]])))
 
-(deftest only-admins-can-change-a-snippet-a-sandbox-is-built-out-of-test
-  (mt/with-premium-features #{:sandboxes}
-    (letfn [(update-check [snippet changes]
-              (api/update-check (t2/select-one :model/NativeQuerySnippet :id (:id snippet)) changes))
-            (guarded-changes [{:keys [inner outer]}]
-              [["content"                       outer {:content "1 = 1"}]
-               ["name"                          outer {:name (mt/random-name)}]
-               ["archive"                       outer {:archived true}]
-               ["content of the nested snippet" inner {:content "2 = 2"}]])]
-      (testing "a non-admin is refused"
-        (do-with-snippet-policy!
-         (fn [policy]
-           (mt/with-test-user :rasta
-             (doseq [[change-name snippet changes] (guarded-changes policy)]
-               (testing change-name
-                 (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg (update-check snippet changes)))))))))
-      (testing "an admin may do all of it"
-        (do-with-snippet-policy!
-         (fn [policy]
-           (mt/with-test-user :crowberto
-             (doseq [[change-name snippet changes] (guarded-changes policy)]
-               (testing change-name
-                 (is (true? (update-check snippet changes)))))))))
-      (testing "a change that does not touch what the sandbox reads is allowed"
-        (do-with-snippet-policy!
-         (fn [{:keys [outer]}]
-           (mt/with-test-user :rasta
-             (is (true? (update-check outer {:description "A description"})))))))
-      (testing "an unrelated snippet is untouched"
-        (do-with-snippet-policy!
-         (fn [{:keys [other]}]
-           (mt/with-test-user :rasta
-             (is (true? (update-check other {:content "2 = 2"}))))))))))
-
-(deftest only-admins-change-sandbox-source-snippet-through-endpoint-test
-  (mt/with-premium-features #{:sandboxes}
-    (letfn [(put-url [snippet]
-              (str "native-query-snippet/" (:id snippet)))]
-      (do-with-snippet-policy!
-       (fn [{:keys [inner outer other]}]
-         (testing "a non-admin is refused"
-           (doseq [[change-name snippet changes] [["content"                       outer {:content "1 = 1"}]
-                                                  ["name"                          outer {:name (mt/random-name)}]
-                                                  ["archive"                       outer {:archived true}]
-                                                  ["content of the nested snippet" inner {:content "2 = 2"}]]]
-             (testing change-name
-               (is (= forbidden-message
-                      (mt/user-http-request :rasta :put 403 (put-url snippet) changes))))))
-         (testing "the snippets are unchanged"
-           (is (= (:content outer) (t2/select-one-fn :content :model/NativeQuerySnippet :id (:id outer))))
-           (is (= (:name outer) (t2/select-one-fn :name :model/NativeQuerySnippet :id (:id outer))))
-           (is (false? (t2/select-one-fn :archived :model/NativeQuerySnippet :id (:id outer))))
-           (is (= (:content inner) (t2/select-one-fn :content :model/NativeQuerySnippet :id (:id inner)))))
-         (testing "an admin may change them"
-           (is (=? {:content "1 = 1"}
-                   (mt/user-http-request :crowberto :put 200 (put-url outer) {:content "1 = 1"}))))
-         (testing "a non-admin may change an unrelated snippet"
-           (is (=? {:content "2 = 2"}
-                   (mt/user-http-request :rasta :put 200 (put-url other) {:content "2 = 2"})))))))))
-
-(defn- venues-query []
-  (let [mp (mt/metadata-provider)]
-    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+(deftest non-admin-may-change-the-snippets-a-sandbox-query-used-through-the-endpoint-test
+  (testing "a non-admin may change the snippets a sandbox query was copied from through the endpoint, and the sandbox
+           is unchanged"
+    (mt/with-premium-features #{:sandboxes}
+      (met/with-gtaps! {:gtaps {:venues {}}}
+        (with-snippet-source-question!
+          (fn [{:keys [source-question inner outer]}]
+            (copy-source-question! &group (:id source-question))
+            (mt/with-temp [:model/Database                  other-db {}
+                           :model/PermissionsGroup          editors  {}
+                           :model/PermissionsGroupMembership _       {:user_id (mt/user->id :lucky), :group_id (:id editors)}]
+              (perms/set-database-permission! editors (:id other-db) :perms/view-data :unrestricted)
+              (perms/set-database-permission! editors (:id other-db) :perms/create-queries :query-builder-and-native)
+              (let [rows (sandboxed-rows)]
+                (is (seq rows))
+                (doseq [[change-name snippet changes] [["content"                       outer {:content "1 = 1"}]
+                                                       ["name"                          outer {:name (mt/random-name)}]
+                                                       ["archive"                       outer {:archived true}]
+                                                       ["content of the nested snippet" inner {:content "2 = 2"}]]]
+                  (testing change-name
+                    (is (=? changes (mt/user-http-request :lucky :put 200 (str "native-query-snippet/" (:id snippet))
+                                                          changes)))
+                    (is (= rows (sandboxed-rows)))))))))))))
 
 (defn- price-above
   "A Segment definition: VENUES.PRICE above `n`."
@@ -451,65 +363,27 @@
   (lib/filter (venues-query)
               (lib/> (lib.metadata/field (mt/metadata-provider) (mt/id :venues :price)) n)))
 
-(defn- with-segment-policy
-  "A policy filtering on Segment `outer`, whose definition filters on Segment `inner`."
+(defn- with-segment-source-question
+  "A source question filtering on Segment `outer`, whose definition filters on Segment `inner`."
   [f]
-  (mt/with-temp [:model/PermissionsGroup group  {}
-                 :model/Segment          inner  {:table_id (mt/id :venues), :definition (price-above 2)}
-                 :model/Segment          outer  {:table_id   (mt/id :venues)
-                                                 :definition (lib/filter (venues-query)
-                                                                         (lib.metadata/segment (mt/metadata-provider)
-                                                                                               (:id inner)))}
-                 :model/Segment          other  {:table_id (mt/id :venues), :definition (price-above 3)}
-                 :model/Card             policy {:dataset_query (lib/filter (venues-query)
+  (mt/with-temp [:model/Segment inner  {:table_id (mt/id :venues), :definition (price-above 2)}
+                 :model/Segment outer  {:table_id   (mt/id :venues)
+                                        :definition (lib/filter (venues-query)
+                                                                (lib.metadata/segment (mt/metadata-provider)
+                                                                                      (:id inner)))}
+                 :model/Card    source-question {:dataset_query (lib/filter (venues-query)
                                                                             (lib.metadata/segment (mt/metadata-provider)
-                                                                                                  (:id outer)))}
-                 :model/Sandbox          _      {:table_id (mt/id :venues)
-                                                 :group_id (:id group)
-                                                 :card_id  (:id policy)}]
-    (f {:inner inner, :outer outer, :other other})))
+                                                                                                  (:id outer)))}]
+    (f {:source-question source-question, :inner inner, :outer outer})))
 
-(defn- with-table-writer!
-  "Calls `thunk` as a data analyst, not an admin, who may write the Segments and Measures of VENUES."
-  [thunk]
-  (mt/with-premium-features #{:sandboxes :advanced-permissions}
-    (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
-                   :model/User             {analyst-id :id} {:is_data_analyst true}]
-      (perms-group-membership/add-users-to-groups! [{:user analyst-id :group group-id}])
-      (perms/set-table-permission! group-id (mt/id :venues) :perms/view-data :unrestricted)
-      (mt/with-current-user analyst-id
-        (thunk)))))
-
-(deftest only-admins-can-change-a-segment-a-sandbox-is-built-out-of-test
-  (mt/with-premium-features #{:sandboxes}
-    (letfn [(update-check [segment changes]
-              (api/update-check (t2/select-one :model/Segment :id (:id segment)) changes))
-            (guarded-changes [{:keys [inner outer]}]
-              [["definition"                       outer {:definition (price-above 4)}]
-               ["archive"                          outer {:archived true}]
-               ["definition of the nested segment" inner {:definition (price-above 4)}]])]
-      (testing "a non-admin is refused"
-        (with-segment-policy
-          (fn [policy]
-            (mt/with-test-user :rasta
-              (doseq [[change-name segment changes] (guarded-changes policy)]
-                (testing change-name
-                  (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg (update-check segment changes)))))))))
-      (testing "an admin may do all of it"
-        (with-segment-policy
-          (fn [policy]
-            (mt/with-test-user :crowberto
-              (doseq [[change-name segment changes] (guarded-changes policy)]
-                (testing change-name
-                  (is (true? (update-check segment changes)))))))))
-      (testing "an unrelated segment is untouched, for a non-admin who writes the Table's Segments"
-        (with-segment-policy
-          (fn [{:keys [other outer]}]
-            (with-table-writer!
-              (fn []
-                (is (true? (update-check other {:definition (price-above 5)})))
-                (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg
-                                      (update-check outer {:definition (price-above 5)})))))))))))
+(deftest non-admin-may-change-a-segment-a-sandbox-query-used-test
+  (non-admin-writes-test!
+   with-segment-source-question
+   (fn [{:keys [inner outer]}]
+     [["definition"                       #(t2/update! :model/Segment :id (:id outer) {:definition (price-above 4)})]
+      ["archive"                          #(t2/update! :model/Segment :id (:id outer) {:archived true})]
+      ["definition of the nested segment" #(t2/update! :model/Segment :id (:id inner) {:definition (price-above 4)})]
+      ["delete"                           #(t2/delete! :model/Segment :id (:id outer))]])))
 
 (defn- sum-where-measure-definition
   "A Measure definition summing VENUES.PRICE over the rows matching `segment-id`."
@@ -519,11 +393,8 @@
                    (lib/sum-where (lib.metadata/field mp (mt/id :venues :price))
                                   (lib.metadata/segment mp segment-id)))))
 
-(defn- sum-of-price
-  "A Measure definition: the sum of VENUES.PRICE (or, for an even `n`, of VENUES.LATITUDE, so that consecutive writes
-  change something)."
-  [n]
-  (measures.tu/measure-definition (mt/id :venues) (mt/id :venues (if (odd? n) :price :latitude))))
+(defn- sum-of-latitude []
+  (measures.tu/measure-definition (mt/id :venues) (mt/id :venues :latitude)))
 
 (defn- measure-then-filter-query
   "A two-stage query: aggregate VENUES by CATEGORY_ID with `measure-id`, then keep only the groups whose measure
@@ -540,54 +411,63 @@
                                     (lib/filterable-columns stage-2))]
     (lib/filter stage-2 (lib/> measure-col-2 10))))
 
-(defn- with-measure-policy
-  "A policy aggregating with Measure `measure`, whose `sum-where` reads Segment `segment`."
+(defn- with-measure-source-question
+  "A source question aggregating with Measure `measure`, whose `sum-where` reads Segment `segment`."
   [f]
-  (mt/with-temp [:model/PermissionsGroup group   {}
-                 :model/Segment          segment {:table_id (mt/id :venues), :definition (price-above 2)}
-                 :model/Measure          measure {:definition (sum-where-measure-definition (:id segment))}
-                 :model/Measure          other   {:definition (sum-of-price 1)}
-                 :model/Card             policy  {:dataset_query (measure-then-filter-query (:id measure))}
-                 :model/Sandbox          _       {:table_id (mt/id :venues)
-                                                  :group_id (:id group)
-                                                  :card_id  (:id policy)}]
-    (f {:segment segment, :measure measure, :other other})))
+  (mt/with-temp [:model/Segment segment {:table_id (mt/id :venues), :definition (price-above 2)}
+                 :model/Measure measure {:table_id   (mt/id :venues)
+                                         :definition (sum-where-measure-definition (:id segment))}
+                 :model/Card    source-question {:dataset_query (measure-then-filter-query (:id measure))}]
+    (f {:source-question source-question, :segment segment, :measure measure})))
 
-(deftest only-admins-can-change-a-measure-a-sandbox-is-built-out-of-test
-  (mt/with-premium-features #{:sandboxes}
-    (letfn [(update-check [model instance changes]
-              (api/update-check (t2/select-one model :id (:id instance)) changes))
-            (guarded-changes [{:keys [segment measure]}]
-              [["definition of the nested segment" :model/Segment segment {:definition (price-above 3)}]
-               ["definition"                       :model/Measure measure {:definition (sum-of-price 2)}]
-               ["archive"                          :model/Measure measure {:archived true}]])]
-      (testing "a non-admin is refused"
-        (with-measure-policy
-          (fn [policy]
-            (mt/with-test-user :rasta
-              (doseq [[change-name model instance changes] (guarded-changes policy)]
-                (testing change-name
-                  (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg
-                                        (update-check model instance changes)))))))))
-      (testing "an admin may do all of it"
-        (with-measure-policy
-          (fn [policy]
-            (mt/with-test-user :crowberto
-              (doseq [[change-name model instance changes] (guarded-changes policy)]
-                (testing change-name
-                  (is (true? (update-check model instance changes)))))))))
-      (testing "an unrelated measure is untouched, for a non-admin who writes the Table's Measures"
-        (with-measure-policy
-          (fn [{:keys [other measure]}]
-            (with-table-writer!
-              (fn []
-                (is (true? (update-check :model/Measure other {:definition (sum-of-price 2)})))
-                (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg
-                                      (update-check :model/Measure measure {:definition (sum-of-price 2)})))))))))))
+(deftest non-admin-may-change-a-measure-a-sandbox-query-used-test
+  (non-admin-writes-test!
+   with-measure-source-question
+   (fn [{:keys [segment measure]}]
+     [["definition of the nested segment" #(t2/update! :model/Segment :id (:id segment) {:definition (price-above 3)})]
+      ["definition"                       #(t2/update! :model/Measure :id (:id measure) {:definition (sum-of-latitude)})]
+      ["archive"                          #(t2/update! :model/Measure :id (:id measure) {:archived true})]
+      ["delete"                           #(t2/delete! :model/Measure :id (:id measure))]])))
 
-(defn- copy-source-question! [group card-id]
-  (let [sandbox-id (t2/select-one-pk :model/Sandbox :table_id (mt/id :venues) :group_id (:id group))]
-    (mt/user-http-request :crowberto :put 200 (str "mt/gtap/" sandbox-id) {:source_question_id card-id})))
+(defn- with-table-writer!
+  "Calls `thunk` as a data analyst, not an admin, who may write the Segments and Measures of VENUES."
+  [thunk]
+  (mt/with-premium-features #{:sandboxes :advanced-permissions}
+    (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
+                   :model/User             {analyst-id :id} {:is_data_analyst true}]
+      (perms-group-membership/add-users-to-groups! [{:user analyst-id :group group-id}])
+      (perms/set-table-permission! group-id (mt/id :venues) :perms/view-data :unrestricted)
+      (mt/with-current-user analyst-id
+        (thunk)))))
+
+(deftest table-writer-may-change-the-segments-and-measures-a-sandbox-query-used-test
+  (testing "a non-admin who writes the Table's Segments and Measures passes the update check on those a sandbox query
+           was copied from, and the sandbox is unchanged"
+    (doseq [[with-source-question ops]
+            [[with-segment-source-question
+              (fn [{:keys [inner outer]}]
+                [["segment definition"                     :model/Segment outer {:definition (price-above 4)}]
+                 ["segment archive"                        :model/Segment outer {:archived true}]
+                 ["definition of the nested segment"       :model/Segment inner {:definition (price-above 4)}]])]
+             [with-measure-source-question
+              (fn [{:keys [segment measure]}]
+                [["definition of the measure's segment"   :model/Segment segment {:definition (price-above 3)}]
+                 ["measure definition"                     :model/Measure measure {:definition (sum-of-latitude)}]
+                 ["measure archive"                        :model/Measure measure {:archived true}]])]]]
+      (mt/with-premium-features #{:sandboxes}
+        (met/with-gtaps! {:gtaps {:venues {}}}
+          (with-source-question
+            (fn [{:keys [source-question] :as entities}]
+              (copy-source-question! &group (:id source-question))
+              (let [rows (sandboxed-rows)]
+                (is (seq rows))
+                (with-table-writer!
+                  (fn []
+                    (doseq [[op-name model entity changes] (ops entities)]
+                      (testing op-name
+                        (is (true? (api/update-check (t2/select-one model :id (:id entity)) changes)))
+                        (is (= 1 (t2/update! model :id (:id entity) changes)))
+                        (is (= rows (sandboxed-rows)))))))))))))))
 
 (deftest non-admin-may-rewrite-a-former-policy-snippet-through-the-api-test
   (testing "SEC-1094: a non-admin may rewrite a snippet a sandbox query was copied from, and the sandbox is unchanged"
@@ -670,119 +550,98 @@
         (is (seq (mt/rows (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id)))))
         (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names)))))))
 
-(defn- with-mixed-policies!
-  "Two sandboxes on VENUES, one per group, whose dependency chains mix every entity kind and are spread over six
-  Collections:
+(defn- create-nested-snippets!
+  "Creates the snippets `inner` and then `outer`, which splices `inner` in, with the template tags their content names."
+  [inner outer]
+  (doseq [snippet [inner outer]]
+    (native-query-snippet/create-snippets! [(assoc snippet :creator_id (mt/user->id :crowberto))])))
 
-    policy-a (policy-coll) -> {{snippet: outer}} (policy-snippet-coll) -> {{snippet: inner}} (dep-snippet-coll)
+(defn- with-mixed-source-questions!
+  "Sandboxes on VENUES for `&group` and `group-b`, from source questions spread over four Collections:
+
+    question-a (question-coll) -> {{snippet: outer}} (question-snippet-coll) -> {{snippet: inner}} (dep-snippet-coll)
       -> {{#nested-card}} (chain-coll) -> [:segment seg-1]
-    policy-b (policy-coll) -> source Card (chain-coll) -> [:measure measure] -> sum-where [:segment seg-2]
+    question-b (question-coll) -> source Card (chain-coll) -> [:measure measure] -> sum-where [:segment seg-2]
 
-  `free-coll` and `free-snippet-coll` hold a Card and a snippet no policy reads. All Users may curate all six
-  Collections and nothing else. Calls `f` with the Collections keyed `:policy`, `:chain`, `:free`, `:policy-snippet`,
-  `:dep-snippet`, and `:free-snippet`."
+  Calls `f` with the Collections and a thunk returning each sandboxed user's rows."
   [f]
-  (mt/with-non-admin-groups-no-root-collection-perms
-    (mt/with-non-admin-groups-no-root-collection-for-namespace-perms "snippets"
-      (let [inner-name (mt/random-name)
-            outer-name (mt/random-name)
-            mp         (mt/metadata-provider)]
-        (mt/with-temp [:model/PermissionsGroup   group-a             {}
-                       :model/PermissionsGroup   group-b             {}
-                       :model/Collection         policy-coll         {}
-                       :model/Collection         chain-coll          {}
-                       :model/Collection         free-coll           {}
-                       :model/Collection         policy-snippet-coll {:namespace "snippets"}
-                       :model/Collection         dep-snippet-coll    {:namespace "snippets"}
-                       :model/Collection         free-snippet-coll   {:namespace "snippets"}
-                       :model/Segment            seg-1       {:table_id (mt/id :venues), :definition (price-above 2)}
-                       :model/Segment            seg-2       {:table_id (mt/id :venues), :definition (price-above 3)}
-                       :model/Measure            measure     {:definition (sum-where-measure-definition (:id seg-2))}
-                       :model/Card               nested-card {:collection_id (:id chain-coll)
-                                                              :dataset_query (lib/filter (venues-query)
-                                                                                         (lib.metadata/segment mp (:id seg-1)))}
-                       :model/Card               source      {:collection_id (:id chain-coll)
-                                                              :dataset_query (measure-then-filter-query (:id measure))}
-                       :model/Card               _free-card  {:collection_id (:id free-coll)
-                                                              :dataset_query (mt/mbql-query venues)}]
+  (mt/with-premium-features #{:sandboxes}
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-non-admin-groups-no-root-collection-for-namespace-perms "snippets"
           (mt/with-model-cleanup [:model/NativeQuerySnippet]
-            (let [[_inner _free-snip] (native-query-snippet/create-snippets!
-                                       [{:collection_id (:id dep-snippet-coll)
-                                         :name          inner-name
-                                         :content       (format "ID IN (SELECT ID FROM {{#%d-nested}})" (:id nested-card))
-                                         :creator_id    (mt/user->id :crowberto)}
-                                        {:collection_id (:id free-snippet-coll)
-                                         :name          (mt/random-name)
-                                         :content       "1 = 1"
-                                         :creator_id    (mt/user->id :crowberto)}])
-                  [outer]             (native-query-snippet/create-snippets!
-                                       [{:collection_id (:id policy-snippet-coll)
-                                         :name          outer-name
-                                         :content       (format "{{snippet: %s}}" inner-name)
-                                         :creator_id    (mt/user->id :crowberto)}])]
-              (mt/with-temp [:model/Card               policy-a    {:collection_id (:id policy-coll)
-                                                                    :dataset_query (snippet-query outer)}
-                             :model/Card               policy-b    {:collection_id (:id policy-coll)
-                                                                    :dataset_query (lib/query mp (lib.metadata/card mp (:id source)))}
-                             :model/Sandbox            _           {:table_id (mt/id :venues)
-                                                                    :group_id (:id group-a)
-                                                                    :card_id  (:id policy-a)}
-                             :model/Sandbox            _           {:table_id (mt/id :venues)
-                                                                    :group_id (:id group-b)
-                                                                    :card_id  (:id policy-b)}]
-                (let [colls {:policy         policy-coll
-                             :chain          chain-coll
-                             :free           free-coll
-                             :policy-snippet policy-snippet-coll
-                             :dep-snippet    dep-snippet-coll
-                             :free-snippet   free-snippet-coll}]
-                  (doseq [coll (vals colls)]
-                    (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll))
-                  (f colls))))))))))
+            (let [inner-name (mt/random-name)
+                  outer-name (mt/random-name)
+                  mp         (mt/metadata-provider)]
+              (mt/with-temp [:model/PermissionsGroup           group-b               {}
+                             :model/User                       user-b                {}
+                             :model/PermissionsGroupMembership _                     {:user_id  (:id user-b)
+                                                                                      :group_id (:id group-b)}
+                             :model/Collection                 question-coll         {}
+                             :model/Collection                 chain-coll            {}
+                             :model/Collection                 question-snippet-coll {:namespace "snippets"}
+                             :model/Collection                 dep-snippet-coll      {:namespace "snippets"}
+                             :model/Segment                    seg-1       {:table_id   (mt/id :venues)
+                                                                            :definition (price-above 2)}
+                             :model/Segment                    seg-2       {:table_id   (mt/id :venues)
+                                                                            :definition (price-above 3)}
+                             :model/Measure                    measure     {:table_id   (mt/id :venues)
+                                                                            :definition (sum-where-measure-definition
+                                                                                         (:id seg-2))}
+                             :model/Card                       nested-card {:collection_id (:id chain-coll)
+                                                                            :dataset_query (lib/filter
+                                                                                            (venues-query)
+                                                                                            (lib.metadata/segment
+                                                                                             mp (:id seg-1)))}
+                             :model/Card                       source      {:collection_id (:id chain-coll)
+                                                                            :dataset_query (measure-then-filter-query
+                                                                                            (:id measure))}
+                             :model/Card                       question-b  {:collection_id (:id question-coll)
+                                                                            :dataset_query (lib/query
+                                                                                            mp
+                                                                                            (lib.metadata/card
+                                                                                             mp (:id source)))}]
+                (create-nested-snippets! {:collection_id (:id dep-snippet-coll)
+                                          :name          inner-name
+                                          :content       (format "ID IN (SELECT ID FROM {{#%d-nested}})" (:id nested-card))}
+                                         {:collection_id (:id question-snippet-coll)
+                                          :name          outer-name
+                                          :content       (format "{{snippet: %s}}" inner-name)})
+                (mt/with-temp [:model/Card question-a {:collection_id (:id question-coll)
+                                                       :dataset_query (snippet-query {:name outer-name})}]
+                  (copy-source-question! &group (:id question-a))
+                  (mt/user-http-request :crowberto :post 200 "mt/gtap"
+                                        {:group_id           (:id group-b)
+                                         :table_id           (mt/id :venues)
+                                         :source_question_id (:id question-b)})
+                  (perms/set-database-permission! group-b (mt/id) :perms/view-data :unrestricted)
+                  (perms/set-table-permission! group-b (mt/id :venues) :perms/create-queries :query-builder)
+                  (let [colls [question-coll chain-coll question-snippet-coll dep-snippet-coll]]
+                    (doseq [coll colls]
+                      (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll))
+                    (f colls
+                       (fn []
+                         [(sandboxed-rows)
+                          (sandboxed-rows (:id user-b))]))))))))))))
 
-(defn- archive-collection! [coll]
-  (collections/update-collection! (:id coll) {:archived true}))
-
-(defn- archived? [coll]
-  (t2/select-one-fn :archived :model/Collection :id (:id coll)))
-
-(deftest archiving-or-deleting-a-collection-respects-the-sandbox-dependency-set-test
-  (testing "archiving or deleting a Collection cascades to its Cards and snippets, and the guard fires per row"
-    (mt/with-premium-features #{:sandboxes}
-      (testing "for a non-admin"
-        (with-mixed-policies!
-          (fn [{:keys [policy chain free policy-snippet dep-snippet free-snippet]}]
-            (mt/with-test-user :rasta
-              (doseq [coll [policy chain policy-snippet dep-snippet]]
-                (testing (str "a Collection with a policy dependency in it: " (:name coll))
-                  (testing "archiving is refused and rolled back"
-                    (is (thrown-with-msg? clojure.lang.ExceptionInfo forbidden-msg (archive-collection! coll)))
-                    (is (false? (archived? coll)))
-                    (is (not-any? :archived (t2/select :model/Card :collection_id (:id coll))))
-                    (is (not-any? :archived (t2/select :model/NativeQuerySnippet :collection_id (:id coll)))))
-                  (testing "deleting is for admins only"
-                    (mt/user-http-request :rasta :delete 403 (str "collection/" (:id coll)))
-                    (is (t2/exists? :model/Collection :id (:id coll))))))
-              (doseq [coll [free free-snippet]]
-                (testing (str "a Collection with no policy dependency in it: " (:name coll))
-                  (testing "may be archived"
-                    (archive-collection! coll)
-                    (is (true? (archived? coll))))
-                  (testing "and deleted"
-                    (collection/delete-collections! [(:id coll)])
-                    (is (not (t2/exists? :model/Collection :id (:id coll)))))))))))
-      (testing "an admin may archive and then delete all of them"
-        (with-mixed-policies!
-          (fn [colls]
-            (mt/with-test-user :crowberto
-              (doseq [coll (vals colls)]
-                (testing (:name coll)
-                  (archive-collection! coll)
-                  (is (true? (archived? coll)))))
-              (doseq [coll (vals colls)]
-                (testing (:name coll)
-                  (collection/delete-collections! [(:id coll)])
-                  (is (not (t2/exists? :model/Collection :id (:id coll)))))))))))))
+(deftest non-admin-may-archive-and-delete-collections-holding-source-content-test
+  (testing "archiving or deleting a Collection holding a source question or content it used leaves every
+           sandbox unchanged"
+    (with-mixed-source-questions!
+      (fn [colls sandboxed-rows]
+        (let [rows (sandboxed-rows)]
+          (is (every? seq rows))
+          (request/with-current-user (mt/user->id :lucky)
+            (doseq [coll colls]
+              (testing (str "archive " (:name coll))
+                (collections/update-collection! (:id coll) {:archived true})
+                (is (true? (t2/select-one-fn :archived :model/Collection :id (:id coll))))
+                (is (= rows (sandboxed-rows)))))
+            (doseq [coll colls]
+              (testing (str "delete " (:name coll))
+                (collection/delete-collections! [(:id coll)])
+                (is (not (t2/exists? :model/Collection :id (:id coll))))
+                (is (= rows (sandboxed-rows)))))))))))
 
 (defn- delete-sandboxes-count!
   "The number of statements that deleting `n` Sandboxes, each of a new group, runs."
