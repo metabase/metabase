@@ -11,6 +11,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
    [toucan2.core :as t2]))
@@ -398,3 +399,97 @@
           (testing "only admins can read the list"
             (is (= "You don't have permissions to do that."
                    (mt/user-http-request :rasta :get 403 "mt/gtap/failed")))))))))
+
+(deftest conversion-failure-test
+  (testing "GET /api/mt/gtap/:id/failure"
+    (with-gtap-cleanup!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id}     {}
+                     :model/Segment          {segment-id :id}   {:table_id   (mt/id :venues)
+                                                                 :definition (lib/filter
+                                                                              (:dataset_query (venues-question))
+                                                                              (lib/> (lib.metadata/field
+                                                                                      (mt/metadata-provider)
+                                                                                      (mt/id :venues :id))
+                                                                                     95))}
+                     :model/Card             {base-id :id}      (venues-question)
+                     :model/Card             {closes-id :id}    {:name          "Venues on a question"
+                                                                 :dataset_query (lib/query (mt/metadata-provider)
+                                                                                           (lib.metadata/card
+                                                                                            (mt/metadata-provider)
+                                                                                            base-id))}
+                     :model/Card             {refused-id :id}   {:name          "Venues in a segment"
+                                                                 :dataset_query (lib/filter
+                                                                                 (:dataset_query (venues-question))
+                                                                                 (lib.metadata/segment
+                                                                                  (mt/metadata-provider)
+                                                                                  segment-id))}
+                     :model/Sandbox          {closes :id}       {:group_id group-id :table_id (mt/id :venues)
+                                                                 :card_id closes-id :conversion_state :failed
+                                                                 :attribute_remappings {"a" [:dimension [:field (mt/id :venues :id) nil]]}}
+                     :model/Sandbox          {refused :id}      {:group_id group-id :table_id (mt/id :checkins)
+                                                                 :card_id refused-id :conversion_state :failed}
+                     :model/Sandbox          {deleted :id}      {:group_id group-id :table_id (mt/id :users)
+                                                                 :card_id nil :conversion_state :failed}
+                     :model/Sandbox          {healthy :id}      {:group_id group-id :table_id (mt/id :categories)
+                                                                 :conversion_state :closed}
+                     :model/PermissionsGroup {group-2 :id}      {}
+                     :model/Sandbox          {unconverted :id}  {:group_id group-2 :table_id (mt/id :venues)
+                                                                 :card_id closes-id :conversion_state nil}]
+        (let [failure (fn [id] (mt/user-http-request :crowberto :get 200 (format "mt/gtap/%d/failure" id)))]
+          (testing "an old question that would close now is named and its query returned unclosed"
+            (is (=? {:status          "closes"
+                     :source_question {:id            closes-id
+                                       :name          "Venues on a question"
+                                       :dataset_query {:stages [{:source-card base-id}]}}}
+                    (failure closes))))
+          (testing "a refused old question carries the refusal and its query unclosed"
+            (request/as-admin (t2/delete! :model/Segment :id segment-id))
+            (is (=? {:status          "refused"
+                     :message         #"Cannot close the query: the segment with ID \d+ does not exist\."
+                     :source_question {:id            refused-id
+                                       :name          "Venues in a segment"
+                                       :dataset_query {:stages [{:filters [["segment" {} segment-id]]}]}}}
+                    (failure refused))))
+          (testing "a card sandbox that was never converted is explained like a failed one"
+            (is (=? {:status          "closes"
+                     :source_question {:id closes-id}}
+                    (failure unconverted))))
+          (testing "a deleted old question"
+            (is (= {:status "deleted"} (failure deleted))))
+          (testing "nothing is stored"
+            (is (=? {:conversion_state :failed, :dataset_query nil, :card_id closes-id}
+                    (t2/select-one :model/Sandbox :id closes))))
+          (testing "a sandbox that did not fail has no failure"
+            (mt/user-http-request :crowberto :get 404 (format "mt/gtap/%d/failure" healthy)))
+          (testing "only admins can read a failure"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :get 403 (format "mt/gtap/%d/failure" closes))))))))))
+
+(deftest conversion-failure-of-a-worktree-question-test
+  (testing "GET /api/mt/gtap/:id/failure names a source question outside the default worktree"
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-additional-premium-features #{:sandboxes}
+        (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
+          (let [{card-id :id} (mt/user-http-request :crowberto :post 200 "card"
+                                                    (worktree.tu/worktree-request-options worktree-id)
+                                                    (merge {:name                   "Worktree venues"
+                                                            :display                "table"
+                                                            :visualization_settings {}}
+                                                           (venues-question)))]
+            (mt/with-temp [:model/Sandbox {sandbox-id :id} {:group_id         group-id
+                                                            :table_id         (mt/id :venues)
+                                                            :card_id          card-id
+                                                            :conversion_state :failed}]
+              (let [failure (mt/user-http-request :crowberto :get 200 (format "mt/gtap/%d/failure" sandbox-id))]
+                (is (=? {:status          "refused"
+                         :message         (str "Cannot use the question: a sandbox can only use a question of the "
+                                               "default worktree. Open its query to copy it into this sandbox.")
+                         :source_question {:id            card-id
+                                           :name          "Worktree venues"
+                                           :dataset_query {:stages [{:source-table (mt/id :venues)}]}}}
+                        failure))
+                (testing "its query closes as a sandbox query"
+                  (is (=? {:status "closed"}
+                          (mt/user-http-request :crowberto :post 200 "mt/gtap/close"
+                                                {:table_id      (mt/id :venues)
+                                                 :dataset_query (get-in failure [:source_question :dataset_query])}))))))))))))

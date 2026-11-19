@@ -108,3 +108,14 @@
   [:multi {:dispatch :status}
    [:closed  [:map [:status [:= :closed]] [:dataset_query :map]]]
    [:refused [:map [:status [:= :refused]] [:message :string]]]])
+
+(mr/def ::conversion-failure
+  "Why a failed-conversion sandbox has no sandbox query."
+  (let [source-question [:source_question [:map
+                                           [:id            ::lib.schema.id/card]
+                                           [:name          :string]
+                                           [:dataset_query :map]]]]
+    [:multi {:dispatch :status}
+     [:closes  [:map [:status [:= :closes]] source-question]]
+     [:refused [:map [:status [:= :refused]] [:message :string] source-question]]
+     [:deleted [:map [:status [:= :deleted]]]]]))

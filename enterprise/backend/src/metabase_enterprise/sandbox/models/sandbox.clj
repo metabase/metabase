@@ -379,6 +379,27 @@
         {:status :refused, :message (ex-message e)}
         (throw e)))))
 
+(mu/defn conversion-failure :- [:maybe ::sandbox.schema/conversion-failure]
+  "Why `sandbox` failed conversion, found by closing its source question as it is now; nil if it did not fail."
+  [{table-id :table_id, card-id :card_id, :as sandbox} :- ::sandbox.schema/sandbox]
+  (when (failed-conversion? sandbox)
+    (if-let [card (when card-id
+                    (get (mdb/with-all-worktrees-scope (request/as-admin (sandbox.db/cards-by-id #{card-id}))) card-id))]
+      (let [{:keys [status message]} (if-not (sandbox.db/default-worktree-cards-exist? [card-id])
+                                       {:status  :refused
+                                        :message (tru "Cannot use the question: a sandbox can only use a question of the default worktree. Open its query to copy it into this sandbox.")}
+                                       (try
+                                         (close-sandbox-write table-id {:source_question_id card-id})
+                                         (catch Exception e
+                                           {:status :refused, :message (or (ex-message e) (.getName (class e)))})))]
+        (cond-> {:status          (if (= :closed status) :closes :refused)
+                 :source_question {:id            card-id
+                                   :name          (:name card)
+                                   :dataset_query (lib-be/prepare-for-serialization-keeping-native-columns
+                                                   (:dataset_query card))}}
+          message (assoc :message message)))
+      {:status :deleted})))
+
 (mr/def ::prepared-write
   [:map {:closed true}
    [:id      {:optional true} ::lib.schema.id/sandbox]

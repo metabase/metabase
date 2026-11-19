@@ -50,6 +50,12 @@
                     [:id ms/PositiveInt]]]
   (sandbox/for-api (api/check-404 (sandbox.db/sandbox id))))
 
+(api.macros/defendpoint :get "/:id/failure" :- ::sandbox.schema/conversion-failure
+  "Why the sandbox with `id` failed conversion, found by closing its source question as it is now."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-404 (sandbox/conversion-failure (api/check-404 (sandbox.db/sandbox id)))))
+
 ;; TODO - not sure what other endpoints we might need, e.g. for fetching the list above but for a given group or Table
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

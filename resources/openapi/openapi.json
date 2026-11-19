@@ -5098,6 +5098,69 @@
         } ],
         "description" : "The result of closing a sandbox write without saving it."
       },
+      "metabase-enterprise.sandbox.schema.conversion-failure" : {
+        "anyOf" : [ {
+          "properties" : {
+            "source_question" : {
+              "properties" : {
+                "dataset_query" : {
+                  "properties" : { },
+                  "type" : "object"
+                },
+                "id" : {
+                  "$ref" : "#/components/schemas/metabase.lib.schema.id.card"
+                },
+                "name" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "id", "name", "dataset_query" ],
+              "type" : "object"
+            },
+            "status" : {
+              "const" : "closes"
+            }
+          },
+          "required" : [ "status", "source_question" ],
+          "type" : "object"
+        }, {
+          "properties" : {
+            "message" : {
+              "type" : "string"
+            },
+            "source_question" : {
+              "properties" : {
+                "dataset_query" : {
+                  "properties" : { },
+                  "type" : "object"
+                },
+                "id" : {
+                  "$ref" : "#/components/schemas/metabase.lib.schema.id.card"
+                },
+                "name" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "id", "name", "dataset_query" ],
+              "type" : "object"
+            },
+            "status" : {
+              "const" : "refused"
+            }
+          },
+          "required" : [ "status", "message", "source_question" ],
+          "type" : "object"
+        }, {
+          "properties" : {
+            "status" : {
+              "const" : "deleted"
+            }
+          },
+          "required" : [ "status" ],
+          "type" : "object"
+        } ],
+        "description" : "Why a failed-conversion sandbox has no sandbox query."
+      },
       "metabase-enterprise.sandbox.schema.failed-sandbox" : {
         "description" : "A sandbox that failed conversion, with the names and location an admin needs to find it.",
         "properties" : {
@@ -67291,6 +67354,42 @@
           }
         },
         "summary" : "PUT /api/mt/gtap/{id}",
+        "tags" : [ "/api/mt/gtap" ]
+      }
+    },
+    "/api/mt/gtap/{id}/failure" : {
+      "get" : {
+        "description" : "Why the sandbox with `id` failed conversion, found by closing its source question as it is now.",
+        "operationId" : "get-api-mt-gtap-id-failure",
+        "parameters" : [ {
+          "description" : "value must be an integer greater than zero.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "2XX" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase-enterprise.sandbox.schema.conversion-failure"
+                }
+              }
+            },
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "summary" : "GET /api/mt/gtap/{id}/failure",
         "tags" : [ "/api/mt/gtap" ]
       }
     },
