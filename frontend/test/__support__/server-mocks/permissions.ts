@@ -1,6 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  CloseGroupTableAccessPolicyResponse,
   CollectionPermissionsGraph,
   Database,
   FailedSandbox,
@@ -67,4 +68,10 @@ export const setupFailedSandboxesEndpoint = (sandboxes: FailedSandbox[]) => {
     },
     { name: FAILED_SANDBOXES_ROUTE },
   );
+};
+
+export const setupCloseGroupTableAccessPolicyEndpoint = (
+  response: CloseGroupTableAccessPolicyResponse,
+) => {
+  fetchMock.post("path:/api/mt/gtap/close", response);
 };

@@ -81,7 +81,7 @@
     [:group_id ms/PositiveInt]]])
 
 (mr/def ::sandbox.write
-  "The body of a sandbox write. It carries at most one of `dataset_query` and `source_question_id`."
+  "The body of a sandbox write."
   [:map {:closed true}
    [:id                   {:optional true} ms/PositiveInt]
    [:table_id             {:optional true} ms/PositiveInt]
@@ -102,3 +102,9 @@
    [:table_name  :string]
    [:database_id ::lib.schema.id/database]
    [:schema      [:maybe :string]]])
+
+(mr/def ::close-result
+  "The result of closing a sandbox write without saving it."
+  [:multi {:dispatch :status}
+   [:closed  [:map [:status [:= :closed]] [:dataset_query :map]]]
+   [:refused [:map [:status [:= :refused]] [:message :string]]]])

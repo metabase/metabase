@@ -210,12 +210,18 @@ summary: Breaking changes to the Metabase API, listed by release.
   - A write that includes `card_id`, even `null`, is refused with `400 Bad Request`. A write states the policy in
     one of these forms instead:
     - `dataset_query`: an MBQL or native query. Saved content it uses (source cards, models, metrics, segments,
-      measures, snippets and `{{#card}}` tags) is expanded once, when the sandbox is saved.
+      measures, snippets and `{{#card}}` tags) is expanded once, when the sandbox is saved. The sandbox records no
+      source question.
     - `source_question_id`: copy the query of that saved question, once. Later changes to the question, or
       deleting it, do not change the sandbox.
-    - `dataset_query: null`: an attribute-only sandbox, with no query.
+    - `dataset_query` with `source_question_id`: store that query, recording the question it was copied from. The
+      query is expanded like any other, so a query returned by `POST /api/mt/gtap/close` is stored as it is.
+    - `dataset_query: null`: an attribute-only sandbox, with no query. It cannot be combined with
+      `source_question_id`.
     - neither key: the stored query is left as it is, and only `attribute_remappings` change.
-  - A write that carries both `dataset_query` and `source_question_id` is refused with `400`.
+  - `POST /api/mt/gtap/close` takes `table_id` and `dataset_query` or `source_question_id`, and returns the query a
+    write would store without saving it: `{"status": "closed", "dataset_query": ...}`. A query that cannot be
+    stored is answered with `200` and `{"status": "refused", "message": ...}`, not an error status.
   - Reads (`GET /api/mt/gtap`, `GET /api/mt/gtap/:id`, and the sandboxes returned by the writes) no longer return
     `card_id`. They return `source_question_id` (the question the query was copied from, or `null`), and
     `dataset_query`, `result_metadata`, `content_hash`, `conversion_state` (`closed`, `failed`, or `null` for an

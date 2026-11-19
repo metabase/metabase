@@ -333,6 +333,36 @@ export const assignAttributeToUser = ({
     });
 };
 
+export const copyQueryFromQuestion = (path: string[]) => {
+  cy.intercept("POST", "/api/mt/gtap/close").as("closeSandboxQuery");
+  H.modal()
+    .button(/New query/)
+    .click();
+  H.popover()
+    .findByRole("menuitem", { name: /Copy a query from an existing question/ })
+    .click();
+  H.entityPickerModal().within(() => {
+    cy.findByText("Copy a query from a question").should("be.visible");
+    H.pickEntity({ path });
+    cy.button("Copy query").click();
+  });
+  cy.wait("@closeSandboxQuery");
+};
+
+const mapColumnToFilterAttribute = (
+  container: () => Cypress.Chainable<JQuery<HTMLElement>>,
+  filterColumn: string,
+) => {
+  container()
+    .findByRole("button", { name: /Pick a column|parameter/ })
+    .click();
+  cy.findByRole("option", { name: filterColumn }).click();
+  container()
+    .findByPlaceholderText(/Pick a user attribute/)
+    .click();
+  cy.findByRole("option", { name: "filter-attribute" }).click();
+};
+
 export const configureSandboxPolicy = (
   policy: SandboxPolicy,
   { databaseId = 1, tableName = "Products" } = {},
@@ -370,31 +400,29 @@ export const configureSandboxPolicy = (
       statusCode: 500,
       body: { message: "Stubbed to prevent flaky test" },
     }).as("activityRecents");
-    cy.intercept("GET", "/api/collection/*/items*").as("getCollectionItems");
 
     cy.findByText(
       /Use a saved question to create a custom view for this table/,
     ).click();
-    cy.findByTestId("custom-view-picker-button").click();
+    copyQueryFromQuestion(["Our analytics", "Sandboxing", customViewName]);
 
-    cy.wait(["@getCollectionItems", "@getCollectionItems"]);
-    H.entityPickerModal().within(() => {
-      cy.findByText(/Our analytics/).click();
-      cy.findByText(/Sandboxing/).click();
-      cy.contains(customViewName).click();
-      cy.findByText("Select").click();
-    });
+    if (filterColumn) {
+      cy.log(
+        "A copy starts without remappings, so map the column in the editor",
+      );
+      H.modal()
+        .findByRole("button", { name: /Edit query/ })
+        .click();
+      const editor = () => cy.findByRole("dialog", { name: "Sandbox query" });
+      mapColumnToFilterAttribute(editor, filterColumn);
+      editor().button("Done").click();
+      H.saveChangesToPermissions();
+      return;
+    }
   }
 
   if (filterColumn) {
-    H.modal()
-      .findByRole("button", { name: /Pick a column|parameter/ })
-      .click();
-    cy.findByRole("option", { name: filterColumn }).click();
-    H.modal()
-      .findByPlaceholderText(/Pick a user attribute/)
-      .click();
-    cy.findByRole("option", { name: "filter-attribute" }).click();
+    mapColumnToFilterAttribute(() => H.modal(), filterColumn);
   }
 
   cy.log("Wait for the whole summary to render");

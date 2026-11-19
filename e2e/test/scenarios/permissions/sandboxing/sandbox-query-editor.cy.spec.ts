@@ -50,7 +50,7 @@ const finishEditing = () => {
   H.savePermissions();
 };
 
-const startNewSandboxQuery = (entry: string) => {
+const openNewSandboxModal = () => {
   cy.updatePermissionsGraph({
     [COLLECTION_GROUP]: {
       [SAMPLE_DB_ID]: {
@@ -67,14 +67,51 @@ const startNewSandboxQuery = (entry: string) => {
     VIEW_DATA_PERMISSION_INDEX,
     "Row and column security",
   );
-  H.modal().within(() => {
-    cy.findByRole("radio", {
+  H.modal()
+    .findByRole("radio", {
       name: "Use a saved question to create a custom view for this table",
-    }).click();
-    cy.button(/New query/).click();
-  });
+    })
+    .click();
+};
+
+const chooseNewQueryEntry = (entry: string) => {
+  H.modal()
+    .button(/New query/)
+    .click();
   cy.findByRole("menuitem", { name: new RegExp(entry) }).click();
+};
+
+const startNewSandboxQuery = (entry: string) => {
+  openNewSandboxModal();
+  chooseNewQueryEntry(entry);
   cy.findByRole("dialog", { name: "Sandbox query" }).should("be.visible");
+};
+
+const SNIPPET_TAG = "snippet: sandbox category";
+
+const createNativeQuestionWithSnippet = () => {
+  cy.request("POST", "/api/native-query-snippet", {
+    name: "sandbox category",
+    content: "CATEGORY = 'Gizmo'",
+  }).then(({ body: { id: snippetId } }: { body: { id: number } }) => {
+    cy.wrap(snippetId).as("snippetId");
+    H.createNativeQuestion({
+      name: "Gizmo products",
+      native: {
+        query: `SELECT * FROM PRODUCTS WHERE {{${SNIPPET_TAG}}}`,
+        "template-tags": {
+          [SNIPPET_TAG]: {
+            id: "e2e-snippet-tag",
+            name: SNIPPET_TAG,
+            "display-name": SNIPPET_TAG,
+            type: "snippet",
+            "snippet-name": "sandbox category",
+            "snippet-id": snippetId,
+          },
+        },
+      },
+    });
+  });
 };
 
 const sandboxedProductRows = () => {
@@ -227,6 +264,36 @@ describe("admin > permissions > sandboxing > sandbox query editor", () => {
     sandboxedProductRows().then((rows) => {
       expect(rows.length).to.be.greaterThan(0);
       rows.forEach((row) => expect(row[3]).to.eq("Widget"));
+    });
+  });
+
+  it("copies a question's closed query into a sandbox, unaffected by later edits to its snippet", () => {
+    createNativeQuestionWithSnippet();
+    openNewSandboxModal();
+    chooseNewQueryEntry("Copy a query from an existing question");
+
+    H.entityPickerModal().within(() => {
+      cy.findByText("Copy a query from a question").should("be.visible");
+      cy.findByText("Our analytics").click();
+      cy.findByText("Gizmo products").click();
+      cy.button("Copy query").click();
+    });
+    H.modal()
+      .findByTestId("sandbox-query-sql")
+      .should("contain.text", "WHERE CATEGORY = 'Gizmo'")
+      .and("not.contain.text", "snippet");
+
+    cy.get<number>("@snippetId").then((snippetId) =>
+      cy.request("PUT", `/api/native-query-snippet/${snippetId}`, {
+        content: "CATEGORY = 'Widget'",
+      }),
+    );
+    H.modal().button("Save").click();
+    H.savePermissions();
+
+    sandboxedProductRows().then((rows) => {
+      expect(rows.length).to.be.greaterThan(0);
+      rows.forEach((row) => expect(row[3]).to.eq("Gizmo"));
     });
   });
 });

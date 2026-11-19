@@ -1,4 +1,6 @@
 import type {
+  CloseGroupTableAccessPolicyRequest,
+  CloseGroupTableAccessPolicyResponse,
   GroupTableAccessPolicy,
   GroupTableAccessPolicyForm,
   ListFailedSandboxesRequest,
@@ -58,6 +60,16 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
         body,
       }),
     }),
+    closeGroupTableAccessPolicy: builder.mutation<
+      CloseGroupTableAccessPolicyResponse,
+      CloseGroupTableAccessPolicyRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/mt/gtap/close",
+        body,
+      }),
+    }),
   }),
 });
 
@@ -66,4 +78,5 @@ export const {
   useGetGroupTableAccessPolicyQuery,
   useListFailedSandboxesQuery,
   useValidateGroupTableAccessPolicyMutation,
+  useCloseGroupTableAccessPolicyMutation,
 } = groupTableAccessPolicyApi;

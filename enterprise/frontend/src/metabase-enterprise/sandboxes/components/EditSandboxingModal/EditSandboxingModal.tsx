@@ -1,31 +1,26 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
 import { useMemo, useState } from "react";
-import { useAsyncFn } from "react-use";
+import { match } from "ts-pattern";
 import { c, jt, t } from "ttag";
 import _ from "underscore";
 
 import {
-  skipToken,
-  useGetCardQuery,
+  useCloseGroupTableAccessPolicyMutation,
   useGetPermissionsGroupQuery,
   useGetTableQuery,
   useValidateGroupTableAccessPolicyMutation,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
-import { ActionButton } from "metabase/common/components/ActionButton";
-import {
-  QuestionPickerModal,
-  getQuestionPickerValue,
-} from "metabase/common/components/Pickers/QuestionPicker";
+import { shouldDisableItemNotInDb } from "metabase/common/components/Pickers/DataPicker";
+import { QuestionPickerModal } from "metabase/common/components/Pickers/QuestionPicker";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import CS from "metabase/css/core/index.css";
 import { useMetadataProvider } from "metabase/metadata-store";
 import { QuestionLoader } from "metabase/questions/components/QuestionLoader";
 import {
-  ActionIcon,
-  Box,
+  Alert,
   Button,
   Center,
   Group,
@@ -37,7 +32,6 @@ import {
   Stack,
   Text,
 } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import { getName } from "metabase/utils/name";
 import { useTableCard } from "metabase-enterprise/sandboxes/hooks/use-table-card";
 import type {
@@ -53,7 +47,6 @@ import {
 } from "metabase-enterprise/sandboxes/utils";
 import * as Lib from "metabase-lib";
 import type {
-  Card,
   CardId,
   DatasetQuery,
   GroupId,
@@ -73,8 +66,6 @@ import {
 import { SandboxQueryEditor } from "../SandboxQueryEditor";
 import { SandboxQueryPreview } from "../SandboxQueryPreview";
 
-import S from "./EditSandboxingModal.module.css";
-
 const POLICY_MODES = ["column", "saved-question"] as const;
 type PolicyMode = (typeof POLICY_MODES)[number];
 
@@ -92,11 +83,23 @@ const isAttributeOnly = (policy: GroupTableAccessPolicy) =>
 const getStagedQuery = (draft: GroupTableAccessPolicyWrite | undefined) =>
   draft?.dataset_query ?? null;
 
+type StagedCopy = {
+  query: DatasetQuery;
+  sourceQuestionId: CardId;
+};
+
+const getDraftCopy = (
+  draft: GroupTableAccessPolicyWrite | undefined,
+): StagedCopy | null =>
+  draft?.dataset_query != null && draft.source_question_id != null
+    ? { query: draft.dataset_query, sourceQuestionId: draft.source_question_id }
+    : null;
+
 const getInitialMode = (
   policy: GroupTableAccessPolicy | undefined,
   draft: GroupTableAccessPolicyWrite | undefined,
 ): PolicyMode => {
-  if (draft?.source_question_id != null || getStagedQuery(draft) != null) {
+  if (getStagedQuery(draft) != null) {
     return "saved-question";
   }
   if (draft?.dataset_query === null) {
@@ -109,13 +112,16 @@ const getInitialMode = (
 
 const getPolicyForm = (
   mode: PolicyMode,
-  copiedQuestionId: CardId | null,
+  copy: StagedCopy | null,
   policy: GroupTableAccessPolicy | undefined,
   draft: GroupTableAccessPolicyWrite | undefined,
 ): GroupTableAccessPolicyForm => {
   if (mode === "saved-question") {
-    if (copiedQuestionId != null) {
-      return { source_question_id: copiedQuestionId };
+    if (copy != null) {
+      return {
+        dataset_query: copy.query,
+        source_question_id: copy.sourceQuestionId,
+      };
     }
     const stagedQuery = getStagedQuery(draft);
     return stagedQuery != null ? { dataset_query: stagedQuery } : {};
@@ -126,29 +132,11 @@ const getPolicyForm = (
 };
 
 const getSandboxQuery = (
-  copiedQuestionId: CardId | null,
-  copiedQuestion: Card | undefined,
+  copy: StagedCopy | null,
   policy: GroupTableAccessPolicy | undefined,
   draft: GroupTableAccessPolicyWrite | undefined,
-): DatasetQuery | null => {
-  if (copiedQuestionId != null) {
-    return copiedQuestion?.dataset_query ?? null;
-  }
-  return getStagedQuery(draft) ?? policy?.dataset_query ?? null;
-};
-
-const getTargetQuestionSource = (
-  copiedQuestionId: CardId | null,
-  sandboxQuery: DatasetQuery | null,
-): PolicyQuestionSource | null => {
-  if (sandboxQuery != null) {
-    return getSandboxQuerySource(sandboxQuery);
-  }
-  if (copiedQuestionId != null) {
-    return { questionId: copiedQuestionId };
-  }
-  return null;
-};
+): DatasetQuery | null =>
+  copy?.query ?? getStagedQuery(draft) ?? policy?.dataset_query ?? null;
 
 const isSameQuery = (
   metadataProvider: Lib.MetadataProvider,
@@ -215,16 +203,16 @@ const EditSandboxingModal = ({
   const [mode, setMode] = useState<PolicyMode>(() =>
     getInitialMode(policy, draft),
   );
-  const [copiedQuestionId, setCopiedQuestionId] = useState<CardId | null>(
-    draft?.source_question_id ?? null,
+  const [copy, setCopy] = useState<StagedCopy | null>(() =>
+    getDraftCopy(draft),
   );
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [attributeRemappings, setAttributeRemappings] =
     useState<AttributeRemappingsDraft>(
       () => (draft ?? policy)?.attribute_remappings ?? EMPTY_REMAPPINGS,
     );
   const [editorStart, setEditorStart] = useState<EditorStart | null>(null);
   const shouldUseSavedQuestion = mode === "saved-question";
-  const questionId = shouldUseSavedQuestion ? copiedQuestionId : null;
 
   const policyId = policy?.id ?? draft?.id;
   const writeTarget = {
@@ -235,24 +223,36 @@ const EditSandboxingModal = ({
   const write: GroupTableAccessPolicyWrite = {
     ...writeTarget,
     attribute_remappings: getCompleteRemappings(attributeRemappings),
-    ...getPolicyForm(mode, copiedQuestionId, policy, draft),
+    ...getPolicyForm(mode, copy, policy, draft),
   };
   const isValid = isPolicyValid(write, mode, policy);
 
-  const [showPickerModal, { turnOn: showModal, turnOff: hideModal }] =
+  const [isPickerOpen, { turnOn: openPicker, turnOff: closePicker }] =
     useToggle(false);
 
   const [validatePolicy] = useValidateGroupTableAccessPolicyMutation();
+  const [closeSandboxQuery, { isLoading: isCopying }] =
+    useCloseGroupTableAccessPolicyMutation();
 
-  const [{ error }, savePolicy] = useAsyncFn(async () => {
-    if (write.source_question_id != null) {
-      await validatePolicy({
-        table_id: write.table_id,
-        source_question_id: write.source_question_id,
+  const copyQuestion = async (questionId: CardId) => {
+    closePicker();
+    setCopyError(null);
+    try {
+      const result = await closeSandboxQuery({
+        table_id: writeTarget.table_id,
+        source_question_id: questionId,
       }).unwrap();
+      match(result)
+        .with({ status: "closed" }, ({ dataset_query }) => {
+          setCopy({ query: dataset_query, sourceQuestionId: questionId });
+          setAttributeRemappings(EMPTY_REMAPPINGS);
+        })
+        .with({ status: "refused" }, ({ message }) => setCopyError(message))
+        .exhaustive();
+    } catch (error) {
+      setCopyError(getErrorMessage(error, t`An error occurred.`));
     }
-    onSave(write);
-  }, [write, validatePolicy]);
+  };
 
   const remainingAttributesOptions = attributes.filter(
     (attribute) => !(attribute in attributeRemappings),
@@ -267,9 +267,6 @@ const EditSandboxingModal = ({
       setsSandboxQuery(write) ||
       !_.isEqual(policy.attribute_remappings, write.attribute_remappings));
 
-  const { data: policyCard, isFetching: loadingCard } = useGetCardQuery(
-    questionId != null ? { id: questionId } : skipToken,
-  );
   const { data: policyTable, isFetching: loadingTable } = useGetTableQuery({
     id: write.table_id,
   });
@@ -280,7 +277,7 @@ const EditSandboxingModal = ({
 
   const metadataProvider = useMetadataProvider(policyTable?.db_id ?? null);
   const sandboxQuery = shouldUseSavedQuestion
-    ? getSandboxQuery(copiedQuestionId, policyCard, policy, draft)
+    ? getSandboxQuery(copy, policy, draft)
     : null;
   const isSandboxQueryEditable = useMemo(
     () =>
@@ -289,14 +286,12 @@ const EditSandboxingModal = ({
     [metadataProvider, sandboxQuery],
   );
   const targetQuestionSource = useMemo(
-    () =>
-      shouldUseSavedQuestion
-        ? getTargetQuestionSource(copiedQuestionId, sandboxQuery)
-        : null,
-    [shouldUseSavedQuestion, copiedQuestionId, sandboxQuery],
+    () => (sandboxQuery != null ? getSandboxQuerySource(sandboxQuery) : null),
+    [sandboxQuery],
   );
 
   const openEditor = (start: EditorStart) => {
+    setCopyError(null);
     setEditorStart(start);
     onEditingChange?.(true);
   };
@@ -321,7 +316,7 @@ const EditSandboxingModal = ({
       !isSameQuery(metadataProvider, query, sandboxQuery);
     const policyForm: GroupTableAccessPolicyForm = isEdited
       ? { dataset_query: query }
-      : getPolicyForm(mode, copiedQuestionId, policy, draft);
+      : getPolicyForm(mode, copy, policy, draft);
     if (
       policyForm.dataset_query != null ||
       policyForm.source_question_id != null
@@ -338,7 +333,7 @@ const EditSandboxingModal = ({
     });
   };
 
-  if (loadingCard || loadingTable) {
+  if (loadingTable) {
     return (
       <Center>
         <Loader />
@@ -390,79 +385,6 @@ const EditSandboxingModal = ({
             </div>
           )}
         </div>
-        {shouldUseSavedQuestion && (
-          <div>
-            <div className={CS.pb2}>
-              {t`Pick a saved question that returns the custom view of this table that these users should see.`}
-            </div>
-            <Box pos="relative">
-              <Button
-                data-testid="custom-view-picker-button"
-                onClick={showModal}
-                fullWidth
-                rightSection={policyCard ? undefined : <Icon name="ellipsis" />}
-                classNames={{
-                  root: S.policyCardButton,
-                  inner: S.policyCardButtonInner,
-                  label: policyCard ? S.policyCardLabel : undefined,
-                }}
-              >
-                {policyCard?.name ?? t`Select a question`}
-              </Button>
-              {policyCard && (
-                <Menu position="bottom-end">
-                  <Menu.Target>
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      aria-label={t`Question options`}
-                      className={S.optionsButton}
-                    >
-                      <Icon name="ellipsis" />
-                    </ActionIcon>
-                  </Menu.Target>
-                  <Menu.Dropdown>
-                    <Menu.Item
-                      component="a"
-                      href={Urls.card(policyCard)}
-                      target="_blank"
-                      rel="noreferrer"
-                      leftSection={<Icon name="external" />}
-                    >
-                      {t`Go to question`}
-                    </Menu.Item>
-                    <Menu.Item
-                      onClick={showModal}
-                      leftSection={<Icon name="refresh" />}
-                    >
-                      {t`Replace`}
-                    </Menu.Item>
-                  </Menu.Dropdown>
-                </Menu>
-              )}
-            </Box>
-            {showPickerModal && (
-              <QuestionPickerModal
-                value={
-                  policyCard ? getQuestionPickerValue(policyCard) : undefined
-                }
-                onChange={(newCard) => {
-                  setCopiedQuestionId(newCard.id);
-                  hideModal();
-                }}
-                onClose={hideModal}
-                models={["card", "dataset"]}
-                namespaces={[null]}
-                options={{
-                  hasLibrary: false,
-                  hasRootCollection: true,
-                  hasPersonalCollections: true,
-                  hasConfirmButtons: true,
-                }}
-              />
-            )}
-          </div>
-        )}
         {shouldUseSavedQuestion && policyTable != null && (
           <Stack gap="sm">
             <Group justify="space-between">
@@ -514,10 +436,22 @@ const EditSandboxingModal = ({
                     >
                       {t`Use a native query`}
                     </Menu.Item>
+                    <Menu.Item
+                      leftSection={<Icon name="copy" />}
+                      onClick={openPicker}
+                    >
+                      {t`Copy a query from an existing question`}
+                    </Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
               </Group>
             </Group>
+            {isCopying && <Loader size="sm" />}
+            {copyError != null && (
+              <Alert color="error" icon={<Icon name="warning" />}>
+                {copyError}
+              </Alert>
+            )}
             {sandboxQuery != null && !isSandboxQueryEditable && (
               <Text size="sm" c="text-secondary">
                 {t`This query builds on a native query, so it can’t be edited. Replace it with a new query instead.`}
@@ -556,20 +490,33 @@ const EditSandboxingModal = ({
       </Stack>
 
       <Modal.Footer>
-        {error && (
-          <Text c="feedback-negative" flex={1}>
-            {getErrorMessage(error, t`An error occurred.`)}
-          </Text>
-        )}
         <Button onClick={onCancel}>{t`Cancel`}</Button>
-        <ActionButton
-          actionFn={savePolicy}
+        <Button
           variant="filled"
           disabled={!canSave}
+          onClick={() => onSave(write)}
         >
           {t`Save`}
-        </ActionButton>
+        </Button>
       </Modal.Footer>
+      {isPickerOpen && policyTable != null && (
+        <QuestionPickerModal
+          title={t`Copy a query from a question`}
+          onChange={(question) => copyQuestion(question.id)}
+          onClose={closePicker}
+          models={["card", "dataset"]}
+          namespaces={[null]}
+          searchParams={{ table_db_id: policyTable.db_id }}
+          isHiddenItem={shouldDisableItemNotInDb(policyTable.db_id)}
+          options={{
+            hasLibrary: false,
+            hasRootCollection: true,
+            hasPersonalCollections: true,
+            hasConfirmButtons: true,
+            confirmButtonText: t`Copy query`,
+          }}
+        />
+      )}
       {editorStart != null && policyTable != null && (
         <SandboxQueryEditor
           query={editorStart.query}

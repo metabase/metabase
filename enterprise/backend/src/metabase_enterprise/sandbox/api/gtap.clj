@@ -100,6 +100,19 @@
                          :message     (tru "Sandboxing with a saved question is not enabled for this database.")})))))
   (sandbox/check-sandbox-write table_id body))
 
+(api.macros/defendpoint :post "/close" :- ::sandbox.schema/close-result
+  "Close a sandbox write's query as saving would, without saving. Returns a refusal as data."
+  [_route-params
+   _query-params
+   {:keys [table_id], :as body} :- [:and
+                                    [:merge
+                                     (mut/select-keys ::sandbox.schema/sandbox.write
+                                                      [:card_id :dataset_query :source_question_id])
+                                     [:map [:table_id ms/PositiveInt]]]
+                                    [:fn {:error/message "dataset_query or source_question_id"}
+                                     #(or (some? (:dataset_query %)) (some? (:source_question_id %)))]]]
+  (sandbox/close-sandbox-write table_id (dissoc body :table_id)))
+
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete a GTAP entry."
   [{:keys [id]} :- [:map {:closed true}

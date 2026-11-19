@@ -215,7 +215,17 @@ export type ListFailedSandboxesResponse = {
 export type GroupTableAccessPolicyForm =
   | { source_question_id: CardId; dataset_query?: never }
   | { dataset_query: DatasetQuery | null; source_question_id?: never }
+  | { dataset_query: DatasetQuery; source_question_id: CardId }
   | { source_question_id?: never; dataset_query?: never };
+
+export type CloseGroupTableAccessPolicyRequest = { table_id: TableId } & (
+  | { source_question_id: CardId }
+  | { dataset_query: DatasetQuery }
+);
+
+export type CloseGroupTableAccessPolicyResponse =
+  | { status: "closed"; dataset_query: DatasetQuery }
+  | { status: "refused"; message: string };
 
 export type GroupTableAccessPolicyWrite = Pick<
   GroupTableAccessPolicy,

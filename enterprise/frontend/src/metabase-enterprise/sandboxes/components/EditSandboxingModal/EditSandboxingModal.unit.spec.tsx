@@ -5,6 +5,7 @@ import {
   setupAdhocQueryMetadataEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
+  setupCloseGroupTableAccessPolicyEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
   setupNativeQuerySnippetEndpoints,
@@ -23,6 +24,7 @@ import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
+  CloseGroupTableAccessPolicyResponse,
   Database,
   DatabaseFeature,
   DatasetQuery,
@@ -64,6 +66,7 @@ const TEST_CARD = createMockCard({
   name: "sandbox question",
   can_write: true,
   collection_id: null,
+  database_id: SAMPLE_DB_ID,
   dataset_query: Lib.toJsQuery(
     Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [{ source: { type: "table", id: PEOPLE_ID } }],
@@ -137,13 +140,12 @@ const QUERY_OVER_NATIVE_STAGE = {
   ],
 } as unknown as DatasetQuery;
 
-const PENDING_COPY_DRAFT: GroupTableAccessPolicyWrite = {
-  id: 1,
-  table_id: PEOPLE_ID,
-  group_id: 1,
-  source_question_id: TEST_CARD.id,
-  attribute_remappings: {},
-};
+const COPIED_NATIVE_SQL =
+  "SELECT * FROM (SELECT * FROM PEOPLE) AS p WHERE STATE = 'CA'";
+
+const COPIED_NATIVE_QUERY = Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+  query: COPIED_NATIVE_SQL,
+});
 
 const OTHER_DATABASE_CARD = createMockCard({
   id: 2,
@@ -184,6 +186,7 @@ interface SetupOpts {
   validationError?: string;
   compiledSql?: string;
   compileError?: string;
+  closeResponse?: CloseGroupTableAccessPolicyResponse;
   otherDatabases?: Database[];
 }
 
@@ -195,6 +198,7 @@ const setup = async ({
   validationError,
   compiledSql = "",
   compileError,
+  closeResponse = { status: "closed", dataset_query: COPIED_NATIVE_QUERY },
   otherDatabases = [],
 }: SetupOpts = {}) => {
   mockGetBoundingClientRect();
@@ -218,6 +222,7 @@ const setup = async ({
       ? { status: 400, body: { message: validationError } }
       : 204,
   );
+  setupCloseGroupTableAccessPolicyEndpoint(closeResponse);
   fetchMock.post(
     "path:/api/dataset/native",
     compileError != null
@@ -269,13 +274,35 @@ const setup = async ({
   return { onSave };
 };
 
-const pickTestCard = async () => {
-  await screen.findByTestId("entity-picker-modal");
+const openCopyPicker = async () => {
   await userEvent.click(
-    await screen.findByRole("link", { name: /sandbox question/i }),
+    await screen.findByRole("button", { name: /New query/ }),
   );
-  await userEvent.click(await screen.findByRole("button", { name: "Select" }));
+  await userEvent.click(
+    await screen.findByRole("menuitem", {
+      name: /Copy a query from an existing question/,
+    }),
+  );
+  return await screen.findByTestId("entity-picker-modal");
 };
+
+const copyTestCard = async () => {
+  const picker = await openCopyPicker();
+  await userEvent.click(
+    await within(picker).findByRole("link", { name: /sandbox question/i }),
+  );
+  await userEvent.click(
+    await within(picker).findByRole("button", { name: "Copy query" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByTestId("entity-picker-modal")).not.toBeInTheDocument(),
+  );
+};
+
+const getCloseBodies = () =>
+  fetchMock.callHistory
+    .calls("path:/api/mt/gtap/close")
+    .map((call): unknown => JSON.parse(String(call.options.body)));
 
 const save = async () => {
   await userEvent.click(await screen.findByText("Save"));
@@ -450,65 +477,9 @@ describe("EditSandboxingModal", () => {
         table_id: PEOPLE_ID,
       });
     });
-
-    it("should copy the query of a picked question", async () => {
-      const { onSave } = await setup({ shouldMockQuestions: true });
-
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-
-      await userEvent.click(
-        await screen.findByText(
-          "Use a saved question to create a custom view for this table",
-        ),
-      );
-
-      await userEvent.click(await screen.findByText("Select a question"));
-      await pickTestCard();
-      await save();
-
-      expect(getValidateBodies()).toEqual([
-        { table_id: PEOPLE_ID, source_question_id: TEST_CARD.id },
-      ]);
-      expect(onSave).toHaveBeenCalledTimes(1);
-      expect(onSave).toHaveBeenCalledWith({
-        attribute_remappings: {},
-        source_question_id: TEST_CARD.id,
-        group_id: 1,
-        table_id: PEOPLE_ID,
-      });
-    });
   });
 
   describe("editing policies", () => {
-    it("should copy a picked question into an attribute-only sandbox", async () => {
-      const { onSave } = await setup({
-        shouldMockQuestions: true,
-        policy: ATTRIBUTE_ONLY_POLICY,
-      });
-
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-
-      await userEvent.click(
-        await screen.findByText(
-          "Use a saved question to create a custom view for this table",
-        ),
-      );
-
-      await userEvent.click(await screen.findByText("Select a question"));
-      await pickTestCard();
-      await save();
-
-      expect(onSave).toHaveBeenCalledWith({
-        id: 1,
-        attribute_remappings: {
-          foo: ["dimension", ["field", 13, null]],
-        },
-        source_question_id: TEST_CARD.id,
-        group_id: 1,
-        table_id: PEOPLE_ID,
-      });
-    });
-
     it("should show an MBQL sandbox query read-only, with its remappings, and never its source question", async () => {
       await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
 
@@ -841,101 +812,6 @@ describe("EditSandboxingModal", () => {
         table_id: PEOPLE_ID,
       });
     });
-
-    it("should copy the question again when it is picked again", async () => {
-      const { onSave } = await setup({
-        shouldMockQuestions: true,
-        policy: QUERY_POLICY,
-      });
-
-      await userEvent.click(screen.getByTestId("custom-view-picker-button"));
-      await pickTestCard();
-      await save();
-
-      expect(getValidateBodies()).toEqual([
-        { table_id: PEOPLE_ID, source_question_id: TEST_CARD.id },
-      ]);
-      expect(onSave).toHaveBeenCalledWith({
-        id: 1,
-        attribute_remappings: QUERY_POLICY.attribute_remappings,
-        source_question_id: TEST_CARD.id,
-        group_id: 1,
-        table_id: PEOPLE_ID,
-      });
-    });
-
-    it("should keep a pending copy when reopened from an unsaved draft", async () => {
-      const { onSave } = await setup({
-        shouldMockQuestions: true,
-        policy: ATTRIBUTE_ONLY_POLICY,
-        draft: PENDING_COPY_DRAFT,
-      });
-
-      expect(screen.getByTestId("custom-view-picker-button")).toHaveTextContent(
-        "sandbox question",
-      );
-
-      await save();
-
-      expect(onSave).toHaveBeenCalledWith({
-        id: 1,
-        attribute_remappings: {},
-        source_question_id: TEST_CARD.id,
-        group_id: 1,
-        table_id: PEOPLE_ID,
-      });
-    });
-
-    describe("selected question menu", () => {
-      it("should allow opening the selected question in a new tab", async () => {
-        await setup({
-          shouldMockQuestions: true,
-          policy: QUERY_POLICY,
-          draft: PENDING_COPY_DRAFT,
-        });
-
-        await userEvent.click(screen.getByLabelText("Question options"));
-
-        const link = await screen.findByRole("menuitem", {
-          name: /Go to question/,
-        });
-        expect(link).toHaveAttribute("href", "/question/1-sandbox-question");
-        expect(link).toHaveAttribute("target", "_blank");
-      });
-
-      it("should allow choosing a different question from the menu", async () => {
-        await setup({
-          shouldMockQuestions: true,
-          policy: QUERY_POLICY,
-          draft: PENDING_COPY_DRAFT,
-        });
-
-        await userEvent.click(screen.getByLabelText("Question options"));
-        await userEvent.click(
-          await screen.findByRole("menuitem", {
-            name: /Replace/,
-          }),
-        );
-
-        expect(
-          await screen.findByTestId("entity-picker-modal"),
-        ).toBeInTheDocument();
-      });
-
-      it("should open the question picker when clicking the button outside the menu trigger", async () => {
-        await setup({
-          shouldMockQuestions: true,
-          policy: QUERY_POLICY,
-          draft: PENDING_COPY_DRAFT,
-        });
-
-        await userEvent.click(screen.getByTestId("custom-view-picker-button"));
-
-        expect(
-          await screen.findByTestId("entity-picker-modal"),
-        ).toBeInTheDocument();
-      });
-    });
   });
   describe("new query", () => {
     it("should open a menu with the ways to start a query, without a chevron", async () => {
@@ -951,7 +827,11 @@ describe("EditSandboxingModal", () => {
         (await screen.findAllByRole("menuitem")).map(
           (item) => item.textContent,
         ),
-      ).toEqual(["Use the notebook editor", "Use a native query"]);
+      ).toEqual([
+        "Use the notebook editor",
+        "Use a native query",
+        "Copy a query from an existing question",
+      ]);
     });
 
     it("should stage a new notebook query on the sandboxed table, without remappings", async () => {
@@ -1070,6 +950,219 @@ describe("EditSandboxingModal", () => {
         attribute_remappings: {},
       });
       expect(write.dataset_query).toBeDefined();
+    });
+  });
+  describe("copy a query from a question", () => {
+    it("should open the question picker with the copy title and confirm label, offering the table's database only", async () => {
+      await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
+
+      const picker = await openCopyPicker();
+      expect(
+        await within(picker).findByText("Copy a query from a question"),
+      ).toBeInTheDocument();
+      expect(
+        await within(picker).findByRole("link", { name: /sandbox question/i }),
+      ).toBeInTheDocument();
+      expect(
+        within(picker).queryByText("other database question"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(picker).getByRole("button", { name: "Copy query" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should stage the closed query of an MBQL question read-only, resetting the remappings", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: NATIVE_POLICY,
+        closeResponse: {
+          status: "closed",
+          dataset_query: TEST_CARD.dataset_query,
+        },
+      });
+
+      await copyTestCard();
+
+      expect(getCloseBodies()).toEqual([
+        { table_id: PEOPLE_ID, source_question_id: TEST_CARD.id },
+      ]);
+      expect(
+        await screen.findByTestId("sandbox-query-notebook"),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("sandbox-query-sql")).not.toBeInTheDocument();
+      expect(screen.queryByText("foo")).not.toBeInTheDocument();
+      expect(screen.queryByText(/sandbox question/)).not.toBeInTheDocument();
+
+      await save();
+
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+        dataset_query: TEST_CARD.dataset_query,
+        source_question_id: TEST_CARD.id,
+      });
+      expect(getValidateBodies()).toEqual([]);
+    });
+
+    it.each([
+      ["a plain native question", "SELECT * FROM PEOPLE"],
+      ["a native question with a snippet and a card tag", COPIED_NATIVE_SQL],
+    ])("should stage the closed query of %s", async (_description, sql) => {
+      const closedQuery = Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+        query: sql,
+      });
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: QUERY_POLICY,
+        closeResponse: { status: "closed", dataset_query: closedQuery },
+      });
+
+      await copyTestCard();
+
+      expect(await screen.findByTestId("sandbox-query-sql")).toHaveTextContent(
+        sql,
+      );
+      expect(
+        screen.queryByTestId("sandbox-query-notebook"),
+      ).not.toBeInTheDocument();
+
+      await save();
+
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+        dataset_query: closedQuery,
+        source_question_id: TEST_CARD.id,
+      });
+    });
+
+    it("should send a copied query over a native stage back as closed, with the stage's columns", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: QUERY_POLICY,
+        closeResponse: {
+          status: "closed",
+          dataset_query: QUERY_OVER_NATIVE_STAGE,
+        },
+      });
+
+      await copyTestCard();
+      expect(
+        await screen.findByTestId("sandbox-query-compiled-sql"),
+      ).toBeInTheDocument();
+      await save();
+
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+        dataset_query: QUERY_OVER_NATIVE_STAGE,
+        source_question_id: TEST_CARD.id,
+      });
+    });
+
+    it("should show a refusal as an alert and keep the existing query", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: QUERY_POLICY,
+        closeResponse: {
+          status: "refused",
+          message:
+            "Cannot close the query: the segment “Expensive” does not exist.",
+        },
+      });
+
+      await copyTestCard();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Cannot close the query: the segment “Expensive” does not exist.",
+      );
+      expect(screen.getByTestId("sandbox-query-notebook")).toBeInTheDocument();
+      expect(screen.getByText("foo")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it("should send an edited copy as a query alone", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: NATIVE_POLICY,
+        closeResponse: {
+          status: "closed",
+          dataset_query: TEST_CARD.dataset_query,
+        },
+      });
+
+      await copyTestCard();
+      const editor = await editQuery();
+      await addRowLimit(editor);
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write.dataset_query).toBeDefined();
+      expect(write.dataset_query).not.toEqual(TEST_CARD.dataset_query);
+      expect(write.source_question_id).toBeUndefined();
+    });
+
+    it("should keep the source question when the copy is opened in the editor and left unchanged", async () => {
+      const { onSave } = await setup({
+        shouldMockQuestions: true,
+        policy: NATIVE_POLICY,
+        closeResponse: {
+          status: "closed",
+          dataset_query: TEST_CARD.dataset_query,
+        },
+      });
+
+      await copyTestCard();
+      await editQuery();
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+        dataset_query: TEST_CARD.dataset_query,
+        source_question_id: TEST_CARD.id,
+      });
+    });
+
+    it("should keep a staged copy when reopened from an unsaved draft", async () => {
+      const { onSave } = await setup({
+        policy: ATTRIBUTE_ONLY_POLICY,
+        draft: {
+          id: 1,
+          table_id: PEOPLE_ID,
+          group_id: 1,
+          dataset_query: COPIED_NATIVE_QUERY,
+          source_question_id: TEST_CARD.id,
+          attribute_remappings: {},
+        },
+      });
+
+      expect(screen.getByTestId("sandbox-query-sql")).toHaveTextContent(
+        COPIED_NATIVE_SQL,
+      );
+
+      await save();
+
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+        dataset_query: COPIED_NATIVE_QUERY,
+        source_question_id: TEST_CARD.id,
+      });
     });
   });
 });

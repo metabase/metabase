@@ -328,20 +328,25 @@
        :conversion_state :closed
        :query_updated_at (t/offset-date-time)})))
 
-(defn- source-question-query
-  "The query of the question with `card-id`, read as admin. Throws a 400 when there is no such question, or when it is
-  not of the default worktree."
+(defn- source-question
+  "The question with `card-id`, read as admin. Throws a 400 when there is no such question, or when it is not of the
+  default worktree."
   [card-id]
-  (let [query (or (some-> (request/as-admin (sandbox.db/cards-by-id #{card-id})) (get card-id) :dataset_query not-empty)
-                  (throw (bad-request (tru "Cannot copy the query of question {0}: it does not exist." card-id))))]
+  (let [card (or (get (request/as-admin (sandbox.db/cards-by-id #{card-id})) card-id)
+                 (throw (bad-request (tru "Cannot copy the query: the question with ID {0} does not exist." card-id))))]
     (check-sandbox-cards [{:card_id card-id}])
-    query))
+    card))
 
 (defn- policy-form [write]
-  (let [forms (filter #(contains? write %) [:dataset_query :source_question_id])]
-    (when (next forms)
-      (throw (bad-request (tru "A sandbox write can carry only one of dataset_query and source_question_id."))))
-    (first forms)))
+  (let [has? #(contains? write %)]
+    (cond
+      (and (has? :source_question_id) (has? :dataset_query))
+      (if (some? (:dataset_query write))
+        :copy
+        (throw (bad-request (tru "A sandbox write with source_question_id must carry that question''s query, or none."))))
+
+      (has? :dataset_query)      :dataset_query
+      (has? :source_question_id) :source_question_id)))
 
 (defn- policy-changes
   "The columns `write` sets on a sandbox for the policy form it carries."
@@ -354,9 +359,25 @@
                            :card_id          nil
                            :conversion_state :closed
                            :query_updated_at (t/offset-date-time)})
+    :copy               (let [card-id (:source_question_id write)]
+                          (check-sandbox-cards [{:card_id card-id}])
+                          (assoc (close-for-table table-id (:dataset_query write)) :card_id card-id))
     :source_question_id (let [card-id (:source_question_id write)]
-                          (assoc (close-for-table table-id (source-question-query card-id)) :card_id card-id))
+                          (assoc (close-for-table table-id (:dataset_query (source-question card-id))) :card_id card-id))
     nil                 nil))
+
+(mu/defn close-sandbox-write :- ::sandbox.schema/close-result
+  "What saving `write` would store for the Table with `table-id`, or why it would be refused. Saves nothing."
+  [table-id :- ::lib.schema.id/table
+   write    :- ::sandbox.schema/sandbox.write]
+  (try
+    {:status        :closed
+     :dataset_query (lib-be/prepare-for-serialization-keeping-native-columns
+                     (:dataset_query (policy-changes table-id write)))}
+    (catch clojure.lang.ExceptionInfo e
+      (if (= 400 (:status-code (ex-data e)))
+        {:status :refused, :message (ex-message e)}
+        (throw e)))))
 
 (mr/def ::prepared-write
   [:map {:closed true}

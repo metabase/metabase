@@ -269,15 +269,11 @@
                (refused group {:dataset_query {:database (mt/id)
                                                :type     :native
                                                :native   {:query "SELECT 'not a number' AS ID FROM VENUES"}}}))))
-      (testing "A write carrying more than one policy form is refused"
-        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
-          (is (= "A sandbox write can carry only one of dataset_query and source_question_id."
-                 (refused group {:dataset_query (id-below-query 5), :source_question_id card-id})))))
       (testing "nothing was saved"
         (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))))))
 
 (deftest source-question-of-another-worktree-test
-  (testing "A source question outside the default worktree is refused, by save and by validate"
+  (testing "A source question outside the default worktree is refused, by save, validate and close"
     (worktree.tu/with-worktree [worktree-id]
       (with-sandboxed-rasta! {}
         (fn [group]
@@ -296,6 +292,18 @@
                    (mt/user-http-request :crowberto :post 400 "mt/gtap/validate" opts
                                          {:table_id           (mt/id :venues)
                                           :source_question_id card-id})))
+            (is (= {:status  "refused"
+                    :message "A sandbox can only use a Card of the default worktree."}
+                   (mt/user-http-request :crowberto :post 200 "mt/gtap/close" opts
+                                         {:table_id           (mt/id :venues)
+                                          :source_question_id card-id})))
+            (testing "also as the provenance of a copied query"
+              (is (= "A sandbox can only use a Card of the default worktree."
+                     (mt/user-http-request :crowberto :post 400 "mt/gtap" opts
+                                           {:group_id           (:id group)
+                                            :table_id           (mt/id :venues)
+                                            :dataset_query      (venues-query)
+                                            :source_question_id card-id}))))
             (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))))))))
 
 (defn- graph-write! [group sandbox]
@@ -348,6 +356,159 @@
 
 (defn- native-venues-query [sql]
   (lib/native-query (mt/metadata-provider) sql))
+
+(defn- close-check [body]
+  (mt/user-http-request :crowberto :post 200 "mt/gtap/close" (merge {:table_id (mt/id :venues)} body)))
+
+(defn- question-result [card-id]
+  (mt/with-test-user :crowberto
+    (qp/process-query (t2/select-one-fn :dataset_query :model/Card :id card-id))))
+
+(defn- rows-of [query]
+  (mt/with-test-user :crowberto
+    (mt/rows (qp/process-query query))))
+
+(deftest close-check-test
+  (testing "The close check returns the query a sandbox write would store, and stores nothing"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (let [snippet-name (mt/random-name)]
+          (mt/with-temp [:model/NativeQuerySnippet {} {:name snippet-name, :content "ID > 95"}
+                         :model/Card {card-id :id} {:dataset_query
+                                                    (lib/native-query
+                                                     (mt/metadata-provider)
+                                                     (format "SELECT * FROM VENUES WHERE {{snippet: %s}} ORDER BY ID"
+                                                             snippet-name))}]
+            (testing "from a source question, with its snippet written in"
+              (let [{:keys [status dataset_query]} (close-check {:source_question_id card-id})]
+                (is (= "closed" status))
+                (is (= "SELECT * FROM VENUES WHERE ID > 95 ORDER BY ID"
+                       (-> dataset_query :stages first :native)))
+                (is (= [96 97 98 99 100] (map first (rows-of dataset_query))))))
+            (testing "from a query"
+              (is (=? {:status "closed", :dataset_query {:stages [{:native "SELECT ID FROM VENUES"}]}}
+                      (close-check {:dataset_query (native-venues-query "SELECT ID FROM VENUES")}))))
+            (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))))))))
+
+(deftest close-check-refusal-test
+  (testing "The close check returns a refusal as data, with the message an admin sees"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (mt/with-temp [:model/Segment {segment-id :id} {:table_id (mt/id :venues), :definition (id-above 95)}
+                       :model/Card    {card-id :id}    {:dataset_query (lib/filter (venues-query)
+                                                                                   (lib.metadata/segment
+                                                                                    (mt/metadata-provider)
+                                                                                    segment-id))}]
+          (t2/delete! :model/Segment :id segment-id)
+          (is (= {:status  "refused"
+                  :message (str "Cannot close the query: the segment with ID " segment-id " does not exist.")}
+                 (close-check {:source_question_id card-id})))
+          (is (= {:status  "refused"
+                  :message "Sandbox Questions can't return columns that have different types than the Table they are sandboxing."}
+                 (close-check {:dataset_query (native-venues-query "SELECT 'x' AS ID FROM VENUES")})))
+          (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))
+          (testing "only for admins"
+            (mt/user-http-request :rasta :post 403 "mt/gtap/close"
+                                  {:table_id (mt/id :venues), :source_question_id card-id})))))))
+
+(defn- shown-copy [card-id]
+  (let [{:keys [status dataset_query]} (close-check {:source_question_id card-id})]
+    (is (= "closed" status))
+    dataset_query))
+
+(deftest unedited-copy-test
+  (testing "An unedited copy stores the query the admin was shown and records the source question"
+    (testing "even when the question is edited before the sandbox is saved"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (above-95-query)}]
+            (let [shown (shown-copy card-id)]
+              (t2/update! :model/Card :id card-id {:dataset_query (id-below-query 3)})
+              (is (=? {:source_question_id card-id}
+                      (save-sandbox! group :venues {:dataset_query shown, :source_question_id card-id})))
+              (is (= [96 97 98 99 100] (map first (venues-rows)))))))))
+    (testing "through the permissions graph"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (above-95-query)}]
+            (is (=? {:source_question_id card-id}
+                    (graph-write! group {:group_id           (:id group)
+                                         :table_id           (mt/id :venues)
+                                         :dataset_query      (shown-copy card-id)
+                                         :source_question_id card-id})))
+            (is (= [96 97 98 99 100] (map first (venues-rows))))))))
+    (testing "of a native question whose snippet is edited before the sandbox is saved"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (let [snippet-name (mt/random-name)]
+            (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id} {:name snippet-name, :content "ID > 95"}
+                           :model/Card {card-id :id} {:dataset_query
+                                                      (native-venues-query
+                                                       (format "SELECT * FROM VENUES WHERE {{snippet: %s}} ORDER BY ID"
+                                                               snippet-name))}]
+              (let [shown (shown-copy card-id)]
+                (t2/update! :model/NativeQuerySnippet :id snippet-id {:content "ID > 90"})
+                (is (=? {:source_question_id card-id
+                         :dataset_query      {:stages [{:native "SELECT * FROM VENUES WHERE ID > 95 ORDER BY ID"}]}}
+                        (save-sandbox! group :venues {:dataset_query shown, :source_question_id card-id})))
+                (is (= [96 97 98 99 100] (map first (venues-rows))))))))))
+    (testing "and a query that does not close is still refused"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (above-95-query)}]
+            (is (= "Sandbox Questions can't return columns that have different types than the Table they are sandboxing."
+                   (refused group {:dataset_query      (native-venues-query "SELECT 'x' AS ID FROM VENUES")
+                                   :source_question_id card-id})))
+            (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))))))))
+
+(deftest edited-copy-test
+  (testing "An edited copy is sent as a query alone, which clears the source question"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (above-95-query)}]
+          (let [{id :id} (save-sandbox! group :venues {:dataset_query (shown-copy card-id), :source_question_id card-id})]
+            (is (=? {:source_question_id nil}
+                    (update-sandbox! id {:dataset_query (id-below-query 3)})))
+            (is (= [1 2] (map first (venues-rows))))))))))
+
+(defn- save-columns! [card-id]
+  (t2/update! :model/Card :id card-id {:result_metadata (-> (question-result card-id) :data :results_metadata :columns)}))
+
+(defn- do-with-question-on-native-question! [f]
+  (mt/with-temp [:model/Card {native-id :id} {:name          "Expensive venues SQL"
+                                              :dataset_query (native-venues-query
+                                                              "SELECT ID, NAME, CATEGORY_ID FROM VENUES WHERE ID > 95")}]
+    (save-columns! native-id)
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {card-id :id} {:name          "Expensive venues"
+                                                :dataset_query (lib/query mp (lib.metadata/card mp native-id))}]
+        (save-columns! card-id)
+        (f native-id card-id)))))
+
+(deftest unedited-copy-of-question-on-native-question-test
+  (testing "An unedited copy of a question on a native question with saved columns returns rows for the sandboxed group"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (do-with-question-on-native-question!
+         (fn [_native-id card-id]
+           (is (=? {:source_question_id card-id}
+                   (save-sandbox! group :venues {:dataset_query (shown-copy card-id), :source_question_id card-id})))
+           (is (= [96 97 98 99 100] (map first (venues-rows)))))))))
+  (testing "An unedited copy of a question on a native question stores the shown query after the question changes"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (do-with-question-on-native-question!
+         (fn [native-id card-id]
+           (let [shown (shown-copy card-id)]
+             (t2/update! :model/Card :id native-id
+                         {:dataset_query (native-venues-query "SELECT ID, NAME, CATEGORY_ID FROM VENUES WHERE ID > 90")})
+             (is (=? {:source_question_id card-id
+                      :dataset_query      {:stages [{:native             "SELECT ID, NAME, CATEGORY_ID FROM VENUES WHERE ID > 95"
+                                                     :lib/stage-metadata {:columns [{:name "ID"} {:name "NAME"}
+                                                                                    {:name "CATEGORY_ID"}]}}
+                                                    {}]}}
+                     (save-sandbox! group :venues {:dataset_query shown, :source_question_id card-id})))
+             (is (= [96 97 98 99 100] (map first (venues-rows)))))))))))
 
 (defn- venues-fields-query [& field-kws]
   (let [mp (mt/metadata-provider)]

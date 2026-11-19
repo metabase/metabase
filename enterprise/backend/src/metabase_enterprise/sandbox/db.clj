@@ -200,9 +200,9 @@
   (mdb/select-batched #(t2/select [:model/Field :id :name] :table_id table-id :name [:in %]) field-names))
 
 (mu/defn cards-by-id
-  "A map of Card ID to the query-related columns of the Cards with `card-ids`."
+  "A map of Card ID to the name and query-related columns of the Cards with `card-ids`."
   [card-ids :- [:set ::lib.schema.id/card]]
-  (u/index-by :id (queries/cards-queries-info card-ids :include [:database_id])))
+  (u/index-by :id (queries/cards-queries-info card-ids :include [:name :database_id])))
 
 (mu/defn dependency-sandbox-items :- [:maybe :map]
   "The query of the Sandboxes the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`, both the

@@ -7,6 +7,8 @@ import {
   ORDERS_DASHBOARD_ID,
 } from "e2e/support/cypress_sample_instance_data";
 
+import { copyQueryFromQuestion } from "./helpers/e2e-sandboxing-helpers";
+
 const {
   ORDERS,
   ORDERS_ID,
@@ -909,7 +911,6 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       const ERROR_MESSAGE =
         "Sandbox Questions can't return columns that have different types than the Table they are sandboxing.";
 
-      cy.intercept("POST", "/api/mt/gtap/validate").as("sandboxTable");
       cy.intercept("GET", "/api/permissions/group").as("tablePermissions");
 
       // Question with differently-typed columns than the sandboxed table
@@ -933,15 +934,13 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         )
         .click();
 
-      H.modal().findByText("Select a question").click();
-
-      H.pickEntity({ path: ["Our analytics", QUESTION_NAME], select: true });
-      H.modal().button("Save").click();
-      cy.wait("@sandboxTable").then(({ response }) => {
-        expect(response.statusCode).to.eq(400);
-        expect(response.body.message).to.eq(ERROR_MESSAGE);
+      copyQueryFromQuestion(["Our analytics", QUESTION_NAME]);
+      cy.get("@closeSandboxQuery").its("response.body").should("deep.equal", {
+        status: "refused",
+        message: ERROR_MESSAGE,
       });
-      H.modal().findByText(ERROR_MESSAGE);
+      H.modal().findByRole("alert").should("contain", ERROR_MESSAGE);
+      H.modal().button("Save").should("be.disabled");
     });
 
     it("should be able to use summarize columns from joined table based on a saved question (metabase#14766)", () => {
