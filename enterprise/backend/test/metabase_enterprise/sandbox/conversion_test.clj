@@ -55,6 +55,9 @@
 (defn- venues-rows []
   (rows-as-rasta :venues))
 
+(def ^:private blocked-message
+  #"Ask your admin for help - there is a problem with permissions configuration\.")
+
 (defn- categories-below-query [n]
   (lib/filter (table-query :categories) (lib/< (id-field :categories) n)))
 
@@ -147,7 +150,7 @@
                     (t2/select-one :model/Sandbox :id broken-id)))
             (is (=? {:conversion_state :closed} (t2/select-one :model/Sandbox :id other-sbx)))
             (testing "a query on its table as a sandboxed user errors"
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"could not be converted" (venues-rows))))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo blocked-message (venues-rows))))
             (testing "the other sandbox still works"
               (is (= [[1 "African"] [2 "American"]] (categories-rows))))
             (testing "the read API reports the state"
@@ -170,7 +173,7 @@
             (is (=? {:conversion_state :failed, :card_id card-id, :dataset_query nil}
                     (t2/select-one :model/Sandbox :id sandbox-id)))
             (testing "a query on its table as a sandboxed user errors"
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"could not be converted" (venues-rows))))))))))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo blocked-message (venues-rows))))))))))
 
 (deftest card-on-another-database-fails-conversion-test
   (testing "A sandbox whose card is on a different database from its table fails conversion"
@@ -185,7 +188,7 @@
             (is (=? {:conversion_state :failed, :card_id card-id, :dataset_query nil}
                     (t2/select-one :model/Sandbox :id sandbox-id)))
             (testing "a query on its table as a sandboxed user errors"
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"could not be converted" (venues-rows))))))))))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo blocked-message (venues-rows))))))))))
 
 (deftest exception-converting-one-sandbox-is-recorded-test
   (testing "An error while converting one sandbox, even one that is not an Exception, is recorded as a failed conversion, and the rest convert"
@@ -205,7 +208,7 @@
             (is (=? {:conversion_state :failed} (t2/select-one :model/Sandbox :id first-id)))
             (testing "and denies access to its table with a configuration error, though its card still works"
               (is (=? {:error_type "bad-configuration"
-                       :error      #".*could not be converted.*"}
+                       :error      "Ask your admin for help - there is a problem with permissions configuration."}
                       (mt/user-http-request :rasta :post 400 "dataset" (venues-query)))))
             (is (=? {:conversion_state :closed} (t2/select-one :model/Sandbox :id second-id)))))))))
 

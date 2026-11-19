@@ -275,7 +275,7 @@
 
 (defn- check-not-failed-conversion [{state :conversion_state, sandbox-id :id, table-id :table_id}]
   (when (= state :failed)
-    (throw (ex-info (tru "The sandbox on this table could not be converted to store its own query. An admin must save it again.")
+    (throw (ex-info (tru "Ask your admin for help - there is a problem with permissions configuration.")
                     {:type       qp.error-type/bad-configuration
                      :sandbox-id sandbox-id
                      :table-id   table-id}))))
