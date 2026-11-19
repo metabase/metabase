@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -17,11 +18,16 @@ import type { GroupTableAccessPolicyWrite } from "metabase-types/api";
 import { updatePolicy, updateTableSandboxingPermission } from "../actions";
 import EditSandboxingModal from "../components/EditSandboxingModal";
 
+type EditSandboxingModalBodyProps = ModalComponentProps & {
+  onEditingChange: (isEditing: boolean) => void;
+};
+
 const EditSandboxingModalBody = ({
   params,
   location,
   onClose,
-}: ModalComponentProps) => {
+  onEditingChange,
+}: EditSandboxingModalBodyProps) => {
   const dispatch = useDispatch();
 
   const groupId = parseIntParam(params.groupId);
@@ -92,29 +98,39 @@ const EditSandboxingModalBody = ({
       params={{ groupId, tableId }}
       onCancel={onClose}
       onSave={handleSave}
+      onEditingChange={onEditingChange}
     />
   );
 };
+
+const HIDDEN_MODAL_STYLES = { root: { display: "none" } };
 
 const EditSandboxingModalContainer = ({
   params,
   location,
   onClose,
-}: ModalComponentProps) => (
-  <Modal
-    opened
-    density="relaxed"
-    withCloseButton={false}
-    title={t`Configure row and column security for this table`}
-    onClose={onClose}
-  >
-    <EditSandboxingModalBody
-      params={params}
-      location={location}
+}: ModalComponentProps) => {
+  const [isEditing, setIsEditing] = useState(false);
+
+  return (
+    // Hide rather than close: a closed `Modal` unmounts the editor and the policy's draft.
+    <Modal
+      opened
+      styles={isEditing ? HIDDEN_MODAL_STYLES : undefined}
+      density="relaxed"
+      withCloseButton={false}
+      title={t`Configure row and column security for this table`}
       onClose={onClose}
-    />
-  </Modal>
-);
+    >
+      <EditSandboxingModalBody
+        params={params}
+        location={location}
+        onClose={onClose}
+        onEditingChange={setIsEditing}
+      />
+    </Modal>
+  );
+};
 
 // eslint-disable-next-line import/no-default-export -- deprecated usage
 export default EditSandboxingModalContainer;

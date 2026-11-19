@@ -15,12 +15,14 @@ import {
   screen,
   waitFor,
   waitForLoaderToBeRemoved,
+  within,
 } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   DatabaseFeature,
+  DatasetQuery,
   GroupTableAccessPolicy,
   GroupTableAccessPolicyWrite,
 } from "metabase-types/api";
@@ -35,6 +37,7 @@ import {
 import {
   PEOPLE,
   PEOPLE_ID,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -76,6 +79,67 @@ const QUERY_POLICY = createMockGroupTableAccessPolicy({
   },
 });
 
+const NATIVE_SQL = "SELECT * FROM PEOPLE WHERE STATE = {{state}}";
+
+const NATIVE_POLICY = createMockGroupTableAccessPolicy({
+  id: 1,
+  table_id: PEOPLE_ID,
+  group_id: 1,
+  source_question_id: TEST_CARD.id,
+  dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+    query: NATIVE_SQL,
+    templateTags: {
+      state: {
+        id: "state-tag",
+        name: "state",
+        "display-name": "State",
+        type: "text",
+      },
+    },
+  }),
+  conversion_state: "closed",
+  permission_id: 50,
+  attribute_remappings: {
+    foo: ["variable", ["template-tag", "state"]],
+  },
+});
+
+const nativeStageColumn = (name: string, baseType: string) => ({
+  "lib/type": "metadata/column",
+  name,
+  "display-name": name,
+  "base-type": baseType,
+  "effective-type": baseType,
+});
+
+// Lib can't build a native stage with columns
+const QUERY_OVER_NATIVE_STAGE = {
+  "lib/type": "mbql/query",
+  database: SAMPLE_DB_ID,
+  stages: [
+    {
+      "lib/type": "mbql.stage/native",
+      native: "SELECT ID, STATE FROM PEOPLE",
+      "lib/stage-metadata": {
+        "lib/type": "metadata/results",
+        columns: [
+          nativeStageColumn("ID", "type/BigInteger"),
+          nativeStageColumn("STATE", "type/Text"),
+        ],
+      },
+    },
+    { "lib/type": "mbql.stage/mbql" },
+  ],
+} as unknown as DatasetQuery;
+
+const PENDING_COPY_DRAFT: GroupTableAccessPolicyWrite = {
+  id: 1,
+  table_id: PEOPLE_ID,
+  group_id: 1,
+  source_question_id: TEST_CARD.id,
+  attribute_remappings: {},
+};
+
 const ATTRIBUTE_ONLY_POLICY = createMockGroupTableAccessPolicy({
   id: 1,
   table_id: PEOPLE_ID,
@@ -92,6 +156,9 @@ interface SetupOpts {
   policy?: GroupTableAccessPolicy;
   draft?: GroupTableAccessPolicyWrite;
   features?: DatabaseFeature[];
+  validationError?: string;
+  compiledSql?: string;
+  compileError?: string;
 }
 
 const setup = async ({
@@ -99,6 +166,9 @@ const setup = async ({
   policy = undefined,
   draft = undefined,
   features = COMMON_DATABASE_FEATURES,
+  validationError,
+  compiledSql = "",
+  compileError,
 }: SetupOpts = {}) => {
   mockGetBoundingClientRect();
   const database = createSampleDatabase({ features: features });
@@ -114,7 +184,18 @@ const setup = async ({
     createMockCardQueryMetadata({ databases: [database] }),
   );
 
-  fetchMock.post("path:/api/mt/gtap/validate", 204);
+  fetchMock.post(
+    "path:/api/mt/gtap/validate",
+    validationError != null
+      ? { status: 400, body: { message: validationError } }
+      : 204,
+  );
+  fetchMock.post(
+    "path:/api/dataset/native",
+    compileError != null
+      ? { status: 400, body: { message: compileError } }
+      : { query: compiledSql, params: null },
+  );
   fetchMock.get(
     "path:/api/permissions/group/1",
     createMockGroup({ members: [] }),
@@ -169,6 +250,33 @@ const save = async () => {
     expect(screen.queryByText("Saving...")).not.toBeInTheDocument();
   });
 };
+
+const editQuery = async () => {
+  await userEvent.click(
+    await screen.findByRole("button", { name: /Edit query/ }),
+  );
+  return await screen.findByRole("dialog", { name: "Sandbox query" });
+};
+
+const addRowLimit = async (editor: HTMLElement) => {
+  await userEvent.click(
+    await within(editor).findByRole("button", { name: "Row limit" }),
+  );
+  await userEvent.type(
+    await within(editor).findByPlaceholderText("Enter a limit"),
+    "10",
+  );
+  await userEvent.tab();
+};
+
+const done = async () => {
+  await userEvent.click(screen.getByRole("button", { name: "Done" }));
+};
+
+const getCompileBodies = () =>
+  fetchMock.callHistory
+    .calls("path:/api/dataset/native")
+    .map((call): unknown => JSON.parse(String(call.options.body)));
 
 const getValidateBodies = () =>
   fetchMock.callHistory
@@ -319,7 +427,7 @@ describe("EditSandboxingModal", () => {
       });
     });
 
-    it("should show the source question of a sandbox query", async () => {
+    it("should show an MBQL sandbox query read-only, with its remappings, and never its source question", async () => {
       await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
 
       expect(
@@ -327,13 +435,30 @@ describe("EditSandboxingModal", () => {
           name: "Use a saved question to create a custom view for this table",
         }),
       ).toBeChecked();
-      expect(screen.getByTestId("custom-view-picker-button")).toHaveTextContent(
-        "sandbox question",
-      );
+      expect(
+        await screen.findByTestId("sandbox-query-notebook"),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("mapping-editor")).not.toBeInTheDocument();
+      expect(screen.getByText("foo")).toBeInTheDocument();
+      expect(
+        screen.getByText("rows returned by this sandbox's query"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/sandbox question/)).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
-    it("should edit the mappings of a sandbox query whose source question is gone", async () => {
+    it("should show a native sandbox query read-only as SQL, with its remappings", async () => {
+      await setup({ policy: NATIVE_POLICY });
+
+      expect(screen.getByTestId("sandbox-query-sql")).toHaveTextContent(
+        NATIVE_SQL,
+      );
+      expect(screen.getByText("state")).toBeInTheDocument();
+      expect(screen.getByText("foo")).toBeInTheDocument();
+      expect(screen.queryByTestId("mapping-editor")).not.toBeInTheDocument();
+    });
+
+    it("should edit the remappings beside the query and leave the stored query untouched", async () => {
       const { onSave } = await setup({
         policy: createMockGroupTableAccessPolicy({
           ...QUERY_POLICY,
@@ -341,11 +466,13 @@ describe("EditSandboxingModal", () => {
         }),
       });
 
-      expect(screen.getByTestId("mapping-editor")).toBeInTheDocument();
+      const editor = await editQuery();
+      expect(within(editor).getByTestId("mapping-editor")).toBeInTheDocument();
+      await userEvent.click(within(editor).getByLabelText("Remove mapping"));
+      await done();
 
-      await userEvent.click(screen.getByLabelText("Remove mapping"));
-      await save();
-
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(getValidateBodies()).toEqual([]);
       expect(onSave).toHaveBeenCalledWith({
         id: 1,
         attribute_remappings: {},
@@ -354,20 +481,134 @@ describe("EditSandboxingModal", () => {
       });
     });
 
-    it("should send neither policy form when only attribute mappings change", async () => {
-      const { onSave } = await setup({
-        shouldMockQuestions: true,
-        policy: QUERY_POLICY,
+    it("should validate and stage an edited query in the query form", async () => {
+      const { onSave } = await setup({ policy: QUERY_POLICY });
+
+      const editor = await editQuery();
+      await addRowLimit(editor);
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write).toMatchObject({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: QUERY_POLICY.attribute_remappings,
+      });
+      expect(write.dataset_query).toBeDefined();
+      expect(write.source_question_id).toBeUndefined();
+      expect(getValidateBodies()).toEqual([
+        { table_id: PEOPLE_ID, dataset_query: write.dataset_query },
+      ]);
+    });
+
+    it("should show a query over a native stage as compiled SQL, and not offer to edit it", async () => {
+      await setup({
+        policy: createMockGroupTableAccessPolicy({
+          ...QUERY_POLICY,
+          dataset_query: QUERY_OVER_NATIVE_STAGE,
+        }),
+        compiledSql: "SELECT * FROM (SELECT ID, STATE FROM PEOPLE)",
       });
 
-      await userEvent.click(screen.getByLabelText("Remove mapping"));
-      await save();
+      expect(
+        await screen.findByTestId("sandbox-query-compiled-sql"),
+      ).toHaveTextContent("SELECT * FROM (SELECT ID, STATE FROM PEOPLE)");
+      expect(screen.getByRole("button", { name: /Edit query/ })).toBeDisabled();
+      expect(
+        screen.getByText(
+          "This query builds on a native query, so it can’t be edited. Replace it with a new query instead.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("sandbox-query-notebook"),
+      ).not.toBeInTheDocument();
+      expect(getCompileBodies()).toMatchObject([
+        {
+          stages: [
+            {
+              "lib/stage-metadata": {
+                columns: [{ name: "ID" }, { name: "STATE" }],
+              },
+            },
+            { "lib/type": "mbql.stage/mbql" },
+          ],
+        },
+      ]);
+    });
 
-      expect(getValidateBodies()).toEqual([]);
-      expect(onSave).toHaveBeenCalledTimes(1);
+    it("should show why a query over a native stage cannot be compiled", async () => {
+      await setup({
+        policy: createMockGroupTableAccessPolicy({
+          ...QUERY_POLICY,
+          dataset_query: QUERY_OVER_NATIVE_STAGE,
+        }),
+        compileError: "Table PEOPLE not found",
+      });
+
+      expect(
+        await screen.findByText("Table PEOPLE not found"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Edit query/ })).toBeDisabled();
+    });
+
+    it("should keep the editor open and stage nothing when the query is refused", async () => {
+      const { onSave } = await setup({
+        policy: QUERY_POLICY,
+        validationError: "Cannot close the query",
+      });
+
+      const editor = await editQuery();
+      await addRowLimit(editor);
+      await done();
+
+      expect(
+        await within(editor).findByText("Cannot close the query"),
+      ).toBeInTheDocument();
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it("should stage nothing when the editor is cancelled", async () => {
+      const { onSave } = await setup({ policy: QUERY_POLICY });
+
+      const editor = await editQuery();
+      await userEvent.click(
+        within(editor).getByRole("button", { name: "Cancel" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Sandbox query" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(screen.getByTestId("sandbox-query-notebook")).toBeInTheDocument();
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it("should keep a staged query when reopened from an unsaved draft", async () => {
+      const { onSave } = await setup({
+        policy: ATTRIBUTE_ONLY_POLICY,
+        draft: {
+          id: 1,
+          table_id: PEOPLE_ID,
+          group_id: 1,
+          dataset_query: NATIVE_POLICY.dataset_query,
+          attribute_remappings: {},
+        },
+      });
+
+      expect(screen.getByTestId("sandbox-query-sql")).toHaveTextContent(
+        NATIVE_SQL,
+      );
+      await editQuery();
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
       expect(onSave).toHaveBeenCalledWith({
         id: 1,
         attribute_remappings: {},
+        dataset_query: NATIVE_POLICY.dataset_query,
         group_id: 1,
         table_id: PEOPLE_ID,
       });
@@ -449,13 +690,7 @@ describe("EditSandboxingModal", () => {
       const { onSave } = await setup({
         shouldMockQuestions: true,
         policy: ATTRIBUTE_ONLY_POLICY,
-        draft: {
-          id: 1,
-          table_id: PEOPLE_ID,
-          group_id: 1,
-          source_question_id: TEST_CARD.id,
-          attribute_remappings: {},
-        },
+        draft: PENDING_COPY_DRAFT,
       });
 
       expect(screen.getByTestId("custom-view-picker-button")).toHaveTextContent(
@@ -475,7 +710,11 @@ describe("EditSandboxingModal", () => {
 
     describe("selected question menu", () => {
       it("should allow opening the selected question in a new tab", async () => {
-        await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
+        await setup({
+          shouldMockQuestions: true,
+          policy: QUERY_POLICY,
+          draft: PENDING_COPY_DRAFT,
+        });
 
         await userEvent.click(screen.getByLabelText("Question options"));
 
@@ -487,7 +726,11 @@ describe("EditSandboxingModal", () => {
       });
 
       it("should allow choosing a different question from the menu", async () => {
-        await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
+        await setup({
+          shouldMockQuestions: true,
+          policy: QUERY_POLICY,
+          draft: PENDING_COPY_DRAFT,
+        });
 
         await userEvent.click(screen.getByLabelText("Question options"));
         await userEvent.click(
@@ -502,7 +745,11 @@ describe("EditSandboxingModal", () => {
       });
 
       it("should open the question picker when clicking the button outside the menu trigger", async () => {
-        await setup({ shouldMockQuestions: true, policy: QUERY_POLICY });
+        await setup({
+          shouldMockQuestions: true,
+          policy: QUERY_POLICY,
+          draft: PENDING_COPY_DRAFT,
+        });
 
         await userEvent.click(screen.getByTestId("custom-view-picker-button"));
 

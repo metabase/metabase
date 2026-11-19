@@ -1,0 +1,171 @@
+import { SAMPLE_DB_ID, USER_GROUPS } from "e2e/support/cypress_data";
+import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
+
+const { H } = cy;
+const { PRODUCTS, PRODUCTS_ID } = SAMPLE_DATABASE;
+const { ALL_USERS_GROUP, COLLECTION_GROUP } = USER_GROUPS;
+
+const VIEW_DATA_PERMISSION_INDEX = 0;
+
+type ProductRow = unknown[];
+
+const createSandbox = (policyForm: object) => {
+  cy.updatePermissionsGraph({
+    [COLLECTION_GROUP]: {
+      [SAMPLE_DB_ID]: {
+        "view-data": { PUBLIC: { [PRODUCTS_ID]: "sandboxed" } },
+        "create-queries": "query-builder",
+      },
+    },
+  });
+  cy.request("POST", "/api/mt/gtap", {
+    group_id: COLLECTION_GROUP,
+    table_id: PRODUCTS_ID,
+    attribute_remappings: {},
+    ...policyForm,
+  });
+};
+
+const openSandboxFromGrid = () => {
+  cy.visit(
+    `/admin/permissions/data/group/${COLLECTION_GROUP}/database/${SAMPLE_DB_ID}`,
+  );
+  H.modifyPermission("Orders", VIEW_DATA_PERMISSION_INDEX, "Blocked");
+  H.selectPermissionRow("Products", VIEW_DATA_PERMISSION_INDEX);
+  H.popover().findByText("Edit row and column security").click();
+};
+
+const editQuery = () => {
+  H.modal()
+    .button(/Edit query/)
+    .click();
+  cy.findByRole("dialog", { name: "Sandbox query" }).should("be.visible");
+  cy.findByTestId("admin-navbar").should("be.visible");
+};
+
+const finishEditing = () => {
+  cy.findByRole("dialog", { name: "Sandbox query" }).button("Done").click();
+  cy.findByRole("dialog", { name: "Sandbox query" }).should("not.exist");
+  H.assertPermissionForItem("Orders", VIEW_DATA_PERMISSION_INDEX, "Blocked");
+  H.savePermissions();
+};
+
+const sandboxedProductRows = () => {
+  cy.signIn("normal");
+  return cy
+    .request("POST", "/api/dataset", {
+      database: SAMPLE_DB_ID,
+      type: "query",
+      query: { "source-table": PRODUCTS_ID },
+    })
+    .then(
+      ({ body }: { body: { data: { rows: ProductRow[] } } }) => body.data.rows,
+    );
+};
+
+describe("admin > permissions > sandboxing > sandbox query editor", () => {
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+    H.activateToken("pro-self-hosted");
+    H.blockUserGroupPermissions(ALL_USERS_GROUP);
+  });
+
+  it("edits an MBQL sandbox query and stores it on Save changes", () => {
+    createSandbox({
+      dataset_query: {
+        database: SAMPLE_DB_ID,
+        type: "query",
+        query: {
+          "source-table": PRODUCTS_ID,
+          filter: ["=", ["field", PRODUCTS.CATEGORY, null], "Gizmo"],
+        },
+      },
+    });
+
+    openSandboxFromGrid();
+    H.modal().findByTestId("sandbox-query-notebook").should("be.visible");
+    editQuery();
+
+    cy.findByRole("dialog", { name: "Sandbox query" }).within(() => {
+      cy.button("Row limit").click();
+      cy.findByPlaceholderText("Enter a limit").type("3").blur();
+      cy.findByTestId("mapping-editor").should("be.visible");
+    });
+    finishEditing();
+
+    sandboxedProductRows().then((rows) => {
+      expect(rows).to.have.length(3);
+      rows.forEach((row) => expect(row[3]).to.eq("Gizmo"));
+    });
+  });
+
+  it("edits a native sandbox query without snippets and stores it on Save changes", () => {
+    createSandbox({
+      dataset_query: {
+        database: SAMPLE_DB_ID,
+        type: "native",
+        native: { query: "SELECT * FROM PRODUCTS WHERE CATEGORY = 'Gizmo'" },
+      },
+    });
+
+    openSandboxFromGrid();
+    H.modal()
+      .findByTestId("sandbox-query-sql")
+      .should("contain.text", "CATEGORY = 'Gizmo'");
+    editQuery();
+
+    cy.findByRole("dialog", { name: "Sandbox query" }).within(() => {
+      cy.findByLabelText("SQL Snippets").should("not.exist");
+      cy.findByLabelText("Variables").should("exist");
+    });
+    H.NativeEditor.clear().type(
+      "SELECT * FROM PRODUCTS WHERE CATEGORY = 'Widget'",
+    );
+    finishEditing();
+
+    sandboxedProductRows().then((rows) => {
+      expect(rows.length).to.be.greaterThan(0);
+      rows.forEach((row) => expect(row[3]).to.eq("Widget"));
+    });
+  });
+
+  it("shows a query over a native question as compiled SQL that cannot be edited", () => {
+    H.createNativeQuestion(
+      {
+        name: "Native products",
+        native: { query: "SELECT * FROM PRODUCTS WHERE CATEGORY = 'Gizmo'" },
+      },
+      { loadMetadata: true, wrapId: true, idAlias: "nativeQuestionId" },
+    );
+    cy.get<number>("@nativeQuestionId").then((nativeQuestionId) => {
+      H.createQuestion(
+        {
+          name: "Products on native products",
+          query: { "source-table": `card__${nativeQuestionId}`, limit: 1000 },
+        },
+        { loadMetadata: true, wrapId: true, idAlias: "questionId" },
+      );
+    });
+    cy.signInAsAdmin();
+    cy.get<number>("@questionId").then((questionId) =>
+      createSandbox({ source_question_id: questionId }),
+    );
+
+    cy.visit(
+      `/admin/permissions/data/group/${COLLECTION_GROUP}/database/${SAMPLE_DB_ID}`,
+    );
+    H.selectPermissionRow("Products", VIEW_DATA_PERMISSION_INDEX);
+    H.popover().findByText("Edit row and column security").click();
+
+    H.modal().within(() => {
+      cy.findByTestId("sandbox-query-compiled-sql")
+        .should("contain.text", "CATEGORY = 'Gizmo'")
+        .and("contain.text", "LIMIT");
+      cy.button(/Edit query/).should("be.disabled");
+      cy.findByText(
+        "This query builds on a native query, so it can’t be edited. Replace it with a new query instead.",
+      ).should("be.visible");
+    });
+  });
+});

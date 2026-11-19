@@ -1,6 +1,10 @@
 import * as Lib from "metabase-lib";
 
-import { SAMPLE_DATABASE, SAMPLE_METADATA } from "./test-helpers";
+import {
+  DEFAULT_TEST_QUERY,
+  SAMPLE_DATABASE,
+  SAMPLE_METADATA,
+} from "./test-helpers";
 
 describe("native query template tags", () => {
   let metadataProvider: Lib.MetadataProvider;
@@ -62,5 +66,33 @@ describe("native query template tags", () => {
     const retrievedTags = Lib.templateTags(queryWithTags);
 
     expect(retrievedTags[0].required).toBe(false);
+  });
+});
+
+describe("hasNativeStage", () => {
+  const metadataProvider = Lib.metadataProvider(
+    SAMPLE_DATABASE.id,
+    SAMPLE_METADATA,
+  );
+  const nativeQuery = Lib.nativeQuery(
+    SAMPLE_DATABASE.id,
+    metadataProvider,
+    "SELECT * FROM ORDERS",
+  );
+
+  it("should be true for a native query", () => {
+    expect(Lib.hasNativeStage(nativeQuery)).toBe(true);
+  });
+
+  it("should be true for MBQL stages over a native stage", () => {
+    expect(Lib.hasNativeStage(Lib.appendStage(nativeQuery))).toBe(true);
+  });
+
+  it("should be false for an MBQL query", () => {
+    expect(
+      Lib.hasNativeStage(
+        Lib.createTestQuery(metadataProvider, DEFAULT_TEST_QUERY),
+      ),
+    ).toBe(false);
   });
 });

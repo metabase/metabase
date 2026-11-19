@@ -42,6 +42,10 @@ export function rawNativeQuery(query: Query): string {
   return ML.raw_native_query(query);
 }
 
+export function hasNativeStage(query: Query): boolean {
+  return ML.has_native_stage(query);
+}
+
 export function withNativeQuery(query: Query, innerQuery: string): Query {
   return ML.with_native_query(query, innerQuery);
 }

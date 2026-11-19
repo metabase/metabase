@@ -18,16 +18,17 @@ import {
   QuestionPickerModal,
   getQuestionPickerValue,
 } from "metabase/common/components/Pickers/QuestionPicker";
-import { QuestionName } from "metabase/common/components/QuestionName";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import CS from "metabase/css/core/index.css";
+import { useMetadataProvider } from "metabase/metadata-store";
 import { QuestionLoader } from "metabase/questions/components/QuestionLoader";
 import {
   ActionIcon,
   Box,
   Button,
   Center,
+  Group,
   Icon,
   Loader,
   Menu,
@@ -44,10 +45,16 @@ import type {
   GroupTableAccessPolicyParams,
   PolicyQuestionSource,
 } from "metabase-enterprise/sandboxes/types";
-import { setsSandboxQuery } from "metabase-enterprise/sandboxes/utils";
+import {
+  getSandboxQuerySource,
+  isEditableSandboxQuery,
+  setsSandboxQuery,
+} from "metabase-enterprise/sandboxes/utils";
 import * as Lib from "metabase-lib";
 import type {
+  Card,
   CardId,
+  DatasetQuery,
   GroupId,
   GroupTableAccessPolicy,
   GroupTableAccessPolicyForm,
@@ -62,6 +69,8 @@ import {
   AttributeOptionsEmptyState,
   DataAttributeMappingEditor,
 } from "../AttributeMappingEditor";
+import { SandboxQueryEditor } from "../SandboxQueryEditor";
+import { SandboxQueryPreview } from "../SandboxQueryPreview";
 
 import S from "./EditSandboxingModal.module.css";
 
@@ -77,11 +86,14 @@ const hasSandboxQuery = (policy: GroupTableAccessPolicy | undefined) =>
 const isAttributeOnly = (policy: GroupTableAccessPolicy) =>
   !hasSandboxQuery(policy) && policy.conversion_state !== "failed";
 
+const getStagedQuery = (draft: GroupTableAccessPolicyWrite | undefined) =>
+  draft?.dataset_query ?? null;
+
 const getInitialMode = (
   policy: GroupTableAccessPolicy | undefined,
   draft: GroupTableAccessPolicyWrite | undefined,
 ): PolicyMode => {
-  if (draft?.source_question_id != null) {
+  if (draft?.source_question_id != null || getStagedQuery(draft) != null) {
     return "saved-question";
   }
   if (draft?.dataset_query === null) {
@@ -96,38 +108,55 @@ const getPolicyForm = (
   mode: PolicyMode,
   copiedQuestionId: CardId | null,
   policy: GroupTableAccessPolicy | undefined,
+  draft: GroupTableAccessPolicyWrite | undefined,
 ): GroupTableAccessPolicyForm => {
   if (mode === "saved-question") {
-    return copiedQuestionId != null
-      ? { source_question_id: copiedQuestionId }
-      : {};
+    if (copiedQuestionId != null) {
+      return { source_question_id: copiedQuestionId };
+    }
+    const stagedQuery = getStagedQuery(draft);
+    return stagedQuery != null ? { dataset_query: stagedQuery } : {};
   }
   return policy != null && isAttributeOnly(policy)
     ? {}
     : { dataset_query: null };
 };
 
+const getSandboxQuery = (
+  copiedQuestionId: CardId | null,
+  copiedQuestion: Card | undefined,
+  policy: GroupTableAccessPolicy | undefined,
+  draft: GroupTableAccessPolicyWrite | undefined,
+): DatasetQuery | null => {
+  if (copiedQuestionId != null) {
+    return copiedQuestion?.dataset_query ?? null;
+  }
+  return getStagedQuery(draft) ?? policy?.dataset_query ?? null;
+};
+
 const getTargetQuestionSource = (
   copiedQuestionId: CardId | null,
-  policy: GroupTableAccessPolicy | undefined,
+  sandboxQuery: DatasetQuery | null,
 ): PolicyQuestionSource | null => {
+  if (sandboxQuery != null) {
+    return getSandboxQuerySource(sandboxQuery);
+  }
   if (copiedQuestionId != null) {
     return { questionId: copiedQuestionId };
   }
-  if (policy?.dataset_query != null) {
-    return {
-      questionObject: {
-        display: "table",
-        dataset_query: policy.dataset_query,
-        visualization_settings: {},
-      },
-    };
-  }
-  if (policy?.source_question_id != null) {
-    return { questionId: policy.source_question_id };
-  }
   return null;
 };
+
+const isSameQuery = (
+  metadataProvider: Lib.MetadataProvider,
+  query: DatasetQuery,
+  otherQuery: DatasetQuery,
+) =>
+  query === otherQuery ||
+  _.isEqual(
+    Lib.toJsQuery(Lib.fromJsQuery(metadataProvider, query)),
+    Lib.toJsQuery(Lib.fromJsQuery(metadataProvider, otherQuery)),
+  );
 
 const getCompleteRemappings = (
   remappings: AttributeRemappingsDraft,
@@ -145,7 +174,11 @@ const isPolicyValid = (
   policy: GroupTableAccessPolicy | undefined,
 ) => {
   if (mode === "saved-question") {
-    return write.source_question_id != null || hasSandboxQuery(policy);
+    return (
+      write.source_question_id != null ||
+      write.dataset_query != null ||
+      hasSandboxQuery(policy)
+    );
   }
 
   return Object.entries(write.attribute_remappings).length > 0;
@@ -158,6 +191,7 @@ export interface EditSandboxingModalProps {
   params: GroupTableAccessPolicyParams;
   onCancel: () => void;
   onSave: (write: GroupTableAccessPolicyWrite) => void;
+  onEditingChange?: (isEditing: boolean) => void;
 }
 
 const EditSandboxingModal = ({
@@ -167,6 +201,7 @@ const EditSandboxingModal = ({
   params,
   onCancel,
   onSave,
+  onEditingChange,
 }: EditSandboxingModalProps) => {
   const [mode, setMode] = useState<PolicyMode>(() =>
     getInitialMode(policy, draft),
@@ -178,25 +213,20 @@ const EditSandboxingModal = ({
     useState<AttributeRemappingsDraft>(
       () => (draft ?? policy)?.attribute_remappings ?? { "": null },
     );
+  const [editorQuery, setEditorQuery] = useState<DatasetQuery | null>(null);
   const shouldUseSavedQuestion = mode === "saved-question";
-  const questionId = shouldUseSavedQuestion
-    ? (copiedQuestionId ?? policy?.source_question_id ?? null)
-    : null;
-  const targetQuestionSource = useMemo(
-    () =>
-      shouldUseSavedQuestion
-        ? getTargetQuestionSource(copiedQuestionId, policy)
-        : null,
-    [shouldUseSavedQuestion, copiedQuestionId, policy],
-  );
+  const questionId = shouldUseSavedQuestion ? copiedQuestionId : null;
 
   const policyId = policy?.id ?? draft?.id;
-  const write: GroupTableAccessPolicyWrite = {
+  const writeTarget = {
     ...(policyId != null && { id: policyId }),
     table_id: parseInt(String(params.tableId)),
     group_id: parseInt(String(params.groupId)),
+  };
+  const write: GroupTableAccessPolicyWrite = {
+    ...writeTarget,
     attribute_remappings: getCompleteRemappings(attributeRemappings),
-    ...getPolicyForm(mode, copiedQuestionId, policy),
+    ...getPolicyForm(mode, copiedQuestionId, policy, draft),
   };
   const isValid = isPolicyValid(write, mode, policy);
 
@@ -238,6 +268,60 @@ const EditSandboxingModal = ({
   const hasSavedQuestionSandboxingFeature = policyTable?.db?.features?.includes(
     "saved-question-sandboxing",
   );
+
+  const metadataProvider = useMetadataProvider(policyTable?.db_id ?? null);
+  const sandboxQuery = shouldUseSavedQuestion
+    ? getSandboxQuery(copiedQuestionId, policyCard, policy, draft)
+    : null;
+  const isSandboxQueryEditable = useMemo(
+    () =>
+      sandboxQuery == null ||
+      isEditableSandboxQuery(Lib.fromJsQuery(metadataProvider, sandboxQuery)),
+    [metadataProvider, sandboxQuery],
+  );
+  const targetQuestionSource = useMemo(
+    () =>
+      shouldUseSavedQuestion
+        ? getTargetQuestionSource(copiedQuestionId, sandboxQuery)
+        : null,
+    [shouldUseSavedQuestion, copiedQuestionId, sandboxQuery],
+  );
+
+  const openEditor = (query: DatasetQuery) => {
+    setEditorQuery(query);
+    onEditingChange?.(true);
+  };
+
+  const closeEditor = () => {
+    setEditorQuery(null);
+    onEditingChange?.(false);
+  };
+
+  const stageEditedQuery = async (
+    query: DatasetQuery,
+    remappings: AttributeRemappingsDraft,
+  ) => {
+    const isEdited =
+      sandboxQuery == null ||
+      !isSameQuery(metadataProvider, query, sandboxQuery);
+    const policyForm: GroupTableAccessPolicyForm = isEdited
+      ? { dataset_query: query }
+      : getPolicyForm(mode, copiedQuestionId, policy, draft);
+    if (
+      policyForm.dataset_query != null ||
+      policyForm.source_question_id != null
+    ) {
+      await validatePolicy({
+        table_id: writeTarget.table_id,
+        ...policyForm,
+      }).unwrap();
+    }
+    onSave({
+      ...writeTarget,
+      attribute_remappings: getCompleteRemappings(remappings),
+      ...policyForm,
+    });
+  };
 
   if (loadingCard || loadingTable) {
     return (
@@ -364,36 +448,48 @@ const EditSandboxingModal = ({
             )}
           </div>
         )}
-        {(!shouldUseSavedQuestion || targetQuestionSource != null) &&
+        {sandboxQuery != null && policyTable != null && (
+          <Stack gap="sm">
+            <Group justify="space-between">
+              <Text fw="bold">{t`Sandbox query`}</Text>
+              <Button
+                size="compact-sm"
+                leftSection={<Icon name="pencil" />}
+                disabled={!isSandboxQueryEditable}
+                onClick={() => openEditor(sandboxQuery)}
+              >
+                {t`Edit query`}
+              </Button>
+            </Group>
+            {!isSandboxQueryEditable && (
+              <Text size="sm" c="text-secondary">
+                {t`This query builds on a native query, so it can’t be edited. Replace it with a new query instead.`}
+              </Text>
+            )}
+            <SandboxQueryPreview
+              databaseId={policyTable.db_id}
+              query={sandboxQuery}
+            />
+          </Stack>
+        )}
+        {!shouldUseSavedQuestion &&
           (hasAttributesOptions || hasValidMappings ? (
-            <div>
-              {shouldUseSavedQuestion && (
-                <div className={CS.pb2}>
-                  {t`You can optionally add additional filters here based on user attributes. These filters will be applied on top of any filters that are already in this saved question.`}
-                </div>
-              )}
-              <DataAttributeMappingEditor
-                value={attributeRemappings}
-                policyTable={policyTable}
-                onChange={setAttributeRemappings}
-                shouldUseSavedQuestion={shouldUseSavedQuestion}
-                questionSource={targetQuestionSource}
-                attributesOptions={remainingAttributesOptions}
-              />
-            </div>
+            <DataAttributeMappingEditor
+              value={attributeRemappings}
+              policyTable={policyTable}
+              onChange={setAttributeRemappings}
+              shouldUseSavedQuestion={false}
+              questionSource={null}
+              attributesOptions={remainingAttributesOptions}
+            />
           ) : (
             <AttributeOptionsEmptyState
-              title={
-                shouldUseSavedQuestion
-                  ? t`To add additional filters, your users need to have some attributes`
-                  : t`For this option to work, your users need to have some attributes`
-              }
+              title={t`For this option to work, your users need to have some attributes`}
             />
           ))}
         {isValid && (
           <PolicySummary
             write={write}
-            questionId={questionId}
             questionSource={targetQuestionSource}
             policyTable={policyTable}
           />
@@ -415,6 +511,16 @@ const EditSandboxingModal = ({
           {t`Save`}
         </ActionButton>
       </Modal.Footer>
+      {editorQuery != null && policyTable != null && (
+        <SandboxQueryEditor
+          query={editorQuery}
+          remappings={attributeRemappings}
+          attributes={attributes}
+          policyTable={policyTable}
+          onCancel={closeEditor}
+          onDone={stageEditedQuery}
+        />
+      )}
     </>
   );
 };
@@ -441,14 +547,12 @@ const PermissionsGroupName = ({ groupId }: { groupId: GroupId }) => {
 
 interface PolicySummaryProps {
   write: GroupTableAccessPolicyWrite;
-  questionId: CardId | null;
   questionSource: PolicyQuestionSource | null;
   policyTable: Table | undefined;
 }
 
 const PolicySummary = ({
   write,
-  questionId,
   questionSource,
   policyTable,
 }: PolicySummaryProps) => {
@@ -473,17 +577,11 @@ const PolicySummary = ({
       <SummaryRow
         icon="table"
         content={
-          questionId != null
-            ? jt`rows in the ${(
-                <strong key="question-name">
-                  <QuestionName id={questionId} />
-                </strong>
-              )} question`
-            : questionSource?.questionObject != null
-              ? t`rows returned by this sandbox's query`
-              : jt`rows in the ${(
-                  <strong key="table-name">{tc(getName(policyTable))}</strong>
-                )} table`
+          questionSource != null
+            ? t`rows returned by this sandbox's query`
+            : jt`rows in the ${(
+                <strong key="table-name">{tc(getName(policyTable))}</strong>
+              )} table`
         }
       />
       {Object.entries(write.attribute_remappings).map(

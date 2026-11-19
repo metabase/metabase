@@ -2073,6 +2073,13 @@
   [a-query]
   (lib.core/raw-native-query a-query))
 
+(defn ^:export has-native-stage
+  "Whether any stage of `a-query`, including the stages of its joins, is native.
+
+  > **Code health:** Healthy"
+  [a-query]
+  (lib.core/any-native-stage? a-query))
+
 (defn ^:export template-tags
   "Returns the template tags for the native first stage of `a-query`, as a JS array of tags.
 

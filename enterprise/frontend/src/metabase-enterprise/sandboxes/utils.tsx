@@ -2,16 +2,20 @@ import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { Group, Icon, type SelectProps, Tooltip } from "metabase/ui";
+import * as Lib from "metabase-lib";
 import type {
+  DatasetQuery,
   GroupTableAccessPolicyWrite,
   StructuredUserAttributes,
   Tenant,
 } from "metabase-types/api";
 
 import type {
+  AttributeRemappingsDraft,
   GroupTableAccessPolicyParams,
   MappingEditorEntry,
   MappingType,
+  PolicyQuestionSource,
 } from "./types";
 
 const TENANT_SLUG_ATTRIBUTE = "@tenant.slug";
@@ -35,6 +39,23 @@ export const getPolicyKey = (
 
 export const setsSandboxQuery = (write: GroupTableAccessPolicyWrite) =>
   write.source_question_id !== undefined || write.dataset_query !== undefined;
+
+export const getSandboxQuerySource = (
+  query: DatasetQuery,
+): PolicyQuestionSource => ({
+  questionObject: {
+    display: "table",
+    dataset_query: query,
+    visualization_settings: {},
+  },
+});
+
+/** A query with a native stage under MBQL steps, or in a join, is shown compiled and is not edited. */
+export const isEditableSandboxQuery = (query: Lib.Query) =>
+  !Lib.hasNativeStage(query) || Lib.stageCount(query) === 1;
+
+export const hasAnyRemapping = (remappings: AttributeRemappingsDraft) =>
+  Object.keys(remappings).some((attribute) => attribute !== "");
 
 export const renderUserAttributesForSelect: SelectProps["renderOption"] = ({
   option,

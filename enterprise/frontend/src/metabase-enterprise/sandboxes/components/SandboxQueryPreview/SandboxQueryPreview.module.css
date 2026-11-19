@@ -1,0 +1,11 @@
+.sql {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.notebook {
+  height: 18rem;
+  border: 1px solid var(--mb-color-border);
+  overflow: auto;
+}
