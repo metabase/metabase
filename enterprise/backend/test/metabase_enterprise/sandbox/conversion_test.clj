@@ -9,6 +9,7 @@
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.data-permissions :as data-perms]
@@ -165,6 +166,21 @@
                                                      :visualization_settings {}
                                                      :dataset_query          (id-above-query 95)})
                 sandbox-id    (card-sandbox! group card-id)]
+            (conversion/convert-card-sandboxes!)
+            (is (=? {:conversion_state :failed, :card_id card-id, :dataset_query nil}
+                    (t2/select-one :model/Sandbox :id sandbox-id)))
+            (testing "a query on its table as a sandboxed user errors"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"could not be converted" (venues-rows))))))))))
+
+(deftest card-on-another-database-fails-conversion-test
+  (testing "A sandbox whose card is on a different database from its table fails conversion"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (mt/with-temp [:model/Database {db-id :id}   {:engine :h2}
+                       :model/Card     {card-id :id} {:dataset_query (lib/native-query
+                                                                      (lib-be/application-database-metadata-provider db-id)
+                                                                      "SELECT 1 AS ID")}]
+          (let [sandbox-id (card-sandbox! group card-id)]
             (conversion/convert-card-sandboxes!)
             (is (=? {:conversion_state :failed, :card_id card-id, :dataset_query nil}
                     (t2/select-one :model/Sandbox :id sandbox-id)))

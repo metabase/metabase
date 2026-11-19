@@ -15,8 +15,11 @@
   (when-not (sandbox.db/default-worktree-cards-exist? [card_id])
     (throw (ex-info "The card is not of the default worktree." {:card-id card_id})))
   (let [card            (get (request/as-admin (sandbox.db/cards-by-id #{card_id})) card_id)
-        mp              (lib-be/application-database-metadata-provider
-                         (get (sandbox.db/table-database-ids [table_id]) table_id))
+        db-id           (get (sandbox.db/table-database-ids [table_id]) table_id)
+        _               (when-not (= db-id (:database_id card))
+                          (throw (ex-info "The card is on a different database from the table it sandboxes."
+                                          {:card-database (:database_id card), :table-database db-id})))
+        mp              (lib-be/application-database-metadata-provider db-id)
         {closed :query} (closed-query/close (lib-be/normalize-query mp (:dataset_query card) {:strict? true}))]
     (sandbox/update-sandboxes! [{:id               id
                                  :dataset_query    closed
