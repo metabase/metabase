@@ -31,6 +31,7 @@ type NativeQuerySidebarProps = {
   parameterValues: Record<string, RowValue>;
   setParameterValues: (newParameterValues: Record<string, RowValue>) => void;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
   canUseSampleDatabase?: boolean;
   templateTagsSidebar: ComponentType<TemplateTagsSidebarProps>;
 };
@@ -131,6 +132,7 @@ function QueryTemplateTagsSidebar({
   setParameterValues,
   parameterValues,
   parametersAreUserVisible,
+  parametersCanBeRequired,
   onChangeQuery,
   canUseSampleDatabase,
 }: NativeQuerySidebarProps) {
@@ -140,6 +142,7 @@ function QueryTemplateTagsSidebar({
       query={query}
       parameterValues={parameterValues}
       parametersAreUserVisible={parametersAreUserVisible}
+      parametersCanBeRequired={parametersCanBeRequired}
       canUseSampleDatabase={canUseSampleDatabase}
       onChangeQuery={onChangeQuery}
       setParameterValues={setParameterValues}

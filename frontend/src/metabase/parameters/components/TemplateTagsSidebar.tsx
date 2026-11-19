@@ -16,6 +16,7 @@ export function TemplateTagsSidebar({
   setParameterValues,
   parameterValues,
   parametersAreUserVisible,
+  parametersCanBeRequired,
   onChangeQuery,
   canUseSampleDatabase,
 }: TemplateTagsSidebarProps) {
@@ -58,6 +59,7 @@ export function TemplateTagsSidebar({
       setQuery={commitQuery}
       getEmbeddedParameterVisibility={VISIBILITY_ALWAYS_ENABLED}
       parametersAreUserVisible={parametersAreUserVisible}
+      parametersCanBeRequired={parametersCanBeRequired}
     />
   );
 }

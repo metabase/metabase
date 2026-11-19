@@ -77,6 +77,7 @@ type QueryEditorBodyProps = {
   hideRunButton?: boolean;
   hidePreview?: boolean;
   hidePreviewQueryButton?: boolean;
+  hideSnippets?: boolean;
   topBarInnerContent?: ReactNode;
   availableHeight?: number;
 };
@@ -116,6 +117,7 @@ export function QueryEditorBody({
   hideRunButton,
   hidePreview,
   hidePreviewQueryButton,
+  hideSnippets,
   topBarInnerContent,
   availableHeight,
 }: QueryEditorBodyProps) {
@@ -205,6 +207,7 @@ export function QueryEditorBody({
             features={{
               ...NATIVE_EDITOR_SIDEBAR_FEATURES,
               previewQuery: !hidePreviewQueryButton,
+              snippets: !hideSnippets,
             }}
           />
           <NativeQueryEditor.VisibilityToggler />

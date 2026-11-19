@@ -36,6 +36,7 @@ export type QueryEditorProps = {
   height?: string | number;
   extraEditorButton?: ReactNode;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
   parametersList: ReactNode;
   templateTagsSidebar: ComponentType<TemplateTagsSidebarProps>;
 };
@@ -52,6 +53,7 @@ export function QueryEditor({
   height = "100%",
   extraEditorButton,
   parametersAreUserVisible = true,
+  parametersCanBeRequired = true,
   parametersList,
   templateTagsSidebar,
 }: QueryEditorProps) {
@@ -149,6 +151,7 @@ export function QueryEditor({
             hideRunButton={uiOptions?.hideRunButton}
             hidePreview={uiOptions?.hidePreview}
             hidePreviewQueryButton={uiOptions?.hidePreviewQueryButton}
+            hideSnippets={uiOptions?.hideSnippets}
             onBlur={onBlur}
             topBarInnerContent={topBarInnerContent}
             extraButton={extraEditorButton}
@@ -195,6 +198,7 @@ export function QueryEditor({
             }
             onChangeQuery={onChangeQuery}
             parametersAreUserVisible={parametersAreUserVisible}
+            parametersCanBeRequired={parametersCanBeRequired}
             canUseSampleDatabase={uiOptions?.canUseSampleDatabase}
             templateTagsSidebar={templateTagsSidebar}
           />
