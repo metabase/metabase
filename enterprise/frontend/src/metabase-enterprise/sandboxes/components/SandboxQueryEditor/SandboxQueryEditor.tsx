@@ -76,6 +76,7 @@ export type SandboxQueryEditorProps = {
     query: DatasetQuery,
     remappings: AttributeRemappingsDraft,
   ) => Promise<void>;
+  doneErrorTitle?: string;
 };
 
 export function SandboxQueryEditor({
@@ -85,6 +86,7 @@ export function SandboxQueryEditor({
   policyTable,
   onCancel,
   onDone,
+  doneErrorTitle,
 }: SandboxQueryEditorProps) {
   const metadataProvider = useMetadataProvider(policyTable.db_id);
   const [query, setQuery] = useState(initialQuery);
@@ -92,6 +94,7 @@ export function SandboxQueryEditor({
   const [uiState, setUiState] = useState(getInitialUiState);
   const [isDone, setIsDone] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [errorTitle, setErrorTitle] = useState<string>();
 
   const libQuery = useMemo(
     () => Lib.fromJsQuery(metadataProvider, query),
@@ -114,6 +117,7 @@ export function SandboxQueryEditor({
     attributes.length > 0 || hasAnyRemapping(remappings);
 
   const handleDone = async () => {
+    setErrorTitle(undefined);
     if (hasRemappingWithoutTarget(effectiveRemappings)) {
       setError(
         t`Each attribute remapping needs a target. Pick one, or remove the remapping.`,
@@ -126,6 +130,7 @@ export function SandboxQueryEditor({
       await onDone(query, effectiveRemappings);
     } catch (doneError) {
       setError(doneError);
+      setErrorTitle(doneErrorTitle);
       setIsDone(false);
     }
   };
@@ -152,7 +157,11 @@ export function SandboxQueryEditor({
         </Group>
         {error != null && (
           <Box px="lg" pt="md">
-            <Alert color="error" icon={<Icon name="warning" />}>
+            <Alert
+              color="error"
+              icon={<Icon name="warning" />}
+              title={errorTitle}
+            >
               {getErrorMessage(error, t`This query can’t be used.`)}
             </Alert>
           </Box>

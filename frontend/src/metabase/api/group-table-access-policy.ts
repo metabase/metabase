@@ -5,6 +5,7 @@ import type {
   GroupTableAccessPolicyForm,
   ListFailedSandboxesRequest,
   ListFailedSandboxesResponse,
+  SandboxConversionFailure,
   TableId,
 } from "metabase-types/api";
 
@@ -50,6 +51,16 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
       }),
       providesTags: () => [listTag("group-table-access-policy")],
     }),
+    getSandboxConversionFailure: builder.query<
+      SandboxConversionFailure,
+      number
+    >({
+      query: (id) => ({
+        method: "GET",
+        url: `/api/mt/gtap/${id}/failure`,
+      }),
+      providesTags: () => [listTag("group-table-access-policy")],
+    }),
     validateGroupTableAccessPolicy: builder.mutation<
       void,
       { table_id: TableId } & GroupTableAccessPolicyForm
@@ -77,6 +88,7 @@ export const {
   useListGroupTableAccessPoliciesQuery,
   useGetGroupTableAccessPolicyQuery,
   useListFailedSandboxesQuery,
+  useGetSandboxConversionFailureQuery,
   useValidateGroupTableAccessPolicyMutation,
   useCloseGroupTableAccessPolicyMutation,
 } = groupTableAccessPolicyApi;

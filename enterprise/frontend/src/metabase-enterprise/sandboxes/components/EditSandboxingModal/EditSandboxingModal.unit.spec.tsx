@@ -30,6 +30,7 @@ import type {
   DatasetQuery,
   GroupTableAccessPolicy,
   GroupTableAccessPolicyWrite,
+  SandboxConversionFailure,
 } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
@@ -178,6 +179,26 @@ const ATTRIBUTE_ONLY_POLICY = createMockGroupTableAccessPolicy({
   },
 });
 
+const FAILED_POLICY = createMockGroupTableAccessPolicy({
+  id: 1,
+  table_id: PEOPLE_ID,
+  group_id: 1,
+  source_question_id: TEST_CARD.id,
+  dataset_query: null,
+  conversion_state: "failed",
+  permission_id: 50,
+  attribute_remappings: NATIVE_POLICY.attribute_remappings,
+});
+
+const OLD_QUESTION = {
+  id: TEST_CARD.id,
+  name: "Customers by state",
+  dataset_query: checkNotNull(NATIVE_POLICY.dataset_query),
+};
+
+const FAILURE_LEAD =
+  "Sandboxes now hold their own queries, rather than using a card's query. An error occurred during query conversion for this sandbox.";
+
 interface SetupOpts {
   shouldMockQuestions?: boolean;
   policy?: GroupTableAccessPolicy;
@@ -188,6 +209,7 @@ interface SetupOpts {
   compileError?: string;
   closeResponse?: CloseGroupTableAccessPolicyResponse;
   otherDatabases?: Database[];
+  failure?: SandboxConversionFailure;
 }
 
 const setup = async ({
@@ -200,6 +222,7 @@ const setup = async ({
   compileError,
   closeResponse = { status: "closed", dataset_query: COPIED_NATIVE_QUERY },
   otherDatabases = [],
+  failure,
 }: SetupOpts = {}) => {
   mockGetBoundingClientRect();
   const database = createSampleDatabase({ features: features });
@@ -231,8 +254,11 @@ const setup = async ({
   );
   fetchMock.get(
     "path:/api/permissions/group/1",
-    createMockGroup({ members: [] }),
+    createMockGroup({ name: "Sales", members: [] }),
   );
+  if (failure != null) {
+    fetchMock.get("path:/api/mt/gtap/1/failure", { body: failure });
+  }
 
   if (shouldMockQuestions) {
     fetchMock.get("path:/api/collection/root/items", {
@@ -1163,6 +1189,180 @@ describe("EditSandboxingModal", () => {
         dataset_query: COPIED_NATIVE_QUERY,
         source_question_id: TEST_CARD.id,
       });
+    });
+  });
+  describe("failed conversion", () => {
+    const findAlert = async () =>
+      await screen.findByRole("alert", { name: "Sales can’t see People" });
+
+    it("should say the old question would close now, and offer to review it", async () => {
+      await setup({
+        policy: FAILED_POLICY,
+        failure: { status: "closes", source_question: OLD_QUESTION },
+      });
+
+      const alert = await findAlert();
+      expect(within(alert).getByText(FAILURE_LEAD)).toBeInTheDocument();
+      expect(
+        within(alert).getByText(
+          "Members of Sales are blocked from People until you give this sandbox a query again.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        await within(alert).findByText(
+          "Whatever stopped the conversion has since been fixed: the question this sandbox used, “Customers by state”, would work as it is now.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(alert).getByText("Open the old query, check it, and save."),
+      ).toBeInTheDocument();
+      expect(
+        within(alert).getByText(
+          "Opening the old query keeps this sandbox’s attribute remappings. A new query starts without them.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(alert).getByRole("button", { name: "Review the old query" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should say the old question was deleted, and offer no repair", async () => {
+      await setup({ policy: FAILED_POLICY, failure: { status: "deleted" } });
+
+      const alert = await findAlert();
+      expect(
+        await within(alert).findByText(
+          "The question this sandbox used has since been deleted.",
+        ),
+      ).toBeInTheDocument();
+      expect(within(alert).getByText("Write a new query.")).toBeInTheDocument();
+      expect(
+        within(alert).getByText(
+          "A new query starts without this sandbox’s attribute remappings.",
+        ),
+      ).toBeInTheDocument();
+      expect(within(alert).queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("should carry the backend's refusal, and offer to fix the old query", async () => {
+      await setup({
+        policy: FAILED_POLICY,
+        failure: {
+          status: "refused",
+          message:
+            "Cannot close the query: the segment with ID 3 does not exist.",
+          source_question: OLD_QUESTION,
+        },
+      });
+
+      const alert = await findAlert();
+      expect(
+        await within(alert).findByText(
+          "The question this sandbox used, “Customers by state”, can’t be used as a sandbox query. Error details: “Cannot close the query: the segment with ID 3 does not exist.”",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(alert).getByText("Change the query, or write a new one."),
+      ).toBeInTheDocument();
+      expect(
+        within(alert).getByRole("button", { name: "Fix the old query" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should not show the remappings while the sandbox has no query", async () => {
+      await setup({
+        policy: FAILED_POLICY,
+        failure: { status: "closes", source_question: OLD_QUESTION },
+      });
+
+      await findAlert();
+      expect(screen.queryByText("Summary")).not.toBeInTheDocument();
+      expect(screen.queryByText("foo")).not.toBeInTheDocument();
+    });
+
+    it("should open the old query unclosed with the remappings, and stage it once it closes", async () => {
+      const { onSave } = await setup({
+        policy: FAILED_POLICY,
+        failure: { status: "closes", source_question: OLD_QUESTION },
+        closeResponse: { status: "closed", dataset_query: COPIED_NATIVE_QUERY },
+      });
+
+      const alert = await findAlert();
+      await userEvent.click(
+        await within(alert).findByRole("button", {
+          name: "Review the old query",
+        }),
+      );
+      const editor = await screen.findByRole("dialog", {
+        name: "Sandbox query",
+      });
+      expect(getSqlTextbox(editor)).toHaveValue(NATIVE_SQL);
+      expect(await within(editor).findByText("State")).toBeInTheDocument();
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(getCloseBodies()).toEqual([
+        { table_id: PEOPLE_ID, dataset_query: OLD_QUESTION.dataset_query },
+      ]);
+      expect(onSave).toHaveBeenCalledWith({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: NATIVE_POLICY.attribute_remappings,
+        dataset_query: COPIED_NATIVE_QUERY,
+      });
+    });
+
+    it("should show a refusal above the repair editor and stage nothing", async () => {
+      const { onSave } = await setup({
+        policy: FAILED_POLICY,
+        failure: {
+          status: "refused",
+          message: "old refusal",
+          source_question: OLD_QUESTION,
+        },
+        closeResponse: { status: "refused", message: "still refused" },
+      });
+
+      await userEvent.click(
+        await within(await findAlert()).findByRole("button", {
+          name: "Fix the old query",
+        }),
+      );
+      const editor = await screen.findByRole("dialog", {
+        name: "Sandbox query",
+      });
+      await done();
+
+      const refusal = await within(editor).findByRole("alert", {
+        name: "This query can’t be saved as a sandbox query yet",
+      });
+      expect(refusal).toHaveTextContent(
+        "This query can’t be used as a sandbox query. Error details: “still refused” Change the query, or write a new one.",
+      );
+      expect(onSave).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("dialog", { name: "Sandbox query" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should start a new query without the remappings", async () => {
+      const { onSave } = await setup({
+        policy: FAILED_POLICY,
+        failure: { status: "deleted" },
+      });
+
+      await findAlert();
+      const editor = await startNewQuery("Use a native query");
+      await typeSql(editor, "SELECT * FROM PEOPLE");
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write).toMatchObject({ id: 1, attribute_remappings: {} });
+      expect(Lib.rawNativeQuery(getStagedQuery(write))).toBe(
+        "SELECT * FROM PEOPLE",
+      );
     });
   });
 });

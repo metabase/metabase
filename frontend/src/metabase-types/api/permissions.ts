@@ -202,6 +202,21 @@ export type FailedSandbox = {
   schema: SchemaName | null;
 };
 
+export type SandboxSourceQuestion = {
+  id: CardId;
+  name: string;
+  dataset_query: DatasetQuery;
+};
+
+export type SandboxConversionFailure =
+  | { status: "closes"; source_question: SandboxSourceQuestion }
+  | {
+      status: "refused";
+      message: string;
+      source_question: SandboxSourceQuestion;
+    }
+  | { status: "deleted" };
+
 export type ListFailedSandboxesRequest = {
   limit?: number;
 };

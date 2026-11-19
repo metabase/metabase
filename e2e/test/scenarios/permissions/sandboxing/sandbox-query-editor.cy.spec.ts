@@ -296,4 +296,54 @@ describe("admin > permissions > sandboxing > sandbox query editor", () => {
       rows.forEach((row) => expect(row[3]).to.eq("Gizmo"));
     });
   });
+
+  it("repairs a failed-conversion sandbox from its old question's query and stores it on Save changes", () => {
+    // A failed conversion only happens at startup, so the sandbox reads are stubbed to show one.
+    createSandbox({
+      dataset_query: {
+        database: SAMPLE_DB_ID,
+        type: "native",
+        native: { query: "SELECT * FROM PRODUCTS WHERE CATEGORY = 'Widget'" },
+      },
+    });
+    H.createNativeQuestion({
+      name: "Gizmo products",
+      native: { query: "SELECT * FROM PRODUCTS WHERE CATEGORY = 'Gizmo'" },
+    }).then(({ body: question }) => {
+      cy.intercept("GET", "/api/mt/gtap?*", (request) => {
+        request.continue((response) => {
+          response.body = {
+            ...response.body,
+            conversion_state: "failed",
+            dataset_query: null,
+          };
+        });
+      });
+      cy.intercept("GET", "/api/mt/gtap/*/failure", {
+        status: "refused",
+        message: "Cannot close the query: the snippet “gone” does not exist.",
+        source_question: {
+          id: question.id,
+          name: question.name,
+          dataset_query: question.dataset_query,
+        },
+      });
+    });
+
+    openSandboxFromGrid();
+    H.modal()
+      .findByRole("alert", { name: "collection can’t see Products" })
+      .within(() => {
+        cy.findByText(/“Gizmo products”, can’t be used as a sandbox query/);
+        cy.button("Fix the old query").click();
+      });
+    cy.findByRole("dialog", { name: "Sandbox query" }).should("be.visible");
+    H.NativeEditor.get().should("contain.text", "CATEGORY = 'Gizmo'");
+    finishEditing();
+
+    sandboxedProductRows().then((rows) => {
+      expect(rows.length).to.be.greaterThan(0);
+      rows.forEach((row) => expect(row[3]).to.eq("Gizmo"));
+    });
+  });
 });

@@ -6,8 +6,10 @@ import { c, jt, t } from "ttag";
 import _ from "underscore";
 
 import {
+  skipToken,
   useCloseGroupTableAccessPolicyMutation,
   useGetPermissionsGroupQuery,
+  useGetSandboxConversionFailureQuery,
   useGetTableQuery,
   useValidateGroupTableAccessPolicyMutation,
 } from "metabase/api";
@@ -65,6 +67,8 @@ import {
 } from "../AttributeMappingEditor";
 import { SandboxQueryEditor } from "../SandboxQueryEditor";
 import { SandboxQueryPreview } from "../SandboxQueryPreview";
+
+import { FailedConversionAlert } from "./FailedConversionAlert";
 
 const POLICY_MODES = ["column", "saved-question"] as const;
 type PolicyMode = (typeof POLICY_MODES)[number];
@@ -179,6 +183,7 @@ type EditorStart = {
   query: DatasetQuery;
   remappings: AttributeRemappingsDraft;
   isNew: boolean;
+  isRepair?: boolean;
 };
 
 export interface EditSandboxingModalProps {
@@ -275,6 +280,14 @@ const EditSandboxingModal = ({
     "saved-question-sandboxing",
   );
 
+  const isFailedConversion = policy?.conversion_state === "failed";
+  const { data: conversionFailure } = useGetSandboxConversionFailureQuery(
+    isFailedConversion ? policy.id : skipToken,
+    { refetchOnMountOrArgChange: true },
+  );
+  const { data: group } = useGetPermissionsGroupQuery(write.group_id);
+  const tc = useTranslateContent();
+
   const metadataProvider = useMetadataProvider(policyTable?.db_id ?? null);
   const sandboxQuery = shouldUseSavedQuestion
     ? getSandboxQuery(copy, policy, draft)
@@ -304,6 +317,37 @@ const EditSandboxingModal = ({
   const closeEditor = () => {
     setEditorStart(null);
     onEditingChange?.(false);
+  };
+
+  const openRepairEditor = () => {
+    if (conversionFailure != null && "source_question" in conversionFailure) {
+      openEditor({
+        query: conversionFailure.source_question.dataset_query,
+        remappings: attributeRemappings,
+        isNew: true,
+        isRepair: true,
+      });
+    }
+  };
+
+  const stageRepairedQuery = async (
+    query: DatasetQuery,
+    remappings: AttributeRemappingsDraft,
+  ) => {
+    const result = await closeSandboxQuery({
+      table_id: writeTarget.table_id,
+      dataset_query: query,
+    }).unwrap();
+    if (result.status === "refused") {
+      throw new Error(
+        t`This query can’t be used as a sandbox query. Error details: “${result.message}” Change the query, or write a new one.`,
+      );
+    }
+    onSave({
+      ...writeTarget,
+      attribute_remappings: getCompleteRemappings(remappings),
+      dataset_query: result.dataset_query,
+    });
   };
 
   const stageEditedQuery = async (
@@ -385,6 +429,15 @@ const EditSandboxingModal = ({
             </div>
           )}
         </div>
+        {isFailedConversion && sandboxQuery == null && policyTable != null && (
+          <FailedConversionAlert
+            failure={conversionFailure}
+            groupName={group?.name ?? ""}
+            tableName={tc(getName(policyTable))}
+            hasRemappings={!_.isEmpty(policy.attribute_remappings)}
+            onRepair={openRepairEditor}
+          />
+        )}
         {shouldUseSavedQuestion && policyTable != null && (
           <Stack gap="sm">
             <Group justify="space-between">
@@ -524,7 +577,12 @@ const EditSandboxingModal = ({
           attributes={attributes}
           policyTable={policyTable}
           onCancel={closeEditor}
-          onDone={stageEditedQuery}
+          onDone={editorStart.isRepair ? stageRepairedQuery : stageEditedQuery}
+          doneErrorTitle={
+            editorStart.isRepair
+              ? t`This query can’t be saved as a sandbox query yet`
+              : undefined
+          }
         />
       )}
     </>
