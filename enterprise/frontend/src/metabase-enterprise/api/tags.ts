@@ -11,6 +11,7 @@ import {
 } from "metabase/api/tags";
 import {
   type ActionDependencyNode,
+  type ActionTest,
   type CardDependencyNode,
   type CardTest,
   DEPENDENCY_TYPES,
@@ -60,6 +61,7 @@ export const ENTERPRISE_TAG_TYPES = [
   "transform-test",
   "card-test",
   "segment-test",
+  "action-test",
   "data-test-run",
 ] as const;
 
@@ -340,6 +342,18 @@ export function provideSegmentTestListTags(
   tests: SegmentTest[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("segment-test"), ...tests.flatMap(provideSegmentTestTags)];
+}
+
+export function provideActionTestTags(
+  test: ActionTest,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("action-test", test.id)];
+}
+
+export function provideActionTestListTags(
+  tests: ActionTest[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("action-test"), ...tests.flatMap(provideActionTestTags)];
 }
 
 export function provideDataTestRunTags(

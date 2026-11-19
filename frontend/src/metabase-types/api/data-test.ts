@@ -176,8 +176,15 @@ export type ActionTest = {
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
+  last_run: DataTestRun | null;
   action?: WritebackAction;
 };
+
+export type ListActionTestsRequest = {
+  "action-id"?: WritebackActionId;
+};
+
+export type RunActionTestResponse = RunTransformTestResponse;
 
 export type SegmentTestId = number;
 

@@ -2,6 +2,7 @@ import { PLUGIN_DATA_TESTING } from "metabase/plugins";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import {
+  getActionTestRoutes,
   getDataModelSegmentTestRoutes,
   getMetricTestRoutes,
   getPublishedTableSegmentTestRoutes,
@@ -17,5 +18,6 @@ export function initializePlugin() {
       getPublishedTableSegmentTestRoutes;
     PLUGIN_DATA_TESTING.getDataModelSegmentTestRoutes =
       getDataModelSegmentTestRoutes;
+    PLUGIN_DATA_TESTING.getActionTestRoutes = getActionTestRoutes;
   }
 }

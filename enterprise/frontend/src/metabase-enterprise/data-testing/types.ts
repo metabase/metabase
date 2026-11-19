@@ -3,6 +3,7 @@ import type { ComponentType } from "react";
 
 import type * as Urls from "metabase/urls";
 import type {
+  ActionTest,
   CardTest,
   DataTestId,
   DataTestRun,
@@ -28,6 +29,7 @@ export type DataTestByType = {
   transform: TransformTest;
   card: CardTest;
   segment: SegmentTest;
+  action: ActionTest;
 };
 
 export type DataTestTab = "overview" | "runs";
