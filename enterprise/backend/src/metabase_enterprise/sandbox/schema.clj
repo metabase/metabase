@@ -88,3 +88,14 @@
    [:dataset_query        {:optional true} [:or :nil ::lib-be.schema/maybe-legacy-query]]
    [:source_question_id   {:optional true} ms/PositiveInt]
    [:attribute_remappings {:optional true} ::attribute-remappings]])
+
+(mr/def ::failed-sandbox
+  "A sandbox that failed conversion, with the names and location an admin needs to find it."
+  [:map
+   [:id          ::lib.schema.id/sandbox]
+   [:group_id    ms/PositiveInt]
+   [:group_name  :string]
+   [:table_id    ::lib.schema.id/table]
+   [:table_name  :string]
+   [:database_id ::lib.schema.id/database]
+   [:schema      [:maybe :string]]])

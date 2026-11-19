@@ -10,6 +10,7 @@
    [metabase.api.open-api :as open-api]
    [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :as premium-features]
+   [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]))
 
@@ -30,6 +31,14 @@
   (if (and group_id table_id)
     (sandbox/for-api (sandbox.db/sandbox-for-group-and-table group_id table_id))
     (map sandbox/for-api (sandbox.db/sandboxes))))
+
+(api.macros/defendpoint :get "/failed" :- [:map
+                                           [:total ms/IntGreaterThanOrEqualToZero]
+                                           [:data  [:sequential ::sandbox.schema/failed-sandbox]]]
+  "List the sandboxes that failed conversion, in ID order. `limit` caps `data`; `total` counts them all."
+  []
+  {:total (sandbox.db/failed-conversion-sandbox-count)
+   :data  (sandbox.db/failed-conversion-sandboxes (request/limit))})
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

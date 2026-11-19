@@ -4759,6 +4759,7 @@
                     :model/ConnectionImpersonation
                     :model/Database
                     :model/Field
+                    :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Table
                     :model/User}}

@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase-enterprise.sandbox.api.gtap-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.api.response :as api.response]
    [metabase.driver.util :as driver.util]
    [metabase.lib.core :as lib]
@@ -357,3 +358,47 @@
                  (mt/user-http-request :crowberto :post 400 "mt/gtap" opts
                                        {:table_id (mt/id :venues) :card_id card-id :group_id group-id})))
           (is (not (t2/exists? :model/Sandbox :group_id group-id))))))))
+
+(deftest failed-sandboxes-test
+  (testing "GET /api/mt/gtap/failed"
+    (with-gtap-cleanup!
+      (let [failed-ids (fn [response] (set (map :id (:data response))))
+            baseline   (:total (mt/user-http-request :crowberto :get 200 "mt/gtap/failed"))]
+        (mt/with-temp [:model/PermissionsGroup {group-id :id}     {:name "Failed sandbox group"}
+                       :model/Table            {table-1 :id}      {:db_id        (mt/id)
+                                                                   :schema       "PUBLIC"
+                                                                   :display_name "Failed table 1"}
+                       :model/Table            {table-2 :id}      {:db_id        (mt/id)
+                                                                   :schema       "PUBLIC"
+                                                                   :display_name "Failed table 2"}
+                       :model/Table            {healthy-table :id} {:db_id (mt/id)}
+                       :model/Sandbox          {failed-1 :id}     {:group_id group-id :table_id table-1
+                                                                   :conversion_state :failed}
+                       :model/Sandbox          {failed-2 :id}     {:group_id group-id :table_id table-2
+                                                                   :conversion_state :failed}
+                       :model/Sandbox          {healthy :id}      {:group_id group-id :table_id healthy-table
+                                                                   :conversion_state :closed}]
+          (testing "lists every failed-conversion sandbox with its group, table, database and schema"
+            (let [response (mt/user-http-request :crowberto :get 200 "mt/gtap/failed")]
+              (is (= (+ baseline 2) (:total response)))
+              (is (=? {failed-1 {:group_id    group-id
+                                 :group_name  "Failed sandbox group"
+                                 :table_id    table-1
+                                 :table_name  "Failed table 1"
+                                 :database_id (mt/id)
+                                 :schema      "PUBLIC"}
+                       failed-2 {:table_name "Failed table 2"}}
+                      (m/index-by :id (:data response))))
+              (is (not (contains? (failed-ids response) healthy)))))
+          (testing "`limit` caps the list but not the count"
+            (let [response (mt/user-http-request :crowberto :get 200 "mt/gtap/failed" :limit 1)]
+              (is (= (+ baseline 2) (:total response)))
+              (is (= 1 (count (:data response))))))
+          (testing "a failed sandbox saved again is no longer listed"
+            (mt/user-http-request :crowberto :put 200 (format "mt/gtap/%d" failed-2) {:dataset_query nil})
+            (let [response (mt/user-http-request :crowberto :get 200 "mt/gtap/failed")]
+              (is (= (inc baseline) (:total response)))
+              (is (not (contains? (failed-ids response) failed-2)))))
+          (testing "only admins can read the list"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :get 403 "mt/gtap/failed")))))))))

@@ -5071,6 +5071,40 @@
         } ],
         "description" : "value must be a valid attribute remappings map (attribute name -> remapped name)"
       },
+      "metabase-enterprise.sandbox.schema.failed-sandbox" : {
+        "description" : "A sandbox that failed conversion, with the names and location an admin needs to find it.",
+        "properties" : {
+          "database_id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
+          },
+          "group_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
+          },
+          "group_name" : {
+            "type" : "string"
+          },
+          "id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.sandbox"
+          },
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "table_id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.table"
+          },
+          "table_name" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "id", "group_id", "group_name", "table_id", "table_name", "database_id", "schema" ],
+        "type" : "object"
+      },
       "metabase-enterprise.scim.v2.api.patch-value" : {
         "anyOf" : [ {
           "description" : "value must be a non-blank string.",
@@ -66953,6 +66987,47 @@
           }
         },
         "summary" : "POST /api/mt/gtap",
+        "tags" : [ "/api/mt/gtap" ]
+      }
+    },
+    "/api/mt/gtap/failed" : {
+      "get" : {
+        "description" : "List the sandboxes that failed conversion, in ID order. `limit` caps `data`; `total` counts them all.",
+        "operationId" : "get-api-mt-gtap-failed",
+        "parameters" : [ ],
+        "responses" : {
+          "2XX" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "properties" : {
+                    "data" : {
+                      "items" : {
+                        "$ref" : "#/components/schemas/metabase-enterprise.sandbox.schema.failed-sandbox"
+                      },
+                      "type" : "array"
+                    },
+                    "total" : {
+                      "description" : "value must be an integer greater or equal to than zero.",
+                      "minimum" : 0,
+                      "type" : "integer"
+                    }
+                  },
+                  "required" : [ "total", "data" ],
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "summary" : "GET /api/mt/gtap/failed",
         "tags" : [ "/api/mt/gtap" ]
       }
     },

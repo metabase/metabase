@@ -53,6 +53,34 @@
              :card_id          [:not= nil]
              {:order-by [[:id :asc]]}))
 
+(def ^:private failed-conversion-clause
+  [:= :sandboxes.conversion_state "failed"])
+
+(mu/defn failed-conversion-sandbox-count :- :int
+  "How many Sandboxes failed conversion."
+  []
+  (t2/count :model/Sandbox {:where failed-conversion-clause}))
+
+(mu/defn failed-conversion-sandboxes :- [:sequential ::sandbox.schema/failed-sandbox]
+  "The Sandboxes that failed conversion with their group, Table and Database, in ID order, at most `limit` of them."
+  [limit :- [:maybe ms/PositiveInt]]
+  (mdb/query
+   (cond-> {:select   [[:sandboxes.id :id]
+                       [:sandboxes.group_id :group_id]
+                       [:permissions_group.name :group_name]
+                       [:sandboxes.table_id :table_id]
+                       [:metabase_table.display_name :table_name]
+                       [:metabase_table.db_id :database_id]
+                       [:metabase_table.schema :schema]]
+            :from     [[:sandboxes]]
+            :join     [[(t2/table-name :model/Table) :metabase_table]
+                       [:= :sandboxes.table_id :metabase_table.id]
+                       [(t2/table-name :model/PermissionsGroup) :permissions_group]
+                       [:= :sandboxes.group_id :permissions_group.id]]
+            :where    failed-conversion-clause
+            :order-by [[:sandboxes.id :asc]]}
+     limit (assoc :limit limit))))
+
 (mu/defn user-sandboxes-with-group-ids
   "The Sandboxes of the groups of the User with `user-id`, each with the `:group_id` of the membership."
   [user-id :- ::lib.schema.id/user]
