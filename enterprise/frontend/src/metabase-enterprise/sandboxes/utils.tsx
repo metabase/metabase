@@ -67,6 +67,12 @@ export const getSandboxQuerySource = (
 export const isEditableSandboxQuery = (query: Lib.Query) =>
   !Lib.hasNativeStage(query) || Lib.stageCount(query) === 1;
 
+export const getNewNativeSandboxQuery = (
+  databaseId: DatabaseId,
+  metadataProvider: Lib.MetadataProvider,
+): DatasetQuery =>
+  Lib.toJsQuery(Lib.nativeQuery(databaseId, metadataProvider, ""));
+
 const getPickerItemDatabaseId = (item: QueryEditorDataPickerItem) => {
   if (item.model === "database") {
     return item.id;

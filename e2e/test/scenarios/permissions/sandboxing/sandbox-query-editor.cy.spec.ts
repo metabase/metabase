@@ -50,6 +50,33 @@ const finishEditing = () => {
   H.savePermissions();
 };
 
+const startNewSandboxQuery = (entry: string) => {
+  cy.updatePermissionsGraph({
+    [COLLECTION_GROUP]: {
+      [SAMPLE_DB_ID]: {
+        "view-data": { PUBLIC: { [PRODUCTS_ID]: "unrestricted" } },
+        "create-queries": "query-builder",
+      },
+    },
+  });
+  cy.visit(
+    `/admin/permissions/data/group/${COLLECTION_GROUP}/database/${SAMPLE_DB_ID}`,
+  );
+  H.modifyPermission(
+    "Products",
+    VIEW_DATA_PERMISSION_INDEX,
+    "Row and column security",
+  );
+  H.modal().within(() => {
+    cy.findByRole("radio", {
+      name: "Use a saved question to create a custom view for this table",
+    }).click();
+    cy.button(/New query/).click();
+  });
+  cy.findByRole("menuitem", { name: new RegExp(entry) }).click();
+  cy.findByRole("dialog", { name: "Sandbox query" }).should("be.visible");
+};
+
 const sandboxedProductRows = () => {
   cy.signIn("normal");
   return cy
@@ -166,6 +193,40 @@ describe("admin > permissions > sandboxing > sandbox query editor", () => {
       cy.findByText(
         "This query builds on a native query, so it can’t be edited. Replace it with a new query instead.",
       ).should("be.visible");
+    });
+  });
+
+  it("creates a sandbox from a new notebook query, which starts on the sandboxed table", () => {
+    startNewSandboxQuery("Use the notebook editor");
+
+    cy.findByRole("dialog", { name: "Sandbox query" }).within(() => {
+      cy.findByTestId("step-data-0-0").should("contain.text", "Products");
+      cy.button("Row limit").click();
+      cy.findByPlaceholderText("Enter a limit").type("3").blur();
+    });
+    cy.findByRole("dialog", { name: "Sandbox query" }).button("Done").click();
+    cy.findByRole("dialog", { name: "Sandbox query" }).should("not.exist");
+    H.assertPermissionForItem(
+      "Products",
+      VIEW_DATA_PERMISSION_INDEX,
+      "Row and column security",
+    );
+    H.savePermissions();
+
+    sandboxedProductRows().then((rows) => expect(rows).to.have.length(3));
+  });
+
+  it("creates a sandbox from a new native query", () => {
+    startNewSandboxQuery("Use a native query");
+
+    H.NativeEditor.type("SELECT * FROM PRODUCTS WHERE CATEGORY = 'Widget'");
+    cy.findByRole("dialog", { name: "Sandbox query" }).button("Done").click();
+    cy.findByRole("dialog", { name: "Sandbox query" }).should("not.exist");
+    H.savePermissions();
+
+    sandboxedProductRows().then((rows) => {
+      expect(rows.length).to.be.greaterThan(0);
+      rows.forEach((row) => expect(row[3]).to.eq("Widget"));
     });
   });
 });

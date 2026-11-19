@@ -316,6 +316,24 @@ const getValidateBodies = () =>
     .calls("path:/api/mt/gtap/validate")
     .map((call): unknown => JSON.parse(String(call.options.body)));
 
+const startNewQuery = async (entry: string) => {
+  await userEvent.click(
+    await screen.findByRole("button", { name: /New query/ }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: new RegExp(entry) }),
+  );
+  return await screen.findByRole("dialog", { name: "Sandbox query" });
+};
+
+const useSandboxQueryMode = async () => {
+  await userEvent.click(
+    await screen.findByText(
+      "Use a saved question to create a custom view for this table",
+    ),
+  );
+};
+
 const getSqlTextbox = (editor: HTMLElement) =>
   within(within(editor).getByTestId("mock-native-query-editor")).getByRole(
     "textbox",
@@ -917,6 +935,141 @@ describe("EditSandboxingModal", () => {
           await screen.findByTestId("entity-picker-modal"),
         ).toBeInTheDocument();
       });
+    });
+  });
+  describe("new query", () => {
+    it("should open a menu with the ways to start a query, without a chevron", async () => {
+      await setup({ policy: QUERY_POLICY });
+
+      const button = screen.getByRole("button", { name: /New query/ });
+      expect(
+        within(button).queryByLabelText("chevrondown icon"),
+      ).not.toBeInTheDocument();
+      await userEvent.click(button);
+
+      expect(
+        (await screen.findAllByRole("menuitem")).map(
+          (item) => item.textContent,
+        ),
+      ).toEqual(["Use the notebook editor", "Use a native query"]);
+    });
+
+    it("should stage a new notebook query on the sandboxed table, without remappings", async () => {
+      const { onSave } = await setup({ policy: QUERY_POLICY });
+
+      const editor = await startNewQuery("Use the notebook editor");
+      const dataStep = await within(editor).findByTestId("step-data-0-0");
+      expect(await within(dataStep).findByText("People")).toBeInTheDocument();
+      expect(within(editor).queryByText("foo")).not.toBeInTheDocument();
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write).toMatchObject({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+      });
+      expect(write.source_question_id).toBeUndefined();
+      const query = getStagedQuery(write);
+      expect(Lib.databaseID(query)).toBe(SAMPLE_DB_ID);
+      expect(Lib.queryDisplayInfo(query).isNative).toBe(false);
+      expect(Lib.primarySourceTableId(query)).toBe(PEOPLE_ID);
+      expect(getValidateBodies()).toEqual([
+        { table_id: PEOPLE_ID, dataset_query: write.dataset_query },
+      ]);
+    });
+
+    it("should stage a new native query, without remappings", async () => {
+      const { onSave } = await setup({ policy: NATIVE_POLICY });
+
+      const editor = await startNewQuery("Use a native query");
+      expect(getSqlTextbox(editor)).toHaveValue("");
+      await typeSql(editor, "SELECT * FROM PEOPLE");
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write).toMatchObject({ id: 1, attribute_remappings: {} });
+      const query = getStagedQuery(write);
+      expect(Lib.databaseID(query)).toBe(SAMPLE_DB_ID);
+      expect(Lib.rawNativeQuery(query)).toBe("SELECT * FROM PEOPLE");
+    });
+
+    it("should not offer to switch a native query to another database", async () => {
+      await setup({ policy: NATIVE_POLICY, otherDatabases: [OTHER_DATABASE] });
+
+      const editor = await startNewQuery("Use a native query");
+      expect(getSqlTextbox(editor)).toBeInTheDocument();
+      expect(
+        within(editor).queryByText("Sample Database"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should leave the query and its remappings untouched when the editor is cancelled", async () => {
+      const { onSave } = await setup({ policy: QUERY_POLICY });
+
+      const editor = await startNewQuery("Use a native query");
+      await typeSql(editor, "SELECT 1");
+      await userEvent.click(
+        within(editor).getByRole("button", { name: "Cancel" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Sandbox query" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(screen.getByTestId("sandbox-query-notebook")).toBeInTheDocument();
+      expect(screen.getByText("foo")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+      const reopened = await editQuery();
+      expect(
+        within(reopened).getByTestId("mapping-editor"),
+      ).toBeInTheDocument();
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it("should give a filter-by-column sandbox a query", async () => {
+      const { onSave } = await setup({ policy: ATTRIBUTE_ONLY_POLICY });
+
+      await useSandboxQueryMode();
+      const editor = await startNewQuery("Use a native query");
+      await typeSql(editor, "SELECT * FROM PEOPLE");
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write).toMatchObject({
+        id: 1,
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+      });
+      expect(Lib.rawNativeQuery(getStagedQuery(write))).toBe(
+        "SELECT * FROM PEOPLE",
+      );
+    });
+
+    it("should create a sandbox with a query on a table that had none", async () => {
+      const { onSave } = await setup();
+
+      await useSandboxQueryMode();
+      const editor = await startNewQuery("Use a native query");
+      await typeSql(editor, "SELECT * FROM PEOPLE");
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write.id).toBeUndefined();
+      expect(write).toMatchObject({
+        group_id: 1,
+        table_id: PEOPLE_ID,
+        attribute_remappings: {},
+      });
+      expect(write.dataset_query).toBeDefined();
     });
   });
 });

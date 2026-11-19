@@ -46,6 +46,7 @@ import type {
   PolicyQuestionSource,
 } from "metabase-enterprise/sandboxes/types";
 import {
+  getNewNativeSandboxQuery,
   getSandboxQuerySource,
   isEditableSandboxQuery,
   setsSandboxQuery,
@@ -79,6 +80,8 @@ type PolicyMode = (typeof POLICY_MODES)[number];
 
 const isPolicyMode = (value: string): value is PolicyMode =>
   POLICY_MODES.some((mode) => mode === value);
+
+const EMPTY_REMAPPINGS: AttributeRemappingsDraft = { "": null };
 
 const hasSandboxQuery = (policy: GroupTableAccessPolicy | undefined) =>
   policy?.dataset_query != null;
@@ -184,6 +187,12 @@ const isPolicyValid = (
   return Object.entries(write.attribute_remappings).length > 0;
 };
 
+type EditorStart = {
+  query: DatasetQuery;
+  remappings: AttributeRemappingsDraft;
+  isNew: boolean;
+};
+
 export interface EditSandboxingModalProps {
   policy?: GroupTableAccessPolicy;
   draft?: GroupTableAccessPolicyWrite;
@@ -211,9 +220,9 @@ const EditSandboxingModal = ({
   );
   const [attributeRemappings, setAttributeRemappings] =
     useState<AttributeRemappingsDraft>(
-      () => (draft ?? policy)?.attribute_remappings ?? { "": null },
+      () => (draft ?? policy)?.attribute_remappings ?? EMPTY_REMAPPINGS,
     );
-  const [editorQuery, setEditorQuery] = useState<DatasetQuery | null>(null);
+  const [editorStart, setEditorStart] = useState<EditorStart | null>(null);
   const shouldUseSavedQuestion = mode === "saved-question";
   const questionId = shouldUseSavedQuestion ? copiedQuestionId : null;
 
@@ -287,13 +296,18 @@ const EditSandboxingModal = ({
     [shouldUseSavedQuestion, copiedQuestionId, sandboxQuery],
   );
 
-  const openEditor = (query: DatasetQuery) => {
-    setEditorQuery(query);
+  const openEditor = (start: EditorStart) => {
+    setEditorStart(start);
     onEditingChange?.(true);
   };
 
+  const tableCard = useTableCard(policyTable);
+
+  const openNewQueryEditor = (query: DatasetQuery) =>
+    openEditor({ query, remappings: EMPTY_REMAPPINGS, isNew: true });
+
   const closeEditor = () => {
-    setEditorQuery(null);
+    setEditorStart(null);
     onEditingChange?.(false);
   };
 
@@ -302,6 +316,7 @@ const EditSandboxingModal = ({
     remappings: AttributeRemappingsDraft,
   ) => {
     const isEdited =
+      editorStart?.isNew ||
       sandboxQuery == null ||
       !isSameQuery(metadataProvider, query, sandboxQuery);
     const policyForm: GroupTableAccessPolicyForm = isEdited
@@ -448,28 +463,72 @@ const EditSandboxingModal = ({
             )}
           </div>
         )}
-        {sandboxQuery != null && policyTable != null && (
+        {shouldUseSavedQuestion && policyTable != null && (
           <Stack gap="sm">
             <Group justify="space-between">
               <Text fw="bold">{t`Sandbox query`}</Text>
-              <Button
-                size="compact-sm"
-                leftSection={<Icon name="pencil" />}
-                disabled={!isSandboxQueryEditable}
-                onClick={() => openEditor(sandboxQuery)}
-              >
-                {t`Edit query`}
-              </Button>
+              <Group gap="sm">
+                {sandboxQuery != null && (
+                  <Button
+                    size="compact-sm"
+                    leftSection={<Icon name="pencil" />}
+                    disabled={!isSandboxQueryEditable}
+                    onClick={() =>
+                      openEditor({
+                        query: sandboxQuery,
+                        remappings: attributeRemappings,
+                        isNew: false,
+                      })
+                    }
+                  >
+                    {t`Edit query`}
+                  </Button>
+                )}
+                <Menu position="bottom-end">
+                  <Menu.Target>
+                    <Button size="compact-sm" leftSection={<Icon name="add" />}>
+                      {t`New query`}
+                    </Button>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item
+                      leftSection={<Icon name="notebook" />}
+                      disabled={tableCard == null}
+                      onClick={() =>
+                        tableCard != null &&
+                        openNewQueryEditor(tableCard.dataset_query)
+                      }
+                    >
+                      {t`Use the notebook editor`}
+                    </Menu.Item>
+                    <Menu.Item
+                      leftSection={<Icon name="sql" />}
+                      onClick={() =>
+                        openNewQueryEditor(
+                          getNewNativeSandboxQuery(
+                            policyTable.db_id,
+                            metadataProvider,
+                          ),
+                        )
+                      }
+                    >
+                      {t`Use a native query`}
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+              </Group>
             </Group>
-            {!isSandboxQueryEditable && (
+            {sandboxQuery != null && !isSandboxQueryEditable && (
               <Text size="sm" c="text-secondary">
                 {t`This query builds on a native query, so it can’t be edited. Replace it with a new query instead.`}
               </Text>
             )}
-            <SandboxQueryPreview
-              databaseId={policyTable.db_id}
-              query={sandboxQuery}
-            />
+            {sandboxQuery != null && (
+              <SandboxQueryPreview
+                databaseId={policyTable.db_id}
+                query={sandboxQuery}
+              />
+            )}
           </Stack>
         )}
         {!shouldUseSavedQuestion &&
@@ -511,10 +570,10 @@ const EditSandboxingModal = ({
           {t`Save`}
         </ActionButton>
       </Modal.Footer>
-      {editorQuery != null && policyTable != null && (
+      {editorStart != null && policyTable != null && (
         <SandboxQueryEditor
-          query={editorQuery}
-          remappings={attributeRemappings}
+          query={editorStart.query}
+          remappings={editorStart.remappings}
           attributes={attributes}
           policyTable={policyTable}
           onCancel={closeEditor}
