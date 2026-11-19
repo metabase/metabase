@@ -22,7 +22,10 @@ import {
   parseGroupRouteParams,
   updateDataPermission,
 } from "metabase/permissions";
-import { PLUGIN_ADVANCED_PERMISSIONS } from "metabase/plugins";
+import {
+  PLUGIN_ADVANCED_PERMISSIONS,
+  PLUGIN_FAILED_SANDBOXES,
+} from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Outlet, useNavigate, useParams } from "metabase/router";
 import { getSetting } from "metabase/settings";
@@ -122,6 +125,28 @@ export function GroupsPermissionsPage() {
     action.onSelect(item.entityId, groupRouteParams.groupId, "group");
   };
 
+  const renderGroupMark = useCallback(
+    (item: ITreeNodeItem) =>
+      typeof item.id === "number" ? (
+        <PLUGIN_FAILED_SANDBOXES.SidebarMark groupId={item.id} />
+      ) : null,
+    [],
+  );
+
+  const renderCellMark = useCallback(
+    (item: PermissionEditorEntity, permission: PermissionSectionConfig) =>
+      item.entityId != null && groupRouteParams.groupId != null ? (
+        <PLUGIN_FAILED_SANDBOXES.CellMark
+          groupId={groupRouteParams.groupId}
+          entityId={item.entityId}
+          permission={permission.permission}
+          value={permission.value}
+          view="group"
+        />
+      ) : null,
+    [groupRouteParams.groupId],
+  );
+
   const handleBreadcrumbsItemSelect = (item: PermissionEditorBreadcrumb) => {
     if (item.url) {
       navigate(item.url);
@@ -138,6 +163,7 @@ export function GroupsPermissionsPage() {
         {...sidebar}
         onSelect={navigateToItem}
         onEntityChange={handleEntityChange}
+        itemRightSection={renderGroupMark}
       />
 
       {isLoading && (
@@ -161,6 +187,7 @@ export function GroupsPermissionsPage() {
           onSelect={handleTableItemSelect}
           onChange={handlePermissionChange}
           onAction={handleAction}
+          cellRightSection={renderCellMark}
           onBreadcrumbsItemSelect={handleBreadcrumbsItemSelect}
           preHeaderContent={() => (
             <>

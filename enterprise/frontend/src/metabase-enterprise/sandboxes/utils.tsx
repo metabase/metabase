@@ -33,6 +33,9 @@ export const getPolicyKey = (
   policy: Pick<GroupTableAccessPolicyWrite, "group_id" | "table_id">,
 ) => `${policy.group_id}:${policy.table_id}`;
 
+export const setsSandboxQuery = (write: GroupTableAccessPolicyWrite) =>
+  write.source_question_id !== undefined || write.dataset_query !== undefined;
+
 export const renderUserAttributesForSelect: SelectProps["renderOption"] = ({
   option,
 }) => (

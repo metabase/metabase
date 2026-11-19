@@ -2,6 +2,7 @@ import {
   DataPermission,
   DataPermissionValue,
   type Database,
+  type FailedSandbox,
   type Group,
   type GroupTableAccessPolicy,
   type GroupsPermissions,
@@ -65,5 +66,18 @@ export const createMockGroupTableAccessPolicy = (
   query_updated_at: null,
   attribute_remappings: {},
   permission_id: null,
+  ...opts,
+});
+
+export const createMockFailedSandbox = (
+  opts?: Partial<FailedSandbox>,
+): FailedSandbox => ({
+  id: 1,
+  group_id: 1,
+  group_name: "Sales",
+  table_id: 1,
+  table_name: "Orders",
+  database_id: 1,
+  schema: "PUBLIC",
   ...opts,
 });

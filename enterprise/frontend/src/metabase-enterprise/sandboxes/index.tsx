@@ -3,11 +3,6 @@ import _ from "underscore";
 
 import { modalRoute } from "metabase/common/components/ModalRoute";
 import {
-  getDatabaseFocusPermissionsUrl,
-  getGroupFocusPermissionsUrl,
-  isTableEntityId,
-} from "metabase/permissions";
-import {
   PLUGIN_ADMIN_PERMISSIONS_TABLE_FIELDS_ACTIONS,
   PLUGIN_ADMIN_PERMISSIONS_TABLE_FIELDS_CONFIRMATIONS,
   PLUGIN_ADMIN_PERMISSIONS_TABLE_FIELDS_OPTIONS,
@@ -16,23 +11,26 @@ import {
   PLUGIN_ADMIN_PERMISSIONS_TABLE_ROUTES,
   PLUGIN_ADMIN_USER_FORM_FIELDS,
   PLUGIN_DATA_PERMISSIONS,
+  PLUGIN_FAILED_SANDBOXES,
   PLUGIN_REDUCERS,
   type PermissionOption,
 } from "metabase/plugins";
 import { navigate } from "metabase/router";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
-import type {
-  GroupId,
-  PermissionEntityId,
-  TableEntityId,
-} from "metabase-types/api";
+import type { GroupId, PermissionEntityId } from "metabase-types/api";
 import { DataPermissionValue } from "metabase-types/api";
 
 import sandboxingReducer from "./actions";
+import {
+  FailedSandboxCellMark,
+  FailedSandboxSidebarMark,
+  FailedSandboxesNotice,
+} from "./components/FailedSandboxes";
 import { LoginAttributesWidget } from "./components/LoginAttributesWidget/LoginAttributesWidget";
 import { getSandboxedTableWarningModal } from "./confirmations";
 import EditSandboxingModal from "./containers/EditSandboxingModal";
 import { getDraftPolicies, hasPolicyChanges } from "./selectors";
+import { getEditSegmentedAccessUrl } from "./urls";
 
 const OPTION_SEGMENTED = {
   get label() {
@@ -43,44 +41,11 @@ const OPTION_SEGMENTED = {
   iconColor: "core-brand",
 } satisfies PermissionOption;
 
-const getDatabaseViewSandboxModalUrl = (
-  entityId: TableEntityId,
-  groupId: GroupId,
-) => {
-  const baseUrl = getDatabaseFocusPermissionsUrl(entityId);
-  return `${baseUrl}/segmented/group/${groupId}`;
-};
-
-const getGroupViewSandboxModalUrl = (
-  entityId: TableEntityId,
-  groupId: GroupId,
-) => {
-  // the group view URL nests the table segment after the group, so the helper
-  // gets only the schema-level ids
-  const { tableId, ...schemaEntityId } = entityId;
-  const baseUrl = getGroupFocusPermissionsUrl(groupId, schemaEntityId);
-  return `${baseUrl}/${tableId}/segmented`;
-};
-
-const getEditSegementedAccessUrl = (
-  entityId: PermissionEntityId | undefined,
-  groupId: GroupId,
-  view: "database" | "group",
-) => {
-  if (entityId == null || !isTableEntityId(entityId)) {
-    throw new Error("Sandboxing can only be configured for tables");
-  }
-
-  return view === "database"
-    ? getDatabaseViewSandboxModalUrl(entityId, groupId)
-    : getGroupViewSandboxModalUrl(entityId, groupId);
-};
-
 const getEditSegmentedAccessPostAction = (
   entityId: PermissionEntityId,
   groupId: GroupId,
   view: "database" | "group",
-) => navigate(getEditSegementedAccessUrl(entityId, groupId, view));
+) => navigate(getEditSegmentedAccessUrl(entityId, groupId, view));
 
 /**
  * Initialize sandboxes plugin features that depend on hasPremiumFeature.
@@ -103,7 +68,7 @@ export function initializePlugin() {
       iconColor: "core-brand",
       icon: "pencil",
       onSelect: (entityId, groupId, view) =>
-        navigate(getEditSegementedAccessUrl(entityId, groupId, view)),
+        navigate(getEditSegmentedAccessUrl(entityId, groupId, view)),
     });
     PLUGIN_ADMIN_PERMISSIONS_TABLE_FIELDS_CONFIRMATIONS.push(
       (permissions, groupId, entityId, newValue) =>
@@ -122,5 +87,9 @@ export function initializePlugin() {
 
     PLUGIN_DATA_PERMISSIONS.hasChanges.push(hasPolicyChanges);
     PLUGIN_REDUCERS.sandboxingPlugin = sandboxingReducer;
+
+    PLUGIN_FAILED_SANDBOXES.CellMark = FailedSandboxCellMark;
+    PLUGIN_FAILED_SANDBOXES.SidebarMark = FailedSandboxSidebarMark;
+    PLUGIN_FAILED_SANDBOXES.PageNotice = FailedSandboxesNotice;
   }
 }

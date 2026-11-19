@@ -7,6 +7,7 @@ import {
   useListPermissionsGroupsQuery,
 } from "metabase/api";
 import { isAdminGroup, isDefaultGroup } from "metabase/common/utils/groups";
+import CS from "metabase/css/core/index.css";
 import {
   DATABASE_TABLES_QUERY,
   DataPermissionsHelp,
@@ -16,9 +17,10 @@ import {
   restoreLoadedPermissions,
   saveDataPermissions,
 } from "metabase/permissions";
+import { PLUGIN_FAILED_SANDBOXES } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Outlet, useParams } from "metabase/router";
-import { Center, Loader } from "metabase/ui";
+import { Center, Flex, Loader } from "metabase/ui";
 import type { GroupInfo } from "metabase-types/api";
 
 import { PermissionsPageLayout } from "../../components/PermissionsPageLayout/PermissionsPageLayout";
@@ -83,7 +85,17 @@ export function DataPermissionsPage() {
           <Loader size="lg" />
         </Center>
       ) : (
-        <Outlet />
+        <Flex
+          direction="column"
+          w="100%"
+          h="100%"
+          className={CS.overflowHidden}
+        >
+          <PLUGIN_FAILED_SANDBOXES.PageNotice />
+          <Flex flex={1} mih={0} className={CS.overflowHidden}>
+            <Outlet />
+          </Flex>
+        </Flex>
       )}
     </PermissionsPageLayout>
   );

@@ -44,6 +44,7 @@ import type {
   GroupTableAccessPolicyParams,
   PolicyQuestionSource,
 } from "metabase-enterprise/sandboxes/types";
+import { setsSandboxQuery } from "metabase-enterprise/sandboxes/utils";
 import * as Lib from "metabase-lib";
 import type {
   CardId,
@@ -150,9 +151,6 @@ const isPolicyValid = (
   return Object.entries(write.attribute_remappings).length > 0;
 };
 
-const hasPolicyForm = (write: GroupTableAccessPolicyWrite) =>
-  write.source_question_id !== undefined || write.dataset_query !== undefined;
-
 export interface EditSandboxingModalProps {
   policy?: GroupTableAccessPolicy;
   draft?: GroupTableAccessPolicyWrite;
@@ -227,7 +225,7 @@ const EditSandboxingModal = ({
   const canSave =
     isValid &&
     (policy == null ||
-      hasPolicyForm(write) ||
+      setsSandboxQuery(write) ||
       !_.isEqual(policy.attribute_remappings, write.attribute_remappings));
 
   const { data: policyCard, isFetching: loadingCard } = useGetCardQuery(

@@ -3,7 +3,9 @@ import fetchMock from "fetch-mock";
 import type {
   CollectionPermissionsGraph,
   Database,
+  FailedSandbox,
   Group,
+  ListFailedSandboxesResponse,
   ListUserMembershipsResponse,
 } from "metabase-types/api";
 import { createMockPermissionsGraph } from "metabase-types/api/mocks";
@@ -48,4 +50,21 @@ export const setupPermissionMembershipEndpoint = (
   memberships: ListUserMembershipsResponse,
 ) => {
   fetchMock.get("path:/api/permissions/membership", memberships);
+};
+
+const FAILED_SANDBOXES_ROUTE = "failed-sandboxes";
+
+export const setupFailedSandboxesEndpoint = (sandboxes: FailedSandbox[]) => {
+  fetchMock.removeRoute(FAILED_SANDBOXES_ROUTE);
+  fetchMock.get(
+    "path:/api/mt/gtap/failed",
+    (call): ListFailedSandboxesResponse => {
+      const limit = new URL(call.url).searchParams.get("limit");
+      return {
+        total: sandboxes.length,
+        data: limit == null ? sandboxes : sandboxes.slice(0, Number(limit)),
+      };
+    },
+    { name: FAILED_SANDBOXES_ROUTE },
+  );
 };

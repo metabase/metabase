@@ -31,6 +31,7 @@ interface FilterableTreeProps {
     icon: IconName;
   };
   onSelect: (item: ITreeNodeItem) => void;
+  rightSection?: (item: ITreeNodeItem) => React.ReactNode;
 }
 
 export const FilterableTree = ({
@@ -39,6 +40,7 @@ export const FilterableTree = ({
   selectedId,
   emptyState,
   onSelect,
+  rightSection,
 }: FilterableTreeProps) => {
   const [filter, setFilter] = useState("");
   const debouncedFilter = useDebouncedValue(filter, SEARCH_DEBOUNCE_DURATION);
@@ -82,6 +84,7 @@ export const FilterableTree = ({
             selectedId={selectedId}
             onSelect={onSelect}
             TreeNode={AdminTreeNode}
+            rightSection={rightSection}
             emptyState={
               <Box mt="6.25rem">
                 <EmptyState
@@ -102,6 +105,7 @@ export const FilterableTree = ({
                   selectedId={selectedId}
                   onSelect={onSelect}
                   TreeNode={AdminTreeNode}
+                  rightSection={rightSection}
                 />
                 {!isLastGroup && <Divider my="lg" mx="xl" />}
               </Fragment>

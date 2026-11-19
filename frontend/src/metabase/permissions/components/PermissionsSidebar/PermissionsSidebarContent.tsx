@@ -20,6 +20,7 @@ export interface PermissionsSidebarContentProps {
   entityGroups: ITreeNodeItem[][];
   onEntityChange?: (entity: string) => void;
   entityViewFocus?: "database" | "group";
+  itemRightSection?: (item: ITreeNodeItem) => React.ReactNode;
 }
 
 export const PermissionsSidebarContent = memo(
@@ -33,6 +34,7 @@ export const PermissionsSidebarContent = memo(
     onEntityChange,
     onSelect,
     onBack,
+    itemRightSection,
   }: PermissionsSidebarContentProps) {
     return (
       <>
@@ -71,6 +73,7 @@ export const PermissionsSidebarContent = memo(
           onSelect={onSelect}
           itemGroups={entityGroups}
           selectedId={selectedId}
+          rightSection={itemRightSection}
         />
       </>
     );

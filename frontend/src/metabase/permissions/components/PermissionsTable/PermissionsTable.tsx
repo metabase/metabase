@@ -35,6 +35,10 @@ export type PermissionsTableProps = Pick<
   ) => void;
   scrollElement?: HTMLDivElement | null;
   emptyState?: React.ReactNode;
+  cellRightSection?: (
+    entity: PermissionEditorEntity,
+    permission: PermissionSectionConfig,
+  ) => React.ReactNode;
 };
 
 const ROW_HEIGHT = 40;
@@ -48,6 +52,7 @@ export function PermissionsTable({
   onChange,
   scrollElement,
   emptyState = null,
+  cellRightSection,
 }: PermissionsTableProps) {
   const [confirmations, setConfirmations] = useState<
     PermissionConfirmationProps[]
@@ -128,6 +133,7 @@ export function PermissionsTable({
             onChange={handleChange}
             onSelect={onSelect}
             onAction={onAction}
+            cellRightSection={cellRightSection}
           />
         ))}
         {virtualItems.length > 0 && (
@@ -151,6 +157,7 @@ export function PermissionsTable({
             onChange={handleChange}
             onSelect={onSelect}
             onAction={onAction}
+            cellRightSection={cellRightSection}
           />
         ))}
       </tbody>
@@ -212,6 +219,7 @@ type EntityRowProps = {
   ) => void;
   onSelect?: (entity: PermissionEditorEntity) => void;
   onAction?: (action: PermissionAction, entity: PermissionEditorEntity) => void;
+  cellRightSection?: PermissionsTableProps["cellRightSection"];
 };
 
 const EntityRow = memo(function EntityRow({
@@ -219,6 +227,7 @@ const EntityRow = memo(function EntityRow({
   onChange,
   onSelect,
   onAction,
+  cellRightSection,
 }: EntityRowProps) {
   const isEmbeddingHub = isEmbeddingHubPermissions();
   const entityName = (
@@ -266,13 +275,16 @@ const EntityRow = memo(function EntityRow({
       {entity.permissions?.map((permission, index) => {
         return (
           <td key={permission.type ?? String(index)} className={S.cell}>
-            <PermissionsSelect
-              {...permission}
-              onChange={(value, toggleState) =>
-                onChange(value, toggleState, entity, permission)
-              }
-              onAction={(action) => onAction?.(action, entity)}
-            />
+            <Flex align="center" gap="sm">
+              <PermissionsSelect
+                {...permission}
+                onChange={(value, toggleState) =>
+                  onChange(value, toggleState, entity, permission)
+                }
+                onAction={(action) => onAction?.(action, entity)}
+              />
+              {cellRightSection?.(entity, permission)}
+            </Flex>
           </td>
         );
       })}

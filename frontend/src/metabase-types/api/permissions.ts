@@ -192,6 +192,25 @@ export type GroupTableAccessPolicy = {
   permission_id: number | null;
 };
 
+export type FailedSandbox = {
+  id: number;
+  group_id: GroupId;
+  group_name: string;
+  table_id: TableEntityId["tableId"];
+  table_name: string;
+  database_id: DatabaseId;
+  schema: SchemaName | null;
+};
+
+export type ListFailedSandboxesRequest = {
+  limit?: number;
+};
+
+export type ListFailedSandboxesResponse = {
+  total: number;
+  data: FailedSandbox[];
+};
+
 /** `dataset_query: null` makes the sandbox attribute-only; omitting both keys leaves the stored query untouched. */
 export type GroupTableAccessPolicyForm =
   | { source_question_id: CardId; dataset_query?: never }
