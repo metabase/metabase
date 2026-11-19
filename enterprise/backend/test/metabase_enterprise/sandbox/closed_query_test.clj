@@ -66,13 +66,13 @@
   (let [base (mt/metadata-provider)]
     (doseq [[description message data query]
             [["a deleted card"
-              "Cannot close the query: Card 1 does not exist."
+              "Cannot close the query: the question with ID 1 does not exist."
               {:status-code 400, :reference {:kind :card, :id 1}}
               (without-referenced-entities
                (let [mp (with-cards base #(card 1 (venues-at-price-4 %)))]
                  (lib/query mp (lib.metadata/card mp 1))))]
              ["a deleted metric"
-              "Cannot close the query: Metric 1 does not exist."
+              "Cannot close the query: the metric with ID 1 does not exist."
               {:status-code 400, :reference {:kind :metric, :id 1}}
               (without-referenced-entities
                (let [mp (lib.tu/mock-metadata-provider
@@ -80,31 +80,33 @@
                                               :type :metric)]})]
                  (lib/aggregate (table mp :venues) (lib.metadata/metric mp 1))))]
              ["a deleted snippet"
-              "Cannot close the query: Snippet 1 does not exist."
+              "Cannot close the query: the snippet with ID 1 does not exist."
               {:status-code 400, :reference {:kind :snippet, :id 1}}
               (without-referenced-entities
                (lib/native-query (lib.tu/mock-metadata-provider
                                   base {:native-query-snippets [{:id 1, :name "cheap", :content "PRICE = 1"}]})
                                  "SELECT * FROM VENUES WHERE {{snippet: cheap}}"))]
              ["cards whose card tags refer to each other"
-              "Cannot close the query: Card 2 refers to itself."
+              "Cannot close the query: the question “Card 2” refers to itself."
               {:status-code 400, :reference {:kind :card, :id 2}}
               (lib/native-query (lib.tu/mock-metadata-provider
                                  base {:cards [(card 2 (lib/native-query base "SELECT * FROM {{#3}} AS b"))
                                                (card 3 (lib/native-query base "SELECT * FROM {{#2}} AS a"))]})
                                 "SELECT * FROM {{#2}} AS a")]
              ["a snippet tag naming no snippet"
-              "Cannot close the query: {{snippet: cheap}} names no snippet or card."
+              "Cannot close the query: {{snippet: cheap}} does not name a snippet or a question."
               {:status-code 400}
               (lib/native-query base "SELECT * FROM VENUES WHERE {{snippet: cheap}}")]
              ["a card whose SQL contains template syntax"
-              "Cannot close the query: Card 4 compiles to SQL that contains template syntax."
+              (str "Cannot close the query: the SQL of the question “Card 4” contains double braces or brackets, which a"
+                   " sandbox query would read as variables.")
               {:status-code 400, :reference {:kind :card, :id 4}}
               (lib/native-query (with-cards base
                                   #(card 4 (lib/filter (table % :venues) (lib/= (field % :venues :name) "{{name}}"))))
                                 "SELECT * FROM {{#4}} AS v")]
              ["a card with a date filter default"
-              "Cannot close the query: Card 5 has a date filter with a default."
+              (str "Cannot close the query: the question “Card 5” contains a date filter with a default, which closing"
+                   " does not support.")
               {:status-code 400, :reference {:kind :card, :id 5}}
               (lib/native-query (with-cards base
                                   #(card 5 (-> (lib/native-query % "SELECT * FROM CHECKINS WHERE {{date}}")

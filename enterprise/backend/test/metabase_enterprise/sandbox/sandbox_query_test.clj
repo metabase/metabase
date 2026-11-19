@@ -258,7 +258,7 @@
       (testing "A query that cannot be closed is refused, naming what is missing"
         (let [segment-id (mt/with-temp [:model/Segment {id :id} {:table_id (mt/id :venues), :definition (id-above 95)}]
                            id)]
-          (is (= (str "Cannot close the query: Segment " segment-id " does not exist.")
+          (is (= (str "Cannot close the query: the segment with ID " segment-id " does not exist.")
                  (refused group {:dataset_query (mt/mbql-query venues {:filter [:segment segment-id]})})))))
       (testing "A query on another database is refused"
         (mt/with-temp [:model/Database {db-id :id} {:engine :h2}]
