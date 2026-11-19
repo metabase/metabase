@@ -2,6 +2,7 @@
   "Tests for card sandbox conversion."
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase-enterprise.sandbox.closed-query :as closed-query]
    [metabase-enterprise.sandbox.conversion :as conversion]
    [metabase-enterprise.sandbox.init :as sandbox.init]
@@ -331,6 +332,102 @@
         (check-converted-question-on-native-question! {:join? true} check-fails-closed!)))
     (testing "when the MBQL question's saved columns are only those of its join"
       (check-converted-question-on-native-question! {:mbql-columns? true, :join? true} check-fails-closed!))))
+
+(defn- card-query [card-id]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/card mp card-id))))
+
+(defn- do-with-native-venues-question! [f & {:keys [card-type], :or {card-type :question}}]
+  (mt/with-temp [:model/Card {native-id :id} {:type          card-type
+                                              :dataset_query (native-card-query
+                                                              "SELECT ID, NAME, CATEGORY_ID FROM VENUES WHERE ID > 95")}]
+    (save-columns! native-id)
+    (f native-id)))
+
+(defn- do-with-question! [query f]
+  (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+    (save-columns! card-id)
+    (f card-id)))
+
+(defn- check-converted-rows! [group card-id expected-rows]
+  (card-sandbox! group card-id)
+  (conversion/convert-card-sandboxes!)
+  (is (= expected-rows (venues-rows))))
+
+(defn- do-with-question-on-question-on-native-question! [f & options]
+  (apply do-with-native-venues-question!
+         (fn [native-id]
+           (do-with-question!
+            (card-query native-id)
+            (fn [middle-id]
+              (do-with-question! (card-query middle-id) f))))
+         options))
+
+(deftest question-on-question-on-native-question-is-converted-test
+  (testing "A sandbox read through a question on a question on a native question, all with saved columns, works converted"
+    (doseq [card-type [:question :model]]
+      (testing (str "on a native " (name card-type))
+        (with-sandboxed-rasta! {}
+          (fn [group]
+            (do-with-question-on-question-on-native-question!
+             (fn [card-id]
+               (check-converted-rows! group card-id venues-above-95))
+             :card-type card-type)))))))
+
+(deftest sandbox-saved-from-question-on-question-on-native-question-works-test
+  (testing "A sandbox an admin saves from a question on a question on a native question returns the rows of its query"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (do-with-question-on-question-on-native-question!
+         (fn [card-id]
+           (mt/user-http-request :crowberto :post 200 "mt/gtap" {:table_id           (mt/id :venues)
+                                                                 :group_id           (:id group)
+                                                                 :source_question_id card-id})
+           (is (= venues-above-95 (venues-rows)))))))))
+
+(deftest native-stage-columns-survive-a-read-and-re-save-test
+  (testing "A sandbox query keeps its native stage's columns when read, and an unchanged re-save keeps its content hash"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (do-with-question-on-question-on-native-question!
+         (fn [card-id]
+           (let [id                                     (card-sandbox! group card-id)
+                 _                                      (conversion/convert-card-sandboxes!)
+                 {query :dataset_query, hash :content_hash} (t2/select-one :model/Sandbox :id id)]
+             (is (= ["ID" "NAME" "CATEGORY_ID"]
+                    (map :name (get-in query [:stages 0 :lib/stage-metadata :columns]))))
+             (testing "re-saving the query an admin reads back"
+               (let [{api-query :dataset_query} (mt/user-http-request :crowberto :get 200 (str "mt/gtap/" id))]
+                 (mt/user-http-request :crowberto :put 200 (str "mt/gtap/" id) {:dataset_query api-query}))
+               (is (= hash (t2/select-one-fn :content_hash :model/Sandbox :id id)))
+               (is (= venues-above-95 (venues-rows))))
+             (testing "re-hashing the query as read, by changing and restoring the remappings"
+               (sandbox/update-sandboxes! [{:id id, :attribute_remappings {"cat" [:dimension [:field (mt/id :venues :id) nil]]}}])
+               (is (not= hash (t2/select-one-fn :content_hash :model/Sandbox :id id)))
+               (sandbox/update-sandboxes! [{:id id, :attribute_remappings {}}])
+               (is (= hash (t2/select-one-fn :content_hash :model/Sandbox :id id)))))))))))
+
+(defn- rows-as-admin [query]
+  (mt/with-test-user :crowberto
+    (mt/rows (qp/process-query (lib/order-by query (id-field :venues))))))
+
+(defn- venues-join-question [native-id]
+  (let [mp     (mt/metadata-provider)
+        native (lib.metadata/card mp native-id)
+        query  (venues-query)
+        rhs    (m/find-first #(= "ID" (:name %)) (lib/join-condition-rhs-columns query native nil nil))]
+    (lib/join query (lib/with-join-strategy (lib/join-clause native [(lib/= (id-field :venues) rhs)]) :inner-join))))
+
+(deftest question-joining-a-native-question-is-converted-test
+  (testing "A sandbox read through an MBQL question joining a native question with saved columns works converted"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (do-with-native-venues-question!
+         (fn [native-id]
+           (do-with-question!
+            (venues-join-question native-id)
+            (fn [card-id]
+              (check-converted-rows! group card-id (rows-as-admin (id-above-query 95)))))))))))
 
 (deftest sandbox-saved-during-conversion-is-not-overwritten-test
   (testing "A sandbox an admin saves while conversion is running keeps what the admin saved"

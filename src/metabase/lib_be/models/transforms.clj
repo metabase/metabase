@@ -8,12 +8,14 @@
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.lib.util :as lib.util]
+   [metabase.lib.walk :as lib.walk]
    [metabase.models.interface :as mi]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [empty?]]))
+   [metabase.util.performance :as perf :refer [empty?]]))
 
 (set! *warn-on-reflection* true)
 
@@ -97,14 +99,27 @@
           :stages
           first))))
 
-(defn- transform-query-in [query]
+(defn prepare-for-serialization-keeping-native-columns
+  "[[lib/prepare-for-serialization]], keeping the column metadata of `query`'s native stages, which it drops."
+  [query]
+  (lib.walk/walk-stages (lib/prepare-for-serialization query)
+                        (fn [_query path stage]
+                          (when (lib/native-stage? stage)
+                            (when-let [metadata (perf/get-in query (conj path :lib/stage-metadata))]
+                              (assoc stage :lib/stage-metadata
+                                     (lib/prepare-for-serialization ::lib.schema.metadata/stage metadata)))))))
+
+(defn- transform-query-in* [serialize query]
   (when-not (map? query)
     (throw (ex-info (format "Query must be a map, got ^%s %s" (.getCanonicalName (class query)) (pr-str query))
                     {:query query, :status-code 400})))
   (-> query
       (as-> $query (normalize-query nil $query {:strict? true}))
-      lib/prepare-for-serialization
+      serialize
       mi/json-in))
+
+(def ^:private transform-query-in
+  (partial transform-query-in* lib/prepare-for-serialization))
 
 (defn- transform-query-out [s]
   (when (some? s)
@@ -125,6 +140,10 @@
 (def transform-query
   "Toucan 2 transform spec for Card `dataset_query` and other columns that store MBQL."
   {:in transform-query-in, :out transform-query-out})
+
+(def transform-query-keeping-native-columns
+  "[[transform-query]], keeping the column metadata of the query's native stages."
+  {:in (partial transform-query-in* prepare-for-serialization-keeping-native-columns), :out transform-query-out})
 
 (def transform-visualization-settings
   "Toucan 2 transform spec for the `visualization_settings` of Cards and DashboardCards, normalized both ways."

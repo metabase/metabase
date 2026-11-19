@@ -60,7 +60,7 @@
 
 (t2/deftransforms :model/Sandbox
   {:attribute_remappings sandbox.schema/attribute-remappings-transform
-   :dataset_query        lib-be/transform-query
+   :dataset_query        lib-be/transform-query-keeping-native-columns
    :result_metadata      mi/transform-result-metadata
    :conversion_state     mi/transform-keyword})
 

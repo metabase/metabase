@@ -29,8 +29,10 @@
   with-metadata-provider-cache]
  [metabase.lib-be.models.transforms
   normalize-query
+  prepare-for-serialization-keeping-native-columns
   query-first-stage
   transform-query
+  transform-query-keeping-native-columns
   transform-visualization-settings]
  [metabase.lib-be.settings
   breakout-bin-width

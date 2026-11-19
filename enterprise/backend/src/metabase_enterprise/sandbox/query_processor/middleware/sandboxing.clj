@@ -11,6 +11,7 @@
    ;; allowed (for now) since sandboxing needs to manipulate legacy metadata
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [metabase.legacy-mbql.schema :as mbql.s]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.metadata :as lib.metadata]
@@ -208,18 +209,15 @@
 (def ^:private passed-through-sources
   #{:source/previous-stage :source/native :source/card})
 
-(defn- with-native-stage-columns
-  "A native stage is stored without columns, so a later stage cannot see them. Give `query`'s native first stage its
-  columns from `cols`; under one MBQL stage, those are the columns that stage passes through."
-  [query cols]
+(defn- with-native-stage-columns [query cols]
   (let [metadata (lib/->normalized-stage-metadata cols)]
     (cond
       (lib/native-only-query? query)
       (lib/update-query-stage query 0 assoc :lib/stage-metadata metadata)
 
-      ;; Deeper queries are left alone: the last stage's columns need not come from the native stage.
       (and (= (lib/stage-count query) 2)
-           (lib/native-stage? (lib/query-stage query 0)))
+           (lib/native-stage? (lib/query-stage query 0))
+           (not (:lib/stage-metadata (lib/query-stage query 0))))
       (let [passed-through (filterv (comp passed-through-sources :lib/source) (:columns metadata))]
         (cond-> query
           (seq passed-through) (lib/update-query-stage 0 assoc :lib/stage-metadata
@@ -231,7 +229,7 @@
 (mu/defn- stored-sandbox->query :- ::lib.schema/query
   [metadata-providerable                                       :- ::lib.schema.metadata/metadata-providerable
    {query :dataset_query, cols :result_metadata, :as sandbox} :- ::sandbox]
-  (let [query (lib/query metadata-providerable (lib/prepare-for-serialization query))]
+  (let [query (lib/query metadata-providerable (lib-be/prepare-for-serialization-keeping-native-columns query))]
     (-> (cond-> query
           (seq cols) (with-native-stage-columns cols))
         (update :parameters concat (sandbox->parameters metadata-providerable sandbox)))))
@@ -411,12 +409,11 @@
    {:keys [source-table] :as stage} :- ::lib.schema/stage
    sandbox                          :- ::sandbox]
   (let [sandbox-query      (sandbox->query query sandbox)
-        sandbox-query      (project-only-columns-from-original-table query sandbox-query source-table)
-        new-source-stages  (mapv (fn [stage]
-                                   (-> stage
-                                       (assoc :query-permissions/sandboxed-table source-table)
-                                       lib/fresh-uuids))
-                                 (:stages sandbox-query))
+        sandbox-query      (-> (project-only-columns-from-original-table query sandbox-query source-table)
+                               ;; Join stages too, so a native stage in a join needs no native permissions.
+                               (lib.walk/walk-stages (fn [_query _path stage]
+                                                       (assoc stage :query-permissions/sandboxed-table source-table))))
+        new-source-stages  (mapv lib/fresh-uuids (:stages sandbox-query))
         ;; merge stage metadata in the last source stage if needed
         new-source-stages  (m/update-existing-in new-source-stages
                                                  [(dec (count new-source-stages)) :lib/stage-metadata :columns]
