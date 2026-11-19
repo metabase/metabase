@@ -5,6 +5,7 @@
    [metabase-enterprise.sandbox.closed-query :as closed-query]
    [metabase-enterprise.sandbox.conversion :as conversion]
    [metabase-enterprise.sandbox.init :as sandbox.init]
+   [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.lib.core :as lib]
@@ -256,6 +257,80 @@
             (is (= [96 97 98 99 100] (map first (venues-rows))))
             (is (= ["ID" "NAME"] (map :name (t2/select-one-fn :result_metadata :model/Sandbox :id id))))
             (is (nil? (t2/select-one-fn :result_metadata :model/Card :id card-id)))))))))
+
+(defn- save-columns! [card-id]
+  (let [result (mt/with-test-user :crowberto
+                 (qp/process-query (t2/select-one-fn :dataset_query :model/Card :id card-id)))]
+    (t2/update! :model/Card :id card-id {:result_metadata (-> result :data :results_metadata :columns)})))
+
+(defn- query-on-card [card-id & {:keys [join?]}]
+  (if join?
+    ;; Legacy: Lib cannot join on a column of a native card with no saved columns.
+    {:database (mt/id)
+     :type     :query
+     :query    {:source-table (str "card__" card-id)
+                :joins        [{:source-table (mt/id :categories)
+                                :alias        "c"
+                                :fields       :all
+                                :condition    [:= [:field "CATEGORY_ID" {:base-type :type/Integer}]
+                                               [:field (mt/id :categories :id) {:join-alias "c"}]]}]}}
+    (let [mp (mt/metadata-provider)]
+      (lib/query mp (lib.metadata/card mp card-id)))))
+
+(defn- do-with-question-on-native-question! [{:keys [join? native-columns? mbql-columns?]} f]
+  (mt/with-temp [:model/Card {native-id :id} {:dataset_query (native-card-query
+                                                              "SELECT ID, NAME, CATEGORY_ID FROM VENUES WHERE ID > 95")}
+                 :model/Card {card-id :id}   {:dataset_query (query-on-card native-id :join? join?)}]
+    (when native-columns?
+      (save-columns! native-id))
+    (when mbql-columns?
+      (save-columns! card-id))
+    (f card-id)))
+
+(def ^:private venues-above-95
+  [[96 "Busby's West" 48]
+   [97 "Barney's Beanery" 46]
+   [98 "Lucky Baldwin's Pub" 7]
+   [99 "Golden Road Brewing" 10]
+   [100 "Mohawk Bend" 46]])
+
+(defn- check-converted-question-on-native-question! [options check!]
+  (with-sandboxed-rasta! {}
+    (fn [group]
+      (do-with-question-on-native-question!
+       options
+       (fn [card-id]
+         (let [id (card-sandbox! group card-id)]
+           (conversion/convert-card-sandboxes!)
+           (is (= :closed (t2/select-one-fn :conversion_state :model/Sandbox :id id)))
+           (check! id)))))))
+
+(defn- check-returns-venues-above-95! [_id]
+  (is (= venues-above-95 (venues-rows))))
+
+(defn- check-fails-closed! [id]
+  (is (not (sandbox/attribute-only? (t2/select-one :model/Sandbox :id id))))
+  (is (thrown? clojure.lang.ExceptionInfo (venues-rows))))
+
+(deftest question-on-native-question-is-converted-test
+  (testing "A sandbox read through an MBQL question on a native question returns the rows of its query"
+    (testing "when only the MBQL question has saved columns"
+      (check-converted-question-on-native-question! {:mbql-columns? true} check-returns-venues-above-95!))
+    (testing "when both questions have saved columns"
+      (check-converted-question-on-native-question! {:native-columns? true, :mbql-columns? true}
+                                                    check-returns-venues-above-95!)
+      (testing "with a join selecting all fields"
+        (check-converted-question-on-native-question! {:native-columns? true, :mbql-columns? true, :join? true}
+                                                      check-returns-venues-above-95!)))))
+
+(deftest question-on-native-question-without-native-columns-fails-closed-test
+  (testing "A converted sandbox that stores none of its native question's columns denies its table"
+    (testing "when neither question has saved columns"
+      (check-converted-question-on-native-question! {} check-fails-closed!)
+      (testing "with a join selecting all fields"
+        (check-converted-question-on-native-question! {:join? true} check-fails-closed!)))
+    (testing "when the MBQL question's saved columns are only those of its join"
+      (check-converted-question-on-native-question! {:mbql-columns? true, :join? true} check-fails-closed!))))
 
 (deftest sandbox-saved-during-conversion-is-not-overwritten-test
   (testing "A sandbox an admin saves while conversion is running keeps what the admin saved"

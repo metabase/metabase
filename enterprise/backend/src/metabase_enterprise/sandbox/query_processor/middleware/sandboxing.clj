@@ -205,14 +205,35 @@
           :parameters
           concat
           (sandbox->parameters metadata-providerable sandbox)))
+(def ^:private passed-through-sources
+  #{:source/previous-stage :source/native :source/card})
+
+(defn- with-native-stage-columns
+  "A native stage is stored without columns, so a later stage cannot see them. Give `query`'s native first stage its
+  columns from `cols`; under one MBQL stage, those are the columns that stage passes through."
+  [query cols]
+  (let [metadata (lib/->normalized-stage-metadata cols)]
+    (cond
+      (lib/native-only-query? query)
+      (lib/update-query-stage query 0 assoc :lib/stage-metadata metadata)
+
+      ;; Deeper queries are left alone: the last stage's columns need not come from the native stage.
+      (and (= (lib/stage-count query) 2)
+           (lib/native-stage? (lib/query-stage query 0)))
+      (let [passed-through (filterv (comp passed-through-sources :lib/source) (:columns metadata))]
+        (cond-> query
+          (seq passed-through) (lib/update-query-stage 0 assoc :lib/stage-metadata
+                                                       (assoc metadata :columns passed-through))))
+
+      :else
+      query)))
 
 (mu/defn- stored-sandbox->query :- ::lib.schema/query
   [metadata-providerable                                       :- ::lib.schema.metadata/metadata-providerable
    {query :dataset_query, cols :result_metadata, :as sandbox} :- ::sandbox]
   (let [query (lib/query metadata-providerable (lib/prepare-for-serialization query))]
     (-> (cond-> query
-          (and (seq cols) (lib/native-only-query? query))
-          (lib/update-query-stage 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols)))
+          (seq cols) (with-native-stage-columns cols))
         (update :parameters concat (sandbox->parameters metadata-providerable sandbox)))))
 
 (mu/defn- table-sandbox->query :- ::lib.schema/query
