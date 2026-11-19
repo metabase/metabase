@@ -1,16 +1,27 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import {
+  getMappingOptionByTarget,
+  getParameterMappingOptions,
+} from "metabase/parameters/utils/mapping-options";
 import type { QueryEditorDataPickerItem } from "metabase/querying/editor/types";
 import { Group, Icon, type SelectProps, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
+import type Question from "metabase-lib/v1/Question";
 import type {
   DatabaseId,
   DatasetQuery,
   GroupTableAccessPolicyWrite,
+  ParameterTarget,
   StructuredUserAttributes,
   Tenant,
+  UnsavedCard,
 } from "metabase-types/api";
+import {
+  isDimensionTarget,
+  isStructuredDimensionTarget,
+} from "metabase-types/guards";
 
 import type {
   AttributeRemappingsDraft,
@@ -44,7 +55,7 @@ export const setsSandboxQuery = (write: GroupTableAccessPolicyWrite) =>
 
 export const getSandboxQuerySource = (
   query: DatasetQuery,
-): PolicyQuestionSource => ({
+): Extract<PolicyQuestionSource, { questionObject: UnsavedCard }> => ({
   questionObject: {
     display: "table",
     dataset_query: query,
@@ -78,6 +89,48 @@ export const isPickerItemOnOtherDatabase =
 
 export const hasAnyRemapping = (remappings: AttributeRemappingsDraft) =>
   Object.keys(remappings).some((attribute) => attribute !== "");
+
+export const unsetMissingRemappingTargets = (
+  remappings: AttributeRemappingsDraft,
+  question: Question,
+): AttributeRemappingsDraft => {
+  const mappingOptions = getParameterMappingOptions(
+    question,
+    null,
+    question.card(),
+    null,
+    null,
+    { includeSensitiveFields: true },
+  );
+  return Object.fromEntries(
+    Object.entries(remappings).map(([attribute, target]) => [
+      attribute,
+      Array.isArray(target) &&
+      getMappingOptionByTarget(
+        mappingOptions,
+        withNativeStageNumber(target),
+        question,
+      ) == null
+        ? null
+        : target,
+    ]),
+  );
+};
+
+// Older field filter remappings were stored without a stage number.
+const withNativeStageNumber = (target: ParameterTarget): ParameterTarget =>
+  isDimensionTarget(target) &&
+  !isStructuredDimensionTarget(target) &&
+  target.length === 2
+    ? [target[0], target[1], { "stage-number": 0 }]
+    : target;
+
+export const hasRemappingWithoutTarget = (
+  remappings: AttributeRemappingsDraft,
+) =>
+  Object.entries(remappings).some(
+    ([attribute, target]) => attribute !== "" && !Array.isArray(target),
+  );
 
 export const renderUserAttributesForSelect: SelectProps["renderOption"] = ({
   option,

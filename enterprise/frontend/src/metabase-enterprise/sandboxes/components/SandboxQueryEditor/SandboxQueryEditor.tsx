@@ -2,7 +2,11 @@ import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils/errors";
-import { useMetadataProvider } from "metabase/metadata-store";
+import {
+  type MetadataSelectorOpts,
+  useMetadataProvider,
+  useQuestionFromCard,
+} from "metabase/metadata-store";
 import { ADMIN_NAVBAR_HEIGHT } from "metabase/nav/constants";
 import { QueryEditorWithParameters } from "metabase/parameters/components/QueryEditorWithParameters";
 import {
@@ -33,7 +37,9 @@ import type {
 import {
   getSandboxQuerySource,
   hasAnyRemapping,
+  hasRemappingWithoutTarget,
   isPickerItemOnOtherDatabase,
+  unsetMissingRemappingTargets,
 } from "../../utils";
 import {
   AttributeOptionsEmptyState,
@@ -41,6 +47,11 @@ import {
 } from "../AttributeMappingEditor";
 
 import S from "./SandboxQueryEditor.module.css";
+
+// Hoisted: the metadata selector memoises on the options object.
+const WITH_SENSITIVE_FIELDS: MetadataSelectorOpts = {
+  includeSensitiveFields: true,
+};
 
 const getUiOptions = (databaseId: DatabaseId): QueryEditorUiOptions => ({
   cardType: "question",
@@ -87,6 +98,14 @@ export function SandboxQueryEditor({
     [metadataProvider, query],
   );
   const questionSource = useMemo(() => getSandboxQuerySource(query), [query]);
+  const question = useQuestionFromCard(
+    questionSource.questionObject,
+    WITH_SENSITIVE_FIELDS,
+  );
+  const effectiveRemappings = useMemo(
+    () => unsetMissingRemappingTargets(remappings, question),
+    [remappings, question],
+  );
   const uiOptions = useMemo(
     () => getUiOptions(policyTable.db_id),
     [policyTable.db_id],
@@ -95,10 +114,16 @@ export function SandboxQueryEditor({
     attributes.length > 0 || hasAnyRemapping(remappings);
 
   const handleDone = async () => {
+    if (hasRemappingWithoutTarget(effectiveRemappings)) {
+      setError(
+        t`Each attribute remapping needs a target. Pick one, or remove the remapping.`,
+      );
+      return;
+    }
     setError(null);
     setIsDone(true);
     try {
-      await onDone(query, remappings);
+      await onDone(query, effectiveRemappings);
     } catch (doneError) {
       setError(doneError);
       setIsDone(false);

@@ -7,6 +7,7 @@ import {
   setupCardsEndpoints,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupNativeQuerySnippetEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
 } from "__support__/server-mocks";
 import {
@@ -18,6 +19,7 @@ import {
   within,
 } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -78,7 +80,7 @@ const QUERY_POLICY = createMockGroupTableAccessPolicy({
   conversion_state: "closed",
   permission_id: 50,
   attribute_remappings: {
-    foo: ["dimension", ["field", 13, null]],
+    foo: ["dimension", ["field", PEOPLE.EMAIL, null], { "stage-number": 0 }],
   },
 });
 
@@ -205,6 +207,7 @@ const setup = async ({
   });
 
   setupRecentViewsAndSelectionsEndpoints([]);
+  setupNativeQuerySnippetEndpoints();
   setupAdhocQueryMetadataEndpoint(
     createMockCardQueryMetadata({ databases: [database] }),
   );
@@ -312,6 +315,37 @@ const getValidateBodies = () =>
   fetchMock.callHistory
     .calls("path:/api/mt/gtap/validate")
     .map((call): unknown => JSON.parse(String(call.options.body)));
+
+const getSqlTextbox = (editor: HTMLElement) =>
+  within(within(editor).getByTestId("mock-native-query-editor")).getByRole(
+    "textbox",
+  );
+
+const typeSql = async (editor: HTMLElement, sql: string) => {
+  await userEvent.type(getSqlTextbox(editor), sql);
+};
+
+const convertToSql = async (editor: HTMLElement) => {
+  await userEvent.click(
+    within(editor).getByRole("button", { name: "View SQL" }),
+  );
+  await userEvent.click(
+    await within(editor).findByRole("button", {
+      name: "Convert this question to SQL",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(editor).getByTestId("mock-native-query-editor"),
+    ).toBeInTheDocument(),
+  );
+};
+
+const MISSING_TARGET_REASON =
+  "Each attribute remapping needs a target. Pick one, or remove the remapping.";
+
+const getStagedQuery = (write: GroupTableAccessPolicyWrite) =>
+  Lib.fromJsQuery(SAMPLE_PROVIDER, checkNotNull(write.dataset_query));
 
 describe("EditSandboxingModal", () => {
   afterEach(() => {
@@ -477,14 +511,86 @@ describe("EditSandboxingModal", () => {
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
+    it("should name a column target in the read-only remappings on a cold open", async () => {
+      await setup({ policy: QUERY_POLICY });
+
+      expect(await screen.findByText("Email")).toBeInTheDocument();
+      expect(screen.getByLabelText("Summary")).toHaveTextContent(
+        "where Email field equals foo",
+      );
+    });
+
+    it("should unset a remapping whose variable is removed, and refuse Done until it has a target", async () => {
+      const { onSave } = await setup({ policy: NATIVE_POLICY });
+
+      const editor = await editQuery();
+      expect(await within(editor).findByText("State")).toBeInTheDocument();
+      await userEvent.clear(getSqlTextbox(editor));
+      await typeSql(editor, "SELECT * FROM PEOPLE");
+      expect(
+        await within(editor).findByText("Pick a parameter"),
+      ).toBeInTheDocument();
+      await done();
+
+      expect(
+        await within(editor).findByText(MISSING_TARGET_REASON),
+      ).toBeInTheDocument();
+      expect(onSave).not.toHaveBeenCalled();
+      expect(getValidateBodies()).toEqual([]);
+
+      await userEvent.click(within(editor).getByLabelText("Remove mapping"));
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].attribute_remappings).toEqual({});
+    });
+
+    it("should keep a remapping whose variable is still in the edited query", async () => {
+      const { onSave } = await setup({ policy: NATIVE_POLICY });
+
+      const editor = await editQuery();
+      await typeSql(editor, " LIMIT 10");
+      await done();
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const [write] = onSave.mock.calls[0];
+      expect(write.attribute_remappings).toEqual(
+        NATIVE_POLICY.attribute_remappings,
+      );
+      expect(Lib.rawNativeQuery(getStagedQuery(write))).toBe(
+        `${NATIVE_SQL} LIMIT 10`,
+      );
+    });
+
+    it("should unset a column remapping when the query is converted to SQL", async () => {
+      const { onSave } = await setup({
+        policy: QUERY_POLICY,
+        compiledSql: "SELECT * FROM PEOPLE",
+      });
+
+      const editor = await editQuery();
+      expect(await within(editor).findByText("Email")).toBeInTheDocument();
+      await convertToSql(editor);
+
+      expect(
+        await within(editor).findByText("Pick a parameter"),
+      ).toBeInTheDocument();
+      await done();
+      expect(
+        await within(editor).findByText(MISSING_TARGET_REASON),
+      ).toBeInTheDocument();
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
     it("should show a native sandbox query read-only as SQL, with its remappings", async () => {
       await setup({ policy: NATIVE_POLICY });
 
       expect(screen.getByTestId("sandbox-query-sql")).toHaveTextContent(
         NATIVE_SQL,
       );
-      expect(screen.getByText("state")).toBeInTheDocument();
-      expect(screen.getByText("foo")).toBeInTheDocument();
+      expect(screen.getByLabelText("Summary")).toHaveTextContent(
+        "where state variable equals foo",
+      );
       expect(screen.queryByTestId("mapping-editor")).not.toBeInTheDocument();
     });
 
@@ -711,9 +817,7 @@ describe("EditSandboxingModal", () => {
       expect(getValidateBodies()).toEqual([]);
       expect(onSave).toHaveBeenCalledWith({
         id: 1,
-        attribute_remappings: {
-          foo: ["dimension", ["field", 13, null]],
-        },
+        attribute_remappings: QUERY_POLICY.attribute_remappings,
         dataset_query: null,
         group_id: 1,
         table_id: PEOPLE_ID,
@@ -735,9 +839,7 @@ describe("EditSandboxingModal", () => {
       ]);
       expect(onSave).toHaveBeenCalledWith({
         id: 1,
-        attribute_remappings: {
-          foo: ["dimension", ["field", 13, null]],
-        },
+        attribute_remappings: QUERY_POLICY.attribute_remappings,
         source_question_id: TEST_CARD.id,
         group_id: 1,
         table_id: PEOPLE_ID,
