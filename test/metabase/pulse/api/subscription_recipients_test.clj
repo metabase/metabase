@@ -240,5 +240,6 @@
               (is (= ids (recorded-ids "subscription-update"))))
             (testing "archive"
               (mt/user-http-request :rasta :put 200 (str "pulse/" id) {:archived true})
-              (is (= "Renamed" (:name (:details (mt/latest-audit-log-entry "subscription-update" id)))))
-              (is (true? (:archived (:details (mt/latest-audit-log-entry "subscription-update" id))))))))))))
+              (is (=? {:previous {:archived false} :new {:archived true}}
+                      (:details (mt/latest-audit-log-entry "subscription-update" id))))
+              (is (= ids (recorded-ids "subscription-update"))))))))))

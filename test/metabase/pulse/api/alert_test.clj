@@ -59,7 +59,7 @@
   (let [pulse (models.pulse/retrieve-notification alert)]
     (-> pulse
         (assoc :card (first (:cards pulse)))
-        (dissoc :cards :disable_links))))
+        (dissoc :cards :disable_links :archived_directly))))
 
 (deftest wrapper-get-alert-test
   (mt/with-temp [:model/Channel {chn-id :id} {:type    :channel/http
