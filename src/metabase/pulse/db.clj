@@ -117,10 +117,10 @@
   (t2/select-one :model/Pulse :id pulse-id))
 
 (mu/defn subscriptions-by-id
-  "A map of ID to Pulse for `pulse-ids`, each with the columns that its edit permission reads: `:id`, `:collection_id`
-  and `:creator_id`."
+  "A map of ID to Pulse for `pulse-ids`, each with the columns that its edit permission reads: `:id`, `:collection_id`,
+  `:creator_id` and `:alert_condition`."
   [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
-  (t2/select-fn->fn :id identity [:model/Pulse :id :collection_id :creator_id] :id [:in pulse-ids]))
+  (t2/select-fn->fn :id identity [:model/Pulse :id :collection_id :creator_id :alert_condition] :id [:in pulse-ids]))
 
 (mu/defn pulse-id
   "The id of the Pulse with `pulse-id` if it exists, or nil."

@@ -459,6 +459,32 @@
          (is (= (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" victim-id))
                 (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" missing-id)))))))))
 
+(deftest test-send-judges-a-legacy-alert-row-by-its-card-test
+  (testing "POST /api/pulse/test with the id of a legacy alert row in the pulse table accepts it only when the actor may
+            edit the alert, which a legacy alert's card decides"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-fake-inbox
+        (mt/with-temp [:model/Collection admin-coll         {}
+                       :model/Collection rasta-coll         {}
+                       :model/Card       {hidden-card :id}  {:collection_id (:id admin-coll) :dataset_query (venues-count-query)}
+                       :model/Card       {rasta-card :id}   {:collection_id (:id rasta-coll) :dataset_query (venues-count-query)}
+                       :model/Dashboard  {rasta-dash :id}   {:collection_id (:id rasta-coll)}
+                       :model/Pulse      {hidden-alert :id} {:alert_condition "rows" :creator_id (mt/user->id :rasta)
+                                                             :collection_id (:id rasta-coll)}
+                       :model/PulseCard  _                  {:pulse_id hidden-alert :card_id hidden-card}
+                       :model/Pulse      {own-alert :id}    {:alert_condition "rows" :creator_id (mt/user->id :rasta)
+                                                             :collection_id (:id rasta-coll)}
+                       :model/PulseCard  _                  {:pulse_id own-alert :card_id rasta-card}]
+          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) rasta-coll)
+          (testing "premise: Rasta created both alerts, and cannot read the card of one"
+            (mt/user-http-request :rasta :get 403 (str "card/" hidden-card)))
+          (testing "control: an alert on a card the actor may write"
+            (is (= {:status 200 :body {:ok true}}
+                   (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" own-alert)))))
+          (testing "an alert on a card the actor cannot read"
+            (is (= {:status 403 :body "You don't have permissions to do that."}
+                   (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" hidden-alert))))))))))
+
 ;;; ------------------------------------------- the dashboard of a test send -------------------------------------------
 
 (deftest test-send-refuses-a-dashboard-the-sender-cannot-read-test
