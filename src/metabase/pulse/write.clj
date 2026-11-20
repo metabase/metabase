@@ -3,9 +3,9 @@
   the existing subscription (nil on create). Its checks are the actor's rights, and rules on what the write adds that
   later events can make false (Metabase knows a Slack target, a channel has a recipient, the dashboard has a
   parameter). [[TestSend]] is a send of an unsaved subscription: it has the checks of a write that concern delivery,
-  none of a stored subscription's, and, when it names a saved subscription by `:id`, the check that the actor may edit
-  that subscription. [[ChannelEmailChange]] is a change of the address list of one email channel, which a person
-  makes by unsubscribing or by undoing an unsubscribe."
+  none of a stored subscription's, the check that the actor can read the dashboard it names, and, when it names a saved
+  subscription by `:id`, the check that the actor may edit that subscription. [[ChannelEmailChange]] is a change of
+  the address list of one email channel, which a person makes by unsubscribing or by undoing an unsubscribe."
   (:require
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
@@ -104,6 +104,11 @@
   [subscription]
   (boolean (some-> subscription (t2/hydrate :can_write) mi/can-write?)))
 
+(defn- may-read-dashboard?
+  "Whether the current user may read `dashboard`, a dashboard row; false for nil."
+  [dashboard]
+  (boolean (some-> dashboard (t2/hydrate :can_read) mi/can-read?)))
+
 ;;; ------------------------------------------ Checks of what a send reads ------------------------------------------
 
 (rec/defchecks subscription-content [actor claimed-emails added-cards added-parameters dashboard-id]
@@ -197,7 +202,7 @@
   (dashboard-readable [dashboard-on-file]
                       "the actor can read a new subscription's dashboard"
                       (let [id (new-dashboard-id stored existing)]
-                        (or (nil? id) (boolean (mi/can-read? (t2/hydrate (rec/fetch pulse.db/dashboards-by-id id) :can_read))))))
+                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboards-by-id id)))))
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
@@ -340,7 +345,14 @@
   (may-edit [may-subscribe]
             "the actor may edit the saved subscription that `:id` names; an id that names none fails alike"
             (let [id (:id pulse)]
-              (or (nil? id) (may-edit? (rec/fetch pulse.db/subscriptions-by-id id))))))
+              (or (nil? id) (may-edit? (rec/fetch pulse.db/subscriptions-by-id id)))))
+
+  ;; the email renders the whole dashboard: its name, description, text cards, headings and tab names
+  ^::u.rec/permission
+  (dashboard-readable [may-subscribe]
+                      "the actor can read the dashboard that `:dashboard_id` names; an id that names none fails alike"
+                      (let [id (:dashboard_id pulse)]
+                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboards-by-id id))))))
 
 (defn test-draft
   "A draft of `actor`'s [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id (placeholder

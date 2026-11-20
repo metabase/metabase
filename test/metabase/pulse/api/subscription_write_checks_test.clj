@@ -4,6 +4,7 @@
   stored, and nothing is sent. Also the writes that store a subscription: they take only sealed write values, and
   store what the sealed value holds."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.channel.email.messages :as messages]
@@ -457,6 +458,54 @@
            (is (not (t2/exists? :model/Pulse :id missing-id))))
          (is (= (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" victim-id))
                 (first (test-send-of! :rasta rasta-dash rasta-card "outsider@example.com" missing-id)))))))))
+
+;;; ------------------------------------------- the dashboard of a test send -------------------------------------------
+
+(deftest test-send-refuses-a-dashboard-the-sender-cannot-read-test
+  (testing "POST /api/pulse/test of a dashboard the sender cannot read is a 403 and sends nothing of the dashboard; an
+            id that names no dashboard gets the same answer"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-fake-inbox
+        (mt/with-temp [:model/Collection    admin-coll        {}
+                       :model/Collection    rasta-coll        {}
+                       :model/Dashboard     {hidden-dash :id} {:name          "HiddenName"
+                                                               :description   "HiddenDescription"
+                                                               :collection_id (:id admin-coll)}
+                       :model/DashboardTab  {tab-one :id}     {:dashboard_id hidden-dash :name "HiddenTabOne" :position 0}
+                       :model/DashboardTab  {tab-two :id}     {:dashboard_id hidden-dash :name "HiddenTabTwo" :position 1}
+                       :model/DashboardCard _                 {:dashboard_id           hidden-dash
+                                                               :dashboard_tab_id       tab-one
+                                                               :visualization_settings {:virtual_card {:display "text"}
+                                                                                        :text         "HiddenTextCard"}}
+                       :model/DashboardCard _                 {:dashboard_id           hidden-dash
+                                                               :dashboard_tab_id       tab-two
+                                                               :visualization_settings {:virtual_card {:display "heading"}
+                                                                                        :text         "HiddenHeading"}}
+                       :model/Dashboard     {rasta-dash :id}  {:name "RastaName" :collection_id (:id rasta-coll)}
+                       :model/Card          {rasta-card :id}  {:collection_id (:id rasta-coll) :dataset_query (venues-count-query)}]
+          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) rasta-coll)
+          (let [missing   Integer/MAX_VALUE
+                test-send (fn [dash-id]
+                            (let [response (atom nil)
+                                  sent     (pulse.test-util/with-captured-channel-send-messages!
+                                             (reset! response (request :rasta :post "pulse/test"
+                                                                       (subscription-body dash-id rasta-card
+                                                                                          [(daily-email-channel [{:email "outsider@example.com"}])]))))]
+                              [@response (pr-str (:channel/email sent))]))]
+            (testing "premise: Rasta cannot read the dashboard, and no dashboard has the missing id"
+              (mt/user-http-request :rasta :get 403 (str "dashboard/" hidden-dash))
+              (is (not (t2/exists? :model/Dashboard :id missing))))
+            (testing "control: a test send of a dashboard the sender reads"
+              (let [[response email] (test-send rasta-dash)]
+                (is (= {:status 200 :body {:ok true}} response))
+                (is (str/includes? email "RastaName"))))
+            (testing "a dashboard the sender cannot read"
+              (let [[response email] (test-send hidden-dash)]
+                (is (= {:status 403 :body "You don't have permissions to do that."} response))
+                (doseq [word ["HiddenName" "HiddenDescription" "HiddenTextCard" "HiddenHeading" "HiddenTabOne" "HiddenTabTwo"]]
+                  (is (not (str/includes? email word)) word))))
+            (testing "an id that names no dashboard"
+              (is (= (first (test-send hidden-dash)) (first (test-send missing)))))))))))
 
 (defn- refusal
   "The status code and message of the `ExceptionInfo` that `thunk` throws, or `:no-throw`."
