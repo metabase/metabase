@@ -334,25 +334,6 @@
               :else                             (pulse.db/pulse id))
             hydrate-notification)))
 
-(mu/defn- notification->alert :- (ms/InstanceOf :model/Pulse)
-  "Take a generic `Notification` and put it in the standard `Alert` format the frontend expects. This really just
-  consists of collapsing `:cards` into a `:card` key with whatever the first Card is."
-  [notification :- (ms/InstanceOf :model/Pulse)]
-  (-> notification
-      (assoc :card (first (:cards notification)))
-      (dissoc :cards)
-      ;; TODO (Kelvin 2025-12-19) Remove this once we support alerts on modular embedding,
-      ;; as we only currently have `disable_links` column on Subscriptions.
-      (dissoc :disable_links)
-      (dissoc :archived_directly)))
-
-(mu/defn retrieve-alert :- [:maybe (ms/InstanceOf :model/Pulse)]
-  "Fetch a single Alert by its `id` value, do the standard hydrations, and put it in the standard `Alert` format."
-  [alert-or-id :- NotificationOrId]
-  (some-> (pulse.db/alert (u/the-id alert-or-id))
-          hydrate-notification
-          notification->alert))
-
 (def ^:private RetrievePulsesOpts
   [:map {:closed true}
    [:archived?    {:optional true} [:maybe :boolean]]
