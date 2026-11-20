@@ -18,6 +18,7 @@
    [metabase.pulse.api.pulse :as api.pulse]
    [metabase.pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
+   [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.stored :as stored]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.pulse.write :as pulse.write]
@@ -247,6 +248,73 @@
                                     {:channels [(daily-email-channel [{:id (mt/user->id :rasta)}]) (webhook slack-id)]})))
             (testing "leaves the stored channels as they were"
               (is (= #{:email} (channel-types pulse-id))))))))))
+
+(defn- channel-state
+  "The stored channels of `pulse-id`, each with the user ids of its recipient rows, and the send triggers of `pulse-id`."
+  [pulse-id]
+  {:channels (set (for [channel (t2/select [:model/PulseChannel :id :channel_type :channel_id :details :schedule_type
+                                            :schedule_hour]
+                                           :pulse_id pulse-id)]
+                    (assoc (into {} channel)
+                           :user-ids (t2/select-fn-set :user_id :model/PulseChannelRecipient
+                                                       :pulse_channel_id (:id channel)))))
+   :triggers (pulse-channel-test/send-pulse-triggers pulse-id)})
+
+(deftest update-keeps-the-type-and-webhook-of-each-kept-channel-test
+  (testing "PUT /api/pulse/:id refuses a channel that keeps a stored channel's id with another type or another webhook,
+            and changes nothing"
+    (pulse-channel-test/with-send-pulse-setup!
+      (with-slack-configured
+        (with-dashboard [dash-id card-id _]
+          (mt/with-temp [:model/Channel {hook-a :id} {:type :channel/http :details {:url "https://example.com/a" :auth-method :none}}
+                         :model/Channel {hook-b :id} {:type :channel/http :details {:url "https://example.com/b" :auth-method :none}}]
+            (let [slack       {:enabled true :channel_type "slack" :schedule_type "hourly" :details {:channel "#general"}}
+                  webhook     (fn [hook] {:enabled true :channel_type "http" :channel_id hook :schedule_type "hourly"})
+                  create!     (fn [user channel]
+                                (:id (mt/user-http-request user :post 200 "pulse" (subscription-body dash-id card-id [channel]))))
+                  slack-pulse (create! :rasta slack)
+                  hook-pulse  (create! :crowberto (webhook hook-a))
+                  slack-id    (t2/select-one-pk :model/PulseChannel :pulse_id slack-pulse)
+                  hook-id     (t2/select-one-pk :model/PulseChannel :pulse_id hook-pulse)
+                  refused     {:status 400 :body "A destination can't change its type or its webhook: remove it and add a new one."}]
+              (testing "premise: each subscription has one channel of its type, and a send trigger"
+                (is (= #{:slack} (channel-types slack-pulse)))
+                (is (= #{:http} (channel-types hook-pulse)))
+                (is (seq (:triggers (channel-state slack-pulse))))
+                (is (seq (:triggers (channel-state hook-pulse)))))
+              (testing "a kept Slack channel named as an email channel, with recipients and another schedule"
+                (let [before (channel-state slack-pulse)]
+                  (is (= refused (request :rasta :put (str "pulse/" slack-pulse)
+                                          {:channels [(assoc (daily-email-channel [{:id (mt/user->id :lucky)}
+                                                                                   {:email "outsider@example.com"}])
+                                                             :id slack-id
+                                                             :details {:channel "#general"})]})))
+                  (testing "leaves the row, its recipients and its trigger as they were"
+                    (is (= before (channel-state slack-pulse))))))
+              (testing "a kept webhook channel with another webhook and another schedule"
+                (let [before (channel-state hook-pulse)]
+                  (is (= refused (request :crowberto :put (str "pulse/" hook-pulse)
+                                          {:channels [(assoc (webhook hook-b) :id hook-id :schedule_type "daily" :schedule_hour 9)]})))
+                  (testing "leaves the row and its trigger as they were"
+                    (is (= before (channel-state hook-pulse))))))
+              (testing "control: a kept channel with its own type and webhook and a new schedule"
+                (let [before (channel-state slack-pulse)]
+                  (is (= 200 (:status (request :rasta :put (str "pulse/" slack-pulse)
+                                               {:channels [(assoc slack :id slack-id :schedule_type "daily" :schedule_hour 9)]}))))
+                  (is (=? [{:id slack-id :channel_type :slack :schedule_type :daily :schedule_hour 9}]
+                          (vec (:channels (channel-state slack-pulse)))))
+                  (is (not= (:triggers before) (:triggers (channel-state slack-pulse)))))
+                (is (= 200 (:status (request :crowberto :put (str "pulse/" hook-pulse)
+                                             {:channels [(assoc (webhook hook-a) :id hook-id :schedule_type "daily" :schedule_hour 10)]}))))
+                (is (=? [{:id hook-id :channel_type :http :channel_id hook-a :schedule_hour 10}]
+                        (vec (:channels (channel-state hook-pulse))))))
+              (testing "control: a channel removed and a channel of another type added in one request"
+                (is (= 200 (:status (request :rasta :put (str "pulse/" slack-pulse)
+                                             {:channels [(daily-email-channel [{:id (mt/user->id :rasta)}])]}))))
+                (let [[channel :as channels] (vec (:channels (channel-state slack-pulse)))]
+                  (is (= 1 (count channels)))
+                  (is (=? {:channel_type :email :user-ids #{(mt/user->id :rasta)}} channel))
+                  (is (not= slack-id (:id channel))))))))))))
 
 (deftest test-send-webhook-channel-must-be-a-webhook-test
   (testing "POST /api/pulse/test refuses a webhook channel that names a channel of another type"

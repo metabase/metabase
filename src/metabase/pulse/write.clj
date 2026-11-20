@@ -229,6 +229,15 @@
                    (and (= (:collection_id pulse) (:collection_id existing))
                         (= (:collection_position pulse) (:collection_position existing))))))))
 
+  (channels-keep-type-and-webhook []
+    "an update keeps the type and the webhook of each channel it keeps"
+    (let [kind    (juxt (comp keyword :channel_type) :channel_id)
+          before  (into {} (map (juxt :id kind)) (:channels existing))
+          changed (vec (for [{:keys [id] :as channel} (:channels (stored/stored->map stored))
+                             :when (and (contains? before id) (not= (before id) (kind channel)))]
+                         id))]
+      (or (empty? changed) {:changed changed})))
+
   ^::u.rec/permission
   (recipients-addable []
                       "the actor may add recipients, where advanced permissions ask for the subscription permission"
@@ -243,19 +252,20 @@
   subscription types, by check id: each a fn of the check's failure data."
   (merge stored/messages
          delivery/messages
-         {::cards-on-file              (fn [_] (tru "A question in the subscription was not found."))
-          ::cards-readable             (fn [_] (tru "You can''t view one of the subscription''s questions."))
-          ::recipients-addable         (fn [_] (tru "Non-admin users without subscription permissions are not allowed to add recipients"))
-          ::claimed-emails-match       (fn [{:keys [mismatched]}] (tru "Wrong email address for User {0}." (first mismatched)))
-          ::parameters-need-feature    (fn [_] (tru "Filtered subscriptions need the dashboard-subscription-filters feature."))
-          ::parameters-known           (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (first unknown)))
-          ::dashboard-unchanged        (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))
-          ::in-dashboard-collection    (fn [{:keys [collection-id dashboard-collection-id] :as data}]
-                                         (if (contains? data :collection_position)
-                                           (tru "A dashboard subscription cannot have a collection position.")
-                                           (tru "Mismatch detected between Dashboard''s `collection_id` ({0}) and `collection_id` ({1})"
-                                                dashboard-collection-id
-                                                collection-id)))}))
+         {::cards-on-file                  (fn [_] (tru "A question in the subscription was not found."))
+          ::cards-readable                 (fn [_] (tru "You can''t view one of the subscription''s questions."))
+          ::recipients-addable             (fn [_] (tru "Non-admin users without subscription permissions are not allowed to add recipients"))
+          ::claimed-emails-match           (fn [{:keys [mismatched]}] (tru "Wrong email address for User {0}." (first mismatched)))
+          ::parameters-need-feature        (fn [_] (tru "Filtered subscriptions need the dashboard-subscription-filters feature."))
+          ::parameters-known               (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (first unknown)))
+          ::dashboard-unchanged            (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))
+          ::channels-keep-type-and-webhook (fn [_] (tru "A destination can''t change its type or its webhook: remove it and add a new one."))
+          ::in-dashboard-collection        (fn [{:keys [collection-id dashboard-collection-id] :as data}]
+                                             (if (contains? data :collection_position)
+                                               (tru "A dashboard subscription cannot have a collection position.")
+                                               (tru "Mismatch detected between Dashboard''s `collection_id` ({0}) and `collection_id` ({1})"
+                                                    dashboard-collection-id
+                                                    collection-id)))}))
 
 (defn write-draft
   "A draft of `actor`'s write of `pulse`, a subscription in the API's shape (see
