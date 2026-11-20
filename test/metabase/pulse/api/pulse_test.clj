@@ -1321,7 +1321,8 @@
       (mt/with-fake-inbox
         (mt/dataset sad-toucan-incidents
           (mt/with-temp [:model/Collection collection {}
-                         :model/Dashboard {dashboard-id :id} {:name       "Daily Sad Toucans"
+                         :model/Dashboard {dashboard-id :id} {:name          "Daily Sad Toucans"
+                                                              :collection_id (:id collection)
                                                               :parameters [{:name    "X"
                                                                             :slug    "x"
                                                                             :id      "__X__"
@@ -1359,7 +1360,7 @@
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-fake-inbox
         (mt/with-temp [:model/Collection collection {}
-                       :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans"}
+                       :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans" :collection_id (:id collection)}
                        :model/Card       card {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
           (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
           (api.card-test/with-cards-in-readable-collection! [card]
@@ -1383,7 +1384,8 @@
       (mt/with-fake-inbox
         (mt/dataset sad-toucan-incidents
           (mt/with-temp [:model/Collection collection {}
-                         :model/Dashboard {dashboard-id :id} {:name       "Unsaved Subscription Test"
+                         :model/Dashboard {dashboard-id :id} {:name          "Unsaved Subscription Test"
+                                                              :collection_id (:id collection)
                                                               :parameters [{:name    "X"
                                                                             :slug    "x"
                                                                             :id      "__X__"
@@ -1994,7 +1996,7 @@
   (testing "POST /api/pulse/test sends for a channel whose schedule is not filled in yet (#17657)"
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection collection {}
-                     :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans"}
+                     :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans" :collection_id (:id collection)}
                      :model/Card       card {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
         (api.card-test/with-cards-in-readable-collection! [card]
