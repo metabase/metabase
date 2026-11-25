@@ -15,7 +15,7 @@
   create-notification!
   list-notifications
   get-notification
-  publish-notification-update!
+  publish-notification-updates!
   unsubscribe-user!
   update-draft
   update-notification!])

@@ -5,6 +5,7 @@
    [metabase.notification.models :as models.notification]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.task.send-pulses :as task.send-pulses]
+   [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -54,7 +55,9 @@
     (doseq [pcr pcs+recipients]
       (let [pc-id (u.rec/with-unproven-write [:model/PulseChannel]
                     "test setup: a legacy alert's channel for the migration to read"
-                    (t2/insert-returning-pk! :model/PulseChannel (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp)))]
+                    (t2/insert-returning-pk! :model/PulseChannel (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp)))
+            _     (task.send-pulses-trigger/update-send-pulse-trigger-if-needed!
+                   pulse-id (t2/select-one :model/PulseChannel :id pc-id) :add-pc-ids #{pc-id})]
         (when (seq (:recipients pcr))
           (t2/insert! :pulse_channel_recipient (map #(assoc % :pulse_channel_id pc-id) (:recipients pcr))))))
     pulse-id))

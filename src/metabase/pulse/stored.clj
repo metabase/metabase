@@ -41,13 +41,14 @@
 (mr/def ::StoredPulse
   "A subscription as a [[StoredPulse]] holds it: its columns, `:cards`, and `:channels`, each with `:recipients` when
   its type owns recipient rows."
-  (row-schema :pulse ::pulse.schema/pulse
-              [:cards [:sequential (row-schema :card ::pulse.schema/pulse-card)]]
+  ;; the `.update` schemas hold the columns as maps; the row schemas name them through an alias
+  (row-schema :pulse ::pulse.schema/pulse.update
+              [:cards [:sequential (row-schema :card ::pulse.schema/pulse-card.update)]]
               [:channels
                [:sequential
-                (row-schema :channel ::pulse.schema/pulse-channel
+                (row-schema :channel ::pulse.schema/pulse-channel.update
                             [:recipients {:optional true}
-                             [:sequential (row-schema :recipient ::pulse.schema/pulse-channel-recipient)]])]]))
+                             [:sequential (row-schema :recipient ::pulse.schema/pulse-channel-recipient.update)]])]]))
 
 (defn- owns-recipients?
   "Whether a channel of `channel-type` owns its recipient rows and its raw addresses: true only for a type that allows
@@ -76,15 +77,16 @@
 
 ;;; ----------------------------------------------- Dashboard sync -----------------------------------------------
 
-(mrec/defproven DashboardSync [dashboard_id  :- ::lib.schema.id/dashboard
-                               name          :- ms/NonBlankString
-                               collection_id :- [:maybe ::lib.schema.id/collection]])
+(mrec/defproven DashboardSync [changes :- [:map-of ::lib.schema.id/dashboard
+                                          [:map {:closed true}
+                                           [:name          ms/NonBlankString]
+                                           [:collection_id [:maybe ::lib.schema.id/collection]]]]])
 
-(mrec/defproven SyncedCards [pulse_id :- ::lib.schema.id/pulse
-                             cards    :- [:sequential [:map {:closed true}
-                                                       [:card_id ::lib.schema.id/card]
-                                                       [:dashboard_card_id [:maybe ::lib.schema.id/dashcard]]
-                                                       [:position :int]]]])
+(mrec/defproven SyncedCards [cards :- [:sequential [:map {:closed true}
+                                                    [:pulse_id          ::lib.schema.id/pulse]
+                                                    [:card_id           ::lib.schema.id/card]
+                                                    [:dashboard_card_id ::lib.schema.id/dashcard]
+                                                    [:position          :int]]]])
 
 ;;; --------------------------------------------------- Drafts ---------------------------------------------------
 
@@ -138,17 +140,17 @@
                 :channels (mapv stored-channel channels))))
 
 (defn dashboard-sync-draft
-  "A draft of the [[DashboardSync]] of `dashboard`'s name and collection to its subscriptions."
-  [{:keys [id name collection_id]}]
-  (assoc (rec/draft DashboardSync) ::dashboard_id id ::name name ::collection_id collection_id))
+  "A draft of the [[DashboardSync]] of `changes`, a map from the id of a dashboard to the `{:name .. :collection_id ..}`
+  its subscriptions take."
+  [changes]
+  (assoc (rec/draft DashboardSync) ::changes changes))
 
 (defn synced-cards-draft
-  "A draft of the [[SyncedCards]] that add `cards` to the subscription `pulse-id`: each card the card `card_id` on the
-  dashboard card `dashboard_card_id`, at `position`."
-  [pulse-id cards]
+  "A draft of the [[SyncedCards]] that add `cards` to their subscriptions: each the card `card_id` on the dashboard
+  card `dashboard_card_id`, at `position` in the subscription `pulse_id`."
+  [cards]
   (assoc (rec/draft SyncedCards)
-         ::pulse_id pulse-id
-         ::cards    (mapv #(select-keys % [:card_id :dashboard_card_id :position]) cards)))
+         ::cards (mapv #(select-keys % [:pulse_id :card_id :dashboard_card_id :position]) cards)))
 
 ;;; ----------------------------------------------- Stored to map -----------------------------------------------
 

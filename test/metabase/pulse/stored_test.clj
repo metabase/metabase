@@ -10,14 +10,14 @@
 
 (deftest ^:parallel not-null-columns-refuse-nil-test
   (testing "a column the app DB declares NOT NULL refuses nil"
-    (let [card    {:card_id 1 :dashboard_card_id 2 :position 0}
+    (let [card    {:pulse_id 1 :card_id 1 :dashboard_card_id 2 :position 0}
           channel {:channel_type "email" :schedule_type "hourly" :enabled true :recipients []}
           pulse   {:creator_id 1 :name "A subscription" :cards [{:id 1}] :channels [channel]}]
       (testing "control: a card the dashboard-update event adds, and a subscription"
-        (is (passes? (stored/synced-cards-draft 1 [card])))
+        (is (passes? (stored/synced-cards-draft [card])))
         (is (passes? (stored/stored-pulse-draft pulse))))
       (testing "a card the dashboard-update event adds without a card id"
-        (is (not (passes? (stored/synced-cards-draft 1 [(assoc card :card_id nil)])))))
+        (is (not (passes? (stored/synced-cards-draft [(assoc card :card_id nil)])))))
       (testing "a subscription card without a card id"
         (is (not (passes? (stored/stored-pulse-draft (assoc pulse :cards [{:id nil}]))))))
       (testing "a subscription without a creator"

@@ -5,6 +5,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
    [metabase.channel.render.js.svg :as js.svg]
@@ -61,6 +62,13 @@
   [& body]
   `(binding [notification.send/*default-options* {:notification/sync? true}]
      ~@body))
+
+(defn do-with-after-commit-now
+  "Calls `thunk` with the work that waits for a commit run at once, for notifications sent after a commit that a
+  test's transaction never makes."
+  [thunk]
+  (mt/with-dynamic-fn-redefs [mdb/do-after-commit (fn [after-commit] (after-commit))]
+    (thunk)))
 
 (defmacro with-javascript-visualization-stub
   "Rebind `metabase.channel.render.js.svg/*javascript-visualization*` to a stub function. Used to speed up tests that don't require the correct visualization for cards."
@@ -146,32 +154,65 @@
                                                             ~channel-names)})]
      ~@body))
 
-(rec/defproven NotificationWithoutActor [notification]
+(rec/defproven NotificationWithoutActor [notifications]
   rec/checks
-  (notification [] (instance? StoredNotification notification)))
+  (notifications [] (every? #(instance? StoredNotification %) notifications)))
+
+(rec/defproven NotificationUpdateWithoutActor [notification existing]
+  rec/checks
+  (notification [] (instance? StoredNotification notification))
+  (existing [] (map? existing)))
 
 (extend-protocol u.rec/Write
   NotificationWithoutActor
-  (-write! [{::keys [notification]}]
-    (#'notification.db.write/insert-rows! notification)))
+  (-write! [{::keys [notifications]}]
+    (models.notification/create-notifications! (mapv #'notification.db.write/create-row notifications)))
+
+  NotificationUpdateWithoutActor
+  (-write! [{::keys [notification existing]}]
+    (models.notification/update-notification! (:id existing)
+                                              (#'notification.db.write/update-row notification)
+                                              {:notifications [existing]})))
 
 (doseq [model [:model/Notification :model/NotificationCard :model/NotificationSubscription
                :model/NotificationHandler :model/NotificationRecipient]]
-  (u.rec/proven-model! model NotificationWithoutActor))
+  (u.rec/proven-model! model NotificationWithoutActor NotificationUpdateWithoutActor))
+
+(defn notifications-without-actor!
+  "The sealed [[NotificationWithoutActor]] that creates `notifications`, notification maps in the API's shape, for a
+  test: the checks of each stored notification run, and no check of an actor's rights."
+  [notifications]
+  (u.rec/seal! (assoc (rec/draft NotificationWithoutActor)
+                      ::notifications (mapv notification.stored/seal-stored-notification notifications))
+               notification.write/messages))
 
 (defn notification-without-actor!
-  "The sealed [[NotificationWithoutActor]] of `notification`, a notification map in the API's shape, for a test
-  fixture: the checks of the stored notification run, and no check of an actor's rights."
+  "[[notifications-without-actor!]] of the one notification `notification`."
   [notification]
-  (u.rec/seal! (assoc (rec/draft NotificationWithoutActor)
-                      ::notification (notification.stored/seal-stored-notification notification))
-               notification.write/messages))
+  (notifications-without-actor! [notification]))
+
+(defn create-notifications!
+  "Create `notifications`, notification maps in the API's shape, each with its `:subscriptions` and `:handlers`, in one
+  write with no actor, and return the new Notifications in order."
+  [notifications]
+  (u.rec/write! (notifications-without-actor! notifications)))
 
 (defn create-notification!
   "Create a notification from `notification`, `subscriptions` and `handlers` in the API's shape, through a write with
   no actor, and return the new Notification."
   [notification subscriptions handlers]
-  (u.rec/write! (notification-without-actor! (assoc notification :subscriptions subscriptions :handlers handlers))))
+  (first (create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])))
+
+(defn update-notification!
+  "Make the Notification with `id` the notification `notification`, in the API's shape, through a write with no actor:
+  the checks of the stored notification run, and no check of an actor's rights."
+  [id notification]
+  (let [existing (models.notification/hydrate-notification (t2/select-one :model/Notification :id id))]
+    (u.rec/write! (u.rec/seal! (assoc (rec/draft NotificationUpdateWithoutActor)
+                                      ::notification (notification.stored/seal-stored-notification
+                                                      (assoc notification :id id :payload_id (:payload_id existing)))
+                                      ::existing existing)
+                               notification.write/messages))))
 
 (defn- plain-maps
   "`recipients`, of one handler, as a vector of plain maps."
@@ -195,7 +236,7 @@
       ;; tests send their notification back as a request body, and the JSON encoder refuses a recipient row
       (thunk (plain-recipients (models.notification/hydrate-notification notification)))
       (finally
-        (t2/delete! :model/Notification :id (:id notification))))))
+        (models.notification/delete-notifications! [(:id notification)])))))
 
 (defmacro with-temp-notification
   "Macro that sets up a temporary notification for testing.

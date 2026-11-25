@@ -339,3 +339,17 @@
   [notification]
   (u.rec/seal! (assoc (rec/draft SystemNotification) ::stored (stored/seal-stored-notification notification))
                messages))
+
+;;; ---------------------------------------------- Status changes ----------------------------------------------
+
+(mrec/defproven NotificationStatusChanges [updates :- [:sequential [:map {:closed true}
+                                                                    [:id     ms/PositiveInt]
+                                                                    [:active :boolean]]]])
+
+(defn status-changes
+  "The sealed [[NotificationStatusChanges]] of `updates`, each the `:id` of a Notification with its new `:active` and
+  nothing else. Throws when an update holds another column."
+  [updates]
+  (u.rec/seal! (assoc (rec/draft NotificationStatusChanges) ::updates (vec updates))
+               (u.rec/shape-messages [NotificationStatusChanges])))
+

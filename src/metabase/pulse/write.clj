@@ -16,7 +16,9 @@
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.stored :as stored]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
+   [metabase.util.recognitum.malli :as mrec]
    [recognitum.core :as rec]
    [toucan2.core :as t2])
   (:import
@@ -80,10 +82,10 @@
               :when (and id email)]
           [id email])))
 
-(defn card-download-level
+(defn- card-download-level
   "The download permission level of the user `user-id` for the results of `card`, a card or a card reference."
   [card user-id]
-  (perms/download-perms-level (or (:dataset_query card) (pulse.db/card-query (:id card))) user-id))
+  (perms/download-perms-level (or (:dataset_query card) (get (pulse.db/card-queries #{(:id card)}) (:id card))) user-id))
 
 (defn- attachments-readable?
   "Whether the user `user-id` may download the results of `card` for the attachments that `card-key` asks for."
@@ -149,7 +151,7 @@
     (let [added (vec (sort added-parameters))]
       (or (empty? added)
           (nil? dashboard-id)
-          (let [known (into #{} (map (comp str :id)) (:parameters (rec/fetch pulse.db/dashboards-by-id dashboard-id)))]
+          (let [known (into #{} (map (comp str :id)) (:parameters (rec/fetch pulse.db/dashboard-rows-by-id dashboard-id)))]
             (or (every? known added)
                 {:unknown (vec (remove known added)) :known (vec (sort known))}))))))
 
@@ -196,13 +198,13 @@
   (dashboard-on-file []
                      "a new subscription's dashboard exists"
                      (let [id (new-dashboard-id stored existing)]
-                       (or (nil? id) (some? (rec/fetch pulse.db/dashboards-by-id id)))))
+                       (or (nil? id) (some? (rec/fetch pulse.db/dashboard-rows-by-id id)))))
 
   ^::u.rec/permission
   (dashboard-readable [dashboard-on-file]
                       "the actor can read a new subscription's dashboard"
                       (let [id (new-dashboard-id stored existing)]
-                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboards-by-id id)))))
+                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboard-rows-by-id id)))))
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
@@ -221,7 +223,7 @@
         (nil? id)                   true
         (some? collection_position) {:collection_position collection_position}
         (nil? collection_id)        true
-        :else                       (let [dashboard-collection-id (:collection_id (rec/fetch pulse.db/dashboards-by-id id))]
+        :else                       (let [dashboard-collection-id (:collection_id (rec/fetch pulse.db/dashboard-rows-by-id id))]
                                       (or (= collection_id dashboard-collection-id)
                                           {:collection-id collection_id :dashboard-collection-id dashboard-collection-id})))))
 
@@ -352,7 +354,7 @@
   (dashboard-readable [may-subscribe]
                       "the actor can read the dashboard that `:dashboard_id` names; an id that names none fails alike"
                       (let [id (:dashboard_id pulse)]
-                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboards-by-id id))))))
+                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboard-rows-by-id id))))))
 
 (defn test-draft
   "A draft of `actor`'s [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id (placeholder
@@ -387,3 +389,22 @@
                       ::before     (vec before)
                       ::after      (vec after))
                messages))
+
+;;; ---------------------------------------------- Status changes ----------------------------------------------
+
+(mrec/defproven PulseStatusChanges [updates :- [:sequential [:or
+                                                             [:map {:closed true}
+                                                              [:id       ms/PositiveInt]
+                                                              [:archived :boolean]]
+                                                             [:map {:closed true}
+                                                              [:id                  ms/PositiveInt]
+                                                              [:collection_position [:maybe ms/PositiveInt]]]]]
+                                    opts    :- [:maybe :map]])
+
+(defn status-changes
+  "The sealed [[PulseStatusChanges]] of `updates`, each the `:id` of a Pulse with its new `:archived` or its new
+  `:collection_position` and nothing else, written with the event options `opts`. Throws when an update holds another
+  column."
+  [updates opts]
+  (u.rec/seal! (assoc (rec/draft PulseStatusChanges) ::updates (vec updates) ::opts opts)
+               (u.rec/shape-messages [PulseStatusChanges])))

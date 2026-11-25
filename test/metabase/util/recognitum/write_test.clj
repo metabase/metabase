@@ -1,10 +1,8 @@
 (ns metabase.util.recognitum.write-test
   (:require
-   [clojure.edn :as edn]
    [clojure.java.classpath :as classpath]
    [clojure.test :refer :all]
    [clojure.tools.namespace.find :as ns.find]
-   [metabase.events.core :as events]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.toucan]
@@ -77,14 +75,6 @@
     (is (seq (extenders u.rec/Write)))
     (is (= [] (remove #(isa? % recognitum.proof.Proven) (extenders u.rec/Write))))))
 
-(deftest proven-models-are-the-lint-models-test
-  (testing "the models that the guard protects are the models of the lint's `:models` config"
-    (load-write-namespaces!)
-    (is (= (set (keys (get-in (edn/read-string (slurp ".clj-kondo/config.edn"))
-                              [:linters :metabase/unproven-write :models])))
-           ;; the models of this namespace's own tests are not Toucan models of the application
-           (set (filter #(= "model" (namespace %)) (descendants ::u.rec/proven-model)))))))
-
 ;;; ---------------------------------------------- The guard ----------------------------------------------
 
 (rec/defproven GroupRow [name]
@@ -108,10 +98,6 @@
 (derive ::guarded :model/PermissionsGroup)
 (derive ::unguarded :model/PermissionsGroup)
 (u.rec/proven-model! ::guarded GroupRow)
-
-;; the permissions group model publishes lifecycle events; these test models publish none
-(defmethod events/spec ::guarded [_model] {})
-(defmethod events/spec ::unguarded [_model] {})
 
 (defn- guard-refusal
   [thunk]

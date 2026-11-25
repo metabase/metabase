@@ -9,6 +9,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as channel.slack]
+   [metabase.collections.models.collection :as collection]
    [metabase.embedding.util :as embed.util]
    [metabase.models.interface :as mi]
    [metabase.notification.core :as notification]
@@ -64,28 +65,33 @@
        [:archived             {:default false} [:maybe ms/BooleanValue]]
        [:dashboard_id         {:optional true} [:maybe ms/PositiveInt]]
        [:creator_or_recipient {:default false} [:maybe ms/BooleanValue]]]]
-  (let [creator-or-recipient creator-or-recipient
-        archived?            archived
-        pulses               (->> (models.pulse/retrieve-pulses {:archived?    archived?
-                                                                 :dashboard-id dashboard-id
-                                                                 :user-id      (when creator-or-recipient api/*current-user-id*)})
-                                  (#(if creator-or-recipient
-                                      (mi/readable %)
-                                      (mi/writable %)))
-                                  (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer)))
-        pulses               (if creator-or-recipient
-                               (map models.pulse/maybe-strip-sensitive-metadata pulses)
-                               pulses)]
+  (let [pulses  (->> (models.pulse/retrieve-pulses {:archived?    archived
+                                                    :dashboard-id dashboard-id
+                                                    :user-id      (when creator-or-recipient api/*current-user-id*)})
+                     (#(if creator-or-recipient
+                         (mi/readable %)
+                         (mi/writable %)))
+                     (models.pulse/maybe-filter-pulses-recipients (models.notification/current-viewer)))
+        pulses  (if creator-or-recipient
+                  (models.pulse/maybe-strip-pulses-sensitive-metadata pulses)
+                  pulses)
+        pulses  (t2/hydrate pulses :can_write)
+        queries (pulse.db/card-queries (into #{}
+                                             (comp (mapcat :cards) (remove :dataset_query) (map :id))
+                                             pulses))
+        card-query   (fn [card] (or (:dataset_query card) (get queries (:id card))))
+        card-queries (into [] (comp (mapcat :cards) (map card-query) (distinct)) pulses)
+        query->level (zipmap card-queries (perms/download-perms-levels card-queries api/*current-user-id*))]
     (mapv
      (fn [pulse]
        (update pulse :cards
                (fn [cards]
-                 (mapv (fn [card] (assoc card :download_perms (case (pulse.write/card-download-level card api/*current-user-id*)
+                 (mapv (fn [card] (assoc card :download_perms (case (query->level (card-query card))
                                                                 :no :none
                                                                 :ten-thousand-rows :limited
                                                                 :one-million-rows :full
                                                                 :full :full))) cards))))
-     (t2/hydrate pulses :can_write))))
+     pulses)))
 
 (defn- check-card-refs!
   "Throw a 400 when `cards` holds an entry that is not a card reference: outside the REST endpoints, nothing coerces
@@ -125,7 +131,7 @@
     (t2/with-transaction [_conn]
       ;; Adding a new pulse at `collection_position` could cause other pulses in this collection to change position,
       ;; check that and fix it if needed
-      (api/maybe-reconcile-collection-position! (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
+      (collection/maybe-reconcile-collection-position! (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
       (models.pulse/retrieve-pulse (u.rec/write! write)))))
 
 (def ^:private PulseChannelRecipient
@@ -215,7 +221,7 @@
 (defn- maybe-add-recipients
   "Merge back the recipients the current user was not allowed to see before writing `pulse-updates`.
 
-  The `:channels` submitted to an update are authoritative — [[metabase.pulse.db.write/update-pulse!]]
+  The `:channels` submitted to an update are authoritative — [[metabase.pulse.models.pulse/update-pulse!]]
   deletes any recipient not present — so every recipient hidden on the read path must be restored on
   the write path, or a caller who reads a pulse and submits it back silently deletes recipients it
   never saw. The recipients merged back are the user recipients of the email channel that
@@ -272,7 +278,7 @@
     (t2/with-transaction [_conn]
       ;; If the collection or position changed with this update, we might need to fixup the old and/or new collection,
       ;; depending on what changed.
-      (api/maybe-reconcile-collection-position! (select-keys existing [:collection_id :collection_position])
+      (collection/maybe-reconcile-collection-position! (select-keys existing [:collection_id :collection_position])
                                                 (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
       (u.rec/write! write))
     (models.pulse/retrieve-pulse id)))
@@ -387,7 +393,7 @@
                 pc-id    (pulse.db/email-pulse-channel-id pulse-id)
                 pcr-id   (pulse.db/pulse-channel-recipient-id pc-id api/*current-user-id*)]
     (binding [api/*current-user-id* nil]
-      (pulse.db/delete-pulse-channel-recipient! pcr-id)))
+      (models.pulse/delete-pulse-channel-recipients! [pcr-id])))
   api/generic-204-no-content)
 
 (def ^{:arglists '([request respond raise])} routes

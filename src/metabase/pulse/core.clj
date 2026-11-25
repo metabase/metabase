@@ -13,12 +13,10 @@
 
 (p/import-vars
  [metabase.pulse.models.pulse
-  archive-pulse!
   card->ref
   maybe-filter-pulse-recipients
   maybe-strip-sensitive-metadata
   retrieve-pulse]
  [metabase.pulse.update-alerts
-  delete-alerts-if-card-changed!
-  alerts-of-card-being-changed
+  card-change-invalidates-alerts?
   notify-alerts-deleted!])

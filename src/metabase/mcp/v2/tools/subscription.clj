@@ -107,7 +107,7 @@
   "Merge the caller's delivery arguments onto `existing` (the subscription's current channel of
    this type, or nil when there isn't one yet). Only the arguments actually present change, so a
    caller who sends just a schedule keeps the channel's recipients — and its row, since the
-   preserved `:id` makes [[metabase.pulse.db.write/update-pulse!]] update rather than recreate it.
+   preserved `:id` makes [[metabase.pulse.models.pulse/update-pulse!]] update rather than recreate it.
 
    `enabled?` must be the negation of the subscription's resulting `archived` state. A Pulse
    encodes \"archived\" by disabling every one of its channels, and the channel write lands after
@@ -229,7 +229,7 @@
    teaching error.
 
    This list does not decide what a send renders — the dashboard payload re-executes the whole
-   dashboard by id. It exists because [[metabase.pulse.core/create-pulse!]] requires at least one
+   dashboard by id. It exists because [[metabase.pulse.models.pulse/create-pulses!]] requires at least one
    card ref, and because `dashboard_card_id` is what the email channel matches per-card attachment
    flags against for visualizer dashcards."
   [dashboard]

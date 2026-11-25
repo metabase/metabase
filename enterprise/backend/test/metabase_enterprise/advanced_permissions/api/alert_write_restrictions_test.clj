@@ -16,6 +16,7 @@
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.notification.core :as notification]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
@@ -182,6 +183,11 @@
                       :model/User   {alice-id# :id} {:tenant_id tenant-a-id# :email "alice@tenant-a.example"}
                       :model/User   {bob-id# :id}   {:tenant_id tenant-b-id# :email "bob@tenant-b.example"}
                       :model/Card   {card-id# :id}  {:collection_id tenant-a-coll-id#}]
+         ;; `with-temp` puts a User in no group, where `user/create-users!` puts a tenant user in All tenant users
+         (perms/allow-changing-all-external-users-group-members
+          (perms-group-membership/add-users-to-groups!
+           [{:user alice-id# :group (:id (perms/all-external-users-group))}
+            {:user bob-id# :group (:id (perms/all-external-users-group))}]))
          (let [~ids {:alice-id alice-id# :bob-id bob-id# :card-id card-id#}]
            ~@body)))))
 

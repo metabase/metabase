@@ -157,15 +157,21 @@
   (stored [] (instance? StoredPulse stored))
   (existing [] (or (nil? existing) (map? existing))))
 
+(rec/defproven SubscriptionsWithoutActor [stored]
+  rec/checks
+  (stored [] (every? #(instance? StoredPulse %) stored)))
+
 (extend-protocol u.rec/Write
   SubscriptionWithoutActor
   (-write! [{::keys [stored existing]}]
-    (if existing
-      (#'pulse.db.write/update-rows! existing stored)
-      (#'pulse.db.write/insert-rows! stored))))
+    (#'pulse.db.write/write-stored! stored existing))
+
+  SubscriptionsWithoutActor
+  (-write! [{::keys [stored]}]
+    (models.pulse/create-pulses! (mapv #(#'pulse.db.write/subscription-row % @#'pulse.db.write/create-columns) stored))))
 
 (doseq [model [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]]
-  (u.rec/proven-model! model SubscriptionWithoutActor))
+  (u.rec/proven-model! model SubscriptionWithoutActor SubscriptionsWithoutActor))
 
 (defn- without-actor!
   "The sealed [[SubscriptionWithoutActor]] of `stored`, a sealed [[StoredPulse]], over `existing`, the hydrated
@@ -180,6 +186,14 @@
   [{:keys [creator_id] :as pulse}]
   (let [pulse (assoc pulse :creator_id (or creator_id (rasta-id)))]
     (models.pulse/retrieve-pulse (u.rec/write! (without-actor! (stored-pulse! pulse) nil)))))
+
+(defn create-pulses!
+  "Create the subscriptions `pulses`, each in the API's shape, in one write with no actor, and return them in order. The
+  checks of each stored value run; the checks of a user's write do not."
+  [pulses]
+  (u.rec/write! (u.rec/seal! (assoc (rec/draft SubscriptionsWithoutActor)
+                                    ::stored (mapv #(stored-pulse! (update % :creator_id (fn [id] (or id (rasta-id))))) pulses))
+                             stored/messages)))
 
 (defn update-pulse!
   "Write `updates`, a map with the `:id` of a subscription and the columns to change, through a write with no actor,

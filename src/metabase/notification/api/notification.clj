@@ -50,7 +50,7 @@
    {:with-id? false}))
 
 (mr/def ::NotificationApiUpdateInput
-  "Notification schema for an update request, restricted to what `notification-update-spec` writes. On PUT
+  "Notification schema for an update request, restricted to what an update writes. On PUT
   the URL, not the body, identifies the target (RFC 9110 §9.3.4), so a client-sent id is stripped."
   (models.notification/hydrated-notification-schema
    (handler-api-input ::models.notification/NotificationHandler
@@ -244,24 +244,26 @@
           (when (seq added-recipients)
             (messages/send-you-were-added-card-notification-email! notification added-recipients @api/*current-user*)))))))
 
-(defn publish-notification-update!
-  "Post-update side effects for a notification: recipient emails on `:active` transitions (or
-  recipient diffs) + an `:event/notification-update` audit event. Shared between the self-service
-  PUT endpoint and the admin bulk endpoint so the contract can't drift. Both args should be
-  hydrated notifications (see [[models.notification/hydrate-notification]])."
-  [updated-notification existing-notification]
-  (when (card-notification? existing-notification)
-    (notify-notification-updates! updated-notification existing-notification))
-  (events/publish-event! :event/notification-update
-                         {:object          updated-notification
-                          :previous-object existing-notification
-                          :user-id         api/*current-user-id*}))
+(defn publish-notification-updates!
+  "Send the recipient emails for the `:active` transition or the recipient changes of each `[updated existing]` pair
+  of hydrated notifications in `pairs`, then publish one `:event/notification-update` for all of them, for the PUT
+  endpoint and the admin bulk endpoint alike."
+  [pairs]
+  (doseq [[updated existing] pairs
+          :when (card-notification? existing)]
+    (notify-notification-updates! updated existing))
+  (when (seq pairs)
+    (events/publish-event! :event/notification-update
+                           {:objects (mapv (fn [[updated existing]]
+                                             {:object updated :previous-object existing})
+                                           pairs)
+                            :user-id api/*current-user-id*})))
 
 (defn- body-with-authoritative-ids
   "Set the URL notification's `:id` and `:payload_id` on `body`, and its payload's `:id` when the body carries a
   payload."
   [body {:keys [id payload_id]}]
-  ;; without the ids the spec-update below would treat the body as a different row and delete +
+  ;; without the ids the update below would treat the body as a different row and delete +
   ;; recreate it, changing primary keys out from under the caller
   (cond-> (assoc body :id id :payload_id payload_id)
     (and (:payload body) payload_id) (assoc-in [:payload :id] payload_id)))
@@ -310,7 +312,7 @@
   (let [existing-notification (notification.write/existing write)]
     (u.rec/write! write)
     (u/prog1 (get-notification (:id existing-notification))
-      (publish-notification-update! <> existing-notification))))
+      (publish-notification-updates! [[<> existing-notification]]))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

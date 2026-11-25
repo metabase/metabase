@@ -8,6 +8,7 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.notification.db :as notification.db]
+   [metabase.notification.models :as models.notification]
    [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
@@ -55,7 +56,7 @@
     (let [recipients (notification.db/raw-value-recipients-for-handler notification-handler-id)
           matching-recipient (m/find-first #(= email (-> % :details :value)) recipients)]
       (if matching-recipient
-        (notification.db/delete-recipient! (:id matching-recipient))
+        (models.notification/delete-notification-recipients! [(:id matching-recipient)])
         (throw (ex-info (tru "Email doesn''t exist.") {:status-code 400})))))
   (events/publish-event! :event/notification-unsubscribe-ex {:details {:email email}
                                                              :object {:id notification-handler-id}})

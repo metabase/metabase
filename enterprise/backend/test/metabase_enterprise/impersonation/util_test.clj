@@ -6,6 +6,7 @@
    [metabase.api.common :as api]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.test.data :as data]
@@ -103,6 +104,10 @@
   (mt/with-premium-features #{:advanced-permissions :sandboxes}
     (testing "a user who is neither sandboxed nor impersonated: one read each of memberships, sandboxes, impersonations"
       (mt/with-temp [:model/User {user-id :id} {}]
+        ;; `with-temp` puts a User in no group, where `user/create-users!` puts it in All Users; with no group the
+        ;; sandbox read is skipped
+        (perms/allow-changing-all-users-group-members
+         (perms-group-membership/add-users-to-groups! [{:user user-id :group (:id (perms/all-users-group))}]))
         (request/with-current-user user-id
           (is (= [false 3] (answer-and-statement-count perms/sandboxed-or-impersonated-user?)))
           (testing "a later sandbox check in the same block reads nothing"
