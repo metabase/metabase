@@ -4,7 +4,6 @@
    [clojure.java.classpath :as classpath]
    [clojure.test :refer :all]
    [clojure.tools.namespace.find :as ns.find]
-   [metabase.events.core :as events]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.toucan]
@@ -108,10 +107,6 @@
 (derive ::guarded :model/PermissionsGroup)
 (derive ::unguarded :model/PermissionsGroup)
 (u.rec/proven-model! ::guarded GroupRow)
-
-;; the permissions group model publishes lifecycle events; these test models publish none
-(defmethod events/spec ::guarded [_model] {})
-(defmethod events/spec ::unguarded [_model] {})
 
 (defn- guard-refusal
   [thunk]
