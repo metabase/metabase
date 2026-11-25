@@ -53,6 +53,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.recognitum :as u.rec]
    [metabase.warehouses.models.database :as database]
    [ring.util.codec :as codec]
    [toucan2.core :as t2])
@@ -3784,8 +3785,10 @@
               move!     (fn [n]
                           (let [{:keys [from-id ids]} (pinned! n)]
                             (doseq [[offset model] (map-indexed vector [:model/Dashboard :model/Pulse :model/Document])]
-                              (t2/insert! model (merge (mt/with-temp-defaults model)
-                                                       {:collection_id from-id :collection_position (+ n offset 1)})))
+                              (u.rec/with-unproven-write [:model/Pulse]
+                                "test setup: one pinned item of each other kind in the Collection"
+                                (t2/insert! model (merge (mt/with-temp-defaults model)
+                                                         {:collection_id from-id :collection_position (+ n offset 1)}))))
                             (events.tu/real-statement-count!
                              #(mt/user-http-request :rasta :post 200 "card/collections" {:card_ids ids :collection_id to-id}))))
               position! (fn [n]
