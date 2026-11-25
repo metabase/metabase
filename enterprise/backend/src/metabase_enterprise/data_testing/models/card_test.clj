@@ -168,6 +168,7 @@
   "Returns `snapshot`, after refusing it as an edit to the same state would be refused."
   [id _user-id snapshot]
   (data-testing.models/check-revert-available)
+  (data-testing.models/check-revert-permission (data-testing.db/card-test id) snapshot)
   (data-testing.errors/refusing
    "card-test"
    #(check-edit snapshot (data-testing.models/reverted-keys (data-testing.db/card-test id) snapshot)))

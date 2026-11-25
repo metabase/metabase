@@ -10,6 +10,7 @@
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
+   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -338,6 +339,13 @@
         (remove #(= (comparable (get current %)) (comparable (get snapshot %))))
         (keys snapshot)))
 
+(defn check-revert-permission
+  "Throws a 403 unless the current user may make the edit that a revert of the saved test `current` to `snapshot`
+  makes: the change of the keys whose values the revert changes, as [[mi/can-update?]] answers for an edit."
+  [current snapshot]
+  (api/check-403 (mi/can-update? (t2/hydrate current :can_write)
+                                 (select-keys snapshot (reverted-keys current snapshot)))))
+
 (defn- revert-transform-test!
   [id _user-id snapshot]
   (update-transform-tests! [(assoc snapshot :id id)] {:writer :revert}))
@@ -346,12 +354,14 @@
   "Returns `snapshot`, after refusing it as an edit to the same state would be refused."
   [id _user-id snapshot]
   (check-revert-available)
-  (when (validates-edit? :transform_id (reverted-keys (data-testing.db/transform-test id) snapshot))
-    (data-testing.errors/refusing
-     "transform-test"
-     #(data-testing.runner/validate-test :transform
-                                         (data-testing.db/transform (:transform_id snapshot))
-                                         (data-testing.runner/test-definition snapshot))))
+  (let [current (data-testing.db/transform-test id)]
+    (check-revert-permission current snapshot)
+    (when (validates-edit? :transform_id (reverted-keys current snapshot))
+      (data-testing.errors/refusing
+       "transform-test"
+       #(data-testing.runner/validate-test :transform
+                                           (data-testing.db/transform (:transform_id snapshot))
+                                           (data-testing.runner/test-definition snapshot)))))
   snapshot)
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
