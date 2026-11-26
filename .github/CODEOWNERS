@@ -152,6 +152,12 @@ enterprise/backend/src/metabase_enterprise/lint.* @metabase/verification
 enterprise/backend/test/metabase_enterprise/lint @metabase/verification
 enterprise/backend/test/metabase_enterprise/lint_test.* @metabase/verification
 
+# enterprise/metabot (Metabot)
+enterprise/backend/src/metabase_enterprise/metabot @metabase/metabot
+enterprise/backend/src/metabase_enterprise/metabot.* @metabase/metabot
+enterprise/backend/test/metabase_enterprise/metabot @metabase/metabot
+enterprise/backend/test/metabase_enterprise/metabot_test.* @metabase/metabot
+
 # enterprise/remote-sync (Data Apps)
 enterprise/backend/src/metabase_enterprise/remote_sync @metabase/data-apps
 enterprise/backend/src/metabase_enterprise/remote_sync.* @metabase/data-apps
@@ -229,6 +235,12 @@ src/metabase/graph @metabase/data-apps
 src/metabase/graph.* @metabase/data-apps
 test/metabase/graph @metabase/data-apps
 test/metabase/graph_test.* @metabase/data-apps
+
+# metabot (Metabot)
+src/metabase/metabot @metabase/metabot
+src/metabase/metabot.* @metabase/metabot
+test/metabase/metabot @metabase/metabot
+test/metabase/metabot_test.* @metabase/metabot
 
 # public-sharing (Embedding)
 src/metabase/public_sharing @metabase/embedding
