@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [clojure.walk :as walk]
+   [environ.core]
    [metabase-enterprise.advanced-config.file :as advanced-config.file]
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase.test :as mt]
@@ -149,6 +150,25 @@
         (binding [advanced-config.file/*config* (mock-config-with-setting "{{env config-file-bird-name}}")]
           (is (= (mock-config-with-setting "Parrot Hilton")
                  (#'advanced-config.file/config))))))))
+
+(deftest ^:parallel keywordize-matches-environ-test
+  (testing "our copy of keywordize normalizes names exactly like environ"
+    (doseq [s ["FOO" "foo" "MY_PG2_PASSWORD" "MY_PG_2_PASSWORD" "my-pg2-password" "user.dir" "MyVar" "MB_DB_HOST"]]
+      (is (= (@#'environ.core/keywordize s)
+             (#'advanced-config.file/keywordize s))
+          s))))
+
+(deftest ^:parallel expand-template-env-var-with-digits-test
+  (testing "env var names with a digit next to a letter resolve to the key environ stores them under"
+    (binding [advanced-config.file/*env* (assoc @#'advanced-config.file/*env*
+                                                :my-pg2-password  "digit in word"
+                                                :my-pg-2-password "digit as segment")]
+      (are [template expected] (= (mock-config-with-setting expected)
+                                  (binding [advanced-config.file/*config* (mock-config-with-setting template)]
+                                    (#'advanced-config.file/config)))
+        "{{env MY_PG2_PASSWORD}}"  "digit in word"
+        "{{env my-pg2-password}}"  "digit in word"
+        "{{env MY_PG_2_PASSWORD}}" "digit as segment"))))
 
 (deftest ^:parallel expand-template-env-var-values-validation-test
   (testing "(config) should walk the config map and expand {{template}} forms"
