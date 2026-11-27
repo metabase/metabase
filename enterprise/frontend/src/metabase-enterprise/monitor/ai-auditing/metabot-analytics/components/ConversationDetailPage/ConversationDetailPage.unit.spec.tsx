@@ -107,6 +107,7 @@ function createLlmCallTiming(opts: Partial<LlmCallTiming>): LlmCallTiming {
     duration_ms: null,
     error_class: null,
     retry_delay_ms: null,
+    trace_id: null,
     ...opts,
   };
 }
@@ -486,6 +487,7 @@ describe("ConversationDetailPage", () => {
               wait_ms: 100,
               duration_ms: 2000,
               error_class: null,
+              trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
             },
           ],
         },
@@ -504,6 +506,9 @@ describe("ConversationDetailPage", () => {
     expect(within(sidebar).getByTestId("tool-call-timing")).toHaveTextContent(
       "Waited 100ms · Ran for 2.0s",
     );
+    expect(within(sidebar).getByTestId("tool-call-trace-id")).toHaveTextContent(
+      "Trace ID4bf92f3577b34da6a3ce929d0e0e4736",
+    );
   });
 
   it("shows no timing for a conversation with no recorded times", async () => {
@@ -519,6 +524,9 @@ describe("ConversationDetailPage", () => {
     const sidebar = await screen.findByTestId("tool-call-details-sidebar");
     expect(
       within(sidebar).queryByTestId("tool-call-timing"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(sidebar).queryByTestId("tool-call-trace-id"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Time worked")).not.toBeInTheDocument();
     expect(

@@ -15,6 +15,7 @@
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
+   [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
    [metabase.util.i18n :refer [tru]]
@@ -1122,7 +1123,8 @@
   A call to a tool outside `tools` gets an error listing the ones it can call. Its name is model
   output, so logs and span data record it as \"unknown\".
 
-  Chunks have a ::duration-ms key added for internal use which is not part of the aisdk spec."
+  Chunks have a ::duration-ms key added for internal use which is not part of the aisdk spec, and a ::trace-id key,
+  the id of the trace the tool ran in, when tracing is on."
   [tool-call-id tool-name tools chunks]
   (let [tool      (get tools tool-name)
         safe-name (if tool tool-name "unknown")]
@@ -1132,10 +1134,14 @@
                         :tool-name    safe-name
                         :tool-call-id tool-call-id}
         (let [start-ms (u/start-timer)
+              ;; Read inside the span: the tool's thread has no trace once the span ends.
+              trace-id (tracing/current-trace-id)
               assoc-ms (fn [duration-ms]
                          (fn [chunk]
                            (cond-> chunk
-                             (= (:type chunk) :tool-output-available) (assoc ::duration-ms duration-ms))))
+                             (= (:type chunk) :tool-output-available) (assoc ::duration-ms duration-ms)
+                             (and trace-id
+                                  (= (:type chunk) :tool-output-available)) (assoc ::trace-id trace-id))))
               outcome  (let [{:keys [arguments]} (into {} (aisdk-xf) chunks)
                              raw                 (::raw-arguments arguments)]
                          ;; Valid JSON can set `::raw-arguments` too, to a value that isn't a string.
@@ -1174,15 +1180,18 @@
 
 (defn- run-recorded-tool
   "[[run-tool]], with the end of the call recorded on the MetabotToolCall with `record-id`: when the tool started,
-  and its last result. `run-tool` does not throw; if it does, the record ends with `error` and the exception goes on."
+  its last result, and the trace it ran in. `run-tool` does not throw; if it does, the record ends with `error` and
+  the exception goes on."
   [record-id tool-call-id tool-name tools chunks]
   (let [started-at (OffsetDateTime/now)]
     (try
       (u/prog1 (run-tool tool-call-id tool-name tools chunks)
-        (call-records/record-tool-call-end!
-         record-id
-         {:started-at started-at
-          :result     (:result (last (filter #(= :tool-output-available (:type %)) <>)))}))
+        (let [output (last (filter #(= :tool-output-available (:type %)) <>))]
+          (call-records/record-tool-call-end!
+           record-id
+           {:started-at started-at
+            :result     (:result output)
+            :trace-id   (::trace-id output)})))
       (catch Throwable e
         (call-records/record-tool-call-end!
          record-id

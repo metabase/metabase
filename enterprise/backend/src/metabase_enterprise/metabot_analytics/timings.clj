@@ -18,7 +18,7 @@
 
 (defn- llm-call-timing
   "The timing of the MetabotLlmCall `llm-call`. An attempt with no end has no `:duration_ms`."
-  [{:keys [iteration attempt provider model status started_at finished_at error_class retry_delay_ms]}]
+  [{:keys [iteration attempt provider model status started_at finished_at error_class retry_delay_ms trace_id]}]
   {:iteration      iteration
    :attempt        attempt
    :provider       provider
@@ -27,19 +27,21 @@
    :started_at     started_at
    :duration_ms    (ms-between started_at finished_at)
    :error_class    error_class
-   :retry_delay_ms retry_delay_ms})
+   :retry_delay_ms retry_delay_ms
+   :trace_id       trace_id})
 
 (defn- tool-call-timing
   "The timing of the MetabotToolCall `tool-call`: `:wait_ms` from its submit to its start, `:duration_ms` from its
   start to its end. A call that never started, as a skipped one, has neither."
-  [{:keys [tool_call_id tool_name status created_at started_at finished_at error_class]}]
+  [{:keys [tool_call_id tool_name status created_at started_at finished_at error_class trace_id]}]
   {:call_id     tool_call_id
    :tool_name   tool_name
    :status      status
    :created_at  created_at
    :wait_ms     (ms-between created_at started_at)
    :duration_ms (ms-between started_at finished_at)
-   :error_class error_class})
+   :error_class error_class
+   :trace_id    trace_id})
 
 (defn message-timings
   "The timings of the assistant MetabotMessages in `messages`, in the order of `messages`: one map for each message

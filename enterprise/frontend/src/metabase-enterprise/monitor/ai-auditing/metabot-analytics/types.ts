@@ -100,6 +100,7 @@ export type LlmCallTiming = {
   duration_ms: number | null;
   error_class: string | null;
   retry_delay_ms: number | null;
+  trace_id: string | null;
 };
 
 export type ToolCallTiming = {
@@ -110,6 +111,7 @@ export type ToolCallTiming = {
   wait_ms: number | null;
   duration_ms: number | null;
   error_class: string | null;
+  trace_id: string | null;
 };
 
 export type MessageTiming = {

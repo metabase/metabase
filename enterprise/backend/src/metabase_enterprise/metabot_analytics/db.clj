@@ -191,7 +191,7 @@
   "The MetabotToolCalls of the MetabotMessages with `message-ids`, without their input and output."
   [message-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/MetabotToolCall :id :message_id :tool_call_id :tool_name :created_at
-                                   :started_at :finished_at :status :error_class]
+                                   :started_at :finished_at :status :error_class :trace_id]
                                   :message_id [:in %])
                       message-ids))
 

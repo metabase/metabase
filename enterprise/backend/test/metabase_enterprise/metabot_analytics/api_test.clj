@@ -644,11 +644,13 @@
                              :status "error" :error_class "ExceptionInfo" :retry_delay_ms 500
                              :started_at (at "01") :finished_at (at "02")}
                             {:message_id reply-id :iteration 1 :attempt 2 :provider "anthropic" :model "m"
-                             :status "ok" :started_at (at "03") :finished_at (at "07.250")}])]
+                             :status "ok" :started_at (at "03") :finished_at (at "07.250")
+                             :trace_id "0af7651916cd43dd8448eb211c80319c"}])]
           (is (some? failed))
           (t2/insert! :model/MetabotToolCall
                       [{:message_id reply-id :llm_call_id ok :tool_call_id "call-1" :tool_name "search"
-                        :status "ok" :created_at (at "07") :started_at (at "07.100") :finished_at (at "09.100")}
+                        :status "ok" :created_at (at "07") :started_at (at "07.100") :finished_at (at "09.100")
+                        :trace_id "4bf92f3577b34da6a3ce929d0e0e4736"}
                        {:message_id reply-id :llm_call_id ok :tool_call_id "call-2" :tool_name "run_query"
                         :status "skipped" :created_at (at "07") :finished_at (at "07")}])
           (let [{:keys [timings duration_ms]} (fetch)]
@@ -656,13 +658,16 @@
             (is (=? [{:message_id  "reply-1"
                       :duration_ms 10500
                       :llm_calls   [{:attempt 1 :status "error" :duration_ms 1000 :error_class "ExceptionInfo"
-                                     :retry_delay_ms 500}
-                                    {:attempt 2 :status "ok" :duration_ms 4250 :model "m" :provider "anthropic"}]
+                                     :retry_delay_ms 500 :trace_id nil}
+                                    {:attempt 2 :status "ok" :duration_ms 4250 :model "m" :provider "anthropic"
+                                     :trace_id "0af7651916cd43dd8448eb211c80319c"}]
                       :tool_calls  [{:call_id "call-1" :tool_name "search" :status "ok" :wait_ms 100
-                                     :duration_ms 2000}
+                                     :duration_ms 2000 :trace_id "4bf92f3577b34da6a3ce929d0e0e4736"}
                                     {:call_id "call-2" :tool_name "run_query" :status "skipped" :wait_ms nil
-                                     :duration_ms nil}]}]
-                    timings)))))))
+                                     :duration_ms nil :trace_id nil}]}]
+                    timings))))))))
+
+(deftest get-conversation-detail-no-timings-test
   (testing "a reply with no recorded end and no call records has no timing"
     (with-detail-conversation!
       (fn [{:keys [insert! fetch]}]
@@ -670,7 +675,9 @@
         (insert! {:role "assistant" :profile-id "internal" :total-tokens 1 :data [{:type "text" :text "a"}]})
         (let [{:keys [timings duration_ms]} (fetch)]
           (is (= [] timings))
-          (is (nil? duration_ms))))))
+          (is (nil? duration_ms)))))))
+
+(deftest get-conversation-detail-running-turn-timings-test
   (testing "a reply whose turn still runs has a timing with no duration"
     (with-detail-conversation!
       (fn [{:keys [insert! fetch]}]

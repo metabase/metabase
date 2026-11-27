@@ -1778,6 +1778,7 @@
               system
               task
               timeline
+              tracing
               transforms
               util
               util.config
@@ -4548,6 +4549,7 @@
                      premium-features
                      settings
                      task
+                     tracing
                      util
                      enterprise/cloud.add-ons}
    :model-imports #{:model/AiUsageLog :model/PermissionsGroup :model/PermissionsGroupMembership}}

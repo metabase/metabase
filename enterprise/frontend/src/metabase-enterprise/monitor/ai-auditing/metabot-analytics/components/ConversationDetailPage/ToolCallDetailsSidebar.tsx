@@ -1,3 +1,4 @@
+import { useClipboard } from "@mantine/hooks";
 import { useEffect, useId, useRef } from "react";
 import { t } from "ttag";
 
@@ -37,6 +38,8 @@ export function ToolCallDetailsSidebar({
 }: ToolCallDetailsSidebarProps) {
   const headingId = useId();
   const timingLabel = timing ? getTimingLabel(timing) : null;
+  const traceId = timing?.trace_id;
+  const clipboard = useClipboard();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   // Move focus into the newly-opened panel
@@ -77,6 +80,22 @@ export function ToolCallDetailsSidebar({
           <Text size="sm" c="text-secondary" data-testid="tool-call-timing">
             {timingLabel}
           </Text>
+        )}
+        {traceId && (
+          <Flex align="center" gap="xs" data-testid="tool-call-trace-id">
+            <Text size="sm" c="text-secondary">{t`Trace ID`}</Text>
+            <Text size="sm" ff="monospace">
+              {traceId}
+            </Text>
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              aria-label={t`Copy trace ID`}
+              onClick={() => clipboard.copy(traceId)}
+            >
+              <Icon name="copy" size="1rem" />
+            </ActionIcon>
+          </Flex>
         )}
       </Stack>
       <ToolCallDetailsContent message={message} />
