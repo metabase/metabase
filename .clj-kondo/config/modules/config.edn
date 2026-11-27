@@ -1718,7 +1718,6 @@
               metabase.metabot.schema
               metabase.metabot.schema.v2
               metabase.metabot.scope
-              metabase.metabot.self
               metabase.metabot.settings
               metabase.metabot.tools
               metabase.metabot.tools.construct
