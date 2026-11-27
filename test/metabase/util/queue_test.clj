@@ -102,15 +102,15 @@
                           ([wait-ms unit]
                            (swap! polls conj [wait-ms unit])
                            (next-item))))]
-        (is (= expected (#'queue/take-batch! q max-first-ms max-messages max-next-ms)))
+        (is (= expected (queue/take-batch! q max-first-ms max-messages max-next-ms)))
         (is (= expected-polls @polls))))))
 
 (deftest take-batch-leaves-delayed-items-test
   (let [q (queue/delay-queue)]
     (queue/put-with-delay! q 0 :ready)
     (queue/put-with-delay! q (.toMillis TimeUnit/HOURS 1) :later)
-    (is (= [:ready] (#'queue/take-batch! q 0 5 0)))
-    (is (nil? (#'queue/take-batch! q 0 5 0)))
+    (is (= [:ready] (queue/take-batch! q 0 5 0)))
+    (is (nil? (queue/take-batch! q 0 5 0)))
     (is (= 1 (.size q)))))
 
 (deftest ^:synchronized same-deadline-take-batch-is-fifo-test
@@ -121,7 +121,7 @@
           n 50]
       (dotimes [i n]
         (queue/put-with-delay! q 0 i))
-      (is (= (range n) (#'queue/take-batch! q 100 n 10))))))
+      (is (= (range n) (queue/take-batch! q 100 n 10))))))
 
 (deftest non-delayed-take-batch-test
   (testing "take-batch works with any blocking queue"
@@ -129,5 +129,5 @@
           n 5]
       (dotimes [i n]
         (.offer q i))
-      (is (= [0 1 2] (#'queue/take-batch! q 500 3 10)))
-      (is (= [3 4] (#'queue/take-batch! q 500 3 10))))))
+      (is (= [0 1 2] (queue/take-batch! q 500 3 10)))
+      (is (= [3 4] (queue/take-batch! q 500 3 10))))))
