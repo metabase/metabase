@@ -66,6 +66,11 @@
             (is (= "Boom" (ex-message e)))
             (is (= ["Sync failed"] (map ex-message (.getSuppressed e))))))))))
 
+(deftest ^:parallel keyword-queries-run-as-separate-searches-test
+  (testing "appdb keeps Metabot's keyword queries apart, so each is searched, scored and prefixed on its own"
+    (is (= ["orders" "monthly revenue"]
+           (search.engine/disjunction :search.engine/appdb ["orders" "monthly revenue"])))))
+
 (deftest locale-change-reindexes-after-commit-test
   (when (contains? #{:mysql :postgres} (mdb/db-type))
     (let [reindex-connectable (promise)]
