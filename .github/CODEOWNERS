@@ -327,3 +327,7 @@ test/metabase/tenants @metabase/embedding
 test/metabase/tenants_test.* @metabase/embedding
 
 # ===== END generated module ownership =====
+
+# Metabot prompts and skills, and the MCP tool definitions, which no module directory covers
+resources/metabot @metabase/metabot
+resources/mcp @metabase/metabot
