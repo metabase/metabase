@@ -1,13 +1,16 @@
 (ns metabase-enterprise.lint.api
-  "`/api/ee/lint`: the errors the dependency analysis finds in the instance's content, as a report for an agent or CI
-  step."
+  "`/api/ee/lint`: the errors the dependency analysis finds in the instance's content, and the content no saved test
+  covers, as a report for an agent or CI step."
   (:require
+   [metabase-enterprise.data-testing.core :as data-testing]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.dependencies.findings :as deps.findings]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
    [metabase.lib.schema.validate :as lib.schema.validate]
+   [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -24,9 +27,12 @@
    [:severity    ::severity]
    [:description :string]])
 
+(mr/def ::rule-id
+  [:or ::lib.schema.validate/validate-error-type [:= :no-tests]])
+
 ;; `validation-exception-error` has severity `:error`: an entity the analysis couldn't check must not pass.
 (def ^:private rules
-  "One rule per analysis error type."
+  "One rule per analysis error type, and one for content no saved test covers."
   {:missing-column             {:severity    :error
                                 :description "A query reads a column its source does not have."}
    :missing-table-alias        {:severity    :error
@@ -40,12 +46,15 @@
    :syntax-error               {:severity    :error
                                 :description "Native SQL does not parse."}
    :validation-exception-error {:severity    :error
-                                :description "Metabase could not check the entity."}})
+                                :description "Metabase could not check the entity."}
+   ;; a native query whose required parameter has no default can't be tested, but is still reported
+   :no-tests                   {:severity    :warning
+                                :description "A transform, model, metric or segment has no tests."}})
 
 (mr/def ::result
-  "One error; `entity_id` keys into `entities`."
+  "One error or warning; `entity_id` keys into `entities`."
   [:map {:closed true}
-   [:ruleId    ::lib.schema.validate/validate-error-type]
+   [:ruleId    ::rule-id]
    [:entity_id :string]
    [:message   :string]
    [:detail    [:maybe :string]]
@@ -55,7 +64,7 @@
   "An entity a result names, keyed by its serialization `entity_id`."
   [:map {:closed true}
    [:id   ms/PositiveInt]
-   [:type ::deps.findings/analyzed-type]
+   [:type [:or ::deps.findings/analyzed-type ::data-testing.schema/test-type]]
    [:data [:map {:closed true}
            [:name          :string]
            [:collection_id [:maybe ms/PositiveInt]]]]])
@@ -68,7 +77,7 @@
                [:warnings nat-int?]
                [:entities nat-int?]]]
    [:entities [:map-of :string ::entity]]
-   [:rules    [:map-of ::lib.schema.validate/validate-error-type ::rule]]
+   [:rules    [:map-of ::rule-id ::rule]]
    [:results  [:sequential ::result]]])
 
 (mu/defn- cause-text :- :string
@@ -122,29 +131,49 @@
    :detail    (:detail error)
    :cause     (:cause error)})
 
+(mu/defn- untested-result :- ::result
+  [{:keys [type entity_id]} :- ::data-testing/untested-subject]
+  {:ruleId    :no-tests
+   :entity_id entity_id
+   :message   (str "The " (name type) " has no tests")
+   :detail    nil
+   :cause     nil})
+
+(mu/defn- entity :- [:tuple :string ::entity]
+  [{:keys [entity_id id type collection_id], entity-name :name} :- [:map
+                                                                    [:entity_id :string]
+                                                                    [:id ms/PositiveInt]
+                                                                    [:type :keyword]
+                                                                    [:name :string]
+                                                                    [:collection_id [:maybe ms/PositiveInt]]]]
+  [entity_id {:id   id
+              :type type
+              :data {:name entity-name :collection_id collection_id}}])
+
 (mu/defn- report :- ::report
-  [failed :- [:sequential ::deps.findings/failed-entity]]
-  (let [results (vec (for [entity failed, error (:errors entity)] (result entity error)))
-        counts  (frequencies (map #(get-in rules [(:ruleId %) :severity]) results))]
+  "`summary.entities` counts the entities with at least one result."
+  [failed   :- [:sequential ::deps.findings/failed-entity]
+   untested :- [:sequential ::data-testing/untested-subject]]
+  (let [results  (into (vec (for [entity failed, error (:errors entity)] (result entity error)))
+                       (map untested-result)
+                       untested)
+        counts   (frequencies (map #(get-in rules [(:ruleId %) :severity]) results))
+        entities (into {} (map entity) (concat failed untested))]
     {:status   (if (:error counts) :failed :passed)
      :summary  {:errors   (:error counts 0)
                 :warnings (:warning counts 0)
-                :entities (count failed)}
-     :entities (into {}
-                     (map (fn [{:keys [entity_id id type collection_id], entity-name :name}]
-                            [entity_id {:id   id
-                                        :type type
-                                        :data {:name entity-name :collection_id collection_id}}]))
-                     failed)
+                :entities (count entities)}
+     :entities entities
      :rules    (select-keys rules (map :ruleId results))
      :results  results}))
 
 (api.macros/defendpoint :post "/" :- ::report
   "Lint report of the instance's cards, transforms and segments, for superusers, leaving out archived and
   Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when
-  traced, the entity that caused it. Pending analysis runs first. With `synced_only`, the report covers only the
-  content remote sync syncs; it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't
-  run: a job is disabled or Metabase is in read-only mode."
+  traced, the entity that caused it, or, with the transforms testing feature, a warning for a testable entity with no
+  saved test. Pending analysis runs first. With `synced_only`, the report covers only the content remote sync syncs;
+  it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't run: a job is disabled or
+  Metabase is in read-only mode."
   [_route-params
    _query-params
    {synced-only? :synced_only} :- [:maybe [:map {:closed true}
@@ -154,7 +183,10 @@
     (api/check-400 (setting/get :remote-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
   (let [opts {:synced-only? (boolean synced-only?)}]
     (deps.findings/drain-pending! opts)
-    (report (deps.findings/failed-entities opts))))
+    (report (deps.findings/failed-entities opts)
+            (if (premium-features/has-feature? :transforms-testing)
+              (data-testing/untested-subjects opts)
+              []))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/lint` routes."
