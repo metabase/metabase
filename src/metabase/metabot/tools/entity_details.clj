@@ -435,8 +435,9 @@
         (into {} (map (juxt identity #(contains? readable %))) source-card-ids)))))
 
 (defn- table-query-verdicts-for-metrics
-  "Return `{table-id -> boolean}` query permissions for the source tables required by `metric-cards`, false for
-  missing tables."
+  "Return `{table-id -> {:queryable? boolean, :model model-or-nil}}` for the source tables required by
+  `metric-cards`. `:queryable?` is false for missing tables. `:model` is the model of
+  [[metabot.tools.u/table-metric-models]] for a table the current user cannot query."
   [metadata-provider metric-cards]
   (let [table-ids (into #{}
                         (keep #(let [r (metabot.tools.u/metric-required-source metadata-provider %)]
@@ -444,16 +445,24 @@
                         metric-cards)
         queryable (into #{}
                         (comp (filter mi/can-query?) (map :id))
-                        (t2/hydrate (metabot.db/tables-with-ids (vec table-ids)) :can_query))]
-    (into {} (map (juxt identity #(contains? queryable %))) table-ids)))
+                        (t2/hydrate (metabot.db/tables-with-ids (vec table-ids)) :can_query))
+        models    (metabot.tools.u/table-metric-models (remove queryable table-ids))]
+    (into {}
+          (map (fn [table-id]
+                 [table-id {:queryable? (contains? queryable table-id)
+                            :model      (get models table-id)}]))
+          table-ids)))
 
-(defn- table-queryable?
-  "Return whether the current user may query the table with `table-id`, from the trusted `table-query-verdicts` map
-  when it holds the table and by row otherwise."
+(defn- table-query-verdict
+  "Return the verdict of [[table-query-verdicts-for-metrics]] for the table with `table-id`, from the trusted
+  `table-query-verdicts` map when it holds the table and by row otherwise."
   [table-query-verdicts table-id]
   (if (contains? table-query-verdicts table-id)
     (get table-query-verdicts table-id)
-    (boolean (some-> (metabot.db/table table-id) (t2/hydrate :can_query) mi/can-query?))))
+    (let [queryable? (boolean (some-> (metabot.db/table table-id) (t2/hydrate :can_query) mi/can-query?))]
+      {:queryable? queryable?
+       :model      (when-not queryable?
+                     (get (metabot.tools.u/table-metric-models [table-id]) table-id))})))
 
 (defn- card-readable?
   "Return whether the current user may read the card with `card-id`.
@@ -477,7 +486,7 @@
    (metric-details card metadata-provider options nil nil))
   ([card metadata-provider options card-read-verdicts table-query-verdicts]
    (metric-details card metadata-provider options card-read-verdicts table-query-verdicts nil nil))
-  ;; `card-read-verdicts`: see [[card-readable?]]; `table-query-verdicts`: see [[table-queryable?]].
+  ;; `card-read-verdicts`: see [[card-readable?]]; `table-query-verdicts`: see [[table-query-verdict]].
   ([card metadata-provider {:keys [field-values-fn with-default-temporal-breakout? with-queryable-dimensions?
                                    with-segments?]
                             :or   {field-values-fn                 add-field-values
@@ -498,9 +507,14 @@
          required (metabot.tools.u/metric-required-source metadata-provider card)
          source-table-id (when (= :table (:kind required)) (:table-id required))
          source-card-id (when (= :card (:kind required)) (:card-id required))
-         source-table (when (and source-table-id
-                                 (table-queryable? table-query-verdicts source-table-id))
+         table-verdict (when source-table-id
+                         (table-query-verdict table-query-verdicts source-table-id))
+         source-table (when (:queryable? table-verdict)
                         (lib.metadata/table metadata-provider source-table-id))
+         ;; A single-stage metric also runs on a readable model on its table. The dimensions stay unshown: they are
+         ;; the table's columns, and the model's own fields are what the user may read.
+         source-model (when-not (:bare-table-only? required)
+                        (:model table-verdict))
          source-card (when (and source-card-id
                                 ;; Reading the metric is collection-based and does not imply permission to read
                                 ;; its source card.
@@ -561,10 +575,11 @@
                           (verified-review? id "card"))}
        true
        (merge (metabot.tools.u/metric-source-fields
-               {:source-card   (when source-card
+               {:source-card   (if source-card
                                  {:id        (:id source-card)
                                   :name      (:name source-card)
-                                  :entity_id (:entity-id source-card)})
+                                  :entity_id (:entity-id source-card)}
+                                 source-model)
                 :source-table  source-table
                 :database-name database-name}))
 
