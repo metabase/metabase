@@ -24,6 +24,18 @@
                                               [:%lower.display_name :asc]]})
                       database-ids))
 
+(mu/defn active-top-level-fields-for-tables
+  "The id, Table id, name and base type of the active, top-level Fields of the Tables with `table-ids` that are not
+  sensitive or retired, in position order within each Table."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select [:model/Field :id :table_id :name :base_type :position]
+                                  :table_id        [:in %]
+                                  :active          true
+                                  :parent_id       nil
+                                  :visibility_type [:not-in ["sensitive" "retired"]]
+                                  {:order-by [[:table_id :asc] [:position :asc] [:name :asc]]})
+                      table-ids))
+
 (mu/defn active-visible-schemas-for-databases
   "The Database id and schema of each active, visible Table of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
