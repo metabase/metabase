@@ -1,11 +1,7 @@
 import { match } from "ts-pattern";
 
-import { getColumnGroupIcon } from "metabase/common/utils/column-groups";
-import { getColumnIcon } from "metabase/common/utils/columns";
 import type {
-  ColumnGroup,
   FilterBarAdapter,
-  FilterColumn,
   FilterEditorProps,
   FilterParts,
   PillContent,
@@ -14,20 +10,11 @@ import type {
 import * as Lib from "metabase-lib";
 
 import { FilterPicker } from "../FilterPicker";
-import { getFilterColumnGroups } from "../FilterPicker/FilterColumnPicker";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
+import { getColumnGroups, toFilterColumn } from "./columns";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-stages";
-
-const toFilterColumn = (
-  column: Lib.ColumnMetadata,
-  label: string,
-): FilterColumn => ({
-  value: column,
-  label,
-  icon: getColumnIcon(column),
-});
 
 const toFilter = (
   query: Lib.Query,
@@ -125,43 +112,6 @@ const renderFilterEditor = (
     />
   );
 };
-
-const getColumnGroups = (
-  query: Lib.Query,
-  stageIndex: number,
-): ColumnGroup<Lib.FilterClause>[] =>
-  getFilterColumnGroups(
-    query,
-    Lib.stageIndexes(query).filter((index) => index >= stageIndex),
-  ).map(
-    ({
-      name,
-      groupInfo,
-      stageIndex,
-      segmentItems,
-      columnItems,
-    }): ColumnGroup<Lib.FilterClause> => ({
-      label: name,
-      icon: getColumnGroupIcon(groupInfo),
-      sections: [
-        {
-          items: segmentItems.map(({ segment, displayName }) => ({
-            type: "filter",
-            filter: toFilterClause(query, stageIndex, segment),
-            label: displayName,
-            icon: "segment",
-          })),
-        },
-        {
-          items: columnItems.map(({ column, displayName }) => ({
-            type: "column",
-            column: toFilterColumn(column, displayName),
-            targetStage: stageIndex,
-          })),
-        },
-      ],
-    }),
-  );
 
 export const createQueryAdapter = (
   sourceQuery: Lib.Query,
