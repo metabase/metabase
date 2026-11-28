@@ -2421,3 +2421,87 @@
       (is (str/includes? description uri) uri))
     (doseq [wording ["collection/root" "columns" "cards" "case-sensitive" "Up to 5 URIs"]]
       (is (str/includes? description wording) wording))))
+
+(defn- read-outcomes
+  "`{uri -> :ok or :failed}` for reading each of `uris`."
+  [uris]
+  (into {}
+        (map (fn [{:keys [uri error]}] [uri (if error :failed :ok)]))
+        (:resources (read-uris {:uris uris}))))
+
+(defn- table-query
+  "A legacy MBQL query on the test table `table-key`, with `inner` merged into its inner query."
+  ([table-key]
+   (table-query table-key nil))
+  ([table-key inner]
+   {:database (mt/id) :type :query :query (merge {:source-table (mt/id table-key)} inner)}))
+
+(defn- rasta-can-read-database?
+  []
+  (mi/can-read? (t2/hydrate (t2/select-one :model/Database :id (mt/id)) :can_read)))
+
+(deftest view-only-user-reads-runnable-card-resources-test
+  (testing "a user with view-data and no create-queries reads the cards they can run, and nothing else changes"
+    (mt/with-temp [:model/Collection {private-coll :id} {:name "Private"}
+                   :model/Card {model-id :id} {:name "Venues model" :type :model :table_id (mt/id :venues)
+                                               :dataset_query (table-query :venues)}
+                   :model/Card {metric-id :id} {:name "Venues count" :type :metric :table_id (mt/id :venues)
+                                                :dataset_query (table-query :venues {:aggregation [[:count]]})}
+                   :model/Card {card-metric-id :id} {:name "Model count" :type :metric :table_id (mt/id :venues)
+                                                     :dataset_query {:database (mt/id) :type :query
+                                                                     :query {:source-table (str "card__" model-id)
+                                                                             :aggregation  [[:count]]}}}
+                   :model/Card {lone-metric-id :id} {:name "Categories count" :type :metric
+                                                     :table_id (mt/id :categories)
+                                                     :dataset_query (table-query :categories {:aggregation [[:count]]})}
+                   :model/Card {private-id :id} {:name "Private model" :type :model :collection_id private-coll
+                                                 :table_id (mt/id :venues) :dataset_query (table-query :venues)}]
+      (perms/revoke-collection-permissions! (perms-group/all-users) private-coll)
+      (let [card-uris  [(str "metabase://model/" model-id)
+                        (str "metabase://model/" model-id "/fields")
+                        (str "metabase://metric/" metric-id)
+                        (str "metabase://metric/" card-metric-id "/dimensions")]
+            other-uris [(str "metabase://database/" (mt/id))
+                        (str "metabase://table/" (mt/id :venues))
+                        (str "metabase://metric/" lone-metric-id)
+                        (str "metabase://model/" private-id)]]
+        (testing "with view-data on the whole database and no create-queries"
+          (mt/with-no-data-perms-for-all-users!
+            (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+            (mt/with-test-user :rasta
+              (is (not (rasta-can-read-database?)) "precondition: the database is not readable")
+              (is (= (zipmap card-uris (repeat :ok))
+                     (read-outcomes card-uris))
+                  "the model, a table metric on a table with a readable model, and a card metric on the model")
+              (is (= (zipmap other-uris (repeat :failed))
+                     (read-outcomes other-uris))
+                  "the database, the table, a table metric with no model, and a model in a private collection"))))
+        (doseq [view-data [:blocked :legacy-no-self-service]]
+          (testing (str "with view-data " view-data " on the cards' table")
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/view-data view-data)
+              (mt/with-test-user :rasta
+                (is (not (rasta-can-read-database?)) "precondition: the database is not readable")
+                (is (= (zipmap card-uris (repeat :failed))
+                       (read-outcomes card-uris)))))))
+        (testing "with no data permissions"
+          (mt/with-no-data-perms-for-all-users!
+            (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :blocked)
+            (mt/with-test-user :rasta
+              (is (= (zipmap card-uris (repeat :failed))
+                     (read-outcomes card-uris))))))
+        (testing "an admin reads every one, as before"
+          (mt/with-test-user :crowberto
+            (is (= (zipmap (concat card-uris other-uris) (repeat :ok))
+                   (read-outcomes (concat card-uris other-uris))))))))))
+
+(deftest runnable-card-on-a-destination-database-is-refused-test
+  (testing "a card on a routing destination stays refused, even when the user could run it"
+    (mt/with-temp [:model/Database {router-id :id}      {}
+                   :model/Database {destination-id :id} {:router_database_id router-id}
+                   :model/Card     {model-id :id}       {:type :model :database_id destination-id}]
+      (mt/with-test-user :rasta
+        (mt/with-dynamic-fn-redefs [shared.content-store/card-sources-accessible? (constantly true)]
+          (is (= {(str "metabase://model/" model-id) :failed}
+                 (read-outcomes [(str "metabase://model/" model-id)]))))))))

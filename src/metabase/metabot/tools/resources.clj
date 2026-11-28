@@ -72,6 +72,9 @@
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
    [metabase.documents.prose-mirror :as prose-mirror]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
@@ -750,6 +753,43 @@
     (check-resource-database (:database_id card))
     card))
 
+(defn- card-runnable-without-database-read?
+  "Whether the query processor lets the current user run a query on `card`, a model, question or metric.
+
+  A single-stage metric on a table also passes when [[tools.u/table-metric-models]] offers a model on that table, as
+  search does."
+  [card]
+  (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
+    (or (try
+          (shared.content-store/card-sources-accessible? (lib/query mp (lib.metadata/card mp (:id card))))
+          ;; any failure keeps the refusal of the Database rule
+          (catch Exception _ false))
+        (and (= :metric (:type card))
+             (let [{:keys [kind table-id bare-table-only?]} (tools.u/metric-required-source mp card)]
+               (boolean (and (= :table kind)
+                             table-id
+                             (not bare-table-only?)
+                             (contains? (tools.u/table-metric-models [table-id]) table-id))))))))
+
+(defn- check-card-resource
+  "Require that the current user can read the card with `card-id` as a Metabot resource, and return the card.
+
+  As [[check-card-resource-database]], except that a card on a Database the user cannot read passes when
+  [[card-runnable-without-database-read?]] holds and the Database is neither a routing destination nor the audit
+  Database."
+  [card-id]
+  (when-let [card (api/read-check :model/Card card-id)]
+    (let [db-id    (:database_id card)
+          database (some-> db-id metabot.db/database)]
+      (when-not (and database
+                     (nil? (:router_database_id database))
+                     (not= audit/audit-db-id db-id)
+                     ;; without a throw: a failed `api/read-check` logs an error and publishes an audit event
+                     (not (mi/can-read? (t2/hydrate database :can_read)))
+                     (card-runnable-without-database-read? card))
+        (check-resource-database db-id)))
+    card))
+
 (defn- check-measure-or-segment-resource-database [model id]
   (when-let [table-id (case model
                         :model/Measure (metabot.db/measure-table-id id)
@@ -763,7 +803,7 @@
     table))
 
 (defn- check-card-kind [id expected & path-segments]
-  (let [{actual :type :as card} (check-card-resource-database id)]
+  (let [{actual :type :as card} (check-card-resource id)]
     (when-not (= actual expected)
       (let [[aspect & more] path-segments
             path-segments   (cond
@@ -1232,7 +1272,7 @@
     (when-let [[model id :as subject] (curation-subject segments)]
       (case model
         "table"           (active-table-resource id)
-        ("card" "metric") (check-card-resource-database id)
+        ("card" "metric") (check-card-resource id)
         "dashboard"       (api/read-check :model/Dashboard id)
         :measure          (check-measure-or-segment-resource-database :model/Measure id)
         :segment          (check-measure-or-segment-resource-database :model/Segment id)
