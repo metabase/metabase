@@ -25,7 +25,7 @@ const toColumnGroup = <F>(
   groupIndex: number,
   query: string,
 ): SuggestionGroup<DraftPick<F>>[] => {
-  const key = `group:${group.label ?? groupIndex}`;
+  const key = `group:${group.header?.label ?? groupIndex}`;
   const rows = group.sections.flatMap(
     (section, sectionIndex): SuggestionRow<DraftPick<F>>[] => {
       const sectionKey = `${key}:${sectionIndex}`;
@@ -40,9 +40,7 @@ const toColumnGroup = <F>(
       return items.length > 0 ? [...labels, ...items] : [];
     },
   );
-  const { label, icon } = group;
-  const header = label && icon ? { label, icon } : undefined;
-  return rows.length > 0 ? [{ key, header, rows }] : [];
+  return rows.length > 0 ? [{ key, header: group.header, rows }] : [];
 };
 
 const toBoolOpGroup = <F>(

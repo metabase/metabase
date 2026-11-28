@@ -50,7 +50,12 @@ export type PillContent =
 export type ColumnItem<F> =
   | { type: "column"; column: FilterColumn; targetStage?: number }
   | { type: "filter"; filter: F; label: string; icon: IconName }
-  | { type: "editor"; label: string; icon: IconName; targetStage?: number };
+  | {
+      type: "filterEditor";
+      label: string;
+      icon: IconName;
+      targetStage?: number;
+    };
 
 export type ColumnSection<F> = {
   label?: string;
@@ -58,8 +63,7 @@ export type ColumnSection<F> = {
 };
 
 export type ColumnGroup<F> = {
-  label?: string;
-  icon?: IconName;
+  header?: { label: string; icon: IconName };
   sections: readonly ColumnSection<F>[];
 };
 

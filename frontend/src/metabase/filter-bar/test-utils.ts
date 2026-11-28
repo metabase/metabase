@@ -180,8 +180,7 @@ const formatMockValues = ({ values }: FilterParts): string =>
 
 const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
   {
-    label: "Orders",
-    icon: "table",
+    header: { label: "Orders", icon: "table" },
     sections: [
       {
         items:
@@ -202,8 +201,7 @@ const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
     ],
   },
   {
-    label: "Summaries",
-    icon: "sum",
+    header: { label: "Summaries", icon: "sum" },
     sections: [
       {
         items: MOCK_COLUMNS.filter(

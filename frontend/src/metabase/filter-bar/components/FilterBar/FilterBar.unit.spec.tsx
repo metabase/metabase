@@ -64,7 +64,7 @@ const ADAPTER: FilterBarAdapter<MockFilter> = {
             {
               items: [
                 {
-                  type: "editor",
+                  type: "filterEditor",
                   label: "Custom expression",
                   icon: "function",
                 },

@@ -18,8 +18,7 @@ const item = (label: string): ColumnItem<string> => ({
 });
 
 const ORDERS: ColumnGroup<string> = {
-  label: "Orders",
-  icon: "table",
+  header: { label: "Orders", icon: "table" },
   sections: [
     { items: [item("ID"), item("Total")] },
     { label: "Dates", items: [item("Created At"), item("Created")] },
@@ -27,8 +26,7 @@ const ORDERS: ColumnGroup<string> = {
 };
 
 const PEOPLE: ColumnGroup<string> = {
-  label: "People",
-  icon: "table",
+  header: { label: "People", icon: "table" },
   sections: [{ items: [item("Name"), item("Email")] }],
 };
 
@@ -97,12 +95,16 @@ describe("getColumnSuggestions", () => {
 });
 
 describe("findExactColumn", () => {
-  it("lists a group without a label without a header", () => {
+  it("lists a group without a header", () => {
     const custom: ColumnGroup<string> = {
       sections: [
         {
           items: [
-            { type: "editor", label: "Custom expression", icon: "function" },
+            {
+              type: "filterEditor",
+              label: "Custom expression",
+              icon: "function",
+            },
           ],
         },
       ],

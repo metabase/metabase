@@ -33,8 +33,7 @@ export const getColumnGroups = (
       segmentItems,
       columnItems,
     }): ColumnGroup<Lib.FilterClause> => ({
-      label: name,
-      icon: getColumnGroupIcon(groupInfo),
+      header: { label: name, icon: getColumnGroupIcon(groupInfo) },
       sections: [
         {
           items: segmentItems.map(({ segment, displayName }) => ({
@@ -58,7 +57,11 @@ export const getColumnGroups = (
     sections: [
       {
         items: [
-          { type: "editor", label: t`Custom expression`, icon: "function" },
+          {
+            type: "filterEditor",
+            label: t`Custom expression`,
+            icon: "function",
+          },
         ],
       },
     ],
