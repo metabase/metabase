@@ -102,7 +102,7 @@
       (let [updated (metabot.db/set-missing-conversation-title! conversation-id title)]
         (when (pos? updated)
           (events/publish-event! :event/metabot-conversation-update
-                                 (events/update-event {(:id previous) previous} [{:id (:id previous) :title title}])))
+                                 (events/update-event {(:id previous) previous} [{:id (:id previous), :title title}])))
         updated)
       0)))
 

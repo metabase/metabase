@@ -22,8 +22,8 @@
             (metabot-prompt/update-metabot-prompts! [{:id id :card_id model-id}])
             (is (= :model (t2/select-one-fn :model :model/MetabotPrompt :id id))))
           (testing "a model in an update is ignored"
-            (metabot-prompt/update-metabot-prompts! [{:id id :model :metric :prompt "How many now?"}])
-            (is (=? {:model :model :prompt "How many now?"}
+            (metabot-prompt/update-metabot-prompts! [{:id id, :model :metric, :prompt "How many now?"}])
+            (is (=? {:model :model, :prompt "How many now?"}
                     (t2/select-one :model/MetabotPrompt :id id))))
           (testing "a direct write of the model alone is a 400"
             (is (=? {:status-code 400}
@@ -37,10 +37,10 @@
                    :model/Metabot {metabot-id :id} {:name "Test Metabot"}]
       (mt/with-model-cleanup [:model/MetabotPrompt]
         (let [id (:id (first (metabot-prompt/create-metabot-prompts!
-                              [{:metabot_id metabot-id :card_id card-id :prompt "How many?"}])))]
+                              [{:metabot_id metabot-id, :card_id card-id, :prompt "How many?"}])))]
           (t2/update! :model/Card :id card-id {:type :question})
-          (metabot-prompt/update-metabot-prompts! [{:id id :card_id card-id :prompt "How many now?"}])
-          (is (=? {:model :model :prompt "How many now?"}
+          (metabot-prompt/update-metabot-prompts! [{:id id, :card_id card-id, :prompt "How many now?"}])
+          (is (=? {:model :model, :prompt "How many now?"}
                   (t2/select-one :model/MetabotPrompt :id id))))))))
 
 (deftest update-batch-naming-a-prompt-twice-test
@@ -49,18 +49,18 @@
                  :model/Metabot {metabot-id :id} {:name "Test Metabot"}]
     (mt/with-model-cleanup [:model/MetabotPrompt]
       (let [create! #(:id (first (metabot-prompt/create-metabot-prompts!
-                                  [{:metabot_id metabot-id :card_id metric-id :prompt "How many?"}])))]
+                                  [{:metabot_id metabot-id, :card_id metric-id, :prompt "How many?"}])))]
         (testing "a batch that moves a prompt to another Card and back keeps the stored Card and model"
           (let [id (create!)]
-            (metabot-prompt/update-metabot-prompts! [{:id id :card_id model-id}
-                                                     {:id id :card_id metric-id}])
-            (is (=? {:card_id metric-id :model :metric}
+            (metabot-prompt/update-metabot-prompts! [{:id id, :card_id model-id}
+                                                     {:id id, :card_id metric-id}])
+            (is (=? {:card_id metric-id, :model :metric}
                     (t2/select-one :model/MetabotPrompt :id id)))))
         (testing "a batch that moves a prompt to another Card and then edits its text gives it the new Card's model"
           (let [id (create!)]
-            (metabot-prompt/update-metabot-prompts! [{:id id :card_id model-id}
-                                                     {:id id :prompt "How many now?"}])
-            (is (=? {:card_id model-id :model :model :prompt "How many now?"}
+            (metabot-prompt/update-metabot-prompts! [{:id id, :card_id model-id}
+                                                     {:id id, :prompt "How many now?"}])
+            (is (=? {:card_id model-id, :model :model, :prompt "How many now?"}
                     (t2/select-one :model/MetabotPrompt :id id)))))))))
 
 (deftest listing-reads-the-current-card-type-test
@@ -68,9 +68,9 @@
     (mt/with-temp [:model/Card    {card-id :id}    {:type :metric}
                    :model/Metabot {metabot-id :id} {:name "Test Metabot"}]
       (mt/with-model-cleanup [:model/MetabotPrompt]
-        (metabot-prompt/create-metabot-prompts! [{:metabot_id metabot-id :card_id card-id :prompt "How many?"}])
+        (metabot-prompt/create-metabot-prompts! [{:metabot_id metabot-id, :card_id card-id, :prompt "How many?"}])
         (t2/update! :model/Card :id card-id {:type :model})
-        (is (=? [{:model_id card-id :model :model}]
+        (is (=? [{:model_id card-id, :model :model}]
                 (metabot.db/prompts metabot-id nil nil false nil nil)))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test

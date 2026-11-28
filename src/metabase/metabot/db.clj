@@ -254,7 +254,7 @@
   ;; so a title another writer set since that read makes the update match no row. Keep the conditions a map.
   [conversation-id :- :string
    title           :- :string]
-  (t2/update! :model/MetabotConversation {:id conversation-id :title nil} {:title title}))
+  (t2/update! :model/MetabotConversation {:id conversation-id, :title nil} {:title title}))
 
 (mu/defn titleless-conversation
   "The MetabotConversation with `conversation-id` if it has no title, or nil."

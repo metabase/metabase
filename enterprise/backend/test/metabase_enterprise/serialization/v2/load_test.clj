@@ -3191,7 +3191,7 @@
                                        (cond-> entity
                                          (= "Metabot" (-> entity :serdes/meta last :model))
                                          (update :prompts (partial mapv #(assoc % :model "model")))))
-                                     (serdes.extract/extract {:include-h2? true :include-metabot true})))
+                                     (serdes.extract/extract {:include-h2? true, :include-metabot true})))
             (is (=? [{:prompts [{:model "model"}]}]
                     (filter #(= "Test Bot" (:name %)) @serialized)))))
         (ts/with-db dest-db
