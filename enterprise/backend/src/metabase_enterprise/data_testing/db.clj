@@ -108,12 +108,12 @@
                                                  [:in :segment_table.db_id database-ids]]}]]
             synced-only?))
 
-(mu/defn databases
-  "Every Database."
+(mu/defn databases :- [:sequential [:map [:id ::lib.schema.id/database] [:engine :keyword]]]
+  "The id and engine of every Database."
   []
-  (t2/select :model/Database))
+  (t2/select [:model/Database :id :engine]))
 
-(mu/defn transform-tests :-[:sequential ::data-testing.schema/transform-test]
+(mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."
   [{:keys [transform-id]} :- [:map {:closed true}
                               [:transform-id {:optional true} [:maybe ::lib.schema.id/transform]]]]

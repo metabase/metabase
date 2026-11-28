@@ -133,13 +133,11 @@
     (is (= {:status :passed :summary {:errors 0 :warnings 1 :entities 1}}
            (status-and-summary [] [untested-transform]))))
   (testing "an entity with both an error and a warning counts once"
-    (let [failed (assoc (select-keys untested-transform [:type :id :entity_id :name :collection_id])
-                        :errors [{:type :syntax-error :detail nil :cause nil}])]
+    (let [failed (assoc untested-transform :errors [{:type :syntax-error :detail nil :cause nil}])
+          report (#'lint.api/report [failed] [untested-transform])]
       (is (= {:status :failed :summary {:errors 1 :warnings 1 :entities 1}}
-             (status-and-summary [failed] [untested-transform])))
-      (let [report (#'lint.api/report [failed] [untested-transform])]
-        (is (= 1 (count (:entities report))))
-        (is (= [:syntax-error :no-tests] (map :ruleId (:results report))))))))
+             (select-keys report [:status :summary])))
+      (is (= [:syntax-error :no-tests] (map :ruleId (:results report)))))))
 
 (deftest requires-superuser-test
   (mt/with-premium-features #{:dependencies}

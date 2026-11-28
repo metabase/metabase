@@ -10,7 +10,6 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
    [metabase.lib.schema.validate :as lib.schema.validate]
-   [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -140,12 +139,9 @@
    :cause     nil})
 
 (mu/defn- entity :- [:tuple :string ::entity]
-  [{:keys [entity_id id type collection_id], entity-name :name} :- [:map
-                                                                    [:entity_id :string]
-                                                                    [:id ms/PositiveInt]
-                                                                    [:type :keyword]
-                                                                    [:name :string]
-                                                                    [:collection_id [:maybe ms/PositiveInt]]]]
+  [{:keys [entity_id id type collection_id], entity-name :name} :- [:or
+                                                                    ::deps.findings/failed-entity
+                                                                    ::data-testing/untested-subject]]
   [entity_id {:id   id
               :type type
               :data {:name entity-name :collection_id collection_id}}])
@@ -183,10 +179,7 @@
     (api/check-400 (setting/get :remote-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
   (let [opts {:synced-only? (boolean synced-only?)}]
     (deps.findings/drain-pending! opts)
-    (report (deps.findings/failed-entities opts)
-            (if (premium-features/has-feature? :transforms-testing)
-              (data-testing/untested-subjects opts)
-              []))))
+    (report (deps.findings/failed-entities opts) (data-testing/untested-subjects opts))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/lint` routes."

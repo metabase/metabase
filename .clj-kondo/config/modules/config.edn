@@ -4516,7 +4516,6 @@
    :api  #{metabase-enterprise.lint.api}
    :uses #{api
            lib.schema
-           premium-features
            settings
            util
            enterprise/data-testing

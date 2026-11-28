@@ -3,12 +3,10 @@
   (:require
    [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
-   [metabase-enterprise.data-testing.models]
-   [metabase-enterprise.data-testing.models.card-test]
-   [metabase-enterprise.data-testing.models.segment-test]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase.driver.util :as driver.u]
+   [metabase.premium-features.core :as premium-features]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -30,9 +28,10 @@
 
 (mu/defn untested-subjects :- [:sequential ::untested-subject]
   "Every entity a saved test could run that has none, of each test type, leaving out archived and internal content,
-  and with `synced-only?` the entities remote sync doesn't sync."
+  and with `synced-only?` the entities remote sync doesn't sync. None without the `:transforms-testing` feature."
   [{:keys [synced-only?]} :- [:map [:synced-only? :boolean]]]
-  (if-let [database-ids (not-empty (testable-database-ids))]
+  (if-let [database-ids (and (premium-features/has-feature? :transforms-testing)
+                             (not-empty (testable-database-ids)))]
     (into []
           (mapcat (fn [test-type]
                     (map #(assoc % :type test-type)
