@@ -90,6 +90,7 @@
              [:= :subject.archived false]
              (mi/non-internal-filter-clause :model/Card :subject)
              [:not= :subject.dataset_query nil]
+             [:not= :subject.dataset_query "{}"]
              [:in :subject.database_id database-ids]]
             synced-only?))
 
@@ -100,6 +101,7 @@
   (untested :model/Segment false :model/SegmentTest :segment_id
             [:and
              [:= :subject.archived false]
+             [:not= :subject.definition "{}"]
              [:exists ^:allow-subquery {:select [1]
                                         :from   [[(t2/table-name :model/Table) :segment_table]]
                                         :where  [:and

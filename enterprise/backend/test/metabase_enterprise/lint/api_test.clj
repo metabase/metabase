@@ -549,13 +549,17 @@
                      :model/Segment     archived-segment (assoc (data-testing.tu/segment-on (mt/id :people) "Lint archived")
                                                                 :archived true)
                      :model/Table       inactive-table   {:db_id (mt/id) :name "LINT_INACTIVE" :active false}
-                     :model/Segment     inactive-segment (data-testing.tu/segment-on (mt/id :people) "Lint inactive")]
+                     :model/Segment     inactive-segment (data-testing.tu/segment-on (mt/id :people) "Lint inactive")
+                     :model/Card        empty-model      {:type :model :dataset_query (deps.test/table-query :orders)}
+                     :model/Segment     empty-segment    (data-testing.tu/segment-on (mt/id :people) "Lint empty")]
         (t2/query-one {:update (t2/table-name :model/Segment)
                        :set    {:table_id (:id inactive-table)}
                        :where  [:= :id (:id inactive-segment)]})
+        (t2/query-one {:update (t2/table-name :model/Card) :set {:dataset_query "{}"} :where [:= :id (:id empty-model)]})
+        (data-testing.tu/empty-segment-definition! (:id empty-segment))
         (let [warned (warned-entity-ids (lint-report))]
           (doseq [entity [tested-transform tested-model tested-segment python-transform question archived-model
-                          internal-model archived-segment inactive-segment]]
+                          internal-model archived-segment inactive-segment empty-model empty-segment]]
             (testing (:name entity)
               (is (not (contains? warned (:entity_id entity)))))))))))
 
