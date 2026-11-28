@@ -13,7 +13,7 @@ const getPlaceholders = (draft: Draft): (string | null)[] => {
     return [edited.column.label];
   }
   if (edited?.type === "operator") {
-    return [edited.operator.label];
+    return [edited.operator.displayName];
   }
   if (step !== "value") {
     return [];

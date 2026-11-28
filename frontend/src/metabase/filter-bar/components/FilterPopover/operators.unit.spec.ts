@@ -6,25 +6,29 @@ import {
   getOperatorSuggestions,
 } from "./operators";
 
-const IS: FilterOperator = { key: "=", label: "is", valueKind: "multi" };
+const IS: FilterOperator = {
+  operator: "=",
+  displayName: "is",
+  valueKind: "multi",
+};
 const IS_NOT: FilterOperator = {
-  key: "!=",
-  label: "is not",
+  operator: "!=",
+  displayName: "is not",
   valueKind: "multi",
 };
 const GREATER: FilterOperator = {
-  key: ">",
-  label: "greater than",
+  operator: ">",
+  displayName: "greater than",
   valueKind: "single",
 };
 const AT_LEAST: FilterOperator = {
-  key: ">=",
-  label: "at least",
+  operator: ">=",
+  displayName: "at least",
   valueKind: "single",
 };
 const IS_EMPTY: FilterOperator = {
-  key: "is-empty",
-  label: "is empty",
+  operator: "is-empty",
+  displayName: "is empty",
   valueKind: "none",
 };
 const OPERATORS = [IS, IS_NOT, GREATER, AT_LEAST, IS_EMPTY];

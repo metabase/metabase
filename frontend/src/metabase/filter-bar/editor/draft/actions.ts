@@ -208,7 +208,7 @@ export const createDraftActions = <F>({
     const previous = getOperatorPart(draft)?.operator;
     const keepsOperator = operators
       .flat()
-      .some(({ key }) => key === previous?.key);
+      .some(({ operator }) => operator === previous?.operator);
     placeDraftInput(
       editor,
       draft,

@@ -56,25 +56,29 @@ const CREATED_AT: FilterColumn = {
   icon: "calendar",
 };
 
-const IS: FilterOperator = { key: "=", label: "is", valueKind: "multi" };
+const IS: FilterOperator = {
+  operator: "=",
+  displayName: "is",
+  valueKind: "multi",
+};
 const IS_NOT: FilterOperator = {
-  key: "!=",
-  label: "is not",
+  operator: "!=",
+  displayName: "is not",
   valueKind: "multi",
 };
 const GREATER: FilterOperator = {
-  key: ">",
-  label: "greater than",
+  operator: ">",
+  displayName: "greater than",
   valueKind: "single",
 };
 const BETWEEN: FilterOperator = {
-  key: "between",
-  label: "is between",
+  operator: "between",
+  displayName: "is between",
   valueKind: "range",
 };
 const IS_EMPTY: FilterOperator = {
-  key: "is-empty",
-  label: "is empty",
+  operator: "is-empty",
+  displayName: "is empty",
   valueKind: "none",
 };
 
@@ -320,7 +324,7 @@ describe("createDraftActions", () => {
     it.each([
       { operator: IS_NOT, values: ["1", "2"] },
       { operator: GREATER, values: [] },
-    ])("keeps $values for $operator.key", ({ operator, values }) => {
+    ])("keeps $values for $operator.operator", ({ operator, values }) => {
       const { editor, actions, read } = setupPill(
         mockFilter("subtotal", "=", "1", "2"),
       );

@@ -4,10 +4,12 @@ import { findExact, isMatch } from "../SuggestionList/search";
 import type { SuggestionGroup } from "../SuggestionList/utils";
 
 const hasSymbolKey = (operator: FilterOperator) =>
-  /^[^a-z]+$/i.test(operator.key);
+  /^[^a-z]+$/i.test(operator.operator);
 
 const getSearchTerms = (operator: FilterOperator) =>
-  hasSymbolKey(operator) ? [operator.label, operator.key] : [operator.label];
+  hasSymbolKey(operator)
+    ? [operator.displayName, operator.operator]
+    : [operator.displayName];
 
 export const findOperators = (
   operators: readonly FilterOperator[],
@@ -25,12 +27,12 @@ export const getOperatorSuggestions = <F>(
     .map((group) => findOperators(group, query))
     .filter((group) => group.length > 0)
     .map((group) => ({
-      key: `operators:${group[0].key}`,
+      key: `operators:${group[0].operator}`,
       rows: group.map((operator) => ({
         type: "item",
-        key: `operator:${operator.key}`,
-        label: operator.label,
-        hint: hasSymbolKey(operator) ? operator.key : undefined,
+        key: `operator:${operator.operator}`,
+        label: operator.displayName,
+        hint: hasSymbolKey(operator) ? operator.operator : undefined,
         value: { type: "operator", operator },
       })),
     }));
@@ -41,7 +43,9 @@ export const findExactOperator = (
 ) => {
   const search = query.trim().toLowerCase();
   const byKey = operators.find(
-    (operator) => hasSymbolKey(operator) && operator.key === search,
+    (operator) => hasSymbolKey(operator) && operator.operator === search,
   );
-  return byKey ?? findExact(operators, (operator) => operator.label, query);
+  return (
+    byKey ?? findExact(operators, (operator) => operator.displayName, query)
+  );
 };

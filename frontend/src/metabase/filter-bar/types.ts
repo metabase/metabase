@@ -20,8 +20,8 @@ export type FilterColumn = {
 export type ValueKind = "none" | "single" | "range" | "multi";
 
 export type FilterOperator = {
-  key: string;
-  label: string;
+  operator: string;
+  displayName: string;
   valueKind: ValueKind;
 };
 

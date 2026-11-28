@@ -30,10 +30,14 @@ const A = pill("A");
 const B = pill("B");
 
 const COLUMN: FilterColumn = { value: "c", label: "C", icon: "int" };
-const LIST: FilterOperator = { key: "=", label: "is", valueKind: "multi" };
+const LIST: FilterOperator = {
+  operator: "=",
+  displayName: "is",
+  valueKind: "multi",
+};
 const BETWEEN: FilterOperator = {
-  key: "between",
-  label: "is between",
+  operator: "between",
+  displayName: "is between",
   valueKind: "range",
 };
 const COLUMN_PART: ColumnPart = {
@@ -358,7 +362,7 @@ describe("draft", () => {
 
     it("edits a single value in place", () => {
       const { read } = setupPillDraft(
-        { key: ">", label: "greater than", valueKind: "single" },
+        { operator: ">", displayName: "greater than", valueKind: "single" },
         ["10"],
       );
       expect(read()).toMatchObject({
@@ -480,7 +484,7 @@ describe("draft", () => {
       { operator: LIST, values: [], expected: ["Value"] },
       { operator: LIST, values: ["a"], expected: ["Add more"] },
     ])(
-      "shows $expected for $operator.key with $values",
+      "shows $expected for $operator.operator with $values",
       ({ operator, values, expected }) => {
         const { editor } = setupPillDraft(operator, values, [
           createDraftPlaceholders(),

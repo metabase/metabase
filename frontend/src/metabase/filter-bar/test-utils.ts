@@ -68,27 +68,27 @@ export type MockFilter =
   | { type: "expression"; expression: string };
 
 const NUMBER_OPERATORS: FilterOperatorGroup[] = [
-  [{ key: "between", label: "is between", valueKind: "range" }],
+  [{ operator: "between", displayName: "is between", valueKind: "range" }],
   [
-    { key: "=", label: "is", valueKind: "multi" },
-    { key: "!=", label: "is not", valueKind: "multi" },
+    { operator: "=", displayName: "is", valueKind: "multi" },
+    { operator: "!=", displayName: "is not", valueKind: "multi" },
   ],
   [
-    { key: ">", label: "greater than", valueKind: "single" },
-    { key: ">=", label: "at least", valueKind: "single" },
-    { key: "<", label: "less than", valueKind: "single" },
-    { key: "<=", label: "at most", valueKind: "single" },
+    { operator: ">", displayName: "greater than", valueKind: "single" },
+    { operator: ">=", displayName: "at least", valueKind: "single" },
+    { operator: "<", displayName: "less than", valueKind: "single" },
+    { operator: "<=", displayName: "at most", valueKind: "single" },
   ],
-  [{ key: "is-empty", label: "is empty", valueKind: "none" }],
+  [{ operator: "is-empty", displayName: "is empty", valueKind: "none" }],
 ];
 
 const TEXT_OPERATORS: FilterOperatorGroup[] = [
   [
-    { key: "=", label: "is", valueKind: "multi" },
-    { key: "!=", label: "is not", valueKind: "multi" },
+    { operator: "=", displayName: "is", valueKind: "multi" },
+    { operator: "!=", displayName: "is not", valueKind: "multi" },
   ],
-  [{ key: "contains", label: "contains", valueKind: "single" }],
-  [{ key: "is-empty", label: "is empty", valueKind: "none" }],
+  [{ operator: "contains", displayName: "contains", valueKind: "single" }],
+  [{ operator: "is-empty", displayName: "is empty", valueKind: "none" }],
 ];
 
 type MockColumn = {
@@ -145,7 +145,7 @@ const toMockPill = (filter: MockFilter): PillContent => {
   const mockColumn = findColumn(filter.column);
   const operator = mockColumn?.operators
     ?.flat()
-    .find(({ key }) => key === filter.operator);
+    .find(({ operator }) => operator === filter.operator);
   if (!mockColumn || !operator) {
     return { type: "opaque", displayName: filter.column, icon: "filter" };
   }
@@ -205,7 +205,7 @@ export const MOCK_ADAPTER: FilterBarAdapter<MockFilter> = {
     toFilter: ({ column, operator, values }) => ({
       type: "column",
       column: String(column.value),
-      operator: operator.key,
+      operator: operator.operator,
       values: values.map(String),
     }),
     toPill: toMockPill,
@@ -296,8 +296,8 @@ export const getCaretDraft = (editor: Editor) => {
 
 const EDIT_COLUMN: FilterColumn = { value: "c", label: "C", icon: "int" };
 const EDIT_OPERATOR: FilterOperator = {
-  key: "=",
-  label: "is",
+  operator: "=",
+  displayName: "is",
   valueKind: "multi",
 };
 
