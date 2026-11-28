@@ -44,10 +44,10 @@
                      (with-open [conn (.getConnection ^javax.sql.DataSource (mdb/data-source))]
                        (next.jdbc/execute! conn ["UPDATE metabot_conversation SET title = 'First' WHERE id = ?" id])))
                    row)]
-      (t2/insert! :model/MetabotConversation {:id id, :user_id (mt/user->id :rasta)})
-      (methodical/add-aux-method-with-unique-key! #'t2.before-update/before-update :before
-                                                  :model/MetabotConversation race! ::race)
       (try
+        (t2/insert! :model/MetabotConversation {:id id, :user_id (mt/user->id :rasta)})
+        (methodical/add-aux-method-with-unique-key! #'t2.before-update/before-update :before
+                                                    :model/MetabotConversation race! ::race)
         (is (= 0 (metabot-conversation/set-metabot-conversation-title-if-missing! id "Second")))
         (is (true? @raced?))
         (is (= "First" (t2/select-one-fn :title :model/MetabotConversation :id id)))
