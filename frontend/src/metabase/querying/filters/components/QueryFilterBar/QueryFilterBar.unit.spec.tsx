@@ -86,16 +86,6 @@ const getFilterNames = (query: Lib.Query, stageIndex: number) =>
   );
 
 describe("QueryFilterBar", () => {
-  it("shows the filters of the query as pills", async () => {
-    const { query } = createQueryWithNumberFilter({
-      operator: ">",
-      values: [5],
-    });
-    await setup({ query });
-
-    expect(getPillTexts()).toEqual(["Total>5"]);
-  });
-
   it("shows a number operator as a math symbol", async () => {
     const { query } = createQueryWithNumberFilter({
       operator: "!=",

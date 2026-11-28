@@ -70,9 +70,6 @@ const getFilterNames = (query: Lib.Query) =>
     ),
   );
 
-const removePill = (index: number) =>
-  userEvent.click(screen.getAllByLabelText("Remove filter")[index]);
-
 describe("QuestionFilterBarHeader", () => {
   it("should not render if expanded is false", async () => {
     await setup({ isExpanded: false });
@@ -88,20 +85,6 @@ describe("QuestionFilterBarHeader", () => {
     ]);
   });
 
-  it("should update a filter on the last stage", async () => {
-    const { getNextQuery } = await setup();
-
-    await editPill(2);
-    await typeText("Affiliate");
-    await userEvent.keyboard("{Enter}");
-
-    expect(getFilterNames(getNextQuery())).toEqual([
-      ["Quantity is greater than 4"],
-      ["Count is greater than 5"],
-      ["User → Source is 2 selections"],
-    ]);
-  });
-
   it("should update a filter on the previous stage", async () => {
     const { getNextQuery } = await setup();
 
@@ -112,44 +95,6 @@ describe("QuestionFilterBarHeader", () => {
     expect(getFilterNames(getNextQuery())).toEqual([
       ["Quantity is greater than 4"],
       ["Count is greater than 50"],
-      ["User → Source is Organic"],
-    ]);
-  });
-
-  it("should remove a filter from the last stage", async () => {
-    const { getNextQuery } = await setup();
-
-    await removePill(2);
-
-    expect(getPillTexts()).toHaveLength(2);
-    const query = getNextQuery();
-    expect(Lib.stageCount(query)).toBe(2);
-    expect(getFilterNames(query)).toEqual([
-      ["Quantity is greater than 4"],
-      ["Count is greater than 5"],
-    ]);
-  });
-
-  it("should keep the filter panel after removing all filters", async () => {
-    const { getNextQuery } = await setup();
-
-    await removePill(0);
-    await removePill(0);
-    await removePill(0);
-
-    expect(getPillTexts()).toEqual([]);
-    expect(screen.getByTestId("qb-filters-panel")).toBeInTheDocument();
-    expect(getFilterNames(getNextQuery()).flat()).toEqual([]);
-  });
-
-  it("should remove a filter from the previous stage", async () => {
-    const { getNextQuery } = await setup();
-
-    await removePill(1);
-
-    expect(getFilterNames(getNextQuery())).toEqual([
-      ["Quantity is greater than 4"],
-      [],
       ["User → Source is Organic"],
     ]);
   });

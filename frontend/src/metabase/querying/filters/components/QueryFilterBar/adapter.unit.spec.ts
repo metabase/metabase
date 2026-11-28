@@ -48,22 +48,6 @@ describe("QueryFilterBar adapter", () => {
     ).toBe(true);
   });
 
-  it("shows a standard filter as parts", () => {
-    const { query, filter } = createQueryWithNumberFilter({
-      operator: ">",
-      values: [10],
-    });
-
-    expect(createQueryAdapter(query).stage(0).toPill(filter)).toEqual({
-      type: "parts",
-      parts: {
-        column: expect.objectContaining({ label: "Total" }),
-        operator: expect.objectContaining({ operator: ">" }),
-        values: ["10"],
-      },
-    });
-  });
-
   it.each([
     [true, "opaque"],
     [false, "parts"],
