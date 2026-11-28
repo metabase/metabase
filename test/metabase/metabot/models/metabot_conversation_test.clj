@@ -13,6 +13,8 @@
    [toucan2.core :as t2]
    [toucan2.tools.before-update :as t2.before-update]))
 
+(set! *warn-on-reflection* true)
+
 (deftest originator-is-frozen-test
   (mt/with-temp [:model/MetabotConversation {id :id} {:user_id (mt/user->id :rasta)}]
     (is (=? {:status-code 400}
@@ -39,7 +41,7 @@
           raced? (atom false)
           race!  (fn [_model row]
                    (when (compare-and-set! raced? false true)
-                     (with-open [conn (.getConnection (mdb/data-source))]
+                     (with-open [conn (.getConnection ^javax.sql.DataSource (mdb/data-source))]
                        (next.jdbc/execute! conn ["UPDATE metabot_conversation SET title = 'First' WHERE id = ?" id])))
                    row)]
       (t2/insert! :model/MetabotConversation {:id id, :user_id (mt/user->id :rasta)})
