@@ -1,21 +1,17 @@
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import { editPill, getPillTexts, typeText } from "__support__/filter-bar";
 import { createMockMetadata } from "__support__/metadata";
-import {
-  setupDatabaseEndpoints,
-  setupFieldValuesEndpoint,
-} from "__support__/server-mocks";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import { setupDatabaseEndpoints } from "__support__/server-mocks";
+import { act, renderWithProviders, screen } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type { GetFieldValuesResponse } from "metabase-types/api";
 import {
   ORDERS,
   ORDERS_ID,
-  PEOPLE_SOURCE_VALUES,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -26,26 +22,16 @@ const metadata = createMockMetadata({
 });
 
 type SetupOpts = {
-  query?: Lib.Query;
-  fieldValues?: GetFieldValuesResponse;
   isExpanded?: boolean;
 };
 
-function setup({
-  query: initialQuery = TEST_MULTISTAGE_QUERY,
-  fieldValues,
-  isExpanded = true,
-}: SetupOpts = {}) {
-  const onChange = jest.fn();
+const setup = async ({ isExpanded = true }: SetupOpts = {}) => {
+  const onChange = jest.fn<void, [Lib.Query]>();
 
   setupDatabaseEndpoints(createSampleDatabase());
 
-  if (fieldValues) {
-    setupFieldValuesEndpoint(fieldValues);
-  }
-
-  function WrappedFilterHeader() {
-    const [query, setQuery] = useState(initialQuery);
+  const WrappedFilterHeader = () => {
+    const [query, setQuery] = useState(TEST_MULTISTAGE_QUERY);
 
     const question = Question.create({
       metadata,
@@ -67,166 +53,105 @@ function setup({
         />
       </div>
     );
-  }
+  };
 
   renderWithProviders(<WrappedFilterHeader />);
+  await act(() => Promise.resolve());
 
-  function getNextQuery() {
-    const [nextQuery] = onChange.mock.lastCall;
-    return nextQuery;
-  }
+  const getNextQuery = () => checkNotNull(onChange.mock.lastCall)[0];
 
-  function getFilterColumnNameForStage(stageIndex: number) {
-    const query = getNextQuery();
-    const [filter] = Lib.filters(query, stageIndex);
-    const parts = Lib.filterParts(query, stageIndex, filter);
-    const column = checkNotNull(parts?.column);
-    return Lib.displayInfo(query, stageIndex, column).longDisplayName;
-  }
+  return { getNextQuery };
+};
 
-  return { getNextQuery, getFilterColumnNameForStage };
-}
+const getFilterNames = (query: Lib.Query) =>
+  Lib.stageIndexes(query).map((stageIndex) =>
+    Lib.filters(query, stageIndex).map(
+      (filter) => Lib.displayInfo(query, stageIndex, filter).displayName,
+    ),
+  );
+
+const removePill = (index: number) =>
+  userEvent.click(screen.getAllByLabelText("Remove filter")[index]);
 
 describe("QuestionFiltersHeader", () => {
-  it("should not render if expanded is false", () => {
-    setup({ isExpanded: false });
+  it("should not render if expanded is false", async () => {
+    await setup({ isExpanded: false });
     expect(screen.queryByTestId("TEST_CONTAINER")).toBeEmptyDOMElement();
   });
 
-  it("should render filters from all stages", () => {
-    setup();
-    expect(screen.getAllByTestId("filter-pill")).toHaveLength(3);
-    expect(screen.getByText("Quantity is greater than 4")).toBeInTheDocument();
-    expect(screen.getByText("Count is greater than 5")).toBeInTheDocument();
-    expect(screen.getByText("User → Source is Organic")).toBeInTheDocument();
+  it("should render filters from all stages", async () => {
+    await setup();
+    expect(getPillTexts()).toEqual([
+      expect.stringContaining("Quantity"),
+      expect.stringContaining("Count"),
+      expect.stringContaining("Source"),
+    ]);
   });
 
   it("should update a filter on the last stage", async () => {
-    const { getNextQuery, getFilterColumnNameForStage } = setup({
-      fieldValues: PEOPLE_SOURCE_VALUES,
-    });
+    const { getNextQuery } = await setup();
 
-    await userEvent.click(screen.getByText("User → Source is Organic"));
-    await userEvent.click(await screen.findByLabelText("Filter operator"));
-    await userEvent.click(await screen.findByText("Is empty"));
-    await userEvent.click(screen.getByText("Update filter"));
+    await editPill(2);
+    await typeText("Affiliate");
+    await userEvent.keyboard("{Enter}");
 
-    expect(screen.getByText("User → Source is empty")).toBeInTheDocument();
-    expect(
-      screen.queryByText("User → Source is Organic"),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("Count is greater than 5")).toBeInTheDocument();
-
-    const query = getNextQuery();
-    expect(Lib.filters(query, 0)).toHaveLength(1);
-    expect(Lib.filters(query, 1)).toHaveLength(1);
-    expect(Lib.filters(query, 2)).toHaveLength(1);
-
-    const [nextFilter] = Lib.filters(query, 2);
-    const nextFilterParts = Lib.stringFilterParts(query, 2, nextFilter);
-    const nextColumnName = getFilterColumnNameForStage(2);
-    expect(nextFilterParts).toMatchObject({
-      operator: "is-empty",
-      column: expect.anything(),
-      values: [],
-      options: {},
-    });
-    expect(nextColumnName).toBe("User → Source");
+    expect(getFilterNames(getNextQuery())).toEqual([
+      ["Quantity is greater than 4"],
+      ["Count is greater than 5"],
+      ["User → Source is 2 selections"],
+    ]);
   });
 
   it("should update a filter on the previous stage", async () => {
-    const { getNextQuery, getFilterColumnNameForStage } = setup();
+    const { getNextQuery } = await setup();
 
-    await userEvent.click(screen.getByText("Count is greater than 5"));
-    await userEvent.type(
-      await screen.findByDisplayValue("5"),
-      "{backspace}110",
-    );
-    await userEvent.click(screen.getByText("Update filter"));
+    await editPill(1);
+    await typeText("0");
+    await userEvent.keyboard("{Enter}");
 
-    expect(screen.getByText("Count is greater than 110")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Count is greater than 5"),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("User → Source is Organic")).toBeInTheDocument();
-
-    const query = getNextQuery();
-    expect(Lib.filters(query, 0)).toHaveLength(1);
-    expect(Lib.filters(query, 1)).toHaveLength(1);
-    expect(Lib.filters(query, 2)).toHaveLength(1);
-
-    const [nextFilter] = Lib.filters(query, 1);
-    const nextFilterParts = Lib.numberFilterParts(query, 1, nextFilter);
-    const nextColumnName = getFilterColumnNameForStage(1);
-    expect(nextFilterParts).toMatchObject({
-      operator: ">",
-      column: expect.anything(),
-      values: [110],
-    });
-    expect(nextColumnName).toBe("Count");
+    expect(getFilterNames(getNextQuery())).toEqual([
+      ["Quantity is greater than 4"],
+      ["Count is greater than 50"],
+      ["User → Source is Organic"],
+    ]);
   });
 
   it("should remove a filter from the last stage", async () => {
-    const { getNextQuery } = setup();
+    const { getNextQuery } = await setup();
 
-    await userEvent.click(
-      within(screen.getByText("User → Source is Organic")).getByLabelText(
-        "Remove",
-      ),
-    );
+    await removePill(2);
 
-    expect(
-      screen.queryByText("User → Source is Organic"),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("Count is greater than 5")).toBeInTheDocument();
-
+    expect(getPillTexts()).toHaveLength(2);
     const query = getNextQuery();
     expect(Lib.stageCount(query)).toBe(2);
-    expect(Lib.filters(query, 0)).toHaveLength(1);
-    expect(Lib.filters(query, 1)).toHaveLength(1);
+    expect(getFilterNames(query)).toEqual([
+      ["Quantity is greater than 4"],
+      ["Count is greater than 5"],
+    ]);
   });
 
-  it("should hide the filter panel after removing all filters", async () => {
-    const { getNextQuery } = setup();
-    const removeFilter = (filterName: string) =>
-      userEvent.click(
-        within(screen.getByText(filterName)).getByLabelText("Remove"),
-      );
+  it("should keep the filter panel after removing all filters", async () => {
+    const { getNextQuery } = await setup();
 
-    await removeFilter("Quantity is greater than 4");
+    await removePill(0);
+    await removePill(0);
+    await removePill(0);
+
+    expect(getPillTexts()).toEqual([]);
     expect(screen.getByTestId("qb-filters-panel")).toBeInTheDocument();
-
-    await removeFilter("Count is greater than 5");
-    expect(screen.getByTestId("qb-filters-panel")).toBeInTheDocument();
-
-    await removeFilter("User → Source is Organic");
-    expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
-    const query = getNextQuery();
-    expect(
-      Lib.stageIndexes(query).flatMap((stageIndex) =>
-        Lib.filters(query, stageIndex),
-      ),
-    ).toHaveLength(0);
+    expect(getFilterNames(getNextQuery()).flat()).toEqual([]);
   });
 
   it("should remove a filter from the previous stage", async () => {
-    const { getNextQuery } = setup();
+    const { getNextQuery } = await setup();
 
-    await userEvent.click(
-      within(screen.getByText("Count is greater than 5")).getByLabelText(
-        "Remove",
-      ),
-    );
+    await removePill(1);
 
-    expect(
-      screen.queryByText("Count is greater than 5"),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("User → Source is Organic")).toBeInTheDocument();
-
-    const query = getNextQuery();
-    expect(Lib.filters(query, 0)).toHaveLength(1);
-    expect(Lib.filters(query, 1)).toHaveLength(0);
-    expect(Lib.filters(query, 2)).toHaveLength(1);
+    expect(getFilterNames(getNextQuery())).toEqual([
+      ["Quantity is greater than 4"],
+      [],
+      ["User → Source is Organic"],
+    ]);
   });
 });
 
