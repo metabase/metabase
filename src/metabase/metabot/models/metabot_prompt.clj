@@ -54,13 +54,13 @@
   "The MetabotPrompt `rows`, each with the type of its Card as its model, after [[check-prompt-cards]]."
   [rows]
   (check-prompt-cards rows)
-  ;; A row without an existing Card gets no model, and its insert fails.
   (let [card-types (card-types-of (map :card_id rows))]
     (mapv #(assoc % :model (card-types (:card_id %))) rows)))
 
 (mu/defn create-metabot-prompts! :- [:sequential ::metabot.schema/metabot-prompt]
   "Insert the MetabotPrompt `rows`, each with the type of its Card as its model, in one transaction and return the
-  inserted prompts, a row without an existing Card failing the insert."
+  inserted prompts.
+  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.create]]
   (mdb/create-batched! :model/MetabotPrompt rows {:before-create add-prompt-models}))
 
@@ -72,7 +72,8 @@
   [rows id->stored]
   (check-prompt-cards rows)
   ;; The write function is the only author of the model, as on create. A SerDes import sends the changed columns only,
-  ;; and its exported model can differ from the derived one; the before-update hook refuses a model without a Card.
+  ;; and its exported model can differ from the derived one; the before-update hook refuses a change of model
+  ;; without a change of Card.
   (let [rows          (filterv (comp id->stored :id) rows)
         id->last-card (u/for-map [{:keys [id] :as row} rows
                                   :when (contains? row :card_id)]
@@ -95,8 +96,9 @@
 
 (mu/defn update-metabot-prompts! :- :nil
   "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction, setting
-  the model of a prompt whose Card changes to the type of the new Card, a missing Card failing the write.
-  A `:model` in a row is ignored."
+  the model of a prompt whose Card changes to the type of the new Card.
+  A `:model` in a row is ignored.
+  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.update]]
   (mdb/update-batched! :model/MetabotPrompt rows {:before-update prepare-prompt-updates}))
 
