@@ -11,7 +11,10 @@ import * as NumberPicker from "../FilterPicker/NumberFilterPicker/utils";
 import * as StringPicker from "../FilterPicker/StringFilterPicker/utils";
 
 type OperatorOption = { operator: Lib.ExpressionOperator; displayName: string };
-type ColumnOperator = OperatorOption & { valueKind: ValueKind };
+type ColumnOperator = OperatorOption & {
+  symbol?: string;
+  valueKind: ValueKind;
+};
 
 const PARTIAL_OPERATORS = [
   "contains",
@@ -34,6 +37,15 @@ const BOOLEAN_VALUES = new Map([
   ["false", false],
 ]);
 
+const NUMBER_SYMBOLS = new Map([
+  ["=", "="],
+  ["!=", "≠"],
+  [">", ">"],
+  [">=", "≥"],
+  ["<", "<"],
+  ["<=", "≤"],
+]);
+
 const getValueKind = (operator: string) =>
   match<string, ValueKind>(operator)
     .with("between", () => "range")
@@ -48,6 +60,11 @@ const toColumnOperator = ({
   operator,
   displayName,
   valueKind: getValueKind(operator),
+});
+
+const toNumberOperator = (option: OperatorOption): ColumnOperator => ({
+  ...toColumnOperator(option),
+  symbol: NUMBER_SYMBOLS.get(option.operator),
 });
 
 const getColumnOperators = (
@@ -71,11 +88,11 @@ const getColumnOperators = (
       ({ operator, displayName }) =>
         operator === "inside"
           ? []
-          : [toColumnOperator({ operator, displayName })],
+          : [toNumberOperator({ operator, displayName })],
     );
   }
   if (Lib.isNumeric(column)) {
-    return NumberPicker.getAvailableOptions(column).map(toColumnOperator);
+    return NumberPicker.getAvailableOptions(column).map(toNumberOperator);
   }
   return Lib.isStringOrStringLike(column)
     ? StringPicker.getAvailableOptions(column).map(toColumnOperator)

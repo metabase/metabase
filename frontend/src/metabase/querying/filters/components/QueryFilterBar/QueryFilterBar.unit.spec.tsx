@@ -96,6 +96,16 @@ describe("QueryFilterBar", () => {
     expect(getPillTexts()).toEqual(["Total>5"]);
   });
 
+  it("shows a number operator as a math symbol", async () => {
+    const { query } = createQueryWithNumberFilter({
+      operator: "!=",
+      values: [5],
+    });
+    await setup({ query });
+
+    expect(getPillTexts()).toEqual(["Total≠5"]);
+  });
+
   it("adds a filter typed by column, operator and value", async () => {
     const { getNewQuery } = await setup();
     await focusBar();
