@@ -99,7 +99,7 @@
     (if-let [previous (metabot.db/titleless-conversation conversation-id)]
       ;; The read does not lock the row, so the update repeats the missing-title condition: the title job of a turn
       ;; and the backfill task can run on different nodes, and the first title written must win.
-      (let [updated (metabot.db/set-title-of-titleless-conversation! conversation-id title)]
+      (let [updated (metabot.db/set-missing-conversation-title! conversation-id title)]
         (when (pos? updated)
           (events/publish-event! :event/metabot-conversation-update
                                  (events/update-event {(:id previous) previous} [{:id (:id previous) :title title}])))

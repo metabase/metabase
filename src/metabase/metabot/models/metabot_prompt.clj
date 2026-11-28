@@ -6,6 +6,7 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -76,16 +77,15 @@
   ;; together even when another writer changed them since `id->stored` was read. A row of any other prompt carries
   ;; no model, so it cannot write one read before such a change.
   (let [rows          (filterv (comp id->stored :id) rows)
-        id->last-card (reduce (fn [m {:keys [id] :as row}]
-                                (cond-> m (contains? row :card_id) (assoc id (:card_id row))))
-                              {}
-                              rows)
-        stored-card?  (fn [id] (= (id->last-card id) (:card_id (id->stored id))))
-        card-types    (card-types-of (keep (fn [[id card-id]] (when-not (stored-card? id) card-id)) id->last-card))
-        id->model     (into {}
-                            (map (fn [[id card-id]]
-                                   [id (if (stored-card? id) (:model (id->stored id)) (card-types card-id))]))
-                            id->last-card)]
+        id->last-card (u/for-map [{:keys [id] :as row} rows
+                                  :when (contains? row :card_id)]
+                        [id (:card_id row)])
+        changed       (u/for-map [[id card-id] id->last-card
+                                  :when (not= card-id (:card_id (id->stored id)))]
+                        [id card-id])
+        card-types    (card-types-of (vals changed))
+        id->model     (u/for-map [[id card-id] id->last-card]
+                        [id (if (contains? changed id) (card-types card-id) (:model (id->stored id)))])]
     (mapv (fn [{:keys [id] :as row}]
             (if (contains? id->model id)
               (assoc row :model (id->model id))

@@ -247,7 +247,7 @@
    changes         :- :map]
   (t2/update! :model/MetabotConversation :id conversation-id changes))
 
-(mu/defn set-title-of-titleless-conversation! :- :int
+(mu/defn set-missing-conversation-title! :- :int
   "Set `title` on the MetabotConversation with `conversation-id` if it still has none, returning the number of rows
   updated."
   ;; Toucan selects the matching row for the before-update hook, then keeps this condition map in the UPDATE's WHERE,
