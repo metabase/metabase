@@ -36,11 +36,13 @@
 
 (mu/defn take-pending-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` entities of `entity-type` whose dependencies a write changed, are not computed yet, or were
-  computed by an older analysis, those last, with the `stale` count the job clears afterwards."
+  computed by an older analysis, those last, with the `stale` count the job clears afterwards; with
+  `synced-only?`, only the ones remote sync syncs."
   [entity-type :- ::deps.dependency-types/dependency-types
-   batch-size  :- ms/PositiveInt]
+   batch-size  :- ms/PositiveInt
+   opts        :- ::dependencies.schema/job-opts]
   (dependencies.db/take-pending-dependency-statuses!
-   entity-type batch-size models.dependency/current-dependency-analysis-version))
+   entity-type batch-size models.dependency/current-dependency-analysis-version opts))
 
 (mu/defn clear-statuses!
   "Record that the dependency job computed the dependencies of the entities `entity-type` whose ids are the keys of

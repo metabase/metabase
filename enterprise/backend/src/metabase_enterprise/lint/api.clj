@@ -8,6 +8,8 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
    [metabase.lib.schema.validate :as lib.schema.validate]
+   [metabase.settings.core :as setting]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -140,12 +142,18 @@
 (api.macros/defendpoint :post "/" :- ::report
   "Lint report of the instance's cards, transforms and segments, for superusers, leaving out archived and
   Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when
-  traced, the entity that caused it. Pending analysis runs first. Fails with a 503 when the analysis can't run: a job
-  is disabled or Metabase is in read-only mode."
-  [_route-params _query-params]
+  traced, the entity that caused it. Pending analysis runs first. With `synced_only`, the report covers only the content
+  remote sync syncs; it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't run: a job is disabled or Metabase is in read-only mode."
+  [_route-params
+   _query-params
+   {:keys [synced_only]} :- [:maybe [:map {:closed true}
+                                     [:synced_only {:optional true} :boolean]]]]
   (api/check-superuser)
-  (deps.findings/drain-pending!)
-  (report (deps.findings/failed-entities)))
+  (when synced_only
+    (api/check-400 (setting/get :remote-sync-enabled) (tru "synced_only requires remote sync to be enabled.")))
+  (let [opts {:synced-only? (boolean synced_only)}]
+    (deps.findings/drain-pending! opts)
+    (report (deps.findings/failed-entities opts))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/lint` routes."
