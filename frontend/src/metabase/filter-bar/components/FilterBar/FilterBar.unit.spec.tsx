@@ -132,7 +132,7 @@ describe("FilterBar", () => {
     it("shows a comparison operator by its key", async () => {
       await setup({ value: [leaf(mockFilter("id", ">=", "10"))] });
 
-      expect(getPillTexts()).toEqual(["ID>=10"]);
+      expect(getPillTexts()).toEqual(["ID≥10"]);
     });
 
     it("shows other operators by their label", async () => {
@@ -370,7 +370,7 @@ describe("FilterBar", () => {
       expect(
         screen.queryByText("Unexpected closing parenthesis"),
       ).not.toBeInTheDocument();
-      expect(getPillTexts()).toEqual(["IDis1"]);
+      expect(getPillTexts()).toEqual(["ID=1"]);
     });
   });
 

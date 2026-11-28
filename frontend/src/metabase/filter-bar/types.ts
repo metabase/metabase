@@ -22,6 +22,7 @@ export type ValueKind = "none" | "single" | "range" | "multi";
 export type FilterOperator = {
   operator: string;
   displayName: string;
+  symbol?: string;
   valueKind: ValueKind;
 };
 

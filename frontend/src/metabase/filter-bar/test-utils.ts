@@ -70,14 +70,34 @@ export type MockFilter =
 const NUMBER_OPERATORS: FilterOperatorGroup[] = [
   [{ operator: "between", displayName: "is between", valueKind: "range" }],
   [
-    { operator: "=", displayName: "is", valueKind: "multi" },
-    { operator: "!=", displayName: "is not", valueKind: "multi" },
+    { operator: "=", displayName: "is", symbol: "=", valueKind: "multi" },
+    { operator: "!=", displayName: "is not", symbol: "≠", valueKind: "multi" },
   ],
   [
-    { operator: ">", displayName: "greater than", valueKind: "single" },
-    { operator: ">=", displayName: "at least", valueKind: "single" },
-    { operator: "<", displayName: "less than", valueKind: "single" },
-    { operator: "<=", displayName: "at most", valueKind: "single" },
+    {
+      operator: ">",
+      displayName: "greater than",
+      symbol: ">",
+      valueKind: "single",
+    },
+    {
+      operator: ">=",
+      displayName: "at least",
+      symbol: "≥",
+      valueKind: "single",
+    },
+    {
+      operator: "<",
+      displayName: "less than",
+      symbol: "<",
+      valueKind: "single",
+    },
+    {
+      operator: "<=",
+      displayName: "at most",
+      symbol: "≤",
+      valueKind: "single",
+    },
   ],
   [{ operator: "is-empty", displayName: "is empty", valueKind: "none" }],
 ];

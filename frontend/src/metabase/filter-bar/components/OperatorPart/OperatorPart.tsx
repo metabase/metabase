@@ -1,17 +1,15 @@
 import type { FilterOperator } from "../../types";
 import { PillPart } from "../PillPart/PillPart";
 
-import { getOperatorText, isShownAsSymbol } from "./utils";
-
 type OperatorPartProps = {
   operator: FilterOperator;
 };
 
 export const OperatorPart = ({ operator }: OperatorPartProps) => (
   <PillPart
-    variant={isShownAsSymbol(operator) ? "operatorSymbol" : "operator"}
+    variant={operator.symbol ? "operatorSymbol" : "operator"}
     part="operator"
   >
-    {getOperatorText(operator)}
+    {operator.symbol ?? operator.displayName}
   </PillPart>
 );
