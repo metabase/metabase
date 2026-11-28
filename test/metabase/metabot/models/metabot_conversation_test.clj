@@ -48,7 +48,10 @@
         (t2/insert! :model/MetabotConversation {:id id, :user_id (mt/user->id :rasta)})
         (methodical/add-aux-method-with-unique-key! #'t2.before-update/before-update :before
                                                     :model/MetabotConversation race! ::race)
-        (is (= 0 (metabot-conversation/set-metabot-conversation-title-if-missing! id "Second")))
+        (let [updated (atom nil)]
+          (is (= [] (events.tu/published-topics!
+                     #(reset! updated (metabot-conversation/set-metabot-conversation-title-if-missing! id "Second")))))
+          (is (= 0 @updated)))
         (is (true? @raced?))
         (is (= "First" (t2/select-one-fn :title :model/MetabotConversation :id id)))
         (finally
