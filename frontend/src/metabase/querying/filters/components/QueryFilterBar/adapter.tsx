@@ -29,17 +29,14 @@ const toFilterColumn = (
   icon: getColumnIcon(column),
 });
 
-const getColumn = ({ value }: FilterColumn) =>
-  Lib.isColumnMetadata(value) ? value : null;
-
 const toFilter = (
   query: Lib.Query,
   stageIndex: number,
-  { column: filterColumn, operator, values }: FilterParts,
+  { column: { value: column }, operator, values }: FilterParts,
 ) => {
-  const column = getColumn(filterColumn);
   const clause =
-    column && buildFilterClause(column, operator.operator, values.map(String));
+    Lib.isColumnMetadata(column) &&
+    buildFilterClause(column, operator.operator, values.map(String));
   return clause ? toFilterClause(query, stageIndex, clause) : null;
 };
 
@@ -108,8 +105,8 @@ const renderFilterEditor = (
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
   if (props.type === "new" && props.column) {
-    const column = getColumn(props.column);
-    return column ? (
+    const { value: column } = props.column;
+    return Lib.isColumnMetadata(column) ? (
       <FilterPickerBody
         query={query}
         stageIndex={stageIndex}
@@ -173,10 +170,8 @@ export const createQueryAdapter = (
   return {
     stage: (stageIndex) => ({
       columnGroups: () => getColumnGroups(query, stageIndex),
-      operators: (filterColumn) => {
-        const column = getColumn(filterColumn);
-        return column ? getOperators(column) : null;
-      },
+      operators: ({ value: column }) =>
+        Lib.isColumnMetadata(column) ? getOperators(column) : null,
       toFilter: (parts) => toFilter(query, stageIndex, parts),
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: ({ values }) => values.map(String).join(", "),
