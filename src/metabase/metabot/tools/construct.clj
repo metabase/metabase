@@ -1039,7 +1039,7 @@
         (cond
           (database-error? e)                                                (throw e)
           (some #(= 403 (:status-code (ex-data %))) (u/full-exception-chain e)) false
-          (or (= :qp (:type (ex-data e)))
+          (or (contains? #{:qp :invalid-query :disabled-feature} (:type (ex-data e)))
               (= Exception (class e)))                                       (card-preprocessing-failed! card e)
           :else                                                              (throw e))))))
 
