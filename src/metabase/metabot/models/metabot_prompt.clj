@@ -44,8 +44,11 @@
 (defn- check-prompt-cards
   "Throws a 400 unless every MetabotPrompt of `rows` satisfies these rules:
 
+  - it names a Card, when it sets `:card_id`
   - its Card is of the default worktree, since every worktree shares the prompts"
   [rows]
+  (when (some #(and (contains? % :card_id) (nil? (:card_id %))) rows)
+    (throw (ex-info (tru "A suggested prompt needs a Card.") {:status-code 400})))
   (when-let [card-ids (seq (keep :card_id rows))]
     (when-not (metabot.db/default-worktree-cards-exist? card-ids)
       (throw (ex-info (tru "A suggested prompt can only use a Card of the default worktree.") {:status-code 400})))))
@@ -60,7 +63,7 @@
 (mu/defn create-metabot-prompts! :- [:sequential ::metabot.schema/metabot-prompt]
   "Insert the MetabotPrompt `rows`, each with the type of its Card as its model, in one transaction and return the
   inserted prompts.
-  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
+  Throws a 400 when a row has no Card, or its Card does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.create]]
   (mdb/create-batched! :model/MetabotPrompt rows {:before-create add-prompt-models}))
 
@@ -98,7 +101,7 @@
   "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction, setting
   the model of a prompt whose Card changes to the type of the new Card.
   A `:model` in a row is ignored.
-  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
+  Throws a 400 when a row has no Card, or its Card does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.update]]
   (mdb/update-batched! :model/MetabotPrompt rows {:before-update prepare-prompt-updates}))
 
