@@ -5,7 +5,6 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
-   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :as premium-features]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -22,7 +21,7 @@
 (mu/defn- testable-database-ids :- [:sequential ms/PositiveInt]
   []
   (into []
-        (comp (filter #(driver.u/supports? (keyword (:engine %)) :transforms/testing %))
+        (comp (filter #(contains? (:features %) :transforms/testing))
               (map :id))
         (data-testing.db/databases)))
 

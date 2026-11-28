@@ -108,7 +108,7 @@
       (is (string? (#'lint.api/message {:type error-type, :detail detail, :cause cause}))))))
 
 (def ^:private untested-transform
-  {:type :transform :id 1 :entity_id "untested-transform" :name "Untested" :collection_id nil})
+  {:type :transform :id 1 :entity_id "untested-transform" :name "Untested" :kind "transform" :collection_id nil})
 
 (defn- status-and-summary
   "The status and summary of the report of `failed` and `untested` entities. The endpoint's cover the whole app DB,
@@ -133,7 +133,9 @@
     (is (= {:status :passed :summary {:errors 0 :warnings 1 :entities 1}}
            (status-and-summary [] [untested-transform]))))
   (testing "an entity with both an error and a warning counts once"
-    (let [failed (assoc untested-transform :errors [{:type :syntax-error :detail nil :cause nil}])
+    (let [failed (-> untested-transform
+                     (dissoc :kind)
+                     (assoc :errors [{:type :syntax-error :detail nil :cause nil}]))
           report (#'lint.api/report [failed] [untested-transform])]
       (is (= {:status :failed :summary {:errors 1 :warnings 1 :entities 1}}
              (select-keys report [:status :summary])))
@@ -514,10 +516,13 @@
           (is (set/subset? (set (map :entity_id [transform model metric segment])) (warned-entity-ids report)))
           (is (= [{:ruleId    "no-tests"
                    :entity_id (:entity_id model)
-                   :message   "The card has no tests"
+                   :message   "The model has no tests"
                    :detail    nil
                    :cause     nil}]
                  (card-results report model)))
+          (testing "naming each entity by its kind"
+            (is (= ["The transform has no tests" "The metric has no tests" "The segment has no tests"]
+                   (map #(:message (first (card-results report %))) [transform metric segment]))))
           (is (= {:id (:id segment) :type "segment" :data {:name "Lint segment" :collection_id nil}}
                  (get-in report [:entities (keyword (:entity_id segment))])))
           (is (= {:severity "warning" :description "A transform, model, metric or segment has no tests."}
@@ -567,10 +572,9 @@
   (testing "POST /api/ee/lint doesn't warn on content of a database whose driver can't run tests"
     (with-testing-features
       (mt/with-temp [:model/Card model {:type :model :dataset_query (deps.test/table-query :orders)}]
-        (let [supports? driver.u/supports?]
-          (with-redefs [driver.u/supports? (fn [driver feature database]
-                                             (and (not= :transforms/testing feature)
-                                                  (supports? driver feature database)))]
+        (let [features driver.u/features]
+          (with-redefs [driver.u/features (fn [driver database]
+                                            (disj (features driver database) :transforms/testing))]
             (is (not (contains? (warned-entity-ids (lint-report)) (:entity_id model))))))))))
 
 (deftest ^:synchronized untested-content-needs-testing-feature-test

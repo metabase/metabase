@@ -131,10 +131,10 @@
    :cause     (:cause error)})
 
 (mu/defn- untested-result :- ::result
-  [{:keys [type entity_id]} :- ::data-testing/untested-subject]
+  [{:keys [kind entity_id]} :- ::data-testing/untested-subject]
   {:ruleId    :no-tests
    :entity_id entity_id
-   :message   (str "The " (name type) " has no tests")
+   :message   (str "The " kind " has no tests")
    :detail    nil
    :cause     nil})
 

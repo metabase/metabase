@@ -41,6 +41,7 @@
    [:id            ms/PositiveInt]
    [:entity_id     :string]
    [:name          :string]
+   [:kind          :string]
    [:collection_id [:maybe ms/PositiveInt]]])
 
 (mr/def ::untested-opts
@@ -50,16 +51,19 @@
 
 (mu/defn- untested :- [:sequential ::untested-subject]
   "The rows of `subject-model`, aliased `subject`, that `testable` selects and no row of `test-model` names in
-  `subject-key`, by id. `collection?` says whether the table has a `collection_id`; without one it reads as nil."
+  `subject-key`, by id, each with the `kind` of entity it is for people: `kind` itself, or the value of the column
+  `kind` names. `collection?` says whether the table has a `collection_id`; without one it reads as nil."
   [subject-model :- :keyword
+   kind          :- [:or :string :keyword]
    collection?   :- :boolean
    test-model    :- :keyword
    subject-key   :- :keyword
    testable      :- [:fn vector?]
    synced-only?  :- :boolean]
-  (mapv #(merge {:collection_id nil} %)
+  (mapv #(merge {:collection_id nil :kind kind} %)
         (t2/query {:select   (cond-> [:subject.id :subject.entity_id :subject.name]
-                               collection? (conj :subject.collection_id))
+                               (keyword? kind) (conj [kind :kind])
+                               collection?     (conj :subject.collection_id))
                    :from     [[(t2/table-name subject-model) :subject]]
                    :where    (cond-> [:and
                                       testable
@@ -74,7 +78,7 @@
   "The query transforms on the Databases with `database-ids` that have no TransformTest; with `synced-only?`, only the
   ones remote sync syncs."
   [{:keys [database-ids synced-only?]} :- ::untested-opts]
-  (untested :model/Transform true :model/TransformTest :transform_id
+  (untested :model/Transform "transform" true :model/TransformTest :transform_id
             [:and
              [:in :subject.source_type ["native" "mbql"]]
              [:in :subject.source_database_id database-ids]]
@@ -84,7 +88,7 @@
   "The models and metrics with a query on the Databases with `database-ids` that have no CardTest, leaving out archived
   and internal ones; with `synced-only?`, only the ones remote sync syncs."
   [{:keys [database-ids synced-only?]} :- ::untested-opts]
-  (untested :model/Card true :model/CardTest :card_id
+  (untested :model/Card :subject.type true :model/CardTest :card_id
             [:and
              [:in :subject.type ["model" "metric"]]
              [:= :subject.archived false]
@@ -98,7 +102,7 @@
   "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
   ones; with `synced-only?`, only the ones remote sync syncs."
   [{:keys [database-ids synced-only?]} :- ::untested-opts]
-  (untested :model/Segment false :model/SegmentTest :segment_id
+  (untested :model/Segment "segment" false :model/SegmentTest :segment_id
             [:and
              [:= :subject.archived false]
              [:not= :subject.definition "{}"]
