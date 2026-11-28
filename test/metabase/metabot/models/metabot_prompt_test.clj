@@ -9,14 +9,19 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
+(defn- create-prompt!
+  "Create a MetabotPrompt of the Metabot `metabot-id` for the Card `card-id` and return its id."
+  [metabot-id card-id]
+  (:id (first (metabot-prompt/create-metabot-prompts!
+               [{:metabot_id metabot-id, :card_id card-id, :prompt "How many?"}]))))
+
 (deftest model-is-type-of-card-test
   (mt/with-temp [:model/Card    {metric-id :id} {:type :metric}
                  :model/Card    {model-id :id}  {:type :model}
                  :model/Metabot {metabot-id :id} {:name "Test Metabot"}]
     (mt/with-model-cleanup [:model/MetabotPrompt]
       (testing "create derives the model from the Card"
-        (let [id (:id (first (metabot-prompt/create-metabot-prompts!
-                              [{:metabot_id metabot-id :card_id metric-id :prompt "How many?"}])))]
+        (let [id (create-prompt! metabot-id metric-id)]
           (is (= :metric (t2/select-one-fn :model :model/MetabotPrompt :id id)))
           (testing "update of the Card recomputes the model"
             (metabot-prompt/update-metabot-prompts! [{:id id :card_id model-id}])
@@ -36,20 +41,29 @@
     (mt/with-temp [:model/Card    {card-id :id}    {:type :model}
                    :model/Metabot {metabot-id :id} {:name "Test Metabot"}]
       (mt/with-model-cleanup [:model/MetabotPrompt]
-        (let [id (:id (first (metabot-prompt/create-metabot-prompts!
-                              [{:metabot_id metabot-id, :card_id card-id, :prompt "How many?"}])))]
+        (let [id (create-prompt! metabot-id card-id)]
           (t2/update! :model/Card :id card-id {:type :question})
           (metabot-prompt/update-metabot-prompts! [{:id id, :card_id card-id, :prompt "How many now?"}])
           (is (=? {:model :model, :prompt "How many now?"}
                   (t2/select-one :model/MetabotPrompt :id id))))))))
+
+(deftest update-repeating-the-stored-card-writes-the-stored-model-test
+  (testing "a row repeating the stored Card carries the stored model, and a row without a Card carries none"
+    (is (= [{:id 1, :card_id 10, :prompt "Now?", :model :metric}
+            {:id 2, :prompt "Then?"}]
+           (#'metabot-prompt/prepare-prompt-updates
+            [{:id 1, :card_id 10, :prompt "Now?"}
+             {:id 2, :prompt "Then?", :model :metric}
+             {:id 3, :prompt "Gone?"}]
+            {1 {:id 1, :card_id 10, :model :metric}
+             2 {:id 2, :card_id 11, :model :model}})))))
 
 (deftest update-batch-naming-a-prompt-twice-test
   (mt/with-temp [:model/Card    {metric-id :id}  {:type :metric}
                  :model/Card    {model-id :id}   {:type :model}
                  :model/Metabot {metabot-id :id} {:name "Test Metabot"}]
     (mt/with-model-cleanup [:model/MetabotPrompt]
-      (let [create! #(:id (first (metabot-prompt/create-metabot-prompts!
-                                  [{:metabot_id metabot-id, :card_id metric-id, :prompt "How many?"}])))]
+      (let [create! #(create-prompt! metabot-id metric-id)]
         (testing "a batch that moves a prompt to another Card and back keeps the stored Card and model"
           (let [id (create!)]
             (metabot-prompt/update-metabot-prompts! [{:id id, :card_id model-id}
@@ -68,7 +82,7 @@
     (mt/with-temp [:model/Card    {card-id :id}    {:type :metric}
                    :model/Metabot {metabot-id :id} {:name "Test Metabot"}]
       (mt/with-model-cleanup [:model/MetabotPrompt]
-        (metabot-prompt/create-metabot-prompts! [{:metabot_id metabot-id, :card_id card-id, :prompt "How many?"}])
+        (create-prompt! metabot-id card-id)
         (t2/update! :model/Card :id card-id {:type :model})
         (is (=? [{:model_id card-id, :model :model}]
                 (metabot.db/prompts metabot-id nil nil false nil nil)))))))
