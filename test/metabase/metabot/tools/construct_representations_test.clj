@@ -4729,6 +4729,24 @@
                                   (catch Exception thrown
                                     thrown)))))))))))
 
+(deftest card-source-check-transient-failure-is-not-a-broken-card-test
+  (testing "a transient failure inside a preprocessing middleware of the card check does not say that the card cannot run"
+    (mt/with-temp [:model/Card {model-eid :entity_id} {:name          "Venues model"
+                                                       :type          :model
+                                                       :database_id   (mt/id)
+                                                       :table_id      (mt/id :venues)
+                                                       :dataset_query (venues-model-dataset-query)}]
+      ;; what the JDBC driver throws, with no cause, when the connection pool's checkout queue is full: a native
+      ;; sandbox card that has no result metadata runs its query on the warehouse during preprocessing
+      (let [transient (ex-info "Too many queries are running. Please try again in a moment."
+                               {:type :connection-pool-checkout-queue-full})]
+        (mt/with-test-user :rasta
+          (mt/with-dynamic-fn-redefs [qp.add-implicit-clauses/add-implicit-clauses (fn [_] (throw transient))]
+            (let [query (card-source-data model-eid)]
+              (is (=? {:class :unrecoverable :code :internal}
+                      (build-outcome query)))
+              (is (not (:agent-error? (build-error-data query)))))))))))
+
 (deftest card-source-check-permission-failure-is-a-refusal-test
   (testing "a permission failure under a query processor error in the card check is the refusal, not a 500"
     (mt/with-temp [:model/Card {model-eid :entity_id} {:name          "Venues \"model\""
