@@ -100,9 +100,7 @@ const getEditedColumn = (
     const value = props.column?.value;
     return Lib.isColumnMetadata(value) ? value : null;
   }
-  return Lib.isStandardFilter(query, stageIndex, props.filter)
-    ? Lib.filterParts(query, stageIndex, props.filter)?.column
-    : null;
+  return Lib.filterParts(query, stageIndex, props.filter)?.column ?? null;
 };
 
 const renderFilterEditor = (
