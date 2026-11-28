@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
-import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { getFilterItems } from "metabase/querying/filters/components/FilterPanel/utils";
 import { Badge, Button, Icon } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
@@ -31,13 +30,6 @@ export const FilterBarButton = ({
     }
     return isExpanded ? t`Hide filters` : t`Show filters`;
   };
-
-  useRegisterShortcut([
-    {
-      id: "query-builder-visualization-open-filter",
-      perform: onExpand,
-    },
-  ]);
 
   return (
     <Button
