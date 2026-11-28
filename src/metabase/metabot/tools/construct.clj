@@ -1043,18 +1043,52 @@
               (= Exception (class e)))                                       (card-preprocessing-failed! card e)
           :else                                                              (throw e))))))
 
+(defn- metric-runnable-on-card?
+  "Whether the query processor lets the current user run `metric` as the aggregation of a stage on `card`."
+  [card metric]
+  (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
+    ;; nil for a card that is not a metric, or that is in another database
+    (when-let [metric-metadata (lib.metadata/metric mp (:id metric))]
+      (try
+        (shared.content-store/card-sources-accessible?
+         (lib/aggregate (lib/query mp (lib.metadata/card mp (:id card))) metric-metadata))
+        (catch Exception e
+          ;; The metric already failed alone, so any other failure, such as an incompatible metric, keeps that refusal.
+          (if (database-error? e) (throw e) false))))))
+
+(defn- stage-source-refs-by-metric-ref
+  "A map from each metric ref in a stage of `parsed-query` to the `source-card:` refs of the stages that reference it.
+
+  A stage that reads no Card gives nil. The stages of a join are their own stages."
+  [parsed-query]
+  (reduce (fn [acc stage]
+            (reduce #(update %1 %2 (fnil conj #{}) (get stage "source-card"))
+                    acc
+                    (portable-metric-refs (dissoc stage "joins"))))
+          {}
+          (sequence (comp (filter map?) (mapcat #(get % "stages")) (filter map?))
+                    (tree-seq coll? seq parsed-query))))
+
 (defn- check-card-sources-runnable!
   "Reject `parsed-query` when the current user cannot run a query on a Card it reads, as a source or as a metric.
 
   The query processor refuses such a query, and repair's errors would name the Card's columns. A Card that is missing
-  or that the user cannot read is left to resolve's own answer."
+  or that the user cannot read is left to resolve's own answer.
+
+  A metric that the user cannot run alone passes when it runs on the source Card of every stage that references it:
+  the query processor lets a view-data user apply a table metric to a model on that table."
   [parsed-query]
-  (let [refs        (distinct (concat (source-card-refs parsed-query) (portable-metric-refs parsed-query)))
-        card-by-ref (readable-cards-by-ref refs)]
-    (when-let [card (->> refs
-                         (keep card-by-ref)
-                         (remove card-runnable?)
-                         first)]
+  (let [refs           (distinct (concat (source-card-refs parsed-query) (portable-metric-refs parsed-query)))
+        card-by-ref    (readable-cards-by-ref refs)
+        metric-sources (stage-source-refs-by-metric-ref parsed-query)
+        runnable?      (fn [ref card]
+                         (or (card-runnable? card)
+                             (when-let [sources (seq (get metric-sources ref))]
+                               (every? #(some-> % card-by-ref (metric-runnable-on-card? card)) sources))))]
+    (when-let [card (some (fn [ref]
+                            (when-let [card (card-by-ref ref)]
+                              (when-not (runnable? ref card) card)))
+                          refs)]
       (card-source-not-runnable! card))))
 
 (defn- has-valid-trailing-clause?
