@@ -4,6 +4,7 @@ import { useCallback } from "react";
 import { t } from "ttag";
 
 import { getUserCanWriteToCollections } from "metabase/current-user";
+import { getIsWebApp } from "metabase/embedding/selectors";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { RunButtonWithTooltip } from "metabase/querying/components/QueryVisualization/RunButtonWithTooltip";
 import { MODAL_TYPES } from "metabase/querying/constants";
@@ -23,6 +24,7 @@ import type { Dataset } from "metabase-types/api";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 import { canExploreResults } from "../../utils";
 import { ExploreResultsLink } from "../ExploreResultsLink";
+import { FilterBarButton } from "../FilterBarButton";
 import { FilterHeaderButton } from "../FilterHeaderButton";
 import { QuestionActions } from "../QuestionActions";
 import { QuestionNotebookButton } from "../QuestionNotebookButton";
@@ -102,6 +104,7 @@ export function ViewTitleHeaderRightSide({
 }: ViewTitleHeaderRightSideProps): React.JSX.Element {
   const isShowingNotebook = queryBuilderMode === "notebook";
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
+  const isWebApp = useSelector(getIsWebApp);
 
   const hasExploreResultsLink =
     canExploreResults(question) &&
@@ -170,14 +173,22 @@ export function ViewTitleHeaderRightSide({
         queryBuilderMode,
         isObjectDetail,
         isActionListVisible,
-      }) && (
-        <FilterHeaderButton
-          question={question}
-          isExpanded={areFiltersExpanded}
-          onExpand={onExpandFilters}
-          onCollapse={onCollapseFilters}
-        />
-      )}
+      }) &&
+        (isWebApp ? (
+          <FilterBarButton
+            question={question}
+            isExpanded={areFiltersExpanded}
+            onExpand={onExpandFilters}
+            onCollapse={onCollapseFilters}
+          />
+        ) : (
+          <FilterHeaderButton
+            question={question}
+            isExpanded={areFiltersExpanded}
+            onExpand={onExpandFilters}
+            onCollapse={onCollapseFilters}
+          />
+        ))}
       {QuestionSummarizeWidget.shouldRender({
         question,
         queryBuilderMode,

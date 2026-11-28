@@ -871,7 +871,7 @@ describe("View Header | Saved GUI question", () => {
       });
 
       const filtersControl = screen.getByTestId("filters-visibility-control");
-      expect(filtersControl).toHaveTextContent(/^1$/);
+      expect(filtersControl).toHaveTextContent(/^Show filters1$/);
       await userEvent.click(filtersControl);
 
       expect(getPillTexts()).toEqual(["Subtotal>0"]);

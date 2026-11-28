@@ -736,7 +736,12 @@ describe("QueryBuilder", () => {
       ),
     });
 
+    beforeEach(() => {
+      window.overrideIsWithinIframe = true;
+    });
+
     afterEach(() => {
+      window.overrideIsWithinIframe = false;
       window.history.replaceState(null, "", "/");
     });
 
@@ -769,8 +774,10 @@ describe("QueryBuilder", () => {
         within(popover).getByLabelText("Add another filter"),
       );
 
-      await screen.findByTestId("qb-filters-panel");
-      expect(getPillTexts()).toEqual(["CategoryIsWidget", "VendorIsVendor 3"]);
+      const filtersPanel = await screen.findByTestId("qb-filters-panel");
+      expect(
+        await within(filtersPanel).findByText("Vendor is Vendor 3"),
+      ).toBeInTheDocument();
 
       const response = defer<Dataset>();
       fetchMock.modifyRoute("dataset-post", {
@@ -788,8 +795,13 @@ describe("QueryBuilder", () => {
           await screen.findByTestId("query-builder-main"),
         ).findByTestId("loading-indicator"),
       ).toBeInTheDocument();
-      await screen.findByTestId("qb-filters-panel");
-      expect(getPillTexts()).toEqual(["CategoryIsWidget"]);
+      const panelAfterBack = await screen.findByTestId("qb-filters-panel");
+      expect(
+        within(panelAfterBack).getByText("Category is Widget"),
+      ).toBeInTheDocument();
+      expect(
+        within(panelAfterBack).queryByText("Vendor is Vendor 3"),
+      ).not.toBeInTheDocument();
 
       const runCalls = fetchMock.callHistory.calls("path:/api/dataset", {
         method: "POST",
@@ -1250,24 +1262,20 @@ describe("QueryBuilder", () => {
       ),
     });
 
-    it("should hide the filter control and keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
+    it("should keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
       await setup({
         card: MULTI_STAGE_CARD,
         database: createSampleDatabase({ auto_run_queries: true }),
       });
 
       const control = await screen.findByTestId("filters-visibility-control");
-      expect(control).toHaveTextContent(/^1$/);
+      expect(control).toHaveTextContent(/^Show filters1$/);
       await userEvent.click(control);
       expect(getPillTexts()).toEqual(["Subtotal>0"]);
       await userEvent.click(screen.getByLabelText("Remove filter"));
 
       expect(getPillTexts()).toEqual([]);
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("filters-visibility-control"),
-        ).not.toBeInTheDocument(),
-      );
+      expect(control).toHaveTextContent(/^Filter$/);
 
       const runCall = await waitFor(() =>
         checkNotNull(
