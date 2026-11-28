@@ -1,6 +1,5 @@
-import { QueryFilterBar } from "metabase/querying/filters/components/QueryFilterBar";
+import { FilterPanel } from "metabase/querying/filters/components/FilterPanel";
 import type { QueryBuilderMode } from "metabase/redux/store";
-import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
@@ -28,12 +27,11 @@ export function QuestionFiltersHeader({
   }
 
   return (
-    <Box
+    <FilterPanel
+      query={query}
+      onChange={handleChange}
       className={ViewTitleHeaderS.FilterPanel}
-      data-testid="qb-filters-panel"
-    >
-      <QueryFilterBar query={query} onChange={handleChange} />
-    </Box>
+    />
   );
 }
 

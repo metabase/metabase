@@ -4,6 +4,7 @@ import fetchMock, { type CallLog } from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 import _ from "underscore";
 
+import { getPillTexts } from "__support__/filter-bar";
 import {
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
@@ -768,10 +769,8 @@ describe("QueryBuilder", () => {
         within(popover).getByLabelText("Add another filter"),
       );
 
-      const filtersPanel = await screen.findByTestId("qb-filters-panel");
-      expect(
-        await within(filtersPanel).findByText("Vendor is Vendor 3"),
-      ).toBeInTheDocument();
+      await screen.findByTestId("qb-filters-panel");
+      expect(getPillTexts()).toEqual(["CategoryIsWidget", "VendorIsVendor 3"]);
 
       const response = defer<Dataset>();
       fetchMock.modifyRoute("dataset-post", {
@@ -789,13 +788,8 @@ describe("QueryBuilder", () => {
           await screen.findByTestId("query-builder-main"),
         ).findByTestId("loading-indicator"),
       ).toBeInTheDocument();
-      const panelAfterBack = await screen.findByTestId("qb-filters-panel");
-      expect(
-        within(panelAfterBack).getByText("Category is Widget"),
-      ).toBeInTheDocument();
-      expect(
-        within(panelAfterBack).queryByText("Vendor is Vendor 3"),
-      ).not.toBeInTheDocument();
+      await screen.findByTestId("qb-filters-panel");
+      expect(getPillTexts()).toEqual(["CategoryIsWidget"]);
 
       const runCalls = fetchMock.callHistory.calls("path:/api/dataset", {
         method: "POST",
@@ -1265,14 +1259,10 @@ describe("QueryBuilder", () => {
       const control = await screen.findByTestId("filters-visibility-control");
       expect(control).toHaveTextContent(/^1$/);
       await userEvent.click(control);
-      const pill = await screen.findByText("Subtotal is greater than 0");
-      await userEvent.click(within(pill).getByLabelText("Remove"));
+      expect(getPillTexts()).toEqual(["Subtotal>0"]);
+      await userEvent.click(screen.getByLabelText("Remove filter"));
 
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("qb-filters-panel"),
-        ).not.toBeInTheDocument(),
-      );
+      expect(getPillTexts()).toEqual([]);
       await waitFor(() =>
         expect(
           screen.queryByTestId("filters-visibility-control"),
@@ -1362,9 +1352,8 @@ describe("QueryBuilder", () => {
         response: () => response.promise,
       });
 
-      const pill = screen.getByTestId("filter-pill");
-      expect(pill).toHaveTextContent("Total is greater than 1000");
-      await userEvent.click(within(pill).getByLabelText("Remove"));
+      expect(getPillTexts()).toEqual(["Total>1000"]);
+      await userEvent.click(screen.getByLabelText("Remove filter"));
 
       const main = screen.getByTestId("query-builder-main");
       expect(
@@ -1640,11 +1629,8 @@ describe("QueryBuilder", () => {
       if (screen.queryByTestId("qb-filters-panel") == null) {
         await userEvent.click(filtersControl);
       }
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Sum of Tax is greater than 100",
-        ),
-      ).toBeInTheDocument();
+      await screen.findByTestId("qb-filters-panel");
+      expect(getPillTexts()).toEqual(["Sum of Tax>100"]);
 
       expect(
         await screen.findByRole("columnheader", { name: "Sum of Tax" }),

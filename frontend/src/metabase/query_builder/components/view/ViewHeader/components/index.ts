@@ -3,6 +3,7 @@ export * from "./HeaderBreadcrumbs/HeaderBreadcrumbs";
 export * from "./QuestionActions";
 export * from "./QuestionDataSource";
 export * from "./QuestionDescription";
+export * from "./QuestionFilterBarHeader";
 export * from "./QuestionFiltersHeader";
 export * from "./QuestionNotebookButton";
 export * from "./ExploreResultsLink";
