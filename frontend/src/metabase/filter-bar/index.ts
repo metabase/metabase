@@ -5,6 +5,7 @@ export type {
   ColumnItem,
   ColumnSection,
   FilterBarAdapter,
+  FilterBarHandle,
   FilterBarProps,
   FilterBarStageAdapter,
   FilterColumn,

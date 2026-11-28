@@ -13,15 +13,16 @@ const C = pill("C");
 const D = pill("D");
 
 describe("isSameStages", () => {
-  it("treats pills that look the same as the same, even with different filters", () => {
-    const before = [[pillToken({ id: 1 }, createTestPill("A"))]];
-    const after = [[pillToken({ id: 2 }, createTestPill("A"))]];
+  it("treats pills with the same filter as the same, even when they look different", () => {
+    const filter = { id: 1 };
+    const before = [[pillToken(filter, createTestPill("A"))]];
+    const after = [[pillToken(filter, createTestPill("B"))]];
     expect(isSameStages(before, after)).toBe(true);
   });
 
-  it("tells pills that look different apart", () => {
-    const before = [[pillToken("A", createTestPill("A"))]];
-    const after = [[pillToken("A", createTestPill("B"))]];
+  it("tells pills with different filters apart, even when they look the same", () => {
+    const before = [[pillToken({ id: 1 }, createTestPill("A"))]];
+    const after = [[pillToken({ id: 1 }, createTestPill("A"))]];
     expect(isSameStages(before, after)).toBe(false);
   });
 

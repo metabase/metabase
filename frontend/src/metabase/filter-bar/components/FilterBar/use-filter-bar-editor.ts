@@ -1,9 +1,15 @@
-import { useEditor } from "@tiptap/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEditor, useEditorState } from "@tiptap/react";
+import {
+  useCallback,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLatest } from "react-use";
 
-import type { DraftSuggestion } from "../../editor";
-import { isEmptyTree } from "../../model";
+import { type DraftSuggestion, readTokens } from "../../editor";
+import { isPillToken } from "../../model";
 import type { FilterBarProps, FilterParts } from "../../types";
 import type { ListKeys } from "../SuggestionList/SuggestionList";
 
@@ -13,17 +19,18 @@ import { useFilterErrors } from "./use-filter-errors";
 import { useHostSync } from "./use-host-sync";
 
 export const useFilterBarEditor = <F>({
-  value,
+  defaultValue = [],
   onChange,
   adapter,
   autoFocus = false,
+  ref,
 }: FilterBarProps<F>) => {
   const [suggestion, setSuggestion] = useState<DraftSuggestion<F> | null>(null);
   const listKeysRef = useRef<ListKeys | null>(null);
   const adapterRef = useLatest(adapter);
   const { error, showError, settleErrors, resetErrors } = useFilterErrors<F>();
-  const { initialContent, emit, receive } = useHostSync({
-    value,
+  const { initialContent, emit, setValue } = useHostSync({
+    defaultValue,
     adapter,
     onChange,
     onReplace: resetErrors,
@@ -58,11 +65,23 @@ export const useFilterBarEditor = <F>({
     onBlur: ({ editor }) => settleErrors(editor),
   });
 
-  useEffect(() => {
-    if (editor) {
-      receive(editor, value, adapter);
-    }
-  }, [editor, value, adapter, receive]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      setValue: (value) => {
+        if (editor) {
+          setValue(editor, value);
+        }
+      },
+    }),
+    [editor, setValue],
+  );
+
+  const hasFilters = useEditorState({
+    editor,
+    selector: ({ editor }) =>
+      editor ? readTokens<F>(editor).flat().some(isPillToken) : false,
+  });
 
   const context = useMemo(
     () => ({
@@ -75,8 +94,13 @@ export const useFilterBarEditor = <F>({
   return {
     editor,
     error,
-    hasFilters: value.some((tree) => !isEmptyTree(tree)),
-    clear: () => onChange([]),
+    hasFilters,
+    clear: () => {
+      if (editor) {
+        setValue(editor, []);
+        onChange([]);
+      }
+    },
     suggestion,
     listKeysRef,
     getFilterEditorRect: () => filterEditor.getRect(editor),

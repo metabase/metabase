@@ -1,5 +1,3 @@
-import _ from "underscore";
-
 import type { FilterStages, PillContent } from "../types";
 
 import type { BoolOp } from "./tree";
@@ -88,7 +86,7 @@ export const closeToken = (): CloseToken => ({ type: "close" });
 
 const isSameToken = <F>(token: Token<F>, other: Token<F>) =>
   isPillToken(token)
-    ? isPillToken(other) && _.isEqual(token.content, other.content)
+    ? isPillToken(other) && token.filter === other.filter
     : token.type === other.type;
 
 const dropTrailingEmptyStages = <F>(stages: TokenStages<F>) =>

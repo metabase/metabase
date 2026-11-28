@@ -1,12 +1,11 @@
 import { Editor } from "@tiptap/core";
 
-import { type Token, pillToken } from "../model";
+import type { Token } from "../model";
 import {
   AND,
   CLOSE,
   OPEN,
   OR,
-  createTestPill,
   editPillAt,
   findDraft,
   getStages,
@@ -18,7 +17,6 @@ import {
   getStageAt,
   normalizeDocument,
   placePillAt,
-  replacePillTokens,
   tokensToContent,
 } from "./document";
 import { createEditorExtensions } from "./extensions";
@@ -65,47 +63,6 @@ describe("document", () => {
   it("parts the stages with a then node", () => {
     const { editor } = setup({ stages: [[A], [], [B]] });
     expect(getNodeNames(editor)).toEqual(["pill", "then", "then", "pill"]);
-  });
-
-  it("puts the new pill tokens into the pills in place of the old ones", () => {
-    const { editor } = setup({ stages: [[A, AND, B]] });
-    const newA = pillToken("new A", createTestPill("A"));
-    const newB = pillToken("new B", createTestPill("B"));
-    replacePillTokens(editor, [[newA, AND, newB]]);
-    expect(getStages(editor)[0][0]).toBe(newA);
-    expect(getStages(editor)[0][2]).toBe(newB);
-  });
-
-  it("matches pills by their order when the document hides an and", () => {
-    const { editor } = setup({ stages: [[A, B, OR, C]] });
-    const newB = pillToken("new B", createTestPill("B"));
-    replacePillTokens(editor, [[A, AND, newB, OR, C]]);
-    expect(getStages(editor)).toEqual([[A, newB, OR, C]]);
-  });
-
-  it("puts the new token into a draft that edits a pill and back on leave", () => {
-    const { editor } = setup({ stages: [[A, AND, B]] });
-    editPillAt(editor, 0, A);
-    const newA = pillToken("new A", createTestPill("A"));
-    replacePillTokens(editor, [[newA, AND, B]]);
-    expect(getStages(editor)[0][0]).toBe(newA);
-    editor.commands.setTextSelection(editor.state.doc.content.size);
-    expect(findDraft(editor)).toBeNull();
-    expect(getStages(editor)).toEqual([[newA, AND, B]]);
-  });
-
-  it("keeps the old pills that have no new token", () => {
-    const { editor } = setup({ stages: [[A, AND, B]] });
-    const newA = pillToken("new A", createTestPill("A"));
-    replacePillTokens(editor, [[newA]]);
-    expect(getStages(editor)).toEqual([[newA, AND, B]]);
-  });
-
-  it("dispatches nothing when every filter is the same", () => {
-    const { editor } = setup({ stages: [[A, AND, B]] });
-    const { state } = editor;
-    replacePillTokens(editor, [[pill("A"), AND, pill("B")]]);
-    expect(editor.state).toBe(state);
   });
 
   describe("normalizeDocument", () => {

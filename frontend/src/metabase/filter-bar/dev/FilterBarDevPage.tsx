@@ -11,7 +11,11 @@ export const FilterBarDevPage = () => {
 
   return (
     <Stack p="xl" gap="lg">
-      <FilterBar value={stages} onChange={setStages} adapter={MOCK_ADAPTER} />
+      <FilterBar
+        defaultValue={MOCK_STAGES}
+        onChange={setStages}
+        adapter={MOCK_ADAPTER}
+      />
       <Code block>{JSON.stringify(stages, null, 2)}</Code>
     </Stack>
   );

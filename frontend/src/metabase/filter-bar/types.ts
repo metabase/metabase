@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import type { IconName } from "metabase-types/api";
 
@@ -82,11 +82,16 @@ export type FilterBarAdapter<F> = {
   stage: (index: number) => FilterBarStageAdapter<F>;
 };
 
+export type FilterBarHandle<F> = {
+  setValue: (stages: FilterStages<F>) => void;
+};
+
 export type FilterBarProps<F> = {
-  value: FilterStages<F>;
+  defaultValue?: FilterStages<F>;
   onChange: (stages: FilterStages<F>) => void;
   adapter: FilterBarAdapter<F>;
   autoFocus?: boolean;
+  ref?: Ref<FilterBarHandle<F>>;
 };
 
 export const isLeafTree = <F>(tree: FilterTree<F>): tree is LeafTree<F> =>

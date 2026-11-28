@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { Editor } from "@tiptap/core";
 import type { EditorProps } from "@tiptap/pm/view";
-import { type Ref, createRef, useImperativeHandle, useState } from "react";
+import { createRef } from "react";
 
 import {
   act,
@@ -23,6 +23,7 @@ import {
 } from "../../test-utils";
 import type {
   FilterBarAdapter,
+  FilterBarHandle,
   FilterEditorProps,
   FilterStages,
 } from "../../types";
@@ -55,37 +56,6 @@ const ADAPTER: FilterBarAdapter<MockFilter> = {
 
 type Stages = FilterStages<MockFilter>;
 
-type HostHandle = {
-  setValue: (value: Stages) => void;
-};
-
-type HostProps = {
-  initialValue: Stages;
-  autoFocus?: boolean;
-  onChange: (value: Stages) => void;
-};
-
-const Host = ({
-  initialValue,
-  autoFocus,
-  onChange,
-  ref,
-}: HostProps & { ref: Ref<HostHandle> }) => {
-  const [value, setValue] = useState(initialValue);
-  useImperativeHandle(ref, () => ({ setValue }));
-  return (
-    <FilterBar
-      value={value}
-      adapter={ADAPTER}
-      autoFocus={autoFocus}
-      onChange={(next) => {
-        onChange(next);
-        setValue(next);
-      }}
-    />
-  );
-};
-
 type SetupOpts = {
   value?: Stages;
   autoFocus?: boolean;
@@ -93,11 +63,12 @@ type SetupOpts = {
 
 const setup = async ({ value = [], autoFocus }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Stages]>();
-  const ref = createRef<HostHandle>();
+  const ref = createRef<FilterBarHandle<MockFilter>>();
   renderWithProviders(
-    <Host
+    <FilterBar
       ref={ref}
-      initialValue={value}
+      defaultValue={value}
+      adapter={ADAPTER}
       autoFocus={autoFocus}
       onChange={onChange}
     />,
@@ -255,6 +226,24 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("shows the clear button once a pill is added", async () => {
+      await setup();
+      await focusBar();
+
+      await click(screen.getByText("Active users"));
+
+      expect(screen.getByLabelText("Clear all filters")).toBeInTheDocument();
+    });
+
+    it("keeps the clear button while the bar has an error", async () => {
+      await setup({ value: [leaf(mockSegment("Active users"))] });
+      await focusBar();
+
+      await typeText("(");
+
+      expect(screen.getByLabelText("Clear all filters")).toBeInTheDocument();
+    });
+
     it.each<[string, Stages]>([
       ["no stages", []],
       ["only empty stages", [and(), and()]],
@@ -277,63 +266,6 @@ describe("FilterBar", () => {
 
       expect(getPillTexts()).toEqual(["Active users"]);
       expect(onChange).not.toHaveBeenCalled();
-    });
-
-    it("keeps the pills when the host echoes the same stages", async () => {
-      const { onChange, sendValue } = await setup({
-        value: [leaf(mockFilter("id", "=", "1"))],
-      });
-      const pill = screen.getByTestId("filter-pill");
-
-      await sendValue([leaf(mockFilter("id", "=", "1"))]);
-
-      expect(screen.getByTestId("filter-pill")).toBe(pill);
-      expect(getPillTexts()).toEqual(["IDis1"]);
-      expect(onChange).not.toHaveBeenCalled();
-    });
-
-    it("keeps the typed parentheses when the host sends back equal stages", async () => {
-      const { onChange, sendValue } = await setup({
-        value: [leaf(mockSegment("Active users"))],
-      });
-      act(() => {
-        getTiptapEditor()?.commands.focus("end");
-      });
-      await typeText("and");
-      await userEvent.keyboard("{Enter}");
-      await typeText("(");
-      await typeText("status");
-      await userEvent.keyboard("{Enter}");
-      await typeText("is empty");
-      await userEvent.keyboard("{Enter}");
-
-      await sendValue([
-        and(
-          leaf(mockSegment("Active users")),
-          leaf(mockFilter("status", "is-empty")),
-        ),
-      ]);
-
-      expect(onChange).toHaveBeenCalledTimes(1);
-      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
-    });
-
-    it("keeps an unfinished connector when the host sends back equal stages", async () => {
-      const { onChange, sendValue } = await setup({
-        value: [leaf(mockSegment("Active users"))],
-      });
-      act(() => {
-        getTiptapEditor()?.commands.focus("end");
-      });
-      await typeText("or");
-      await userEvent.keyboard("{Enter}");
-      await typeText("status");
-      await userEvent.keyboard("{Enter}");
-
-      await sendValue([leaf(mockSegment("Active users"))]);
-
-      expect(onChange).not.toHaveBeenCalled();
-      expect(within(getEditor()).getByText("or")).toBeInTheDocument();
     });
   });
 

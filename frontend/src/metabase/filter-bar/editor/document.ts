@@ -132,28 +132,6 @@ export const placePill = <F>(
   return true;
 };
 
-export const replacePillTokens = <F>(editor: Editor, next: TokenStages<F>) => {
-  const pills = documentToTokensWithPositions<F>(editor.state.doc)
-    .flat()
-    .filter(({ token }) => isPillToken(token));
-  const nextPills = next.flat().filter(isPillToken);
-  const transaction = editor.state.tr.setMeta("addToHistory", false);
-  pills.forEach(({ token, pos }, index) => {
-    const replacement = nextPills[index];
-    const node = transaction.doc.nodeAt(pos);
-    const isSameFilter =
-      isPillToken(token) && token.filter === replacement?.filter;
-    if (!replacement || isSameFilter || !node) {
-      return;
-    }
-    const attr = isDraftNode(node) ? "pill" : "token";
-    transaction.setNodeAttribute(pos, attr, replacement);
-  });
-  if (transaction.docChanged) {
-    editor.view.dispatch(transaction);
-  }
-};
-
 export const readTokens = <F>(editor: Editor) =>
   applyImplicitAnds(documentToTokens<F>(editor.state.doc));
 
