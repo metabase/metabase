@@ -1,10 +1,12 @@
 (ns metabase-enterprise.metabot.tools.construct-test
   (:require
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.sandbox.test-util :as sandbox.tu]
    [metabase-enterprise.test :as met]
    [metabase.api.common :as api]
+   [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.metadata-perms :as metabot.perms]
@@ -18,11 +20,14 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.log.capture :as log.capture]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db :plugins))
 
 (defn- sandbox-query [table fields]
   (let [mp (mt/metadata-provider)]
@@ -263,3 +268,59 @@
                             nil
                             (catch clojure.lang.ExceptionInfo e
                               (ex-data e))))))))))))))
+
+(defn- card-source-error-data
+  "Build a query on the Card with `card-eid`, and return the `ex-data` of the error that refuses it, or nil."
+  [card-eid]
+  (try
+    (construct/execute-representations-query
+     {:lib/type "mbql/query"
+      :stages   [{:lib/type "mbql.stage/mbql" :source-card card-eid}]})
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (ex-data e))))
+
+(defn- audit-card-refusal
+  "Run a query on the audit-DB Card with `card-id`, and return the message of the exception that refuses it, or nil."
+  [card-id]
+  (try
+    (qp/process-query {:database audit/audit-db-id
+                       :type     :query
+                       :query    {:source-table (str "card__" card-id)}})
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (ex-message e))))
+
+(deftest source-card-the-audit-check-refuses-is-refused-test
+  (testing "a non-admin gets a final, declared error for a card that the audit check refuses outside preprocessing"
+    (audit-test/with-audit-db-restoration!
+      (mt/with-temp [:model/PermissionsGroup           {group-id :id}                    {}
+                     :model/PermissionsGroupMembership _                                 {:group_id group-id
+                                                                                          :user_id  (mt/user->id :rasta)}
+                     :model/Table                      {table-id :id}                    {:db_id audit/audit-db-id
+                                                                                          :name  "NOT_A_VIEW"}
+                     :model/Field                      _                                 {:table_id  table-id
+                                                                                          :name      "ID"
+                                                                                          :base_type :type/Integer}
+                     :model/Card                       {card-id :id card-eid :entity_id} {:name          "Not a view"
+                                                                                          :type          :model
+                                                                                          :database_id   audit/audit-db-id
+                                                                                          :table_id      table-id
+                                                                                          :dataset_query {:database audit/audit-db-id
+                                                                                                          :type     :query
+                                                                                                          :query    {:source-table table-id}}}]
+        ;; the EE check refuses a user who cannot read the analytics collection before it looks at the tables
+        (perms/grant-collection-read-permissions! group-id (audit/default-audit-collection))
+        (mt/with-test-user :rasta
+          (testing "with the audit-app feature, the EE check refuses a table that is not an audit view"
+            (mt/with-premium-features #{:audit-app}
+              (is (= "Audit queries are only allowed on audit views" (audit-card-refusal card-id))
+                  "precondition: the query processor refuses a query on the card")
+              (is (=? {:agent-error? true :error :card-source-preprocessing-failed :status-code 400}
+                      (card-source-error-data card-eid)))))
+          (testing "without the audit-app feature, the OSS check refuses every query on the audit DB"
+            (mt/with-premium-features #{}
+              (is (= "Querying this database requires the audit-app feature flag" (audit-card-refusal card-id))
+                  "precondition: the query processor refuses a query on the card")
+              (is (=? {:agent-error? true :error :card-source-preprocessing-failed :status-code 400}
+                      (card-source-error-data card-eid))))))))))
