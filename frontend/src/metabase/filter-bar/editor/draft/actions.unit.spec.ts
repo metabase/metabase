@@ -39,15 +39,19 @@ describe("addListValues", () => {
   });
 });
 
-const ID: FilterColumn = { key: "id", label: "ID", icon: "int" };
+const ID: FilterColumn = { value: "id", label: "ID", icon: "int" };
 const SUBTOTAL: FilterColumn = {
-  key: "subtotal",
+  value: "subtotal",
   label: "Subtotal",
   icon: "int",
 };
-const STATUS: FilterColumn = { key: "status", label: "Status", icon: "string" };
+const STATUS: FilterColumn = {
+  value: "status",
+  label: "Status",
+  icon: "string",
+};
 const CREATED_AT: FilterColumn = {
-  key: "created-at",
+  value: "created-at",
   label: "Created At",
   icon: "calendar",
 };

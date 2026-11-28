@@ -29,7 +29,7 @@ import type { ColumnPart, OperatorPart } from "./types";
 const A = pill("A");
 const B = pill("B");
 
-const COLUMN: FilterColumn = { key: "c", label: "C", icon: "int" };
+const COLUMN: FilterColumn = { value: "c", label: "C", icon: "int" };
 const LIST: FilterOperator = { key: "=", label: "is", valueKind: "multi" };
 const BETWEEN: FilterOperator = {
   key: "between",

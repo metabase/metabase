@@ -99,32 +99,32 @@ type MockColumn = {
 
 const MOCK_COLUMNS: MockColumn[] = [
   {
-    column: { key: "id", label: "ID", icon: "int" },
+    column: { value: "id", label: "ID", icon: "int" },
     operators: NUMBER_OPERATORS,
     stage: 0,
   },
   {
-    column: { key: "subtotal", label: "Subtotal", icon: "int" },
+    column: { value: "subtotal", label: "Subtotal", icon: "int" },
     operators: NUMBER_OPERATORS,
     stage: 0,
   },
   {
-    column: { key: "status", label: "Status", icon: "string" },
+    column: { value: "status", label: "Status", icon: "string" },
     operators: TEXT_OPERATORS,
     stage: 0,
   },
   {
-    column: { key: "state", label: "State", icon: "string" },
+    column: { value: "state", label: "State", icon: "string" },
     operators: TEXT_OPERATORS,
     stage: 0,
   },
   {
-    column: { key: "created-at", label: "Created At", icon: "calendar" },
+    column: { value: "created-at", label: "Created At", icon: "calendar" },
     operators: null,
     stage: 0,
   },
   {
-    column: { key: "count", label: "Count", icon: "sum" },
+    column: { value: "count", label: "Count", icon: "sum" },
     operators: NUMBER_OPERATORS,
     stage: 1,
   },
@@ -132,8 +132,8 @@ const MOCK_COLUMNS: MockColumn[] = [
 
 const MOCK_SEGMENTS = ["Active users"];
 
-const findColumn = (key: string) =>
-  MOCK_COLUMNS.find(({ column }) => column.key === key);
+const findColumn = (value: unknown) =>
+  MOCK_COLUMNS.find(({ column }) => column.value === value);
 
 const toMockPill = (filter: MockFilter): PillContent => {
   if (filter.type === "segment") {
@@ -201,10 +201,10 @@ const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
 export const MOCK_ADAPTER: FilterBarAdapter<MockFilter> = {
   stage: (stage) => ({
     columnGroups: () => getMockColumnGroups(stage),
-    operators: (column) => findColumn(column.key)?.operators ?? null,
+    operators: (column) => findColumn(column.value)?.operators ?? null,
     toFilter: ({ column, operator, values }) => ({
       type: "column",
-      column: column.key,
+      column: String(column.value),
       operator: operator.key,
       values: values.map(String),
     }),
@@ -294,7 +294,7 @@ export const getCaretDraft = (editor: Editor) => {
   return draft;
 };
 
-const EDIT_COLUMN: FilterColumn = { key: "c", label: "C", icon: "int" };
+const EDIT_COLUMN: FilterColumn = { value: "c", label: "C", icon: "int" };
 const EDIT_OPERATOR: FilterOperator = {
   key: "=",
   label: "is",

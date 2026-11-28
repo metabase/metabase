@@ -12,7 +12,7 @@ export type FilterTree<F> =
 export type FilterStages<F> = readonly FilterTree<F>[];
 
 export type FilterColumn = {
-  key: string;
+  value: unknown;
   label: string;
   icon: IconName;
 };

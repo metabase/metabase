@@ -14,7 +14,7 @@ const ICON: IconName = "string";
 
 const item = (label: string): ColumnItem<string> => ({
   type: "column",
-  column: { key: label, label, icon: ICON },
+  column: { value: null, label, icon: ICON },
 });
 
 const ORDERS: ColumnGroup<string> = {
