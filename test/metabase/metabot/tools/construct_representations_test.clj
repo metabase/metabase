@@ -4816,3 +4816,140 @@
           (check-not-runnable (metric-query-data {"source-table" (orders-source-table-fk)} metric-eid)
                               "Products count"
                               ["PRODUCTS" "CATEGORY"]))))))
+
+(deftest table-metric-on-a-model-with-view-data-builds-test
+  (testing "a user with view-data but no create-queries access builds a query that applies a table metric to a model"
+    (mt/with-temp [:model/Card {model-id :id model-eid :entity_id}   {:name          "Venues model"
+                                                                      :type          :model
+                                                                      :database_id   (mt/id)
+                                                                      :table_id      (mt/id :venues)
+                                                                      :dataset_query (venues-model-dataset-query)}
+                   :model/Card {metric-id :id metric-eid :entity_id} {:name          "Venues count"
+                                                                      :type          :metric
+                                                                      :dataset_query {:database (mt/id)
+                                                                                      :type     :query
+                                                                                      :query    {:source-table (mt/id :venues)
+                                                                                                 :aggregation  [[:count]]}}}]
+      (mt/with-no-data-perms-for-all-users!
+        (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (mt/with-test-user :rasta
+          (is (rasta-has-view-data? :venues) "precondition")
+          (is (not (can-query-table? :venues)) "precondition")
+          (testing "the query processor refuses the metric alone"
+            (is (some? (qp-refusal {:database (mt/id)
+                                    :type     :query
+                                    :query    {:source-table (mt/id :venues)
+                                               :aggregation  [[:metric metric-id]]}}))))
+          (testing "the query processor runs the metric on the model"
+            (is (= [[100]]
+                   (mt/rows (qp/process-query {:database (mt/id)
+                                               :type     :query
+                                               :query    {:source-table (str "card__" model-id)
+                                                          :aggregation  [[:metric metric-id]]}})))))
+          (let [calls (atom 0)]
+            (mt/with-dynamic-fn-redefs [shared.content-store/card-sources-accessible?
+                                        (fn [& args]
+                                          (swap! calls inc)
+                                          (apply (mt/original-fn #'shared.content-store/card-sources-accessible?) args))]
+              (is (=? {:class :ok}
+                      (try
+                        (construct/execute-representations-query
+                         (card-source-data model-eid {"aggregation" [["metric" {} metric-eid]]}))
+                        {:class :ok}
+                        (catch clojure.lang.ExceptionInfo e
+                          (ex-data e))))))
+            (is (= 3 @calls) "the model, the metric alone, and the metric on the model")))))))
+
+(deftest blocked-metric-on-a-model-is-refused-test
+  (testing "a metric on a blocked table is refused on a model that the user can run"
+    (mt/with-temp [:model/Card {model-eid :entity_id}  {:name          "Orders model"
+                                                        :type          :model
+                                                        :dataset_query {:database (mt/id)
+                                                                        :type     :query
+                                                                        :query    {:source-table (mt/id :orders)}}}
+                   :model/Card {metric-eid :entity_id} {:name          "Products count"
+                                                        :type          :metric
+                                                        :dataset_query {:database (mt/id)
+                                                                        :type     :query
+                                                                        :query    {:source-table (mt/id :products)
+                                                                                   :aggregation  [[:count]]}}}]
+      (mt/with-no-data-perms-for-all-users!
+        (perms/set-table-permission! (perms-group/all-users) (mt/id :orders) :perms/view-data :unrestricted)
+        (perms/set-table-permission! (perms-group/all-users) (mt/id :orders) :perms/create-queries :query-builder)
+        (mt/with-test-user :rasta
+          (is (not (rasta-has-view-data? :products)) "precondition")
+          (check-not-runnable (card-source-data model-eid {"aggregation" [["metric" {} metric-eid]]})
+                              "Products count"
+                              ["PRODUCTS" "CATEGORY"]))))))
+
+(deftest model-in-a-metric-ref-on-a-model-is-refused-test
+  (testing "a model on a blocked table, named in a metric ref on a model that the user can run, is refused"
+    (mt/with-temp [:model/Card {orders-model-eid :entity_id}   {:name          "Orders model"
+                                                                :type          :model
+                                                                :dataset_query {:database (mt/id)
+                                                                                :type     :query
+                                                                                :query    {:source-table (mt/id :orders)}}}
+                   :model/Card {products-model-eid :entity_id} {:name          "Products model"
+                                                                :type          :model
+                                                                :dataset_query {:database (mt/id)
+                                                                                :type     :query
+                                                                                :query    {:source-table (mt/id :products)}}}]
+      (mt/with-no-data-perms-for-all-users!
+        (perms/set-table-permission! (perms-group/all-users) (mt/id :orders) :perms/view-data :unrestricted)
+        (perms/set-table-permission! (perms-group/all-users) (mt/id :orders) :perms/create-queries :query-builder)
+        (mt/with-test-user :rasta
+          (is (not (rasta-has-view-data? :products)) "precondition")
+          (check-not-runnable (card-source-data orders-model-eid {"aggregation" [["metric" {} products-model-eid]]})
+                              "Products model"
+                              ["PRODUCTS" "CATEGORY"]))))))
+
+(deftest metric-on-a-model-and-on-a-later-stage-is-refused-test
+  (testing "a metric that runs on the model of one stage but also sits in a stage that reads no card is refused"
+    (mt/with-temp [:model/Card {model-eid :entity_id}  {:name          "Venues model"
+                                                        :type          :model
+                                                        :database_id   (mt/id)
+                                                        :table_id      (mt/id :venues)
+                                                        :dataset_query (venues-model-dataset-query)}
+                   :model/Card {metric-eid :entity_id} {:name          "Venues count"
+                                                        :type          :metric
+                                                        :dataset_query {:database (mt/id)
+                                                                        :type     :query
+                                                                        :query    {:source-table (mt/id :venues)
+                                                                                   :aggregation  [[:count]]}}}]
+      (mt/with-no-data-perms-for-all-users!
+        (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (mt/with-test-user :rasta
+          (is (not (can-query-table? :venues)) "precondition")
+          (check-not-runnable (query-data {"lib/type" "mbql/query"
+                                           "stages"   [{"lib/type"    "mbql.stage/mbql"
+                                                        "source-card" model-eid
+                                                        "aggregation" [["metric" {} metric-eid]]}
+                                                       {"lib/type"    "mbql.stage/mbql"
+                                                        "aggregation" [["metric" {} metric-eid]]}]})
+                              "Venues count"
+                              ["PRICE"]))))))
+
+(deftest incompatible-metric-on-a-model-keeps-the-refusal-test
+  (testing "a table metric that does not fit the model keeps the refusal, though its in-context check throws"
+    (mt/with-temp [:model/Card {model-id :id model-eid :entity_id}   {:name          "Venues model"
+                                                                      :type          :model
+                                                                      :database_id   (mt/id)
+                                                                      :table_id      (mt/id :venues)
+                                                                      :dataset_query (venues-model-dataset-query)}
+                   :model/Card {metric-id :id metric-eid :entity_id} {:name          "Categories count"
+                                                                      :type          :metric
+                                                                      :dataset_query {:database (mt/id)
+                                                                                      :type     :query
+                                                                                      :query    {:source-table (mt/id :categories)
+                                                                                                 :aggregation  [[:count]]}}}]
+      (mt/with-no-data-perms-for-all-users!
+        (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (mt/with-test-user :rasta
+          (testing "the query processor's check of the metric on the model throws, and is not a permission refusal"
+            (let [mp (lib-be/application-database-metadata-provider (mt/id))]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Incompatible metric"
+                                    (shared.content-store/card-sources-accessible?
+                                     (lib/aggregate (lib/query mp (lib.metadata/card mp model-id))
+                                                    (lib.metadata/metric mp metric-id)))))))
+          (is (=? {:agent-error? true :error :card-source-not-runnable :status-code 403}
+                  (build-error-data (card-source-data model-eid {"aggregation" [["metric" {} metric-eid]]})))))))))
