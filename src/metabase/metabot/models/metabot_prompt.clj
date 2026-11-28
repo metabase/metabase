@@ -66,16 +66,13 @@
 
 (defn- prepare-prompt-updates
   "The `rows` of the prompts of `id->stored`, the id of a MetabotPrompt and the columns to set, without any `:model`
-  of their own. Every row of a prompt the batch gives a Card carries the model of the last such Card: the stored
-  model when it is the stored Card, and its type otherwise."
+  of their own.
+  Every row of a prompt the batch gives a Card carries that Card's model.
+  That is the stored model when the Card is the stored one, and the Card's type otherwise."
   [rows id->stored]
   (check-prompt-cards rows)
   ;; The write function is the only author of the model, as on create. A SerDes import sends the changed columns only,
-  ;; and its exported model can differ from the one create derived here; taking it would change the model without the
-  ;; Card, which the before-update hook refuses. The rows of one prompt are merged with the last value winning, so
-  ;; every row of a prompt the batch gives a Card carries that Card's model, and the Card and model are written
-  ;; together even when another writer changed them since `id->stored` was read. A row of any other prompt carries
-  ;; no model, so it cannot write one read before such a change.
+  ;; and its exported model can differ from the derived one; the before-update hook refuses a model without a Card.
   (let [rows          (filterv (comp id->stored :id) rows)
         id->last-card (u/for-map [{:keys [id] :as row} rows
                                   :when (contains? row :card_id)]
@@ -84,8 +81,12 @@
                                   :when (not= card-id (:card_id (id->stored id)))]
                         [id card-id])
         card-types    (card-types-of (vals changed))
+        ;; The rows of one prompt are merged with the last value winning, so each of them carries the model of the
+        ;; prompt's last Card. Writing the model even for a repeated Card keeps the two together when another writer
+        ;; changed them since `id->stored` was read.
         id->model     (u/for-map [[id card-id] id->last-card]
                         [id (if (contains? changed id) (card-types card-id) (:model (id->stored id)))])]
+    ;; A row of a prompt the batch gives no Card carries no model, so it cannot write one read before such a change.
     (mapv (fn [{:keys [id] :as row}]
             (if (contains? id->model id)
               (assoc row :model (id->model id))
