@@ -82,9 +82,13 @@ const toPill = (
     return { type: "opaque", displayName, icon: "segment" };
   }
   const parts = toParts(query, stageIndex, filter);
-  return parts
-    ? { type: "parts", parts }
-    : { type: "opaque", displayName, icon: "filter" };
+  if (parts) {
+    return { type: "parts", parts };
+  }
+  const icon = Lib.isStandardFilter(query, stageIndex, filter)
+    ? "filter"
+    : "function";
+  return { type: "opaque", displayName, icon };
 };
 
 const getEditedColumn = (
