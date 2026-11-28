@@ -221,6 +221,16 @@ export const createDraftActions = <F>({
     );
   };
 
+  const openEditor = (editor: Editor, range: Range, targetStage: number) => {
+    editor.commands.deleteRange(range);
+    openFilterEditor({
+      type: "new",
+      column: null,
+      pos: range.from,
+      targetStage,
+    });
+  };
+
   const pickOperator = (
     editor: Editor,
     range: Range,
@@ -289,6 +299,7 @@ export const createDraftActions = <F>({
     tabInValues,
     removeLastValue,
     pickColumn,
+    openEditor,
     pickOperator,
     editPill,
     editSelectedPill,

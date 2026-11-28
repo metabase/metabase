@@ -1,3 +1,5 @@
+import { t } from "ttag";
+
 import { getColumnGroupIcon } from "metabase/common/utils/column-groups";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import type { ColumnGroup, FilterColumn } from "metabase/filter-bar";
@@ -19,8 +21,8 @@ export const toFilterColumn = (
 export const getColumnGroups = (
   query: Lib.Query,
   stageIndex: number,
-): ColumnGroup<Lib.FilterClause>[] =>
-  getFilterColumnGroups(
+): ColumnGroup<Lib.FilterClause>[] => [
+  ...getFilterColumnGroups(
     query,
     Lib.stageIndexes(query).filter((index) => index >= stageIndex),
   ).map(
@@ -51,4 +53,14 @@ export const getColumnGroups = (
         },
       ],
     }),
-  );
+  ),
+  {
+    sections: [
+      {
+        items: [
+          { type: "editor", label: t`Custom expression`, icon: "function" },
+        ],
+      },
+    ],
+  },
+];

@@ -9,7 +9,10 @@ import type {
 } from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 
-import { FilterPicker } from "../FilterPicker";
+import {
+  ExpressionWidget,
+  ExpressionWidgetHeader,
+} from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
 import { getColumnGroups, toFilterColumn } from "./columns";
@@ -84,30 +87,53 @@ const toPill = (
     : { type: "opaque", displayName, icon: "filter" };
 };
 
+const getEditedColumn = (
+  query: Lib.Query,
+  stageIndex: number,
+  props: FilterEditorProps<Lib.FilterClause>,
+) => {
+  if (props.type === "new") {
+    const value = props.column?.value;
+    return Lib.isColumnMetadata(value) ? value : null;
+  }
+  return Lib.isStandardFilter(query, stageIndex, props.filter)
+    ? Lib.filterParts(query, stageIndex, props.filter)?.column
+    : null;
+};
+
 const renderFilterEditor = (
   query: Lib.Query,
   stageIndex: number,
-  { onChange, onClose, ...props }: FilterEditorProps<Lib.FilterClause>,
+  props: FilterEditorProps<Lib.FilterClause>,
 ) => {
+  const { onChange, onClose } = props;
+  const filter = props.type === "edit" ? props.filter : undefined;
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
-  if (props.type === "new" && props.column) {
-    const { value: column } = props.column;
-    return Lib.isColumnMetadata(column) ? (
+  if (filter && Lib.isSegmentFilter(query, stageIndex, filter)) {
+    return null;
+  }
+  const column = getEditedColumn(query, stageIndex, props);
+  if (column) {
+    return (
       <FilterPickerBody
         query={query}
         stageIndex={stageIndex}
         column={column}
+        filter={filter}
         onChange={handleChange}
       />
-    ) : null;
+    );
   }
   return (
-    <FilterPicker
+    <ExpressionWidget
       query={query}
       stageIndex={stageIndex}
-      filter={props.type === "edit" ? props.filter : undefined}
-      onSelect={handleChange}
+      availableColumns={Lib.expressionableColumns(query, stageIndex)}
+      clause={filter}
+      expressionMode="filter"
+      header={<ExpressionWidgetHeader onBack={onClose} />}
+      onChangeClause={(_name, clause) => handleChange(clause)}
       onClose={onClose}
     />
   );

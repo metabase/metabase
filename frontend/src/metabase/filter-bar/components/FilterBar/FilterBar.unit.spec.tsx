@@ -53,10 +53,29 @@ const renderMockFilterEditor = ({
 );
 
 const ADAPTER: FilterBarAdapter<MockFilter> = {
-  stage: (stage) => ({
-    ...MOCK_ADAPTER.stage(stage),
-    renderFilterEditor: renderMockFilterEditor,
-  }),
+  stage: (stage) => {
+    const mockStage = MOCK_ADAPTER.stage(stage);
+    return {
+      ...mockStage,
+      columnGroups: () => [
+        ...mockStage.columnGroups(),
+        {
+          sections: [
+            {
+              items: [
+                {
+                  type: "editor",
+                  label: "Custom expression",
+                  icon: "function",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      renderFilterEditor: renderMockFilterEditor,
+    };
+  },
 };
 
 type Stages = FilterStages<MockFilter>;
@@ -366,6 +385,17 @@ describe("FilterBar", () => {
       expect(
         screen.queryByRole("button", { name: "Apply" }),
       ).not.toBeInTheDocument();
+    });
+
+    it("opens for an editor item of the column list", async () => {
+      const { onChange } = await setup();
+      await focusBar();
+
+      await click(screen.getByText("Custom expression"));
+      await click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["Big orders"]);
+      expect(onChange).toHaveBeenCalledWith([leaf(mockSegment("Big orders"))]);
     });
 
     it("closes without a change", async () => {
