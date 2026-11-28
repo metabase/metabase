@@ -10,7 +10,9 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -552,6 +554,21 @@
       (or (lib.util/source-table-id query)
           (recur (lib.util/source-card-id query) (conj seen card-id))))))
 
+(defn- definition-stages
+  "Return the MBQL 5 stages of the stored query `definition`, converting a legacy query, or nil when it is missing,
+  blank or cannot be converted."
+  [definition]
+  (or (not-empty (:stages definition))
+      (when (seq definition)
+        (try
+          (:stages (lib/->mbql5 definition))
+          (catch Exception _ nil)))))
+
+(defn- first-stage-source-table
+  "Return the `:source-table` of the first stage of the stored query `definition`, or nil."
+  [definition]
+  (:source-table (first (definition-stages definition))))
+
 (defn metric-required-source
   "Return the source required to use metric `card`, or nil when its definition cannot be read.
 
@@ -570,11 +587,7 @@
    (metric-required-source nil card))
   ([metadata-providerable card]
    (let [definition (metric-card-shape-get card :dataset-query :dataset_query)
-         stages     (or (not-empty (:stages definition))
-                        (when (seq definition)
-                          (try
-                            (:stages (lib/->mbql5 definition))
-                            (catch Exception _ nil))))]
+         stages     (definition-stages definition)]
      (when (seq stages)
        (if-let [card-id (and (= 1 (count stages)) (:source-card (first stages)))]
          {:kind :card, :card-id card-id}
@@ -660,12 +673,41 @@
                     (nil? stage-card-id)))
     (throw (ex-info "Unrecognized metric source kind" {:required required}))))
 
+(defn table-metric-models
+  "Return `{table-id -> model}` for the tables among `table-ids` that the current user can view with unrestricted
+  data access: the first readable model, by ID, whose query reads that table in its first stage.
+
+    (table-metric-models [venues-id]) ;=> {venues-id {:id 12 :name \"Venues model\" :entity_id \"...\"}}
+
+  A metric on a table runs on such a model for a user who cannot query the table, since the model authorizes it.
+  Return nil when `table-ids` is empty, and under [[shared/curated-only?]], where the model is not checked for
+  curation."
+  [table-ids]
+  (when (and (seq table-ids) (not (shared/curated-only?)))
+    (let [models    (mi/readable (metabot.db/models-on-tables (vec (distinct table-ids))))
+          queries   (when (seq models)
+                      (metabot.db/card-source-info (mapv :id models)))
+          ;; one permission read for all the tables, rather than one per model
+          view-data (when (seq models)
+                      (perms/table-permissions-for-user (perms/user-info api/*current-user-id*) :perms/view-data
+                                                        (into {} (map (juxt :table_id :database_id)) models)))]
+      (reduce (fn [acc {:keys [id table_id] :as model}]
+                (cond-> acc
+                  (and (not (contains? acc table_id))
+                       ;; `table_id` is written when the model is saved; the query is what the QP reads
+                       (= table_id (first-stage-source-table (get-in queries [id :dataset_query])))
+                       (= :unrestricted (get view-data table_id)))
+                  (assoc table_id (select-keys model [:id :name :entity_id]))))
+              {}
+              models))))
+
 (defn metric-source-fields
   "Return the LLM fields identifying a metric's usable source.
 
   A `source-card` with `:id`, `:name`, and `:entity_id` produces `:source_card_*` fields. A `source-table` with
   `:id`, `:schema`, and `:name` produces `:base_table_*` fields; `database-name` is needed for the portable FK.
-  The caller must check access and supply the source selected by [[metric-required-source]].
+  The caller must check access and supply the source selected by [[metric-required-source]], or a model of
+  [[table-metric-models]] when the user cannot query that table.
   When neither is usable, return `{:source_unavailable true}` so the LLM knows to skip the metric."
   [{:keys [source-card source-table database-name]}]
   (cond
