@@ -49,14 +49,15 @@
 
 (deftest update-repeating-the-stored-card-writes-the-stored-model-test
   (testing "a row repeating the stored Card carries the stored model, and a row without a Card carries none"
-    (is (= [{:id 1, :card_id 10, :prompt "Now?", :model :metric}
-            {:id 2, :prompt "Then?"}]
-           (#'metabot-prompt/prepare-prompt-updates
-            [{:id 1, :card_id 10, :prompt "Now?"}
-             {:id 2, :prompt "Then?", :model :metric}
-             {:id 3, :prompt "Gone?"}]
-            {1 {:id 1, :card_id 10, :model :metric}
-             2 {:id 2, :card_id 11, :model :model}})))))
+    (mt/with-temp [:model/Card {card-id :id} {:type :model}]
+      (is (= [{:id 1, :card_id card-id, :prompt "Now?", :model :metric}
+              {:id 2, :prompt "Then?"}]
+             (#'metabot-prompt/prepare-prompt-updates
+              [{:id 1, :card_id card-id, :prompt "Now?"}
+               {:id 2, :prompt "Then?", :model :metric}
+               {:id 3, :prompt "Gone?"}]
+              {1 {:id 1, :card_id card-id, :model :metric}
+               2 {:id 2, :card_id card-id, :model :model}}))))))
 
 (deftest update-batch-naming-a-prompt-twice-test
   (mt/with-temp [:model/Card    {metric-id :id}  {:type :metric}
