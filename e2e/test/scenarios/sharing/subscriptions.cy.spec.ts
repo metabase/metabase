@@ -433,10 +433,10 @@ describe("scenarios > dashboard > subscriptions", () => {
 
         H.popover().within(() => {
           cy.findByText("Corbin Mertz").click();
-          cy.findByPlaceholderText("Search the list").type(
-            "Sallie Flatley{enter}",
-          );
-          cy.findByText("Sallie Flatley").click();
+          cy.findByPlaceholderText("Search the list")
+            .clear()
+            .type("Sallie Flatley{enter}");
+          cy.findByText("Sallie Flatley").should("be.visible");
         });
         H.popover().button("Update filter").click();
 
@@ -536,10 +536,10 @@ describe("scenarios > dashboard > subscriptions", () => {
 
         H.popover().within(() => {
           cy.findByText("Corbin Mertz").click();
-          cy.findByPlaceholderText("Search the list").type(
-            "Sallie Flatley{enter}",
-          );
-          cy.findByText("Sallie Flatley").click();
+          cy.findByPlaceholderText("Search the list")
+            .clear()
+            .type("Sallie Flatley{enter}");
+          cy.findByText("Sallie Flatley").should("be.visible");
         });
         H.popover().button("Update filter").click();
         cy.button("Save").click();
