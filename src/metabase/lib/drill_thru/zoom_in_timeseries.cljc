@@ -40,7 +40,6 @@
    [metabase.lib.date-time :as lib.date-time]
    [metabase.lib.drill-thru.common :as lib.drill-thru.common]
    [metabase.lib.equality :as lib.equality]
-   [metabase.lib.fe-util :as lib.fe-util]
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.remove-replace :as lib.remove-replace]
    [metabase.lib.schema :as lib.schema]
@@ -143,6 +142,6 @@
     (-> query
         (lib.filter/filter stage-number
                            (cond-> filter-clause
-                             (lib.fe-util/expandable-temporal-expression? filter-clause)
-                             (->> (lib.fe-util/expand-temporal-expression (lib.date-time/config query)))))
+                             (lib.filter/expandable-temporal-expression? filter-clause)
+                             (lib.filter/expand-temporal-expression (lib.date-time/config query))))
         (lib.remove-replace/replace-clause stage-number old-breakout new-breakout))))

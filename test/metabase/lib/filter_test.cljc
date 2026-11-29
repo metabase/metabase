@@ -4,6 +4,7 @@
    [clojure.test :refer [are deftest is testing]]
    [medley.core :as m]
    [metabase.lib.core :as lib]
+   [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.filter :as lib.filter]
@@ -889,3 +890,42 @@
           query   (lib/join base (lib/join-clause (meta/table-metadata :venues)
                                                   [(lib/= user-id (meta/field-metadata :venues :id))]))]
       (is (some (comp #{"PRICE"} :name) (lib/filterable-columns query))))))
+
+(deftest ^:parallel expand-temporal-expression-test
+  (let [column (meta/field-metadata :orders :created-at)]
+    (are [unit start end]
+         (lib.equality/= (lib/between column start end)
+                         (lib.filter/expand-temporal-expression
+                          (lib/= (lib/with-temporal-bucket column unit) "2024-05-13T16:35")
+                          {:start-of-week :sunday}))
+      :hour    "2024-05-13T16:00:00" "2024-05-13T16:59:59"
+      :week    "2024-05-12" "2024-05-18"
+      :month   "2024-05-01" "2024-05-31"
+      :quarter "2024-04-01" "2024-06-30"
+      :year    "2024-01-01" "2024-12-31")))
+
+(deftest ^:parallel expandable-temporal-expression-test
+  (let [column (meta/field-metadata :orders :created-at)]
+    (are [unit expected]
+         (= expected (lib.filter/expandable-temporal-expression?
+                      (lib/= (lib/with-temporal-bucket column unit) "2024-05-13T16:35")))
+      :hour true
+      :week true
+      :month true
+      :quarter true
+      :year true
+      :minute false
+      :day false)))
+
+(deftest ^:parallel expand-temporal-expression-preserves-local-date-test
+  (let [column (meta/field-metadata :orders :created-at)]
+    (are [unit value start end]
+         (lib.equality/= (lib/between column start end)
+                         (lib.filter/expand-temporal-expression
+                          (lib/= (lib/with-temporal-bucket column unit) value)
+                          {:start-of-week :sunday}))
+      :day   "2024-05-13T00:00:00Z"      "2024-05-13" "2024-05-13"
+      :day   "2024-05-13T00:00:00+08:00" "2024-05-13" "2024-05-13"
+      :day   "2024-05-13T00:00:00-08:00" "2024-05-13" "2024-05-13"
+      :week  "2024-05-13T00:00:00+08:00" "2024-05-12" "2024-05-18"
+      :month "2024-05-01T00:00:00+08:00" "2024-05-01" "2024-05-31")))

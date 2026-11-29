@@ -1,12 +1,13 @@
 (ns metabase.lib.drill-thru.zoom-in-timeseries-test
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
-   [clojure.test :refer [deftest is testing use-fixtures]]
+   [clojure.test :refer [are deftest is testing use-fixtures]]
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.drill-thru.test-util :as lib.drill-thru.tu]
    [metabase.lib.drill-thru.test-util.canned :as canned]
    [metabase.lib.drill-thru.zoom-in-timeseries :as lib.drill-thru.zoom-in-timeseries]
+   [metabase.lib.equality :as lib.equality]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.test-metadata :as meta]
@@ -31,10 +32,11 @@
                    dim)))))))
 
 (deftest ^:parallel zoom-in-timeseries-e2e-test
-  (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+  (let [column (meta/field-metadata :orders :created-at)
+        query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
                   (lib/aggregate (lib/count))
                   (lib/breakout (meta/field-metadata :products :category))
-                  (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :year)))]
+                  (lib/breakout (lib/with-temporal-bucket column :year)))]
     (is (=? {:stages [{:aggregation [[:count {}]]
                        :breakout    [[:field {} (meta/id :products :category)]
                                      [:field {:temporal-unit :year} (meta/id :orders :created-at)]]}]}
@@ -68,11 +70,9 @@
         (is (=? {:stages [{:aggregation [[:count {}]]
                            :breakout    [[:field {} (meta/id :products :category)]
                                          [:field {:temporal-unit :quarter} (meta/id :orders :created-at)]]
-                           :filters     [[:between
-                                          {}
-                                          [:field {:temporal-unit :year} (meta/id :orders :created-at)]
-                                          "2022-01-01"
-                                          "2022-12-31"]]}]}
+                           :filters     [(partial lib.equality/=
+                                                  (lib/between column
+                                                               "2022-01-01" "2022-12-31"))]}]}
                 query'))
         (let [columns    (lib/returned-columns query')
               created-at (m/find-first #(and (= (:id %) (meta/id :orders :created-at))
@@ -104,16 +104,12 @@
                                ;; if we were SMART we could remove the first filter clause since it's not adding any
                                ;; value, but it won't hurt anything other than performance to keep it there. QP can
                                ;; generate optimal filters anyway
-                               :filters     [[:between
-                                              {}
-                                              [:field {:temporal-unit :year} (meta/id :orders :created-at)]
-                                              "2022-01-01"
-                                              "2022-12-31"]
-                                             [:between
-                                              {}
-                                              [:field {:temporal-unit :quarter} (meta/id :orders :created-at)]
-                                              "2022-04-01"
-                                              "2022-06-30"]]}]}
+                               :filters     [(partial lib.equality/=
+                                                      (lib/between column
+                                                                   "2022-01-01" "2022-12-31"))
+                                             (partial lib.equality/=
+                                                      (lib/between column
+                                                                   "2022-04-01" "2022-06-30"))]}]}
                     query''))))))))
 
 (defn- valid-current-units-for-field
@@ -216,9 +212,10 @@
 
 (deftest ^:parallel returns-zoom-in-timeseries-e2e-test-2
   (testing "zoom-in.timeseries should be returned for a"
-    (let [base-query        (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+    (let [column (meta/field-metadata :orders :created-at)
+          base-query        (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
                                 (lib/aggregate (lib/count))
-                                (lib/breakout (-> (meta/field-metadata :orders :created-at)
+                                (lib/breakout (-> column
                                                   (lib/with-temporal-bucket :year))))
           created-at-col    (m/find-first #(= (:name %) "CREATED_AT")
                                           (lib/returned-columns base-query))
@@ -250,11 +247,9 @@
                                           :breakout    [[:field
                                                          {:temporal-unit :quarter}
                                                          (meta/id :orders :created-at)]],
-                                          :filters     [[:between
-                                                         {}
-                                                         [:field {:temporal-unit :year} (meta/id :orders :created-at)]
-                                                         "2022-01-01"
-                                                         "2022-12-31"]]}]}
+                                          :filters     [(partial lib.equality/=
+                                                                 (lib/between column
+                                                                              "2022-01-01" "2022-12-31"))]}]}
                                  (= query multi-stage-query)
                                  (lib.drill-thru.tu/append-filter-stage-to-test-expectation "count"))]
             (is (= 1
@@ -269,91 +264,98 @@
             (is (=? expected-query
                     (lib/drill-thru query -1 nil drill)))))))))
 
-(def ^:private expected-zoom-in-filter-bounds
-  {:year    ["2022-01-01" "2022-12-31"]
-   :quarter ["2022-10-01" "2022-12-31"]
-   :month   ["2022-12-01" "2022-12-31"]
-   :week    ["2022-12-04" "2022-12-10"]
-   :hour    ["2022-12-09T11:00:00" "2022-12-09T11:59:59"]})
-
-(defn- expected-zoom-in-filter
-  [unit value]
-  (let [column [:field {:temporal-unit unit} (meta/id :orders :created-at)]]
-    (if-let [[start end] (expected-zoom-in-filter-bounds unit)]
-      [:between {} column start end]
-      [:= {} column value])))
-
 (deftest ^:parallel zoom-in-timeseries-unit-tower-test
-  (doseq [[unit1 unit2] datetime-unit-pairs]
-    (let [base-query        (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
-                                (lib/aggregate (lib/count))
-                                (lib/breakout (-> (meta/field-metadata :orders :created-at)
-                                                  (lib/with-temporal-bucket unit1))))
-          multi-stage-query (lib.drill-thru.tu/append-filter-stage base-query "count")]
-      (doseq [[query-type query] {"single-stage" base-query
-                                  "multi-stage"  multi-stage-query}]
-        (testing (str "zoom-in.timeseries for a DateTime column in a " query-type " query should zoom from " unit1 " to " unit2)
-          (let [expected-query (cond-> {:stages
-                                        [{:source-table (meta/id :orders)
-                                          :aggregation  [[:count {}]]
-                                          :breakout     [[:field
-                                                          {:temporal-unit unit2}
-                                                          (meta/id :orders :created-at)]]
-                                          :filters      [(expected-zoom-in-filter
-                                                          unit1
-                                                          "2022-12-09T11:22:33+02:00")]}]}
-                                 (= query multi-stage-query)
-                                 (lib.drill-thru.tu/append-filter-stage-to-test-expectation "count"))]
-            (lib.drill-thru.tu/test-drill-application
-             {:click-type     :cell
-              :query-type     :aggregated
-              :custom-query   query
-              :custom-row     {"count"      100
-                               "CREATED_AT" "2022-12-09T11:22:33+02:00"}
-              :column-name    "count"
-              :drill-type     :drill-thru/zoom-in.timeseries
-              :expected       {:type         :drill-thru/zoom-in.timeseries
-                               :display-name (str "See this " (name unit1) " by " (name unit2))
-                               :dimension    {:column     {:name "CREATED_AT"}
-                                              :column-ref [:field {:temporal-unit unit1} (meta/id :orders :created-at)]
-                                              :value      "2022-12-09T11:22:33+02:00"}
-                               :next-unit    unit2}
-              :expected-query expected-query})))))))
+  (let [column (meta/field-metadata :orders :created-at)]
+    (doseq [[unit1 unit2 expected-filter]
+            [[:year :quarter
+              (lib/between column "2022-01-01" "2022-12-31")]
+             [:quarter :month
+              (lib/between column "2022-10-01" "2022-12-31")]
+             [:month :week
+              (lib/between column "2022-12-01" "2022-12-31")]
+             [:week :day
+              (lib/between column "2022-12-04" "2022-12-10")]
+             [:day :hour
+              (lib/= (lib/with-temporal-bucket column :day) "2022-12-09T11:22:33+02:00")]
+             [:hour :minute
+              (lib/between column "2022-12-09T11:00:00" "2022-12-09T11:59:59")]]]
+      (let [base-query        (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                  (lib/aggregate (lib/count))
+                                  (lib/breakout (-> column
+                                                    (lib/with-temporal-bucket unit1))))
+            multi-stage-query (lib.drill-thru.tu/append-filter-stage base-query "count")]
+        (doseq [[query-type query] {"single-stage" base-query
+                                    "multi-stage"  multi-stage-query}]
+          (testing (str "zoom-in.timeseries for a DateTime column in a " query-type " query should zoom from " unit1 " to " unit2)
+            (let [expected-query (cond-> {:stages
+                                          [{:source-table (meta/id :orders)
+                                            :aggregation  [[:count {}]]
+                                            :breakout     [[:field
+                                                            {:temporal-unit unit2}
+                                                            (meta/id :orders :created-at)]]
+                                            :filters      [(partial lib.equality/= expected-filter)]}]}
+                                   (= query multi-stage-query)
+                                   (lib.drill-thru.tu/append-filter-stage-to-test-expectation "count"))]
+              (lib.drill-thru.tu/test-drill-application
+               {:click-type     :cell
+                :query-type     :aggregated
+                :custom-query   query
+                :custom-row     {"count"      100
+                                 "CREATED_AT" "2022-12-09T11:22:33+02:00"}
+                :column-name    "count"
+                :drill-type     :drill-thru/zoom-in.timeseries
+                :expected       {:type         :drill-thru/zoom-in.timeseries
+                                 :display-name (str "See this " (name unit1) " by " (name unit2))
+                                 :dimension    {:column     {:name "CREATED_AT"}
+                                                :column-ref [:field {:temporal-unit unit1} (meta/id :orders :created-at)]
+                                                :value      "2022-12-09T11:22:33+02:00"}
+                                 :next-unit    unit2}
+                :expected-query expected-query}))))))))
 
 (deftest ^:parallel zoom-in-timeseries-unit-tower-test-2
-  (doseq [[unit1 unit2] date-unit-pairs]
-    (testing (str "zoom-in.timeseries for a Date column should zoom from " unit1 " to " unit2)
-      (let [query (-> (lib/query metadata-provider-with-orders-created-at-as-date
-                                 (lib.metadata/table metadata-provider-with-orders-created-at-as-date
-                                                     (meta/id :orders)))
-                      (lib/aggregate (lib/count))
-                      (lib/breakout (-> (lib.metadata/field metadata-provider-with-orders-created-at-as-date
-                                                            (meta/id :orders :created-at))
-                                        (lib/with-temporal-bucket unit1))))]
-        (lib.drill-thru.tu/test-drill-application
-         {:click-type     :cell
-          :query-type     :aggregated
-          :custom-query   query
-          :custom-row     {"count"      100
-                           "CREATED_AT" "2022-12-09"}
-          :column-name    "count"
-          :drill-type     :drill-thru/zoom-in.timeseries
-          :expected       {:type         :drill-thru/zoom-in.timeseries
-                           :display-name (str "See this " (name unit1) " by " (name unit2))
-                           :dimension    {:column     {:name "CREATED_AT"}
-                                          :column-ref [:field {:temporal-unit unit1} (meta/id :orders :created-at)]
-                                          :value      "2022-12-09"}
-                           :next-unit    unit2}
-          :expected-query {:stages [{:source-table (meta/id :orders)
-                                     :aggregation  [[:count {}]]
-                                     :breakout     [[:field
-                                                     {:temporal-unit unit2}
-                                                     (meta/id :orders :created-at)]]
-                                     :filters      [(expected-zoom-in-filter unit1 "2022-12-09")]}]}})))))
+  (let [column (lib.metadata/field metadata-provider-with-orders-created-at-as-date
+                                   (meta/id :orders :created-at))]
+    (doseq [[unit1 unit2 expected-filter]
+            [[:year :quarter
+              (lib/between column "2022-01-01" "2022-12-31")]
+             [:quarter :month
+              (lib/between column "2022-10-01" "2022-12-31")]
+             [:month :week
+              (lib/between column "2022-12-01" "2022-12-31")]
+             [:week :day
+              (lib/between column "2022-12-04" "2022-12-10")]]]
+      (testing (str "zoom-in.timeseries for a Date column should zoom from " unit1 " to " unit2)
+        (let [query (-> (lib/query metadata-provider-with-orders-created-at-as-date
+                                   (lib.metadata/table metadata-provider-with-orders-created-at-as-date
+                                                       (meta/id :orders)))
+                        (lib/aggregate (lib/count))
+                        (lib/breakout (-> column
+                                          (lib/with-temporal-bucket unit1))))]
+          (lib.drill-thru.tu/test-drill-application
+           {:click-type     :cell
+            :query-type     :aggregated
+            :custom-query   query
+            :custom-row     {"count"      100
+                             "CREATED_AT" "2022-12-09"}
+            :column-name    "count"
+            :drill-type     :drill-thru/zoom-in.timeseries
+            :expected       {:type         :drill-thru/zoom-in.timeseries
+                             :display-name (str "See this " (name unit1) " by " (name unit2))
+                             :dimension    {:column     {:name "CREATED_AT"}
+                                            :column-ref [:field {:temporal-unit unit1} (meta/id :orders :created-at)]
+                                            :value      "2022-12-09"}
+                             :next-unit    unit2}
+            :expected-query {:stages [{:source-table (meta/id :orders)
+                                       :aggregation  [[:count {}]]
+                                       :breakout     [[:field
+                                                       {:temporal-unit unit2}
+                                                       (meta/id :orders :created-at)]]
+                                       :filters      [(partial lib.equality/= expected-filter)]}]}}))))))
 
 (deftest ^:parallel zoom-in-with-expression-breakout-test
   (testing "zoom-in.timeseries works when the stage also has an expression breakout (#13289)"
-    (let [base       (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+    (let [column (meta/field-metadata :orders :created-at)
+          base       (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
                          (lib/expression "Math" (lib/+ 1 1)))
           math-col   (m/find-first #(= (:name %) "Math")
                                    (lib/breakoutable-columns base))
@@ -361,7 +363,7 @@
           query      (-> base
                          (lib/aggregate (lib/count))
                          (lib/breakout math-col)
-                         (lib/breakout (-> (meta/field-metadata :orders :created-at)
+                         (lib/breakout (-> column
                                            (lib/with-temporal-bucket :month))))
           columns    (lib/returned-columns query)
           created-at (m/find-first #(and (= (:name %) "CREATED_AT")
@@ -386,10 +388,9 @@
       (testing "drilling preserves the expression breakout and re-buckets the datetime breakout"
         (is (=? {:stages [{:breakout [[:expression {} "Math"]
                                       [:field {:temporal-unit :week} (meta/id :orders :created-at)]]
-                           :filters  [[:between {}
-                                       [:field {:temporal-unit :month} (meta/id :orders :created-at)]
-                                       "2025-09-01"
-                                       "2025-09-30"]]}]}
+                           :filters  [(partial lib.equality/=
+                                               (lib/between column
+                                                            "2025-09-01" "2025-09-30"))]}]}
                 (lib/drill-thru query -1 nil drill)))))))
 
 (deftest ^:parallel zoom-in-day-to-hour-on-join-aliased-native-datetime-column-test
@@ -434,34 +435,27 @@
                 (lib/drill-thru query -1 nil drill)))))))
 
 (deftest ^:parallel zoom-in-timeseries-filters-bucketed-column-by-range-test
-  (testing "zooming in from week filters by range of that week, so filter picker opens on Between (#69229)"
-    (let [query      (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+  (testing "zooming in filters the unbucketed column by the clicked bucket's range (#69229)"
+    (are [unit value start end]
+         (let [column (meta/field-metadata :orders :created-at)
+               query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
                          (lib/aggregate (lib/count))
-                         (lib/breakout (-> (meta/field-metadata :orders :created-at)
-                                           (lib/with-temporal-bucket :week)))
-                         (lib/breakout (meta/field-metadata :products :category)))
-          columns    (lib/returned-columns query)
-          created-at (m/find-first #(= (:name %) "CREATED_AT") columns)
-          category   (m/find-first #(= (:name %) "CATEGORY") columns)
-          drill      (m/find-first #(= (:type %) :drill-thru/zoom-in.timeseries)
-                                   (lib/available-drill-thrus
-                                    query -1
-                                    {:column     nil
-                                     :column-ref nil
-                                     :value      :null
-                                     :dimensions [{:column     created-at
-                                                   :column-ref (lib/ref created-at)
-                                                   :value      "2025-09-07T00:00:00Z"}
-                                                  {:column     category
-                                                   :column-ref (lib/ref category)
-                                                   :value      "Gadget"}]}))
-          query'     (lib/drill-thru query -1 nil drill)
-          [filter-clause] (lib/filters query')]
-      (is (=? {:display-name "See this week by day"} drill))
-      (is (=? [:between {}
-               [:field {:temporal-unit :week} (meta/id :orders :created-at)]
-               "2025-09-07"
-               "2025-09-13"]
-              filter-clause))
-      (is (=? {:operator :between}
-              (lib/specific-date-filter-parts query' -1 filter-clause))))))
+                         (lib/breakout (lib/with-temporal-bucket column unit)))
+               created-at (m/find-first #(= (:name %) "CREATED_AT") (lib/returned-columns query))
+               drill (lib.drill-thru.zoom-in-timeseries/zoom-in-timeseries-drill
+                      query -1
+                      {:column nil
+                       :column-ref nil
+                       :value :null
+                       :dimensions [{:column created-at
+                                     :column-ref (lib/ref created-at)
+                                     :value value}]})
+               result (lib/drill-thru query -1 nil drill)
+               [filter-clause] (lib/filters result)]
+           (and (lib.equality/= (lib/between column start end) filter-clause)
+                (= :between (:operator (lib/specific-date-filter-parts result -1 filter-clause)))))
+      :year    "2025-09-07T11:22:33Z" "2025-01-01" "2025-12-31"
+      :quarter "2025-09-07T11:22:33Z" "2025-07-01" "2025-09-30"
+      :month   "2025-09-07T11:22:33Z" "2025-09-01" "2025-09-30"
+      :week    "2025-09-07T11:22:33Z" "2025-09-07" "2025-09-13"
+      :hour    "2025-09-07T11:22:33Z" "2025-09-07T11:00:00" "2025-09-07T11:59:59")))

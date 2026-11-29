@@ -17,12 +17,14 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.filter :as lib.schema.filter]
+   [metabase.lib.schema.mbql-clause :as lib.schema.mbql-clause]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
+   [metabase.util.formatting.date :as fmt.date]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -696,3 +698,34 @@
             (extract-filter-pattern (f M V V))))
          (distinct)
          (sort-by #(- (+ (count (:prefix %)) (count (:separator %))))))))
+
+(def ^:private expandable-time-units #{:hour})
+
+(def ^:private expandable-date-units #{:week :month :quarter :year})
+
+(def ^:private expandable-temporal-units
+  (into expandable-time-units expandable-date-units))
+
+(mu/defn expandable-temporal-expression? :- :boolean
+  "Whether an expression is an `:=` of a bucketed temporal column that the filter picker cannot show as a single date."
+  [[operator _options & [maybe-clause-arg other-arg :as args]] :- ::lib.schema.mbql-clause/clause]
+  (boolean (clojure.core/and (clojure.core/= := operator)
+                             (clojure.core/= 2 (count args))
+                             (lib.util/clause? maybe-clause-arg)
+                             (contains? expandable-temporal-units
+                                        (:temporal-unit (lib.options/options maybe-clause-arg)))
+                             (u.time/timestamp-coercible? other-arg))))
+
+(mu/defn expand-temporal-expression :- :mbql.clause/between
+  "Expand a bucketed temporal equality clause into an inclusive range on the unbucketed column.
+   `time-config` contains `:start-of-week`, which determines the boundaries of week buckets.
+   Preserve other column and clause options, and use the timestamp's local calendar date."
+  [[_operator options column-arg dt-arg :as _expression-clause] :- :mbql.clause/=
+   time-config :- ::lib.schema.common/time-config]
+  (let [temporal-unit (:temporal-unit (lib.options/options column-arg))
+        interval (u.time/to-range (u.time/coerce-to-timestamp dt-arg)
+                                  (assoc time-config :unit temporal-unit, :n 1))
+        formatter (if (contains? expandable-time-units temporal-unit)
+                    fmt.date/datetime->iso-string
+                    fmt.date/date->iso-string)]
+    (into [:between options (lib.temporal-bucket/with-temporal-bucket column-arg nil)] (map formatter) interval)))

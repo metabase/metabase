@@ -179,7 +179,8 @@
                       (fn [_agg-dim [breakout-dim]]
                         [[:between {}
                           (-> (:column-ref breakout-dim)
-                              (lib.options/with-options {:temporal-unit :month}))
+                              (lib/with-temporal-bucket nil)
+                              (lib.options/update-options dissoc :lib/uuid))
                           last-month-start
                           last-month-end]]))))
 
@@ -199,7 +200,8 @@
                       (fn [_agg-dim [breakout-dim]]
                         [[:between {}
                           (-> (:column-ref breakout-dim)
-                              (lib.options/with-options {:temporal-unit :month}))
+                              (lib/with-temporal-bucket nil)
+                              (lib.options/update-options dissoc :lib/uuid))
                           last-month-start
                           last-month-end]
                          [:= {} (-> (meta/field-metadata :products :category)
@@ -229,7 +231,8 @@
                       (fn [_agg-dim [breakout-dim]]
                         [[:between {}
                           (-> (:column-ref breakout-dim)
-                              (lib.options/with-options {:temporal-unit :month}))
+                              (lib/with-temporal-bucket nil)
+                              (lib.options/update-options dissoc :lib/uuid))
                           last-month-start
                           last-month-end]
                          [:= {} (-> (meta/field-metadata :products :category)
@@ -260,9 +263,10 @@
                         6572.12
                         [last-month]
                         (fn [_agg-dim [breakout-dim]]
-                          (let [monthly-breakout (-> (:column-ref breakout-dim)
-                                                     (lib.options/with-options {:temporal-unit :month}))]
-                            [[:between {} monthly-breakout last-month-start last-month-end]]))))))
+                          (let [unbucketed-breakout (-> (:column-ref breakout-dim)
+                                                        (lib/with-temporal-bucket nil)
+                                                        (lib.options/update-options dissoc :lib/uuid))]
+                            [[:between {} unbucketed-breakout last-month-start last-month-end]]))))))
 
 (deftest ^:parallel multiple-aggregations-multiple-breakouts-test
   (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
@@ -283,7 +287,8 @@
                             120]
                            [:between {}
                             (-> (:column-ref created-at-dim)
-                                (lib.options/with-options {:temporal-unit :month}))
+                                (lib/with-temporal-bucket nil)
+                                (lib.options/update-options dissoc :lib/uuid))
                             last-month-start
                             last-month-end]])))))
 
@@ -434,7 +439,7 @@
                                     [:field {} (meta/id :orders :total)]
                                     50]
                                    [:between {}
-                                    [:field {:temporal-unit :month} (meta/id :orders :created-at)]
+                                    [:field {} (meta/id :orders :created-at)]
                                     "2023-03-01"
                                     "2023-03-31"]]}]}
               (lib/drill-thru query drill))))))
@@ -829,12 +834,12 @@
     (is (=? [{:source-card 1
               :filters     [[:between
                              {}
-                             [:field {:temporal-unit :month} "CREATED_AT"]
+                             [:field {} "CREATED_AT"]
                              "2023-07-01"
                              "2023-07-31"]
                             [:between
                              {}
-                             [:field {:temporal-unit :year} "CREATED_AT"]
+                             [:field {} "CREATED_AT"]
                              "2023-01-01"
                              "2023-12-31"]]}]
             (:stages (lib/drill-thru query drill))))))
@@ -911,7 +916,7 @@
                                       (lib/available-drill-thrus query context))]
           (is (some? drill))
           (is (=? {:stages [{:filters [[:between {}
-                                        [:field {:temporal-unit unit} (meta/id :orders :created-at)]
+                                        [:field {} (meta/id :orders :created-at)]
                                         start
                                         end]
                                        [:= {}
@@ -959,7 +964,7 @@
       (testing "first drill applies a week filter on the outer stage (week boundaries depend on `start-of-week`)"
         (is (=? {:stages [{}
                           {:filters     [[:between {}
-                                          [:field {:temporal-unit :week} string?]
+                                          [:field {} string?]
                                           string?
                                           string?]]
                            :aggregation (symbol "nil #_\"key is not present.\"")
@@ -998,7 +1003,7 @@
             second-result (lib/drill-thru first-result second-drill)]
         (testing "second drill should filter on 2023-03-15 (not 2023-03-14)"
           (is (=? {:stages [{:filters     [[:between {}
-                                            [:field {:temporal-unit :day} (meta/id :orders :created-at)]
+                                            [:field {} (meta/id :orders :created-at)]
                                             "2023-03-15"
                                             "2023-03-15"]
                                            [:= {}
@@ -1052,7 +1057,7 @@
           result     (lib/drill-thru query drill)]
       (is (=? {:stages [{:source-table (meta/id :people)
                          :filters      [[:between {}
-                                         [:field {:temporal-unit :month} (meta/id :people :created-at)]
+                                         [:field {} (meta/id :people :created-at)]
                                          string?
                                          string?]
                                         [:= {}
@@ -1092,7 +1097,7 @@
       (is (some? drill))
       (is (=? [{:source-card (:id card)
                 :filters     [[:between {}
-                               [:field {:temporal-unit :day} "CREATED_AT"]
+                               [:field {} "CREATED_AT"]
                                "2026-10-11"
                                "2026-10-11"]]}]
               (:stages (lib/drill-thru query drill)))))))

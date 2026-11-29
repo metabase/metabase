@@ -9,6 +9,7 @@
    [metabase.lib.date-time :as lib.date-time]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.expression :as lib.expression]
+   [metabase.lib.filter :as lib.filter]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
@@ -29,7 +30,6 @@
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
-   [metabase.util.formatting.date :as fmt.date]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
@@ -66,42 +66,6 @@
                 [:options ExpressionOptions]
                 [:args [:sequential [:or ExpressionArg [:ref ::expression-parts]]]]]}}
    ::expression-parts])
-
-(def ^:private expandable-time-units #{:hour})
-
-(def ^:private expandable-date-units #{:week :month :quarter :year})
-
-(def ^:private expandable-temporal-units
-  (into expandable-time-units expandable-date-units))
-
-(defn expandable-temporal-expression?
-  "Whether an expression is an `:=` of a bucketed temporal column that the filter picker cannot show as a single date."
-  [[operator _options & [maybe-clause-arg other-arg :as args]]]
-  (boolean (and (= := operator)
-                (= 2 (count args))
-                (lib.util/clause? maybe-clause-arg)
-                (contains? expandable-temporal-units
-                           (:temporal-unit (lib.options/options maybe-clause-arg)))
-                (u.time/timestamp-coercible? other-arg))))
-
-(defn expand-temporal-expression
-  "Modify expression in a way, that its resulting [[expression-parts]] are digestable by filter picker.
-
-   Current filter picker implementation is unable to handle expression parts of expressions of a form
-   `[:= {...} [:field {:temporal-unit :week} 11] \"2024-05-12\"]` -- expressions that check for equality of a column
-   with `:temporal-unit` set to value other than `:day` or `:minute` to some date time value.
-
-   To mitigate that expressions are converted to `:between` form which is handled correctly by filter picker. For more
-   info on the issue see the comment [https://github.com/metabase/metabase/issues/12496#issuecomment-1629317661].
-   This functionality is backend approach to \"smaller solution\"."
-  [time-config [_operator options column-arg dt-arg :as _expression-clause]]
-  (let [temporal-unit (:temporal-unit (lib.options/options column-arg))
-        interval (u.time/to-range (u.time/coerce-to-timestamp dt-arg)
-                                  (assoc time-config :unit temporal-unit, :n 1))
-        formatter (if (contains? expandable-time-units temporal-unit)
-                    fmt.date/datetime->iso-string
-                    fmt.date/date->iso-string)]
-    (into [:between options column-arg] (map formatter) interval)))
 
 (defn- column-metadata-from-ref
   [query stage-number a-ref]
@@ -151,8 +115,8 @@
   [query stage-number clause]
   ((get-method expression-parts-method :default)
    query stage-number (cond-> clause
-                        (expandable-temporal-expression? clause)
-                        (#(expand-temporal-expression (lib.date-time/config query) %)))))
+                        (lib.filter/expandable-temporal-expression? clause)
+                        (lib.filter/expand-temporal-expression (lib.date-time/config query)))))
 
 (defn- composite-clause-in-stages-0-to?
   "True when any stage 0..`max-stage` contains an `:aggregation` or `:expressions` clause with
