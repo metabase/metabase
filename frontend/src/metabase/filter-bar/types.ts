@@ -39,8 +39,13 @@ type OpaquePillContent = {
   type: "opaque";
   displayName: string;
   icon: IconName;
+  editor?: string;
 };
-type ExpressionPillContent = { type: "expression"; expression: string };
+type ExpressionPillContent = {
+  type: "expression";
+  expression: string;
+  editor?: string;
+};
 
 export type PillContent =
   | PartsPillContent
@@ -51,7 +56,8 @@ export type ColumnItem<F> =
   | { type: "column"; column: FilterColumn; targetStage?: number }
   | { type: "filter"; filter: F; label: string; icon: IconName }
   | {
-      type: "filterEditor";
+      type: "externalEditor";
+      editor: string;
       label: string;
       icon: IconName;
       targetStage?: number;
@@ -67,21 +73,20 @@ export type ColumnGroup<F> = {
   sections: readonly ColumnSection<F>[];
 };
 
-export type FilterEditorProps<F> = (
-  | { type: "edit"; filter: F }
-  | { type: "new"; column: FilterColumn | null }
-) & {
+export type ExternalEditorProps<F> = {
+  editor: string;
+  filter?: F;
   onChange: (filter: F) => void;
   onClose: () => void;
 };
 
 export type FilterBarStageAdapter<F> = {
   columnGroups: () => readonly ColumnGroup<F>[];
-  operators: (column: FilterColumn) => readonly FilterOperatorGroup[] | null;
+  operators: (column: FilterColumn) => readonly FilterOperatorGroup[];
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
-  renderFilterEditor?: (props: FilterEditorProps<F>) => ReactNode;
+  renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
 };
 
 export type FilterBarAdapter<F> = {

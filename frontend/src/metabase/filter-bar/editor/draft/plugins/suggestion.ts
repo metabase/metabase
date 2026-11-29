@@ -42,8 +42,15 @@ export const createDraftSuggestion = <F>({
       .with({ type: "filter" }, ({ filter }) =>
         actions.commitFilter(editor, range, filter, stage),
       )
-      .with({ type: "filterEditor" }, ({ targetStage }) =>
-        actions.pickFilterEditor(editor, range, targetStage ?? stage),
+      .with(
+        { type: "externalEditor" },
+        ({ editor: externalEditor, targetStage }) =>
+          actions.pickExternalEditor(
+            editor,
+            range,
+            externalEditor,
+            targetStage ?? stage,
+          ),
       )
       .with({ type: "operator" }, ({ operator }) =>
         actions.pickOperator(editor, range, operator),

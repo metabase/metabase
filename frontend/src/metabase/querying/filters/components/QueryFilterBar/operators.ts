@@ -67,9 +67,7 @@ const toNumberOperator = (option: OperatorOption): ColumnOperator => ({
   symbol: NUMBER_SYMBOLS.get(option.operator),
 });
 
-const getColumnOperators = (
-  column: Lib.ColumnMetadata,
-): ColumnOperator[] | null => {
+const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
   if (Lib.isBoolean(column)) {
     return [
       {
@@ -81,7 +79,7 @@ const getColumnOperators = (
     ];
   }
   if (Lib.isTemporal(column)) {
-    return null;
+    return [];
   }
   if (Lib.isCoordinate(column)) {
     return CoordinatePicker.getAvailableOptions().flatMap(
@@ -101,17 +99,15 @@ const getColumnOperators = (
 
 export const getOperators = (
   column: Lib.ColumnMetadata,
-): FilterOperator[][] | null => {
+): FilterOperator[][] => {
   const operators = getColumnOperators(column);
-  return operators
-    ? GROUPS.map((group) =>
-        operators.filter(({ operator }) => group.includes(operator)),
-      ).filter((group) => group.length > 0)
-    : null;
+  return GROUPS.map((group) =>
+    operators.filter(({ operator }) => group.includes(operator)),
+  ).filter((group) => group.length > 0);
 };
 
 export const findOperator = (column: Lib.ColumnMetadata, key: string) =>
-  getColumnOperators(column)?.find(({ operator }) => operator === key);
+  getColumnOperators(column).find(({ operator }) => operator === key);
 
 const parseValue = (column: Lib.ColumnMetadata, value: string) => {
   if (Lib.isBoolean(column)) {

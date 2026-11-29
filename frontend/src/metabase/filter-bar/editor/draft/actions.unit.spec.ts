@@ -7,6 +7,7 @@ import {
   findDraft,
   getCaretDraft,
   getStages,
+  mockExpression,
   mockFilter,
   mockSegment,
   press,
@@ -22,7 +23,7 @@ import { createEditorExtensions } from "../extensions";
 
 import { addListValues, createDraftActions } from "./actions";
 import { createDraftActionKeys } from "./plugins/action-keys";
-import { getDraftRange, getInputRange, readDraft, readValues } from "./read";
+import { getInputRange, readDraft, readValues } from "./read";
 import type { DraftStep } from "./types";
 
 describe("addListValues", () => {
@@ -49,11 +50,6 @@ const STATUS: FilterColumn = {
   value: "status",
   label: "Status",
   icon: "string",
-};
-const CREATED_AT: FilterColumn = {
-  value: "created-at",
-  label: "Created At",
-  icon: "calendar",
 };
 
 const IS: FilterOperator = {
@@ -96,10 +92,10 @@ const setupEditor = ({
   stages = [],
   adapter = MOCK_ADAPTER,
 }: SetupOpts = {}) => {
-  const openFilterEditor = jest.fn();
+  const openExternalEditor = jest.fn();
   const actions = createDraftActions<MockFilter>({
     getAdapter: () => adapter,
-    openFilterEditor,
+    openExternalEditor,
   });
   const editor = new Editor({
     extensions: [
@@ -108,7 +104,7 @@ const setupEditor = ({
     ],
     content: tokensToContent(stages),
   });
-  return { editor, actions, openFilterEditor };
+  return { editor, actions, openExternalEditor };
 };
 
 const setup = (
@@ -273,24 +269,6 @@ describe("createDraftActions", () => {
   });
 
   describe("pickColumn", () => {
-    it("opens the filter editor for a column with no operators", () => {
-      const { editor, actions, openFilterEditor } = setupEditor();
-      type(editor, "cr");
-      actions.pickColumn(
-        editor,
-        getDraftRange(getCaretDraft(editor)),
-        CREATED_AT,
-        0,
-      );
-      expect(findDraft(editor)).toBeNull();
-      expect(openFilterEditor).toHaveBeenCalledWith({
-        type: "new",
-        column: CREATED_AT,
-        pos: 0,
-        targetStage: 0,
-      });
-    });
-
     it("keeps an operator the new column has, with its values", () => {
       const { editor, actions, read } = setupPill(
         mockFilter("subtotal", "=", "1", "2"),
@@ -343,13 +321,22 @@ describe("createDraftActions", () => {
   });
 
   describe("editPill", () => {
-    it("opens the filter editor for a pill with no parts", () => {
-      const filter = mockSegment("Active users");
-      const { editor, actions, openFilterEditor } = setupPill(filter);
+    it("does not edit a pill with no parts and no editor", () => {
+      const { editor, actions, openExternalEditor } = setupPill(
+        mockSegment("Active users"),
+      );
+      expect(actions.editPill(editor, 0)).toBe(false);
+      expect(findDraft(editor)).toBeNull();
+      expect(openExternalEditor).not.toHaveBeenCalled();
+    });
+
+    it("opens the editor of a pill with no parts", () => {
+      const filter = mockExpression("[Total] > 10");
+      const { editor, actions, openExternalEditor } = setupPill(filter);
       expect(actions.editPill(editor, 0)).toBe(true);
       expect(findDraft(editor)).toBeNull();
-      expect(openFilterEditor).toHaveBeenCalledWith({
-        type: "edit",
+      expect(openExternalEditor).toHaveBeenCalledWith({
+        editor: "custom-expression",
         filter,
         pos: 0,
         targetStage: 0,

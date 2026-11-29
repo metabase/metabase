@@ -9,7 +9,7 @@ export type {
   FilterBarProps,
   FilterBarStageAdapter,
   FilterColumn,
-  FilterEditorProps,
+  ExternalEditorProps,
   FilterTree,
   FilterOperator,
   FilterParts,

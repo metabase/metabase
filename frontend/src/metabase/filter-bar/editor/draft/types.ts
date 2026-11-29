@@ -5,10 +5,12 @@ import type { DraftNode } from "../nodes/types";
 
 export type Draft = { node: DraftNode; pos: number };
 
-export type FilterEditorRequest<F> = (
-  | { type: "edit"; filter: F; pos: number }
-  | { type: "new"; column: FilterColumn | null; pos: number }
-) & { targetStage: number };
+export type ExternalEditorRequest<F> = {
+  editor: string;
+  filter?: F;
+  pos: number;
+  targetStage: number;
+};
 
 export type DraftStep = "column" | "operator" | "value";
 

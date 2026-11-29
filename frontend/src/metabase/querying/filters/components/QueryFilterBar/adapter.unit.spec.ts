@@ -81,6 +81,7 @@ describe("QueryFilterBar adapter", () => {
       type: "opaque",
       displayName: "Total is greater than Discount",
       icon: "function",
+      editor: "custom-expression",
     });
   });
 

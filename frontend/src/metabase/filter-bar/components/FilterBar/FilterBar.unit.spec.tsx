@@ -27,19 +27,21 @@ import {
   or,
 } from "../../test-utils";
 import type {
+  ExternalEditorProps,
   FilterBarAdapter,
   FilterBarHandle,
-  FilterEditorProps,
   FilterStages,
 } from "../../types";
 
 import { FilterBar } from "./FilterBar";
 
-const renderMockFilterEditor = ({
+const renderMockExternalEditor = ({
+  editor,
   onChange,
   onClose,
-}: FilterEditorProps<MockFilter>) => (
+}: ExternalEditorProps<MockFilter>) => (
   <>
+    <span>{`Editor for ${editor}`}</span>
     <button
       type="button"
       onClick={() => onChange({ type: "segment", name: "Big orders" })}
@@ -64,7 +66,8 @@ const ADAPTER: FilterBarAdapter<MockFilter> = {
             {
               items: [
                 {
-                  type: "filterEditor",
+                  type: "externalEditor",
+                  editor: "custom-expression",
                   label: "Custom expression",
                   icon: "function",
                 },
@@ -73,7 +76,7 @@ const ADAPTER: FilterBarAdapter<MockFilter> = {
           ],
         },
       ],
-      renderFilterEditor: renderMockFilterEditor,
+      renderExternalEditor: renderMockExternalEditor,
     };
   },
 };
@@ -359,24 +362,26 @@ describe("FilterBar", () => {
     });
   });
 
-  describe("filter editor", () => {
-    const openFilterEditor = async () => {
+  describe("external editor", () => {
+    const openExternalEditor = async () => {
       await focusBar();
-      await click(screen.getByText("Created At"));
+      await click(screen.getByText("Custom expression"));
     };
 
-    it("opens in place of the column list for a column without operators", async () => {
+    it("opens the editor of its item in place of the column list", async () => {
       await setup();
 
-      await openFilterEditor();
+      await openExternalEditor();
 
-      expect(screen.getByRole("button", { name: "Apply" })).toBeInTheDocument();
+      expect(
+        screen.getByText("Editor for custom-expression"),
+      ).toBeInTheDocument();
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     });
 
     it("places the applied filter and calls onChange", async () => {
       const { onChange } = await setup();
-      await openFilterEditor();
+      await openExternalEditor();
 
       await click(screen.getByRole("button", { name: "Apply" }));
 
@@ -387,20 +392,9 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("opens for an editor item of the column list", async () => {
-      const { onChange } = await setup();
-      await focusBar();
-
-      await click(screen.getByText("Custom expression"));
-      await click(screen.getByRole("button", { name: "Apply" }));
-
-      expect(getPillTexts()).toEqual(["Big orders"]);
-      expect(onChange).toHaveBeenCalledWith([leaf(mockSegment("Big orders"))]);
-    });
-
     it("closes without a change", async () => {
       const { onChange } = await setup();
-      await openFilterEditor();
+      await openExternalEditor();
 
       await click(screen.getByRole("button", { name: "Close" }));
 

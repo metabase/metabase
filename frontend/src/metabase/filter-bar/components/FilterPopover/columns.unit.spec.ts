@@ -101,7 +101,8 @@ describe("findExactColumn", () => {
         {
           items: [
             {
-              type: "filterEditor",
+              type: "externalEditor",
+              editor: "custom-expression",
               label: "Custom expression",
               icon: "function",
             },

@@ -32,7 +32,7 @@ import type {
   ColumnPart,
   Draft,
   DraftStep,
-  FilterEditorRequest,
+  ExternalEditorRequest,
 } from "./types";
 
 const splitList = (text: string) =>
@@ -51,14 +51,14 @@ export const DRAFT_SUGGESTION_KEY = new PluginKey("draftSuggestion");
 
 export type DraftActionsOptions<F> = {
   getAdapter: () => FilterBarAdapter<F>;
-  openFilterEditor: (request: FilterEditorRequest<F>) => void;
+  openExternalEditor: (request: ExternalEditorRequest<F>) => void;
 };
 
 export type DraftActions<F> = ReturnType<typeof createDraftActions<F>>;
 
 export const createDraftActions = <F>({
   getAdapter,
-  openFilterEditor,
+  openExternalEditor,
 }: DraftActionsOptions<F>) => {
   const getColumnPart = (draft: Draft | null) =>
     draft ? readDraft(draft).column : null;
@@ -193,11 +193,6 @@ export const createDraftActions = <F>({
     targetStage: number,
   ) => {
     const operators = getAdapter().stage(targetStage).operators(column);
-    if (operators === null) {
-      editor.commands.deleteRange(range);
-      openFilterEditor({ type: "new", column, pos: range.from, targetStage });
-      return;
-    }
     const columnPart: ColumnPart = { type: "column", column, targetStage };
     const draft = findDraftStartingAt(editor.state.doc, range.from);
     const parts = draft ? readDraft(draft) : null;
@@ -221,15 +216,15 @@ export const createDraftActions = <F>({
     );
   };
 
-  const pickFilterEditor = (
+  const pickExternalEditor = (
     editor: Editor,
     range: Range,
+    externalEditor: string,
     targetStage: number,
   ) => {
     editor.commands.deleteRange(range);
-    openFilterEditor({
-      type: "new",
-      column: null,
+    openExternalEditor({
+      editor: externalEditor,
       pos: range.from,
       targetStage,
     });
@@ -267,8 +262,12 @@ export const createDraftActions = <F>({
     }
     const targetStage = getStageAt(editor.state.doc, pos);
     if (token.content.type !== "parts") {
-      openFilterEditor({
-        type: "edit",
+      const externalEditor = token.content.editor;
+      if (!externalEditor) {
+        return false;
+      }
+      openExternalEditor({
+        editor: externalEditor,
         filter: token.filter,
         pos,
         targetStage,
@@ -303,7 +302,7 @@ export const createDraftActions = <F>({
     tabInValues,
     removeLastValue,
     pickColumn,
-    pickFilterEditor,
+    pickExternalEditor,
     pickOperator,
     editPill,
     editSelectedPill,

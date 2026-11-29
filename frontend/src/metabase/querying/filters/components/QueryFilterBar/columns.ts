@@ -9,6 +9,9 @@ import { getFilterColumnGroups } from "../FilterPicker/FilterColumnPicker";
 
 import { toFilterClause } from "./query-to-stages";
 
+export const CUSTOM_EXPRESSION_EDITOR_KEY = "custom-expression";
+export const FILTER_PICKER_EDITOR_KEY = "filter-picker";
+
 export const toFilterColumn = (
   column: Lib.ColumnMetadata,
   label: string,
@@ -58,7 +61,8 @@ export const getColumnGroups = (
       {
         items: [
           {
-            type: "filterEditor",
+            type: "externalEditor",
+            editor: CUSTOM_EXPRESSION_EDITOR_KEY,
             label: t`Custom expression`,
             icon: "function",
           },
