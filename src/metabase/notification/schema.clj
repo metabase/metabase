@@ -62,7 +62,8 @@
     [:channel         {:optional true} [:maybe :metabase.channel.models.channel/Channel]]
     [:recipients      {:optional true} [:sequential :metabase.notification.models/NotificationRecipient]]
     [:attachment_only {:optional true} [:maybe :boolean]]
-    [:include_pdf     {:optional true} [:maybe :boolean]]]])
+    [:include_pdf     {:optional true} [:maybe :boolean]]
+    [:subject         {:optional true} [:maybe :string]]]])
 
 (mr/def ::notification-handler.update
   "What an update (or insert) of a NotificationHandler accepts: every column of `:notification_handler` except `id`, all optional."

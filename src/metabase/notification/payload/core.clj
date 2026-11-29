@@ -48,11 +48,7 @@
    [:triggering_subscription {:optional true} ::models.notification/NotificationSubscription]
    [:creator                 {:optional true} [:maybe :metabase.users.schema/user]]
    [:handlers                {:optional true}
-    [:maybe [:sequential
-             [:merge
-              ::notification.schema/notification-handler.hydrated
-              [:map {:closed true}
-               [:subject         {:optional true} [:maybe :string]]]]]]]
+    [:maybe [:sequential ::notification.schema/notification-handler.hydrated]]]
    [:payload_id              {:optional true} [:maybe ms/PositiveInt]]])
 
 (def ^:private NotificationBase
