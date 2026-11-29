@@ -66,7 +66,7 @@
     (when-let [other (m/find-first #(and (not= (:id %) (:id transform))
                                          (= [schema table-name] [(-> % :target :schema) (-> % :target :name)]))
                                    (transforms.db/transform-targets-on-database db-id))]
-      (throw (ex-info (if (mi/can-read? :model/Transform (:id other))
+      (throw (ex-info (if (mi/can-read? (t2/hydrate (transforms.db/transform (:id other)) :can_read))
                         (tru "The transform ''{0}'' already writes to that table." (:name other))
                         (tru "Another transform already writes to that table."))
                       {:status-code 409})))))

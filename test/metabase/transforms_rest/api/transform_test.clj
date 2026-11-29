@@ -2581,7 +2581,7 @@
                                             (mbql-transform "Dup Two" table-id "save_check_dup"))))
          (is (not (t2/exists? :model/Transform :name "Dup Two"))))
        (testing "the other transform is not named to a caller who cannot read it"
-         (let [message (with-redefs [mi/can-read? (constantly false)]
+         (let [message (mt/with-dynamic-fn-redefs [mi/can-read? (constantly false)]
                          (mt/user-http-request :crowberto :post 409 "transform"
                                                (mbql-transform "Dup Two" table-id "save_check_dup")))]
            (is (re-find #"Another transform already writes to that table" message))
