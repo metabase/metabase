@@ -100,11 +100,12 @@
 (mu/defn field-names-of-database :- [:set :string]
   "The distinct names of the Fields of the Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (t2/select-fn-set :name [:model/Field [:field.name :name]]
-                    {:from       [[(t2/table-name :model/Field) :field]]
-                     :inner-join [[(t2/table-name :model/Table) :table]
-                                  [:= :table.id :field.table_id]]
-                     :where      [:= :table.db_id database-id]}))
+  (t2/select-fn-set :name :model/Field
+                    {:select-distinct [[:field.name :name]]
+                     :from            [[(t2/table-name :model/Field) :field]]
+                     :inner-join      [[(t2/table-name :model/Table) :table]
+                                       [:= :table.id :field.table_id]]
+                     :where           [:= :table.db_id database-id]}))
 
 (mu/defn card-result-metadata-reducible
   "Reducible raw `:id`, `:dataset_query` and `:result_metadata` rows of the Cards of the Database with `database-id`."
