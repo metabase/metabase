@@ -477,6 +477,16 @@
                                    :year    [1 "years"])]
     (->datetime hsql-form (h2x/literal (format "%+d %s" (* amount multiplier) sqlite-unit)))))
 
+;; SQLite does not clamp month arithmetic to the end of the month: `DATE('2026-11-29', '+3 months')` is `2027-03-01`.
+;; Truncating to the unit before adding months keeps the result in the target month, quarter or year.
+(defmethod sql.qp/->honeysql [:sqlite :relative-datetime]
+  [driver [_ _opts amount unit :as clause]]
+  (if (and (contains? #{:month :quarter :year} unit)
+           (not (zero? amount)))
+    (let [now (sql.qp/current-datetime-honeysql-form driver)]
+      (sql.qp/date driver unit (sql.qp/add-interval-honeysql-form driver (sql.qp/date driver unit now) amount unit)))
+    ((get-method sql.qp/->honeysql [:sql :relative-datetime]) driver clause)))
+
 (defmethod sql.qp/unix-timestamp->honeysql [:sqlite :seconds]
   [_driver _precision expr]
   (->datetime expr (h2x/literal "unixepoch")))
