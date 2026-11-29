@@ -112,7 +112,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           <Route path="guide" element={<GuidePage />} />
           <Route path="data" element={<CanAccessDataModel />}>
             <Route lazy={dataSectionLayout}>
-              {getDataStudioMetadataRoutes(IsAdmin)}
+              {getDataStudioMetadataRoutes(CanAccessDataStudio)}
             </Route>
           </Route>
           <Route path="transforms" lazy={transformsSectionLayout}>
