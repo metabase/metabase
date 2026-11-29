@@ -29,7 +29,8 @@
   [prompt]
   (let [changes (t2/changes prompt)]
     (when (and (contains? changes :model) (not (contains? changes :card_id)))
-      (throw (ex-info (tru "The model of a suggested prompt is set from its Card; set its Card instead.") {:status-code 400})))
+      (throw (ex-info (tru "The model of a suggested prompt is set from its Card; set its Card instead.")
+                      {:status-code 400})))
     prompt))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
@@ -43,15 +44,12 @@
 (defn- check-prompt-cards
   "Throws a 400 unless every MetabotPrompt of `rows` satisfies these rules:
 
-  - it names a Card, when it sets `:card_id`
   - its Card is of the default worktree, since every worktree shares the prompts"
   [rows]
-  ;; The update schema refuses a nil Card too, but schemas are only checked in dev and test.
-  (when (some #(and (contains? % :card_id) (nil? (:card_id %))) rows)
-    (throw (ex-info (tru "A suggested prompt needs a Card.") {:status-code 400})))
   (when-let [card-ids (seq (keep :card_id rows))]
     (when-not (metabot.db/default-worktree-cards-exist? card-ids)
-      (throw (ex-info (tru "A suggested prompt can only use an existing Card of the default worktree.") {:status-code 400})))))
+      (throw (ex-info (tru "A suggested prompt can only use an existing Card of the default worktree.")
+                      {:status-code 400})))))
 
 (defn- add-prompt-models
   "The MetabotPrompt `rows`, each with the type of its Card as its model, after [[check-prompt-cards]]."
@@ -90,7 +88,7 @@
   "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction.
   A row that sets the stored Card keeps the stored model, one that sets another Card gets that Card's type as its
   model, and a `:model` in a row is ignored.
-  Throws a 400 when a row sets `:card_id` to nil, or its Card does not exist or is not of the default worktree."
+  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.update]]
   (mdb/update-batched! :model/MetabotPrompt rows {:before-update prepare-prompt-updates}))
 
