@@ -850,13 +850,13 @@ describe("scenarios > filters", () => {
       H.popover().findByText("Filter by this column").click();
       H.popover().findByText("Is").click();
       H.popover()
-        .should("have.length", 3)
+        .should("have.length", 2)
         .last()
         .findByText("Contains")
         .click();
 
       H.popover().findByText("Contains").click();
-      H.popover().should("have.length", 3).last().findByText("Is").click();
+      H.popover().should("have.length", 2).last().findByText("Is").click();
 
       H.popover()
         .first()
