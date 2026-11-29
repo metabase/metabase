@@ -3,8 +3,6 @@
   reverts, and a snapshot that cannot be decoded into a valid one is refused with a 400."
   (:require
    [clojure.test :refer :all]
-   [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.revisions.init]
    [metabase.revisions.models.revision :as revision]
    [metabase.test :as mt]
@@ -199,7 +197,10 @@
 (deftest read-card-revision-with-legacy-snapshot-test
   (mt/with-model-cleanup [:model/Revision]
     (mt/with-temp [:model/Card {card-id :id} {:name "Current"}]
-      (let [legacy-query (lib/->legacy-MBQL (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))))
+      ;; This fixture intentionally uses the query format stored by older revisions.
+      (let [legacy-query {:database (mt/id)
+                          :type     :query
+                          :query    {:source-table (mt/id :venues)}}
             revision-id  (insert-revision! "Card" card-id {:id            card-id
                                                            :name          "Older"
                                                            :dataset_query legacy-query})]
