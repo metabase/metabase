@@ -77,23 +77,18 @@
   ;; The write function is the only author of the model, as on create. A SerDes import sends the changed columns only,
   ;; and its exported model can differ from the derived one; the before-update hook refuses a change of model
   ;; without a change of Card.
-  (let [rows          (filterv (comp id->stored :id) rows)
-        id->last-card (u/for-map [{:keys [id] :as row} rows
-                                  :when (contains? row :card_id)]
-                        [id (:card_id row)])
-        changed       (u/for-map [[id card-id] id->last-card
-                                  :when (not= card-id (:card_id (id->stored id)))]
-                        [id card-id])
-        card-types    (card-types-of (vals changed))
+  (let [rows       (filterv (comp id->stored :id) rows)
+        last-card  (u/index-by :id :card_id (filter :card_id rows))
+        new-card?  (fn [id] (not= (last-card id) (:card_id (id->stored id))))
+        card-types (card-types-of (map last-card (filter new-card? (keys last-card))))
         ;; The rows of one prompt are merged with the last value winning, so each of them carries the model of the
         ;; prompt's last Card. Writing the model even for a repeated Card keeps the two together when another writer
         ;; changed them since `id->stored` was read.
-        id->model     (u/for-map [[id card-id] id->last-card]
-                        [id (if (contains? changed id) (card-types card-id) (:model (id->stored id)))])]
+        model-of   (fn [id] (if (new-card? id) (card-types (last-card id)) (:model (id->stored id))))]
     ;; A row of a prompt the batch gives no Card carries no model, so it cannot write one read before such a change.
     (mapv (fn [{:keys [id] :as row}]
-            (if (contains? id->model id)
-              (assoc row :model (id->model id))
+            (if (contains? last-card id)
+              (assoc row :model (model-of id))
               (dissoc row :model)))
           rows)))
 
