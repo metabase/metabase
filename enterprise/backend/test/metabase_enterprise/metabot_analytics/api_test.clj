@@ -628,6 +628,22 @@
           (is (= [] (:parts (second messages))))
           (is (= 2 message_count)))))))
 
+(deftest get-conversation-detail-message-created-at-test
+  (testing "each message has the insert time of its row"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at      #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              instant (fn [^java.time.OffsetDateTime t] (.toInstant t))]
+          (insert! {:created-at (at "00") :role "user" :profile-id "p" :total-tokens 1
+                    :data [{:type "text" :text "q"}]})
+          (insert! {:created-at (at "01.500") :role "assistant" :profile-id "internal" :total-tokens 1
+                    :data [{:type "text" :text "a"}]})
+          (is (= [["user" (instant (at "00"))]
+                  ["agent" (instant (at "01.500"))]]
+                 ;; the test client parses `:created_at` into an OffsetDateTime
+                 (map (juxt :role #(instant (:created_at %)))
+                      (:messages (fetch))))))))))
+
 (deftest get-conversation-detail-timings-test
   (testing "a reply with a recorded end and call records has a timing"
     (with-detail-conversation!

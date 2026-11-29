@@ -123,6 +123,11 @@ export type MessageTiming = {
   tool_calls: ToolCallTiming[];
 };
 
+/** A message of the conversation tree, with the time the server stored it. */
+export type ConversationMessage = ParentedMessage & {
+  created_at: string;
+};
+
 export type ConversationDetail = {
   conversation_id: string;
   created_at: string;
@@ -134,7 +139,7 @@ export type ConversationDetail = {
   cache_read_tokens: number;
   profile_id: MetabotProfileId | null;
   slack_permalink: string | null;
-  messages: ParentedMessage[];
+  messages: ConversationMessage[];
   queries: GeneratedQuery[];
   search_count: number;
   query_count: number;

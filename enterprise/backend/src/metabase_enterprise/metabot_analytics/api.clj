@@ -104,10 +104,13 @@
 
 (def ^:private ConversationMessage
   "A client message plus the parent pointer that threads the conversation — with
-  regenerated replies as siblings — into the tree the detail page walks."
+  regenerated replies as siblings — into the tree the detail page walks, and
+  the time the message was inserted."
   [:merge
    ::metabot.schema/client-message
-   [:map [:parent_message_id [:maybe :string]]]])
+   [:map
+    [:parent_message_id [:maybe :string]]
+    [:created_at        ms/TemporalInstant]]])
 
 (def ^:private LlmCallTiming
   "Schema for the timing of one LLM call attempt of a reply. `:duration_ms` is nil while the attempt runs.

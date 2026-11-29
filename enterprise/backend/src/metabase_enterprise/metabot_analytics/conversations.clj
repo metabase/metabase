@@ -119,6 +119,13 @@
        last
        :external_id))
 
+(defn- with-created-at
+  "Add `:created_at`, the insert time of its MetabotMessage in `rows`, to each of the `client-messages`. A client
+  message has the id `external_id` of its row, or the row id as a string when the row has none."
+  [client-messages rows]
+  (let [created-at-by-id (into {} (map (juxt #(or (:external_id %) (str (:id %))) :created_at)) rows)]
+    (mapv #(assoc % :created_at (created-at-by-id (:id %))) client-messages)))
+
 (defn fetch-conversation-detail
   "Fetch a conversation detail or throw a 404."
   [conversation-id]
@@ -143,8 +150,9 @@
        :cache_read_tokens           (:cache_read_tokens token-usage)
        :profile_id                  (some #(when (= :assistant (:role %)) (:profile_id %)) all-messages)
        :slack_permalink             (slack-permalink conversation)
-       :messages                    (metabot-persistence/messages->threaded-client-messages
-                                     all-messages {:include-rewound-errors? true})
+       :messages                    (-> (metabot-persistence/messages->threaded-client-messages
+                                         all-messages {:include-rewound-errors? true})
+                                        (with-created-at all-messages))
        :queries                     (analytics.queries/messages->generated-queries all-messages)
        :search_count                (analytics.queries/count-tool-invocations all-messages "search")
        :query_count                 (analytics.queries/count-tool-invocations
