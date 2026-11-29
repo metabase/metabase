@@ -101,6 +101,20 @@ Snowflake warehouse. If the user lacks a default warehouse, you'll need to enter
 
 On app.snowflake.com, you can find warehouses under Admin > Warehouses.
 
+### Spillover warehouses
+
+Optional. A comma-separated list of extra warehouses, in priority order. Use this to handle concurrency without a multi-cluster warehouse.
+
+Metabase sends each query to the first warehouse that has capacity, starting with the main [warehouse](#warehouse). A warehouse has capacity when it has no queued queries and runs fewer queries than the limit in **Concurrent queries per warehouse before spillover** (default: 8). When all warehouses are busy, Metabase picks the least loaded one. At low load, only the main warehouse runs, so the spillover warehouses can auto-suspend.
+
+Metabase reads the load of each warehouse with `SHOW WAREHOUSES` at most once every five seconds, so queries from other tools on the same warehouses count too.
+
+The role Metabase uses needs the `USAGE` and `MONITOR` privileges on every warehouse in the list. If you use [connection impersonation](../../permissions/impersonation.md), each impersonated role needs them too.
+
+```sql
+GRANT USAGE, MONITOR ON WAREHOUSE birds_spill_1 TO ROLE metabase;
+```
+
 ### Database name (case sensitive)
 
 The name of the database you want to connect to in Snowflake. On app.snowflake.com you can find databases under Data > Databases.

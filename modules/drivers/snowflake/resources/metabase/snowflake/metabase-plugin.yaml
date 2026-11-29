@@ -110,6 +110,16 @@ driver:
       helper-text: If your user doesn't have a default warehouse, enter the warehouse to connect to.
       placeholder: birds_main
       required: true
+    - name: spillover-warehouses
+      display-name: Spillover warehouses (comma-separated, optional)
+      helper-text: Metabase sends queries to these warehouses, in this order, when the warehouse above is busy. The role needs the USAGE and MONITOR privileges on each one.
+      placeholder: birds_spill_1, birds_spill_2
+    - name: spillover-threshold
+      display-name: Concurrent queries per warehouse before spillover
+      helper-text: Only applies when you set spillover warehouses.
+      type: integer
+      default: 8
+      placeholder: 8
     - merge:
         - dbname
         - name: db

@@ -12,6 +12,7 @@
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.snowflake.spillover :as spillover]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
@@ -1223,7 +1224,29 @@
          (sql-jdbc.conn/with-connection-spec-for-testing-connection [spec [driver details]]
            ;; jdbc/query is used to see if we throw, we want to ignore the results
            (jdbc/query spec (format "SHOW SCHEMAS IN DATABASE %s;" (quote-schema db)))
+           ;; fail on save when the role cannot see a spillover warehouse
+           (when-let [whs (spillover/warehouses details)]
+             (spillover/threshold details)
+             (spillover/fetch-loads spec whs))
            true))))
+
+(defmethod sql-jdbc.execute/do-with-connection-with-options :snowflake
+  [driver db-or-id-or-spec options f]
+  (sql-jdbc.execute/do-with-resolved-connection
+   driver
+   db-or-id-or-spec
+   options
+   (fn [^Connection conn]
+     (sql-jdbc.execute/set-default-connection-options! driver db-or-id-or-spec conn options)
+     ;; a raw JDBC spec has no saved Database, so it stays on the warehouse of its connection
+     (if (or (sql-jdbc.execute/recursive-connection?)
+             (not (u/id db-or-id-or-spec)))
+       (f conn)
+       (let [database (if (integer? db-or-id-or-spec)
+                        (driver.u/lib-database db-or-id-or-spec)
+                        db-or-id-or-spec)
+             details  (driver.conn/effective-details database)]
+         (spillover/do-with-warehouse (::driver.conn/database-id details) details conn f))))))
 
 (defn- normalize-details
   "Normalize a Snowflake details map: merge regionid into account, infer use-password and auth-mode.
