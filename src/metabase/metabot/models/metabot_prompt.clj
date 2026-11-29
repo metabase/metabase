@@ -75,7 +75,7 @@
   ;; before-update hook refuses a change of model without a change of Card.
   (let [rows       (filterv (comp id->stored :id) rows)
         stored?    (fn [{:keys [id card_id]}] (= card_id (:card_id (id->stored id))))
-        card-types (card-types-of (keep #(when-not (stored? %) (:card_id %)) (filter :card_id rows)))]
+        card-types (card-types-of (map :card_id (remove stored? rows)))]
     ;; The rows of one prompt merge with the last value of each column winning, so the batch writes its last Card's
     ;; model. A repeated Card still carries a model, and a row without a Card none, so a Card and model are always
     ;; written together even when another writer changed them since `id->stored` was read.
