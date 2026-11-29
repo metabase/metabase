@@ -29,8 +29,7 @@
   [root-handler]
   (merge
    (open-api/root-open-api-object root-handler)
-   {:servers [{:url         ""
-               :description "Metabase API"}]}))
+   {:servers [{:url "", :description "Metabase API"}]}))
 
 (defn write-openapi-spec-to-file!
   "Generate and write the OpenAPI specification to a local file.

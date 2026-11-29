@@ -58,9 +58,9 @@
        (raise e)))))
 
 (defn- cache-spec?
-  "Whether to build the spec once and keep it. Only from a jar: in development the endpoints change as namespaces
-  are re-evaluated, so each request builds a fresh spec."
+  "Whether to build the spec once and keep it, which is when running from a jar."
   []
+  ;; In development the endpoints change as namespaces are re-evaluated, so each request builds a fresh spec.
   config/is-prod?)
 
 (defn- cached-spec-json
