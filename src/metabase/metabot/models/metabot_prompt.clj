@@ -6,7 +6,6 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -75,18 +74,16 @@
   ;; and its exported model can differ from the derived one; the before-update hook refuses a change of model
   ;; without a change of Card.
   (let [rows       (filterv (comp id->stored :id) rows)
-        last-card  (u/index-by :id :card_id (filter :card_id rows))
-        new-card?  (fn [id] (not= (last-card id) (:card_id (id->stored id))))
-        card-types (card-types-of (map last-card (filter new-card? (keys last-card))))
-        ;; The rows of one prompt are merged with the last value winning, so each of them carries the model of the
-        ;; prompt's last Card. Writing the model even for a repeated Card keeps the two together when another writer
-        ;; changed them since `id->stored` was read.
-        model-of   (fn [id] (if (new-card? id) (card-types (last-card id)) (:model (id->stored id))))]
-    ;; A row of a prompt the batch gives no Card carries no model, so it cannot write one read before such a change.
-    (mapv (fn [{:keys [id] :as row}]
-            (if (contains? last-card id)
-              (assoc row :model (model-of id))
-              (dissoc row :model)))
+        stored?    (fn [{:keys [id card_id]}] (= card_id (:card_id (id->stored id))))
+        card-types (card-types-of (keep #(when-not (stored? %) (:card_id %)) (filter :card_id rows)))]
+    ;; The rows of one prompt are merged with the last value of each column winning, so the batch writes the model of
+    ;; its last Card. Writing the model with a repeated Card keeps the two together when another writer changed them
+    ;; since `id->stored` was read, and a row without a Card writes none, so it cannot write one read before that.
+    (mapv (fn [{:keys [id card_id] :as row}]
+            (cond
+              (not card_id) (dissoc row :model)
+              (stored? row) (assoc row :model (:model (id->stored id)))
+              :else         (assoc row :model (card-types card_id))))
           rows)))
 
 (mu/defn update-metabot-prompts! :- :nil
