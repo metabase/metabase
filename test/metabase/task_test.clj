@@ -665,8 +665,7 @@
     (t2/delete! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job")))
 
 (deftest startup-sets-triggers-with-unreadable-job-data-to-error-test
-  (testing "at startup, a trigger whose job data holds a class the allow-list refuses is set to ERROR, and the rest
-            are left alone"
+  (testing "a trigger whose job data the allow-list refuses is set to ERROR, and a readable one is left alone"
     (with-jdbc-scheduler!
       (try
         (let [scheduler ^Scheduler (#'task/scheduler)]
@@ -680,8 +679,46 @@
           ;; the order [[task/init-scheduler!]] runs them in
           (#'task.impl/reset-errored-triggers! scheduler)
           (#'task.impl/set-unreadable-triggers-to-error! scheduler)
-          (is (= {:readable "WAITING" :unreadable "ERROR"}
+          (is (= {:readable "WAITING", :unreadable "ERROR"}
                  {:readable   (trigger-state "metabase.task-test.readable")
                   :unreadable (trigger-state "metabase.task-test.unreadable")})))
         (finally
           (delete-test-rows!))))))
+
+(deftest startup-cleanup-keeps-a-job-with-unreadable-job-data-test
+  (testing "a job whose job data the allow-list refuses is logged at ERROR and kept, not deleted"
+    (with-jdbc-scheduler!
+      (try
+        (.addJob ^Scheduler (#'task/scheduler)
+                 (jobs/build (jobs/of-type TestJob)
+                             (jobs/with-identity (jobs/key "metabase.task-test.job"))
+                             (jobs/using-job-data {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)})
+                             (jobs/store-durably))
+                 true)
+        (mt/with-log-messages-for-level [messages [metabase.task.impl :error]]
+          (#'task.impl/delete-jobs-with-no-class!)
+          (is (=? {:kept?  true
+                   :logged [#"Quartz job .*metabase\.task-test\.job has job data that cannot be read.*"]}
+                  {:kept?  (t2/exists? (capitalize-if-mysql :qrtz_job_details)
+                                       (capitalize-if-mysql :job_name) "metabase.task-test.job")
+                   :logged (mapv :message (messages))})))
+        (finally
+          (delete-test-rows!))))))
+
+(deftest init-scheduler-checks-trigger-job-data-after-resetting-errored-triggers-test
+  (testing "init resets errored triggers before it sets unreadable ones to ERROR, so the reset never undoes that"
+    (let [quartz (reify Scheduler
+                   (standby [_]))
+          calls  (atom [])
+          record (fn [step] (fn [& _] (swap! calls conj step)))]
+      (mc/binding (task.impl/scheduler-handle) nil
+                  (fn []
+                    (mt/with-dynamic-fn-redefs [qs/initialize                              (constantly quartz)
+                                                task.impl/set-jdbc-backend-properties!     (constantly nil)
+                                                task.impl/delete-jobs-with-no-class!       (record :delete-jobs)
+                                                task.impl/reset-errored-triggers!          (record :reset-errored)
+                                                task.impl/set-unreadable-triggers-to-error! (record :set-unreadable)
+                                                task.impl/init-tasks!                      (constantly nil)
+                                                job-factory/add-to-scheduler               (constantly nil)]
+                      (task/init-scheduler!)
+                      (is (= [:delete-jobs :reset-errored :set-unreadable] @calls))))))))

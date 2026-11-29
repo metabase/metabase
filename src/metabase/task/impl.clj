@@ -139,19 +139,22 @@
 
 (defn- set-unreadable-triggers-to-error!
   "Set each trigger whose own job data cannot be read to `ERROR`, which trigger acquisition skips.
-  Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
-  acquisition, so one such trigger would stop every trigger on this node from firing.
-  Runs after [[reset-errored-triggers!]], so a trigger that has become readable again, say after an upgrade, is
-  reset at startup and left alone."
+  Log any other failure to read a trigger, and leave that trigger as it is."
+  ;; Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
+  ;; acquisition, so one such trigger would stop every trigger on this node from firing. This runs after
+  ;; [[reset-errored-triggers!]], so a trigger that has become readable again, say after an upgrade, is reset at
+  ;; startup and left alone.
   [^Scheduler scheduler]
   (doseq [^TriggerKey tk (.getTriggerKeys scheduler nil)]
     (try
       (.getTrigger scheduler tk)
       (catch SchedulerException e
-        (when (unreadable-job-data? e)
-          (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
-          (metabase.app-db.quartz/set-trigger-error-state! (.getSchedulerName scheduler) (.getName tk)
-                                                           (.getGroup tk)))))))
+        (if (unreadable-job-data? e)
+          (do
+            (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
+            (metabase.app-db.quartz/set-trigger-error-state! (.getSchedulerName scheduler) (.getName tk)
+                                                             (.getGroup tk)))
+          (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk))))))
 
 (defonce ^:private init-lock (Object.))
 

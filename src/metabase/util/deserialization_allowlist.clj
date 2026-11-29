@@ -33,11 +33,11 @@
     (if (.isArray k) (recur (.componentType k)) k)))
 
 (defn allow-list-filter
-  "An `ObjectInputFilter` allowing only classes under one of `prefixes` (plus primitive array elements),
-  rejecting everything else. `prefixes` is the full allow-list — e.g.
-  `(conj clojure-data-prefixes \"my.wrapper.\")`. Attach via `.setObjectInputFilter` to one stream you
-  control; not for process-wide use. `on-reject`, when given, is called with the name of each class the filter
-  rejects."
+  "An `ObjectInputFilter` allowing only classes under one of `prefixes` (plus primitive array elements), rejecting
+  everything else.
+  The prefixes are the full allow-list, e.g. `(conj clojure-data-prefixes \"my.wrapper.\")`.
+  Attach it via `.setObjectInputFilter` to one stream you control; it is not for process-wide use.
+  When `on-reject` is given, the filter calls it with the name of each class it rejects."
   (^ObjectInputFilter [prefixes]
    (allow-list-filter prefixes nil))
   (^ObjectInputFilter [prefixes on-reject]

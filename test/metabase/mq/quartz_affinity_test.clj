@@ -10,6 +10,7 @@
    [metabase.mq.queue.concurrency :as q.concurrency]
    [metabase.mq.queue.quartz :as q.quartz]
    [metabase.mq.queue.registry :as q.registry]
+   [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2])
@@ -78,7 +79,7 @@
 
 (deftest install-delegate!-falls-back-when-the-compiled-class-will-not-load-test
   (testing "install-delegate! catches that throw and leaves the delegate already set in place"
-    (let [property "org.quartz.jobStore.driverDelegateClass"
+    (let [property secure-delegate/driver-delegate-property
           saved    (System/getProperty property)]
       (try
         (System/setProperty property "metabase.task.secure_delegate.SecurePostgresDelegate")
@@ -205,16 +206,14 @@
 ;;; The delegate Quartz ends up with, once every registered setter has run, must read job data through the
 ;;; allow-list. These tests read a blob through whichever class the property names at that point.
 
-(def ^:private driver-delegate-property "org.quartz.jobStore.driverDelegateClass")
-
 (defn- do-with-saved-delegate-property! [thunk]
-  (let [saved (System/getProperty driver-delegate-property)]
+  (let [saved (System/getProperty secure-delegate/driver-delegate-property)]
     (try
       (thunk)
       (finally
         (if saved
-          (System/setProperty driver-delegate-property saved)
-          (System/clearProperty driver-delegate-property))))))
+          (System/setProperty secure-delegate/driver-delegate-property saved)
+          (System/clearProperty secure-delegate/driver-delegate-property))))))
 
 (defn- serialize-bytes ^bytes [obj]
   (let [baos (ByteArrayOutputStream.)]
@@ -237,7 +236,7 @@
   Returns the class name and `:read` or `:refused`."
   [db-type obj]
   (mdb.quartz/set-jdbc-backend-properties! db-type)
-  (let [class-name (System/getProperty driver-delegate-property)
+  (let [class-name (System/getProperty secure-delegate/driver-delegate-property)
         klass      (Class/forName class-name true (classloader/the-classloader))
         delegate   (.newInstance (.getDeclaredConstructor klass (into-array Class [])) (object-array 0))
         ;; Metabase's overrides are public; Quartz's own method is protected, so a delegate that kept it throws here.
@@ -252,20 +251,19 @@
 (defn- unlisted-object [] (com.mchange.v2.c3p0.PoolBackedDataSource.))
 
 (deftest installed-delegate-reads-job-data-through-the-allow-list-test
-  (testing "with the queue-affinity setter registered, the delegate Quartz gets is the affinity one, and it refuses
-            an unlisted class"
+  (testing "with the affinity setter registered, Quartz gets the affinity delegate, and it refuses an unlisted class"
     (do-with-saved-delegate-property!
      (fn []
-       (is (= {:h2       {:class "metabase.mq.QueueAffinityStdDelegate"      :result :refused}
-               :postgres {:class "metabase.mq.QueueAffinityPostgresDelegate" :result :refused}}
+       (is (= {:h2       {:class "metabase.mq.QueueAffinityStdDelegate",      :result :refused}
+               :postgres {:class "metabase.mq.QueueAffinityPostgresDelegate", :result :refused}}
               {:h2       (installed-delegate-reads! :h2 (unlisted-object))
                :postgres (installed-delegate-reads! :postgres (unlisted-object))}))))))
 
 (deftest installed-delegate-still-reads-allowed-job-data-test
   (do-with-saved-delegate-property!
    (fn []
-     (is (= {:class "metabase.mq.QueueAffinityStdDelegate" :result :read}
-            (installed-delegate-reads! :h2 {:queue "q" :attempt 1}))))))
+     (is (= {:class "metabase.mq.QueueAffinityStdDelegate", :result :read}
+            (installed-delegate-reads! :h2 {:queue "q", :attempt 1}))))))
 
 (deftest installed-delegate-when-the-affinity-class-will-not-load-test
   (testing "when the affinity delegate can't load, Quartz keeps the secure delegate, not Quartz's own"
@@ -273,8 +271,8 @@
      (fn []
        (mt/with-dynamic-fn-redefs [affinity/class-loadable?   (constantly false)
                                    affinity/compile-delegate! (fn [_ns-sym])]
-         (is (= {:h2       {:class "metabase.task.secure_delegate.SecureStdDelegate"      :result :refused}
-                 :postgres {:class "metabase.task.secure_delegate.SecurePostgresDelegate" :result :refused}}
+         (is (= {:h2       {:class "metabase.task.secure_delegate.SecureStdDelegate",      :result :refused}
+                 :postgres {:class "metabase.task.secure_delegate.SecurePostgresDelegate", :result :refused}}
                 {:h2       (installed-delegate-reads! :h2 (unlisted-object))
                  :postgres (installed-delegate-reads! :postgres (unlisted-object))})))))))
 
@@ -286,9 +284,9 @@
        (fn []
          (try
            (swap! setters conj (fn [_db-type]
-                                 (System/setProperty driver-delegate-property
+                                 (System/setProperty secure-delegate/driver-delegate-property
                                                      "org.quartz.impl.jdbcjobstore.StdJDBCDelegate")))
-           (is (= {:class "metabase.task.secure_delegate.SecureStdDelegate" :result :refused}
+           (is (= {:class "metabase.task.secure_delegate.SecureStdDelegate", :result :refused}
                   (installed-delegate-reads! :h2 (unlisted-object))))
            (finally
              (reset! setters saved))))))))

@@ -52,7 +52,9 @@
 ;;; runtime bytecode/classpath work here, fenced to source only. Jar-vs-source is [[config/jar?]], not
 ;;; `run-mode` (e2e runs a jar but isn't prod).
 
-(def ^:private driver-delegate-property "org.quartz.jobStore.driverDelegateClass")
+(def driver-delegate-property
+  "The system property that names Quartz's `DriverDelegate` class."
+  "org.quartz.jobStore.driverDelegateClass")
 
 ;; Postgres uses PostgreSQLDelegate (byte-based BLOB handling); everything else uses StdJDBCDelegate.
 (def ^:private delegate
@@ -61,10 +63,15 @@
    :default  {:class "metabase.task.secure_delegate.SecureStdDelegate"
               :ns    'metabase.task.secure-delegate.std}})
 
-(defn- class-loadable? [^String class-name]
+(defn- find-class
+  "The class named `class-name`, unlinked, from Metabase's classloader, or nil when there is none."
+  ^Class [^String class-name]
   (try
-    (boolean (Class/forName class-name false (classloader/the-classloader)))
-    (catch ClassNotFoundException _ false)))
+    (Class/forName class-name false (classloader/the-classloader))
+    (catch ClassNotFoundException _ nil)))
+
+(defn- class-loadable? [^String class-name]
+  (some? (find-class class-name)))
 
 (defn- dev-compile-delegate!
   "SOURCE-ONLY. Compile the gen-class `ns-sym` with [[classloader/compile-to-temp-dir!]], so that
@@ -87,15 +94,13 @@
         (recur (.getSuperclass k))))))
 
 (defn reads-through-allow-list?
-  "Whether the `DriverDelegate` class named `class-name` reads BLOBs with an override of Metabase's rather than
-  Quartz's own `getObjectFromBlob`. False when the class cannot be loaded."
+  "Whether the `DriverDelegate` class named `class-name` reads BLOBs through a `getObjectFromBlob` that Metabase
+  declares, not one Quartz does.
+  False when the class cannot be loaded."
   [^String class-name]
   (boolean
-   (when-let [klass (try
-                      (Class/forName class-name false (classloader/the-classloader))
-                      (catch ClassNotFoundException _ nil))]
-     (when-let [reader (blob-reader-class klass)]
-       (not (.startsWith (.getName reader) "org.quartz."))))))
+   (when-let [reader (some-> (find-class class-name) blob-reader-class)]
+     (not (.startsWith (.getName reader) "org.quartz.")))))
 
 (defn install!
   "Set Quartz's `driverDelegateClass` to the secure delegate for `db-type`, and return its class name.

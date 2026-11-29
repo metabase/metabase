@@ -1,8 +1,9 @@
 (ns metabase.mq.quartz-affinity-delegate-std
   "Affinity `DriverDelegate` for H2/MySQL: a `StdJDBCDelegate` subclass that overrides two methods.
-  `selectTriggerToAcquire` re-issues the acquire query with this node's queue capability spliced into its `WHERE`
-  clause; see [[metabase.mq.quartz-affinity]] for the why and how. `getObjectFromBlob` reads job data through
-  the allow-list, as [[metabase.task.secure-delegate.core]]'s delegate does, since this class replaces that one.
+  Its `selectTriggerToAcquire` re-issues the acquire query with this node's queue capability spliced into its
+  `WHERE` clause; see [[metabase.mq.quartz-affinity]] for the why and how.
+  Its `getObjectFromBlob` reads job data through the allow-list, as the delegate in
+  [[metabase.task.secure-delegate.core]] does, since this class replaces that one.
 
   This is `gen-class`, so it is AOT-compiled in the uberjar and runtime-compiled in dev by
   [[metabase.mq.quartz-affinity/install-delegate!]]. Keep this namespace tiny — all logic lives in

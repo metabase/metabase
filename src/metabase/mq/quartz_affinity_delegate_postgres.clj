@@ -1,9 +1,10 @@
 (ns metabase.mq.quartz-affinity-delegate-postgres
-  "Affinity `DriverDelegate` for Postgres: a `PostgreSQLDelegate` subclass (Metabase uses
-  `PostgreSQLDelegate` on Postgres for BLOB handling) that overrides two methods. `selectTriggerToAcquire`
-  re-issues the acquire query with this node's queue capability spliced into its `WHERE` clause.
-  `getObjectFromBlob` reads job data through the allow-list, as [[metabase.task.secure-delegate.core]]'s delegate
-  does, since this class replaces that one.
+  "Affinity `DriverDelegate` for Postgres: a `PostgreSQLDelegate` subclass (Metabase uses `PostgreSQLDelegate` on
+  Postgres for BLOB handling) that overrides two methods.
+  Its `selectTriggerToAcquire` re-issues the acquire query with this node's queue capability spliced into its
+  `WHERE` clause.
+  Its `getObjectFromBlob` reads job data through the allow-list, as the delegate in
+  [[metabase.task.secure-delegate.core]] does, since this class replaces that one.
 
   Identical to `metabase.mq.quartz-affinity-delegate-std` except for the base class — keep the two in
   sync. See [[metabase.mq.quartz-affinity]]."
