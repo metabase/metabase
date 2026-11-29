@@ -22,12 +22,15 @@ import {
   PreviewSection,
   type PreviewType,
 } from "metabase/metadata/components";
-import { getTableMetadataQuery } from "metabase/metadata/pages/shared/utils";
+import {
+  getGroupIdFromSearchParams,
+  getTableMetadataQuery,
+} from "metabase/metadata/pages/shared/utils";
 import {
   PLUGIN_FEATURE_LEVEL_PERMISSIONS,
   PLUGIN_LIBRARY,
 } from "metabase/plugins";
-import { useParams } from "metabase/router";
+import { useParams, useSearchParams } from "metabase/router";
 import {
   ActionIcon,
   Box,
@@ -70,6 +73,8 @@ function DataModelContent() {
     resetSelection,
   } = useSelection();
   const parsedParams = parseRouteParams(params);
+  const [searchParams] = useSearchParams();
+  const groupId = getGroupIdFromSearchParams(searchParams);
   const {
     databaseId,
     fieldId,
@@ -195,6 +200,7 @@ function DataModelContent() {
           databaseId={databaseId}
           schemaName={schemaName}
           tableId={navigationTableId}
+          groupId={groupId}
           params={params}
           setOnUpdateCallback={setOnUpdateCallback}
         />
@@ -281,6 +287,7 @@ function DataModelContent() {
                     table={table}
                     activeFieldId={fieldId}
                     activeTab={activeTab}
+                    groupId={groupId}
                     canPublish={canPublish}
                     hasLibrary={hasLibrary}
                     onUpdate={() =>
@@ -327,6 +334,7 @@ function DataModelContent() {
                   databaseId: table?.db_id,
                   schemaName: table?.schema,
                   tableId: table?.id,
+                  groupId,
                 })}
                 onClick={closePreview}
               >
@@ -347,7 +355,11 @@ function DataModelContent() {
                       parent={parentField}
                       table={table}
                       getFieldHref={(fieldId) =>
-                        Urls.dataStudioData({ ...parsedParams, fieldId })
+                        Urls.dataStudioData({
+                          ...parsedParams,
+                          fieldId,
+                          groupId,
+                        })
                       }
                       onTrackMetadataChange={trackMetadataChange}
                       onFieldValuesClick={openFieldValuesModal}

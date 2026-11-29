@@ -8,8 +8,16 @@ import {
   useListDatabasesQuery,
 } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { PLUGIN_FEATURE_LEVEL_PERMISSIONS } from "metabase/plugins";
-import { Outlet, useLocation, useParams } from "metabase/router";
+import {
+  PLUGIN_CONFORMANCE_SYNC,
+  PLUGIN_FEATURE_LEVEL_PERMISSIONS,
+} from "metabase/plugins";
+import {
+  Outlet,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from "metabase/router";
 import { Box, Flex, Stack, rem } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -23,7 +31,7 @@ import {
   SyncOptionsModal,
   TableSection,
 } from "../../components";
-import { trackMetadataChange } from "../shared";
+import { getGroupIdFromSearchParams, trackMetadataChange } from "../shared";
 
 import S from "./DataModel.module.css";
 import { RouterTablePicker, SegmentsLink } from "./components";
@@ -36,6 +44,8 @@ export const DataModelV1 = () => {
   const params = useParams<RouteParams>();
   const parsedParams = parseRouteParams(params);
   const { databaseId, fieldId, schemaName, tableId } = parsedParams;
+  const [searchParams] = useSearchParams();
+  const groupId = getGroupIdFromSearchParams(searchParams);
   const { data: databasesData, isLoading: isLoadingDatabases } =
     useListDatabasesQuery(PLUGIN_FEATURE_LEVEL_PERMISSIONS.dataModelQueryProps);
   const databaseExists = databasesData?.data?.some(
@@ -106,6 +116,7 @@ export const DataModelV1 = () => {
           databaseId={databaseId}
           schemaName={schemaName}
           tableId={tableId}
+          groupId={groupId}
         />
 
         <Box className={S.footer} mx="xxl" py="sm">
@@ -142,20 +153,30 @@ export const DataModelV1 = () => {
             >
               <LoadingAndErrorWrapper error={error} loading={isLoading}>
                 {table && (
-                  <TableSection
-                    /**
-                     * Make sure internal component state is reset when changing tables.
-                     * This is to avoid state mix-up with optimistic updates.
-                     */
-                    key={table.id}
-                    table={table}
-                    fieldId={fieldId}
-                    withName
-                    getFieldHref={(fieldId) =>
-                      Urls.dataModel({ ...parsedParams, fieldId })
-                    }
-                    onSyncOptionsClick={openSyncModal}
-                  />
+                  <>
+                    {groupId != null && PLUGIN_CONFORMANCE_SYNC.isEnabled && (
+                      <Box px="xl" pt="xl">
+                        <PLUGIN_CONFORMANCE_SYNC.GroupSettings
+                          groupId={groupId}
+                          variant="section"
+                        />
+                      </Box>
+                    )}
+                    <TableSection
+                      /**
+                       * Make sure internal component state is reset when changing tables.
+                       * This is to avoid state mix-up with optimistic updates.
+                       */
+                      key={table.id}
+                      table={table}
+                      fieldId={fieldId}
+                      withName
+                      getFieldHref={(fieldId) =>
+                        Urls.dataModel({ ...parsedParams, fieldId, groupId })
+                      }
+                      onSyncOptionsClick={openSyncModal}
+                    />
+                  </>
                 )}
               </LoadingAndErrorWrapper>
             </Stack>
@@ -185,7 +206,7 @@ export const DataModelV1 = () => {
                       table={table}
                       parent={parentField}
                       getFieldHref={(fieldId) =>
-                        Urls.dataModel({ ...parsedParams, fieldId })
+                        Urls.dataModel({ ...parsedParams, fieldId, groupId })
                       }
                       onPreviewClick={togglePreview}
                       onFieldValuesClick={openFieldValuesModal}

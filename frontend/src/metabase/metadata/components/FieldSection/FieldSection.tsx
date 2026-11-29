@@ -5,6 +5,7 @@ import { useUpdateFieldMutation } from "metabase/api";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import type { MetadataEditEventDetail } from "metabase/metadata/pages/shared/analytics";
+import { PLUGIN_CONFORMANCE_SYNC } from "metabase/plugins";
 import { Group, Stack, type StackProps, Text } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { Field, FieldId, Table } from "metabase-types/api";
@@ -40,6 +41,7 @@ const FieldSectionBase = ({
 }: FieldSectionBaseProps & StackProps) => {
   const id = field.id;
   const readOnly = !table.can_write;
+  const tenantGroup = table.conformance_group?.tenant_group;
   const [updateField] = useUpdateFieldMutation();
   const { sendErrorToast, sendSuccessToast, sendUndoToast } =
     useMetadataToasts();
@@ -141,6 +143,8 @@ const FieldSectionBase = ({
         </Group>
       </Stack>
 
+      <PLUGIN_CONFORMANCE_SYNC.FieldNote field={field} table={table} />
+
       <Stack gap="xxl">
         <DataSection
           field={field}
@@ -157,6 +161,7 @@ const FieldSectionBase = ({
         <BehaviorSection
           field={field}
           databaseId={table.db_id}
+          tenantGroup={tenantGroup}
           disabled={readOnly}
           onTrackMetadataChange={onTrackMetadataChange}
         />

@@ -137,6 +137,21 @@ describe("TableAttributesEditBulk", () => {
     expect(screen.getByText("Unpublish")).toBeInTheDocument();
   });
 
+  it("should not offer to group tables without the conformance sync feature", async () => {
+    setup({ isAdmin: true, initialTables: new Set([1, 2]) });
+
+    await waitFor(() => {
+      expect(screen.getByText(/tables selected/i)).toBeInTheDocument();
+    });
+
+    expect(
+      screen.queryByRole("button", { name: /Group as partitioned table/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Group as shards/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("should reset form state when selection changes", async () => {
     setup({ initialTables: new Set([1]) });
     const userName = "Testy Tableton";

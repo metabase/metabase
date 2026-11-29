@@ -14,7 +14,11 @@ import {
   LayerInput,
   UserInput,
 } from "metabase/metadata/components";
-import { PLUGIN_LIBRARY, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import {
+  PLUGIN_CONFORMANCE_SYNC,
+  PLUGIN_LIBRARY,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Box, Button, Group, Icon, Stack, Title } from "metabase/ui";
 import type {
@@ -50,6 +54,7 @@ export function TableAttributesEditBulk({
     selectedSchemas,
     selectedTables,
     selectedItemsCount,
+    resetSelection,
   } = useSelection();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
   const [editTables] = useEditTablesMutation();
@@ -229,6 +234,14 @@ export function TableAttributesEditBulk({
               {t`Sync settings`}
             </Button>
           </Group>
+          <Box mt="sm">
+            <PLUGIN_CONFORMANCE_SYNC.GroupSelectionAction
+              tableIds={Array.from(selectedTables)}
+              schemaIds={Array.from(selectedSchemas)}
+              databaseIds={Array.from(selectedDatabases)}
+              onGrouped={resetSelection}
+            />
+          </Box>
         </Box>
 
         <Box px="xl">

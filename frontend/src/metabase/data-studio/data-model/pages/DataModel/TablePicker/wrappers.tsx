@@ -24,6 +24,7 @@ export function RouterTablePicker({
     databaseId: propDatabaseId,
     schemaName: propSchemaName,
     tableId: propTableId,
+    groupId: propGroupId,
   } = props;
 
   const onChange = useCallback(
@@ -50,7 +51,8 @@ export function RouterTablePicker({
       if (
         currentValue.databaseId === propDatabaseId &&
         currentValue.schemaName === propSchemaName &&
-        currentValue.tableId === propTableId
+        currentValue.tableId === propTableId &&
+        currentValue.groupId === propGroupId
       ) {
         return currentValue;
       }
@@ -59,9 +61,10 @@ export function RouterTablePicker({
         databaseId: propDatabaseId,
         schemaName: propSchemaName,
         tableId: propTableId,
+        groupId: propGroupId,
       };
     });
-  }, [propDatabaseId, propSchemaName, propTableId]);
+  }, [propDatabaseId, propSchemaName, propTableId, propGroupId]);
 
   return (
     <TablePicker

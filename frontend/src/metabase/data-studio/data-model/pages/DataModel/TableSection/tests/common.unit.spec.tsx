@@ -1,8 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupConformanceGroupEndpoint } from "__support__/server-mocks";
 import { screen, waitFor } from "__support__/ui";
 import {
+  createMockConformanceGroupDetails,
   createMockDatabase,
   createMockSegment,
   createMockTable,
@@ -12,6 +14,24 @@ import { createOrdersQuantityField } from "metabase-types/api/mocks/presets";
 import { setup } from "./setup";
 
 describe("TableSection", () => {
+  it("does not show the partitioned table card without the conformance sync feature", async () => {
+    const group = createMockConformanceGroupDetails({
+      id: 7,
+      declaration_id: 3,
+    });
+    setupConformanceGroupEndpoint(group);
+    setup({ groupId: group.id });
+
+    expect(await screen.findByText("Metadata")).toBeInTheDocument();
+    expect(screen.queryByText("Partitioned table")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Edit grouping" }),
+    ).not.toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls(`conformance-group-${group.id}`),
+    ).toHaveLength(0);
+  });
+
   it("should render the link to explore this table in the query builder", () => {
     const table = createMockTable();
     setup({ table });

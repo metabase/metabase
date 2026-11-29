@@ -10,8 +10,10 @@ import {
 import { t } from "ttag";
 
 import { ForwardRefLink } from "metabase/common/components/Link";
+import { PLUGIN_CONFORMANCE_SYNC } from "metabase/plugins";
 import { Box, Flex, Icon, Skeleton, rem } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import type { ConformanceGroupId, TableId } from "metabase-types/api";
 
 import { TYPE_ICONS } from "../constants";
 import type { FlatItem, TreePath } from "../types";
@@ -47,7 +49,16 @@ export function Results({
   onSelectedIndexChange,
 }: Props) {
   const [activeTableId, setActiveTableId] = useState(path.tableId);
+  const [activeGroupId, setActiveGroupId] = useState(path.groupId);
   const ref = useRef<HTMLDivElement>(null);
+
+  // picking a database or schema keeps the open table active, so only a newly opened table changes it
+  useEffect(() => {
+    if (path.tableId != null) {
+      setActiveTableId(path.tableId);
+      setActiveGroupId(path.groupId);
+    }
+  }, [path.tableId, path.groupId]);
 
   const virtual = useVirtualizer({
     count: items.length,
@@ -63,8 +74,10 @@ export function Results({
       if (path.tableId === undefined) {
         return;
       }
-      const index = items.findIndex(
-        (item) => item.type === "table" && item.value?.tableId === path.tableId,
+      const index = items.findIndex((item) =>
+        path.groupId != null
+          ? item.type === "table-group" && item.value?.groupId === path.groupId
+          : item.type === "table" && item.value?.tableId === path.tableId,
       );
       if (index === -1) {
         return;
@@ -72,7 +85,7 @@ export function Results({
 
       virtual.scrollToIndex(index);
     },
-    [path.tableId, items, virtual],
+    [path.tableId, path.groupId, items, virtual],
   );
 
   useEffect(
@@ -112,7 +125,7 @@ export function Results({
             parent,
             disabled,
           } = item;
-          const isActive = type === "table" && value?.tableId === activeTableId;
+          const isActive = getIsItemActive(item, activeTableId, activeGroupId);
           const interactive = !disabled && !isEmpty;
           const parentIndex = items.findIndex((item) => item.key === parent);
           const children = items.filter((item) => item.parent === key);
@@ -125,7 +138,20 @@ export function Results({
               return;
             }
 
+            if (type === "table-group") {
+              setActiveTableId(value?.tableId);
+              setActiveGroupId(value?.groupId);
+              if (value) {
+                onItemClick?.(value);
+              }
+              return;
+            }
+
             toggle?.(key, open);
+
+            if (type === "schema-group") {
+              return;
+            }
 
             if (value && (!isExpanded || type === "table")) {
               onItemClick?.(value);
@@ -133,6 +159,7 @@ export function Results({
 
             if (type === "table") {
               setActiveTableId(value?.tableId);
+              setActiveGroupId(undefined);
             }
           };
 
@@ -161,7 +188,7 @@ export function Results({
               event.preventDefault();
             }
             if (event.code === "ArrowLeft") {
-              if (isExpanded && type !== "table") {
+              if (isExpanded && hasChildren(type)) {
                 // when expanded, close the item
                 toggle?.(key, false);
               } else {
@@ -173,7 +200,7 @@ export function Results({
             if (event.code === "ArrowRight") {
               if (!isExpanded) {
                 // expand the item
-                if (type !== "table") {
+                if (hasChildren(type)) {
                   handleItemSelect(true);
                 }
               } else {
@@ -201,10 +228,14 @@ export function Results({
               align="center"
               justify="space-between"
               gap="sm"
-              className={cx(S.item, S[type], {
-                [S.active]: isActive,
-                [S.selected]: selectedIndex === index,
-              })}
+              className={cx(
+                S.item,
+                S[type === "table-group" ? "table" : type],
+                {
+                  [S.active]: isActive,
+                  [S.selected]: selectedIndex === index,
+                },
+              )}
               data-index={index}
               data-open={isExpanded}
               tabIndex={interactive ? 0 : -1}
@@ -213,17 +244,12 @@ export function Results({
                 marginLeft: level * INDENT_OFFSET,
                 pointerEvents: interactive ? undefined : "none",
               }}
-              to={Urls.dataModel({
-                databaseId: value?.databaseId,
-                schemaName:
-                  type === "schema" || type === "table"
-                    ? value?.schemaName
-                    : undefined,
-                tableId: type === "table" ? value?.tableId : undefined,
-                fieldId: undefined,
-              })}
+              to={getItemUrl(item)}
               data-testid="tree-item"
               data-type={type}
+              data-group-id={
+                item.type === "table-group" ? item.value.groupId : undefined
+              }
               onKeyDown={handleKeyDown}
               onClick={(event) => {
                 event.preventDefault();
@@ -307,9 +333,51 @@ export function Results({
   );
 }
 
+function getIsItemActive(
+  item: FlatItem,
+  activeTableId: TableId | undefined,
+  activeGroupId: ConformanceGroupId | undefined,
+): boolean {
+  if (item.type === "table-group") {
+    return activeGroupId != null && item.value?.groupId === activeGroupId;
+  }
+  return (
+    item.type === "table" &&
+    activeGroupId == null &&
+    item.value?.tableId === activeTableId
+  );
+}
+
+function getItemUrl({ type, value }: FlatItem): string {
+  const isTable = type === "table" || type === "table-group";
+  return Urls.dataModel({
+    databaseId: value?.databaseId,
+    schemaName: type === "schema" || isTable ? value?.schemaName : undefined,
+    tableId: isTable ? value?.tableId : undefined,
+    groupId: type === "table-group" ? value?.groupId : undefined,
+    fieldId: undefined,
+  });
+}
+
 function ItemLabel({ item, isActive }: { item: FlatItem; isActive: boolean }) {
   if (item.isLoading) {
     return <Loading />;
+  }
+
+  if (item.type === "schema-group" || item.type === "table-group") {
+    return (
+      <Box
+        className={S.label}
+        c={isActive ? undefined : "text-secondary"}
+        data-testid="tree-item-label"
+        pl="sm"
+      >
+        {item.label}
+        <Box component="span" data-testid="group-count">
+          {` · ${item.countLabel}`}
+        </Box>
+      </Box>
+    );
   }
 
   if (item.isEmpty) {
@@ -339,6 +407,9 @@ function ItemLabel({ item, isActive }: { item: FlatItem; isActive: boolean }) {
       pl="sm"
     >
       {item.label}
+      {item.type === "table" && item.table != null && (
+        <PLUGIN_CONFORMANCE_SYNC.ClosedTableIcon table={item.table} />
+      )}
     </Box>
   );
 }

@@ -15,6 +15,7 @@ import { initializePlugin as initializeAuth } from "./auth";
 import { initializePlugin as initializeCaching } from "./caching";
 import { initializePlugin as initializeCleanUp } from "./clean_up";
 import { initializePlugin as initializeCollections } from "./collections";
+import { initializePlugin as initializeConformanceSync } from "./conformance_sync";
 import { initializePlugin as initializeContentTranslation } from "./content_translation";
 import { initializePlugin as initializeContentVerification } from "./content_verification";
 import { initializePlugin as initializeCustomViz } from "./custom_viz";
@@ -74,6 +75,7 @@ export function initializePlugins() {
   initializeCaching();
   initializeCleanUp();
   initializeCollections();
+  initializeConformanceSync();
   initializeContentTranslation();
   initializeContentVerification();
   initializeCustomViz();

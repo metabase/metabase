@@ -32,6 +32,21 @@ export type TableDataSource =
 
 export type TableFieldOrder = "database" | "alphabetical" | "custom" | "smart";
 
+/** A set of tables with the same columns that sync analyzes through one of them, the sample table. */
+export type TableConformanceGroupSummary = {
+  id: number;
+  schema_scope: "INTRA_SCHEMA" | "CROSS_SCHEMA";
+  /** PARTITION: tables of one schema that split one table by a key. SHARD: the same table in each schema. */
+  axis: "PARTITION" | "SHARD" | null;
+  member_count: number;
+  canonical_table_id: TableId | null;
+};
+
+export type TableConformanceGroup = TableConformanceGroupSummary & {
+  /** The SHARD group of the table, in which a field can be a Shared Field: this group or the one over it. */
+  tenant_group: TableConformanceGroupSummary | null;
+};
+
 export type Table = {
   id: TableId;
   type?: CardType;
@@ -73,6 +88,12 @@ export type Table = {
 
   collection?: Collection | null;
   can_write?: boolean;
+
+  conformance_group_id?: number | null;
+  conformance_group?: TableConformanceGroup | null;
+  is_customized?: boolean;
+  /** When sync closed the table: a closed table is full, and sync does not read it again. */
+  closed_at?: string | null;
 };
 
 export type TableOwner = Pick<

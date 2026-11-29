@@ -6,7 +6,11 @@ import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { Route } from "metabase/router";
 import type { FieldId, Table } from "metabase-types/api";
-import { createMockDatabase, createMockTable } from "metabase-types/api/mocks";
+import {
+  createMockDatabase,
+  createMockTable,
+  createMockTableConformanceGroupSummary,
+} from "metabase-types/api/mocks";
 import {
   createOrdersQuantityField,
   createOrdersTable,
@@ -59,6 +63,17 @@ async function assertErrorToast(message: string) {
 }
 
 describe("TableSection", () => {
+  it("does not say that the table repeats in each schema without the conformance sync feature", () => {
+    const tenantGroup = createMockTableConformanceGroupSummary();
+    setup({
+      table: createMockTable({
+        conformance_group: { ...tenantGroup, tenant_group: tenantGroup },
+      }),
+    });
+
+    expect(screen.queryByTestId("tenant-group-note")).not.toBeInTheDocument();
+  });
+
   it("should render the link to explore this table in the query builder", () => {
     const table = createMockTable();
     setup({ table });

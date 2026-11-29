@@ -1,6 +1,7 @@
 import { getTenantsBasePath } from "metabase/common/tenants";
 import type {
   BaseUser,
+  ConformanceGroupId,
   CustomVizPluginId,
   DatabaseId,
   FieldId,
@@ -92,6 +93,8 @@ type DataModelParams = {
   schemaName?: SchemaName | null;
   tableId?: TableId;
   fieldId?: FieldId;
+  /** The Conformance Group whose sample table the table is. Kept as the `group` query parameter. */
+  groupId?: ConformanceGroupId;
 };
 
 export function dataModel({
@@ -99,6 +102,7 @@ export function dataModel({
   schemaName,
   tableId,
   fieldId,
+  groupId,
 }: DataModelParams = {}) {
   const parts = ["/admin/datamodel"];
 
@@ -119,7 +123,9 @@ export function dataModel({
     }
   }
 
-  return parts.join("/");
+  const hasTable = databaseId != null && schemaName != null && tableId != null;
+  const queryString = hasTable && groupId != null ? `?group=${groupId}` : "";
+  return `${parts.join("/")}${queryString}`;
 }
 
 export type DataModelSegmentsParams = {

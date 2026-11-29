@@ -15,6 +15,7 @@ import {
   DATA_LAYER_ICONS,
   getDataLayerLabel,
 } from "metabase/metadata/utils/data-layer";
+import { PLUGIN_CONFORMANCE_SYNC } from "metabase/plugins";
 import type { SelectionState, TreeTableColumnDef } from "metabase/ui";
 import {
   Box,
@@ -52,7 +53,9 @@ import {
   isTableNode,
 } from "../types";
 import {
+  getTableGroupRowId,
   getTreeMap,
+  isGroupNode,
   nodeToTreePath,
   transformToTreeTableFormat,
 } from "../utils";
@@ -102,7 +105,20 @@ export function TablePickerTreeTable({
     );
   }, [usersData]);
 
-  const treeData = useMemo(() => transformToTreeTableFormat(tree), [tree]);
+  const loadedDatabaseIds = useMemo(
+    () =>
+      tree.children
+        .filter((database) => database.loaded === true)
+        .map((database) => database.value.databaseId),
+    [tree],
+  );
+  const groupEntriesByDatabase =
+    PLUGIN_CONFORMANCE_SYNC.useGroupEntries(loadedDatabaseIds);
+
+  const treeData = useMemo(
+    () => transformToTreeTableFormat(tree, true, groupEntriesByDatabase),
+    [tree, groupEntriesByDatabase],
+  );
 
   const nodeKeyToId = useMemo(() => {
     const map = new Map<string, string>();
@@ -218,12 +234,15 @@ export function TablePickerTreeTable({
       {
         id: "name",
         header: t`Name`,
-        cell: ({ row }) => (
-          <EntityNameCell
-            icon={TYPE_ICONS[row.original.type]}
-            name={row.original.name}
-          />
-        ),
+        cell: ({ row }) =>
+          isGroupNode(row.original) ? (
+            <GroupNameCell node={row.original} />
+          ) : (
+            <EntityNameCell
+              icon={TYPE_ICONS[row.original.type]}
+              name={<NodeName node={row.original} />}
+            />
+          ),
       },
       {
         id: "owner",
@@ -334,6 +353,9 @@ export function TablePickerTreeTable({
     if (selectedItemsCount > 0) {
       return null;
     }
+    if (path.groupId != null) {
+      return getTableGroupRowId(path.groupId);
+    }
     if (path.tableId != null) {
       return `table:${path.tableId}`;
     }
@@ -348,11 +370,13 @@ export function TablePickerTreeTable({
 
   const handleRowActivate = useCallback(
     (row: Row<TablePickerTreeNode>) => {
-      if (!row.original.isDisabled) {
+      if (row.original.type === "schema-group") {
+        onToggle(row.original.nodeKey);
+      } else if (!row.original.isDisabled) {
         onChange?.(nodeToTreePath(row.original));
       }
     },
-    [onChange],
+    [onChange, onToggle],
   );
 
   const instance = useTreeTableInstance({
@@ -377,6 +401,20 @@ export function TablePickerTreeTable({
     }
   }, [selectedItemsCount]);
 
+  const selectedSchemaGroupKey = useMemo(
+    () =>
+      path.groupId != null
+        ? findSchemaGroupKey(treeData, getTableGroupRowId(path.groupId))
+        : undefined,
+    [treeData, path.groupId],
+  );
+
+  useEffect(() => {
+    if (selectedSchemaGroupKey != null) {
+      onToggle(selectedSchemaGroupKey, true);
+    }
+  }, [selectedSchemaGroupKey, onToggle]);
+
   useEffect(() => {
     if (!reload) {
       return;
@@ -399,8 +437,14 @@ export function TablePickerTreeTable({
         return;
       }
 
+      if (row.original.type === "schema-group") {
+        onToggle(row.original.nodeKey);
+        return;
+      }
+
       const isActive = isNodeActive(row.original, path);
-      const hasChildren = row.original.type !== "table";
+      const hasChildren =
+        row.original.type !== "table" && row.original.type !== "table-group";
 
       if (selectedItemsCount > 0) {
         if (hasChildren) {
@@ -438,6 +482,9 @@ export function TablePickerTreeTable({
       ...(row.original.tableId != null && {
         "data-table-id": row.original.tableId,
       }),
+      ...(row.original.groupId != null && {
+        "data-group-id": row.original.groupId,
+      }),
     }),
     [],
   );
@@ -448,6 +495,7 @@ export function TablePickerTreeTable({
       showCheckboxes
       onRowClick={handleRowClick}
       getSelectionState={getSelectionState}
+      hasRowCheckbox={hasRowCheckbox}
       onCheckboxClick={handleCheckboxClick}
       isChildrenLoading={isChildrenLoading}
       isRowDisabled={isRowDisabled}
@@ -480,6 +528,10 @@ export function changeCheckboxSelection(params: {
     rows,
     nodeKeyToOriginal,
   } = params;
+
+  if (isGroupNode(row.original)) {
+    return { selection, lastSelectedRowIndex: lastSelectedRowIndex ?? index };
+  }
 
   if (isShiftPressed && lastSelectedRowIndex != null) {
     return handleRangeCheckboxSelection({
@@ -519,7 +571,7 @@ function handleRangeCheckboxSelection(params: {
 
   const rangeRows = rows
     .slice(startIndex, endIndex + 1)
-    .filter((r) => !r.original.isDisabled);
+    .filter((r) => !r.original.isDisabled && !isGroupNode(r.original));
 
   // Skip a parent if its next item is its child (deeper in the tree).
   // This allows partial selection within expanded parents.
@@ -639,6 +691,58 @@ function isChildrenLoading(row: Row<TablePickerTreeNode>): boolean {
 
 function isRowDisabled(row: Row<TablePickerTreeNode>): boolean {
   return Boolean(row.original.isDisabled);
+}
+
+function hasRowCheckbox(row: Row<TablePickerTreeNode>): boolean {
+  return !isGroupNode(row.original);
+}
+
+function findSchemaGroupKey(
+  nodes: TablePickerTreeNode[],
+  tableGroupRowId: string,
+): string | undefined {
+  for (const node of nodes) {
+    const isParentOfRow =
+      node.type === "schema-group" &&
+      node.children?.some((child) => child.id === tableGroupRowId);
+    if (isParentOfRow) {
+      return node.nodeKey;
+    }
+    const key = findSchemaGroupKey(node.children ?? [], tableGroupRowId);
+    if (key != null) {
+      return key;
+    }
+  }
+  return undefined;
+}
+
+function NodeName({ node }: { node: TablePickerTreeNode }) {
+  return (
+    <>
+      {node.name}
+      {node.table != null && (
+        <PLUGIN_CONFORMANCE_SYNC.ClosedTableIcon table={node.table} />
+      )}
+    </>
+  );
+}
+
+function GroupNameCell({ node }: { node: TablePickerTreeNode }) {
+  return (
+    <EntityNameCell
+      icon={TYPE_ICONS[node.type]}
+      iconColor="text-secondary"
+      nameColor="text-secondary"
+      name={
+        <>
+          {node.name}
+          <Box component="span" data-testid="group-count">
+            {` · ${node.countLabel}`}
+          </Box>
+        </>
+      }
+    />
+  );
 }
 
 function isNodeActive(node: TablePickerTreeNode, path: TreePath): boolean {

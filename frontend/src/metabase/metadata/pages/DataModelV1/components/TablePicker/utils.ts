@@ -1,19 +1,28 @@
+import type {
+  ConformanceGroupEntriesByDatabase,
+  ConformanceSchemaGroupEntry,
+  ConformanceTableGroupEntry,
+} from "metabase/plugins";
 import { UNNAMED_SCHEMA_NAME } from "metabase-lib/v1/metadata/utils/schema";
+import type { DatabaseId } from "metabase-types/api";
 
 import { CHILD_TYPES } from "./constants";
 import type {
   DatabaseNode,
   ExpandedState,
   FlatItem,
+  FlatItemType,
+  GroupItem,
   ItemType,
   NodeKey,
   RootNode,
+  SchemaNode,
   TreeNode,
   TreePath,
 } from "./types";
 
-export function hasChildren(type: ItemType): boolean {
-  return type !== "table";
+export function hasChildren(type: FlatItemType): boolean {
+  return type !== "table" && type !== "table-group";
 }
 
 // Whether a node's children have finished fetching. Only database and schema
@@ -65,6 +74,8 @@ export function flatten(
     level?: number;
     parent?: NodeKey;
     canFlattenSingleSchema?: boolean;
+    /** Adds the Conformance Group entries of each database to its loaded lists. */
+    groupEntriesByDatabase?: ConformanceGroupEntriesByDatabase;
   } = {},
 ): FlatItem[] {
   const {
@@ -72,6 +83,7 @@ export function flatten(
     isExpanded,
     isSingleSchema,
     canFlattenSingleSchema,
+    groupEntriesByDatabase,
     level = 0,
     parent,
   } = opts;
@@ -94,6 +106,7 @@ export function flatten(
   ) {
     // Hide nameless schemas in the tree
     return [
+      ...getTableGroupItems(node, level, parent, groupEntriesByDatabase),
       ...sort(node.children).flatMap((child) =>
         flatten(child, {
           ...opts,
@@ -127,8 +140,16 @@ export function flatten(
     ];
   }
 
+  const groupItems = getGroupItemsOfNode(
+    node,
+    level + 1,
+    isExpanded,
+    groupEntriesByDatabase,
+  );
+
   return [
     { ...node, isExpanded: true, level, parent },
+    ...groupItems,
     ...sort(node.children).flatMap((child) =>
       flatten(child, {
         ...opts,
@@ -138,6 +159,102 @@ export function flatten(
       }),
     ),
   ];
+}
+
+/** The group entries that come first in the child list of an expanded database or schema. */
+function getGroupItemsOfNode(
+  node: TreeNode,
+  level: number,
+  isExpanded: ((key: string) => boolean) | undefined,
+  groupEntriesByDatabase: ConformanceGroupEntriesByDatabase | undefined,
+): FlatItem[] {
+  if (node.type === "database") {
+    return getSchemaGroupItems(node, level, isExpanded, groupEntriesByDatabase);
+  }
+  if (node.type === "schema") {
+    return getTableGroupItems(node, level, node.key, groupEntriesByDatabase);
+  }
+  return [];
+}
+
+function getSchemaGroupItems(
+  database: DatabaseNode,
+  level: number,
+  isExpanded: ((key: string) => boolean) | undefined,
+  groupEntriesByDatabase: ConformanceGroupEntriesByDatabase | undefined,
+): FlatItem[] {
+  const { databaseId } = database.value;
+  const schemaGroups =
+    groupEntriesByDatabase?.get(databaseId)?.schemaGroups ?? [];
+
+  return schemaGroups.flatMap((entry) => {
+    const item = schemaGroupItem(databaseId, entry, level, database.key);
+    if (typeof isExpanded === "function" && !isExpanded(item.key)) {
+      return [item];
+    }
+    return [
+      { ...item, isExpanded: true },
+      ...entry.tableGroups.map((tableGroup) =>
+        tableGroupItem(databaseId, tableGroup, level + 1, item.key),
+      ),
+    ];
+  });
+}
+
+function getTableGroupItems(
+  schema: SchemaNode,
+  level: number,
+  parent: NodeKey | undefined,
+  groupEntriesByDatabase: ConformanceGroupEntriesByDatabase | undefined,
+): FlatItem[] {
+  const { databaseId, schemaName } = schema.value;
+  const tableGroups =
+    groupEntriesByDatabase
+      ?.get(databaseId)
+      ?.tableGroupsBySchema.get(schemaName) ?? [];
+
+  return tableGroups.map((entry) =>
+    tableGroupItem(databaseId, entry, level, parent),
+  );
+}
+
+function schemaGroupItem(
+  databaseId: DatabaseId,
+  entry: ConformanceSchemaGroupEntry,
+  level: number,
+  parent: NodeKey,
+): GroupItem {
+  return {
+    type: "schema-group",
+    key: `schema-group:${databaseId}:${entry.label}`,
+    label: entry.label,
+    countLabel: entry.countLabel,
+    level,
+    parent,
+    value: { databaseId },
+  };
+}
+
+function tableGroupItem(
+  databaseId: DatabaseId,
+  entry: ConformanceTableGroupEntry,
+  level: number,
+  parent: NodeKey | undefined,
+): GroupItem {
+  return {
+    type: "table-group",
+    key: `table-group:${entry.groupId}`,
+    label: entry.label,
+    countLabel: entry.countLabel,
+    level,
+    parent,
+    value: {
+      databaseId,
+      schemaName: entry.canonicalSchemaName,
+      tableId: entry.canonicalTableId,
+      groupId: entry.groupId,
+    },
+  };
 }
 
 export function sort(nodes: TreeNode[]): TreeNode[] {

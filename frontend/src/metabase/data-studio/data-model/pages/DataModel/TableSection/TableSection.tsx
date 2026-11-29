@@ -13,6 +13,7 @@ import { TableFieldList } from "metabase/metadata/components/TableFieldList";
 import { TableSortableFieldList } from "metabase/metadata/components/TableSortableFieldList";
 import { useTableUpdateHandlers } from "metabase/metadata/hooks";
 import {
+  PLUGIN_CONFORMANCE_SYNC,
   PLUGIN_DEPENDENCIES,
   PLUGIN_LIBRARY,
   PLUGIN_REMOTE_SYNC,
@@ -32,7 +33,7 @@ import {
 import * as Urls from "metabase/urls";
 import type { DataStudioTableMetadataTab } from "metabase/urls/data-studio";
 import { dependencyGraph } from "metabase/urls/dependencies";
-import type { FieldId, Table } from "metabase-types/api";
+import type { ConformanceGroupId, FieldId, Table } from "metabase-types/api";
 
 import { MeasureList } from "./MeasureList";
 import { SegmentList } from "./SegmentList";
@@ -47,6 +48,8 @@ interface Props {
   table: Table;
   activeFieldId?: FieldId;
   activeTab: DataStudioTableMetadataTab;
+  /** The Conformance Group whose entry opened the table, kept in the links of the tabs and fields. */
+  groupId?: ConformanceGroupId;
   canPublish: boolean;
   hasLibrary: boolean;
   onUpdate: () => void;
@@ -58,6 +61,7 @@ const TableSectionBase = ({
   table,
   activeFieldId,
   activeTab,
+  groupId,
   canPublish,
   hasLibrary,
   onUpdate,
@@ -86,6 +90,7 @@ const TableSectionBase = ({
       tableId: table.id,
       tab: "field",
       fieldId,
+      groupId,
     });
   };
 
@@ -103,10 +108,11 @@ const TableSectionBase = ({
           schemaName: table.schema,
           tableId: table.id,
           tab,
+          groupId,
         }),
       );
     },
-    [table.db_id, table.schema, table.id, navigate],
+    [table.db_id, table.schema, table.id, groupId, navigate],
   );
 
   const isPublished = table.collection != null;
@@ -163,6 +169,11 @@ const TableSectionBase = ({
                 />
               </Box>
 
+              <PLUGIN_CONFORMANCE_SYNC.TableNote
+                table={table}
+                page="data-studio"
+              />
+
               <Group justify="stretch" gap="sm">
                 {canPublish && isLibraryEnabled && !remoteSyncReadOnly && (
                   <Button
@@ -206,6 +217,13 @@ const TableSectionBase = ({
               </TableSectionGroup>
 
               {isPublished && <TableCollection table={table} />}
+
+              {groupId != null && (
+                <PLUGIN_CONFORMANCE_SYNC.GroupSettings
+                  groupId={groupId}
+                  variant="card"
+                />
+              )}
             </Stack>
           </Tabs.Panel>
 

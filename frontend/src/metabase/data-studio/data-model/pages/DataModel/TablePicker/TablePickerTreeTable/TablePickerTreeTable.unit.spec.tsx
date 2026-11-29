@@ -8,6 +8,7 @@ import type {
   SchemaNode,
   TableNode,
   TablePickerTreeNode,
+  TablePickerTreeNodeType,
   TreeNode,
 } from "../types";
 
@@ -15,7 +16,7 @@ import { changeCheckboxSelection } from ".";
 
 describe("handleCheckboxToggle", () => {
   interface CheckboxRowParams {
-    type: "database" | "schema" | "table";
+    type: TablePickerTreeNodeType;
     nodeKey: string;
     tableId?: TableId;
     databaseId?: DatabaseId;
@@ -832,6 +833,86 @@ describe("handleCheckboxToggle", () => {
       expect(result.selection.schemas).toEqual(new Set(["1:staging"]));
       expect(result.selection.databases).toEqual(new Set());
       expect(result.lastSelectedRowIndex).toBe(5);
+    });
+  });
+
+  describe("group entries", () => {
+    it("does not change the selection when a group row is toggled", () => {
+      const table = createMockTableNode(1, "analytics", 101);
+      const groupRow = createCheckboxRow({
+        type: "table-group",
+        nodeKey: "table-group:7",
+        databaseId: 1,
+      });
+      const selection: NodeSelection = {
+        tables: new Set([table.value.tableId]),
+        schemas: new Set(),
+        databases: new Set(),
+      };
+
+      const result = changeCheckboxSelection({
+        row: groupRow,
+        index: 1,
+        isShiftPressed: false,
+        selection,
+        lastSelectedRowIndex: 0,
+        rows: [groupRow],
+        nodeKeyToOriginal: new Map([[table.key, table]]),
+      });
+
+      expect(result.selection).toBe(selection);
+      expect(result.lastSelectedRowIndex).toBe(0);
+    });
+
+    it("skips group rows in a range selection", () => {
+      const table1 = createMockTableNode(1, "analytics", 101);
+      const table2 = createMockTableNode(1, "analytics", 102);
+      const row1 = createCheckboxRow({
+        type: "table",
+        nodeKey: table1.key,
+        tableId: 101,
+        databaseId: 1,
+      });
+      const schemaGroupRow = createCheckboxRow({
+        type: "schema-group",
+        nodeKey: "schema-group:1:tenant_*",
+        databaseId: 1,
+      });
+      const tableGroupRow = createCheckboxRow({
+        type: "table-group",
+        nodeKey: "table-group:7",
+        databaseId: 1,
+        depth: 1,
+      });
+      const row2 = createCheckboxRow({
+        type: "table",
+        nodeKey: table2.key,
+        tableId: 102,
+        databaseId: 1,
+      });
+      const selection: NodeSelection = {
+        tables: new Set(),
+        schemas: new Set(),
+        databases: new Set(),
+      };
+
+      const result = changeCheckboxSelection({
+        row: row2,
+        index: 3,
+        isShiftPressed: true,
+        selection,
+        lastSelectedRowIndex: 0,
+        rows: [row1, schemaGroupRow, tableGroupRow, row2],
+        nodeKeyToOriginal: new Map([
+          [table1.key, table1],
+          [table2.key, table2],
+        ]),
+      });
+
+      expect(result.selection.tables).toEqual(new Set([101, 102]));
+      expect(result.selection.schemas).toEqual(new Set());
+      expect(result.selection.databases).toEqual(new Set());
+      expect(result.lastSelectedRowIndex).toBe(3);
     });
   });
 });

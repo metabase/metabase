@@ -42,6 +42,7 @@ interface TreeTableRowContentProps<
   isExpanded: boolean;
   canExpand: boolean;
   selectionState: SelectionState;
+  hasCheckbox: boolean;
   isCheckboxDisabled: boolean;
   onCheckboxClick?: (row: Row<TData>, index: number, event: MouseEvent) => void;
   onRowClick?: (row: Row<TData>, event: MouseEvent) => void;
@@ -99,6 +100,7 @@ const TreeTableRowContent = memo(function TreeTableRowContent<
   isExpanded,
   canExpand,
   selectionState,
+  hasCheckbox,
   isCheckboxDisabled,
   onCheckboxClick,
   onRowClick,
@@ -155,7 +157,10 @@ const TreeTableRowContent = memo(function TreeTableRowContent<
       onClick={(e) => onRowClick?.(row, e)}
       onDoubleClick={(e) => onRowDoubleClick?.(row, e)}
     >
-      {showCheckboxes && (
+      {showCheckboxes && !hasCheckbox && (
+        <Flex w={CHECKBOX_COLUMN_WIDTH} className={S.checkboxWrapper} />
+      )}
+      {showCheckboxes && hasCheckbox && (
         <Flex
           align="center"
           pl="0.75rem"
@@ -266,6 +271,7 @@ export function TreeTableRow<TData extends TreeNodeData>({
   isDisabled,
   isChildrenLoading,
   isLoading,
+  hasCheckbox = true,
   getSelectionState,
   onCheckboxClick,
   classNames,
@@ -302,6 +308,7 @@ export function TreeTableRow<TData extends TreeNodeData>({
       isExpanded={isExpanded}
       canExpand={canExpand}
       selectionState={selectionState}
+      hasCheckbox={hasCheckbox}
       isCheckboxDisabled={isCheckboxDisabled}
       onCheckboxClick={onCheckboxClick}
       onRowClick={onRowClick}

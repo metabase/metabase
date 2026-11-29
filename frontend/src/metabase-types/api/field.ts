@@ -108,6 +108,18 @@ export interface Field {
   coercion_strategy: string | null;
   fingerprint: FieldFingerprint | null;
 
+  /**
+   * Conformance-aware sync. A Shared Field has one type, one formatting and one list of values for all the tables
+   * of its group, which repeat in each schema.
+   */
+  is_shared?: boolean;
+  /** True when a user changed the field, so that sync leaves it alone. */
+  is_customized?: boolean;
+  /** The field of another table that holds the fingerprint of this field. */
+  canonical_field_id?: FieldId | null;
+  /** The field of another table whose values this field shows. */
+  values_source_field_id?: FieldId | null;
+
   last_analyzed: string;
   created_at: string;
   updated_at: string;
@@ -144,6 +156,7 @@ export interface UpdateFieldRequest {
   has_field_values?: FieldValuesType;
   settings?: FieldFormattingSettings;
   json_unfolding?: boolean | null;
+  is_shared?: boolean;
 }
 
 export interface GetFieldValuesResponse {
