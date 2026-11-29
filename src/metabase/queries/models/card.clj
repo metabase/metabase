@@ -2605,17 +2605,6 @@
        (save-pending-metadata! futures)
        nil))))
 
-(defn- delete-card-dependents!
-  "Deletes the rows that depend on the Cards with `card-ids`, one batch of a call."
-  [card-ids]
-  (delete-card-tests-for-cards! card-ids)
-  (actions.models/delete-actions! (actions.models/action-ids-of-models card-ids))
-  (parameter-card/delete-parameter-cards-for-objects! "card" card-ids card-ids)
-  (moderation-review/delete-moderation-reviews! (moderation-review/moderation-review-ids-of-cards card-ids))
-  (revision/delete-revisions-for-entities! "Card" card-ids)
-  (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets "question" card-ids))
-  (delete-notifications-of-cards! card-ids))
-
 (defn- reset-values-sources-of-deleted-cards!
   "Resets the parameters of the Dashboards and the other Cards that take their values from the Cards with `card-ids`."
   [card-ids]
@@ -2626,11 +2615,21 @@
                                  (queries.db/parameter-cards-for-cards card-ids))
                            (fn [param-cards _parameters] (set (map :parameter_id param-cards))))))
 
+(defn- delete-card-dependents!
+  "Deletes the rows that depend on the Cards with `card-ids`, one batch of a call."
+  [card-ids]
+  (reset-values-sources-of-deleted-cards! card-ids)
+  (delete-card-tests-for-cards! card-ids)
+  (actions.models/delete-actions! (actions.models/action-ids-of-models card-ids))
+  (parameter-card/delete-parameter-cards-for-objects! "card" card-ids card-ids)
+  (moderation-review/delete-moderation-reviews! (moderation-review/moderation-review-ids-of-cards card-ids))
+  (revision/delete-revisions-for-entities! "Card" card-ids)
+  (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets "question" card-ids))
+  (delete-notifications-of-cards! card-ids))
+
 (defn- publish-and-delete-card-dependents!
-  "Reset the parameters that take their values from the Cards `cards`, publish their delete event with `opts`, then
-  delete the rows that depend on them."
+  "Publish the delete event of the Cards `cards` with `opts`, then delete the rows that depend on them."
   [cards opts]
-  (reset-values-sources-of-deleted-cards! (mapv :id cards))
   (events/publish-event! :event/card-delete (events/delete-event cards opts))
   (run! delete-card-dependents! (map vec (partition-all mdb/delete-partition-size (map :id cards)))))
 
