@@ -96,7 +96,7 @@
   "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction, setting
   the model of a prompt whose Card changes to the type of the new Card.
   A `:model` in a row is ignored.
-  Throws a 400 when a row has no Card, or its Card does not exist or is not of the default worktree."
+  Throws a 400 when a row sets `:card_id` to nil, or its Card does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.update]]
   (mdb/update-batched! :model/MetabotPrompt rows {:before-update prepare-prompt-updates}))
 
