@@ -92,9 +92,7 @@ describe("getColumnSuggestions", () => {
       }),
     ]);
   });
-});
 
-describe("findExactColumn", () => {
   it("lists a group without a header", () => {
     const custom: ColumnGroup<string> = {
       sections: [
@@ -116,7 +114,9 @@ describe("findExactColumn", () => {
     expect(group.header).toBeUndefined();
     expect(group.rows.map((row) => row.label)).toEqual(["Custom expression"]);
   });
+});
 
+describe("findExactColumn", () => {
   it("finds a column in a later group", () => {
     const found = findExactColumn([ORDERS, PEOPLE], "email");
     expect(found && getItemDisplay(found).label).toBe("Email");

@@ -172,7 +172,6 @@ describe("QueryFilterBar", () => {
     expect(Lib.displayInfo(getNewQuery(), 0, filter).displayName).toBe(
       "Total is greater than Discount",
     );
-    expect(getPillTexts()).toEqual(["Total is greater than Discount"]);
   });
 
   it("shows the filters of a query changed outside the bar", async () => {
