@@ -1279,7 +1279,11 @@
                      :model/Card {card-2 :id} {:dataset_query (mt/mbql-query venues)}]
         (let [{dash-id :id} (mt/user-http-request :crowberto :post 200 "dashboard"
                                                   {:name       "Connected filter"
-                                                   :parameters [{:id "cat" :name "Category" :slug "cat" :type "category"}]})
+                                                   :parameters [{:id   "cat"
+                                                                 :name "Category"
+                                                                 :slug "cat"
+                                                                 :type "category"}]})
+              target        [:dimension [:field (mt/id :venues :category_id) nil]]
               dashcard      (fn [id card-id col]
                               {:id                 id
                                :card_id            card-id
@@ -1287,22 +1291,24 @@
                                :col                col
                                :size_x             4
                                :size_y             4
-                               :parameter_mappings [{:parameter_id "cat"
-                                                     :card_id      card-id
-                                                     :target       [:dimension [:field (mt/id :venues :category_id) nil]]}]})
+                               :parameter_mappings [{:parameter_id "cat", :card_id card-id, :target target}]})
               saved         (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
                                                   {:dashcards [(dashcard -1 card-1 0) (dashcard -2 card-2 4)]})
               kept          (first (filter #(= card-1 (:card_id %)) (:dashcards saved)))]
           ;; Drop the second card and resize the first, so the revert updates one dashcard and recreates the other.
           (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
                                 {:dashcards [(assoc (dashcard (:id kept) card-1 0) :size_x 6)]})
-          (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)]
-            (is (=? {:revert    {:id int? :description "reverted to an earlier version."}
-                     :dashcards [{:card_id card-1 :size_x 4 :parameter_mappings [{:parameter_id "cat" :card_id card-1}]}
-                                 {:card_id card-2 :size_x 4 :parameter_mappings [{:parameter_id "cat" :card_id card-2}]}]}
+          (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)
+                mapped               (fn [card-id]
+                                       {:card_id            card-id
+                                        :size_x             4
+                                        :parameter_mappings [{:parameter_id "cat", :card_id card-id}]})]
+            (is (=? {:revert    {:id int?, :description "reverted to an earlier version."}
+                     :dashcards [(mapped card-1) (mapped card-2)]}
                     {:revert    (mt/user-http-request :crowberto :post 200 "revision/revert"
-                                                      {:entity :dashboard :id dash-id :revision_id earlier-id})
-                     :dashcards (t2/select :model/DashboardCard :dashboard_id dash-id {:order-by [[:col :asc]]})}))))))))
+                                                      {:entity :dashboard, :id dash-id, :revision_id earlier-id})
+                     :dashcards (t2/select :model/DashboardCard :dashboard_id dash-id
+                                           {:order-by [[:col :asc]]})}))))))))
 
 (deftest revert-dashboard-to-a-dashcard-that-shows-events-test
   (testing "POST /api/revision/revert rejects restoring a plain dashcard over one that hid its card's events"
