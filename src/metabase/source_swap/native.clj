@@ -352,31 +352,22 @@
                   (lib/with-template-tags template-tags))))))
       query))
 
-(def ^:private table-position-re #"(?i)\b(?:from|join)\s*$")
-
 (defn- replace-card-refs-with-table
-  "Rebuild the SQL from parsed tokens, replacing references to old-card-id with table-name right after FROM or JOIN
-  and with a subquery selecting from it elsewhere."
+  "Rebuild SQL from parsed tokens, replacing references to `old-card-id` with a subquery of `table-name`."
   [parsed old-card-id table-name]
   (let [old-tag (str "#" old-card-id)]
     (apply str
-           (for [[previous token] (map vector (cons nil parsed) parsed)]
+           (for [token parsed]
              (cond
                (string? token)
                token
 
                (lib.params.parse.types/param? token)
                (let [k (:k token)]
-                 (cond
-                   (not (or (= k old-tag)
-                            (str/starts-with? k (str old-tag "-"))))
-                   (str "{{" k "}}")
-
-                   (and (string? previous) (re-find table-position-re previous))
-                   table-name
-
-                   :else
-                   (str "(SELECT * FROM " table-name ")")))
+                 (if (or (= k old-tag)
+                         (str/starts-with? k (str old-tag "-")))
+                   (str "(SELECT * FROM " table-name ")")
+                   (str "{{" k "}}")))
 
                (lib.params.parse.types/optional? token)
                (str "[[" (replace-card-refs-with-table (:args token) old-card-id table-name) "]]")
@@ -385,15 +376,7 @@
                (str token))))))
 
 (defn- replace-card-with-table-in-native
-  "Replace card template tag reference in native SQL with a direct table reference.
-   E.g., `FROM {{#123-my-card}}` → `FROM orders`
-
-   This is the inverse of `replace-table-with-card-in-native`.
-
-   Parameters:
-   - query: MBQL 5 query with native stage
-   - old-card-id: ID of card template tag to replace
-   - new-table-id: ID of table to reference directly"
+  "Replace references to `old-card-id` in a native query with a subquery selecting from `new-table-id`."
   [query old-card-id new-table-id]
   (or (when-let [database  (lib.metadata/database query)]
         (when-let [new-table (lib.metadata/table query new-table-id)]
