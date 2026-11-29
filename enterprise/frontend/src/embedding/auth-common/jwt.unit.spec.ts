@@ -1,4 +1,4 @@
-import fetchMock from "fetch-mock";
+import { setupSsoEndpointError } from "__support__/server-mocks/sso";
 
 import { jwtDefaultRefreshTokenFunction } from "./jwt";
 
@@ -6,10 +6,9 @@ const INSTANCE_URL = "http://localhost:3000";
 
 describe("jwtDefaultRefreshTokenFunction", () => {
   it("should include backend error message when token exchange fails", async () => {
-    fetchMock.post(`${INSTANCE_URL}/auth/sso`, {
+    setupSsoEndpointError({
       status: 402,
       body: {
-        status: "error-embedding-sdk-disabled",
         message: "Embedding SDK for React is disabled.",
       },
     });
