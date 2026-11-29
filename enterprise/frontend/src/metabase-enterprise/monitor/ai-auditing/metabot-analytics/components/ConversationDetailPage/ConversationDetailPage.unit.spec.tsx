@@ -463,35 +463,37 @@ describe("ConversationDetailPage", () => {
 
   it("shows the time the server worked, per reply and for the conversation", async () => {
     setup({
-      ...createConversation([
-        userMessage("u1", null, "search orders"),
-        agentMessage("a1", "u1", toolCallPart("a1"), "found 3 orders"),
-      ]),
-      duration_ms: 10500,
-      timings: [
-        {
-          message_id: "a1",
-          started_at: "2026-01-01T00:00:01Z",
-          finished_at: "2026-01-01T00:00:11.5Z",
-          duration_ms: 10500,
-          llm_calls: [
-            createLlmCallTiming({ attempt: 1, duration_ms: 1000 }),
-            createLlmCallTiming({ attempt: 2, duration_ms: 4200 }),
-          ],
-          tool_calls: [
-            {
-              call_id: "a1-tool-call",
-              tool_name: "search",
-              status: "ok",
-              created_at: "2026-01-01T00:00:07Z",
-              wait_ms: 100,
-              duration_ms: 2000,
-              error_class: null,
-              trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
-            },
-          ],
-        },
-      ],
+      conversation: {
+        ...createConversation([
+          userMessage("u1", null, "search orders"),
+          agentMessage("a1", "u1", toolCallPart("a1"), "found 3 orders"),
+        ]),
+        duration_ms: 10500,
+        timings: [
+          {
+            message_id: "a1",
+            started_at: "2026-01-01T00:00:01Z",
+            finished_at: "2026-01-01T00:00:11.5Z",
+            duration_ms: 10500,
+            llm_calls: [
+              createLlmCallTiming({ attempt: 1, duration_ms: 1000 }),
+              createLlmCallTiming({ attempt: 2, duration_ms: 4200 }),
+            ],
+            tool_calls: [
+              {
+                call_id: "a1-tool-call",
+                tool_name: "search",
+                status: "ok",
+                created_at: "2026-01-01T00:00:07Z",
+                wait_ms: 100,
+                duration_ms: 2000,
+                error_class: null,
+                trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+              },
+            ],
+          },
+        ],
+      },
     });
 
     expect(await screen.findByText("Time worked")).toBeInTheDocument();
@@ -512,12 +514,12 @@ describe("ConversationDetailPage", () => {
   });
 
   it("shows no timing for a conversation with no recorded times", async () => {
-    setup(
-      createConversation([
+    setup({
+      conversation: createConversation([
         userMessage("u1", null, "search orders"),
         agentMessage("a1", "u1", toolCallPart("a1"), "found 3 orders"),
       ]),
-    );
+    });
 
     await userEvent.click(await screen.findByText("search"));
 
