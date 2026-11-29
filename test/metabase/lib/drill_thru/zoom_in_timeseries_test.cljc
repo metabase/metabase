@@ -70,9 +70,8 @@
         (is (=? {:stages [{:aggregation [[:count {}]]
                            :breakout    [[:field {} (meta/id :products :category)]
                                          [:field {:temporal-unit :quarter} (meta/id :orders :created-at)]]
-                           :filters     [(partial lib.equality/=
-                                                  (lib/between column
-                                                               "2022-01-01" "2022-12-31"))]}]}
+                           :filters     [[:between {} [:field {} (meta/id :orders :created-at)]
+                                          "2022-01-01" "2022-12-31"]]}]}
                 query'))
         (let [columns    (lib/returned-columns query')
               created-at (m/find-first #(and (= (:id %) (meta/id :orders :created-at))
@@ -104,12 +103,10 @@
                                ;; if we were SMART we could remove the first filter clause since it's not adding any
                                ;; value, but it won't hurt anything other than performance to keep it there. QP can
                                ;; generate optimal filters anyway
-                               :filters     [(partial lib.equality/=
-                                                      (lib/between column
-                                                                   "2022-01-01" "2022-12-31"))
-                                             (partial lib.equality/=
-                                                      (lib/between column
-                                                                   "2022-04-01" "2022-06-30"))]}]}
+                               :filters     [[:between {} [:field {} (meta/id :orders :created-at)]
+                                              "2022-01-01" "2022-12-31"]
+                                             [:between {} [:field {} (meta/id :orders :created-at)]
+                                              "2022-04-01" "2022-06-30"]]}]}
                     query''))))))))
 
 (defn- valid-current-units-for-field
@@ -247,9 +244,8 @@
                                           :breakout    [[:field
                                                          {:temporal-unit :quarter}
                                                          (meta/id :orders :created-at)]],
-                                          :filters     [(partial lib.equality/=
-                                                                 (lib/between column
-                                                                              "2022-01-01" "2022-12-31"))]}]}
+                                          :filters     [[:between {} [:field {} (meta/id :orders :created-at)]
+                                                         "2022-01-01" "2022-12-31"]]}]}
                                  (= query multi-stage-query)
                                  (lib.drill-thru.tu/append-filter-stage-to-test-expectation "count"))]
             (is (= 1
@@ -293,7 +289,7 @@
                                             :breakout     [[:field
                                                             {:temporal-unit unit2}
                                                             (meta/id :orders :created-at)]]
-                                            :filters      [(partial lib.equality/= expected-filter)]}]}
+                                            :filters      [expected-filter]}]}
                                    (= query multi-stage-query)
                                    (lib.drill-thru.tu/append-filter-stage-to-test-expectation "count"))]
               (lib.drill-thru.tu/test-drill-application
@@ -350,7 +346,7 @@
                                        :breakout     [[:field
                                                        {:temporal-unit unit2}
                                                        (meta/id :orders :created-at)]]
-                                       :filters      [(partial lib.equality/= expected-filter)]}]}}))))))
+                                       :filters      [expected-filter]}]}}))))))
 
 (deftest ^:parallel zoom-in-with-expression-breakout-test
   (testing "zoom-in.timeseries works when the stage also has an expression breakout (#13289)"
@@ -388,9 +384,8 @@
       (testing "drilling preserves the expression breakout and re-buckets the datetime breakout"
         (is (=? {:stages [{:breakout [[:expression {} "Math"]
                                       [:field {:temporal-unit :week} (meta/id :orders :created-at)]]
-                           :filters  [(partial lib.equality/=
-                                               (lib/between column
-                                                            "2025-09-01" "2025-09-30"))]}]}
+                           :filters  [[:between {} [:field {} (meta/id :orders :created-at)]
+                                       "2025-09-01" "2025-09-30"]]}]}
                 (lib/drill-thru query -1 nil drill)))))))
 
 (deftest ^:parallel zoom-in-day-to-hour-on-join-aliased-native-datetime-column-test
