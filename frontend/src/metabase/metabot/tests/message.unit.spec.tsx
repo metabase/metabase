@@ -454,6 +454,9 @@ describe("metabot > reply duration", () => {
     mockAgentEndpoint({
       events: [
         { type: "start", messageId: "msg_errored" },
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: "Let me look." },
+        { type: "text-end", id: "t1" },
         { type: "error", errorText: "Something broke" },
         {
           type: "finish",

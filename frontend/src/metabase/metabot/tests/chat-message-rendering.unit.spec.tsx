@@ -205,13 +205,24 @@ describe("AgentMessage", () => {
       expect(screen.getAllByTestId("metabot-reply-duration")).toHaveLength(1);
     });
 
-    it("shows the duration of a reply that errored", () => {
+    it("shows the duration of a reply that errored after it showed work", () => {
       setup({
+        parts: [toolBlock()],
         status: { type: "errored", error: { message: "boom" } },
         elapsedMs: 9000,
       });
 
       expect(queryDuration()).toHaveTextContent("Worked for 9 seconds");
+    });
+
+    it("shows no duration on a reply that errored before it showed anything", () => {
+      setup({
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 300,
+      });
+
+      expect(screen.getByTestId("metabot-chat-message")).toBeInTheDocument();
+      expect(queryDuration()).not.toBeInTheDocument();
     });
 
     it("shows no duration when the server sent none", () => {

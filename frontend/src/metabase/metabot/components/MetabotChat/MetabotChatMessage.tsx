@@ -496,12 +496,10 @@ export const AgentMessage = ({
     message.status.type !== "done" &&
     message.status.type !== "streaming" &&
     !(message.status.type === "in_progress" && visibleParts.length > 0);
-  // a reply with no text or data part still gets its duration, unless nothing
-  // of it shows at all
+  // a reply with no text or data part still gets its duration, unless none of
+  // its work shows, as when the turn failed before its first step
   const showLoneDuration =
-    showDuration &&
-    durationIndex === -1 &&
-    (visibleParts.length > 0 || needsStatusRow);
+    showDuration && durationIndex === -1 && visibleParts.length > 0;
   const showActionsInStatusRow =
     needsStatusRow && !isStreaming && !hideActions && actionsIndex === -1;
 
