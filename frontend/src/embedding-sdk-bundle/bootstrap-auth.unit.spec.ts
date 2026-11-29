@@ -1,5 +1,7 @@
 import fetchMock from "fetch-mock";
 
+import { setupSsoDiscoveryEndpointError } from "__support__/server-mocks/session";
+import { waitFor } from "__support__/ui";
 import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
 
 import { waitForAuthConfigAndStartEarlyAuthFlow } from "./bootstrap-auth";
@@ -9,11 +11,7 @@ const INSTANCE_URL = "http://localhost:3000";
 describe("waitForAuthConfigAndStartEarlyAuthFlow", () => {
   beforeEach(() => {
     delete window.METABASE_EMBEDDING_SDK_AUTH_STATE;
-    fetchMock.get(
-      `begin:${INSTANCE_URL}/auth/sso`,
-      { status: 400, body: { status: "error-sso-disabled" } },
-      { name: "auth-sso" },
-    );
+    setupSsoDiscoveryEndpointError();
   });
 
   afterEach(() => {
@@ -27,11 +25,13 @@ describe("waitForAuthConfigAndStartEarlyAuthFlow", () => {
     });
 
     waitForAuthConfigAndStartEarlyAuthFlow();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-
-    expect(fetchMock.callHistory.called("auth-sso")).toBe(false);
-    expect(window.METABASE_EMBEDDING_SDK_AUTH_STATE).toEqual({
-      status: "skipped",
+    await waitFor(() => {
+      expect(window.METABASE_EMBEDDING_SDK_AUTH_STATE).toEqual({
+        status: "skipped",
+      });
+    });
+    await waitFor(() => {
+      expect(fetchMock.callHistory.called("auth-sso")).toBe(false);
     });
   });
 });
