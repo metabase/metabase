@@ -1,8 +1,18 @@
 import { formatNumber as appFormatNumber } from "metabase/utils/formatting";
 import type { NumberFormat } from "metabase/utils/formatting/number-format";
-import type { CurrencyPosition, CurrencyStyle } from "metabase-types/api";
+import type {
+  CurrencyPosition,
+  CurrencyStyle,
+  DurationStyle,
+  DurationUnit,
+} from "metabase-types/api";
 
-export type NumberStyle = "currency" | "decimal" | "scientific" | "percent";
+export type NumberStyle =
+  | "currency"
+  | "decimal"
+  | "scientific"
+  | "percent"
+  | "duration";
 
 export type NumberFormatOptions = {
   number_style?: NumberStyle;
@@ -12,6 +22,9 @@ export type NumberFormatOptions = {
   number_separators?: string;
   number_format?: NumberFormat;
   decimals?: number;
+  duration_precision?: DurationUnit;
+  duration_style?: DurationStyle;
+  duration_unit?: DurationUnit;
   scale?: number;
   prefix?: string;
   suffix?: string;
