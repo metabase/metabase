@@ -500,6 +500,10 @@
            :profile-id            "slackbot"
            :slack-msg-id          (when get-res-slack-msg-id (get-res-slack-msg-id))
            :turn-state            (some-> @memory-atom memory/turn-state)
+           ;; The `<context>` block the turn sent, stored so that the row tells what the model read. Slack
+           ;; does not replay it: every turn sends a full block, and the history comes from the thread.
+           :context-block         (some-> @memory-atom memory/context-block)
+           :full-context?         (some-> @memory-atom memory/context-block-full?)
            :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
            :context-window-tokens window
            ;; A thrown error is more authoritative, but the agent loop catches most

@@ -630,7 +630,7 @@
   The system message and the tool declarations are rendered once for the whole turn. Both read settings or status
   that can change mid-turn, and a change would invalidate replayed thinking the same way an edited earlier message
   does (see [[turn-input-parts]]). So are the `<context>` block of the user's message and the SQL dialect preload,
-  which memory keeps. The web chat stores the turn with both."
+  which memory keeps. The web chat stores the turn with both, and Slack Metabot with the block."
   [{:keys [messages state metabot profile-id context tracking-opts conversation-id request-canceled-chan
            full-context-replayed? preloaded-skill-ids]
     external-memory-atom :memory-atom}]

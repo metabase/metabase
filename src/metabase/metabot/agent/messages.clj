@@ -194,9 +194,9 @@
   When `full?` is false, the block holds only the date lines (see [[user-context/time-context]]) and what the user is
   viewing. When the user views no item, or no viewed item can be described, it says so.
 
-  Only the web chat stores and replays the block. It sends a full block on each turn where
+  The web chat stores and replays the block. It sends a full block on each turn where
   `metabase.metabot.persistence/replays-full-context?` is false, for example on the first turn of a conversation.
-  Slack Metabot sends a full block on every turn."
+  Slack Metabot stores the block, does not replay it, and sends a full block on every turn."
   ([context memory]
    (render-context-block context memory true))
   ([context memory full?]
