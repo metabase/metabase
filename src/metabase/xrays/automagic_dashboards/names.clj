@@ -225,7 +225,7 @@
   [root                                          :- ::ads/root
    [_ _opts field-reference min-value max-value] :- :mbql.clause/between]
   (let [{:keys [item-name effective_type base_type unit]} (item-reference->field root field-reference)]
-    (or (when (isa? (or effective_type base_type) :type/Temporal)
+    (or (when (and unit (isa? (or effective_type base_type) :type/Temporal))
           (let [humanized-min (humanize-datetime min-value unit)
                 humanized-max (humanize-datetime max-value unit)]
             (when (= humanized-min humanized-max)

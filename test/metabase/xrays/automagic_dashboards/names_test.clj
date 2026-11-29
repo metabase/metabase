@@ -136,6 +136,10 @@
                                                                   :type     :query
                                                                   :database (mt/id)})
             root  (magic/->root query)]
+        (testing "Should describe an unbucketed temporal range without trying to humanize a missing unit"
+          (is (= "number of Users where Last Login is between 2014-07-27 and 2014-08-02"
+                 (cell-title root
+                             [:between [:field %last_login nil] "2014-07-27" "2014-08-02"]))))
         ;; The "on" might read a little odd here, but this would require a larger change to
         ;; humanize-datetime which we probably should not do right now.
         (testing "Should humanize temporal field with = test"

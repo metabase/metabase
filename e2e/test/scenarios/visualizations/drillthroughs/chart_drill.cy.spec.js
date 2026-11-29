@@ -310,7 +310,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     H.assertQueryBuilderRowCount(127);
 
     cy.log("Filter should show the range between two dates");
-    cy.findByTestId("filter-pill").contains(/^Created At: Week is .*–/); // en-dash to detect date range
+    cy.findByTestId("filter-pill").contains(/^Created At is .*–/); // en-dash to detect date range
   });
 
   it("should drill-through on filtered aggregated results (metabase#13504)", () => {

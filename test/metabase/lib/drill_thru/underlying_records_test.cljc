@@ -180,7 +180,7 @@
                         [[:between {}
                           (-> (:column-ref breakout-dim)
                               (lib/with-temporal-bucket nil)
-                              (lib.options/update-options dissoc :lib/uuid))
+                              (lib.options/update-options dissoc :lib/uuid :inherited-temporal-unit))
                           last-month-start
                           last-month-end]]))))
 
@@ -201,7 +201,7 @@
                         [[:between {}
                           (-> (:column-ref breakout-dim)
                               (lib/with-temporal-bucket nil)
-                              (lib.options/update-options dissoc :lib/uuid))
+                              (lib.options/update-options dissoc :lib/uuid :inherited-temporal-unit))
                           last-month-start
                           last-month-end]
                          [:= {} (-> (meta/field-metadata :products :category)
@@ -232,7 +232,7 @@
                         [[:between {}
                           (-> (:column-ref breakout-dim)
                               (lib/with-temporal-bucket nil)
-                              (lib.options/update-options dissoc :lib/uuid))
+                              (lib.options/update-options dissoc :lib/uuid :inherited-temporal-unit))
                           last-month-start
                           last-month-end]
                          [:= {} (-> (meta/field-metadata :products :category)
@@ -265,7 +265,7 @@
                         (fn [_agg-dim [breakout-dim]]
                           (let [unbucketed-breakout (-> (:column-ref breakout-dim)
                                                         (lib/with-temporal-bucket nil)
-                                                        (lib.options/update-options dissoc :lib/uuid))]
+                                                        (lib.options/update-options dissoc :lib/uuid :inherited-temporal-unit))]
                             [[:between {} unbucketed-breakout last-month-start last-month-end]]))))))
 
 (deftest ^:parallel multiple-aggregations-multiple-breakouts-test
@@ -288,7 +288,7 @@
                            [:between {}
                             (-> (:column-ref created-at-dim)
                                 (lib/with-temporal-bucket nil)
-                                (lib.options/update-options dissoc :lib/uuid))
+                                (lib.options/update-options dissoc :lib/uuid :inherited-temporal-unit))
                             last-month-start
                             last-month-end]])))))
 

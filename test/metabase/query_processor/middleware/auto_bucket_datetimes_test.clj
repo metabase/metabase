@@ -4,7 +4,9 @@
    [metabase.legacy-mbql.schema :as mbql.s]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
+   [metabase.lib.filter :as lib.filter]
    [metabase.lib.normalize :as lib.normalize]
+   [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
@@ -369,3 +371,16 @@
                                    :aggregation  [[:count]]
                                    :filter       [:between !day.created-at "2020-02-01" "2020-02-29"]}})
                  (auto-bucket q2))))))))
+
+(deftest ^:parallel expanded-temporal-range-includes-last-day-test
+  (testing "A drill-through range can auto-bucket by day after removing the breakout's temporal bucket"
+    (let [column (-> (lib/ref (meta/field-metadata :orders :created-at))
+                     (lib/with-temporal-bucket :week)
+                     (lib.options/update-options assoc :inherited-temporal-unit :week))
+          filter-clause (lib.filter/expand-temporal-expression
+                         (lib/= column "2024-05-13")
+                         {:start-of-week :sunday})
+          query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                    (lib/filter filter-clause)
+                    auto-bucket)]
+      (is (= :day (get-in query [:stages 0 :filters 0 2 1 :temporal-unit]))))))

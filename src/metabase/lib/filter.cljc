@@ -717,9 +717,8 @@
                              (u.time/timestamp-coercible? other-arg))))
 
 (mu/defn expand-temporal-expression :- :mbql.clause/between
-  "Expand a bucketed temporal equality clause into an inclusive range on the unbucketed column.
-   `time-config` contains `:start-of-week`, which determines the boundaries of week buckets.
-   Preserve other column and clause options, and use the timestamp's local calendar date."
+  "Expand a bucketed temporal equality into an inclusive range, using `time-config` for week boundaries.
+   Remove explicit and inherited buckets so date-only bounds include the entire final day."
   [[_operator options column-arg dt-arg :as _expression-clause] :- :mbql.clause/=
    time-config :- ::lib.schema.common/time-config]
   (let [temporal-unit (:temporal-unit (lib.options/options column-arg))
@@ -728,4 +727,8 @@
         formatter (if (contains? expandable-time-units temporal-unit)
                     fmt.date/datetime->iso-string
                     fmt.date/date->iso-string)]
-    (into [:between options (lib.temporal-bucket/with-temporal-bucket column-arg nil)] (map formatter) interval)))
+    (into [:between options (-> column-arg
+                                (lib.temporal-bucket/with-temporal-bucket nil)
+                                (lib.options/update-options dissoc :inherited-temporal-unit))]
+          (map formatter)
+          interval)))
