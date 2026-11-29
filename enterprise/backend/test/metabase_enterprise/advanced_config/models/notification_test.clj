@@ -10,6 +10,20 @@
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
+(deftest subscription-allowed-domains-set-test
+  (testing "Allowed domains are returned only when the feature is enabled"
+    (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com,toucan.farm"]
+      (mt/with-premium-features #{:email-allow-list}
+        (is (= #{"metabase.com" "toucan.farm"} (models.notification/subscription-allowed-domains-set))))
+      (mt/with-premium-features #{}
+        (is (nil? (models.notification/subscription-allowed-domains-set))))))
+  (testing "An unset or empty allow-list does not restrict recipients"
+    (mt/with-premium-features #{:email-allow-list}
+      (mt/with-temporary-setting-values [subscription-allowed-domains nil]
+        (is (nil? (models.notification/subscription-allowed-domains-set))))
+      (mt/with-temporary-setting-values [subscription-allowed-domains ""]
+        (is (nil? (models.notification/subscription-allowed-domains-set)))))))
+
 (deftest validate-email-domains-test
   (mt/with-temp [:model/Pulse {pulse-id :id}]
     (doseq [operation       [:create :update]

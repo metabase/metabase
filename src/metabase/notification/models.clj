@@ -347,29 +347,14 @@
 (t2/deftransforms :model/NotificationHandler
   {:channel_type (mi/transform-validator mi/transform-keyword (partial mi/assert-namespaced "channel"))})
 
-(defn- notification-handler-schema
-  [{:keys [with-id?]}]
-  (into [:map {:closed true}]
-        (cond->> [;; optional during insertion
-                  [:notification_id {:optional true}       ms/PositiveInt]
-                  [:channel_type    {:decode/json keyword} [:fn {:json-schema {:type "string"}} #(= "channel" (-> % keyword namespace))]]
-                  [:channel_id      {:optional true}       [:maybe ms/PositiveInt]]
-                  [:template_id     {:optional true}       [:maybe ms/PositiveInt]]
-                  [:active          {:optional true}       [:maybe :boolean]]
-                  [:created_at      {:optional true}       RowTimestamp]
-                  [:updated_at      {:optional true}       RowTimestamp]]
-          with-id? (into [[:id {:optional true} ms/PositiveInt]]))))
-
-(mr/def ::NotificationHandler
-  (notification-handler-schema {:with-id? true}))
-
 (mr/def ::CreateNotificationHandlerParams
   "Schema for :model/NotificationHandler on a create request."
-  (notification-handler-schema {:with-id? false}))
+  [:select-keys ::notification.schema/notification-handler
+   [:notification_id :channel_type :channel_id :template_id :active :created_at :updated_at]])
 
 (defn- validate-notification-handler
   [notification-handler]
-  (mu/validate-throw ::NotificationHandler notification-handler))
+  (mu/validate-throw ::notification.schema/notification-handler notification-handler))
 
 (t2/define-before-insert :model/NotificationHandler
   [instance]
@@ -505,12 +490,11 @@
   [_email-addresses]
   nil)
 
-(defenterprise allowed-email-addresses
-  "Returns the `email-addresses` that the [[subscription-allowed-domains]] Setting allows, which is all of them when it
-  is unset or we do not have a premium token with the `:email-allow-list` feature."
+(defenterprise subscription-allowed-domains-set
+  "The domains allowed for external notification recipients, or nil when the allow-list is unset, empty, or unavailable."
   metabase-enterprise.advanced-config.models.notification
-  [email-addresses]
-  email-addresses)
+  []
+  nil)
 
 (defn- validate-raw-value-email-domain!
   "Enforce the `subscription-allowed-domains` allow-list on any write of a raw-value email recipient. Must run on both
@@ -640,22 +624,24 @@
            (map #(get-in % [:details :value]))
            validate-email-domains!))
 
-(mu/defn remove-disallowed-email-recipients :- [:sequential :map]
+(mu/defn remove-disallowed-email-recipients :- [:sequential ::notification.schema/notification-handler.hydrated]
   "Removes the external recipients of email handlers whose addresses [[subscription-allowed-domains]] does not allow."
-  [handlers :- [:maybe [:sequential :map]]]
-  (let [raw-value? #(= :notification-recipient/raw-value (:type %))
-        email?     #(= :channel/email (:channel_type %))
-        addresses  (into [] (comp (filter email?) (mapcat :recipients) (filter raw-value?) (map #(get-in % [:details :value])))
-                         handlers)
-        allowed    (set (allowed-email-addresses addresses))]
-    (when-let [skipped (seq (remove allowed addresses))]
-      (log/warnf "Skipping %d email recipients not allowed by subscription-allowed-domains" (count skipped)))
+  [handlers :- [:maybe [:sequential ::notification.schema/notification-handler.hydrated]]]
+  (if-let [allowed-domains (subscription-allowed-domains-set)]
     (mapv (fn [handler]
             (cond-> handler
-              (email? handler)
-              (update :recipients (partial filterv #(or (not (raw-value? %))
-                                                        (allowed (get-in % [:details :value])))))))
-          handlers)))
+              (= :channel/email (:channel_type handler))
+              (update :recipients
+                      (fn [recipients]
+                        (let [allowed (filterv #(or (not= :notification-recipient/raw-value (:type %))
+                                                    (contains? allowed-domains (u/email->domain (get-in % [:details :value]))))
+                                               recipients)
+                              skipped (- (count recipients) (count allowed))]
+                          (when (pos? skipped)
+                            (log/warnf "Skipping %d email recipients not allowed by subscription-allowed-domains" skipped))
+                          allowed)))))
+          handlers)
+    (vec handlers)))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         Public APIs                                             ;;
@@ -838,15 +824,7 @@
 
 (mr/def ::FullyHydratedNotification
   "Fully hydrated notification."
-  (hydrated-notification-schema
-   [:merge
-    ::NotificationHandler
-    [:map
-     [:template        {:optional true} [:maybe ::models.channel/ChannelTemplate]]
-     [:channel         {:optional true} [:maybe ::models.channel/Channel]]
-     [:recipients      {:optional true} [:sequential ::NotificationRecipient]]
-     [:attachment_only {:optional true} [:maybe :boolean]]
-     [:include_pdf     {:optional true} [:maybe :boolean]]]]))
+  (hydrated-notification-schema ::notification.schema/notification-handler.hydrated))
 
 (def ^:private NotificationWithInlinePayload
   "A Notification row as `send-notification!` is handed it before hydration: with the system event `:payload`
