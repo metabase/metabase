@@ -443,8 +443,8 @@ describe("table and chart click behavior", () => {
     H.modal().should("not.exist");
     H.clickBehaviorSidebar()
       .should("not.contain", "On-click behavior for each column")
-      .findByText("Update a dashboard filter")
-      .should("be.visible");
+      .findByRole("button", { name: /Go to a custom destination/ })
+      .click();
     configureCategoryFilter();
     H.saveDashboard();
 
