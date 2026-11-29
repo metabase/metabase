@@ -66,3 +66,10 @@
           unlisted-bytes (serialize-bytes (com.mchange.v2.c3p0.PoolBackedDataSource.))]
       (is (thrown-with-msg? java.io.InvalidClassException #"(?i)filter"
                             (read-through f unlisted-bytes))))))
+
+(deftest read-object-names-the-rejected-class-test
+  (testing "read-object-bytes names the class the allow-list refused, so a log of the failure says what to look at"
+    (is (thrown-with-msg? java.io.InvalidClassException
+                          #"com\.mchange\.v2\.c3p0\.PoolBackedDataSource; not in the deserialization allow-list"
+                          (dal/read-object-bytes (serialize-bytes {:pool (com.mchange.v2.c3p0.PoolBackedDataSource.)})
+                                                 dal/clojure-data-prefixes)))))

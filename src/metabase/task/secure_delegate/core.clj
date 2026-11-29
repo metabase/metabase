@@ -75,6 +75,28 @@
   (assert (not (config/jar?)) "dev-compile-delegate! must not run from a jar")
   (classloader/compile-to-temp-dir! "mb-quartz-secure-delegate" ns-sym))
 
+(defn- blob-reader-class
+  "The class that declares the `getObjectFromBlob(ResultSet, String)` that `klass` uses, its own or inherited."
+  ^Class [^Class klass]
+  (loop [^Class k klass]
+    (when k
+      (if (try
+            (.getDeclaredMethod k "getObjectFromBlob" (into-array Class [ResultSet String]))
+            (catch NoSuchMethodException _ nil))
+        k
+        (recur (.getSuperclass k))))))
+
+(defn reads-through-allow-list?
+  "Whether the `DriverDelegate` class named `class-name` reads BLOBs with an override of Metabase's rather than
+  Quartz's own `getObjectFromBlob`. False when the class cannot be loaded."
+  [^String class-name]
+  (boolean
+   (when-let [klass (try
+                      (Class/forName class-name false (classloader/the-classloader))
+                      (catch ClassNotFoundException _ nil))]
+     (when-let [reader (blob-reader-class klass)]
+       (not (.startsWith (.getName reader) "org.quartz."))))))
+
 (defn install!
   "Set Quartz's `driverDelegateClass` to the secure delegate for `db-type`, and return its class name.
   Must run before the scheduler initializes.

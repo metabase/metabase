@@ -764,3 +764,23 @@
   DELETE, unlike `t2/delete!`, does not unwrap it)."
   []
   (t2/query {:delete-from (t2/table-name :model/QueryCache)}))
+
+;;; ---------------------------------------------------- Quartz ------------------------------------------------------
+
+(defn- quartz-table
+  "The Quartz table `table`, upper case on MySQL and lower case elsewhere, as Quartz's schema creates it."
+  [table]
+  (if (= :mysql (mdb.connection/db-type)) table (keyword (u/lower-case-en (name table)))))
+
+(mu/defn update-quartz-trigger-state! :- :int
+  "Set the `trigger_state` of the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` to
+  `state`. Returns the number of rows updated."
+  [sched-name    :- :string
+   trigger-name  :- :string
+   trigger-group :- :string
+   state         :- :string]
+  (t2/update! (quartz-table :QRTZ_TRIGGERS)
+              :sched_name    sched-name
+              :trigger_name  trigger-name
+              :trigger_group trigger-group
+              {:trigger_state state}))

@@ -11,7 +11,8 @@
   Apply the filter to a single `ObjectInputStream` you control — not process-wide — so it constrains
   only your reads. Leaf namespace (JDK only), usable from any module."
   (:import
-   (java.io ByteArrayInputStream InputStream ObjectInputFilter ObjectInputFilter$Status ObjectInputStream)))
+   (java.io ByteArrayInputStream InputStream InvalidClassException ObjectInputFilter ObjectInputFilter$Status
+            ObjectInputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -35,32 +36,46 @@
   "An `ObjectInputFilter` allowing only classes under one of `prefixes` (plus primitive array elements),
   rejecting everything else. `prefixes` is the full allow-list — e.g.
   `(conj clojure-data-prefixes \"my.wrapper.\")`. Attach via `.setObjectInputFilter` to one stream you
-  control; not for process-wide use."
-  ^ObjectInputFilter [prefixes]
-  (let [prefixes (vec prefixes)]
-    (reify ObjectInputFilter
-      (checkInput [_ info]
-        (let [c (.serialClass info)]
-          (if (nil? c)
-            ObjectInputFilter$Status/ALLOWED        ; no class to check (array lengths, back-refs, …)
-            (let [element (element-class c)]
-              (if (or (.isPrimitive element)
-                      (let [n (.getName element)]
-                        (some #(.startsWith n ^String %) prefixes)))
-                ObjectInputFilter$Status/ALLOWED
-                ObjectInputFilter$Status/REJECTED))))))))
+  control; not for process-wide use. `on-reject`, when given, is called with the name of each class the filter
+  rejects."
+  (^ObjectInputFilter [prefixes]
+   (allow-list-filter prefixes nil))
+  (^ObjectInputFilter [prefixes on-reject]
+   (let [prefixes (vec prefixes)]
+     (reify ObjectInputFilter
+       (checkInput [_ info]
+         (let [c (.serialClass info)]
+           (if (nil? c)
+             ObjectInputFilter$Status/ALLOWED        ; no class to check (array lengths, back-refs, …)
+             (let [element (element-class c)
+                   n       (.getName element)]
+               (if (or (.isPrimitive element)
+                       (some #(.startsWith n ^String %) prefixes))
+                 ObjectInputFilter$Status/ALLOWED
+                 (do
+                   (when on-reject
+                     (on-reject n))
+                   ObjectInputFilter$Status/REJECTED))))))))))
 
 (defn read-object
   "Read one object from `in` through an [[allow-list-filter]] of `allowed-prefixes`, closing the stream.
-  A class outside the allow-list throws `InvalidClassException` rather than being constructed. Returns
-  nil for a nil or empty stream."
+  A class outside the allow-list throws `InvalidClassException`, naming that class, rather than being
+  constructed. Returns nil for a nil or empty stream."
   [^InputStream in allowed-prefixes]
   (when (and in
              (not (and (instance? ByteArrayInputStream in)
                        (zero? (.available ^ByteArrayInputStream in)))))
-    (with-open [ois (doto (ObjectInputStream. in)
-                      (.setObjectInputFilter (allow-list-filter allowed-prefixes)))]
-      (.readObject ois))))
+    (let [rejected (volatile! nil)]
+      (try
+        (with-open [ois (doto (ObjectInputStream. in)
+                          (.setObjectInputFilter (allow-list-filter allowed-prefixes #(vreset! rejected %))))]
+          (.readObject ois))
+        (catch InvalidClassException e
+          ;; The JDK's own message says only "filter status: REJECTED".
+          (throw (if-let [class-name @rejected]
+                   (doto (InvalidClassException. ^String class-name "not in the deserialization allow-list")
+                     (.initCause e))
+                   e)))))))
 
 (defn read-object-bytes
   "Like [[read-object]] but from a byte array. Returns nil for nil or empty `ba`."

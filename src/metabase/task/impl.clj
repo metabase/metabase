@@ -34,6 +34,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
   (:import
+   (java.io InvalidClassException)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
                TriggerListener)))
@@ -97,19 +98,31 @@
 (defn- set-jdbc-backend-properties! []
   (metabase.app-db.quartz/set-jdbc-backend-properties! (mdb/db-type)))
 
+(defn- unreadable-job-data?
+  "Whether `e` failed because stored job data holds a class the BLOB allow-list refuses
+  (see [[metabase.task.secure-delegate.core]])."
+  [^Throwable e]
+  (boolean (some #(instance? InvalidClassException %) (take-while some? (iterate ex-cause e)))))
+
 (defn- delete-jobs-with-no-class!
-  "Delete any jobs that have been scheduled but whose class is no longer available."
+  "Delete any jobs that have been scheduled but whose class is no longer available. Log, and keep, any job whose stored
+  job data cannot be read: Quartz sets its triggers to `ERROR` when they come due."
   []
   (when-let [scheduler (scheduler)]
     (doseq [job-key (.getJobKeys scheduler nil)]
       (try
         (qs/get-job scheduler job-key)
         (catch JobPersistenceException e
-          (when (instance? ClassNotFoundException (.getCause e))
-            (log/warnf "Deleting job %s due to class not found (%s)"
-                       (.getName ^JobKey job-key)
-                       (ex-message (.getCause e)))
-            (qs/delete-job scheduler job-key)))))))
+          (cond
+            (instance? ClassNotFoundException (.getCause e))
+            (do
+              (log/warnf "Deleting job %s due to class not found (%s)"
+                         (.getName ^JobKey job-key)
+                         (ex-message (.getCause e)))
+              (qs/delete-job scheduler job-key))
+
+            (unreadable-job-data? e)
+            (log/errorf e "Quartz job %s has job data that cannot be read; its triggers will not fire" job-key)))))))
 
 (defn- reset-errored-triggers!
   "Quartz does not play well with rolling updates. For example, if a new instance adds and schedules a new job, an older
@@ -123,6 +136,22 @@
     ;; From dox: "Only affects triggers that are in ERROR state - if identified trigger is not
     ;; in that state then the result is a no-op."
     (.resetTriggerFromErrorState scheduler tk)))
+
+(defn- set-unreadable-triggers-to-error!
+  "Set each trigger whose own job data cannot be read to `ERROR`, which trigger acquisition skips.
+  Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
+  acquisition, so one such trigger would stop every trigger on this node from firing.
+  Runs after [[reset-errored-triggers!]], so a trigger that has become readable again, say after an upgrade, is
+  reset at startup and left alone."
+  [^Scheduler scheduler]
+  (doseq [^TriggerKey tk (.getTriggerKeys scheduler nil)]
+    (try
+      (.getTrigger scheduler tk)
+      (catch SchedulerException e
+        (when (unreadable-job-data? e)
+          (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
+          (metabase.app-db.quartz/set-trigger-error-state! (.getSchedulerName scheduler) (.getName tk)
+                                                           (.getGroup tk)))))))
 
 (defonce ^:private init-lock (Object.))
 
@@ -157,6 +186,7 @@
         ;; At startup the throw ends the process, so only a caller that survives it, such as a test, makes that call.
         (delete-jobs-with-no-class!)
         (reset-errored-triggers! new-scheduler)
+        (set-unreadable-triggers-to-error! new-scheduler)
         (init-tasks!)))))
 
 (defn scheduler-disabled?

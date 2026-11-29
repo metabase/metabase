@@ -173,12 +173,13 @@
                      (swap! attaches conj (some? (task/scheduler))))
           go       (promise)]
       (mc/with-bindings {(task.impl/scheduler-handle) nil}
-        (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
-                                    task.impl/set-jdbc-backend-properties! (constantly nil)
-                                    task.impl/delete-jobs-with-no-class!   (constantly nil)
-                                    task.impl/reset-errored-triggers!      (constantly nil)
-                                    task.impl/init-tasks!                  (constantly nil)
-                                    job-factory/add-to-scheduler           attach]
+        (mt/with-dynamic-fn-redefs [qs/initialize                               (constantly quartz)
+                                    task.impl/set-jdbc-backend-properties!      (constantly nil)
+                                    task.impl/delete-jobs-with-no-class!        (constantly nil)
+                                    task.impl/reset-errored-triggers!           (constantly nil)
+                                    task.impl/set-unreadable-triggers-to-error! (constantly nil)
+                                    task.impl/init-tasks!                       (constantly nil)
+                                    job-factory/add-to-scheduler                attach]
           (let [racers (mapv (fn [_] (future @go (task/init-scheduler!))) (range 4))]
             (deliver go true)
             (run! deref racers))
@@ -636,3 +637,51 @@
                                  (when (= mdb/default-worktree-id (mdb/worktree-id))
                                    (throw (ex-info "default worktree failed" {})))))))
         (is (some #{worktree-id} @scopes))))))
+(defn- trigger-with-job-data
+  "A trigger named `trigger-name` for [[job]] that starts next week, so the scheduler never fires it, holding
+  `job-data` as its own job data."
+  ^Trigger [trigger-name job-data]
+  (triggers/build
+   (triggers/with-identity (triggers/key trigger-name))
+   (triggers/for-job (jobs/key "metabase.task-test.job"))
+   (triggers/using-job-data job-data)
+   (triggers/start-at (Date/from (.plus (Instant/now) (Duration/ofDays 7))))
+   (triggers/with-schedule
+    (cron/schedule
+     (cron/cron-schedule "0 0 * * * ? *")
+     (cron/with-misfire-handling-instruction-do-nothing)))))
+
+(defn- trigger-state [trigger-name]
+  (t2/select-one-fn (capitalize-if-mysql :trigger_state)
+                    (capitalize-if-mysql :qrtz_triggers)
+                    (capitalize-if-mysql :trigger_name) trigger-name))
+
+(defn- delete-test-rows!
+  "Delete this test's job and triggers with SQL: Quartz's own delete reads job data, which fails for these rows."
+  []
+  (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable"]]
+    (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
+    (t2/delete! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
+    (t2/delete! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job")))
+
+(deftest startup-sets-triggers-with-unreadable-job-data-to-error-test
+  (testing "at startup, a trigger whose job data holds a class the allow-list refuses is set to ERROR, and the rest
+            are left alone"
+    (with-jdbc-scheduler!
+      (try
+        (let [scheduler ^Scheduler (#'task/scheduler)]
+          (.addJob scheduler (jobs/build (jobs/of-type TestJob)
+                                         (jobs/with-identity (jobs/key "metabase.task-test.job"))
+                                         (jobs/store-durably))
+                   true)
+          (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.readable" {"n" 1}))
+          (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.unreadable"
+                                                         {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)}))
+          ;; the order [[task/init-scheduler!]] runs them in
+          (#'task.impl/reset-errored-triggers! scheduler)
+          (#'task.impl/set-unreadable-triggers-to-error! scheduler)
+          (is (= {:readable "WAITING" :unreadable "ERROR"}
+                 {:readable   (trigger-state "metabase.task-test.readable")
+                  :unreadable (trigger-state "metabase.task-test.unreadable")})))
+        (finally
+          (delete-test-rows!))))))

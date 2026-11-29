@@ -108,13 +108,6 @@
 
 (def ^:private default-delegate-class-name "metabase.mq.QueueAffinityStdDelegate")
 
-(def ^:private base-delegate-class-name
-  "The plain Quartz delegate to fall back to (no affinity) if the affinity subclass can't be
-  loaded/compiled — so the scheduler always starts. Mirrors Metabase's normal per-DB choice."
-  {:postgres "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate"})
-
-(def ^:private default-base-delegate-class-name "org.quartz.impl.jdbcjobstore.StdJDBCDelegate")
-
 (def ^:private delegate-ns
   {"metabase.mq.QueueAffinityPostgresDelegate" 'metabase.mq.quartz-affinity-delegate-postgres
    "metabase.mq.QueueAffinityStdDelegate"      'metabase.mq.quartz-affinity-delegate-std})
@@ -146,15 +139,15 @@
 (defn install-delegate!
   "Ensure the affinity `DriverDelegate` for `db-type` is loadable and set it as Quartz's
   `driverDelegateClass`. Must run before the scheduler initializes. If the affinity delegate can't be
-  loaded/compiled for any reason, falls back to the plain per-DB delegate (node affinity disabled) so
-  the scheduler still starts. Returns the installed class name."
+  loaded/compiled for any reason, leaves the delegate already set, Metabase's secure per-DB delegate, in place
+  (node affinity disabled) so the scheduler still starts. Returns the class name Quartz will use."
   [db-type]
-  (let [class-name (try
-                     (ensure-delegate-loadable! db-type)
-                     (catch Throwable t
-                       (let [fallback (get base-delegate-class-name db-type default-base-delegate-class-name)]
-                         (log/warn (str "Could not install Quartz queue-affinity delegate; falling back to "
-                                        fallback " (queue node-affinity disabled): " (ex-message t)))
-                         fallback)))]
-    (System/setProperty driver-delegate-property class-name)
-    class-name))
+  (try
+    (let [class-name (ensure-delegate-loadable! db-type)]
+      (System/setProperty driver-delegate-property class-name)
+      class-name)
+    (catch Throwable t
+      (let [current (System/getProperty driver-delegate-property)]
+        (log/warn (str "Could not install Quartz queue-affinity delegate; keeping " current
+                       " (queue node-affinity disabled): " (ex-message t)))
+        current))))

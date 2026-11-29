@@ -3,6 +3,7 @@
   a `ClassLoadHelper` that uses our classloader, and the JDBC backend system properties."
   (:require
    [metabase.app-db.connection :as mdb.connection]
+   [metabase.app-db.db :as app-db.db]
    [metabase.classloader.core :as classloader]
    [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.util.log :as log]))
@@ -60,6 +61,8 @@
 (when-not *compile-files*
   (System/setProperty "org.quartz.scheduler.classLoadHelper.class" (.getName ClassLoadHelper)))
 
+(def ^:private driver-delegate-property "org.quartz.jobStore.driverDelegateClass")
+
 (defonce ^:private jdbc-property-setters
   ;; Fns of the db-type that [[set-jdbc-backend-properties!]] runs right before the scheduler initializes.
   ;; They let a module that depends on `app-db`, such as `mq`, install its own Quartz `DriverDelegate`.
@@ -80,7 +83,8 @@
   `StdJDBCDelegate`/`PostgreSQLDelegate` subclass that reads BLOB columns through a class allow-list, so
   Quartz reconstructs only the plain-data classes Metabase's job data is made of. Then runs any setters
   registered via [[register-jdbc-property-setter!]]. A registered setter that throws is logged and
-  skipped so the scheduler still gets a working delegate."
+  skipped so the scheduler still gets a working delegate. A setter may replace the delegate; if the one it leaves
+  does not read BLOBs through the allow-list, the secure delegate is installed again."
   [db-type]
   ;; outside the `try` below on purpose: if the secure delegate cannot be installed, the scheduler does not start
   (secure-delegate/install! db-type)
@@ -88,4 +92,15 @@
     (try
       (setter db-type)
       (catch Throwable t
-        (log/warnf "A registered Quartz JDBC property setter failed; continuing: %s" (ex-message t))))))
+        (log/warnf "A registered Quartz JDBC property setter failed; continuing: %s" (ex-message t)))))
+  (let [installed (System/getProperty driver-delegate-property)]
+    (when-not (secure-delegate/reads-through-allow-list? installed)
+      (log/errorf "Quartz delegate %s does not read job data through the allow-list; using %s instead"
+                  installed (secure-delegate/install! db-type)))))
+
+(defn set-trigger-error-state!
+  "Put the trigger `trigger-name` in `trigger-group` of scheduler `sched-name` in Quartz's `ERROR` state, which trigger
+  acquisition skips. Writes the state column directly: Quartz's own API reads the trigger, which is what fails for a
+  trigger this is used on. Returns the number of rows updated."
+  [sched-name trigger-name trigger-group]
+  (app-db.db/update-quartz-trigger-state! sched-name trigger-name trigger-group "ERROR"))

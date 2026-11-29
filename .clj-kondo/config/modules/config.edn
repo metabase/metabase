@@ -2020,6 +2020,7 @@
            settings
            startup
            task
+           task.secure-delegate
            util
            util.classloader}}
 

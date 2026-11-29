@@ -87,3 +87,20 @@
                                 secure-delegate/dev-compile-delegate! (fn [_ns-sym])]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SecurePostgresDelegate still cannot be loaded"
                             (secure-delegate/install! :postgres))))))
+
+(deftest reads-through-allow-list?-test
+  (testing "true for a delegate whose getObjectFromBlob is Metabase's, false for Quartz's own or a class that won't load"
+    (secure-delegate/install! :h2)
+    (secure-delegate/install! :postgres)
+    (is (= {"metabase.task.secure_delegate.SecureStdDelegate"      true
+            "metabase.task.secure_delegate.SecurePostgresDelegate" true
+            "org.quartz.impl.jdbcjobstore.StdJDBCDelegate"        false
+            "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate"     false
+            "metabase.not.a.RealDelegate"                         false}
+           (into {}
+                 (map (juxt identity secure-delegate/reads-through-allow-list?))
+                 ["metabase.task.secure_delegate.SecureStdDelegate"
+                  "metabase.task.secure_delegate.SecurePostgresDelegate"
+                  "org.quartz.impl.jdbcjobstore.StdJDBCDelegate"
+                  "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate"
+                  "metabase.not.a.RealDelegate"])))))
