@@ -88,8 +88,8 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SecurePostgresDelegate still cannot be loaded"
                             (secure-delegate/install! :postgres))))))
 
-(deftest reads-through-allow-list?-test
-  (testing "true for Metabase's getObjectFromBlob, false for Quartz's own or for a class that won't load"
+(deftest refuses-unlisted-classes?-test
+  (testing "true for a delegate that refuses an unlisted class, false for Quartz's own or for a class that won't load"
     (secure-delegate/install! :h2)
     (secure-delegate/install! :postgres)
     (let [expected {"metabase.task.secure_delegate.SecureStdDelegate"      true
@@ -98,4 +98,13 @@
                     "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate"     false
                     "metabase.not.a.RealDelegate"                         false}]
       (is (= expected
-             (into {} (map (juxt identity secure-delegate/reads-through-allow-list?)) (keys expected)))))))
+             (into {} (map (juxt identity secure-delegate/refuses-unlisted-classes?)) (keys expected)))))))
+
+(deftest refuses-unlisted-classes?-judges-behaviour-not-the-declaring-class-test
+  (testing "a delegate that overrides getObjectFromBlob only to call Quartz's own read does not pass"
+    ;; A proxy class declares every method it can override, and an instance built without fn mappings calls super.
+    (let [calls-super (class (proxy [org.quartz.impl.jdbcjobstore.StdJDBCDelegate] []))]
+      (is (= {:declares-its-own? true, :refuses? false}
+             {:declares-its-own? (some? (.getDeclaredMethod calls-super "getObjectFromBlob"
+                                                            (into-array Class [ResultSet String])))
+              :refuses?          (#'secure-delegate/class-refuses-unlisted-classes? calls-super)})))))

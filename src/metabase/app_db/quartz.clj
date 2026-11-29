@@ -94,7 +94,7 @@
       (catch Throwable t
         (log/warnf "A registered Quartz JDBC property setter failed; continuing: %s" (ex-message t)))))
   (let [installed (System/getProperty secure-delegate/driver-delegate-property)]
-    (when-not (secure-delegate/reads-through-allow-list? installed)
+    (when-not (secure-delegate/refuses-unlisted-classes? installed)
       (log/errorf "Quartz delegate %s does not read job data through the allow-list; using %s instead"
                   installed (secure-delegate/install! db-type)))))
 

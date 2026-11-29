@@ -19,6 +19,8 @@
    [metabase.util.deserialization-allowlist :as deserialization-allowlist]
    [metabase.util.log :as log])
   (:import
+   (java.io ByteArrayInputStream ByteArrayOutputStream InvalidClassException ObjectOutputStream)
+   (java.lang.reflect InvocationTargetException Method)
    (java.sql Blob ResultSet)))
 
 (set! *warn-on-reflection* true)
@@ -82,25 +84,55 @@
   (assert (not (config/jar?)) "dev-compile-delegate! must not run from a jar")
   (classloader/compile-to-temp-dir! "mb-quartz-secure-delegate" ns-sym))
 
-(defn- blob-reader-class
-  "The class that declares the `getObjectFromBlob(ResultSet, String)` that `klass` uses, its own or inherited."
-  ^Class [^Class klass]
+(defn- blob-reader-method
+  "The `getObjectFromBlob(ResultSet, String)` that `klass` uses, its own or inherited, made callable."
+  ^Method [^Class klass]
   (loop [^Class k klass]
     (when k
-      (if (try
-            (.getDeclaredMethod k "getObjectFromBlob" (into-array Class [ResultSet String]))
-            (catch NoSuchMethodException _ nil))
-        k
+      (if-let [^Method m (try
+                           (.getDeclaredMethod k "getObjectFromBlob" (into-array Class [ResultSet String]))
+                           (catch NoSuchMethodException _ nil))]
+        (doto m (.setAccessible true))
         (recur (.getSuperclass k))))))
 
-(defn reads-through-allow-list?
-  "Whether the `DriverDelegate` class named `class-name` reads BLOBs through a `getObjectFromBlob` that Metabase
-  declares, not one Quartz does.
-  False when the class cannot be loaded."
+(def ^:private unlisted-probe-bytes
+  "A serialized `java.net.URI`: a class outside the allow-list that is harmless to build, should a delegate build it."
+  (delay
+    (let [baos (ByteArrayOutputStream.)]
+      (with-open [oos (ObjectOutputStream. baos)]
+        (.writeObject oos (java.net.URI. "probe:unlisted")))
+      (.toByteArray baos))))
+
+(defn- probe-result-set
+  "A `ResultSet` holding `bs` for either way a delegate reads a BLOB column, `getBlob` or `getBytes`."
+  ^ResultSet [^bytes bs]
+  (reify ResultSet
+    (^Blob getBlob [_ ^String _col]
+      (reify Blob
+        (length [_] (alength bs))
+        (getBinaryStream [_] (ByteArrayInputStream. bs))))
+    (^bytes getBytes [_ ^String _col] bs)))
+
+(defn- class-refuses-unlisted-classes?
+  "Whether a new instance of `klass`, a `DriverDelegate`, refuses a class outside the allow-list when it reads a BLOB.
+  False when it reads that class, or cannot be built or called."
+  [^Class klass]
+  ;; Asked of the delegate's behaviour rather than of where its method is declared: an override that calls Quartz's
+  ;; own read, or reads with a bare stream, declares the method too.
+  (try
+    (let [delegate (.newInstance (.getDeclaredConstructor klass (into-array Class [])) (object-array 0))]
+      (.invoke (blob-reader-method klass) delegate (object-array [(probe-result-set @unlisted-probe-bytes) "probe"]))
+      false)
+    (catch InvocationTargetException e
+      (instance? InvalidClassException (.getCause e)))
+    (catch Exception _
+      false)))
+
+(defn refuses-unlisted-classes?
+  "Whether the `DriverDelegate` class named `class-name` refuses a class outside the allow-list when it reads a BLOB.
+  False when the class cannot be loaded, built or called, or reads that class."
   [^String class-name]
-  (boolean
-   (when-let [reader (some-> (find-class class-name) blob-reader-class)]
-     (not (.startsWith (.getName reader) "org.quartz.")))))
+  (boolean (some-> (find-class class-name) class-refuses-unlisted-classes?)))
 
 (defn install!
   "Set Quartz's `driverDelegateClass` to the secure delegate for `db-type`, and return its class name.
