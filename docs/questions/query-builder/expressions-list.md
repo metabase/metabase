@@ -755,7 +755,7 @@ Syntax: `substring(text, position, length)`
 
 Example: `substring([Title], 1, 10)` returns the first 10 letters of a string (the string index starts at position 1).
 
-Another example: `substring("Metabase", 1, 4)` would return `"Meta"`.
+Another example: `substring("Hello world", 1, 5)` would return `"Hello"`.
 
 Related: [regexExtract](#regexextract), [replace](#replace).
 

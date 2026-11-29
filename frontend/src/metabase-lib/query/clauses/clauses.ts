@@ -408,7 +408,7 @@ const STRING = defineClauses(
         }
       },
       description: () =>
-        t`Returns a portion of the supplied text, specified by a starting position and a length. For example, \`substring("Metabase", 1, 4)\` returns \`"Meta"\`.`,
+        t`Returns a portion of the supplied text, specified by a starting position and a length. For example, \`substring("Hello world", 1, 5)\` returns \`"Hello"\`.`,
       args: () => [
         {
           name: t`value`,
