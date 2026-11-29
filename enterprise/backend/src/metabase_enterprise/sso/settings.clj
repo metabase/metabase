@@ -4,6 +4,7 @@
   information. Separating out this information creates a better dependency graph and avoids circular dependencies."
   (:require
    [buddy.core.codecs :as codecs]
+   [clojure.string :as str]
    [metabase-enterprise.scim.core :as scim]
    [metabase.appearance.core :as appearance]
    [metabase.settings.core :as setting :refer [define-multi-setting-impl defsetting]]
@@ -55,7 +56,7 @@
 (mu/defn- check-identity-provider-uri
   "Throws a 400 unless `uri` is blank or an absolute HTTP(S) URL."
   [uri :- [:maybe :string]]
-  (when (and (seq uri)
+  (when (and (not (str/blank? uri))
              (not (u/url? uri)))
     (throw (ex-info (tru "The identity provider URI must be an absolute URL starting with http:// or https://.")
                     {:status-code 400}))))
