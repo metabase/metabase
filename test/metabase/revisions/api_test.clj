@@ -175,7 +175,7 @@
         (let [revision-id (t2/select-one-pk :model/Revision :model "Transform" :model_id transform-id
                                             {:order-by [[:id :asc]]})
               topics      (atom [])]
-          (with-redefs [events/publish-event! (fn [topic event] (swap! topics conj [topic (get-in event [:object :id])]))]
+          (with-redefs [events/publish-event! (fn [topic event] (swap! topics into (for [change (:changes event [event])] [topic (get-in change [:object :id])])))]
             (mt/user-http-request :crowberto :post 200 "revision/revert"
                                   {:entity "transform" :id transform-id :revision_id revision-id}))
           (is (= "Before" (t2/select-one-fn :name :model/Transform :id transform-id)))
@@ -436,6 +436,25 @@
                               {:entity :card, :id card-id, :revision_id rev-id})
         (is (= "Before" (t2/select-one-fn :name :model/Card :id card-id)))))))
 
+(deftest revert-card-to-revision-with-empty-query-test
+  (testing "reverting a Card to a Revision whose snapshot has an empty query saves the Card with it"
+    (mt/with-temp [:model/Card {card-id :id} {:name "Before", :dataset_query (mt/mbql-query venues)}]
+      (let [object (-> (t2/select-one :model/Card :id card-id)
+                       (select-keys [:name :description :display :dataset_query :visualization_settings
+                                     :collection_id :archived :type :parameters :parameter_mappings])
+                       (assoc :dataset_query {}))
+            rev-id (:id (t2/insert-returning-instance! :model/Revision
+                                                       {:model       "Card"
+                                                        :model_id    card-id
+                                                        :user_id     (mt/user->id :crowberto)
+                                                        :object      object
+                                                        :is_creation true}))]
+        (t2/update! :model/Card :id card-id {:name "After"})
+        (create-card-revision! card-id false :crowberto)
+        (mt/user-http-request :crowberto :post 200 "revision/revert"
+                              {:entity :card, :id card-id, :revision_id rev-id})
+        (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id)))))))
+
 (deftest dashboard-revision-description-test
   (testing "revision description for dashboard are generated correctly"
     (mt/with-temp
@@ -523,10 +542,11 @@
   (testing "revision description for card are generated correctly"
     (mt/with-temp
       [:model/Collection {coll-id :id} {:name "New Collection"}
-       :model/Card       {card-id :id} {:name                   "A card"
-                                        :display                "table"
-                                        :dataset_query          (mt/mbql-query venues)
-                                        :visualization_settings {}}]
+       :model/Card       {card-id :id} (mt/card-with-metadata
+                                        {:name                   "A card"
+                                         :display                "table"
+                                         :dataset_query          (mt/mbql-query venues)
+                                         :visualization_settings {}})]
       ;; 0. create the card
       (create-card-revision! card-id true :crowberto)
       ;; 1. rename
@@ -536,8 +556,11 @@
       (t2/update! :model/Card :id card-id {:type :model})
       (create-card-revision! card-id false :crowberto)
       ;; 3. edit query and metadata
-      (t2/update! :model/Card :id card-id {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})
-                                           :display       "scalar"})
+      (t2/update! :model/Card :id card-id
+                  (-> {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                      mt/card-with-metadata
+                      (select-keys [:dataset_query :result_metadata])
+                      (assoc :display "scalar")))
       (create-card-revision! card-id false :crowberto)
       ;; 4. add description
       (t2/update! :model/Card :id card-id {:description "meaningful number"})
@@ -1288,5 +1311,47 @@
             (mt/user-http-request :rasta :post 200 "revision/revert" (revert-req private-id))
             (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id private-id)))))
           (testing "is allowed for a user who can read the timeline"
+            (mt/user-http-request :crowberto :post 200 "revision/revert" (revert-req public-id))
+            (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id public-id))))))))))
+
+(deftest revert-dashboard-with-restricted-goal-card-test
+  (testing "POST /api/revision/revert re-adding a card whose goal reads a card the user cannot read"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Collection restricted {}
+                     :model/Card {goal-id :id} {:collection_id (:id restricted)}
+                     :model/Card {card-id :id} {:display                :gauge
+                                                :visualization_settings {:gauge.segments [{:min   {:type   "card"
+                                                                                                   :id     goal-id
+                                                                                                   :column "count"}
+                                                                                           :max   100
+                                                                                           :color "red"}]}}
+                     :model/Dashboard {public-id :id} {:public_uuid (str (random-uuid))}
+                     :model/Dashboard {embedded-id :id} {:enable_embedding true}
+                     :model/Dashboard {private-id :id} {}
+                     :model/DashboardCard {public-dashcard-id :id} {:dashboard_id public-id :card_id card-id}
+                     :model/DashboardCard {embedded-dashcard-id :id} {:dashboard_id embedded-id :card_id card-id}
+                     :model/DashboardCard {private-dashcard-id :id} {:dashboard_id private-id :card_id card-id}]
+        (perms/revoke-collection-permissions! (perms-group/all-users) restricted)
+        (doseq [[dashboard-id dashcard-id] [[public-id public-dashcard-id]
+                                            [embedded-id embedded-dashcard-id]
+                                            [private-id private-dashcard-id]]]
+          (create-dashboard-revision! dashboard-id true :crowberto)
+          (t2/delete! :model/DashboardCard :id dashcard-id)
+          (create-dashboard-revision! dashboard-id false :crowberto))
+        (let [revert-req (fn [dashboard-id]
+                           (let [[_ {revision-id :id}] (revision/revisions :model/Dashboard dashboard-id)]
+                             {:entity "dashboard" :id dashboard-id :revision_id revision-id}))]
+          (testing "is rejected on a public dashboard, leaving the card off it"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :post 403 "revision/revert" (revert-req public-id))))
+            (is (empty? (t2/select :model/DashboardCard :dashboard_id public-id))))
+          (testing "is rejected on an embedded dashboard, leaving the card off it"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :post 403 "revision/revert" (revert-req embedded-id))))
+            (is (empty? (t2/select :model/DashboardCard :dashboard_id embedded-id))))
+          (testing "is allowed on a dashboard that is not shared"
+            (mt/user-http-request :rasta :post 200 "revision/revert" (revert-req private-id))
+            (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id private-id)))))
+          (testing "is allowed for a user who can read the goal source"
             (mt/user-http-request :crowberto :post 200 "revision/revert" (revert-req public-id))
             (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id public-id))))))))))

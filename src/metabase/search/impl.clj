@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.models.interface :as mi]
@@ -103,7 +104,7 @@
   [search-ctx instance]
   (if (:archived? search-ctx)
     (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
+    (mi/can-read? instance)))
 
 (defn- hydrate-user-metadata
   "Hydrate common-name for last_edited_by and created_by for each result."
@@ -121,20 +122,27 @@
 (defn add-dataset-collection-hierarchy
   "Adds `collection_effective_ancestors` to *datasets* in the search results."
   [search-results]
-  (let [annotate     (fn [result]
-                       (cond-> result
-                         (= (:model result) "dataset")
-                         (assoc :collection_effective_ancestors
-                                (->> (t2/hydrate (if (nil? (:collection_id result))
-                                                   collection/root-collection
-                                                   {:location (:collection_location result)}) :effective_ancestors)
-                                     :effective_ancestors
-                                     ;; two pieces for backwards compatibility:
-                                     ;; - remove the root collection
-                                     ;; - remove the `personal_owner_id` and the `can_write` hydrated with the ancestors
-                                     (remove collection.root/is-root-collection?)
-                                     (map #(dissoc % :personal_owner_id :can_write))))))]
-    (map annotate search-results)))
+  (let [dataset?     #(= (:model %) "dataset")
+        datasets     (filter dataset? search-results)
+        ancestors    (->> (t2/hydrate (mapv #(if (nil? (:collection_id %))
+                                               collection/root-collection
+                                               {:location (:collection_location %)})
+                                            datasets)
+                                      :effective_ancestors)
+                          (map (fn [collection]
+                                 (->> (:effective_ancestors collection)
+                                      ;; two pieces for backwards compatibility:
+                                      ;; - remove the root collection
+                                      ;; - remove the `personal_owner_id` and the `can_write` hydrated with the ancestors
+                                      (remove collection.root/is-root-collection?)
+                                      (map #(dissoc % :personal_owner_id :can_write)))))
+                          vec)]
+    (first (reduce (fn [[results i] result]
+                     (if (dataset? result)
+                       [(conj results (assoc result :collection_effective_ancestors (nth ancestors i))) (inc i)]
+                       [(conj results result) i]))
+                   [[] 0]
+                   search-results))))
 
 (defn- add-collection-effective-location
   "Batch-hydrates `:effective_location` and `:effective_parent` on collection search results.
@@ -216,8 +224,13 @@
     (not (zero? v))
     v))
 
-(defn- parse-engine [value]
-  (or (when-not (str/blank? value)
+(defn- parse-engine
+  "The engine that serves a search asking for `value`: in-place in a worktree, whose rows no index holds, else `value`
+  when it names a supported engine, else the default one."
+  [value]
+  (or (when (mdb/non-default-worktree?)
+        :search.engine/in-place)
+      (when-not (str/blank? value)
         (let [engine (keyword "search.engine" value)]
           (cond
             (not (search.engine/known-engine? engine))
@@ -515,6 +528,16 @@
   (let [phase (if (:archived? search-ctx) :archived :read)]
     (check-permissions-for-model search-ctx (first (hydrate-checks search-ctx phase [(normalize-result result)])))))
 
+(defn- hydrate-json-access
+  "Hydrates what the JSON encoding of the Database results of `results` reads, once for all of them."
+  [results]
+  (let [results  (vec results)
+        indexes  (into [] (keep-indexed (fn [i result] (when (t2/instance-of? :model/Database result) i))) results)
+        hydrated (when (seq indexes) (t2/hydrate (mapv results indexes) :json_access))]
+    (reduce (fn [acc [i row]] (assoc acc i row))
+            results
+            (map vector indexes hydrated))))
+
 (defn- add-can-write
   "Leaves `:can_write` on the results that carry it in the response, and takes the hydrated checks off the others."
   [search-ctx row]
@@ -577,6 +600,7 @@
                             (:model-ancestors? search-ctx) (add-dataset-collection-hierarchy)
                             true (add-collection-effective-location)
                             true (hydrate-checks search-ctx :page)
+                            true (hydrate-json-access)
                             true (map (partial add-can-write search-ctx))
                             true (map serialize)
                             ;; Realize within the enclosing tracing span so hydration and

@@ -3,10 +3,8 @@
   appropriate [[metabase-enterprise.sandbox.models.sandbox]]s (Sandboxes). See dox
   for [[metabase.permissions.models.permissions]] for a high-level overview of the Metabase permissions system."
   (:require
-   [better-cond.core :as b]
    [medley.core :as m]
    [metabase-enterprise.sandbox.api.util :as sandbox.api.util]
-   [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.api.common :as api :refer [*current-user* *current-user-id*]]
@@ -25,6 +23,7 @@
    [metabase.lib.schema.util :as lib.schema.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.queries.models.card :as queries.card]
    [metabase.query-processor :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.pipeline :as qp.pipeline]
@@ -240,7 +239,7 @@
                 ;; `cols` come from running the Card's own query, not from the caller, so this is a server-side write
                 ;; and must not trip the guard that refuses non-admin edits to a sandbox's result metadata.
                 (request/as-admin
-                  (sandbox.db/set-card-result-metadata! card-id cols)))
+                  (queries.card/update-cards! [{:id card-id :result_metadata cols}] {:writer :sync})))
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
@@ -280,9 +279,8 @@
                                  (get table-by-name col-name)
                                  (get table-by-flat-name col-name)))
         fixed-cols         (remove (fn [{:keys [table-id], :as sandbox-col}]
-                                     (b/cond
-                                       (and table-id
-                                            (not= table-id original-table-id))
+                                     (if (and table-id
+                                              (not= table-id original-table-id))
                                        (do
                                          (log/errorf (str "Sandboxes can only include columns from the original Table (%d),"
                                                           " query included column %s from Table %d. This is unsupported and may not"
@@ -291,21 +289,17 @@
                                                      (:id sandbox-col)
                                                      table-id)
                                          true)
-
-                                       :let [matching-table-col (find-table-col sandbox-col)]
-                                       (not matching-table-col)
-                                       (do
-                                         (log/errorf (str "Sandboxes can only include columns from the original Table,"
-                                                          " but query included column %s. This is unsupported and may not work in"
-                                                          " the future.")
-                                                     (:id sandbox-col))
-                                         true)
-
-                                       :else
-                                       (do
-                                         ;; this will throw an exception if types don't match up
-                                         (sandbox/check-column-types-match sandbox-col matching-table-col)
-                                         false)))
+                                       (if-let [matching-table-col (find-table-col sandbox-col)]
+                                         (do
+                                           ;; this will throw an exception if types don't match up
+                                           (sandbox/check-column-types-match sandbox-col matching-table-col)
+                                           false)
+                                         (do
+                                           (log/errorf (str "Sandboxes can only include columns from the original Table,"
+                                                            " but query included column %s. This is unsupported and may not work in"
+                                                            " the future.")
+                                                       (:id sandbox-col))
+                                           true))))
                                    sandbox-cols)]
     (if (= fixed-cols sandbox-cols)
       sandbox-query
