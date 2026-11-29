@@ -109,6 +109,7 @@ function CustomURLForm({
     [clickBehavior.linkTemplate],
   );
   const validationSchema = useMemo(getValidationSchema, []);
+
   const handleSubmit = useCallback(
     ({ linkTemplate }: CustomURLFormValues) => {
       updateSettings({ ...clickBehavior, linkTemplate });
