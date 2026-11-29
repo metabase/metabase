@@ -48,6 +48,7 @@ import { AgentToolCallPart } from "./MetabotAgentToolCallPart";
 import { MetabotChainOfThought } from "./MetabotChainOfThought";
 import Styles from "./MetabotChat.module.css";
 import { MetabotFeedbackModal } from "./MetabotFeedbackModal";
+import { MetabotReplyDuration } from "./MetabotReplyDuration";
 import { MetabotResponseLoader } from "./MetabotResponseLoader";
 
 const isUserVisibleDataPart = (part: MetabotDataPart): boolean =>
@@ -452,10 +453,21 @@ export const AgentMessage = ({
     : message.parts.filter(isUserVisiblePart);
   // the action bar belongs on the reply's final rendered content, and only once
   // the reply has stopped growing
-  const actionsIndex =
-    isStreaming || hideActions
-      ? -1
-      : visibleParts.findLastIndex((part) => !isChainOfThoughtMessage(part));
+  const lastContentIndex = visibleParts.findLastIndex(
+    (part) => !isChainOfThoughtMessage(part),
+  );
+  const actionsIndex = isStreaming || hideActions ? -1 : lastContentIndex;
+
+  // one duration per reply, from the server; the conversation monitor shows its
+  // own timing, and a stopped reply has no end the server reported
+  const hidesDuration =
+    isStreaming || readonly || message.status.type === "aborted";
+  const shownElapsedMs = hidesDuration ? undefined : message.elapsedMs;
+  const showDuration = shownElapsedMs != null;
+  const duration = shownElapsedMs != null && (
+    <MetabotReplyDuration elapsedMs={shownElapsedMs} />
+  );
+  const durationIndex = showDuration ? lastContentIndex : -1;
 
   const actions = (
     <MessageActions
@@ -484,6 +496,12 @@ export const AgentMessage = ({
     message.status.type !== "done" &&
     message.status.type !== "streaming" &&
     !(message.status.type === "in_progress" && visibleParts.length > 0);
+  // a reply with no text or data part still gets its duration, unless nothing
+  // of it shows at all
+  const showLoneDuration =
+    showDuration &&
+    durationIndex === -1 &&
+    (visibleParts.length > 0 || needsStatusRow);
   const showActionsInStatusRow =
     needsStatusRow && !isStreaming && !hideActions && actionsIndex === -1;
 
@@ -512,10 +530,16 @@ export const AgentMessage = ({
               size={size}
               chartsAsLinks={chartsAsLinks}
             />
+            {index === durationIndex && duration}
             {index === actionsIndex && actions}
           </PartContainer>
         </Fragment>
       ))}
+      {showLoneDuration && (
+        <PartContainer chatRole="agent" data-testid="metabot-chat-message">
+          {duration}
+        </PartContainer>
+      )}
       {needsStatusRow && (
         <>
           {renderPartAside?.(message)}

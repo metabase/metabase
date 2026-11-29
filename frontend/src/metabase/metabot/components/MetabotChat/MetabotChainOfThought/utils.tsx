@@ -16,7 +16,6 @@ import {
 import { isNotNull } from "metabase/utils/types";
 
 import {
-  REASONING_EXACT_THRESHOLD_MS,
   RESOURCE_TOOL_NAME,
   SAVE_ENTITY_TOOL_NAME,
   SEARCH_TOOL_NAME,
@@ -218,54 +217,7 @@ export const soleReasoningStep = (
   return items.length === 1 && only.kind === "reasoning" ? only.step : null;
 };
 
-const exactSeconds = (durationMs: number | undefined): number | null =>
-  durationMs != null && durationMs >= REASONING_EXACT_THRESHOLD_MS
-    ? Math.round(durationMs / 1000)
-    : null;
+export const settledReasoningLabel = (): string => t`Thought about it`;
 
-const formatDuration = (totalSeconds: number): string => {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  if (minutes === 0) {
-    return ngettext(msgid`${seconds} second`, `${seconds} seconds`, seconds);
-  } else if (seconds === 0) {
-    return ngettext(msgid`${minutes} minute`, `${minutes} minutes`, minutes);
-  } else if (seconds === 1) {
-    return ngettext(
-      msgid`${minutes} minute ${seconds} second`,
-      `${minutes} minutes ${seconds} second`,
-      minutes,
-    );
-  } else {
-    return ngettext(
-      msgid`${minutes} minute ${seconds} seconds`,
-      `${minutes} minutes ${seconds} seconds`,
-      minutes,
-    );
-  }
-};
-
-const thoughtFor = (seconds: number) =>
-  t`Thought for ${formatDuration(seconds)}`;
-
-const workedFor = (seconds: number) => t`Worked for ${formatDuration(seconds)}`;
-
-export const reasoningLabel = (durationMs: number | undefined): string => {
-  const seconds = exactSeconds(durationMs);
-  return seconds == null ? t`Thought briefly` : thoughtFor(seconds);
-};
-
-export const settledHeader = (
-  durationMs: number | undefined,
-  thinkingOnly: boolean,
-): string => {
-  if (durationMs == null) {
-    return thinkingOnly ? t`Thought about it` : t`Worked on it`;
-  }
-  if (thinkingOnly) {
-    return reasoningLabel(durationMs);
-  }
-  const seconds = exactSeconds(durationMs);
-  return seconds == null ? t`Worked briefly` : workedFor(seconds);
-};
+export const settledHeader = (thinkingOnly: boolean): string =>
+  thinkingOnly ? settledReasoningLabel() : t`Worked on it`;

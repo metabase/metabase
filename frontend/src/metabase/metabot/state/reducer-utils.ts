@@ -114,24 +114,11 @@ const isOpenChain = (
 const activeChain = (convo: WritableDraft<MetabotConversationState>) =>
   openAgentMessage(convo).parts.findLast(isOpenChain);
 
-const stampChainSpan = (
-  chain: WritableDraft<MetabotAgentChainOfThoughtMessage>,
-  nowMs?: number,
-) => {
-  if (nowMs == null) {
-    return;
-  }
-  chain.startedAtMs ??= nowMs;
-  chain.endedAtMs = nowMs;
-};
-
 export const ensureChain = (
   convo: WritableDraft<MetabotConversationState>,
-  nowMs?: number,
 ): WritableDraft<MetabotAgentChainOfThoughtMessage> => {
   const existing = activeChain(convo);
   if (existing) {
-    stampChainSpan(existing, nowMs);
     return existing;
   }
   const chain: WritableDraft<MetabotAgentChainOfThoughtMessage> = {
@@ -140,8 +127,6 @@ export const ensureChain = (
     type: "chain_of_thought",
     steps: [],
     finished: false,
-    startedAtMs: nowMs,
-    endedAtMs: nowMs,
   };
   openAgentMessage(convo).parts.push(chain);
   return chain;
@@ -157,55 +142,40 @@ const dropChain = (
 
 export const startChainReasoning = (
   convo: WritableDraft<MetabotConversationState>,
-  nowMs?: number,
 ) => {
-  ensureChain(convo, nowMs).steps.push({
-    kind: "reasoning",
-    text: "",
-    startedAtMs: nowMs,
-  });
+  ensureChain(convo).steps.push({ kind: "reasoning", text: "" });
 };
 
 export const appendChainReasoning = (
   convo: WritableDraft<MetabotConversationState>,
   text: string,
-  nowMs?: number,
 ) => {
-  const chain = ensureChain(convo, nowMs);
+  const chain = ensureChain(convo);
   const last = chain.steps.at(-1);
   if (last?.kind === "reasoning") {
     last.text += text;
   } else {
-    chain.steps.push({ kind: "reasoning", text, startedAtMs: nowMs });
+    chain.steps.push({ kind: "reasoning", text });
   }
 };
 
 export const addChainTool = (
   convo: WritableDraft<MetabotConversationState>,
-  {
-    id,
-    name,
-    title,
-    nowMs,
-  }: { id: string; name: string; title?: string; nowMs?: number },
+  { id, name, title }: { id: string; name: string; title?: string },
 ) => {
   const existing = findChainToolStep(convo, id);
   if (!existing) {
-    ensureChain(convo, nowMs).steps.push({
+    ensureChain(convo).steps.push({
       kind: "tool",
       id,
       name,
       title,
       status: "started",
-      startedAtMs: nowMs,
     });
     return;
   }
   if (title) {
     existing.step.title = title;
-  }
-  if (!existing.chain.finished) {
-    stampChainSpan(existing.chain, nowMs);
   }
 };
 
@@ -251,31 +221,20 @@ export const setChainToolTitle = (
 export const endChainTool = (
   convo: WritableDraft<MetabotConversationState>,
   id: string,
-  nowMs?: number,
   isError?: boolean,
 ) => {
   const found = findChainToolStep(convo, id);
-  if (!found) {
-    return;
-  }
-  found.step.status = isError ? "errored" : "ended";
-  if (!found.chain.finished && nowMs != null) {
-    found.chain.endedAtMs = nowMs;
+  if (found) {
+    found.step.status = isError ? "errored" : "ended";
   }
 };
 
-export const closeChain = (
-  convo: WritableDraft<MetabotConversationState>,
-  nowMs?: number,
-) => {
+export const closeChain = (convo: WritableDraft<MetabotConversationState>) => {
   const chain = activeChain(convo);
   if (chain && chain.steps.length === 0) {
     dropChain(convo, chain.id);
   } else if (chain) {
     chain.finished = true;
-    if (nowMs != null) {
-      chain.endedAtMs = nowMs;
-    }
   }
 };
 
