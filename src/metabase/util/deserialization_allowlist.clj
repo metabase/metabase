@@ -57,6 +57,11 @@
                      (on-reject n))
                    ObjectInputFilter$Status/REJECTED))))))))))
 
+(def refusal-reason
+  "The reason in the `InvalidClassException` that [[read-object]] throws for a class outside the allow-list.
+  The exception's message is the class name, a semicolon and a space, then this."
+  "not in the deserialization allow-list")
+
 (defn read-object
   "Read one object from `in` through an [[allow-list-filter]] of `allowed-prefixes`, closing the stream.
   A class outside the allow-list throws `InvalidClassException`, naming that class, rather than being
@@ -73,7 +78,7 @@
         (catch InvalidClassException e
           ;; The JDK's own message says only "filter status: REJECTED".
           (throw (if-let [class-name @rejected]
-                   (doto (InvalidClassException. ^String class-name "not in the deserialization allow-list")
+                   (doto (InvalidClassException. ^String class-name refusal-reason)
                      (.initCause e))
                    e)))))))
 

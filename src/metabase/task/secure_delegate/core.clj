@@ -113,9 +113,19 @@
         (getBinaryStream [_] (ByteArrayInputStream. bs))))
     (^bytes getBytes [_ ^String _col] bs)))
 
+(defn- allow-list-refusal-of-probe?
+  "Whether `e` is the allow-list's own refusal of the probe's class, as [[deserialization-allowlist/read-object]]
+  throws it."
+  [e]
+  ;; A JVM-wide serialization filter also throws `InvalidClassException`, with \"filter status: REJECTED\", and it
+  ;; may refuse the probe while letting other unlisted classes through.
+  (and (instance? InvalidClassException e)
+       (= (str "java.net.URI; " deserialization-allowlist/refusal-reason) (ex-message e))))
+
 (defn- class-refuses-unlisted-classes?
-  "Whether a new instance of `klass`, a `DriverDelegate`, refuses a class outside the allow-list when it reads a BLOB.
-  False when it reads that class, or cannot be built or called."
+  "Whether a new instance of `klass`, a `DriverDelegate`, refuses a class outside the allow-list through
+  [[deserialization-allowlist/read-object]] when it reads a BLOB.
+  False when it reads that class, refuses it some other way, or cannot be built or called."
   [^Class klass]
   ;; Asked of the delegate's behaviour rather than of where its method is declared: an override that calls Quartz's
   ;; own read, or reads with a bare stream, declares the method too.
@@ -124,7 +134,7 @@
       (.invoke (blob-reader-method klass) delegate (object-array [(probe-result-set @unlisted-probe-bytes) "probe"]))
       false)
     (catch InvocationTargetException e
-      (instance? InvalidClassException (.getCause e)))
+      (allow-list-refusal-of-probe? (.getCause e)))
     (catch Exception _
       false)))
 
