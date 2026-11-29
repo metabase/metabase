@@ -63,7 +63,7 @@
 (mu/defn create-metabot-prompts! :- [:sequential ::metabot.schema/metabot-prompt]
   "Insert the MetabotPrompt `rows`, each with the type of its Card as its model, in one transaction and return the
   inserted prompts.
-  Throws a 400 when a row has no Card, or its Card does not exist or is not of the default worktree."
+  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.create]]
   (mdb/create-batched! :model/MetabotPrompt rows {:before-create add-prompt-models}))
 
