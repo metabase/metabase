@@ -5,11 +5,13 @@ import { t } from "ttag";
 import { getErrorStatus } from "metabase/api/client/errors";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { useMetadataToasts } from "metabase/common/hooks";
+import AttributesS from "metabase/data-studio/data-model/pages/DataModel/TableSection/TableAttributes.module.css";
+import { TableSectionGroup } from "metabase/data-studio/data-model/pages/DataModel/TableSection/TableSectionGroup";
 import {
   ActionIcon,
-  Box,
   Button,
   Checkbox,
+  FixedSizeIcon,
   Group,
   Icon,
   List,
@@ -18,6 +20,7 @@ import {
   Stack,
   Text,
   TextInput,
+  rem,
 } from "metabase/ui";
 import {
   useCreateConformanceDeclarationMutation,
@@ -181,74 +184,88 @@ export function GroupingModal({
     onSaved(result.data);
   };
 
+  const rowProps = {
+    className: AttributesS.gridLabelInput,
+    classNames: { input: AttributesS.input, label: AttributesS.label },
+  };
+
+  // the same parts as the table details of Data Studio: titled cards, and rows with the label left of the control
   return (
     <Modal
+      density="relaxed"
       title={getModalTitle(kind, isEditing)}
       opened
-      size="lg"
+      size={rem(560)}
       onClose={onClose}
     >
-      <Stack gap="xl" mt="sm" data-testid="grouping-form">
-        <TextInput
-          label={t`Name`}
-          value={name}
-          onChange={(event) => setNameInput(event.target.value)}
-          data-autofocus
-        />
-
-        <Stack gap="xs">
-          <Text fw="bold">{kind === "PARTITION" ? t`Tables` : t`Schemas`}</Text>
+      <Stack gap="lg" data-testid="grouping-form">
+        <TableSectionGroup
+          title={kind === "PARTITION" ? t`Tables` : t`Schemas`}
+        >
           <MemberList
+            kind={kind}
             members={members}
             canRemove={memberKeys.length > MIN_MEMBER_COUNT}
             onRemove={handleRemoveMember}
           />
-        </Stack>
+          {kind === "SHARD" && preview?.tables != null && (
+            <ShardTablesSummary preview={preview} />
+          )}
+        </TableSectionGroup>
 
-        <TextInput
-          label={kind === "PARTITION" ? t`Name pattern` : t`Schema pattern`}
-          description={
-            kind === "PARTITION"
-              ? t`A table name with one placeholder: {DATE}, {YYYY_MM}, {NUM} or {KEY}.`
-              : t`A schema name with one *.`
-          }
-          value={pattern}
-          rightSection={
-            preview?.key_kind != null ? (
-              <Text
-                c="text-secondary"
-                size="sm"
-                w="100%"
-                pr="md"
-                ta="right"
-                data-testid="key-kind"
-              >
-                {getKeyKindLabel(preview.key_kind)}
-              </Text>
-            ) : null
-          }
-          rightSectionWidth={96}
-          onChange={(event) => setPatternInput(event.target.value)}
-        />
+        <TableSectionGroup title={t`Grouping`}>
+          <div className={AttributesS.container}>
+            <TextInput
+              {...rowProps}
+              label={t`Name`}
+              value={name}
+              onChange={(event) => setNameInput(event.target.value)}
+              data-autofocus
+            />
+            <TextInput
+              {...rowProps}
+              label={kind === "PARTITION" ? t`Name pattern` : t`Schema pattern`}
+              value={pattern}
+              onChange={(event) => setPatternInput(event.target.value)}
+            />
+            <Select
+              {...rowProps}
+              label={
+                kind === "PARTITION" ? t`Sample partition` : t`Sample shard`
+              }
+              data={sampleOptions}
+              value={sampleKey}
+              onChange={setSampleKeyInput}
+            />
+          </div>
 
-        <Checkbox
-          label={getAutoAddLabel(kind, matchCount)}
-          checked={autoAdd}
-          disabled={pattern.trim() === ""}
-          onChange={(event) => setAutoAddInput(event.target.checked)}
-        />
+          <Stack gap="xs">
+            <Text c="text-secondary" size="sm">
+              {kind === "PARTITION"
+                ? t`The pattern is a table name with one placeholder: {DATE}, {YYYY_MM}, {NUM} or {KEY}.`
+                : t`The pattern is a schema name with one *.`}
+              {preview?.key_kind != null && (
+                <>
+                  {" "}
+                  {t`Key:`}{" "}
+                  <strong data-testid="key-kind">
+                    {getKeyKindLabel(preview.key_kind)}
+                  </strong>
+                </>
+              )}
+            </Text>
+            <Text c="text-secondary" size="sm">
+              {t`Sync reads the columns and values of the sample.`}
+            </Text>
+          </Stack>
 
-        <Select
-          label={kind === "PARTITION" ? t`Sample partition` : t`Sample shard`}
-          description={t`Sync reads the columns and values of this one.`}
-          data={sampleOptions}
-          value={sampleKey}
-          onChange={setSampleKeyInput}
-        />
-
-        {kind === "SHARD" && preview?.tables != null && (
-          <ShardTablesSummary preview={preview} />
-        )}
+          <Checkbox
+            label={getAutoAddLabel(kind, matchCount)}
+            checked={autoAdd}
+            disabled={pattern.trim() === ""}
+            onChange={(event) => setAutoAddInput(event.target.checked)}
+          />
+        </TableSectionGroup>
 
         {errors.length > 0 && (
           <Stack gap="xs" data-testid="grouping-errors">
@@ -259,15 +276,13 @@ export function GroupingModal({
             ))}
           </Stack>
         )}
+        {saveError != null && (
+          <Text c="feedback-negative" data-testid="grouping-save-error">
+            {saveError}
+          </Text>
+        )}
 
-        <Group>
-          <Box flex={1}>
-            {saveError != null && (
-              <Text c="feedback-negative" data-testid="grouping-save-error">
-                {saveError}
-              </Text>
-            )}
-          </Box>
+        <Group justify="flex-end">
           <Button onClick={onClose}>{t`Cancel`}</Button>
           <Button
             variant="filled"
@@ -284,21 +299,28 @@ export function GroupingModal({
 }
 
 type MemberListProps = {
+  kind: ConformanceDeclarationKind;
   members: ConformanceDeclarationPreviewMember[];
   canRemove: boolean;
   onRemove: (key: MemberKey) => void;
 };
 
-function MemberList({ members, canRemove, onRemove }: MemberListProps) {
+function MemberList({ kind, members, canRemove, onRemove }: MemberListProps) {
   return (
-    <Stack gap="sm" data-testid="grouping-members">
+    <Stack gap="md" data-testid="grouping-members">
       {members.map((member) => {
         const key = getMemberKey(member);
         const label = getMemberLabel(member);
         return (
           <Stack key={key} gap={2} data-testid="grouping-member">
             <Group justify="space-between" wrap="nowrap">
-              <Text data-testid="grouping-member-name">{label}</Text>
+              <Group gap="sm" wrap="nowrap" miw={0}>
+                <FixedSizeIcon
+                  name={kind === "PARTITION" ? "table2" : "folder"}
+                  c="core-brand"
+                />
+                <Text data-testid="grouping-member-name">{label}</Text>
+              </Group>
               <ActionIcon
                 aria-label={t`Remove ${label}`}
                 disabled={!canRemove}
@@ -310,9 +332,11 @@ function MemberList({ members, canRemove, onRemove }: MemberListProps) {
               </ActionIcon>
             </Group>
             {!member.same_columns && (
-              <Stack gap={2} pl="md">
+              <Stack gap={2} pl="xl">
                 <Text c="text-secondary" size="sm">
-                  {t`Its columns differ, so it stays out of the group.`}
+                  {kind === "PARTITION"
+                    ? t`Its columns differ, so it stays out of the group.`
+                    : t`Its tables differ, so it stays out of the group.`}
                 </Text>
                 <List size="sm" c="text-secondary">
                   {member.differences.map((difference) => (
@@ -337,7 +361,7 @@ function ShardTablesSummary({
   const differentTables = tables.filter((table) => !table.same_columns);
   return (
     <Stack gap={2} data-testid="shard-tables-summary">
-      <Text>
+      <Text c="text-secondary" size="sm">
         {getShardTablesSummary(
           tables.length - differentTables.length,
           differentTables.length,
