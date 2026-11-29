@@ -29,7 +29,7 @@
   [prompt]
   (let [changes (t2/changes prompt)]
     (when (and (contains? changes :model) (not (contains? changes :card_id)))
-      (throw (ex-info (tru "The model of a suggested prompt follows the type of its Card; change the Card instead.") {:status-code 400})))
+      (throw (ex-info (tru "The model of a suggested prompt is set from its Card; set its Card instead.") {:status-code 400})))
     prompt))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
@@ -51,7 +51,7 @@
     (throw (ex-info (tru "A suggested prompt needs a Card.") {:status-code 400})))
   (when-let [card-ids (seq (keep :card_id rows))]
     (when-not (metabot.db/default-worktree-cards-exist? card-ids)
-      (throw (ex-info (tru "A suggested prompt can only use a Card of the default worktree.") {:status-code 400})))))
+      (throw (ex-info (tru "A suggested prompt can only use an existing Card of the default worktree.") {:status-code 400})))))
 
 (defn- add-prompt-models
   "The MetabotPrompt `rows`, each with the type of its Card as its model, after [[check-prompt-cards]]."
@@ -68,14 +68,11 @@
   (mdb/create-batched! :model/MetabotPrompt rows {:before-create add-prompt-models}))
 
 (defn- prepare-prompt-updates
-  "The `rows` of the prompts of `id->stored`, the id of a MetabotPrompt and the columns to set, without any `:model`
-  of their own.
-  A row that sets `:card_id` carries the stored model when it is the stored Card, and the Card's type otherwise."
+  "The `rows` of the prompts of `id->stored`, each with the model [[update-metabot-prompts!]] gives it."
   [rows id->stored]
   (check-prompt-cards rows)
-  ;; The write function is the only author of the model, as on create. A SerDes import sends the changed columns only,
-  ;; and its exported model can differ from the derived one; the before-update hook refuses a change of model
-  ;; without a change of Card.
+  ;; A SerDes import sends the changed columns only, and its exported model can differ from the derived one; the
+  ;; before-update hook refuses a change of model without a change of Card.
   (let [rows       (filterv (comp id->stored :id) rows)
         stored?    (fn [{:keys [id card_id]}] (= card_id (:card_id (id->stored id))))
         card-types (card-types-of (keep #(when-not (stored? %) (:card_id %)) (filter :card_id rows)))]
