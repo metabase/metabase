@@ -492,11 +492,11 @@ describe(
       });
     });
 
-    describe("Readonly access for data analysts", () => {
-      it("should show segments read-only and block segment creation for non-admin", () => {
+    describe("Write access for data analysts", () => {
+      it("should let a data analyst edit segments and open the creation form", () => {
         createTestSegment({
-          name: "Readonly Detail Segment",
-          description: "Test description for readonly",
+          name: "Analyst Detail Segment",
+          description: "Test description for analyst",
         });
 
         H.setUserAsAnalyst(NODATA_USER_ID);
@@ -504,39 +504,43 @@ describe(
 
         cy.log("verify segment is visible in list");
         visitDataStudioSegments(ORDERS_ID);
-        SegmentList.getSegment("Readonly Detail Segment")
+        SegmentList.getSegment("Analyst Detail Segment")
           .scrollIntoView()
           .should("be.visible");
 
-        cy.log("verify New segment button is not visible");
+        cy.log("verify New segment button is visible");
         SegmentList.get()
           .findByRole("link", { name: /New segment/i })
-          .should("not.exist");
+          .should("be.visible");
 
         cy.get<number>("@segmentId").then((segmentId) => {
           visitDataModelSegment(ORDERS_ID, segmentId);
         });
 
-        cy.log("verify segment name input is disabled");
+        cy.log("update segment name as a data analyst");
         SegmentEditor.get()
-          .findByDisplayValue("Readonly Detail Segment")
-          .should("be.disabled");
-
-        cy.log("verify description is displayed as plain text");
-        SegmentEditor.get().findByText("Description").should("be.visible");
+          .findByDisplayValue("Analyst Detail Segment")
+          .click()
+          .type(" Updated{enter}");
+        cy.wait("@updateSegment");
         SegmentEditor.get()
-          .findByText("Test description for readonly")
+          .findByDisplayValue("Analyst Detail Segment Updated")
           .should("be.visible");
+
+        SegmentEditor.getDescriptionInput().should(
+          "have.value",
+          "Test description for analyst",
+        );
 
         cy.log("verify filter is shown");
         SegmentEditor.get()
           .findByText(/Total is less than 100/i)
           .should("be.visible");
 
-        cy.log("verify Remove segment option is hidden in actions menu");
+        cy.log("verify Remove segment option is available in actions menu");
         SegmentEditor.getActionsButton().click();
         H.popover().findByText("Preview").should("be.visible");
-        H.popover().findByText("Remove segment").should("not.exist");
+        H.popover().findByText("Remove segment").should("be.visible");
         cy.realPress("Escape");
 
         cy.log("verify revision history is still accessible");
@@ -547,11 +551,13 @@ describe(
             .should("be.visible");
         });
 
-        cy.log("verify direct navigation to new segment page is blocked");
+        cy.log("verify direct navigation to new segment page is allowed");
         cy.visit(
           `/data-studio/data/database/${SAMPLE_DB_ID}/schema/${SAMPLE_DB_SCHEMA_ID}/table/${ORDERS_ID}/segments/new`,
         );
-        cy.url().should("include", "/unauthorized");
+        SegmentEditor.getNameInput()
+          .should("be.visible")
+          .and("not.be.disabled");
       });
     });
   },
