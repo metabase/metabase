@@ -1,7 +1,8 @@
 import { type MouseEvent, useState } from "react";
 
+import { Link } from "metabase/router";
 import { Menu } from "metabase/ui";
-import * as Urls from "metabase/urls";
+import { hasModifierKeys } from "metabase/utils/keyboard";
 
 const HREF_PLACEHOLDER = "#";
 
@@ -23,19 +24,20 @@ export const DashCardSeriesMenuItem = ({
   }
 
   const handleUpdateHref = () => {
-    const url = getHref();
-    setHref(url && Urls.getSubpathSafeUrl(url));
+    setHref(getHref());
   };
 
   const handleClick = (event: MouseEvent) => {
-    event.preventDefault();
-    onOpen();
+    if (event.button === 0 && !hasModifierKeys(event)) {
+      event.preventDefault();
+      onOpen();
+    }
   };
 
   return (
     <Menu.Item
-      component="a"
-      href={href}
+      component={Link}
+      to={href ?? HREF_PLACEHOLDER}
       onClick={handleClick}
       onFocus={handleUpdateHref}
       onMouseEnter={handleUpdateHref}
