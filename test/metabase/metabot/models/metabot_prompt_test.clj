@@ -33,6 +33,10 @@
           (testing "an update without a Card is refused as invalid input"
             (is (=? {:type :metabase.util.malli.fn/invalid-input}
                     (try (metabot-prompt/update-metabot-prompts! [{:id id, :card_id nil}])
+                         (catch clojure.lang.ExceptionInfo e (ex-data e))))))
+          (testing "an update without a Card is a 400 where schemas are not checked"
+            (is (=? {:status-code 400}
+                    (try (#'metabot-prompt/check-prompt-cards [{:id id, :card_id nil}])
                          (catch clojure.lang.ExceptionInfo e (ex-data e)))))
             (is (= model-id (t2/select-one-fn :card_id :model/MetabotPrompt :id id))))
           (testing "a direct write of the model alone is a 400"
