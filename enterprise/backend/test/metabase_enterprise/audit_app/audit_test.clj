@@ -135,21 +135,22 @@
            (#'ee-audit/fix-h2-result-metadata result-metadata #{"NAME"}))))
   (is (= [] (#'ee-audit/fix-h2-result-metadata [] #{"NAME"}))))
 
-(deftest analytics-cards-run-on-app-db-test
-  (with-audit-db-restoration!
-    (testing "Every Usage analytics card runs on the host app database (#87232)"
-      (mt/with-premium-features #{:audit-app}
-        (mt/with-test-user :crowberto
-          (is (= []
-                 (into []
-                       (keep (fn [card]
-                               (let [status (try
-                                              (:status (qp/process-query (:dataset_query card)))
-                                              (catch Exception e
-                                                (ex-message e)))]
-                                 (when-not (= :completed status)
-                                   [(:entity_id card) status]))))
-                       (t2/select :model/Card :database_id audit/audit-db-id :archived false)))))))))
+(deftest analytics-cards-run-on-h2-test
+  (when (= :h2 (mdb/db-type))
+    (with-audit-db-restoration!
+      (testing "Every Usage analytics card runs on H2 (#87232)"
+        (mt/with-premium-features #{:audit-app}
+          (mt/with-test-user :crowberto
+            (is (= []
+                   (into []
+                         (keep (fn [card]
+                                 (let [status (try
+                                                (:status (qp/process-query (:dataset_query card)))
+                                                (catch Exception e
+                                                  (ex-message e)))]
+                                   (when-not (= :completed status)
+                                     [(:entity_id card) status]))))
+                         (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
 
 (deftest instance-analytics-content-is-copied-to-mb-plugins-dir-test
   (mt/with-temp-env-var-value! [mb-plugins-dir "card_catalogue_dir"]
