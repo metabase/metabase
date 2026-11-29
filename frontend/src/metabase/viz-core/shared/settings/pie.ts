@@ -182,12 +182,14 @@ export function getColors(
   // pie.colors is the legacy setting for colors
   if (currentSettings["pie.colors"]) {
     existingColorMapping = Object.fromEntries(
-      Object.entries(currentSettings["pie.colors"]).map(([key, value]) => [
-        // Historically we used String(dimensionValue) in the `pie.colors` setting instead of `getKeyFromDimensionValue`
-        // For compatibility with old charts, we'll transform the strings "null" and "undefined" into NULL_DIMENSION_KEY
-        key === "null" || key === "undefined" ? NULL_DIMENSION_KEY : key,
-        getHexColor(value),
-      ]),
+      Object.entries(currentSettings["pie.colors"])
+        .map(([key, value]): [string, string | undefined] => [
+          // Historically we used String(dimensionValue) in the `pie.colors` setting instead of `getKeyFromDimensionValue`
+          // For compatibility with old charts, we'll transform the strings "null" and "undefined" into NULL_DIMENSION_KEY
+          key === "null" || key === "undefined" ? NULL_DIMENSION_KEY : key,
+          getHexColor(value),
+        ])
+        .filter((entry): entry is [string, string] => entry[1] != null),
     );
   }
 
@@ -195,9 +197,10 @@ export function getColors(
   if (currentSettings["pie.rows"]) {
     for (const row of currentSettings["pie.rows"]) {
       if (!row.defaultColor && row.color) {
-        existingColorMapping[row.key] = getHexColor(
-          getChartColor(row.color, row.color_name),
-        );
+        const hexColor = getHexColor(getChartColor(row.color, row.color_name));
+        if (hexColor != null) {
+          existingColorMapping[row.key] = hexColor;
+        }
       }
     }
   }
@@ -222,16 +225,18 @@ export function getColors(
     ),
   );
   return Object.fromEntries(
-    Object.entries(colors).map(([key, value]) => [
-      fromColorKey(key),
-      getHexColor(value),
-    ]),
+    Object.entries(colors)
+      .map(([key, value]): [string, string | undefined] => [
+        fromColorKey(key),
+        getHexColor(value),
+      ])
+      .filter((entry): entry is [string, string] => entry[1] != null),
   );
 }
 
 function getColor(colors: Record<string, string>, key: string) {
   // fallback in case a key isn't present so the viz doesn't crash (metabase#81868)
-  return colors[key] ?? getHexColor(color("text-secondary"));
+  return colors[key] ?? color("text-secondary");
 }
 
 export function getPieRows(
