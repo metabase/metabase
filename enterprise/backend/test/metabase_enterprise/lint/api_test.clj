@@ -572,9 +572,9 @@
   (testing "POST /api/ee/lint doesn't warn on content of a database whose driver can't run tests"
     (with-testing-features
       (mt/with-temp [:model/Card model {:type :model :dataset_query (deps.test/table-query :orders)}]
-        (let [features driver.u/features]
-          (with-redefs [driver.u/features (fn [driver database]
-                                            (disj (features driver database) :transforms/testing))]
+        (let [features (mt/original-fn #'driver.u/features)]
+          (mt/with-dynamic-fn-redefs [driver.u/features (fn [driver database]
+                                                          (disj (features driver database) :transforms/testing))]
             (is (not (contains? (warned-entity-ids (lint-report)) (:entity_id model))))))))))
 
 (deftest ^:synchronized untested-content-needs-testing-feature-test
