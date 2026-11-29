@@ -1,5 +1,5 @@
 import { useDisclosure } from "@mantine/hooks";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 import * as Yup from "yup";
 
@@ -23,11 +23,6 @@ import { SidebarItem } from "../SidebarItem";
 import { CustomLinkText } from "./CustomLinkText";
 import { ValuesYouCanReference } from "./ValuesYouCanReference";
 
-const getFormSchema = () =>
-  Yup.object({
-    linkTemplate: Yup.string().required(t`URL is required`),
-  });
-
 interface Props {
   dashcard: DashboardCard;
   clickBehavior: ArbitraryCustomDestinationClickBehavior;
@@ -44,14 +39,6 @@ export function CustomURLPicker({
   const hasLinkTemplate = !!clickBehavior.linkTemplate;
   const [modalOpened, { open: openModal, close: closeModal }] =
     useDisclosure(!hasLinkTemplate);
-  const handleSubmit = useCallback(
-    ({ linkTemplate }: { linkTemplate: string }) => {
-      updateSettings({ ...clickBehavior, linkTemplate });
-      closeModal();
-    },
-    [clickBehavior, closeModal, updateSettings],
-  );
-
   const handleReset = useCallback(() => {
     updateSettings({
       type: clickBehavior.type,
@@ -90,39 +77,87 @@ export function CustomURLPicker({
         title={t`Enter a URL to link to`}
         size="lg"
       >
-        <FormProvider
-          initialValues={{ linkTemplate: clickBehavior.linkTemplate ?? "" }}
-          validationSchema={getFormSchema()}
-          onSubmit={handleSubmit}
-        >
-          <Form>
-            <Stack gap="xl">
-              <Text>
-                {t`You can insert the value of a column or dashboard filter using its name, like this: {{some_column}}`}
-              </Text>
-              <FormTextInput
-                data-autofocus
-                name="linkTemplate"
-                aria-label={t`URL`}
-                placeholder={t`e.g. http://acme.com/id/\{\{user_id\}\}`}
-              />
-              {hasColumnLevelClickBehavior(dashcard) && (
-                <CustomLinkText
-                  updateSettings={updateSettings}
-                  clickBehavior={clickBehavior}
-                />
-              )}
-              <ValuesYouCanReference
-                dashcard={dashcard}
-                parameters={parameters}
-              />
-            </Stack>
-            <Modal.Footer>
-              <FormSubmitButton variant="filled" label={t`Done`} />
-            </Modal.Footer>
-          </Form>
-        </FormProvider>
+        <CustomURLForm
+          clickBehavior={clickBehavior}
+          updateSettings={updateSettings}
+          dashcard={dashcard}
+          parameters={parameters}
+          onClose={closeModal}
+        />
       </Modal>
     </>
   );
+}
+
+interface CustomURLFormValues {
+  linkTemplate: string;
+}
+
+interface CustomURLFormProps extends Props {
+  onClose: () => void;
+}
+
+function CustomURLForm({
+  clickBehavior,
+  updateSettings,
+  dashcard,
+  parameters,
+  onClose,
+}: CustomURLFormProps) {
+  const initialValues = useMemo(
+    () => getInitialValues(clickBehavior.linkTemplate),
+    [clickBehavior.linkTemplate],
+  );
+  const validationSchema = useMemo(getValidationSchema, []);
+  const handleSubmit = useCallback(
+    ({ linkTemplate }: CustomURLFormValues) => {
+      updateSettings({ ...clickBehavior, linkTemplate });
+      onClose();
+    },
+    [clickBehavior, onClose, updateSettings],
+  );
+
+  return (
+    <FormProvider<CustomURLFormValues>
+      initialValues={initialValues}
+      validationSchema={validationSchema}
+      onSubmit={handleSubmit}
+    >
+      <Form>
+        <Stack gap="xl">
+          <Text>
+            {t`You can insert the value of a column or dashboard filter using its name, like this: {{some_column}}`}
+          </Text>
+          <FormTextInput
+            data-autofocus
+            name="linkTemplate"
+            aria-label={t`URL`}
+            placeholder={t`e.g. http://acme.com/id/\{\{user_id\}\}`}
+          />
+          {hasColumnLevelClickBehavior(dashcard) && (
+            <CustomLinkText
+              updateSettings={updateSettings}
+              clickBehavior={clickBehavior}
+            />
+          )}
+          <ValuesYouCanReference dashcard={dashcard} parameters={parameters} />
+        </Stack>
+        <Modal.Footer>
+          <FormSubmitButton variant="filled" label={t`Done`} />
+        </Modal.Footer>
+      </Form>
+    </FormProvider>
+  );
+}
+
+function getInitialValues(
+  linkTemplate: ArbitraryCustomDestinationClickBehavior["linkTemplate"],
+): CustomURLFormValues {
+  return { linkTemplate: linkTemplate ?? "" };
+}
+
+function getValidationSchema(): Yup.SchemaOf<CustomURLFormValues> {
+  return Yup.object({
+    linkTemplate: Yup.string().required(t`URL is required`),
+  });
 }
