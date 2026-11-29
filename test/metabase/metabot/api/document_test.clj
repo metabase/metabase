@@ -38,6 +38,28 @@
                                    :post 200 "metabot/document/generate-content"
                                    {:instructions "Show me sales data"}))))))
 
+(deftest generate-content-turn-event-names-the-prompt-test
+  (testing "a document generation turn has no message row; its agent_turn_finished event carries the prompt fingerprint"
+    (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                       llm-metabot-provider test-provider]
+      (mt/with-dynamic-fn-redefs [openrouter/openrouter
+                                  (fn [_]
+                                    (mut/mock-llm-response
+                                     [{:type :start :id "msg-1"}
+                                      {:type :text :text "No chart available"}]))]
+        (snowplow-test/with-fake-snowplow-collector
+          (mt/user-http-request :crowberto :post 200 "metabot/document/generate-content"
+                                {:instructions "Show me sales data"})
+          (is (=? [{"source"        "document_generate_content"
+                    "event_details" {"prompt_template"         "document-generate-content.selmer"
+                                     "prompt_template_hash"    #"[0-9a-f]{64}"
+                                     "tools_hash"              #"[0-9a-f]{64}"
+                                     "tool_names"              #(and (seq %) (= % (sort %)))
+                                     "has_custom_instructions" false}}]
+                  (->> (snowplow-test/pop-event-data-and-user-id!)
+                       (map :data)
+                       (filter #(= "agent_turn_finished" (get % "event")))))))))))
+
 (deftest generate-content-permission-denied-body-test
   (testing "the 403 body is the plain denial sentence, not a map carrying a stack trace"
     (binding [scope/*current-user-metabot-permissions* {:permission/metabot             :yes

@@ -286,6 +286,21 @@
 ;;; System message
 ;;; ──────────────────────────────────────────────────────────────────
 
+(defn system-prompt-inputs
+  "The inputs of the system prompt for `context`, `profile` and `tools`, see [[prompts/system-prompt-inputs]]. The
+  agent builds them once per turn: [[system-message]] renders the prompt from them, and the prompt fingerprint
+  renders its own variants from the same values."
+  [context profile tools]
+  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
+                          (ctx-fn context))]
+    (prompts/system-prompt-inputs profile profile-context tools (:capabilities context))))
+
+(defn system-message
+  "The system message `{:role \"system\" :content \"...\"}` for the `inputs` that [[system-prompt-inputs]] returns."
+  [inputs]
+  {:role    "system"
+   :content (prompts/render-system-prompt-inputs inputs)})
+
 (defn build-system-message
   "Build system message with templated prompt.
 
@@ -298,12 +313,4 @@
 
   Returns message map with {:role \"system\" :content \"...\"}."
   [context profile tools]
-  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
-                          (ctx-fn context))
-        content         (prompts/build-system-message-content
-                         profile
-                         profile-context
-                         tools
-                         (:capabilities context))]
-    {:role    "system"
-     :content content}))
+  (system-message (system-prompt-inputs context profile tools)))

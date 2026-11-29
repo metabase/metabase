@@ -423,6 +423,14 @@
        (pos-int? window)
        (>= context-tokens window)))
 
+(defn- prompt-fingerprint-columns
+  "The `metabot_message` columns for the prompt fingerprint `fingerprint`."
+  [{:keys [prompt-template prompt-template-hash custom-instructions-hash tools-hash]}]
+  {:prompt_template          prompt-template
+   :prompt_template_hash     prompt-template-hash
+   :custom_instructions_hash custom-instructions-hash
+   :tools_hash               tools-hash})
+
 (defn finalize-assistant-turn!
   "UPDATE the placeholder assistant row created by [[start-turn!]] with the final
   streamed parts.
@@ -465,10 +473,15 @@
      [[replayed-skill-preloads]]).
   - `:finished-at` — when the agent loop ended. A caller that told the client how long the turn took
      passes the time it measured to, so [[elapsed-ms]] of the stored row gives the client the same
-     number again."
+     number again.
+  - `:prompt-fingerprint` — the turn's prompt fingerprint (see
+     [[metabase.metabot.agent.prompt-fingerprint/fingerprint]]), or nil for a turn that
+     failed before the agent built its prompt. Its template name and hashes are stored in
+     the `prompt_template`, `prompt_template_hash`, `custom_instructions_hash` and
+     `tools_hash` columns."
   [assistant-msg-id parts
    & {:keys [profile-id finished? error slack-msg-id channel-id turn-state context-window-tokens context-block
-             full-context? preload-parts finished-at]
+             full-context? preload-parts finished-at prompt-fingerprint]
       :or   {finished? true}}]
   (let [turn-state     (not-empty turn-state)
         usage          (extract-usage parts)
@@ -507,6 +520,8 @@
                                                         :finish_reason  finish-reason
                                                         :error          (safe-encode-error error)}
                                                  turn-state   (assoc :state turn-state)
+                                                 prompt-fingerprint
+                                                 (merge (prompt-fingerprint-columns prompt-fingerprint))
                                                  slack-msg-id (assoc :slack_msg_id slack-msg-id)
                                                  channel-id   (assoc :channel_id channel-id)
                                                  ;; Set only on a full turn, so every other row keeps NULL.
@@ -1080,9 +1095,11 @@
   default. Token usage is zeroed (`total_tokens` 0, `usage` nil) so a fork never
   double-counts tokens in the analytics views. `forked_from_message_id` records
   the source row so the copied prefix can be told apart from messages added after
-  the fork."
+  the fork. The prompt fingerprint columns are copied, so a copied turn still tells
+  which prompt and tools produced it."
   [new-conversation-id user-id {:keys [id data data_version role profile_id ai_proxied finished error state
-                                       context_tokens finish_reason context_window_full]}]
+                                       context_tokens finish_reason context_window_full prompt_template
+                                       prompt_template_hash custom_instructions_hash tools_hash]}]
   (cond-> {:conversation_id        new-conversation-id
            :data                   data
            :data_version           data_version
@@ -1099,7 +1116,11 @@
     (some? error)               (assoc :error error)
     (some? state)               (assoc :state state)
     (some? finish_reason)       (assoc :finish_reason finish_reason)
-    (some? context_window_full) (assoc :context_window_full context_window_full)))
+    (some? context_window_full) (assoc :context_window_full context_window_full)
+    (some? prompt_template)          (assoc :prompt_template prompt_template)
+    (some? prompt_template_hash)     (assoc :prompt_template_hash prompt_template_hash)
+    (some? custom_instructions_hash) (assoc :custom_instructions_hash custom_instructions_hash)
+    (some? tools_hash)               (assoc :tools_hash tools_hash)))
 
 (mu/defn fork-conversation!
   "Fork `conversation-id` at the assistant message identified by `fork-external-id`,
