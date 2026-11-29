@@ -30,8 +30,8 @@
             (metabot-prompt/update-metabot-prompts! [{:id id, :model :metric, :prompt "How many now?"}])
             (is (=? {:model :model, :prompt "How many now?"}
                     (t2/select-one :model/MetabotPrompt :id id))))
-          (testing "an update without a Card is a 400"
-            (is (=? {:status-code 400}
+          (testing "an update without a Card is refused as invalid input"
+            (is (=? {:type :metabase.util.malli.fn/invalid-input}
                     (try (metabot-prompt/update-metabot-prompts! [{:id id, :card_id nil}])
                          (catch clojure.lang.ExceptionInfo e (ex-data e)))))
             (is (= model-id (t2/select-one-fn :card_id :model/MetabotPrompt :id id))))

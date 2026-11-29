@@ -447,7 +447,7 @@
   [:map {:closed true}
    [:id         ms/PositiveInt]
    [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:card_id    {:optional true} [:maybe ::lib.schema.id/card]]
+   [:card_id    {:optional true} ::lib.schema.id/card]
    [:entity_id  {:optional true} [:maybe :string]]
    [:prompt     {:optional true} [:maybe :string]]
    [:created_at {:optional true} [:maybe ms/TemporalInstant]]
