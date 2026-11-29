@@ -1926,7 +1926,7 @@ describe("scenarios > dashboard > parameters", () => {
         H.filterWidget().contains("Category").should("exist");
 
         // Verify we're hiding filters that are not linked to any cards
-        cy.findByText("Count").should("not.exist");
+        H.filterWidget({ name: "Count" }).should("not.exist");
       });
 
       H.editDashboard();
@@ -1959,11 +1959,9 @@ describe("scenarios > dashboard > parameters", () => {
       H.dashboardParameterSidebar().button("Done").click();
 
       cy.log("Remove both inline parameters");
-      H.getDashboardCard(0)
-        .findAllByText("Count")
-        .filter(":visible")
-        .first()
-        .click();
+      H.getDashboardCard(0).within(() => {
+        H.filterWidget({ name: "Count", isEditing: true }).click();
+      });
       H.dashboardParameterSidebar().button("Remove").click();
 
       H.getDashboardCard(0).within(() => {
