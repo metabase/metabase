@@ -405,7 +405,8 @@
    [:prompt_template          {:optional true} [:maybe :string]]
    [:prompt_template_hash     {:optional true} [:maybe :string]]
    [:custom_instructions_hash {:optional true} [:maybe :string]]
-   [:tools_hash               {:optional true} [:maybe :string]]])
+   [:tools_hash               {:optional true} [:maybe :string]]
+   [:system_prompt_hash       {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-message.update
   "What an update of a MetabotMessage takes: its `:id` and the columns to set."
@@ -447,7 +448,30 @@
    [:prompt_template          {:optional true} [:maybe :string]]
    [:prompt_template_hash     {:optional true} [:maybe :string]]
    [:custom_instructions_hash {:optional true} [:maybe :string]]
-   [:tools_hash               {:optional true} [:maybe :string]]])
+   [:tools_hash               {:optional true} [:maybe :string]]
+   [:system_prompt_hash       {:optional true} [:maybe :string]]])
+
+(mr/def ::metabot-prompt-snapshot.kind
+  "What a MetabotPromptSnapshot holds: the system prompt of a turn, the admin's custom instructions, or the tool
+  declarations."
+  [:enum "system_prompt" "custom_instructions" "tools"])
+
+(mr/def ::metabot-prompt-snapshot.create
+  "What storing a MetabotPromptSnapshot takes. `:hash` is the SHA-256 of the row's plain text. The text is in
+  `:encrypted_content` for the custom instructions, and in `:content` for the other kinds."
+  [:map {:closed true}
+   [:kind                                ::metabot-prompt-snapshot.kind]
+   [:hash                                [:re #"^[0-9a-f]{64}$"]]
+   [:content           {:optional true} [:maybe :string]]
+   [:encrypted_content {:optional true} [:maybe :string]]
+   [:created_at                          ms/TemporalInstant]])
+
+(mr/def ::metabot-prompt-snapshot
+  "A MetabotPromptSnapshot as selected from the app DB: every column of `:metabot_prompt_snapshot`."
+  [:merge
+   ::metabot-prompt-snapshot.create
+   [:map {:closed true}
+    [:id ms/PositiveInt]]])
 
 (mr/def ::metabot-prompt
   "A MetabotPrompt as selected from the app DB: every column of `:metabot_prompt`."
