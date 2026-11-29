@@ -57,7 +57,7 @@
                      (on-reject n))
                    ObjectInputFilter$Status/REJECTED))))))))))
 
-(def refusal-reason
+(def ^String refusal-reason
   "The reason in the `InvalidClassException` that [[read-object]] throws for a class outside the allow-list.
   The exception's message is the class name, a semicolon and a space, then this."
   "not in the deserialization allow-list")
