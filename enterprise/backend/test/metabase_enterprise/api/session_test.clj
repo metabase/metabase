@@ -21,6 +21,7 @@
                               :cache-granular-controls
                               :cache-preemptive
                               :config-text-file
+                              :conformance-sync
                               :content-translation
                               :content-verification
                               :data-apps
@@ -79,6 +80,7 @@
             :cache_granular_controls        true
             :cache_preemptive               true
             :config_text_file               true
+            :conformance_sync               true
             :content_translation            true
             :content_verification           true
             :data-apps                      true

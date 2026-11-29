@@ -42,7 +42,6 @@
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses-rest.db :as warehouses-rest.db]
-   [metabase.warehouses-rest.inventory :as warehouses-rest.inventory]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]
@@ -525,78 +524,6 @@
                include_editable_data_model
                remove_inactive
                skip_fields))
-
-;;; ----------------------------------------- GET /api/database/:id/inventory -----------------------------------------
-
-(mr/def ::inventory
-  [:map {:closed true}
-   [:inventory         {:description "The compressed text inventory of the schemas, tables and columns."} :string]
-   [:schemas           {:description "Number of schemas in the inventory."} :int]
-   [:tables            {:description "Number of tables in the inventory."} :int]
-   [:entries           {:description "Number of table lines in the text. One line can stand for many tables."} :int]
-   [:estimated_tokens  {:description "Length of the text in characters, divided by four."} :int]
-   [:signatures_folded {:description "True when column types were left out to fit max-tokens."} :boolean]
-   [:truncated         {:description "True when lines were cut from the end to fit max-tokens."} :boolean]])
-
-(defn- inventory-field-sources
-  "A function from each of `tables` to the id of the Table whose Fields the inventory reads for it.
-
-  Conformance-aware sync puts the Tables with the same columns in a Conformance Group. The Fields of a group are read
-  once, from its Canonical Table, and not once for each Member Table. A Table is read itself when it is in no group,
-  when it or the Canonical Table has a sensitive or retired Field, because those are set for each Table, or when a
-  sandbox of the current user applies to it, because a sandbox hides columns by Field id."
-  [tables]
-  (let [group->canonical (warehouses-rest.db/canonical-table-ids-of-conformance-groups
-                          (into #{} (keep :conformance_group_id) tables))
-        canonical-id     (fn [table] (some-> (:conformance_group_id table) group->canonical))
-        members          (filter #(when-let [id (canonical-id %)] (not= id (:id %))) tables)
-        restricted?      (warehouses-rest.db/table-ids-with-restricted-fields
-                          (into [] (comp (mapcat (juxt :id canonical-id)) (distinct)) members))
-        sandboxed?       (into #{} (map :table_id) (perms/sandboxes-for-user))]
-    (fn [{:keys [id] :as table}]
-      (let [canonical (canonical-id table)]
-        (if (and canonical
-                 (not (restricted? id))
-                 (not (restricted? canonical))
-                 (not (sandboxed? id)))
-          canonical
-          id)))))
-
-(defn- inventory-tables
-  "The Tables of Database `id` that the current user can read, each with the `:fields` the user can see. The Member
-  Tables of a Conformance Group share the Fields read from their Canonical Table; see [[inventory-field-sources]]."
-  [id include-hidden?]
-  (let [tables           (cond->> (mi/readable (warehouses-rest.db/active-tables-for-database id))
-                           (not include-hidden?) (remove :visibility_type)
-                           true                  vec)
-        source-id        (inventory-field-sources tables)
-        table-id->fields (group-by :table_id (warehouses-rest.db/active-top-level-fields-for-tables
-                                              (into [] (comp (map source-id) (distinct)) tables)))]
-    (apply-sandbox-column-filter
-     (for [table tables]
-       (assoc table :fields (get table-id->fields (source-id table) []))))))
-
-(api.macros/defendpoint :get "/:id/inventory" :- ::inventory
-  "A compressed text inventory of the schemas, tables and columns of a `Database`, made to fit in the context window
-  of an LLM. It holds the same structure as `GET /api/database/:id/metadata` in far fewer tokens: tables with the same
-  columns whose names differ only in a number or a date are written as one template, schemas with the same tables
-  are written once, and similar schemas are written as differences from a shared base.
-
-  Only tables the current user can read are included, without sensitive columns. Hidden tables are left out unless
-  `include-hidden=true`.
-
-  When the text is longer than `max-tokens`, column types are left out first (`signatures_folded`), then lines are cut
-  from the end (`truncated`)."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ::lib.schema.id/database]]
-   {:keys [include-hidden max-tokens]}
-   :- [:map {:closed true}
-       [:include-hidden {:default false} [:maybe ms/BooleanValue]]
-       [:max-tokens     {:default warehouses-rest.inventory/default-max-tokens} ms/PositiveInt]]]
-  (let [db (warehouses/get-database id)]
-    (warehouses-rest.inventory/inventory (:name db)
-                                         (inventory-tables id (boolean include-hidden))
-                                         :max-tokens max-tokens)))
 
 ;;; --------------------------------- GET /api/database/:id/autocomplete_suggestions ---------------------------------
 

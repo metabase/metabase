@@ -1097,3 +1097,11 @@
   statement that publishes no event, returning the number updated."
   [count->ids :- [:map-of ms/PositiveInt [:sequential ms/PositiveInt]]]
   (app-db/increment-counts! :model/Table :view_count count->ids))
+
+;;; ------------------------------------------- Table group declarations -------------------------------------------
+
+(mu/defn table-group-declarations-of-databases :- [:sequential ::warehouse-schema.schema/table-group-declaration]
+  "The TableGroupDeclarations of the Databases with `database-ids`, in id order."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select :model/TableGroupDeclaration :db_id [:in %] {:order-by [[:id :asc]]})
+                         database-ids))

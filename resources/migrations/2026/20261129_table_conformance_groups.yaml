@@ -282,3 +282,325 @@ databaseChangeLog:
             referencedColumnNames: id
             constraintName: fk_field_values_source_field_id
             onDelete: SET NULL
+
+  - changeSet:
+      id: cgs4ax
+      author: salsakran
+      comment: Add axis to metabase_table_conformance_group
+      changes:
+        - addColumn:
+            tableName: metabase_table_conformance_group
+            columns:
+              - column:
+                  name: axis
+                  type: varchar(32)
+                  remarks: Why the Tables of the group are copies - PARTITION (date or number shards of one schema) or TENANT (one Table per schema); NULL when sync cannot tell
+
+  - changeSet:
+      id: cgs8fd
+      author: salsakran
+      comment: Add is_shared to metabase_field
+      changes:
+        - addColumn:
+            tableName: metabase_field
+            columns:
+              - column:
+                  name: is_shared
+                  type: ${boolean.type}
+                  remarks: True when a user marked the Field as a Shared Field - one presentation and one list of FieldValues for all Tables of its TENANT group
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: ct8rq2
+      author: salsakran
+      comment: Add metabase_table_close_rule
+      changes:
+        - createTable:
+            tableName: metabase_table_close_rule
+            remarks: Which Tables of the PARTITION Conformance Groups with a Name Template stay open; sync does not read a closed Table
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: db_id
+                  type: int
+                  remarks: The Database of the rule
+                  constraints:
+                    nullable: false
+              - column:
+                  name: name_template
+                  type: varchar(254)
+                  remarks: The Name Template the rule applies to, in every schema, for example events_{DATE}
+                  constraints:
+                    nullable: false
+              - column:
+                  name: mode
+                  type: varchar(32)
+                  remarks: LAST_N (the Tables with the N largest values stay open) or LOOKBACK (the Tables of the last N days or months stay open)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: value
+                  type: int
+                  remarks: N, a positive number of Tables, days or months
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp the rule was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp the rule was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: ct3uk7
+      author: salsakran
+      comment: Add unique index on metabase_table_close_rule(db_id, name_template)
+      changes:
+        - createIndex:
+            tableName: metabase_table_close_rule
+            indexName: idx_uniq_table_close_rule_db_id_name_template
+            unique: true
+            columns:
+              - column:
+                  name: db_id
+              - column:
+                  name: name_template
+
+  - changeSet:
+      id: ct6mw9
+      author: salsakran
+      comment: Add FK constraint on metabase_table_close_rule.db_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_close_rule
+            baseColumnNames: db_id
+            referencedTableName: metabase_database
+            referencedColumnNames: id
+            constraintName: fk_table_close_rule_db_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: ct2zp5
+      author: salsakran
+      comment: Add closed_at to metabase_table
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: closed_at
+                  type: ${timestamp_type}
+                  remarks: When sync closed the Table, a full partition that sync does not read again; NULL for an open Table
+
+  - changeSet:
+      id: gd7cre
+      author: salsakran
+      comment: Add metabase_table_group_declaration
+      changes:
+        - createTable:
+            tableName: metabase_table_group_declaration
+            remarks: An admin's declaration that Tables of one schema are the partitions of one Table, or that schemas are shards with the same Tables; sync groups them first
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: db_id
+                  type: int
+                  remarks: The Database of the declaration
+                  constraints:
+                    nullable: false
+              - column:
+                  name: kind
+                  type: varchar(32)
+                  remarks: PARTITION (Tables of one schema) or SHARD (schemas)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: name
+                  type: varchar(254)
+                  remarks: The name an admin gave the declaration
+                  constraints:
+                    nullable: false
+              - column:
+                  name: schema_name
+                  type: varchar(254)
+                  remarks: The schema of the Tables of a PARTITION declaration; NULL for a SHARD declaration
+              - column:
+                  name: pattern
+                  type: varchar(254)
+                  remarks: A Table name with one placeholder for PARTITION, for example orders_{KEY}, or a schema name with one * for SHARD; NULL for an explicit list only
+              - column:
+                  name: auto_add
+                  type: ${boolean.type}
+                  remarks: True when Tables or schemas that match the pattern join at the next sync
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: members
+                  type: ${text.type}
+                  remarks: JSON array of the declared Table ids (PARTITION) or schema names (SHARD)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: sample_table_id
+                  type: int
+                  remarks: The Table that sync samples for a PARTITION declaration; NULL lets sync elect one
+              - column:
+                  name: sample_schema
+                  type: varchar(254)
+                  remarks: The schema whose Tables sync samples for a SHARD declaration; NULL lets sync elect one
+              - column:
+                  name: creator_id
+                  type: int
+                  remarks: The User who made the declaration
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp the declaration was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp the declaration was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: gd7idb
+      author: salsakran
+      comment: Add index on metabase_table_group_declaration(db_id)
+      changes:
+        - createIndex:
+            tableName: metabase_table_group_declaration
+            indexName: idx_table_group_declaration_db_id
+            columns:
+              - column:
+                  name: db_id
+
+  - changeSet:
+      id: gd7fdb
+      author: salsakran
+      comment: Add FK constraint on metabase_table_group_declaration.db_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_group_declaration
+            baseColumnNames: db_id
+            referencedTableName: metabase_database
+            referencedColumnNames: id
+            constraintName: fk_table_group_declaration_db_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: gd7ist
+      author: salsakran
+      comment: Add index on metabase_table_group_declaration(sample_table_id)
+      changes:
+        - createIndex:
+            tableName: metabase_table_group_declaration
+            indexName: idx_table_group_declaration_sample_table_id
+            columns:
+              - column:
+                  name: sample_table_id
+
+  - changeSet:
+      id: gd7fst
+      author: salsakran
+      comment: Add FK constraint on metabase_table_group_declaration.sample_table_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_group_declaration
+            baseColumnNames: sample_table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_table_group_declaration_sample_table_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: gd7icr
+      author: salsakran
+      comment: Add index on metabase_table_group_declaration(creator_id)
+      changes:
+        - createIndex:
+            tableName: metabase_table_group_declaration
+            indexName: idx_table_group_declaration_creator_id
+            columns:
+              - column:
+                  name: creator_id
+
+  - changeSet:
+      id: gd7fcr
+      author: salsakran
+      comment: Add FK constraint on metabase_table_group_declaration.creator_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_group_declaration
+            baseColumnNames: creator_id
+            referencedTableName: core_user
+            referencedColumnNames: id
+            constraintName: fk_table_group_declaration_creator_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: gd7col
+      author: salsakran
+      comment: Add declaration_id to metabase_table_conformance_group
+      changes:
+        - addColumn:
+            tableName: metabase_table_conformance_group
+            columns:
+              - column:
+                  name: declaration_id
+                  type: int
+                  remarks: The declaration that sync made the group from; NULL for a group sync found by itself
+
+  - changeSet:
+      id: gd7idc
+      author: salsakran
+      comment: Add index on metabase_table_conformance_group(declaration_id)
+      changes:
+        - createIndex:
+            tableName: metabase_table_conformance_group
+            indexName: idx_table_conformance_group_declaration_id
+            columns:
+              - column:
+                  name: declaration_id
+
+  - changeSet:
+      id: gd7fdc
+      author: salsakran
+      comment: Add FK constraint on metabase_table_conformance_group.declaration_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_conformance_group
+            baseColumnNames: declaration_id
+            referencedTableName: metabase_table_group_declaration
+            referencedColumnNames: id
+            constraintName: fk_table_conformance_group_declaration_id
+            onDelete: SET NULL

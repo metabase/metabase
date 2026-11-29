@@ -472,7 +472,9 @@
     :model/SupportAccessGrantLog
     :model/TableIndex
     :model/TableRemapping
+    :model/TableCloseRule
     :model/TableConformanceGroup
+    :model/TableGroupDeclaration
     :model/TableUserSettings
     :model/TaskHistory
     :model/TaskRun

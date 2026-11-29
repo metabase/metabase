@@ -256,6 +256,10 @@
   "Should we enable database auth-providers?"
   :database-auth-providers)
 
+(define-premium-feature ^{:added "0.62.0"} enable-conformance-sync?
+  "Should we enable conformance-aware metadata sync and Shared Fields?"
+  :conformance-sync)
+
 (define-premium-feature ^{:added "0.54.0"} enable-database-routing?
   "Should we enable database routing?"
   :database-routing)
@@ -421,6 +425,7 @@
    :data-complexity-score          (enable-data-complexity-score?)
    :dashboard_subscription_filters (enable-dashboard-subscription-filters?)
    :database_auth_providers        (enable-database-auth-providers?)
+   :conformance_sync               (enable-conformance-sync?)
    :database_routing               (enable-database-routing?)
    :library                        (enable-library?)
    :library_retrieval              (enable-library-retrieval?)

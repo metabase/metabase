@@ -7,9 +7,11 @@
    [metabase.sync.field-values]
    [metabase.sync.sync]
    [metabase.sync.sync-metadata]
+   [metabase.sync.sync-metadata.conformance]
    [metabase.sync.sync-metadata.fields]
    [metabase.sync.sync-metadata.tables]
    [metabase.sync.task.sync-database]
+   [metabase.sync.updates]
    [potemkin :as p]))
 
 (comment
@@ -18,9 +20,11 @@
   metabase.sync.field-values/keep-me
   metabase.sync.sync/keep-me
   metabase.sync.sync-metadata/keep-me
+  metabase.sync.sync-metadata.conformance/keep-me
   metabase.sync.sync-metadata.fields/keep-me
   metabase.sync.sync-metadata.tables/keep-me
-  metabase.sync.task.sync-database/keep-me)
+  metabase.sync.task.sync-database/keep-me
+  metabase.sync.updates/keep-me)
 
 (p/import-vars
  [metabase.sync.analyze
@@ -40,9 +44,19 @@
   sync-tables-in-background!]
  [metabase.sync.sync-metadata
   sync-db-metadata!]
+ [metabase.sync.sync-metadata.conformance
+  presentation-columns
+  set-field-shared!
+  share-presentation!
+  shared-field-scope]
  [metabase.sync.sync-metadata.fields
   sync-fields-for-table!]
  [metabase.sync.sync-metadata.tables
   create-table!]
  [metabase.sync.task.sync-database
-  schedule-database-sync!])
+  schedule-database-sync!]
+ [metabase.sync.updates
+  save-field-values-changes!
+  update-fields!
+  update-fields-by-id-unless-user-set!
+  update-tables-unless-user-set!])

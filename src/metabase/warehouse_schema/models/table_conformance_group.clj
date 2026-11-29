@@ -1,7 +1,7 @@
 (ns metabase.warehouse-schema.models.table-conformance-group
   "A Conformance Group: a set of active Tables of one Database that share a Name Template and a Field Signature. Sync
-  fingerprints and classifies only the Canonical Table of a group; see
-  [[metabase.sync.sync-metadata.conformance]], the only writer."
+  fingerprints and classifies only the Canonical Table of a group. Only the Enterprise feature `:conformance-sync`
+  makes groups; without it, [[metabase.sync.sync-metadata.conformance/dissolve-groups!]] deletes them."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]

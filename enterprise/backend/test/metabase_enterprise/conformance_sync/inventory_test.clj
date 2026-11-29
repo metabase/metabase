@@ -1,8 +1,8 @@
-(ns metabase.warehouses-rest.inventory-test
+(ns metabase-enterprise.conformance-sync.inventory-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.warehouses-rest.inventory :as inventory]))
+   [metabase-enterprise.conformance-sync.inventory :as inventory]))
 
 (set! *warn-on-reflection* true)
 

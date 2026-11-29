@@ -1,4 +1,4 @@
-(ns metabase.warehouses-rest.inventory
+(ns metabase-enterprise.conformance-sync.inventory
   "Compress the tables and fields of a Database into a short text inventory for an LLM context window.
 
   [[inventory]] is a pure function of table maps. It runs four stages:

@@ -638,6 +638,17 @@
       (run! #(warehouse-schema.db/update-tables! (vec %)) (partition-all mdb/update-partition-size rows))))
   nil)
 
+(mu/defn set-closed-at! :- :nil
+  "Set the `closed_at` of each Table of `rows`, one statement per distinct value and batch. Publishes no event: like
+  the group, it is sync bookkeeping that no consumer of Table events reads."
+  [rows :- [:sequential [:map {:closed true}
+                         [:id        ::lib.schema.id/table]
+                         [:closed_at [:maybe ms/TemporalInstant]]]]]
+  (when (seq rows)
+    (t2/with-transaction [_conn]
+      (run! #(warehouse-schema.db/update-tables! (vec %)) (partition-all mdb/update-partition-size rows))))
+  nil)
+
 (mu/defn increment-view-counts! :- :int
   "Add, for each `[count ids]` entry of `count->ids`, `count` to the `view_count` of the Tables with `ids`, in one plain
   statement that publishes no event, for a usage stat no rule reads, returning the number updated."
@@ -674,7 +685,7 @@
            :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
            :transform_target]
    :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper :conformance_group_id
-           :is_customized]})
+           :is_customized :closed_at]})
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
@@ -685,7 +696,7 @@
                          :owner_email]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
                          :is_defective_duplicate :unique_table_helper :conformance_group_id
-                         :is_customized]
+                         :is_customized :closed_at]
    :transform           {:archived_at    serialization/date-transform
                          :deactivated_at serialization/date-transform
                          :db_id          serialization/database-transform
@@ -706,7 +717,7 @@
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
                     :show_in_getting_started :transform_target :unique_table_helper
                     :visibility_type]
-   :skip           [:view_count :conformance_group_id :is_customized]
+   :skip           [:view_count :conformance_group_id :is_customized :closed_at]
    :topics         {}})
 
 (defmethod search/spec :model/Table

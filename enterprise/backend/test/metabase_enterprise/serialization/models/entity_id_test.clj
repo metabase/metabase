@@ -35,6 +35,10 @@
   #{:model/AgentApiCallLog
     ;; Conformance Groups are sync bookkeeping, built again by the next sync of the Database
     :model/TableConformanceGroup
+    ;; Close rules belong to the Conformance Groups of a Database, which are not exported either
+    :model/TableCloseRule
+    ;; Declarations belong to the Conformance Groups of a Database, which are not exported either
+    :model/TableGroupDeclaration
     :model/AiUsageLog
     :model/AnalysisFinding
     :model/AnalysisFindingError

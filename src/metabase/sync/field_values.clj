@@ -12,6 +12,7 @@
    [metabase.sync.db :as sync.db]
    [metabase.sync.interface :as i]
    [metabase.sync.settings :as sync.settings]
+   [metabase.sync.sync-metadata.conformance :as conformance]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
@@ -126,11 +127,6 @@
      (when (seq batch-fields)     (fetch-distinct-for-table (:engine database) table batch-fields))
      (when (seq per-field-fields) (fetch-distinct-per-field per-field-fields)))))
 
-(def ^:private shard-scan-limit
-  "The number of Tables of an `INTRA_SCHEMA` Conformance Group, largest names first, that the FieldValues scan of its
-  Canonical Fields reads."
-  3)
-
 (defn- union-values
   "The distinct values of `a` and `b` in a stable order, at most [[field-values/*distinct-limit*]]."
   [a b]
@@ -152,8 +148,8 @@
 (defn- fetch-source-values
   "Fetch distinct values for `fields`, Canonical Fields of the Canonical Table `table` of an `INTRA_SCHEMA` Conformance
   Group, from `sources`, the newest Tables of the group: each a map of the `:table` and its `:fields`, which show the
-  FieldValues of the Canonical Fields. The result is keyed by Canonical Field id. WARNING: every source is a Table of
-  the schema of `table`."
+  FieldValues of the Canonical Fields. The result is keyed by Canonical Field id. WARNING: a source of another schema
+  than `table` has only Shared Fields in its `:fields`; see [[conformance/scan-sources]]."
   [database table fields sources]
   (let [canonical-id? (into #{} (map :id) fields)]
     (transduce
@@ -217,32 +213,11 @@
                (assoc empty-counts :probed (count pairs))
                pairs)))
 
-(defn- scan-sources
-  "The Tables to scan for the FieldValues of the Canonical Tables among `tables`, by Canonical Table id: for the
-  Canonical Table of an `INTRA_SCHEMA` Conformance Group, the [[shard-scan-limit]] newest Tables of the group, each a
-  map of the `:table` and the `:fields` that show the FieldValues of the Fields in `table-id->fields`. A Table that is
-  not such a Canonical Table has no entry and is scanned alone."
-  [tables table-id->fields]
-  (let [scanned? (comp seq table-id->fields :id)
-        tables   (filterv scanned? tables)]
-    (if (empty? tables)
-      {}
-      (let [scan-tables (sync.db/intra-schema-scan-tables (mapv :id tables) shard-scan-limit)
-            others      (remove #(= (:id %) (:canonical_table_id %)) scan-tables)
-            id->fields  (group-by :table_id
-                                  (sync.db/fields-delegating-values-to
-                                   (mapv :id others)
-                                   (into [] (comp (mapcat (comp table-id->fields :canonical_table_id)) (map :id)) others)))]
-        (update-vals (group-by :canonical_table_id scan-tables)
-                     (fn [group-tables]
-                       (mapv (fn [table] {:table (dissoc table :canonical_table_id) :fields (id->fields (:id table))})
-                             group-tables)))))))
-
 (defn- sync-fields-of-tables!
   "Fetch distinct values for the Fields of each of `tables`, by `table-id->fields`, each Table's Database by
   `table-database`, and write their FieldValues at once, returning the counts of outcomes."
   [tables table-database table-id->fields fvs-map]
-  (let [sources (scan-sources tables table-id->fields)
+  (let [sources (conformance/scan-sources tables table-id->fields)
         fetched (lib-be/with-metadata-provider-cache
                   (mapv (fn [table]
                           (database-routing/with-anonymous-router-access

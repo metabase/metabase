@@ -9,11 +9,13 @@
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
    [metabase.parameters.field :as parameters.field]
+   [metabase.premium-features.core :as premium-features]
    [metabase.request.core :as request]
    [metabase.sync.core :as sync]
    [metabase.types.core :as types]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
+   [metabase.util.log :as log]
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
@@ -85,6 +87,45 @@
             warehouse-schema-rest.db/table
             schema.table/check-data-model-perms)))
 
+(defn- shared-field-scope
+  "What a change of `field` as a Shared Field reaches (see [[sync/shared-field-scope]]), when `body` marks or unmarks
+  it, or when it is a Shared Field and `body` changes one of [[sync/presentation-columns]]. Else nil.
+
+  Throws a 400 when `body` marks a Field of a Table that is in no `SHARD` Conformance Group, and a 403 unless the
+  current user manages the metadata of every Table that the change reaches: the change writes to all of them, and a
+  mark shows the FieldValues of each of them to the users of the others."
+  [field body]
+  (let [marks?   (and (contains? body :is_shared) (not= (boolean (:is_shared body)) (boolean (:is_shared field))))
+        changes? (and (:is_shared field) (some #(contains? body %) sync/presentation-columns))]
+    (when (or marks? changes?)
+      (let [scope (sync/shared-field-scope field)]
+        (api/check-400 (or scope (not marks?))
+                       (i18n/tru "This field is not in a group of tables that repeat in each schema."))
+        (when scope
+          (api/check-403 (= (count (:tables scope))
+                            (count (schema.table/filter-tables-by-data-model-perms (:tables scope)))))
+          scope)))))
+
+(defn- write-shared-field!
+  "After the update of the Field with `id` by `body`: mark or unmark the Fields of `scope` when `body` says so, and
+  give the other Fields of a Shared Field the presentation of this one."
+  [id field body scope]
+  (let [marks?  (and (contains? body :is_shared) (not= (boolean (:is_shared body)) (boolean (:is_shared field))))
+        shared? (if marks? (boolean (:is_shared body)) (boolean (:is_shared field)))]
+    (when marks?
+      (log/infof "User %s set is_shared of Field %d to %s for %d Tables of Conformance Group %d"
+                 api/*current-user-id* id shared? (count (:tables scope)) (:id (:group scope)))
+      (sync/set-field-shared! scope shared?))
+    (when shared?
+      (sync/share-presentation! (into [] (comp (remove #{id}) (map (fn [peer-id] [peer-id id]))) (:field-ids scope))
+                                ;; a new Shared Field takes all of the presentation; a later change, what changed
+                                (cond
+                                  marks?                               sync/presentation-columns
+                                  ;; a coercion also changes the effective type
+                                  (contains? body :coercion_strategy) (filterv #(or (contains? body %) (= :effective_type %))
+                                                                               sync/presentation-columns)
+                                  :else                                (filterv #(contains? body %) sync/presentation-columns))))))
+
 (defn- sync-table-when-unfolding-finds-no-fields!
   "Syncs the Table of `field`, whose JSON unfolding was just enabled, when it has no nested Fields yet: it was never
   synced with unfolding on."
@@ -116,8 +157,13 @@
                   [:data_sensitivity   {:optional true} [:maybe FieldDataSensitivity]]
                   [:has_field_values   {:optional true} ::lib.schema.metadata/column.has-field-values]
                   [:settings           {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
-                  [:json_unfolding     {:optional true} :boolean]]]
+                  [:json_unfolding     {:optional true} :boolean]
+                  [:is_shared          {:optional true} :boolean]]]
   (let [field          (api/write-check (warehouse-schema-rest.db/field id))
+        ;; a body that repeats the stored mark, such as a whole Field sent back, changes nothing and needs no feature
+        _              (when (and (contains? body :is_shared)
+                                  (not= (boolean (:is_shared body)) (boolean (:is_shared field))))
+                         (premium-features/assert-has-feature :conformance-sync (i18n/tru "Conformance sync")))
         effective-type (cond
                          (not (contains? body :coercion_strategy)) ((some-fn :effective_type :base_type) field)
                          (nil? coercion-strategy)                  (:base_type field)
@@ -125,7 +171,8 @@
                                                                     (keyword coercion-strategy)))
         removed-fk?    (and (contains? body :semantic_type)
                             (isa? (:semantic_type field) :type/FK)
-                            (not (isa? (some-> (:semantic_type body) keyword) :type/FK)))]
+                            (not (isa? (some-> (:semantic_type body) keyword) :type/FK)))
+        shared-scope   (shared-field-scope field body)]
     (when (and (contains? body :coercion_strategy)
                coercion-strategy
                (not (types/is-coercible? (keyword coercion-strategy) (:base_type field) effective-type)))
@@ -138,7 +185,7 @@
     (check-can-point-at-field (:fk_target_field_id body) (:fk_target_field_id field))
     (schema.field-user-settings/upsert-field-user-settings!
      field
-     (cond-> body
+     (cond-> (dissoc body :is_shared)
        removed-fk?
        (assoc :fk_target_field_id nil)
 
@@ -146,6 +193,8 @@
        (assoc :effective_type effective-type :coercion_strategy (some-> coercion-strategy keyword))))
     (when (and json-unfolding (not (:json_unfolding field)))
       (sync-table-when-unfolding-finds-no-fields! field))
+    (when shared-scope
+      (write-shared-field! id field body shared-scope))
     ;; return updated field. note the fingerprint on this might be out of date if the task below would replace them
     ;; but that shouldn't matter for the datamodel page
     (let [updated (warehouse-schema-rest.db/field id)]

@@ -11,6 +11,8 @@
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-close-rule :as table-close-rule]
+   [metabase.warehouse-schema.models.table-group-declaration :as table-group-declaration]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
@@ -484,3 +486,60 @@
                                (database/update-databases! [{:id db-id :description (str "e" n)}])
                                (field/delete-fields! field-ids)))))))]
       (is (= (published! 2) (published! 6))))))
+
+(deftest closed-at-and-close-rule-write-functions-statement-counts-do-not-grow-with-rows-test
+  (testing "setting and clearing closed_at of Tables, which differ in stored state"
+    (let [close! (fn [n]
+                   (mt/with-temp [:model/Database db {}]
+                     (let [ids (insert-tables! (:id db) n)
+                           now (java.time.OffsetDateTime/now)]
+                       (t2/update! :model/Table :id [:in (take-nth 2 ids)] {:closed_at now})
+                       (counted! #(table/set-closed-at! (vec (for [[i id] (map-indexed vector ids)]
+                                                               {:id id :closed_at (when (odd? i) now)})))))))]
+      (close! 1)
+      (is (= (close! 2) (close! 6)))))
+  (testing "creating, updating and deleting close rules"
+    (let [write! (fn [n]
+                   (mt/with-temp [:model/Database db {}]
+                     (let [rows    (vec (for [i (range n)]
+                                          {:db_id (:id db) :name_template (str "t" i "_{NUM}") :mode "LAST_N" :value 2}))
+                           created (atom nil)]
+                       [(counted! #(reset! created (table-close-rule/create-table-close-rules! rows)))
+                        (counted! #(table-close-rule/update-table-close-rules!
+                                    (mapv (fn [{:keys [id]}] {:id id :mode "LOOKBACK" :value 7}) @created)))
+                        (counted! #(table-close-rule/delete-table-close-rules! (mapv :id @created)))])))]
+      (write! 1)
+      (is (= (write! 2) (write! 6))))))
+
+(deftest table-group-declaration-write-functions-statement-counts-do-not-grow-with-rows-test
+  (testing "creating, updating and deleting declarations"
+    (let [write! (fn [n]
+                   (mt/with-temp [:model/Database db {}]
+                     (let [rows    (vec (for [i (range n)]
+                                          {:db_id   (:id db) :kind "SHARD" :name (str "d" i)
+                                           :members [(str "a" i) (str "b" i)]}))
+                           created (atom nil)]
+                       [(counted! #(reset! created (table-group-declaration/create-table-group-declarations! rows)))
+                        (counted! #(table-group-declaration/update-table-group-declarations!
+                                    (mapv (fn [{:keys [id]}] {:id id :auto_add true}) @created)))
+                        (counted! #(table-group-declaration/delete-table-group-declarations! (mapv :id @created)))])))]
+      (write! 1)
+      (is (= (write! 2) (write! 6))))))
+
+(deftest table-group-declaration-members-are-in-one-declaration-test
+  (mt/with-temp [:model/Database db {}]
+    (let [[declaration] (table-group-declaration/create-table-group-declarations!
+                         [{:db_id (:id db) :kind "SHARD" :name "a" :members ["s1" "s2"]}])]
+      (testing "a schema of another declaration of the same Database"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"another grouping"
+                              (table-group-declaration/create-table-group-declarations!
+                               [{:db_id (:id db) :kind "SHARD" :name "b" :members ["s2" "s3"]}]))))
+      (testing "two new declarations with one schema"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"another grouping"
+                              (table-group-declaration/create-table-group-declarations!
+                               [{:db_id (:id db) :kind "SHARD" :name "b" :members ["s3"]}
+                                {:db_id (:id db) :kind "SHARD" :name "c" :members ["s3"]}]))))
+      (testing "an update may keep its own members"
+        (is (nil? (table-group-declaration/update-table-group-declarations!
+                   [{:id (:id declaration) :members ["s1" "s2" "s4"]}])))
+        (is (= ["s1" "s2" "s4"] (t2/select-one-fn :members :model/TableGroupDeclaration :id (:id declaration))))))))

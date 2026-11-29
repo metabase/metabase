@@ -134,7 +134,8 @@
     :deactivated_at false
     :updated_at  true
     :owner_user_id false
-    :conformance_group_id false}))
+    :conformance_group_id false
+    :closed_at            false}))
 
 (defn- field-defaults []
   (merge

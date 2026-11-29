@@ -573,6 +573,8 @@
    [:canonical-field-id         {:optional true} [:maybe ::lib.schema.id/field]]
    [:values-source-field-id     {:optional true} [:maybe ::lib.schema.id/field]]
    [:is-customized              {:optional true} [:maybe :boolean]]
+   ;; a Shared Field: one presentation and one list of FieldValues for all Tables of its `TENANT` Conformance Group
+   [:is-shared                  {:optional true} [:maybe :boolean]]
    [:database-required          {:optional true} [:maybe :boolean]]
    [:json-unfolding             {:optional true} [:maybe :boolean]]
    [:preview-display            {:optional true} [:maybe :boolean]]

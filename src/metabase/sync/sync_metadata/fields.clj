@@ -151,7 +151,8 @@
 (defn- table-resolver
   "A function of the name and schema of a column group of `chunk` to the synced Table of `database` it belongs to, the
   candidate Tables of the whole chunk read together and hidden Tables matched too, so that a hidden Table's
-  columns are never given to a visible Table whose name differs only in case."
+  columns are never given to a visible Table whose name differs only in case. A hidden or closed Table gives nil: sync
+  does not change its Fields."
   [database chunk]
   (let [lower-names (into [] (comp (map (comp t2.util/lower-case-en :table-name first)) (distinct)) chunk)
         candidates  (group-by (juxt :lower_name :lower_schema)
@@ -160,7 +161,7 @@
       (let [best (->> (get candidates [(t2.util/lower-case-en table-name) (some-> table-schema t2.util/lower-case-en)])
                       (sort-by (select-best-matching-name table-schema table-name))
                       first)]
-        (when (and best (nil? (:visibility_type best)))
+        (when (and best (nil? (:visibility_type best)) (nil? (:closed_at best)))
           (dissoc best :lower_name :lower_schema))))))
 
 (defn- table-entry

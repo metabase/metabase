@@ -66,6 +66,7 @@
   enable-dashboard-subscription-filters?
   enable-data-apps?
   enable-database-auth-providers?
+  enable-conformance-sync?
   enable-database-routing?
   enable-library?
   enable-library-retrieval?

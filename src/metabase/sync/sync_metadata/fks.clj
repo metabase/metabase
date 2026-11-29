@@ -18,10 +18,12 @@
 
 (mu/defn- mark-fks! :- ms/IntGreaterThanOrEqualToZero
   "Updates the `fk_target_field_id` of the Fields the foreign key `entries` of `database` name, which are all read in
-  one query and all written in one bulk update, whatever their number, returning the number of Fields updated."
-  [database :- i/DatabaseInstance
-   entries  :- [:sequential i/FKMetadataEntry]]
-  (let [changes (sync.db/fk-target-changes-for-entries (:id database) entries)]
+  one query and all written in one bulk update, whatever their number, returning the number of Fields updated. Leaves
+  the Fields of closed Tables alone unless `include-closed?`."
+  [database        :- i/DatabaseInstance
+   entries         :- [:sequential i/FKMetadataEntry]
+   include-closed? :- :boolean]
+  (let [changes (sync.db/fk-target-changes-for-entries (:id database) entries include-closed?)]
     (when (seq changes)
       (sync.updates/update-fields! (mapv (fn [{:keys [id changes]}] (assoc changes :id id)) changes)))
     (doseq [{{:keys [fk-table-schema fk-table-name fk-column-name pk-column-name]} :entry} changes]
@@ -44,7 +46,7 @@
                           [(:schema table)])
            fk-metadata  (into [] (fetch-metadata/fk-metadata database :schema-names schema-names :table-names [(:name table)]))]
        {:total-fks   (count fk-metadata)
-        :updated-fks (transduce (comp (partition-all fk-batch-size) (map #(mark-fks! database %))) + 0 fk-metadata)}))))
+        :updated-fks (transduce (comp (partition-all fk-batch-size) (map #(mark-fks! database % true))) + 0 fk-metadata)}))))
 
 (mu/defn sync-fks!
   "Sync the foreign keys in a `database`. This sets appropriate values for relevant Fields in the Metabase application
@@ -60,7 +62,7 @@
                    fk-metadata  (fetch-metadata/fk-metadata database :schema-names schema-names)]
                (transduce (comp (partition-all fk-batch-size)
                                 (map (fn [batch]
-                                       (let [[updated failed] (try [(mark-fks! database batch) 0]
+                                       (let [[updated failed] (try [(mark-fks! database batch false) 0]
                                                                    (catch Exception e
                                                                      (log/error (ex-message e))
                                                                      [0 (count batch)]))]

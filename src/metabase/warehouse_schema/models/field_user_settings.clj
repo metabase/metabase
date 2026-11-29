@@ -20,6 +20,7 @@
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouse-schema.serialization :as warehouse-schema.serialization]
+   [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouse-schema.user-settings :as user-settings]
    [metabase.warehouse-schema.user-settings-writes :as user-settings-writes]
    [methodical.core :as methodical]
@@ -125,12 +126,22 @@
   (cond-> field-row
     (some customizing-columns (keys field-row)) (assoc :is_customized true :values_source_field_id nil)))
 
+(defn- customized-unless-shared
+  "[[customized]] for each of `field-rows` whose Field is not a Shared Field. A user change of a Shared Field is a
+  change of all the Fields it stands for, so the Field stays as it is in its Conformance Group."
+  [field-rows]
+  (let [customizing (filterv #(some customizing-columns (keys %)) field-rows)
+        shared?     (if (seq customizing)
+                      (schema.table/shared-field-ids (mapv :id customizing))
+                      #{})]
+    (mapv #(if (shared? (:id %)) % (customized %)) field-rows)))
+
 (defn- write-fields!
   "Write each of `field-rows`, the `:id` of a Field and the columns to change, onto its Field, outside a remote sync
   worktree, which leaves the main app's Fields as they are."
   [field-rows]
   (when-not (mdb/non-default-worktree?)
-    (field/update-fields! (mapv customized field-rows))))
+    (field/update-fields! (customized-unless-shared field-rows))))
 
 (defn- write-custom-positions!
   "Set the `custom_position` of each Field in `field-id->position`, outside a remote sync worktree, which leaves the
