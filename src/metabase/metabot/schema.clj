@@ -443,7 +443,7 @@
 
 (mr/def ::metabot-prompt.update
   "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional.
-  The write function derives `:model` from the Card and ignores one given here."
+  The write function sets `:model` and ignores one given here."
   [:map {:closed true}
    [:id         ms/PositiveInt]
    [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]

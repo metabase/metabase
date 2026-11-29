@@ -66,8 +66,7 @@
 (defn- prepare-prompt-updates
   "The `rows` of the prompts of `id->stored`, the id of a MetabotPrompt and the columns to set, without any `:model`
   of their own.
-  Every row of a prompt the batch gives a Card carries that Card's model.
-  That is the stored model when the Card is the stored one, and the Card's type otherwise."
+  A row that sets `:card_id` carries the stored model when it is the stored Card, and the Card's type otherwise."
   [rows id->stored]
   (check-prompt-cards rows)
   ;; The write function is the only author of the model, as on create. A SerDes import sends the changed columns only,
@@ -76,9 +75,9 @@
   (let [rows       (filterv (comp id->stored :id) rows)
         stored?    (fn [{:keys [id card_id]}] (= card_id (:card_id (id->stored id))))
         card-types (card-types-of (keep #(when-not (stored? %) (:card_id %)) (filter :card_id rows)))]
-    ;; The rows of one prompt are merged with the last value of each column winning, so the batch writes the model of
-    ;; its last Card. Writing the model with a repeated Card keeps the two together when another writer changed them
-    ;; since `id->stored` was read, and a row without a Card writes none, so it cannot write one read before that.
+    ;; The rows of one prompt merge with the last value of each column winning, so the batch writes its last Card's
+    ;; model. A repeated Card still carries a model, and a row without a Card none, so a Card and model are always
+    ;; written together even when another writer changed them since `id->stored` was read.
     (mapv (fn [{:keys [id card_id] :as row}]
             (cond
               (not card_id) (dissoc row :model)
@@ -87,9 +86,9 @@
           rows)))
 
 (mu/defn update-metabot-prompts! :- :nil
-  "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction, setting
-  the model of a prompt whose Card changes to the type of the new Card.
-  A `:model` in a row is ignored.
+  "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction.
+  A row that sets the stored Card keeps the stored model, one that sets another Card gets that Card's type as its
+  model, and a `:model` in a row is ignored.
   Throws a 400 when the Card of a row does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.update]]
   (mdb/update-batched! :model/MetabotPrompt rows {:before-update prepare-prompt-updates}))
