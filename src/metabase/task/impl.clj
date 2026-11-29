@@ -98,11 +98,19 @@
 (defn- set-jdbc-backend-properties! []
   (metabase.app-db.quartz/set-jdbc-backend-properties! (mdb/db-type)))
 
-(defn- unreadable-job-data?
+(defn- refused-job-data?
   "Whether `e` failed because stored job data holds a class the BLOB allow-list refuses
   (see [[metabase.task.secure-delegate.core]])."
   [^Throwable e]
   (boolean (some #(instance? InvalidClassException %) (take-while some? (iterate ex-cause e)))))
+
+(defn- unreadable-trigger-data?
+  "Whether `e`, from reading a trigger, failed because the trigger's job data cannot be read: the allow-list refuses a
+  class in it, or a class in it no longer exists."
+  [^Throwable e]
+  ;; A trigger's own classes are Quartz's, so a missing class here is one named in its job data.
+  (boolean (some #(or (instance? InvalidClassException %) (instance? ClassNotFoundException %))
+                 (take-while some? (iterate ex-cause e)))))
 
 (defn- delete-jobs-with-no-class!
   "Delete any jobs that have been scheduled but whose class is no longer available. Log, and keep, any job whose stored
@@ -121,7 +129,7 @@
                          (ex-message (.getCause e)))
               (qs/delete-job scheduler job-key))
 
-            (unreadable-job-data? e)
+            (refused-job-data? e)
             (log/errorf e "Quartz job %s has job data that cannot be read; its triggers will not fire" job-key)))))))
 
 (defn- reset-errored-triggers!
@@ -149,7 +157,7 @@
     (try
       (.getTrigger scheduler tk)
       (catch SchedulerException e
-        (if (unreadable-job-data? e)
+        (if (unreadable-trigger-data? e)
           (do
             (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
             (metabase.app-db.quartz/set-trigger-error-state! (.getSchedulerName scheduler) (.getName tk)

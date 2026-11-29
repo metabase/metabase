@@ -659,13 +659,13 @@
 (defn- delete-test-rows!
   "Delete this test's job and triggers with SQL: Quartz's own delete reads job data, which fails for these rows."
   []
-  (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable"]]
+  (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable" "metabase.task-test.paused"]]
     (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job")))
 
 (deftest startup-sets-triggers-with-unreadable-job-data-to-error-test
-  (testing "a trigger whose job data the allow-list refuses is set to ERROR, and a readable one is left alone"
+  (testing "a waiting trigger whose job data the allow-list refuses is set to ERROR; readable and paused ones are not"
     (with-jdbc-scheduler!
       (try
         (let [scheduler ^Scheduler (#'task/scheduler)]
@@ -674,14 +674,18 @@
                                          (jobs/store-durably))
                    true)
           (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.readable" {"n" 1}))
-          (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.unreadable"
-                                                         {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)}))
+          (doseq [trigger-name ["metabase.task-test.unreadable" "metabase.task-test.paused"]]
+            (.scheduleJob scheduler (trigger-with-job-data trigger-name
+                                                           {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)})))
+          ;; paused on purpose: a reset at the next startup must not resume it
+          (.pauseTrigger scheduler (triggers/key "metabase.task-test.paused"))
           ;; the order [[task/init-scheduler!]] runs them in
           (#'task.impl/reset-errored-triggers! scheduler)
           (#'task.impl/set-unreadable-triggers-to-error! scheduler)
-          (is (= {:readable "WAITING", :unreadable "ERROR"}
+          (is (= {:readable "WAITING", :unreadable "ERROR", :paused "PAUSED"}
                  {:readable   (trigger-state "metabase.task-test.readable")
-                  :unreadable (trigger-state "metabase.task-test.unreadable")})))
+                  :unreadable (trigger-state "metabase.task-test.unreadable")
+                  :paused     (trigger-state "metabase.task-test.paused")})))
         (finally
           (delete-test-rows!))))))
 
@@ -722,3 +726,12 @@
                                                 job-factory/add-to-scheduler               (constantly nil)]
                       (task/init-scheduler!)
                       (is (= [:delete-jobs :reset-errored :set-unreadable] @calls))))))))
+
+(deftest unreadable-trigger-data?-test
+  (testing "a refused class or a missing class in a trigger's job data counts as unreadable; other failures do not"
+    (let [wrapped (fn [cause] (org.quartz.JobPersistenceException. "Couldn't retrieve trigger" cause))]
+      (is (= {:refused true, :missing true, :database false}
+             {:refused  (#'task.impl/unreadable-trigger-data?
+                         (wrapped (java.io.InvalidClassException. "x.Y" "not in the deserialization allow-list")))
+              :missing  (#'task.impl/unreadable-trigger-data? (wrapped (ClassNotFoundException. "x.Y")))
+              :database (#'task.impl/unreadable-trigger-data? (wrapped (java.sql.SQLException. "connection reset")))})))))
