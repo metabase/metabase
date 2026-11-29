@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.cache.task.refresh-cache-configs :as task.cache]
+   [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.test :as qp]
@@ -358,7 +359,7 @@
             (is (= [] (@#'task.cache/duration-queries-to-rerun-for [question-cache-config-1] false)))))))))
 
 (deftest duration-base-queries-ignore-cache-refresh-executions-test
-  (let [query            {:database (mt/id), :type "native", :native {:query "SELECT * FROM x"}}
+  (let [query            (lib/native-query (mt/metadata-provider) "SELECT * FROM x")
         query-cache-hash (qp.util/query-hash query)]
     (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Dashboard"}
                    :model/Card {card-id :id} {:name          "Cached card"
@@ -386,7 +387,7 @@
                 false)))))))
 
 (deftest duration-dashboard-queries-skip-cards-removed-from-dashboard-test
-  (let [query            {:database (mt/id), :type "native", :native {:query "SELECT * FROM x"}}
+  (let [query            (lib/native-query (mt/metadata-provider) "SELECT * FROM x")
         query-cache-hash (qp.util/query-hash query)]
     (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Dashboard"}
                    :model/Card {card-id :id} {:name          "Cached card"

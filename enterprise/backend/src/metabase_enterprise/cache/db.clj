@@ -55,7 +55,7 @@
   []
   (t2/select :model/CacheConfig :strategy :duration :refresh_automatically true))
 
-(mu/defn- card-on-dashboard :- vector?
+(mu/defn- card-on-dashboard-where-clause :- vector?
   "Where-clause for the Card in `card-id-column` being on the Dashboard in `dashboard-id-column`, as a dashcard's
   Card or one of its series."
   [card-id-column      :- :keyword
@@ -99,7 +99,7 @@
                                                 "question"  [:= :qe.card_id model-id]
                                                 "dashboard" [:and
                                                              [:= :qe.dashboard_id model-id]
-                                                             (card-on-dashboard :qe.card_id :qe.dashboard_id)])
+                                                             (card-on-dashboard-where-clause :qe.card_id :qe.dashboard_id)])
                                               [:<= :qc.updated_at rerun-cutoff]
                                               [:>= :qe.started_at started-after]
                                               [:= :qe.error nil]
