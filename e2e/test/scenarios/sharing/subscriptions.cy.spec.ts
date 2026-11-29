@@ -679,9 +679,9 @@ function addParametersToDashboard() {
 
   // add default value to the above filter
   cy.findByText("No default").click();
-  H.popover().within(() => {
-    cy.findByPlaceholderText("Search the list").type("Corbin");
-  });
+  cy.findByTestId("parameter-value-dropdown")
+    .findByPlaceholderText("Search the list")
+    .type("Corbin");
 
   H.popover().findByText("Corbin Mertz").click();
 
