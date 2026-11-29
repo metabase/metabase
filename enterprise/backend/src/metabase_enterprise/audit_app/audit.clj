@@ -3,7 +3,6 @@
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase-enterprise.audit-app.db :as audit-app.db]
    [metabase-enterprise.audit-app.settings :as audit-app.settings]
@@ -11,8 +10,8 @@
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.schema :as lib.schema]
    [metabase.permissions.models.permissions :as permissions]
    [metabase.plugins.core :as plugins]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -108,32 +107,47 @@
       (field/change-case! (vec field-ids-to-update) :lower [:name])))
   (log/info "Adjusted Audit DB for loading Analytics Content"))
 
-(defn- upper-case-field-name-refs
-  "`query` with the name refs to the Fields named in `field-names` upper-cased."
+(defn- fix-h2-query
+  "Upper-case field-name references in `query` whose upper-case names belong to `field-names`."
   [query field-names]
-  (walk/postwalk (fn [x]
-                   (if (and (vector? x)
-                            (= :field (first x))
-                            (string? (peek x))
-                            (contains? field-names (u/upper-case-en (peek x))))
-                     (update x 2 u/upper-case-en)
-                     x))
-                 query))
+  (lib/walk-clauses
+   query
+   (fn [_query _path-type _path clause]
+     (when (lib/clause-of-type? clause :field)
+       (when-let [field-name (lib/field-ref-name clause)]
+         (let [upper-case-name (u/upper-case-en field-name)]
+           (when (contains? field-names upper-case-name)
+             (lib/with-field-ref-name clause upper-case-name))))))))
 
-(defn- fix-h2-card-metadata! [audit-db-id]
-  (let [field-names (audit-app.db/field-names-of-database audit-db-id)]
+(defn- fix-h2-result-metadata
+  "Upper-case column names in `result-metadata` whose upper-case names belong to `field-names`."
+  [result-metadata field-names]
+  (mapv (fn [{field-name :name :as column}]
+          (let [upper-case-name (u/upper-case-en field-name)]
+            (cond-> column
+              (contains? field-names upper-case-name)
+              (assoc :name upper-case-name))))
+        result-metadata))
+
+(defn- fix-h2-card-metadata!
+  "Update queries and result metadata of cards in `audit-db-id` to use H2 field-name casing."
+  [audit-db-id]
+  (let [provider    (lib-be/application-database-metadata-provider audit-db-id)
+        field-names (audit-app.db/field-names-of-database audit-db-id)]
     (when-let [updates (not-empty
                         (into []
                               (map (fn [card]
-                                     (let [query           (lib/normalize ::lib.schema/query (json/decode (:dataset_query card) true))
+                                     (let [query (lib/query provider (json/decode (:dataset_query card) true))
                                            result-metadata (not-empty (some-> (:result_metadata card) (json/decode true)))]
                                        (cond-> {:id            (:id card)
-                                                :dataset_query (upper-case-field-name-refs query field-names)
+                                                :dataset_query (fix-h2-query query field-names)
                                                 :updated_at    :updated_at}
                                          result-metadata
-                                         (assoc :result_metadata (mapv #(update % :name u/upper-case-en)
-                                                                       (lib/normalize :metabase.queries.schema/card.result-metadata
-                                                                                      result-metadata)))))))
+                                         (assoc :result_metadata
+                                                (fix-h2-result-metadata
+                                                 (lib/normalize :metabase.queries.schema/card.result-metadata
+                                                                result-metadata)
+                                                 field-names))))))
                               (audit-app.db/card-result-metadata-reducible audit-db-id)))]
       (queries.card/update-cards! updates {:writer :sync}))))
 

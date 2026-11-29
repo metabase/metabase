@@ -11,6 +11,7 @@
    [metabase.audit-app.core :as audit]
    [metabase.core.core :as mbc]
    [metabase.lib.core :as lib]
+   [metabase.lib.test-metadata :as meta]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.plugins.core :as plugins]
@@ -110,6 +111,29 @@
         (is (= ::ee-audit/updated (ee-audit/ensure-audit-db-installed!)))
         (is (= ::ee-audit/no-op (ee-audit/ensure-audit-db-installed!)))
         (t2/update! :model/Database :is_audit true {:engine "h2"})))))
+
+(deftest ^:parallel fix-h2-query-test
+  (let [field-names ["name" "max" "max_2" "count" "count_2" "count_2_2"]
+        field-ref (lib/ref (meta/field-metadata :venues :name))
+        query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                  (lib/with-fields (conj (mapv #(lib/with-field-ref-name (lib/ref (meta/field-metadata :venues :name)) %) field-names) field-ref)))
+        updated (#'ee-audit/fix-h2-query query #{"NAME"})]
+    (is (= ["NAME" "max" "max_2" "count" "count_2" "count_2_2" nil]
+           (mapv lib/field-ref-name (lib/fields updated))))
+    (is (= (lib/field-ref-id field-ref)
+           (lib/field-ref-id (last (lib/fields updated)))))))
+
+(deftest ^:parallel fix-h2-result-metadata-test
+  (let [result-metadata [{:name "name" :base_type :type/Text :display_name "Name"}
+                         {:name "NAME" :base_type :type/Text}
+                         {:name "max" :base_type :type/Integer}
+                         {:name "max_2" :base_type :type/Integer}
+                         {:name "count" :base_type :type/Integer}
+                         {:name "count_2" :base_type :type/Integer}
+                         {:name "count_2_2" :base_type :type/Integer}]]
+    (is (= (assoc-in result-metadata [0 :name] "NAME")
+           (#'ee-audit/fix-h2-result-metadata result-metadata #{"NAME"}))))
+  (is (= [] (#'ee-audit/fix-h2-result-metadata [] #{"NAME"}))))
 
 (deftest analytics-cards-run-on-app-db-test
   (with-audit-db-restoration!
