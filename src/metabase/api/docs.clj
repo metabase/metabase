@@ -8,6 +8,7 @@
    [metabase.api.open-api :as open-api]
    [metabase.api.util.handlers :as handlers]
    [metabase.config.core :as config]
+   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [potemkin :as p]
@@ -60,24 +61,30 @@
 (defn- cache-spec?
   "Whether to build the spec once and keep it, which is when running from a jar."
   []
-  ;; In development the endpoints change as namespaces are re-evaluated, so each request builds a fresh spec.
-  config/is-prod?)
+  ;; From source the endpoints change as namespaces are re-evaluated, so each request builds a fresh spec. A jar in
+  ;; any run mode, `e2e` included, has fixed endpoints.
+  (config/jar?))
 
 (defn- cached-spec-json
-  "The JSON text of the spec for `root-handler`, built on first use and kept in `cache`, an atom.
-  Concurrent first requests wait for one build. A build that throws is not kept, so the next request tries again."
+  "The JSON text of the spec for `root-handler`, in English, built on first use and kept in `cache`, an atom.
+  Concurrent first requests wait for one build.
+  A build that throws is not kept, so the next request tries again."
   [cache root-handler]
   (or @cache
       (locking cache
         (or @cache
-            (let [spec-json (json/encode (generate-openapi-spec root-handler))]
+            ;; The spec holds translated validation text, and the cache serves every caller, so it is never built in
+            ;; the locale of whoever asked first.
+            (let [spec-json (binding [i18n/*user-locale* "en"]
+                              (json/encode (generate-openapi-spec root-handler)))]
               (log/info "Built the OpenAPI specification")
               (reset! cache spec-json))))))
 
 (defn- json-handler
   "Given the [[metabase.api-routes.core/routes]] handler, return a Ring handler that returns `openapi.json`.
-  Reads the local file when `MB_ENABLE_OPENAPI_AUTO_REGEN` is set and the file is there. Otherwise it generates the
-  spec: once per handler when running from a jar, and on each request in development."
+  Reads the local file when `MB_ENABLE_OPENAPI_AUTO_REGEN` is set and the file is there.
+  Otherwise it generates the spec: once per handler, in English, when running from a jar, and on each request, in the
+  caller's locale, when running from source."
   [root-handler]
   (let [cache (atom nil)]
     (fn handler*
@@ -116,11 +123,14 @@
 
     (handler request respond raise)"
   [root-handler]
-  (open-api/handler-with-open-api-spec
-   (handlers/routes
-    (GET "/" [] #'index-handler)
-    (GET "/openapi.json" [] (json-handler root-handler))
-    #'redirect-handler)
-   ;; don't generate a spec for these routes
-   (fn [_prefix]
-     nil)))
+  ;; Built once, outside the route: Compojure evaluates a route's body on every request, and the handler holds the
+  ;; spec cache.
+  (let [openapi-json (json-handler root-handler)]
+    (open-api/handler-with-open-api-spec
+     (handlers/routes
+      (GET "/" [] #'index-handler)
+      (GET "/openapi.json" [] openapi-json)
+      #'redirect-handler)
+     ;; don't generate a spec for these routes
+     (fn [_prefix]
+       nil))))
