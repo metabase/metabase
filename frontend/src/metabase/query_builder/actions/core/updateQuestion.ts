@@ -1,8 +1,7 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+import type { Action, ThunkDispatch } from "@reduxjs/toolkit";
 import _ from "underscore";
 
 import { cardApi } from "metabase/api";
-import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import { getVariableTemplateTags } from "metabase/querying/native";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
@@ -11,10 +10,10 @@ import type {
   Dispatch,
   GetState,
   QueryBuilderMode,
+  State,
 } from "metabase/redux/store";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type { Card } from "metabase-types/api";
 
 import { UPDATE_QUESTION, onCloseQuestionInfo } from "../../store/actions";
 import {
@@ -195,13 +194,14 @@ export const updateQuestion = (
 export const SET_ARCHIVED_QUESTION = "metabase/question/SET_ARCHIVED_QUESTION";
 export const setArchivedQuestion = createThunkAction(
   SET_ARCHIVED_QUESTION,
-  function (question: Question, archived = true) {
-    return async function (dispatch) {
-      const card: Card = await runRtkEndpoint(
-        { id: question.id() },
-        dispatch,
-        cardApi.endpoints.getCard,
-      );
+  function (question: Question, archived: boolean = true) {
+    return async function (dispatch: ThunkDispatch<State, unknown, Action>) {
+      const card = await dispatch(
+        cardApi.endpoints.getCard.initiate(
+          { id: question.id() },
+          { forceRefetch: true, subscribe: false },
+        ),
+      ).unwrap();
       await dispatch(
         updateQuestion(
           question.setCard({
