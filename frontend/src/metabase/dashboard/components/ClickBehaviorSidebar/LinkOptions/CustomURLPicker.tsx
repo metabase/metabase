@@ -1,30 +1,32 @@
 import { useDisclosure } from "@mantine/hooks";
-import cx from "classnames";
-import { type FormEvent, useCallback, useState } from "react";
+import { useCallback } from "react";
 import { t } from "ttag";
+import * as Yup from "yup";
 
-import CS from "metabase/css/core/index.css";
 import { hasColumnLevelClickBehavior } from "metabase/dashboard/utils";
 import {
-  Button,
-  Icon,
-  Modal,
-  Stack,
-  Text,
-  TextInputBlurChange,
-} from "metabase/ui";
+  Form,
+  FormProvider,
+  FormSubmitButton,
+  FormTextInput,
+} from "metabase/forms";
+import { Button, Icon, Modal, Stack, Text } from "metabase/ui";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   ArbitraryCustomDestinationClickBehavior,
   ClickBehavior,
   DashboardCard,
 } from "metabase-types/api";
-import { clickBehaviorIsValid } from "metabase-types/guards";
 
 import { SidebarItem } from "../SidebarItem";
 
 import { CustomLinkText } from "./CustomLinkText";
 import { ValuesYouCanReference } from "./ValuesYouCanReference";
+
+const getFormSchema = () =>
+  Yup.object({
+    linkTemplate: Yup.string().required(t`URL is required`),
+  });
 
 interface Props {
   dashcard: DashboardCard;
@@ -39,35 +41,15 @@ export function CustomURLPicker({
   dashcard,
   parameters,
 }: Props) {
-  const [url, setUrl] = useState(clickBehavior?.linkTemplate ?? "");
   const hasLinkTemplate = !!clickBehavior.linkTemplate;
   const [modalOpened, { open: openModal, close: closeModal }] =
     useDisclosure(!hasLinkTemplate);
-  const canSelect = clickBehaviorIsValid({
-    ...clickBehavior,
-    linkTemplate: url,
-  });
-
-  const handleLinkTemplateChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setUrl(e.currentTarget.value);
-    },
-    [],
-  );
-
   const handleSubmit = useCallback(
-    (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      if (!canSelect) {
-        return;
-      }
-      updateSettings({
-        ...clickBehavior,
-        linkTemplate: url,
-      });
+    ({ linkTemplate }: { linkTemplate: string }) => {
+      updateSettings({ ...clickBehavior, linkTemplate });
       closeModal();
     },
-    [canSelect, clickBehavior, closeModal, updateSettings, url],
+    [clickBehavior, closeModal, updateSettings],
   );
 
   const handleReset = useCallback(() => {
@@ -108,37 +90,38 @@ export function CustomURLPicker({
         title={t`Enter a URL to link to`}
         size="lg"
       >
-        <form onSubmit={handleSubmit}>
-          <Stack gap="xl">
-            <Text>
-              {t`You can insert the value of a column or dashboard filter using its name, like this: {{some_column}}`}
-            </Text>
-            <TextInputBlurChange
-              data-autofocus
-              value={url}
-              placeholder={t`e.g. http://acme.com/id/\{\{user_id\}\}`}
-              onChange={handleLinkTemplateChange}
-              className={cx(CS.block, CS.full)}
-            />
-            {hasColumnLevelClickBehavior(dashcard) && (
-              <CustomLinkText
-                updateSettings={updateSettings}
-                clickBehavior={clickBehavior}
+        <FormProvider
+          initialValues={{ linkTemplate: clickBehavior.linkTemplate ?? "" }}
+          validationSchema={getFormSchema()}
+          onSubmit={handleSubmit}
+        >
+          <Form>
+            <Stack gap="xl">
+              <Text>
+                {t`You can insert the value of a column or dashboard filter using its name, like this: {{some_column}}`}
+              </Text>
+              <FormTextInput
+                data-autofocus
+                name="linkTemplate"
+                aria-label={t`URL`}
+                placeholder={t`e.g. http://acme.com/id/\{\{user_id\}\}`}
               />
-            )}
-            <ValuesYouCanReference
-              dashcard={dashcard}
-              parameters={parameters}
-            />
-          </Stack>
-          <Modal.Footer>
-            <Button
-              variant="filled"
-              type="submit"
-              disabled={!canSelect}
-            >{t`Done`}</Button>
-          </Modal.Footer>
-        </form>
+              {hasColumnLevelClickBehavior(dashcard) && (
+                <CustomLinkText
+                  updateSettings={updateSettings}
+                  clickBehavior={clickBehavior}
+                />
+              )}
+              <ValuesYouCanReference
+                dashcard={dashcard}
+                parameters={parameters}
+              />
+            </Stack>
+            <Modal.Footer>
+              <FormSubmitButton variant="filled" label={t`Done`} />
+            </Modal.Footer>
+          </Form>
+        </FormProvider>
       </Modal>
     </>
   );

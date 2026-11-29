@@ -57,6 +57,24 @@ describe("CustomURLPicker", () => {
     );
   });
 
+  it("submits the current URL with Done", async () => {
+    const { updateSettings } = setup();
+
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "URL" }),
+      "https://example.com/details",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        linkTemplate: "https://example.com/details",
+      }),
+    );
+  });
+
   it("does not submit empty URL when pressing Enter", async () => {
     const { updateSettings } = setup();
 
