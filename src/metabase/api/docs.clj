@@ -19,6 +19,7 @@
 ;; kept on this namespace so existing callers (metabase.api-routes.cmd) are unaffected by the split
 (p/import-vars
  [metabase.api.docs.regenerate
+  generate-openapi-spec
   openapi-file-path
   request-spec-regeneration!
   write-openapi-spec-to-file!])
@@ -56,28 +57,47 @@
      (catch Throwable e
        (raise e)))))
 
+(defn- cache-spec?
+  "Whether to build the spec once and keep it. Only from a jar: in development the endpoints change as namespaces
+  are re-evaluated, so each request builds a fresh spec."
+  []
+  config/is-prod?)
+
+(defn- cached-spec-json
+  "The JSON text of the spec for `root-handler`, built on first use and kept in `cache`, an atom.
+  Concurrent first requests wait for one build. A build that throws is not kept, so the next request tries again."
+  [cache root-handler]
+  (or @cache
+      (locking cache
+        (or @cache
+            (let [spec-json (json/encode (generate-openapi-spec root-handler))]
+              (log/info "Built the OpenAPI specification")
+              (reset! cache spec-json))))))
+
 (defn- json-handler
   "Given the [[metabase.api-routes.core/routes]] handler, return a Ring handler that returns `openapi.json`.
-  Attempts to read from the local file first; if not available, generates on-the-fly."
+  Reads the local file when `MB_ENABLE_OPENAPI_AUTO_REGEN` is set and the file is there. Otherwise it generates the
+  spec: once per handler when running from a jar, and on each request in development."
   [root-handler]
-  (fn handler*
-    ([_request]
-     (let [spec (or (when (config/config-bool :mb-enable-openapi-auto-regen)
-                      (read-openapi-spec-from-file))
-                    (do
-                      (log/warn "OpenAPI spec file not found, generating on-the-fly")
-                      (merge
-                       (open-api/root-open-api-object root-handler)
-                       {:servers [{:url         ""
-                                   :description "Metabase API"}]})))]
-       {:status 200
-        :body   spec}))
+  (let [cache (atom nil)]
+    (fn handler*
+      ([_request]
+       (if-let [spec (when (config/config-bool :mb-enable-openapi-auto-regen)
+                       (read-openapi-spec-from-file))]
+         {:status 200
+          :body   spec}
+         (if (cache-spec?)
+           {:status  200
+            :headers {"Content-Type" "application/json; charset=utf-8"}
+            :body    (cached-spec-json cache root-handler)}
+           {:status 200
+            :body   (generate-openapi-spec root-handler)})))
 
-    ([request respond raise]
-     (try
-       (respond (handler* request))
-       (catch Throwable e
-         (raise e))))))
+      ([request respond raise]
+       (try
+         (respond (handler* request))
+         (catch Throwable e
+           (raise e)))))))
 
 (defn- redirect-handler
   ([_request]

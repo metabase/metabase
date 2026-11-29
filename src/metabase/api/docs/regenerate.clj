@@ -24,15 +24,20 @@
     #'map? (into (sorted-map) &match)
     #'set? (into (sorted-set) &match)))
 
+(defn generate-openapi-spec
+  "The complete OpenAPI specification for `root-handler`, with the server entry that `openapi.json` carries."
+  [root-handler]
+  (merge
+   (open-api/root-open-api-object root-handler)
+   {:servers [{:url         ""
+               :description "Metabase API"}]}))
+
 (defn write-openapi-spec-to-file!
   "Generate and write the OpenAPI specification to a local file.
   Takes the root handler and generates the complete OpenAPI spec, writing it to [[openapi-file-path]]."
   [root-handler]
   (try
-    (let [spec (merge
-                (open-api/root-open-api-object root-handler)
-                {:servers [{:url         ""
-                            :description "Metabase API"}]})
+    (let [spec (generate-openapi-spec root-handler)
           file (io/file openapi-file-path)]
       ;; Create parent directory if it doesn't exist
       (when-let [parent-dir (.getParentFile file)]
