@@ -386,6 +386,30 @@ describe("TablePicker", () => {
       });
     });
 
+    it("should exclude tables from the internal audit database", async () => {
+      const auditDatabase = createMockDatabase({
+        id: nextId(),
+        name: "Internal Metabase Database",
+        is_audit: true,
+      });
+      const auditTable = createMockTable({
+        id: nextId(),
+        db_id: auditDatabase.id,
+        db: auditDatabase,
+        schema: SCHEMA,
+        name: "FOO_AUDIT",
+        display_name: "Foo Audit",
+        initial_sync_status: "complete",
+      });
+      setup({ searchTables: [FOO_RESULT, auditTable] });
+
+      await userEvent.type(searchInput(), "foo");
+
+      expect(item(FOO_RESULT)).toBeInTheDocument();
+      expect(item(auditDatabase)).not.toBeInTheDocument();
+      expect(item(auditTable)).not.toBeInTheDocument();
+    });
+
     it("should find hidden tables", async () => {
       const hiddenTable = createMockTable({
         id: nextId(),

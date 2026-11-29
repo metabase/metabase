@@ -301,9 +301,11 @@ describe("DataModelV1", () => {
       expect(
         await findTablePickerTable(ORDERS_TABLE.display_name),
       ).toBeInTheDocument();
-      expect(
-        screen.queryByText(PRODUCTS_TABLE.display_name),
-      ).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          screen.queryByText(PRODUCTS_TABLE.display_name),
+        ).not.toBeInTheDocument();
+      });
     });
 
     it("should not allow to enter an empty table name", async () => {

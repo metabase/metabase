@@ -22,7 +22,7 @@ export function useSearch(query: string) {
       const { db, db_id: database_id, schema, id, display_name } = table;
       const tableSchema = schema ?? "";
 
-      if (db == null || typeof id !== "number") {
+      if (db == null || db.is_audit || typeof id !== "number") {
         return;
       }
 

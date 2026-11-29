@@ -85,7 +85,7 @@ describe("scenarios > admin > datamodel", () => {
         TablePicker.getSearchInput().type("or");
         TablePicker.getDatabases().should("have.length", 1);
         TablePicker.getSchemas().should("have.length", 1);
-        TablePicker.getTables().should("have.length", 2);
+        TablePicker.getTables().should("have.length", 1);
         TablePicker.getTable("Orders").should("be.visible").click();
         cy.location("pathname").should(
           "eq",
@@ -118,14 +118,13 @@ describe("scenarios > admin > datamodel", () => {
         it("should allow to search for tables and restore previously selected table when expanding the tree (SEM-435)", () => {
           H.DataModel.visit();
 
-          TablePicker.getSearchInput().type("rd");
-          TablePicker.getDatabases().should("have.length", 2);
-          TablePicker.getSchemas().should("have.length", 2);
-          TablePicker.getTables().should("have.length", 2);
+          TablePicker.getSearchInput().type("ord");
+          TablePicker.getDatabases().should("have.length", 1);
+          TablePicker.getSchemas().should("have.length", 1);
+          TablePicker.getTables().should("have.length", 1);
           TablePicker.getTable("Orders").should("be.visible");
-          TablePicker.getTable("Birds").should("be.visible");
 
-          TablePicker.getSearchInput().clear().type("rds");
+          TablePicker.getSearchInput().clear().type("bir");
           TablePicker.getDatabases().should("have.length", 1);
           TablePicker.getSchemas().should("have.length", 1);
           TablePicker.getTables().should("have.length", 1);
