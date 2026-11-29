@@ -24,6 +24,40 @@
                                               [:%lower.display_name :asc]]})
                       database-ids))
 
+(mu/defn active-top-level-fields-for-tables
+  "The id, Table id, name and base type of the active, top-level Fields of the Tables with `table-ids` that are not
+  sensitive or retired, in position order within each Table."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select [:model/Field :id :table_id :name :base_type :position]
+                                  :table_id        [:in %]
+                                  :active          true
+                                  :parent_id       nil
+                                  :visibility_type [:not-in ["sensitive" "retired"]]
+                                  {:order-by [[:table_id :asc] [:position :asc] [:name :asc]]})
+                      table-ids))
+
+(mu/defn canonical-table-ids-of-conformance-groups :- [:map-of ms/PositiveInt ::lib.schema.id/table]
+  "The id of the Canonical Table of each of the TableConformanceGroups with `group-ids` that has one, by group id."
+  [group-ids :- [:set ms/PositiveInt]]
+  (mdb/select-batched-map #(t2/select-pk->fn :canonical_table_id :model/TableConformanceGroup
+                                             :id                 [:in %]
+                                             :canonical_table_id [:not= nil])
+                          group-ids))
+
+(mu/defn table-ids-with-restricted-fields :- [:set ::lib.schema.id/table]
+  "The ids, among `table-ids`, of the Tables that have an active, top-level Field that is sensitive or retired."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (into #{}
+        (map :table_id)
+        (mdb/select-batched #(t2/query {:select-distinct [:table_id]
+                                        :from            [(t2/table-name :model/Field)]
+                                        :where           [:and
+                                                          [:in :table_id %]
+                                                          [:= :active true]
+                                                          [:= :parent_id nil]
+                                                          [:in :visibility_type ["sensitive" "retired"]]]})
+                            table-ids)))
+
 (mu/defn active-visible-schemas-for-databases
   "The Database id and schema of each active, visible Table of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]

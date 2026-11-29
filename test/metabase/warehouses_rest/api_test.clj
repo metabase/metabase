@@ -52,6 +52,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses-rest.api :as api.database]
+   [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.util :as warehouses.util]
@@ -1107,6 +1108,91 @@
                                      :db_id        (mt/id)})]})
            (let [resp (mt/derecordize (mt/user-http-request :rasta :get 200 (format "database/%d/metadata" (mt/id))))]
              (assoc resp :tables (filter #(= "CATEGORIES" (:name %)) (:tables resp))))))))
+
+(deftest ^:parallel fetch-database-inventory-test
+  (testing "GET /api/database/:id/inventory"
+    (let [result (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id)))]
+      (is (=? {:inventory         string?
+               :schemas           1
+               :tables            pos-int?
+               :entries           pos-int?
+               :estimated_tokens  pos-int?
+               :signatures_folded false
+               :truncated         false}
+              result))
+      (is (str/starts-with? (:inventory result) "# DATABASE: test-data (h2) (1 schemas, "))
+      (is (str/includes? (:inventory result) "\nPUBLIC:\n"))
+      (is (re-find #"(?m)^  VENUES \(ID:BigInteger, NAME:Text, " (:inventory result))))
+    (testing "max-tokens"
+      (is (=? {:truncated true}
+              (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id)) :max-tokens 30))))))
+
+(deftest fetch-database-inventory-permissions-test
+  (testing "GET /api/database/:id/inventory"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "inv"}
+                   :model/Table    {table-id :id} {:db_id db-id, :schema "s", :name "visible"}
+                   :model/Table    {hidden-id :id} {:db_id db-id, :schema "s", :name "hidden", :visibility_type "hidden"}
+                   :model/Table    _              {:db_id db-id, :schema "s", :name "inactive", :active false}
+                   :model/Field    _              {:table_id table-id, :name "id", :base_type :type/Integer, :position 0}
+                   :model/Field    _              {:table_id table-id, :name "secret", :base_type :type/Text, :position 1
+                                                   :visibility_type :sensitive}
+                   :model/Field    _              {:table_id hidden-id, :name "id", :base_type :type/Integer}]
+      (testing "hidden and inactive tables and sensitive fields are left out"
+        (is (= "# DATABASE: inv (1 schemas, 1 physical tables -> 1 logical entries)\n\n# === SCHEMAS ===\ns:\n  visible (id:Integer)"
+               (:inventory (mt/user-http-request :crowberto :get 200 (format "database/%d/inventory" db-id))))))
+      (testing "include-hidden=true"
+        (is (=? {:tables 2}
+                (mt/user-http-request :crowberto :get 200 (format "database/%d/inventory" db-id) :include-hidden true))))
+      (testing "a user without access to the database"
+        (mt/with-no-data-perms-for-all-users!
+          (is (= "You don't have permissions to do that."
+                 (mt/user-http-request :rasta :get 403 (format "database/%d/inventory" db-id)))))))))
+
+(deftest fetch-database-inventory-conformance-groups-test
+  (testing "GET /api/database/:id/inventory reads the Fields of a Conformance Group once, from its Canonical Table"
+    (mt/with-temp [:model/Database {db-id :id}     {:name "inv"}
+                   :model/Table    {canonical :id} {:db_id db-id, :schema "s", :name "shard_03"}
+                   :model/Table    {member-1 :id}  {:db_id db-id, :schema "s", :name "shard_01"}
+                   :model/Table    {member-2 :id}  {:db_id db-id, :schema "s", :name "shard_02"}
+                   :model/Table    {other :id}     {:db_id db-id, :schema "s", :name "users"}
+                   :model/Field    _               {:table_id canonical, :name "id", :base_type :type/Integer, :position 0}
+                   :model/Field    _               {:table_id canonical, :name "label", :base_type :type/Text, :position 1}
+                   :model/Field    _               {:table_id member-1, :name "id", :base_type :type/Integer, :position 0}
+                   :model/Field    _               {:table_id member-1, :name "label", :base_type :type/Text, :position 1}
+                   :model/Field    _               {:table_id member-2, :name "id", :base_type :type/Integer, :position 0}
+                   :model/Field    secret          {:table_id member-2, :name "label", :base_type :type/Text, :position 1}
+                   :model/Field    _               {:table_id other, :name "email", :base_type :type/Text}
+                   :model/TableConformanceGroup {group :id} {:db_id              db-id
+                                                             :schema_scope       "INTRA_SCHEMA"
+                                                             :schema_name        "s"
+                                                             :name_template      "shard_{NUM}"
+                                                             :col_sig            (apply str (repeat 64 "a"))
+                                                             :group_key          "k"
+                                                             :canonical_table_id canonical
+                                                             :member_count       3}]
+      (t2/update! :model/Table :id [:in [canonical member-1 member-2]] {:conformance_group_id group})
+      (let [expected   (str "# DATABASE: inv (1 schemas, 4 physical tables -> 2 logical entries)\n\n# === SCHEMAS ===\ns:\n"
+                            "  shard_{01..03} [n=3] (id:Integer, label:Text)\n"
+                            "  users (email:Text)")
+            inventory! #(:inventory (mt/user-http-request :crowberto :get 200 (format "database/%d/inventory" db-id)))
+            read-ids   (atom nil)
+            read       (mt/original-fn #'warehouses-rest.db/active-top-level-fields-for-tables)]
+        (testing "the text is the same as without groups"
+          (is (= expected (inventory!))))
+        (testing "the Fields of the Member Tables are not read"
+          (mt/with-dynamic-fn-redefs [warehouses-rest.db/active-top-level-fields-for-tables
+                                      (fn [table-ids]
+                                        (reset! read-ids (set table-ids))
+                                        (read table-ids))]
+            (is (= expected (inventory!)))
+            (is (= #{canonical other} @read-ids))))
+        (testing "a Member Table with a sensitive Field is read itself"
+          (t2/update! :model/Field :id (:id secret) {:visibility_type :sensitive})
+          (is (= (str "# DATABASE: inv (1 schemas, 4 physical tables -> 3 logical entries)\n\n# === SCHEMAS ===\ns:\n"
+                      "  shard_02 (id:Integer)\n"
+                      "  shard_{01,03} [n=2] (id:Integer, label:Text)\n"
+                      "  users (email:Text)")
+                 (inventory!))))))))
 
 (deftest fetch-database-metadata-primes-table-perms-cache-test
   (testing "GET /api/database/:id/metadata primes the table-perms cache before its per-table read checks"
