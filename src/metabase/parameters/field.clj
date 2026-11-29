@@ -5,6 +5,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.db :as parameters.db]
    [metabase.parameters.field-values :as params.field-values]
@@ -15,7 +16,8 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.metadata-from-qp :as warehouse-schema.metadata-from-qp]
-   [metabase.warehouse-schema.schema :as warehouse-schema.schema])
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [toucan2.core :as t2])
   (:import
    (java.text NumberFormat)))
 
@@ -77,6 +79,21 @@
          (log/errorf "Error searching field values: %s" (ex-message e)))
        []))))
 
+(defn- values-source
+  "The Field whose FieldValues `field` shows: the Canonical Field that `values_source_field_id` points to for a Member
+  Field of an `INTRA_SCHEMA` Conformance Group, else `field` itself. Sync sets that pointer only between Tables of the
+  same schema and the same group, and never across schemas. `field` shows its own FieldValues when a user customized
+  it, when the current user cannot query the Canonical Field, or when a restriction of the current user (sandboxing,
+  impersonation, database routing) applies to `field`."
+  [{field-id :id source-id :values_source_field_id :as field}]
+  (or (when (and source-id
+                 (not (:is_customized field))
+                 (= {:field-id field-id} (params.field-values/hash-input-for-field-values field)))
+        (when-let [source (parameters.db/field source-id)]
+          (when (mi/can-query? (t2/hydrate source :can_query))
+            source)))
+      field))
+
 (mu/defn field->values :- ms/FieldValuesResult
   "Fetch FieldValues, if they exist, for a `field` and return them in an appropriate format for public/embedded
   use-cases."
@@ -92,7 +109,8 @@
                                      (api/check-404 (parameters.db/field remapped-field-id)))
      :field_id        field-id
      :has_more_values (boolean has_more_values)}
-    (params.field-values/get-or-create-field-values-for-current-user! (api/check-404 field))))
+    (-> (params.field-values/get-or-create-field-values-for-current-user! (values-source (api/check-404 field)))
+        (assoc :field_id field-id))))
 
 (defn- resolve-search-fields
   "Resolve the `[field search-field]` pair for a `field-id` param-values search: `field` is permission-checked

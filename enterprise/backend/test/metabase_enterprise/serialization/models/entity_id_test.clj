@@ -33,6 +33,8 @@
   - exported as a child of something else (eg. timeline_event under timeline)
   so they don't need a generated entity_id."
   #{:model/AgentApiCallLog
+    ;; Conformance Groups are sync bookkeeping, built again by the next sync of the Database
+    :model/TableConformanceGroup
     :model/AiUsageLog
     :model/AnalysisFinding
     :model/AnalysisFindingError

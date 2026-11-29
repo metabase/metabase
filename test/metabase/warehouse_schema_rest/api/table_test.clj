@@ -492,6 +492,8 @@
                :is_writable     nil
                :data_source      "transform"
                :data_layer       "hidden"
+               ;; a user changed the data layer of the Table
+               :is_customized    true
                ;; exclusive later (not now)
                :owner_email      "bob@org.com"
                :owner_user_id    (mt/user->id :crowberto)})

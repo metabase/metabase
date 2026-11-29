@@ -22,6 +22,7 @@
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.models.interface :as mi]
    [metabase.sync.analyze.table-chunks :as table-chunks]
+   [metabase.sync.db :as sync.db]
    [metabase.sync.interface :as i]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
@@ -124,11 +125,25 @@
             (recur (:id (last fields)) (dissoc state :updates)))
           (select-keys state [:fields-classified :fields-failed]))))))
 
+(defn- propagate-field-classification!
+  "Copy the semantic type and `has_field_values` in `rows`, each the `:id` of a Member Field with the values of its
+  Canonical Field, onto the Member Fields, leaving the columns a user set. Returns the number of Fields updated."
+  [rows]
+  (if (empty? rows)
+    0
+    (sync.updates/update-fields-by-id-unless-user-set!
+     (into {} (map (fn [{:keys [id semantic_type has_field_values]}]
+                     [id {:semantic_type semantic_type :has_field_values has_field_values}]))
+           rows))))
+
 (mu/defn classify-fields!
   "Run various classifiers on the appropriate `fields` in a `table` that have not been previously analyzed. These do
   things like inferring (and setting) the semantic types and preview display status for Fields belonging to `table`."
   [table :- i/TableInstance]
   (let [stats (classify-fields-of-tables! [table])]
+    ;; a Member Table of a Conformance Group has no Field to classify: its Fields take the classification of the
+    ;; Canonical Fields
+    (propagate-field-classification! (sync.db/classification-to-propagate-for-tables [(:id table)]))
     (when (pos? (:fields-classified stats))
       stats)))
 
@@ -155,7 +170,9 @@
   "Run various classifiers on `tables` and save the values they set with one call, returning the number of Tables they
   set values on or failed on."
   [tables :- [:sequential i/TableInstance]]
-  (let [outcomes (mapv (juxt identity table-classification) tables)
+  (let [;; a Member Table of a Conformance Group takes the entity type of its Canonical Table
+        member?  (sync.db/member-table-ids (mapv :id tables))
+        outcomes (mapv (juxt identity table-classification) (remove (comp member? :id) tables))
         updates  (filterv (comp map? second) outcomes)]
     (when (seq updates)
       (table-chunks/save-by-table! "the classification" (table-chunks/table-name tables) (comp :id first)
@@ -169,22 +186,31 @@
   "Classify all tables found in a given database"
   [database        :- i/DatabaseInstance
    log-progress-fn :- LogProgressFn]
-  (reduce (fn [acc tables]
-            (let [classified (classify-tables-of-chunk! tables)]
-              (run! #(log-progress-fn "classify-tables" %) tables)
-              (-> acc
-                  (update :total-tables + (count tables))
-                  (update :tables-classified + classified))))
-          {:tables-classified 0, :total-tables 0}
-          (table-chunks/chunks (sync-util/reducible-sync-tables database))))
+  (let [stats (reduce (fn [acc tables]
+                        (let [classified (classify-tables-of-chunk! tables)]
+                          (run! #(log-progress-fn "classify-tables" %) tables)
+                          (-> acc
+                              (update :total-tables + (count tables))
+                              (update :tables-classified + classified))))
+                      {:tables-classified 0, :total-tables 0}
+                      (table-chunks/chunks (sync-util/reducible-sync-tables database)))
+        ;; the Member Tables take the entity type of their Canonical Table, unless a user set it
+        rows  (sync.db/entity-types-to-propagate (:id database))]
+    (when (seq rows)
+      (sync.updates/update-tables-unless-user-set!
+       (mapv (fn [{:keys [entity_type] :as table}] [table {:entity_type entity_type}]) rows)))
+    stats))
 
 (mu/defn classify-fields-for-db!
   "Classify all fields found in a given database"
   [database        :- i/DatabaseInstance
    log-progress-fn :- LogProgressFn]
-  (reduce (fn [acc tables]
-            (let [stats (classify-fields-of-tables! tables)]
-              (run! #(log-progress-fn "classify-fields" %) tables)
-              (merge-with + acc stats)))
-          {:fields-classified 0, :fields-failed 0}
-          (table-chunks/chunks (sync-util/reducible-sync-tables database))))
+  (let [stats (reduce (fn [acc tables]
+                        (let [stats (classify-fields-of-tables! tables)]
+                          (run! #(log-progress-fn "classify-fields" %) tables)
+                          (merge-with + acc stats)))
+                      {:fields-classified 0, :fields-failed 0}
+                      (table-chunks/chunks (sync-util/reducible-sync-tables database)))]
+    ;; the Member Fields of the Conformance Groups take the classification of their Canonical Fields
+    (propagate-field-classification! (sync.db/classification-to-propagate-for-database (:id database)))
+    stats))

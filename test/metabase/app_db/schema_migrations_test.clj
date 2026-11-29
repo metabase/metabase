@@ -5655,3 +5655,57 @@
         (is (= {published [true collection-id], unpublished [false nil], plain [false nil]}
                (t2/select-pk->fn (juxt :is_published :collection_id) :metabase_table
                                  :id [:in [published unpublished plain]])))))))
+
+(deftest table-conformance-groups-test
+  (impl/test-migrations ["cg7t2k" "cgf6pm"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Conformance DB"
+                                                                :engine     "h2"
+                                                                :created_at :%now
+                                                                :updated_at :%now
+                                                                :details    "{}"})
+          table!   (fn []
+                     (t2/insert-returning-pk! :metabase_table {:active     true
+                                                               :db_id      db-id
+                                                               :name       (mt/random-name)
+                                                               :created_at :%now
+                                                               :updated_at :%now}))
+          field!   (fn [table-id]
+                     (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                               :name          (mt/random-name)
+                                                               :base_type     "type/Text"
+                                                               :database_type "VARCHAR"
+                                                               :created_at    :%now
+                                                               :updated_at    :%now}))
+          table-1  (table!)
+          table-2  (table!)
+          field-1  (field! table-1)
+          field-2  (field! table-2)]
+      (migrate!)
+      (testing "existing Tables and Fields are in no group and not customized"
+        (is (=? {:conformance_group_id nil :is_customized false} (t2/select-one :metabase_table :id table-1)))
+        (is (=? {:canonical_field_id nil :values_source_field_id nil :is_customized false}
+                (t2/select-one :metabase_field :id field-1))))
+      (let [group! (fn [group-key]
+                     (t2/insert-returning-pk! :metabase_table_conformance_group
+                                              {:db_id              db-id
+                                               :schema_scope       "CROSS_SCHEMA"
+                                               :name_template      "customers"
+                                               :col_sig            (apply str (repeat 64 "a"))
+                                               :group_key          group-key
+                                               :canonical_table_id table-1}))
+            group  (group! "key-1")]
+        (testing "member_count defaults to 1"
+          (is (= 1 (t2/select-one-fn :member_count :metabase_table_conformance_group :id group))))
+        (testing "the group key is unique in a Database"
+          (is (thrown? Exception (group! "key-1"))))
+        (t2/update! :metabase_table :id table-2 {:conformance_group_id group})
+        (t2/update! :metabase_field :id field-2 {:canonical_field_id field-1 :values_source_field_id field-1})
+        (testing "deleting the Canonical Field clears the pointers of the Member Field"
+          (t2/delete! :metabase_field :id field-1)
+          (is (=? {:canonical_field_id nil :values_source_field_id nil} (t2/select-one :metabase_field :id field-2))))
+        (testing "deleting the Canonical Table clears it on the group"
+          (t2/delete! :metabase_table :id table-1)
+          (is (nil? (t2/select-one-fn :canonical_table_id :metabase_table_conformance_group :id group))))
+        (testing "deleting the group clears it on the Member Table"
+          (t2/delete! :metabase_table_conformance_group :id group)
+          (is (nil? (t2/select-one-fn :conformance_group_id :metabase_table :id table-2))))))))

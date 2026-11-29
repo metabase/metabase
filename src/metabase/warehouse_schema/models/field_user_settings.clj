@@ -113,12 +113,24 @@
         (dimension/delete-dimensions! (mapv :id (warehouse-schema.db/dimensions-of-field id :internal))))
       writes)))
 
+(def ^:private customizing-columns
+  "The user-settable Field columns whose change by a user makes the Field customized: conformance-aware sync then
+  leaves its classification alone and the Field keeps FieldValues of its own."
+  #{:semantic_type :has_field_values :coercion_strategy :effective_type :visibility_type :settings})
+
+(defn- customized
+  "`field-row`, the `:id` of a Field and the columns a user changes, marked as customized when it changes one of
+  [[customizing-columns]]. A customized Field stops showing the FieldValues of its Canonical Field."
+  [field-row]
+  (cond-> field-row
+    (some customizing-columns (keys field-row)) (assoc :is_customized true :values_source_field_id nil)))
+
 (defn- write-fields!
   "Write each of `field-rows`, the `:id` of a Field and the columns to change, onto its Field, outside a remote sync
   worktree, which leaves the main app's Fields as they are."
   [field-rows]
   (when-not (mdb/non-default-worktree?)
-    (field/update-fields! field-rows)))
+    (field/update-fields! (mapv customized field-rows))))
 
 (defn- write-custom-positions!
   "Set the `custom_position` of each Field in `field-id->position`, outside a remote sync worktree, which leaves the

@@ -115,7 +115,10 @@
    [:database_is_generated      {:optional true} [:maybe :boolean]]
    [:database_default           {:optional true} [:maybe :string]]
    [:dimension_interestingness  {:optional true} [:maybe number?]]
-   [:data_sensitivity           {:optional true} [:maybe ::lib.schema.common/keyword]]])
+   [:data_sensitivity           {:optional true} [:maybe ::lib.schema.common/keyword]]
+   [:canonical_field_id         {:optional true} [:maybe ::lib.schema.id/field]]
+   [:values_source_field_id     {:optional true} [:maybe ::lib.schema.id/field]]
+   [:is_customized              {:optional true} [:maybe :boolean]]])
 
 (mr/def ::field.create
   "What a caller gives to create a Field: the columns of an update without the `:id`, and its Table and name."
@@ -325,7 +328,40 @@
    [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user-or-older-export-id]]
-   [:transform_target        {:optional true} [:maybe :boolean]]])
+   [:transform_target        {:optional true} [:maybe :boolean]]
+   [:conformance_group_id    {:optional true} [:maybe ms/PositiveInt]]
+   [:is_customized           {:optional true} [:maybe :boolean]]])
+
+(mr/def ::table-conformance-group.update
+  "What an update of a TableConformanceGroup takes: its `:id` and the columns of `:metabase_table_conformance_group`
+  to change, each optional."
+  [:map {:closed true}
+   [:id                 ms/PositiveInt]
+   [:db_id              {:optional true} ::lib.schema.id/database]
+   [:schema_scope       {:optional true} [:enum "INTRA_SCHEMA" "CROSS_SCHEMA"]]
+   [:schema_name        {:optional true} [:maybe :string]]
+   [:name_template      {:optional true} :string]
+   [:col_sig            {:optional true} :string]
+   [:group_key          {:optional true} :string]
+   [:canonical_table_id {:optional true} [:maybe ::lib.schema.id/table]]
+   [:member_count       {:optional true} :int]
+   [:created_at         {:optional true} [:maybe ms/TemporalInstant]]
+   [:updated_at         {:optional true} [:maybe ms/TemporalInstant]]])
+
+(mr/def ::table-conformance-group
+  "A TableConformanceGroup as selected from the app DB: a set of structurally identical Tables of one Database."
+  ::table-conformance-group.update)
+
+(mr/def ::table-conformance-group.create
+  "What a caller gives to create a TableConformanceGroup."
+  [:merge
+   (mut/dissoc ::table-conformance-group.update :id)
+   [:map
+    [:db_id         ::lib.schema.id/database]
+    [:schema_scope  [:enum "INTRA_SCHEMA" "CROSS_SCHEMA"]]
+    [:name_template :string]
+    [:col_sig       :string]
+    [:group_key     :string]]])
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."

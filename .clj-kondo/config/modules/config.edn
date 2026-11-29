@@ -3191,6 +3191,7 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
+                    :model/TableConformanceGroup
                     :model/TableUserSettings}}
 
   sync.analyze
@@ -3771,6 +3772,7 @@
           metabase.warehouse-schema.models.field-user-settings
           metabase.warehouse-schema.models.field-values
           metabase.warehouse-schema.models.table
+          metabase.warehouse-schema.models.table-conformance-group
           metabase.warehouse-schema.models.table-user-settings
           metabase.warehouse-schema.schema
           metabase.warehouse-schema.table
@@ -3814,6 +3816,7 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
+                    :model/TableConformanceGroup
                     :model/TableUserSettings}
    :model-imports #{:model/Card
                     :model/Collection

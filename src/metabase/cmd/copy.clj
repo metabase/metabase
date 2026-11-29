@@ -68,6 +68,7 @@
     :model/FieldValues
     :model/FieldUserSettings
     :model/TableUserSettings
+    :model/TableConformanceGroup
     :model/Segment
     :model/ModerationReview
     :model/Revision

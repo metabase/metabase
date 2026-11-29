@@ -803,3 +803,187 @@
                    :from            [[(t2/table-name :model/FieldValues) :v]]
                    :join            [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]]
                    :where           [:in :f.table_id table-ids]})))
+
+;;; ------------------------------------------- Conformance Groups -------------------------------------------
+
+(mu/defn- active-table-ids-query :- :map
+  "The query of the ids of the active Tables of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  ^:allow-subquery {:select [:id]
+                    :from   [(t2/table-name :model/Table)]
+                    :where  [:and [:= :db_id database-id] [:= :active true]]})
+
+(mu/defn conformance-tables
+  "The columns that conformance grouping reads of the active Tables of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select [:model/Table :id :db_id :name :schema :visibility_type :conformance_group_id]
+             :db_id database-id
+             :active true))
+
+(def ^:private conformance-field-columns
+  [:id :table_id :name :base_type :parent_id :canonical_field_id :values_source_field_id :is_customized
+   :fingerprint_version])
+
+(mu/defn conformance-fields-reducible
+  "Reducible rows of the active Fields of the active Tables of the Database with `database-id`, with the columns of a
+  Field Signature, ordered by Table."
+  [database-id :- ::lib.schema.id/database]
+  (t2/reducible-select [:model/Field :id :table_id :name :base_type :parent_id]
+                       {:where    [:and
+                                   [:= :active true]
+                                   [:in :table_id (active-table-ids-query database-id)]]
+                        :order-by [[:table_id :asc] [:id :asc]]}))
+
+(mu/defn conformance-fields-of-tables
+  "The columns that conformance grouping reads of the active Fields of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(t2/select (into [:model/Field] conformance-field-columns) :table_id [:in %] :active true)
+                         table-ids))
+
+(mu/defn table-ids-with-conformance-pointers :- [:set ::lib.schema.id/table]
+  "The ids of the active Tables of the Database with `database-id` that have a Field with a `canonical_field_id` or a
+  `values_source_field_id`."
+  [database-id :- ::lib.schema.id/database]
+  (into #{}
+        (map :table_id)
+        (t2/query {:select-distinct [:table_id]
+                   :from            [(t2/table-name :model/Field)]
+                   :where           [:and
+                                     [:or [:not= :canonical_field_id nil] [:not= :values_source_field_id nil]]
+                                     [:in :table_id (active-table-ids-query database-id)]]})))
+
+(mu/defn conformance-groups :- [:sequential ::warehouse-schema.schema/table-conformance-group]
+  "The TableConformanceGroups of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select :model/TableConformanceGroup :db_id database-id {:order-by [[:id :asc]]}))
+
+(mu/defn field-fingerprints
+  "The `:id`, `:fingerprint`, `:fingerprint_version` and `:last_analyzed` of the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select [:model/Field :id :fingerprint :fingerprint_version :last_analyzed] :id [:in %])
+                         field-ids))
+
+(mu/defn full-field-values
+  "The full FieldValues of the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select :model/FieldValues :field_id [:in %] :type :full :hash_key nil) field-ids))
+
+(defn- differs-clause
+  "Honey SQL clause: the columns `a` and `b` hold different values, NULL being a value."
+  [a b]
+  [:or
+   [:not= a b]
+   [:and [:= a nil] [:not= b nil]]
+   [:and [:not= a nil] [:= b nil]]])
+
+(defn- not-in-types-clause
+  "Honey SQL clause: the semantic type `column` is none of `types`."
+  [column types]
+  [:or [:= column nil] [:not-in column types]])
+
+(defn- classification-to-propagate
+  "The `:id` of each Member Field matching `where` whose semantic type or `has_field_values` differs from its Canonical
+  Field, with the `:semantic_type` and `:has_field_values` of the Canonical Field. Leaves out customized Fields, the
+  Member Fields that are keys, and the Canonical Fields that are foreign keys."
+  [where]
+  (t2/select :model/Field
+             {:select [:member.id [:canonical.semantic_type :semantic_type]
+                       [:canonical.has_field_values :has_field_values]]
+              :from  [[(t2/table-name :model/Field) :member]]
+              :join  [[(t2/table-name :model/Field) :canonical] [:= :canonical.id :member.canonical_field_id]]
+              :where [:and
+                      where
+                      [:= :member.is_customized false]
+                      [:= :member.active true]
+                      ;; sync sets the keys of a Table from its own constraints: a key of the Member Field stays, and
+                      ;; a foreign key of the Canonical Field, which has a target in its own Table, is not copied
+                      (not-in-types-clause :member.semantic_type ["type/PK" "type/FK"])
+                      (not-in-types-clause :canonical.semantic_type ["type/FK"])
+                      [:or
+                       (differs-clause :member.semantic_type :canonical.semantic_type)
+                       (differs-clause :member.has_field_values :canonical.has_field_values)]]}))
+
+(mu/defn classification-to-propagate-for-database
+  "[[classification-to-propagate]] for the Member Fields of the active Tables of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (classification-to-propagate [:in :member.table_id (active-table-ids-query database-id)]))
+
+(mu/defn classification-to-propagate-for-tables
+  "[[classification-to-propagate]] for the Member Fields of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(classification-to-propagate [:in :member.table_id %]) table-ids))
+
+(mu/defn entity-types-to-propagate
+  "The `:id` of each Member Table of the Database with `database-id` whose entity type differs from the Canonical
+  Table of its group, with the `:entity_type` of the Canonical Table. Leaves out customized Tables."
+  [database-id :- ::lib.schema.id/database]
+  (t2/select :model/Table
+             {:select [:member.id [:canonical.entity_type :entity_type]]
+              :from  [[(t2/table-name :model/Table) :member]]
+              :join  [[(t2/table-name :model/TableConformanceGroup) :g] [:= :g.id :member.conformance_group_id]
+                      [(t2/table-name :model/Table) :canonical] [:= :canonical.id :g.canonical_table_id]]
+              :where [:and
+                      [:= :member.db_id database-id]
+                      [:= :member.active true]
+                      [:= :member.is_customized false]
+                      [:not= :member.id :canonical.id]
+                      (differs-clause :member.entity_type :canonical.entity_type)]}))
+
+(mu/defn member-table-ids :- [:set ::lib.schema.id/table]
+  "The ids, among `table-ids`, of the Member Tables: the Tables of a group that are not its Canonical Table."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (into
+   #{}
+   (map :id)
+   (app-db/select-batched
+    #(t2/query {:select [:member.id]
+                :from  [[(t2/table-name :model/Table) :member]]
+                :join  [[(t2/table-name :model/TableConformanceGroup) :g] [:= :g.id :member.conformance_group_id]]
+                :where [:and
+                        [:in :member.id %]
+                        [:not= :g.canonical_table_id nil]
+                        [:not= :g.canonical_table_id :member.id]]})
+    table-ids)))
+
+(mu/defn intra-schema-scan-tables
+  "The Tables to scan for the FieldValues of the Canonical Tables with `canonical-table-ids`: for each one that is the
+  Canonical Table of an `INTRA_SCHEMA` group, the `limit` active, visible Tables of the group with the largest names,
+  each with the `:canonical_table_id` of its group."
+  [canonical-table-ids :- [:sequential ::lib.schema.id/table]
+   limit               :- ms/PositiveInt]
+  (app-db/select-batched
+   #(t2/select :model/Table
+               {:select   [:t.* :ranked.canonical_table_id]
+                :from     [[(t2/table-name :model/Table) :t]]
+                :join     [[^:allow-subquery
+                            {:select [:m.id :g.canonical_table_id
+                                      [[:over [[:row_number]
+                                               ^:allow-subquery {:partition-by :m.conformance_group_id
+                                                                 :order-by     [[:m.name :desc]]}]]
+                                       :row_num]]
+                             :from   [[(t2/table-name :model/Table) :m]]
+                             :join   [[(t2/table-name :model/TableConformanceGroup) :g]
+                                      [:= :g.id :m.conformance_group_id]]
+                             :where  [:and
+                                      [:in :g.canonical_table_id %]
+                                      [:= :g.schema_scope "INTRA_SCHEMA"]
+                                      [:= :m.active true]
+                                      [:= :m.visibility_type nil]]}
+                            :ranked]
+                           [:and [:= :ranked.id :t.id] [:<= :ranked.row_num limit]]]
+                :order-by [[:t.name :desc]]})
+   canonical-table-ids))
+
+(mu/defn fields-delegating-values-to
+  "The columns needed to scan FieldValues, and the `:values_source_field_id`, of the active Fields of the Tables with
+  `table-ids` that show the FieldValues of one of the Fields with `source-field-ids`."
+  [table-ids        :- [:sequential ::lib.schema.id/table]
+   source-field-ids :- [:sequential ::lib.schema.id/field]]
+  (when (seq table-ids)
+    (app-db/select-batched #(t2/select [:model/Field :name :id :base_type :effective_type :coercion_strategy
+                                        :semantic_type :visibility_type :table_id :has_field_values :parent_id
+                                        :nfc_path :values_source_field_id]
+                                       :table_id [:in table-ids]
+                                       :values_source_field_id [:in %]
+                                       :active true)
+                           source-field-ids)))

@@ -84,6 +84,8 @@
 (def ^:private fields-to-fingerprint-base-clause
   [:and
    [:= :active true]
+   ;; a Member Field of a Conformance Group reads the fingerprint of its Canonical Field: it is never sampled
+   [:= :canonical_field_id nil]
    [:or
     [:not (app-db/isa :semantic_type :type/PK)]
     [:= :semantic_type nil]]
@@ -141,6 +143,8 @@
                                               [:not-in :visibility_type ["sensitive" "retired"]]
                                               [:= :fingerprint_version fingerprint-version]
                                               [:= :last_analyzed nil]
+                                              ;; a Member Field takes the classification of its Canonical Field
+                                              [:= :canonical_field_id nil]
                                               [:> :id after-id]]
                                    :order-by [[:id :asc]]
                                    :limit    limit})

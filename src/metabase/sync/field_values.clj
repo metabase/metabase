@@ -112,24 +112,77 @@
    :queries       (+ (:queries a 0) (:queries b 0))
    :failed-fields (into #{} cat [(:failed-fields a) (:failed-fields b)])})
 
-(defn- table-field-values-changes
-  "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
-  queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
-  or the Throwable fetching or comparing its values threw.
+(defn- fetch-table-values
+  "Fetch distinct values for `fields` from `table`, as `{:results :queries :failed-fields}`.
 
   Nested fields (with a `:parent_id`) and unfolded JSON fields (with an `:nfc_path`) do not go in the UNION batch query,
   because it uses only the field name, which is not a column for these fields."
-  [database table fields fvs-map]
+  [database table fields]
+  (let [{nested true plain false} (group-by (comp boolean (some-fn :parent_id :nfc_path)) fields)
+        batch?                    (can-batch-distinct? database table)
+        batch-fields              (when batch? plain)
+        per-field-fields          (concat nested (when-not batch? plain))]
+    (merge-fetch-results
+     (when (seq batch-fields)     (fetch-distinct-for-table (:engine database) table batch-fields))
+     (when (seq per-field-fields) (fetch-distinct-per-field per-field-fields)))))
+
+(def ^:private shard-scan-limit
+  "The number of Tables of an `INTRA_SCHEMA` Conformance Group, largest names first, that the FieldValues scan of its
+  Canonical Fields reads."
+  3)
+
+(defn- union-values
+  "The distinct values of `a` and `b` in a stable order, at most [[field-values/*distinct-limit*]]."
+  [a b]
+  (let [values (distinct (concat a b))]
+    (into [] (take field-values/*distinct-limit*)
+          (try
+            (sort values)
+            (catch ClassCastException _
+              (sort-by str values))))))
+
+(defn- union-fetch-results
+  "Combine the `{:results :queries :failed-fields}` maps of two Tables of one Conformance Group, keyed by Canonical
+  Field id: the union of the values of each Field."
+  [a b]
+  {:results       (merge-with (fn [x y] {:values (union-values (:values x) (:values y))}) (:results a) (:results b))
+   :queries       (+ (:queries a 0) (:queries b 0))
+   :failed-fields (into #{} cat [(:failed-fields a) (:failed-fields b)])})
+
+(defn- fetch-source-values
+  "Fetch distinct values for `fields`, Canonical Fields of the Canonical Table `table` of an `INTRA_SCHEMA` Conformance
+  Group, from `sources`, the newest Tables of the group: each a map of the `:table` and its `:fields`, which show the
+  FieldValues of the Canonical Fields. The result is keyed by Canonical Field id. WARNING: every source is a Table of
+  the schema of `table`."
+  [database table fields sources]
+  (let [canonical-id? (into #{} (map :id) fields)]
+    (transduce
+     (map (fn [{source-table :table source-fields :fields}]
+            (let [own?      (= (:id source-table) (:id table))
+                  key-fn    (if own? :id :values_source_field_id)
+                  scanned   (if own? fields (filter (comp canonical-id? key-fn) source-fields))
+                  id->key   (into {} (map (juxt :id key-fn)) scanned)
+                  fetched   (when (seq scanned)
+                              (fetch-table-values database source-table scanned))]
+              {:results       (into {} (map (fn [[id values]] [(id->key id) (select-keys values [:values])])) (:results fetched))
+               :queries       (:queries fetched 0)
+               :failed-fields (into #{} (map id->key) (:failed-fields fetched))})))
+     (completing union-fetch-results)
+     {:results {} :queries 0 :failed-fields #{}}
+     sources)))
+
+(defn- table-field-values-changes
+  "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
+  queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
+  or the Throwable fetching or comparing its values threw. With `sources`, the values are the union of the values in
+  the newest Tables of the Conformance Group of `table`; see [[fetch-source-values]]."
+  [database table fields fvs-map sources]
   (if (empty? fields)
     {:queries 0 :changes []}
-    (let [{nested true plain false}    (group-by (comp boolean (some-fn :parent_id :nfc_path)) fields)
-          batch?                       (can-batch-distinct? database table)
-          batch-fields                 (when batch? plain)
-          per-field-fields             (concat nested (when-not batch? plain))
-          {:keys [results queries failed-fields]}
-          (merge-fetch-results
-           (when (seq batch-fields)     (fetch-distinct-for-table (:engine database) table batch-fields))
-           (when (seq per-field-fields) (fetch-distinct-per-field per-field-fields)))]
+    (let [{:keys [results queries failed-fields]}
+          (if (seq sources)
+            (fetch-source-values database table fields sources)
+            (fetch-table-values database table fields))]
       {:queries queries
        :changes (mapv (fn [field]
                         (let [field-id (u/the-id field)]
@@ -164,14 +217,37 @@
                (assoc empty-counts :probed (count pairs))
                pairs)))
 
+(defn- scan-sources
+  "The Tables to scan for the FieldValues of the Canonical Tables among `tables`, by Canonical Table id: for the
+  Canonical Table of an `INTRA_SCHEMA` Conformance Group, the [[shard-scan-limit]] newest Tables of the group, each a
+  map of the `:table` and the `:fields` that show the FieldValues of the Fields in `table-id->fields`. A Table that is
+  not such a Canonical Table has no entry and is scanned alone."
+  [tables table-id->fields]
+  (let [scanned? (comp seq table-id->fields :id)
+        tables   (filterv scanned? tables)]
+    (if (empty? tables)
+      {}
+      (let [scan-tables (sync.db/intra-schema-scan-tables (mapv :id tables) shard-scan-limit)
+            others      (remove #(= (:id %) (:canonical_table_id %)) scan-tables)
+            id->fields  (group-by :table_id
+                                  (sync.db/fields-delegating-values-to
+                                   (mapv :id others)
+                                   (into [] (comp (mapcat (comp table-id->fields :canonical_table_id)) (map :id)) others)))]
+        (update-vals (group-by :canonical_table_id scan-tables)
+                     (fn [group-tables]
+                       (mapv (fn [table] {:table (dissoc table :canonical_table_id) :fields (id->fields (:id table))})
+                             group-tables)))))))
+
 (defn- sync-fields-of-tables!
   "Fetch distinct values for the Fields of each of `tables`, by `table-id->fields`, each Table's Database by
   `table-database`, and write their FieldValues at once, returning the counts of outcomes."
   [tables table-database table-id->fields fvs-map]
-  (let [fetched (lib-be/with-metadata-provider-cache
+  (let [sources (scan-sources tables table-id->fields)
+        fetched (lib-be/with-metadata-provider-cache
                   (mapv (fn [table]
                           (database-routing/with-anonymous-router-access
-                            (table-field-values-changes (table-database table) table (table-id->fields (:id table)) fvs-map)))
+                            (table-field-values-changes (table-database table) table (table-id->fields (:id table)) fvs-map
+                                                        (sources (:id table)))))
                         tables))]
     (assoc (save-changes! (into [] (mapcat :changes) fetched))
            :queries (transduce (map :queries) + 0 fetched))))
@@ -242,9 +318,11 @@
                                            (warn-too-many-fields! table limit))
                                          [(:id table) (take limit scanned)])))
                                 tables)
+        ;; a Member Field that shows the FieldValues of its Canonical Field has none of its own to update
+        delegated?        (fn [field] (and (:values_source_field_id field) (not (:is_customized field))))
         {to-sync  true
          to-clear false}  (group-by #(boolean (field-values/field-should-have-field-values? %))
-                                    (mapcat val table-id->fields))
+                                    (remove delegated? (mapcat val table-id->fields)))
         clear-counts      (clear-field-values! to-clear)
         fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
         last-used-at      (field-values/fields-last-used-at (vec (vals fvs-map)))

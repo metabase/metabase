@@ -55,6 +55,7 @@
                 "is passed in")
     (is (= [:and
             [:= :active true]
+            [:= :canonical_field_id nil]
             [:or
              [:not (app-db/isa :semantic_type :type/PK)]
              [:= :semantic_type nil]]
@@ -69,6 +70,7 @@
 (deftest ^:parallel needs-fingerprint-update-clause-test-2
   (is (= [:and
           [:= :active true]
+          [:= :canonical_field_id nil]
           [:or
            [:not (app-db/isa :semantic_type :type/PK)]
            [:= :semantic_type nil]]
@@ -89,6 +91,7 @@
   (testing "our SQL generation code is clever enough to remove version checks when a newer version completely eclipses them"
     (is (= [:and
             [:= :active true]
+            [:= :canonical_field_id nil]
             [:or
              [:not (app-db/isa :semantic_type :type/PK)]
              [:= :semantic_type nil]]
@@ -110,6 +113,7 @@
   (testing "our SQL generation code is also clever enough to completely skip completely eclipsed versions"
     (is (= [:and
             [:= :active true]
+            [:= :canonical_field_id nil]
             [:or
              [:not (app-db/isa :semantic_type :type/PK)]
              [:= :semantic_type nil]]
@@ -137,6 +141,7 @@
   (testing "when refingerprinting doesn't check for versions"
     (is (= [:and
             [:= :active true]
+            [:= :canonical_field_id nil]
             [:or
              [:not (app-db/isa :semantic_type :type/PK)]
              [:= :semantic_type nil]]

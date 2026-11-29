@@ -569,6 +569,10 @@
    [:database-is-nullable       {:optional true} [:maybe :boolean]]
    [:database-is-pk             {:optional true} [:maybe :boolean]]
    [:database-partitioned       {:optional true} [:maybe :boolean]]
+   ;; conformance-aware sync: the Canonical Field a Member Field reads its fingerprint and FieldValues from
+   [:canonical-field-id         {:optional true} [:maybe ::lib.schema.id/field]]
+   [:values-source-field-id     {:optional true} [:maybe ::lib.schema.id/field]]
+   [:is-customized              {:optional true} [:maybe :boolean]]
    [:database-required          {:optional true} [:maybe :boolean]]
    [:json-unfolding             {:optional true} [:maybe :boolean]]
    [:preview-display            {:optional true} [:maybe :boolean]]

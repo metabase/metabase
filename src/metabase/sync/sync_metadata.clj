@@ -6,13 +6,15 @@
    2.  Sync tables (`metabase.sync.sync-metadata.tables`)
    3.  Sync fields (`metabase.sync.sync-metadata.fields`)
    4.  Sync FKs and indexes
-   5.  Sync Metabase Metadata table (`metabase.sync.sync-metadata.metabase-metadata`)"
+   5.  Sync Metabase Metadata table (`metabase.sync.sync-metadata.metabase-metadata`)
+   6.  Sync Conformance Groups (`metabase.sync.sync-metadata.conformance`)"
   (:require
    [metabase.database-routing.core :as database-routing]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.interface :as i]
+   [metabase.sync.sync-metadata.conformance :as conformance]
    [metabase.sync.sync-metadata.dbms-version :as sync-dbms-ver]
    [metabase.sync.sync-metadata.default-schema :as sync-default-schema]
    [metabase.sync.sync-metadata.fields :as sync-fields]
@@ -53,6 +55,10 @@
   (format "Total number of indexes sync''d %d, %d added and %d removed"
           total-indexes added-indexes removed-indexes))
 
+(defn- sync-conformance-groups-summary [{:keys [total-groups deleted-groups updated-tables updated-fields]}]
+  (format "Total number of conformance groups %d, %d deleted, %d tables and %d fields updated"
+          total-groups deleted-groups updated-tables updated-fields))
+
 (defn- make-sync-steps [db-metadata]
   [(sync-util/create-sync-step "sync-dbms-version" sync-dbms-ver/sync-dbms-version! sync-dbms-version-summary)
    (sync-util/create-sync-step "sync-timezone" sync-tz/sync-timezone! sync-timezone-summary)
@@ -66,7 +72,10 @@
    ;; Sync index info if the database supports it
    (sync-util/create-sync-step "sync-indexes" sync-indexes/maybe-sync-indexes! sync-indexes-summary)
    ;; Sync the metabase metadata table if it exists.
-   (sync-util/create-sync-step "sync-metabase-metadata" #(metabase-metadata/sync-metabase-metadata! % db-metadata))])
+   (sync-util/create-sync-step "sync-metabase-metadata" #(metabase-metadata/sync-metabase-metadata! % db-metadata))
+   ;; Group the structurally identical Tables, so that analysis samples one Table for each group. This has to be done
+   ;; after syncing all the fields.
+   (sync-util/create-sync-step "sync-conformance-groups" conformance/sync-conformance-groups! sync-conformance-groups-summary)])
 
 (mu/defn- sync-db-metadata!*
   "Shared core of [[sync-db-metadata!]] and [[sync-db-metadata-explicit!]]: the metadata sync work,

@@ -35,6 +35,7 @@
   refingerprint-field!
   start-initial-sync!
   sync-database!
+  sync-new-table!
   sync-table!
   sync-tables-in-background!]
  [metabase.sync.sync-metadata

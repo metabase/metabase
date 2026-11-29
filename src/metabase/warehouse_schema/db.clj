@@ -263,6 +263,16 @@
   [rows :- [:sequential :map]]
   (app-db/update-grouped! :model/Field rows))
 
+(mu/defn fingerprints-by-field :- [:map-of ::lib.schema.id/field [:maybe :map]]
+  "The fingerprint of each of the Fields with `field-ids`, by Field id."
+  [field-ids :- [:set ::lib.schema.id/field]]
+  (app-db/select-batched-map #(t2/select-pk->fn :fingerprint [:model/Field :id :fingerprint] :id [:in %]) field-ids))
+
+(mu/defn update-tables!
+  "Apply `rows`, each the id of a Table and the columns to change, one update per distinct change."
+  [rows :- [:sequential :map]]
+  (app-db/update-grouped! :model/Table rows))
+
 (mu/defn delete-fields!
   "Delete the Fields with `field-ids`, returning the number deleted."
   [field-ids :- [:sequential ::lib.schema.id/field]]

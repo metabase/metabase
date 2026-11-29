@@ -97,6 +97,8 @@
    [:updated-fks            {:optional true} :int]
    [:total-failed           {:optional true} :int]
    [:total-indexes          {:optional true} :int]
+   [:total-groups           {:optional true} :int]
+   [:deleted-groups         {:optional true} :int]
    [:added-indexes          {:optional true} :int]
    [:removed-indexes        {:optional true} :int]
    [:fingerprints-attempted {:optional true} :int]

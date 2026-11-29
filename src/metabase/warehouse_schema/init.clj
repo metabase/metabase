@@ -5,5 +5,6 @@
    [metabase.warehouse-schema.models.field-user-settings]
    [metabase.warehouse-schema.models.field-values]
    [metabase.warehouse-schema.models.table]
+   [metabase.warehouse-schema.models.table-conformance-group]
    [metabase.warehouse-schema.models.table-user-settings]
    [metabase.warehouse-schema.settings]))

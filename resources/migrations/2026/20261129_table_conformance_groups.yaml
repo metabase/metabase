@@ -1,0 +1,284 @@
+## Conformance-aware metadata sync. metabase_table_conformance_group holds the sets of structurally identical Tables
+## of a Database (date shards, one Table per tenant schema). Sync fingerprints and classifies only the Canonical Table
+## of a group; the other Tables point to it: metabase_table.conformance_group_id, metabase_field.canonical_field_id,
+## and metabase_field.values_source_field_id for FieldValues, which Tables share only inside one schema.
+## is_customized records that a user edited a Table or Field, so that sync leaves it alone.
+## The unique key is (db_id, group_key): schema_name is NULL for a CROSS_SCHEMA group, and a unique index over a
+## nullable column does not hold on every application database.
+
+databaseChangeLog:
+  - changeSet:
+      id: cg7t2k
+      author: salsakran
+      comment: Add metabase_table_conformance_group
+      changes:
+        - createTable:
+            tableName: metabase_table_conformance_group
+            remarks: A set of structurally identical Tables of one Database that sync analyzes through one Canonical Table
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: db_id
+                  type: int
+                  remarks: The Database of the group
+                  constraints:
+                    nullable: false
+              - column:
+                  name: schema_scope
+                  type: varchar(32)
+                  remarks: INTRA_SCHEMA when all Tables of the group are in one schema, else CROSS_SCHEMA
+                  constraints:
+                    nullable: false
+              - column:
+                  name: schema_name
+                  type: varchar(254)
+                  remarks: The schema of an INTRA_SCHEMA group; NULL for a CROSS_SCHEMA group
+              - column:
+                  name: name_template
+                  type: varchar(254)
+                  remarks: The normalized Table name pattern, for example events_{DATE}
+                  constraints:
+                    nullable: false
+              - column:
+                  name: col_sig
+                  type: varchar(64)
+                  remarks: SHA-256 hex digest of the sorted (name, base type) pairs of the columns
+                  constraints:
+                    nullable: false
+              - column:
+                  name: group_key
+                  type: varchar(64)
+                  remarks: SHA-256 hex digest of schema_scope, schema_name, name_template and col_sig; unique in a Database
+                  constraints:
+                    nullable: false
+              - column:
+                  name: canonical_table_id
+                  type: int
+                  remarks: The Table that sync samples for the group
+              - column:
+                  name: member_count
+                  type: int
+                  remarks: The number of active Tables in the group
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp the group was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: The timestamp the group was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: cg9fd1
+      author: salsakran
+      comment: Add unique index on metabase_table_conformance_group(db_id, group_key)
+      changes:
+        - createIndex:
+            tableName: metabase_table_conformance_group
+            indexName: idx_uniq_table_conformance_group_db_id_group_key
+            unique: true
+            columns:
+              - column:
+                  name: db_id
+              - column:
+                  name: group_key
+
+  - changeSet:
+      id: cgk4qz
+      author: salsakran
+      comment: Add FK constraint on metabase_table_conformance_group.db_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_conformance_group
+            baseColumnNames: db_id
+            referencedTableName: metabase_database
+            referencedColumnNames: id
+            constraintName: fk_table_conformance_group_db_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: cgm8xw
+      author: salsakran
+      comment: Add index on metabase_table_conformance_group(canonical_table_id)
+      changes:
+        - createIndex:
+            tableName: metabase_table_conformance_group
+            indexName: idx_table_conformance_group_canonical_table_id
+            columns:
+              - column:
+                  name: canonical_table_id
+
+  - changeSet:
+      id: cgp3vn
+      author: salsakran
+      comment: Add FK constraint on metabase_table_conformance_group.canonical_table_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_conformance_group
+            baseColumnNames: canonical_table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_table_conformance_group_canonical_table_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: cgr6hb
+      author: salsakran
+      comment: Add conformance_group_id to metabase_table
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: conformance_group_id
+                  type: int
+                  remarks: The Conformance Group of the Table; NULL for a Table with no group
+
+  - changeSet:
+      id: cgh3nq
+      author: salsakran
+      comment: Add is_customized to metabase_table
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: is_customized
+                  type: ${boolean.type}
+                  remarks: True when a user changed the visibility or entity type of the Table
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: cgt1jy
+      author: salsakran
+      comment: Add index on metabase_table(conformance_group_id)
+      changes:
+        - createIndex:
+            tableName: metabase_table
+            indexName: idx_table_conformance_group_id
+            columns:
+              - column:
+                  name: conformance_group_id
+
+  - changeSet:
+      id: cgv5la
+      author: salsakran
+      comment: Add FK constraint on metabase_table.conformance_group_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table
+            baseColumnNames: conformance_group_id
+            referencedTableName: metabase_table_conformance_group
+            referencedColumnNames: id
+            constraintName: fk_table_conformance_group_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: cgx2we
+      author: salsakran
+      comment: Add canonical_field_id to metabase_field
+      changes:
+        - addColumn:
+            tableName: metabase_field
+            columns:
+              - column:
+                  name: canonical_field_id
+                  type: int
+                  remarks: The Canonical Field a Member Field takes its fingerprint and classification from
+
+  - changeSet:
+      id: cgj8ty
+      author: salsakran
+      comment: Add values_source_field_id to metabase_field
+      changes:
+        - addColumn:
+            tableName: metabase_field
+            columns:
+              - column:
+                  name: values_source_field_id
+                  type: int
+                  remarks: The Canonical Field in the same schema whose FieldValues a Member Field shows
+
+  - changeSet:
+      id: cgl2xd
+      author: salsakran
+      comment: Add is_customized to metabase_field
+      changes:
+        - addColumn:
+            tableName: metabase_field
+            columns:
+              - column:
+                  name: is_customized
+                  type: ${boolean.type}
+                  remarks: True when a user changed the type, values or settings of the Field
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: cgz7uc
+      author: salsakran
+      comment: Add index on metabase_field(canonical_field_id)
+      changes:
+        - createIndex:
+            tableName: metabase_field
+            indexName: idx_field_canonical_field_id
+            columns:
+              - column:
+                  name: canonical_field_id
+
+  - changeSet:
+      id: cgb4so
+      author: salsakran
+      comment: Add FK constraint on metabase_field.canonical_field_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_field
+            baseColumnNames: canonical_field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_field_canonical_field_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: cgd9ri
+      author: salsakran
+      comment: Add index on metabase_field(values_source_field_id)
+      changes:
+        - createIndex:
+            tableName: metabase_field
+            indexName: idx_field_values_source_field_id
+            columns:
+              - column:
+                  name: values_source_field_id
+
+  - changeSet:
+      id: cgf6pm
+      author: salsakran
+      comment: Add FK constraint on metabase_field.values_source_field_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_field
+            baseColumnNames: values_source_field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_field_values_source_field_id
+            onDelete: SET NULL

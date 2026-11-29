@@ -3,6 +3,7 @@
    [metabase.api.common :as api]
    [metabase.models.interface :as mi]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
+   [metabase.warehouse-schema.inheritance :as inheritance]
    [metabase.warehouse-schema.table :as schema.table]
    [toucan2.core :as t2]))
 
@@ -21,6 +22,9 @@
   "Get `Field` with ID."
   [id {:keys [include-editable-data-model?]}]
   (let [field (-> (api/check-404 (warehouse-schema.db/field id))
+                  vector
+                  inheritance/with-inherited-fingerprints
+                  first
                   (t2/hydrate [:table :db] :has_field_values :dimensions :name_field))
         field (if include-editable-data-model?
                 (hydrate-target-with-data-model-perms field)
@@ -43,7 +47,7 @@
   "Get `Field`s with IDs in `ids`."
   [ids]
   (when (seq ids)
-    (let [fields (warehouse-schema.db/fields ids)]
+    (let [fields (inheritance/with-inherited-fingerprints (warehouse-schema.db/fields ids))]
       (-> (mi/readable fields)
           (t2/hydrate :has_field_values [:dimensions :human_readable_field] :name_field)))))
 
