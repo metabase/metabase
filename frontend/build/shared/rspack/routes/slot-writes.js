@@ -21,9 +21,13 @@ const SLOT_NAME = /^PLUGIN_[A-Z0-9_]+$/;
 // Cheap enough to run over every file, so only the few that could write a slot
 // are parsed.
 const MENTIONS_A_WRITE =
-  /PLUGIN_[A-Z0-9_]+\s*\.\s*(?:[A-Za-z]\w*\s*=[^=]|push\s*\()/;
+  /PLUGIN_[A-Z0-9_]+\s*\.\s*(?:[A-Za-z]\w*\s*=[^=]|push\s*\()|definePluginSlot\(/;
 
-const SOURCE_DIRS = ["frontend/src", "enterprise/frontend/src"];
+// The enterprise plugins write slots only in an enterprise bundle.
+const sourceDirsOf = (edition) =>
+  edition === "ee"
+    ? ["frontend/src", "enterprise/frontend/src"]
+    : ["frontend/src"];
 const EXTENSIONS = new Set([".ts", ".tsx"]);
 
 function* filesUnder(dir) {
@@ -55,8 +59,9 @@ function memberKey(expression) {
 /**
  * @returns {{ writes: Map<string, Array<{ value: import("typescript").Node, file: string }>> }}
  */
-function readSlotWrites(root) {
+function readSlotWrites(root, edition) {
   const writes = new Map();
+  const defaults = new Map();
 
   const record = (key, value, file) => {
     const found = writes.get(key) ?? [];
@@ -64,7 +69,7 @@ function readSlotWrites(root) {
     writes.set(key, found);
   };
 
-  for (const dir of SOURCE_DIRS) {
+  for (const dir of sourceDirsOf(edition)) {
     const base = path.join(root, dir);
     if (!fs.existsSync(base)) {
       continue;
@@ -84,6 +89,24 @@ function readSlotWrites(root) {
       );
 
       const visit = (node) => {
+        // `const PLUGIN_X = definePluginSlot(getDefaults)`: what the slot holds
+        // where no plugin writes to it, which is every slot of an OSS bundle.
+        if (
+          ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          SLOT_NAME.test(node.name.text) &&
+          node.initializer &&
+          ts.isCallExpression(node.initializer) &&
+          ts.isIdentifier(node.initializer.expression) &&
+          node.initializer.expression.text === "definePluginSlot" &&
+          node.initializer.arguments[0]
+        ) {
+          defaults.set(node.name.text, {
+            value: node.initializer.arguments[0],
+            file,
+          });
+        }
+
         // `PLUGIN_X.member = value`
         if (
           ts.isBinaryExpression(node) &&
@@ -115,7 +138,7 @@ function readSlotWrites(root) {
     }
   }
 
-  return { writes };
+  return { writes, defaults };
 }
 
 module.exports = { readSlotWrites, isSlot };

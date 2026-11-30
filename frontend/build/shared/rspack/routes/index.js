@@ -42,7 +42,16 @@ function returnedExpression(node) {
   return node.body ?? null;
 }
 
+const EDITIONS = new Set(["oss", "ee"]);
+
 /**
+ * The route tree of one edition's bundle. An OSS bundle has no enterprise
+ * plugins, so its slots keep their fallbacks and some URLs match other routes
+ * than they do in an enterprise bundle. The edition is required, so a manifest
+ * always names the bundle it describes.
+ *
+ * @param {string} root
+ * @param {"oss" | "ee"} edition
  * @returns {{ routes: Array<{
  *   pattern: string,
  *   params: string[],
@@ -56,10 +65,13 @@ function returnedExpression(node) {
  * supplies at runtime are both meant to be skipped, so they are reported rather
  * than thrown.
  */
-function readRoutes(root) {
-  const resolver = createResolver(root);
-  const { writes } = readSlotWrites(root);
-  const { walk } = createWalker(resolver, writes);
+function readRoutes(root, edition) {
+  if (!EDITIONS.has(edition)) {
+    throw new Error(`routes: edition must be "oss" or "ee", got ${edition}`);
+  }
+  const resolver = createResolver(root, edition);
+  const { writes, defaults } = readSlotWrites(root, edition);
+  const { walk } = createWalker(resolver, writes, defaults);
 
   const file = resolver.resolve(ROUTES_MODULE, `${root}/x.ts`);
   if (!file) {

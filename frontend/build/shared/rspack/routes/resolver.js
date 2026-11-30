@@ -18,10 +18,12 @@ const ts = require("typescript");
  * specifiers the way the build's aliases do, and follows a name to wherever it
  * is really declared.
  */
-function createResolver(root) {
+function createResolver(root, edition) {
+  // An OSS bundle aliases `metabase-enterprise` to a noop, so nothing there is
+  // reachable from its routes.
   const SRC = [
     path.join(root, "frontend/src"),
-    path.join(root, "enterprise/frontend/src"),
+    ...(edition === "ee" ? [path.join(root, "enterprise/frontend/src")] : []),
     path.join(root, "frontend/test"),
   ];
 

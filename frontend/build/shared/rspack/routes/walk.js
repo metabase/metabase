@@ -15,7 +15,11 @@ const ts = require("typescript");
 
 module.exports = { createWalker };
 
-function createWalker(resolver, slotWrites = new Map()) {
+function createWalker(
+  resolver,
+  slotWrites = new Map(),
+  slotDefaults = new Map(),
+) {
   const { deref, chunkOf, constantString } = resolver;
 
   const SLOT_NAME = /^PLUGIN_[A-Z0-9_]+$/;
@@ -40,6 +44,83 @@ function createWalker(resolver, slotWrites = new Map()) {
    * than one writer and both can render. Every one is followed, the same way a
    * conditional route takes both branches.
    */
+  /** The expression a slot's defaults function returns, unwrapped. */
+  function slotDefaultsObject(slotName) {
+    const entry = slotDefaults.get(slotName);
+    if (!entry) {
+      return null;
+    }
+    let fn = entry.value;
+    let file = entry.file;
+    if (ts.isIdentifier(fn)) {
+      const declaration = deref(fn.getText(), file);
+      if (!declaration) {
+        return null;
+      }
+      fn = declaration.node;
+      file = declaration.file;
+    }
+    let value = returnedBy(fn);
+    while (
+      value &&
+      (ts.isParenthesizedExpression(value) ||
+        ts.isAsExpression(value) ||
+        ts.isSatisfiesExpression(value))
+    ) {
+      value = value.expression;
+    }
+    return value ? { node: value, file } : null;
+  }
+
+  /**
+   * What a slot member holds where no plugin writes it: its default. An array
+   * slot defaults to no routes. Each target is marked, so walking a default
+   * that yields nothing is not reported as an unreadable write.
+   */
+  function slotDefaultTargets(key) {
+    const [slotName, member] = key.split(".");
+    const defaults = slotDefaultsObject(slotName);
+    if (!defaults || !ts.isObjectLiteralExpression(defaults.node)) {
+      return [];
+    }
+    for (const property of defaults.node.properties) {
+      if (
+        ts.isPropertyAssignment(property) &&
+        property.name.getText() === member
+      ) {
+        return [
+          { node: property.initializer, file: defaults.file, isDefault: true },
+        ];
+      }
+    }
+    return [];
+  }
+
+  /** A slot value `??` falls through: `null` or `undefined`. */
+  const isNullish = (node) => {
+    while (
+      ts.isAsExpression(node) ||
+      ts.isParenthesizedExpression(node) ||
+      ts.isSatisfiesExpression(node)
+    ) {
+      node = node.expression;
+    }
+    return (
+      node.kind === ts.SyntaxKind.NullKeyword ||
+      (ts.isIdentifier(node) && node.getText() === "undefined")
+    );
+  };
+
+  /** Whether `??` takes a slot's side: some value it can hold is not nullish. */
+  const holdsValue = (node) =>
+    slotTargets(node).some((target) => !isNullish(target.node));
+
+  /** Whether a slot read names a slot this edition declares. */
+  const isKnownSlot = (node) => {
+    const key = slotKey(node);
+    return Boolean(key) && slotDefaults.has(key.split(".")[0]);
+  };
+
   function slotTargets(node) {
     const key = slotKey(node);
     const written =
@@ -47,6 +128,10 @@ function createWalker(resolver, slotWrites = new Map()) {
       // `PLUGIN_X.map(...)` reads an array slot that `push` fills.
       (key && slotWrites.get(key.split(".")[0])) ||
       [];
+
+    if (key && written.length === 0) {
+      return slotDefaultTargets(key);
+    }
 
     return written.flatMap(({ value, file }) => {
       if (ts.isIdentifier(value)) {
@@ -219,7 +304,7 @@ function createWalker(resolver, slotWrites = new Map()) {
    * build without the plugins, whose routes are a subset of the slot's.
    */
   function nullishSides(node) {
-    if (slotKey(node.left) && slotTargets(node.left).length > 0) {
+    if (slotKey(node.left) && holdsValue(node.left)) {
       return [node.left];
     }
     return [node.left, node.right];
@@ -248,8 +333,7 @@ function createWalker(resolver, slotWrites = new Map()) {
       ts.isBinaryExpression(callee) &&
       callee.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
     ) {
-      const viaSlot = slotTargets(callee.left);
-      if (viaSlot.length > 0) {
+      if (holdsValue(callee.left)) {
         callee = callee.left;
       } else {
         callee = callee.right;
@@ -268,12 +352,35 @@ function createWalker(resolver, slotWrites = new Map()) {
             return true;
           }
         }
+        // `(PLUGIN_X.getRoutes ?? fallbackFor(page))()`: a factory call that
+        // returns the routes factory, with its arguments bound for the walk.
+        if (ts.isCallExpression(callee) && ts.isIdentifier(callee.expression)) {
+          const declaration = deref(callee.expression.getText(), file);
+          const factory = declaration && functionOf(declaration.node);
+          if (factory) {
+            const bindings = bindParameters(factory, callee.arguments, file);
+            const routesFactory = functionOf(returnedBy(factory));
+            walk(
+              routesFactory ? returnedBy(routesFactory) : returnedBy(factory),
+              declaration.file,
+              prefix,
+              inherited,
+              out,
+              notes,
+              depth + 1,
+              bindings,
+            );
+            return true;
+          }
+        }
       }
     }
 
     const targets = slotTargets(callee);
     if (targets.length === 0) {
-      return false;
+      // A slot this edition declares but nothing fills, such as an array slot
+      // only enterprise plugins push to: it mounts no routes here.
+      return isKnownSlot(callee);
     }
 
     const before = out.length;
@@ -290,17 +397,55 @@ function createWalker(resolver, slotWrites = new Map()) {
     }
 
     // Following a write that yields no route is as invisible as not following
-    // it, so it is reported either way.
-    if (out.length === before) {
+    // it, so it is reported either way. A default that yields none is the
+    // edition saying the slot mounts nothing.
+    if (out.length === before && !targets.every((target) => target.isDefault)) {
       notes.push({ why: "plugin call", what: node.expression.getText(), file });
     }
 
     return true;
   }
 
+  /** The function a declaration holds, if it holds one. */
+  function functionOf(node) {
+    const fn = node && ts.isVariableDeclaration(node) ? node.initializer : node;
+    return fn &&
+      (ts.isArrowFunction(fn) ||
+        ts.isFunctionDeclaration(fn) ||
+        ts.isFunctionExpression(fn))
+      ? fn
+      : null;
+  }
+
+  /** A factory's parameters bound to the expressions a call passes. */
+  function bindParameters(fn, args, file) {
+    const bindings = {};
+    fn.parameters.forEach((parameter, index) => {
+      if (args[index]) {
+        bindings[parameter.name.getText()] = {
+          node: args[index],
+          file,
+          bindings: {},
+        };
+      }
+    });
+    return bindings;
+  }
+
+  /**
+   * The walk's bindings that name loaders. Path bindings hold strings, so the
+   * two kinds share one object and are told apart by their type.
+   */
+  const loaderBindingsOf = (bindings) =>
+    Object.fromEntries(
+      Object.entries(bindings).filter(([, value]) => typeof value === "object"),
+    );
+
   /** What a route's `lazy` adds to the chunks it inherits. */
-  function chunksWith(inherited, lazyNode, file, notes) {
-    const found = lazyNode ? chunksFor(lazyNode, file, notes) : [];
+  function chunksWith(inherited, lazyNode, file, notes, bindings = {}) {
+    const found = lazyNode
+      ? chunksFor(lazyNode, file, notes, loaderBindingsOf(bindings))
+      : [];
 
     return {
       chunk: found[0] ?? null,
@@ -499,7 +644,13 @@ function createWalker(resolver, slotWrites = new Map()) {
       const lazyAttr = attrs.lazy?.expression || attrs.lazy;
       // A slot holding the upsell page and the real one names both, and a URL
       // can render either, so both are carried.
-      const { chunk, chunks } = chunksWith(inherited, lazyAttr, file, notes);
+      const { chunk, chunks } = chunksWith(
+        inherited,
+        lazyAttr,
+        file,
+        notes,
+        bindings,
+      );
       record(out, {
         pattern: here,
         chunks,
@@ -537,7 +688,13 @@ function createWalker(resolver, slotWrites = new Map()) {
         }
       }
       const here = join(prefix, stringOf(props.path, file, bindings));
-      const { chunk, chunks } = chunksWith(inherited, props.lazy, file, notes);
+      const { chunk, chunks } = chunksWith(
+        inherited,
+        props.lazy,
+        file,
+        notes,
+        bindings,
+      );
       record(out, {
         pattern: here,
         chunks,
@@ -583,9 +740,27 @@ function createWalker(resolver, slotWrites = new Map()) {
    * purpose rather than reported as unreadable.
    */
   const MODAL_HELPERS = new Set([
-    "lazyModalComponent",
+    "lazyModalRouteComponent",
     "lazyModalRouteElement",
   ]);
+
+  /**
+   * The `featureGate(feature, disabled)` call a name is bound to, if any: the
+   * name then gates any page passed to it, like `featureGatedRoute`.
+   */
+  function featureGateCallOf(name, file) {
+    const declaration = deref(name, file);
+    const node = declaration?.node;
+    if (
+      node &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.getText() === "featureGate"
+    ) {
+      return { call: node, file: declaration.file };
+    }
+    return null;
+  }
 
   /**
    * The chunks a `lazy` expression loads, following the shapes a loader is
@@ -617,7 +792,7 @@ function createWalker(resolver, slotWrites = new Map()) {
         return [];
       }
       const bound = loaderBindings[node.getText()];
-      if (bound) {
+      if (bound && typeof bound === "object") {
         return chunksFor(
           bound.node,
           bound.file,
@@ -655,6 +830,29 @@ function createWalker(resolver, slotWrites = new Map()) {
 
         if (MODAL_HELPERS.has(name)) {
           return [];
+        }
+
+        // `gated(page)`, where `gated = featureGate(feature, disabled)`.
+        const gate = featureGateCallOf(name, file);
+        if (gate) {
+          return [
+            ...new Set([
+              ...chunksFor(
+                node.arguments[0],
+                file,
+                notes,
+                loaderBindings,
+                depth + 1,
+              ),
+              ...chunksFor(
+                gate.call.arguments[1],
+                gate.file,
+                notes,
+                {},
+                depth + 1,
+              ),
+            ]),
+          ];
         }
 
         // Both pages of a gated route are carried: a hint nobody uses costs a
@@ -748,6 +946,9 @@ function createWalker(resolver, slotWrites = new Map()) {
 
     if (ts.isPropertyAccessExpression(node)) {
       const targets = slotTargets(node);
+      if (targets.length === 0 && isKnownSlot(node)) {
+        return [];
+      }
       if (targets.length === 0) {
         notes.push({
           why: "lazy from a plugin slot",
@@ -771,7 +972,7 @@ function createWalker(resolver, slotWrites = new Map()) {
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
     ) {
-      if (slotKey(node.left) && slotTargets(node.left).length > 0) {
+      if (slotKey(node.left) && holdsValue(node.left)) {
         return chunksFor(node.left, file, notes, loaderBindings, depth + 1);
       }
       return [
