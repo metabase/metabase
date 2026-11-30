@@ -1015,9 +1015,14 @@ describe("bar, row and combo chart rendering", () => {
     );
     expect(percentTexts.length).toBeGreaterThan(0);
 
+    // the y-axis title is drawn in the SVG, not only kept in zrender's list
+    expect(getChartTexts(chart).filter((text) => text === "value")).toEqual([
+      "value",
+    ]);
     const [axisTitle] = getChartTextRects(chart, (text) => text === "value");
     const tickLabels = getChartTextRects(chart, (text) => text.includes("%"));
-    expect(axisTitle).toBeDefined();
+    expect(axisTitle.width).toBeGreaterThan(0);
+    expect(axisTitle.height).toBeGreaterThan(0);
     expect(tickLabels.length).toBeGreaterThan(0);
     // the layout keeps the axis title's margin (24px for a chart this size)
     // between the title and the widest tick label
