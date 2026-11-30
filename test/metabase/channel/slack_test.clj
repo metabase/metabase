@@ -113,6 +113,34 @@
             (is (= expected-result
                    (slack/conversations-list)))))))))
 
+(deftest auth-test-test
+  (let [endpoint #"^https://slack\.com/api/auth\.test.*"]
+    (test-auth! endpoint slack/auth-test)
+    (testing "returns the response when the token is valid"
+      (http-fake/with-fake-routes {endpoint (constantly (mock-200-response {:ok true, :user_id "U123"}))}
+        (mt/with-temporary-setting-values [slack-app-token "test-token"]
+          (is (=? {:ok true, :user_id "U123"} (slack/auth-test))))))))
+
+(deftest conversation-info-test
+  (let [endpoint #"^https://slack\.com/api/conversations\.info.*"]
+    (test-auth! endpoint #(slack/conversation-info "C123"))
+    (testing "returns the channel and asks for the given ID"
+      (let [request (atom nil)]
+        (http-fake/with-fake-routes {endpoint (fn [req]
+                                                (reset! request req)
+                                                (mock-200-response {:ok true, :channel {:id "C123", :is_archived true}}))}
+          (mt/with-temporary-setting-values [slack-app-token "test-token"]
+            (is (= {:id "C123", :is_archived true} (slack/conversation-info "C123")))))
+        (is (= "C123" (:channel (parse-query-string (:query-string @request)))))))
+    (testing "throws a channel-not-found error when Slack can't find the channel"
+      (http-fake/with-fake-routes {endpoint (constantly (mock-200-response {:ok false, :error "channel_not_found"}))}
+        (mt/with-temporary-setting-values [slack-app-token "test-token"]
+          (is (=? {:error-type :slack/channel-not-found}
+                  (try
+                    (slack/conversation-info "C123")
+                    (catch clojure.lang.ExceptionInfo e
+                      (ex-data e))))))))))
+
 (deftest valid-token?-test
   (testing "valid-token?"
     ;; should ignore the value of `slack-app-token` setting

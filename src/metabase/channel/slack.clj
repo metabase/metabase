@@ -159,6 +159,18 @@
                              (:channels (channel.settings/slack-cached-channels-and-usernames)))]
      (and channel-name (contains? channel-names channel-name)))))
 
+(defn auth-test
+  "Calls Slack API `auth.test` with the saved token. Throws a Slack API error when Slack rejects the token, and returns
+  nil when no token is saved."
+  []
+  (GET "auth.test"))
+
+(mu/defn conversation-info
+  "Calls Slack API `conversations.info` and returns the channel with ID `channel-id`. Throws a Slack API error, e.g.
+  `channel_not_found`, when Slack can't return it, and returns nil when no token is saved."
+  [channel-id :- ms/NonBlankString]
+  (some-> (GET "conversations.info" :channel channel-id) :channel))
+
 (mu/defn valid-token?
   "Check whether a Slack token is valid by checking if the `conversations.list` Slack api accepts it."
   [token :- ms/NonBlankString]
