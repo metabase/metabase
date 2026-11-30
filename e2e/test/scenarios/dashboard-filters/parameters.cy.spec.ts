@@ -424,6 +424,9 @@ describe("scenarios > dashboard > parameters", () => {
       });
       H.saveDashboard();
 
+      cy.log("The saved filter comes back from the backend after a reload");
+      cy.reload();
+
       // Verify the filter doesn't appear in the dashboard header
       H.dashboardParametersContainer().should("not.exist");
 
@@ -869,6 +872,9 @@ describe("scenarios > dashboard > parameters", () => {
       H.setDashCardFilter(0, "Text or Category", undefined, "Category");
       H.selectDashboardFilter(H.getDashboardCard(0), "Category");
       H.saveDashboard();
+
+      cy.log("The saved filter comes back from the backend after a reload");
+      cy.reload();
 
       // Verify the filter doesn't appear in the dashboard header
       H.dashboardParametersContainer().should("not.exist");
