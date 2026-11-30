@@ -4,20 +4,15 @@
    [clojure.test :refer :all]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.prometheus :as prometheus]
-   [metabase.app-db.core :as mdb]
    [metabase.audit-app.models.audit-log :as audit-log]
    [metabase.events.test-util :as events.tu]
-   [metabase.remote-sync.worktree-test-util :as worktree.tu]
-   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.job-run :as transforms.job-run]
    [metabase.transforms.models.transform-run :as transform-run]
-   [metabase.transforms.timeout]
    [toucan2.core :as t2])
   (:import
-   (java.time OffsetDateTime ZoneOffset)
-   (metabase.transforms.timeout TimeoutTransforms)))
+   (java.time OffsetDateTime ZoneOffset)))
 
 (set! *warn-on-reflection* true)
 
@@ -203,26 +198,3 @@
                  (thunk))))]
         (is (= #{:timeout} statuses))
         (is (= (disj (set run-ids) (second run-ids)) audited))))))
-
-(deftest timeout-job-sweeps-every-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mt/with-additional-premium-features #{:transforms-basic}
-      (let [stale-run (fn [transform-id]
-                        {:transform_id   transform-id
-                         :status         :started
-                         :is_active      true
-                         :run_method     :manual
-                         :start_time     (minutes-ago 600)
-                         :last_heartbeat (minutes-ago 600)})
-            scope     (mdb/worktree-id->scope worktree-id)]
-        (mt/with-temp [:model/Transform    {transform-id :id} {}
-                       :model/TransformRun {main-run-id :id}  (stale-run transform-id)]
-          (mdb/with-worktree-scope scope
-            (mt/with-temp [:model/Transform    {worktree-transform-id :id} {}
-                           :model/TransformRun {worktree-run-id :id}       (stale-run worktree-transform-id)]
-              (mdb/with-worktree-scope mdb/default-worktree-scope
-                (task.tu/execute-job! (TimeoutTransforms.))
-                (testing "stale run of main app times out"
-                  (is (= :timeout (t2/select-one-fn :status :model/TransformRun :id main-run-id)))))
-              (testing "stale run of worktree times out"
-                (is (= :timeout (t2/select-one-fn :status :model/TransformRun :id worktree-run-id)))))))))))

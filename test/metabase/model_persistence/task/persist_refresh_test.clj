@@ -10,20 +10,17 @@
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.events.core :as events]
-   [metabase.model-persistence.db :as model-persistence.db]
    [metabase.model-persistence.init]
    [metabase.model-persistence.models.persisted-info :as persisted-info]
    [metabase.model-persistence.task.persist-refresh :as task.persist-refresh]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
-   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.workspaces.core :as workspaces]
    [potemkin.types :as p]
    [toucan2.core :as t2])
   (:import
-   (metabase.model_persistence.task.persist_refresh PersistencePrune PersistenceRefresh)
    (org.quartz CronScheduleBuilder CronTrigger JobDataMap JobExecutionContext)))
 
 (set! *warn-on-reflection* true)
@@ -420,23 +417,6 @@
           (is (re-find #"Model cache refresh failed" (str (:subject (first msgs)))))
           (is (re-find #"Last run trigger" body))
           (is (re-find #"Scheduled" body)))))))
-
-(deftest jobs-run-in-default-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (let [scopes   (atom #{})
-          record!  (fn [& _] (swap! scopes conj (mdb/worktree-scope)) nil)
-          run-job! (fn [job job-data]
-                     (reset! scopes #{})
-                     (task.tu/execute-job! job (merge job-data (task.tu/worktree-job-data worktree-id)))
-                     @scopes)]
-      (mt/with-dynamic-fn-redefs [task.persist-refresh/refreshable-models record!
-                                  task.persist-refresh/deletable-models   record!
-                                  model-persistence.db/persisted-info     record!]
-        (doseq [[job job-data] [[(PersistenceRefresh.) {"type" "database" "db-id" (mt/id)}]
-                                [(PersistenceRefresh.) {"type" "individual" "persisted-id" 1}]
-                                [(PersistencePrune.) {}]]]
-          (testing (str (.getSimpleName (class job)) " " (get job-data "type"))
-            (is (= #{mdb/default-worktree-scope} (run-job! job job-data)))))))))
 
 (deftest worktree-ignores-model-persistence-test
   (worktree.tu/with-worktree [worktree-id]

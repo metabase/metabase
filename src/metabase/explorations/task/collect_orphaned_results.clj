@@ -82,7 +82,8 @@
 
 (task/defjob CollectOrphanedExplorationResults
   "Collects exploration result blobs that nothing references any more."
-  {:saved-class "metabase.explorations.task.collect_orphaned_results.CollectOrphanedExplorationResults"}
+  {:saved-class "metabase.explorations.task.collect_orphaned_results.CollectOrphanedExplorationResults"
+   :worktree-scope :main}
   [_]
   (task-history/with-task-history {:task "collect-orphaned-exploration-results"}
     (collect-orphaned-results!)))

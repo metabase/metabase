@@ -142,6 +142,7 @@
       (testing (.getName (class job))
         (let [scopes (atom #{})]
           (mt/with-dynamic-fn-redefs [task.util/run-and-reschedule! (fn [& _] (swap! scopes conj (mdb/worktree-scope)))]
-            (task.tu/execute-job! job (task.tu/worktree-job-data worktree-id)))
+            (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+              (task.tu/execute-job! job)))
           (is (contains? @scopes mdb/default-worktree-scope))
           (is (contains? @scopes (mdb/worktree-id->scope worktree-id))))))))

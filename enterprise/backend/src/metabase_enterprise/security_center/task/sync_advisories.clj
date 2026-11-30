@@ -85,7 +85,8 @@
 (task/defjob SyncAdvisories
   "Periodically fetch and re-evaluate security advisories."
   {:saved-class "metabase_enterprise.security_center.task.sync_advisories.SyncAdvisories"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_]
   (sync-and-evaluate!))
 

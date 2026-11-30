@@ -7,16 +7,11 @@
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.conversion :as qc]
    [java-time.api :as t]
-   [metabase.app-db.core :as mdb]
-   [metabase.remote-sync.worktree-test-util :as worktree.tu]
-   [metabase.sync.analyze :as analyze]
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schedules :as sync.schedules]
-   [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.sync.task.sync-databases-trigger :as sync-databases-trigger]
    [metabase.task.core :as task]
-   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.util :as u]
@@ -428,20 +423,3 @@
           ;; Old schedule should be randomized if it existed
           (is (not= (:metadata_sync_schedule before) (:metadata_sync_schedule after))
               "Sync schedule randomized"))))))
-
-(deftest sync-jobs-run-in-default-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (let [scopes   (atom [])
-          record!  (fn [& _] (swap! scopes conj (mdb/worktree-scope)) nil)
-          job-data (merge {"db-id" (mt/id)} (task.tu/worktree-job-data worktree-id))]
-      (mt/with-dynamic-fn-redefs [sync-metadata/sync-db-metadata!       record!
-                                  analyze/analyze-db!                    (constantly nil)
-                                  sync.field-values/update-field-values! record!]
-        (testing "sync and analyze runs in default worktree"
-          (reset! scopes [])
-          (task.tu/execute-job! (SyncAndAnalyzeDatabase.) job-data)
-          (is (= [mdb/default-worktree-scope] @scopes)))
-        (testing "field values update runs in default worktree"
-          (reset! scopes [])
-          (task.tu/execute-job! (UpdateFieldValues.) job-data)
-          (is (= [mdb/default-worktree-scope] @scopes)))))))

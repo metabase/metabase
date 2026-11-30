@@ -38,10 +38,10 @@
     (trim-old-findings!)))
 
 (task/defjob ContentDiagnosticsFindingTrimmer
-  "Content Diagnostics - delete invalidated findings past retention, in each remote sync worktree."
+  "Content Diagnostics - delete invalidated findings past retention."
   {:saved-class    "metabase_enterprise.content_diagnostics.task.finding_trimmer.ContentDiagnosticsFindingTrimmer"
    :concurrent?    false
-   :worktree-scope :each}
+   :worktree-scope :main}
   [_ctx]
   (trim-with-history!))
 

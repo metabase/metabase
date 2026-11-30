@@ -182,7 +182,7 @@
   "Cancel items that haven't been canceled in two minutes"
   {:saved-class "metabase.transforms.canceling.CancelOldTransformRuns"
    :concurrent? false
-   :worktree-scope :each}
+   :worktree-scope :main}
   [ctx]
   (cancel-old-transform-runs! ctx))
 

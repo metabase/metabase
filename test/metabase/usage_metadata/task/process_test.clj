@@ -2,15 +2,10 @@
   (:require
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.jobs :as jobs]
-   [metabase.app-db.core :as mdb]
-   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
-   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
-   [metabase.usage-metadata.batch :as usage-metadata.batch]
-   [metabase.usage-metadata.task.process :as usage-metadata.task.process])
-  (:import
-   (metabase.usage_metadata.task.process UsageMetadataProcess)))
+   [metabase.usage-metadata.batch]
+   [metabase.usage-metadata.task.process :as usage-metadata.task.process]))
 
 (set! *warn-on-reflection* true)
 
@@ -33,8 +28,8 @@
     (let [ran? (promise)]
       ;; the job body runs on a Quartz scheduler thread, which doesn't inherit *local-redefs*
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
-      (with-redefs [usage-metadata.batch/run-batch! (fn []
-                                                      (deliver ran? true))]
+      (with-redefs [metabase.usage-metadata.batch/run-batch! (fn []
+                                                               (deliver ran? true))]
         (mt/with-temporary-setting-values [usage-metadata-enabled? false]
           (task/trigger-now! (jobs/key "metabase.task.usage-metadata-process.job"))
           (Thread/sleep 200)
@@ -42,11 +37,3 @@
         (mt/with-temporary-setting-values [usage-metadata-enabled? true]
           (task/trigger-now! (jobs/key "metabase.task.usage-metadata-process.job"))
           (is (true? (deref ran? 5000 ::timeout))))))))
-
-(deftest usage-metadata-job-runs-in-default-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mt/with-temporary-setting-values [usage-metadata-enabled? true]
-      (let [scopes (atom [])]
-        (mt/with-dynamic-fn-redefs [usage-metadata.batch/run-batch! (fn [] (swap! scopes conj (mdb/worktree-scope)))]
-          (task.tu/execute-job! (UsageMetadataProcess.) (task.tu/worktree-job-data worktree-id)))
-        (is (= [mdb/default-worktree-scope] @scopes))))))

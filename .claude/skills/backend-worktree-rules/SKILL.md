@@ -65,10 +65,11 @@ writes its value.
 `remote_sync_worktree_user` or the `X-Metabase-Worktree-Id` header, and `{:type :all}` while no worktree but the
 default one exists. Setup, migrations and the app DB copy run in `{:type :all}`.
 
-A Quartz job runs in the worktree whose thread scheduled its trigger, so a trigger scheduled during a request in a
-worktree runs there. A job that sweeps rows every worktree keeps for itself takes `:worktree-scope :each`, and one
-that works on instance-wide rows, or on what only the default worktree allows (transforms, sync, Metabot prompts),
-takes `:worktree-scope :main`, whatever worktree its trigger came from.
+Every Quartz job (`task/defjob`) names its `:worktree-scope`: `:main` runs it in the default worktree, the main app,
+and `:each` runs it once in each worktree, the default one first, for a sweep of rows every worktree keeps for itself
+(log cleanups, run timeouts and reapers, dependency analysis). No job runs in the worktree that scheduled it, so a
+feature a worktree can't run on its own schedule, such as alerts, subscriptions, model indexes or transforms, is
+refused there, or ignored, as model persistence is.
 
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
 queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other

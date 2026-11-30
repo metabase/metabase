@@ -35,7 +35,8 @@
 ;; make sure we attempt to reschedule tasks so changes made in source are propogated to JDBC backend
 
 (task/defjob TestJob
-  {:saved-class "metabase.task_test.TestJob"}
+  {:saved-class "metabase.task_test.TestJob"
+   :worktree-scope :main}
   [_])
 
 (defn- job ^JobDetail []
@@ -291,7 +292,8 @@
 
 (task/defjob MovedJob
   "A job as it is after its namespace moved: its saved class name is not the one this namespace would give."
-  {:saved-class "metabase.task_test_before_the_move.MovedJob"}
+  {:saved-class "metabase.task_test_before_the_move.MovedJob"
+   :worktree-scope :main}
   [_]
   (swap! moved-job-runs inc))
 
@@ -342,11 +344,13 @@
   "A job with both Quartz annotations."
   {:saved-class   "metabase.task_test.AnnotatedJob"
    :concurrent?   false
-   :persist-data? true}
+   :persist-data? true
+   :worktree-scope :main}
   [_])
 
 (task/defjob DefaultsJob
-  {:saved-class "metabase.task_test.DefaultsJob", :concurrent? true, :persist-data? false}
+  {:saved-class "metabase.task_test.DefaultsJob", :concurrent? true, :persist-data? false
+   :worktree-scope :main}
   [_])
 
 (task/defjob-type InterruptableTestJob
@@ -406,34 +410,40 @@
 
 (deftest defjob-rejects-an-invalid-definition-test
   (is (=? {;; the entry to paste, with the class name that this namespace gives the type
-           :no-saved-class   #"(?s).*\n\n  :saved-class \"metabase\.task_test\.NewJob\"\n\n.*"
-           :no-options       #"(?s).*\n\n  \{:saved-class \"metabase\.task_test\.NewJob\"\}\n"
-           :unknown-option   #".*unknown options \[:durable\?\]\. The options are \[.*\]\."
-           :not-a-literal    #".*its `:saved-class` must be a string literal\."
-           :not-a-class-name #".*\"metabase\.task-test\.NewJob\" is not a fully qualified Java class name.*"
-           :no-package       #".*\"NewJob\" is not a fully qualified Java class name.*"
-           :not-a-boolean    #".*its `:concurrent\?` must be `true` or `false`\."
-           :metadata         #".*its type name has metadata\..*"
-           :two-arguments    #".*its argument vector takes one binding.*"
-           :valid            nil}
+           :no-saved-class        #"(?s).*\n\n  :saved-class \"metabase\.task_test\.NewJob\"\n\n.*"
+           :no-options            #"(?s).*\n\n  \{:saved-class \"metabase\.task_test\.NewJob\"\}\n"
+           :unknown-option        #".*unknown options \[:durable\?\]\. The options are \[.*\]\."
+           :not-a-literal         #".*its `:saved-class` must be a string literal\."
+           :not-a-class-name      #".*\"metabase\.task-test\.NewJob\" is not a fully qualified Java class name.*"
+           :no-package            #".*\"NewJob\" is not a fully qualified Java class name.*"
+           :not-a-boolean         #".*its `:concurrent\?` must be `true` or `false`\."
+           :no-worktree-scope     #".*it needs a `:worktree-scope`, `:main` .* or `:each` .*"
+           :unknown-scope         #".*it needs a `:worktree-scope`, `:main` .* or `:each` .*"
+           :scope-of-type         #".*it takes no `:worktree-scope`.*"
+           :metadata              #".*its type name has metadata\..*"
+           :two-arguments         #".*its argument vector takes one binding.*"
+           :valid                 nil}
           (update-vals
-           '{:no-saved-class   (task/defjob NewJob {:concurrent? false} [_])
-             :no-options       (task/defjob NewJob [_])
-             :unknown-option   (task/defjob NewJob {:saved-class "a.NewJob", :durable? true} [_])
-             :not-a-literal    (task/defjob NewJob {:saved-class (str "a." "NewJob")} [_])
-             :not-a-class-name (task/defjob NewJob {:saved-class "metabase.task-test.NewJob"} [_])
-             :no-package       (task/defjob-type NewJob {:saved-class "NewJob"} org.quartz.Job)
-             :not-a-boolean    (task/defjob NewJob {:saved-class "a.NewJob", :concurrent? nil} [_])
-             :metadata         (task/defjob ^{:doc "A job."} NewJob {:saved-class "a.NewJob"} [_])
-             :two-arguments    (task/defjob NewJob {:saved-class "a.NewJob"} [_ _])
-             :valid            (task/defjob NewJob "A job." {:saved-class "a.NewJob"} [_])}
+           '{:no-saved-class    (task/defjob NewJob {:concurrent? false, :worktree-scope :main} [_])
+             :no-options        (task/defjob NewJob [_])
+             :unknown-option    (task/defjob NewJob {:saved-class "a.NewJob", :durable? true, :worktree-scope :main} [_])
+             :not-a-literal     (task/defjob NewJob {:saved-class (str "a." "NewJob"), :worktree-scope :main} [_])
+             :not-a-class-name  (task/defjob NewJob {:saved-class "metabase.task-test.NewJob", :worktree-scope :main} [_])
+             :no-package        (task/defjob-type NewJob {:saved-class "NewJob"} org.quartz.Job)
+             :not-a-boolean     (task/defjob NewJob {:saved-class "a.NewJob", :concurrent? nil, :worktree-scope :main} [_])
+             :no-worktree-scope (task/defjob NewJob {:saved-class "a.NewJob"} [_])
+             :unknown-scope     (task/defjob NewJob {:saved-class "a.NewJob", :worktree-scope :trigger} [_])
+             :scope-of-type     (task/defjob-type NewJob {:saved-class "a.NewJob", :worktree-scope :main} org.quartz.Job)
+             :metadata          (task/defjob ^{:doc "A job."} NewJob {:saved-class "a.NewJob", :worktree-scope :main} [_])
+             :two-arguments     (task/defjob NewJob {:saved-class "a.NewJob", :worktree-scope :main} [_ _])
+             :valid             (task/defjob NewJob "A job." {:saved-class "a.NewJob", :worktree-scope :main} [_])}
            definition-error))))
 
 (deftest defjob-allows-the-position-metadata-of-a-reader-test
   ;; Eastwood reads the source with a reader that puts the line and column on every symbol.
   (is (nil? (definition-error (list 'task/defjob
                                     (with-meta 'NewJob {:line 1, :column 14})
-                                    {:saved-class "a.NewJob"}
+                                    {:saved-class "a.NewJob", :worktree-scope :main}
                                     '[_])))))
 
 (def ^:private ^LinkedBlockingQueue blocking-job-started (LinkedBlockingQueue.))
@@ -442,7 +452,8 @@
 
 (task/defjob BlockingJob
   {:saved-class "metabase.task_test.BlockingJob"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [job-context]
   (.put blocking-job-started (.getName (.getKey (.getTrigger ^JobExecutionContext job-context))))
   (.take blocking-job-release))
@@ -559,7 +570,8 @@
 (def ^:private ^LinkedBlockingQueue scope-job-scopes (LinkedBlockingQueue.))
 
 (task/defjob ScopeJob
-  {:saved-class "metabase.task_test.ScopeJob"}
+  {:saved-class "metabase.task_test.ScopeJob"
+   :worktree-scope :main}
   [_]
   (.put scope-job-scopes (mdb/worktree-scope)))
 
@@ -573,17 +585,6 @@
    (jobs/with-identity scope-job-key)
    (jobs/store-durably)))
 
-(defn- hourly-scope-trigger
-  "A trigger of the scope job that fires at the top of every hour."
-  ^Trigger []
-  (triggers/build
-   (triggers/with-identity scope-trigger-key)
-   (triggers/for-job scope-job-key)
-   (triggers/with-schedule
-    (cron/schedule
-     (cron/cron-schedule "0 0 * * * ? *")
-     (cron/with-misfire-handling-instruction-do-nothing)))))
-
 (defn- immediate-scope-trigger
   "A trigger of the scope job that fires now."
   ^Trigger []
@@ -592,55 +593,15 @@
    (triggers/for-job scope-job-key)
    (triggers/start-now)))
 
-(defn- trigger-worktree-id
-  "The worktree id the job data of the stored scope trigger names."
-  []
-  (.get (.getJobDataMap (.getTrigger (task/scheduler) scope-trigger-key)) "worktree-id"))
-
 (defn- next-scope-job-scope []
   (.poll scope-job-scopes 5 TimeUnit/SECONDS))
 
-(deftest trigger-added-in-worktree-runs-in-worktree-test
+(deftest job-scheduled-in-worktree-runs-in-default-worktree-test
   (mt/with-temp-scheduler!
     (.clear scope-job-scopes)
-    (task/add-job! (scope-job))
-    (testing "trigger added in worktree names it and its job runs in it"
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-        (task/add-trigger! (hourly-scope-trigger)))
-      (is (= 42 (trigger-worktree-id)))
-      (task/delete-trigger! scope-trigger-key)
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-        (task/add-trigger! (immediate-scope-trigger)))
-      (is (= {:type :worktree :worktree-id 42} (next-scope-job-scope))))
-    (testing "trigger added in default worktree runs its job in default worktree"
-      (task/delete-trigger! scope-trigger-key)
-      (task/add-trigger! (immediate-scope-trigger))
-      (is (= mdb/default-worktree-scope (next-scope-job-scope))))
-    (testing "task scheduled in worktree runs its job in it"
-      (task/delete-task! scope-job-key scope-trigger-key)
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-        (task/schedule-task! (scope-job) (immediate-scope-trigger)))
-      (is (= {:type :worktree :worktree-id 42} (next-scope-job-scope))))
-    (task/delete-task! scope-job-key scope-trigger-key)))
-
-(deftest rescheduled-trigger-keeps-worktree-test
-  (mt/with-temp-scheduler!
-    (task/add-job! (scope-job))
     (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-      (task/add-trigger! (hourly-scope-trigger)))
-    (testing "trigger rescheduled from default worktree keeps worktree of trigger it replaces"
-      (task/reschedule-trigger! (hourly-scope-trigger))
-      (is (= 42 (trigger-worktree-id))))
-    (testing "trigger rescheduled from another worktree keeps worktree of trigger it replaces"
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 43}
-        (task/reschedule-trigger! (hourly-scope-trigger)))
-      (is (= 42 (trigger-worktree-id))))
-    (testing "trigger of default worktree rescheduled from worktree stays in default worktree"
-      (task/delete-trigger! scope-trigger-key)
-      (task/add-trigger! (hourly-scope-trigger))
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 43}
-        (task/reschedule-trigger! (hourly-scope-trigger)))
-      (is (nil? (trigger-worktree-id))))
+      (task/schedule-task! (scope-job) (immediate-scope-trigger)))
+    (is (= mdb/default-worktree-scope (next-scope-job-scope)))
     (task/delete-task! scope-job-key scope-trigger-key)))
 
 (def ^:private each-scope-job-scopes (atom []))
@@ -655,43 +616,15 @@
   (worktree.tu/with-worktree [worktree-id]
     (worktree.tu/with-worktree [other-worktree-id]
       (reset! each-scope-job-scopes [])
-      (task.tu/execute-job! (EachScopeJob.) (task.tu/worktree-job-data worktree-id))
+      (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+        (task.tu/execute-job! (EachScopeJob.)))
       (let [scopes @each-scope-job-scopes]
         (testing "job runs in default worktree first"
           (is (= mdb/default-worktree-scope (first scopes))))
-        (testing "job runs once in each worktree, whatever worktree scheduled its trigger"
+        (testing "job runs once in each worktree, whatever worktree its thread works in"
           (is (= 1 (count (filter #{(mdb/worktree-id->scope worktree-id)} scopes))))
           (is (= 1 (count (filter #{(mdb/worktree-id->scope other-worktree-id)} scopes))))
           (is (= (count scopes) (count (distinct scopes)))))))))
-
-(def ^:private main-scope-job-scopes (atom []))
-
-(task/defjob MainScopeJob
-  {:saved-class    "metabase.task_test.MainScopeJob"
-   :worktree-scope :main}
-  [_]
-  (swap! main-scope-job-scopes conj (mdb/worktree-scope)))
-
-(deftest main-worktree-job-runs-in-default-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (reset! main-scope-job-scopes [])
-    (task.tu/execute-job! (MainScopeJob.) (task.tu/worktree-job-data worktree-id))
-    (is (= [mdb/default-worktree-scope] @main-scope-job-scopes))))
-
-(deftest rescheduled-task-keeps-worktree-test
-  (mt/with-temp-scheduler!
-    (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-      (task/schedule-task! (scope-job) (hourly-scope-trigger)))
-    (testing "task scheduled again from default worktree keeps worktree of trigger it replaces"
-      (task/schedule-task! (scope-job) (hourly-scope-trigger))
-      (is (= 42 (trigger-worktree-id))))
-    (testing "task of default worktree scheduled again from worktree stays in default worktree"
-      (task/delete-task! scope-job-key scope-trigger-key)
-      (task/schedule-task! (scope-job) (hourly-scope-trigger))
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 43}
-        (task/schedule-task! (scope-job) (hourly-scope-trigger)))
-      (is (nil? (trigger-worktree-id))))
-    (task/delete-task! scope-job-key scope-trigger-key)))
 
 (deftest each-worktree-job-runs-in-every-worktree-when-one-throws-test
   (worktree.tu/with-worktree [worktree-id]

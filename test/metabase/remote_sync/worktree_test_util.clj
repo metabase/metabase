@@ -18,7 +18,7 @@
   content after."
   [f]
   (when config/ee-available?
-    (mt/initialize-if-needed! :db)
+    (mt/initialize-if-needed! :db :test-users)
     (mt/with-additional-premium-features #{:remote-sync}
       (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "test-branch"})]
         (try

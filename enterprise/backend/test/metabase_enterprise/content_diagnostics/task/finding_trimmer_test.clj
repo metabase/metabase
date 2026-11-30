@@ -7,13 +7,8 @@
    [metabase-enterprise.content-diagnostics.settings :as cd.settings]
    [metabase-enterprise.content-diagnostics.task.finding-trimmer :as task.finding-trimmer]
    [metabase-enterprise.content-diagnostics.test-util :as cd.test-util]
-   [metabase.app-db.core :as mdb]
-   [metabase.remote-sync.worktree-test-util :as worktree.tu]
-   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
-   [toucan2.core :as t2])
-  (:import
-   (metabase_enterprise.content_diagnostics.task.finding_trimmer ContentDiagnosticsFindingTrimmer)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -59,16 +54,3 @@
       (#'task.finding-trimmer/trim-with-history!)
       (is (=? [{:status :success}]
               (t2/select [:model/TaskHistory :status] :task "content-diagnostics-trimmer"))))))
-
-(deftest trimmer-job-sweeps-every-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mt/with-model-cleanup [:model/ContentDiagnosticsFinding]
-      (let [old-finding #(insert-finding! 6 (days-ago (inc (cd.settings/content-diagnostics-finding-retention-days))))
-            in-worktree #(mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id) (%))
-            main-id     (old-finding)
-            worktree-id (in-worktree old-finding)]
-        (task.tu/execute-job! (ContentDiagnosticsFindingTrimmer.))
-        (testing "old finding of main app is deleted"
-          (is (not (t2/exists? :model/ContentDiagnosticsFinding :id main-id))))
-        (testing "old finding of worktree is deleted"
-          (is (not (in-worktree #(t2/exists? :model/ContentDiagnosticsFinding :id worktree-id)))))))))
