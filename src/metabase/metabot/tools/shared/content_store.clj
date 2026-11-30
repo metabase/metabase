@@ -203,9 +203,10 @@
 (defn card-sources-accessible?
   "Whether the query processor's own permission check lets the current user run `normalized`.
 
-  Always true for an admin. Throws when the check fails for a reason that is not a permission refusal."
+  Always true for an admin, without running the check. Throws when the check fails for a reason that is not a
+  permission refusal."
   [normalized]
-  ;; an admin passes every check, so skip the preprocess
+  ;; an admin has every data permission, so skip the preprocess
   (or api/*is-superuser?*
       (try
         ;; the run path preprocesses as the current user, then checks the preprocessed query: that is where the
