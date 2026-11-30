@@ -21,6 +21,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
+  act,
   createMockDOMRect,
   renderWithProviders,
   screen,
@@ -44,6 +45,7 @@ import type {
   ParameterId,
   ParameterTarget,
   QuestionDashboardCard,
+  Settings,
   VirtualCard,
   VirtualDashboardCard,
 } from "metabase-types/api";
@@ -183,6 +185,7 @@ const countColumn = createMockNumericColumn({
 
 type QueryParameter = {
   id: string;
+  type: unknown;
   target: unknown;
   value: unknown;
 };
@@ -193,6 +196,7 @@ export function getQueryParameters(body: unknown): QueryParameter[] {
   }
   return body.parameters.filter(isObject).map((parameter) => ({
     id: String(parameter.id),
+    type: parameter.type,
     target: parameter.target,
     value: parameter.value,
   }));
@@ -210,7 +214,7 @@ function getTargetFieldName(target: unknown): unknown {
   return fieldName;
 }
 
-function toList(value: unknown): unknown[] {
+export function toList(value: unknown): unknown[] {
   if (value == null) {
     return [];
   }
@@ -222,21 +226,51 @@ function toList(value: unknown): unknown[] {
 }
 
 /**
+ * Like the backend, tells whether a column value matches the values of a
+ * parameter with the given operator type. It throws for an operator it doesn't
+ * know, so a request with an unexpected operator fails the test.
+ */
+export function matchesOperator(
+  type: unknown,
+  columnValue: string | number,
+  values: unknown[],
+): boolean {
+  const text = String(columnValue);
+  const [firstValue] = values;
+  switch (type) {
+    case "category":
+    case "string/=":
+    case "number/=":
+      return values.some((value) => String(value) === text);
+    case "string/starts-with":
+      return text.startsWith(String(firstValue));
+    case "string/ends-with":
+      return text.endsWith(String(firstValue));
+    case "number/<=":
+      return Number(columnValue) <= Number(firstValue);
+    default:
+      throw new Error(`Unexpected parameter operator: ${String(type)}`);
+  }
+}
+
+/**
  * Like the backend, filters the order counts by the category and count
- * parameters in the dashcard query request.
+ * parameters in the dashcard query request, with each parameter's operator.
  */
 export function filterCategoryCounts(body: unknown) {
-  return getQueryParameters(body).reduce((rows, { target, value }) => {
+  return getQueryParameters(body).reduce((rows, { type, target, value }) => {
     const values = toList(value);
     if (values.length === 0) {
       return rows;
     }
     const fieldName = getTargetFieldName(target);
     if (fieldName === PRODUCTS.CATEGORY) {
-      return rows.filter(([category]) => values.includes(category));
+      return rows.filter(([category]) =>
+        matchesOperator(type, category, values),
+      );
     }
     if (fieldName === "count") {
-      return rows.filter(([, count]) => count <= Number(values[0]));
+      return rows.filter(([, count]) => matchesOperator(type, count, values));
     }
     return rows;
   }, CATEGORY_COUNTS);
@@ -409,9 +443,10 @@ function mockTextWidthLayout() {
 
 export type SetupOpts = {
   dashboard: Partial<Dashboard>;
+  settings?: Partial<Settings>;
 };
 
-export async function setup({ dashboard: dashboardOpts }: SetupOpts) {
+export async function setup({ dashboard: dashboardOpts, settings }: SetupOpts) {
   const dashboard = createMockDashboard({
     id: DASHBOARD_ID,
     name: "Test Dashboard",
@@ -439,6 +474,15 @@ export async function setup({ dashboard: dashboardOpts }: SetupOpts) {
   setupSearchEndpoints([]);
   setupRecentViewsAndSelectionsEndpoints([]);
   setupCardsEndpoints(CARDS);
+  CARDS.forEach((card) =>
+    setupCardQueryMetadataEndpoint(
+      card,
+      createMockCardQueryMetadata({
+        databases: [database],
+        tables: database.tables,
+      }),
+    ),
+  );
   setupBookmarksEndpoints([]);
   setupActionsEndpoints([]);
 
@@ -458,12 +502,15 @@ export async function setup({ dashboard: dashboardOpts }: SetupOpts) {
       storeInitialState: {
         dashboard: createMockDashboardState(),
         entities: createMockEntitiesState({ databases: [database] }),
-        settings: mockSettings({ "site-url": "http://localhost:3000" }),
+        settings: mockSettings({
+          "site-url": "http://localhost:3000",
+          ...settings,
+        }),
       },
     },
   );
 
-  await waitForDashboardToLoad();
+  await waitForDashboardToSettle();
 
   return { router: checkNotNull(router), store };
 }
@@ -481,11 +528,33 @@ export async function startEditing() {
   await screen.findByTestId("edit-bar");
 }
 
+const SETTLE_TIMEOUT_MS = 5000;
+
+/**
+ * Waits until no mocked request is in flight, then until the dashboard shows
+ * no skeleton or loading indicator. A save first leaves the edit mode and
+ * only then reloads the dashboard and its card data, so the edit bar going
+ * away doesn't mean the dashcards are back.
+ */
+export async function waitForDashboardToSettle() {
+  await waitFor(
+    async () => {
+      const callCount = fetchMock.callHistory.calls().length;
+      await act(() => fetchMock.callHistory.flush(true));
+      expect(fetchMock.callHistory.calls()).toHaveLength(callCount);
+    },
+    { timeout: SETTLE_TIMEOUT_MS },
+  );
+  await waitForDashboardToLoad();
+}
+
 export async function saveDashboard() {
   await userEvent.click(screen.getByTestId("save-edit-button"));
-  await waitFor(() =>
-    expect(screen.queryByTestId("edit-bar")).not.toBeInTheDocument(),
+  await waitFor(
+    () => expect(screen.queryByTestId("edit-bar")).not.toBeInTheDocument(),
+    { timeout: SETTLE_TIMEOUT_MS },
   );
+  await waitForDashboardToSettle();
 }
 
 export async function getSavedDashboard() {
@@ -679,7 +748,6 @@ export function getWidgetTarget(container: HTMLElement, name: string) {
 
 /** Lists "Average total by category" in the questions sidebar. */
 export function setupAddableAverageTotalCard() {
-  const database = createSampleDatabase();
   setupCollectionItemsEndpoint({
     collection: ROOT_COLLECTION,
     collectionItems: [
@@ -690,22 +758,19 @@ export function setupAddableAverageTotalCard() {
       }),
     ],
   });
-  setupCardQueryMetadataEndpoint(
-    AVERAGE_TOTAL_BY_CATEGORY_CARD,
-    createMockCardQueryMetadata({
-      databases: [database],
-      tables: database.tables,
-    }),
-  );
 }
 
 export async function addQuestion(name: string) {
+  const dashcardCount = screen.queryAllByTestId("dashcard").length;
   await userEvent.click(screen.getByLabelText("Add questions"));
   await userEvent.click(
     await within(await screen.findByTestId("add-card-sidebar")).findByText(
       name,
     ),
   );
+  await waitFor(() => expect(getDashcards()).toHaveLength(dashcardCount + 1), {
+    timeout: SETTLE_TIMEOUT_MS,
+  });
 }
 
 export async function undo() {

@@ -160,7 +160,12 @@ describe("DashboardApp > inline parameters", () => {
       expect(
         getQueryParameters(getLastDashcardQueryBody(QUESTION_DASHCARD_ID)),
       ).toEqual([
-        { id: CATEGORY_PARAMETER.id, target: COUNT_TARGET, value: [4000] },
+        {
+          id: CATEGORY_PARAMETER.id,
+          type: "number/<=",
+          target: COUNT_TARGET,
+          value: [4000],
+        },
       ]);
 
       await startEditing();
@@ -211,11 +216,13 @@ describe("DashboardApp > inline parameters", () => {
           ).toEqual([
             {
               id: headerCategoryParameter.id,
+              type: "string/=",
               target: CATEGORY_TARGET,
               value: headerValue,
             },
             {
               id: CATEGORY_PARAMETER.id,
+              type: "string/=",
               target: CATEGORY_TARGET,
               value: cardValue,
             },
@@ -517,16 +524,32 @@ describe("DashboardApp > inline parameters", () => {
       ).toEqual([
         {
           id: CATEGORY_PARAMETER.id,
+          type: "string/=",
           target: CATEGORY_TARGET,
           value: ["Widget"],
         },
-        { id: COUNT_PARAMETER.id, target: COUNT_TARGET, value: [5000] },
+        {
+          id: COUNT_PARAMETER.id,
+          type: "number/<=",
+          target: COUNT_TARGET,
+          value: [5000],
+        },
       ]);
       expect(
         getQueryParameters(getLastDashcardQueryBody(DUPLICATED_DASHCARD_ID)),
       ).toEqual([
-        { id: COUNT_PARAMETER.id, target: COUNT_TARGET, value: [5000] },
-        { id: newParameterId, target: CATEGORY_TARGET, value: ["Doohickey"] },
+        {
+          id: COUNT_PARAMETER.id,
+          type: "number/<=",
+          target: COUNT_TARGET,
+          value: [5000],
+        },
+        {
+          id: newParameterId,
+          type: "string/=",
+          target: CATEGORY_TARGET,
+          value: ["Doohickey"],
+        },
       ]);
     });
   });

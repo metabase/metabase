@@ -278,7 +278,12 @@ describe("DashboardApp > heading dashcard parameters", () => {
     expect(
       getQueryParameters(getLastDashcardQueryBody(QUESTION_DASHCARD_ID)),
     ).toEqual([
-      { id: CATEGORY_PARAMETER.id, target: COUNT_TARGET, value: [4000] },
+      {
+        id: CATEGORY_PARAMETER.id,
+        type: "number/<=",
+        target: COUNT_TARGET,
+        value: [4000],
+      },
     ]);
 
     await startEditing();
@@ -436,9 +441,15 @@ describe("DashboardApp > heading dashcard parameters", () => {
     expect(
       getQueryParameters(getLastDashcardQueryBody(QUESTION_DASHCARD_ID)),
     ).toEqual([
-      { id: CATEGORY_PARAMETER.id, target: CATEGORY_TARGET, value: null },
+      {
+        id: CATEGORY_PARAMETER.id,
+        type: "string/=",
+        target: CATEGORY_TARGET,
+        value: null,
+      },
       {
         id: getParameterId(await getSavedDashboard(), "Category 1"),
+        type: "string/=",
         target: CATEGORY_UI_TARGET,
         value: ["Gizmo"],
       },
