@@ -1020,9 +1020,10 @@
   (mdb/select-batched #(t2/select [:model/Collection :id :name :authority_level] :id [:in %]) collection-ids))
 
 (mu/defn collection-path-rows
-  "The ID, name, location, and type of the Collections with `collection-ids`."
+  "The ID, name, location, type, and namespace of the Collections with `collection-ids`. The namespace is there for
+  the `:can_read` hydration."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (t2/select [:model/Collection :id :name :location :type] :id [:in collection-ids]))
+  (mdb/select-batched #(t2/select [:model/Collection :id :name :location :type :namespace] :id [:in %]) collection-ids))
 
 (mu/defn collection-path-rows-with-effective-location
   "Like [[collection-path-rows]], hydrated with each Collection's `:effective_location` for the current user."
