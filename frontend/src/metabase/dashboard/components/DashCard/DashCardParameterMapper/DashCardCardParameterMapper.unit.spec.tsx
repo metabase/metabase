@@ -1071,6 +1071,51 @@ describe("DashCardParameterMapper connected to the dashboard store", () => {
     });
 
     it.each([
+      {
+        parameter: createMockParameter({
+          type: "string/=",
+          sectionId: "string",
+        }),
+        helpText:
+          "A text variable in this card can only be connected to a text filter with Is operator.",
+      },
+      {
+        parameter: createMockParameter({
+          type: "number/=",
+          sectionId: "number",
+        }),
+        helpText:
+          "A number variable in this card can only be connected to a number filter with Equal to operator.",
+      },
+      {
+        parameter: createMockParameter({
+          type: "date/relative",
+          sectionId: "date",
+        }),
+        helpText:
+          "A date variable in this card can only be connected to a time type with the single date option.",
+      },
+      {
+        parameter: createMockParameter({
+          type: "string/=",
+          sectionId: "location",
+        }),
+        helpText:
+          "Add a variable to this question to connect it to a dashboard filter.",
+      },
+    ])(
+      "does not map a $parameter.type ($parameter.sectionId) filter to the temporal unit variable of a native question",
+      ({ parameter, helpText }) => {
+        setupConnected(NATIVE_TEMPORAL_UNIT_QUESTION, { parameter });
+
+        expect(screen.getByText(helpText)).toBeInTheDocument();
+        expect(
+          screen.queryByRole("button", { name: /Select…/ }),
+        ).not.toBeInTheDocument();
+      },
+    );
+
+    it.each([
       ["a single breakout", SINGLE_BREAKOUT_QUESTION, ["Created At: Month"]],
       [
         "multiple breakouts",
