@@ -298,23 +298,48 @@
       (current-user-info-for-oauth-token oauth-bearer request)
       (current-user-info-for-mcp-ui-credential mcp-ui-credentials request)))
 
+(def ^:private preview-token-header "x-metabase-preview-token")
+
+(defn- current-user-info-for-preview-token
+  "The user info of the live preview with `preview-token`, or `{:preview-token-refused? true}` when there is none.
+  Either way the request's session is dropped, so nothing falls back to the admin's cookie or `X-Metabase-Session`."
+  [preview-token]
+  (assoc (or (when (init-status/complete?)
+               (session/preview-user-info preview-token))
+             {:preview-token-refused? true})
+         :metabase-session-key nil
+         :metabase-session-type nil))
+
 (defn- merge-current-user-info
-  [{:keys [oauth-bearer] :as options} {:keys [uri], {:strs [x-metabase-locale]} :headers, :as request}]
+  [{:keys [oauth-bearer] :as options}
+   {:keys [uri], {:strs [x-metabase-locale], preview-token preview-token-header} :headers, :as request}]
   (merge
    request
-   (if (bearer-only-path? (:bearer-only-paths oauth-bearer) uri)
+   (cond
+     (bearer-only-path? (:bearer-only-paths oauth-bearer) uri)
      (current-user-info-for-oauth-token oauth-bearer request)
+
+     ;; a header with an empty value is a token too, and is refused
+     (some? preview-token)
+     (current-user-info-for-preview-token preview-token)
+
+     :else
      (credentials options request))
    (when x-metabase-locale
      (log/tracef "Found X-Metabase-Locale header: using %s as user locale" (pr-str x-metabase-locale))
      {:user-locale (i18n/normalized-locale-string x-metabase-locale)})))
 
 (defn wrap-current-user-info
-  "Add `:metabase-user-id`, `:is-superuser?`, `:is-group-manager?` and `:user-locale` to the request if a valid session
-  token, API key, OAuth bearer access token, OR MCP UI credential was passed. A bearer token additionally sets
-  `:token-scopes` (the access it was granted); precedence is session > API key > bearer > MCP UI credential.
-  Bearer tokens and MCP UI credentials authenticate only when `options` supplies their `:oauth-bearer` and
-  `:mcp-ui-credentials` fns. On a path in `:bearer-only-paths`, or below one, only a bearer token authenticates.
+  "Add `:metabase-user-id`, `:is-superuser?`, `:is-group-manager?` and `:user-locale` to the request if a valid preview
+  token, session token, API key, OAuth bearer access token, OR MCP UI credential was passed. A bearer token
+  additionally sets `:token-scopes` (the access it was granted); precedence is preview token > session > API key >
+  bearer > MCP UI credential. Bearer tokens and MCP UI credentials authenticate only when `options` supplies their
+  `:oauth-bearer` and `:mcp-ui-credentials` fns. On a path in `:bearer-only-paths`, or below one, only a bearer token
+  authenticates.
+
+  A request with an `X-Metabase-Preview-Token` header is authenticated by that token alone: a live preview adds its
+  person and `:previewing-admin-id` (the admin), and any other value adds `:preview-token-refused?`, which
+  [[refuse-invalid-preview-token]] turns into a 401. The request's session is dropped either way.
 
   `:metabase/authed-session-key-hash` is set only when it was the session that authenticated the request, and carries
   the `key_hashed` value of the one that did."
@@ -326,6 +351,16 @@
                       (merge-current-user-info options request))]
        (analytics/with-auth-method! (:embedding/auth-method request')
          (handler request' respond raise))))))
+
+(defn refuse-invalid-preview-token
+  "Middleware that answers a request whose preview token is no live preview's with a 401, so it never reaches a route
+  as the admin. It must run inside the exception handler, so a refusal is formatted like any other API error."
+  [handler]
+  (fn [{:keys [preview-token-refused?], :as request} respond raise]
+    (if preview-token-refused?
+      (raise (ex-info (str (i18n/tru "The preview has ended or its token is invalid."))
+                      {:status-code 401, :error-code "preview-token-invalid"}))
+      (handler request respond raise))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               bind-current-user                                                |

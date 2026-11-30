@@ -1,0 +1,126 @@
+(ns metabase.session.models.permission-preview-session
+  "The state of a read-only preview: an admin running requests as another user with a token of the preview's own. The
+  token is no Session key, so no sign-in accepts it."
+  (:require
+   [clojure.string :as str]
+   [java-time.api :as t]
+   [metabase.api.common :as api]
+   [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as app-db]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.premium-features.core :as premium-features]
+   [metabase.session.db :as session.db]
+   [metabase.session.models.session :as models.session]
+   [metabase.session.query :as session.query]
+   [metabase.session.schema :as session.schema]
+   [metabase.settings.core :as setting]
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [methodical.core :as methodical]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(methodical/defmethod t2/table-name :model/PermissionPreviewSession [_model] :permission_preview_session)
+
+(doto :model/PermissionPreviewSession
+  (derive :metabase/model))
+
+(def ^:private token-prefix
+  "What every preview token starts with. A Session key is a UUID, so a preview token is never one."
+  "mbpv_")
+
+(def ^:private lifetime-minutes
+  "How long a preview lasts, never renewed. An arbitrary value that can change."
+  10)
+
+(defn- generate-token []
+  (str token-prefix (random-uuid)))
+
+(defn- hash-token [token]
+  (models.session/hash-session-key token))
+
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(defn- check-previewable-user
+  "Throw a 404 when there is no User with `user-id`, and a 400 with an `:error-code` for each User who can't be
+  previewed: an admin, a deactivated user, a user who isn't a person, and a tenant user who can't sign in."
+  [user-id]
+  (let [user (api/check-404 (session.db/previewable-user user-id))]
+    (api/check (= :personal (keyword (:type user)))
+               400 {:message    (tru "Only active users who aren''t admins can be previewed.")
+                    :error-code "preview-target-not-a-person"})
+    (api/check (not (:is_superuser user))
+               400 {:message    (tru "Admins can''t be previewed: they see everything.")
+                    :error-code "preview-target-admin"})
+    (api/check (:is_active user)
+               400 {:message    (tru "Only active users who aren''t admins can be previewed.")
+                    :error-code "preview-target-deactivated"})
+    (when-let [tenant-id (:tenant_id user)]
+      (api/check (and (premium-features/enable-tenants?)
+                      (setting/get :use-tenants)
+                      (session.db/tenant-active? tenant-id))
+                 400 {:message    (tru "Only active users who aren''t admins can be previewed.")
+                      :error-code "preview-target-tenant-unavailable"}))))
+
+(mu/defn create-permission-preview-sessions! :- [:sequential ::session.schema/permission-preview-session]
+  "Insert the previews `rows` and return them as stored. Publishes no event: a preview's audit row is written by the
+  request that starts it."
+  [rows :- [:sequential ::session.schema/permission-preview-session.create]]
+  (app-db/create-batched! :model/PermissionPreviewSession rows {}))
+
+(mu/defn delete-permission-preview-sessions! :- :nil
+  "Delete the previews with `ids`. Publishes no event."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/delete-batched! :model/PermissionPreviewSession ids {}))
+
+;;; ----------------------------------------------------- Starting ---------------------------------------------------
+
+(mu/defn start-preview! :- [:map {:closed true}
+                            [:id         ms/PositiveInt]
+                            [:token      :string]
+                            [:expires_at ms/TemporalInstant]]
+  "Start a preview as the User `user-id` for the admin `admin-user-id`, whose live Session has the hashed key
+  `admin-session-key-hash`, and return it with its token, which is shown only here."
+  [{:keys [user-id admin-user-id admin-session-key-hash]} :- [:map {:closed true}
+                                                              [:user-id                ::lib.schema.id/user]
+                                                              [:admin-user-id          ::lib.schema.id/user]
+                                                              [:admin-session-key-hash :string]]]
+  (check-previewable-user user-id)
+  (let [admin-session-id (api/check-404 (session.db/live-session-id admin-session-key-hash
+                                                                    (session.query/liveness-params)))
+        token            (generate-token)
+        expires-at       (t/plus (t/offset-date-time) (t/minutes lifetime-minutes))
+        [{:keys [id]}]   (create-permission-preview-sessions! [{:user_id          user-id
+                                                                :token_hash       (hash-token token)
+                                                                :admin_user_id    admin-user-id
+                                                                :admin_session_id admin-session-id
+                                                                :expires_at       expires-at}])]
+    {:id id, :token token, :expires_at expires-at}))
+
+(mu/defn end-preview! :- ms/IntGreaterThanOrEqualToZero
+  "End the preview with `id` if the admin `admin-user-id` started it, and return the number ended."
+  [id            :- ms/PositiveInt
+   admin-user-id :- ::lib.schema.id/user]
+  (let [ids (session.db/admin-permission-preview-session-ids [id] admin-user-id)]
+    (delete-permission-preview-sessions! ids)
+    (count ids)))
+
+;;; -------------------------------------------------- Authenticating ------------------------------------------------
+
+(mu/defn preview-user-info
+  "The user info of a request that carries the preview token `token`, with `:previewing-admin-id` the admin, or nil
+  when there is no such live preview: unknown, expired, its person gone, deactivated or promoted to admin, its admin's
+  Session ended, its admin demoted, or the instance without advanced permissions. A lookup never extends the preview."
+  [token :- :string]
+  (when (and (str/starts-with? token token-prefix)
+             (premium-features/enable-advanced-permissions?))
+    (some-> (session.db/permission-preview-user-info (hash-token token) (session.query/liveness-params))
+            (update :is-group-manager? boolean)
+            (assoc :embedding/auth-method "preview"))))
+
+;;; ----------------------------------------------------- Specs ------------------------------------------------------
+
+(defmethod app-db-copy/spec :model/PermissionPreviewSession [_model]
+  {:skip? true})

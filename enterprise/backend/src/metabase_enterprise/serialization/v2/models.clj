@@ -150,6 +150,7 @@
    :model/OAuthClient
    :model/OAuthClientEvent
    :model/OAuthRefreshToken
+   :model/PermissionPreviewSession
    :model/Permissions
    :model/PermissionsGroup
    :model/PermissionsGroupMembership
