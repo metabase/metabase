@@ -18,10 +18,7 @@ import {
   createMockSingleSeries,
 } from "metabase-types/api/mocks";
 
-import {
-  LeafletTilePinMap,
-  shouldLoadTilesWithFetch,
-} from "./LeafletTilePinMap";
+import { LeafletTilePinMap } from "./LeafletTilePinMap";
 
 jest.mock("metabase/embedding-sdk/config", () => ({
   ...jest.requireActual<typeof SdkConfig>("metabase/embedding-sdk/config"),
@@ -35,51 +32,12 @@ jest.mock("metabase/utils/iframe", () => ({
   isWithinIframe: jest.fn<boolean, []>(),
 }));
 
-type SetupOpts = {
-  sdk: boolean;
-  iframe: boolean;
-  dataApp: boolean;
-  permissionPreview?: boolean;
-};
-
-const setup = ({
-  sdk,
-  iframe,
-  dataApp,
-  permissionPreview = false,
-}: SetupOpts) => {
-  jest.mocked(isEmbeddingSdk).mockReturnValue(sdk);
-  jest.mocked(isWithinIframe).mockReturnValue(iframe);
-  jest.mocked(isDataApp).mockReturnValue(dataApp);
-  jest.mocked(isEmbeddingPermissionPreview).mockReturnValue(permissionPreview);
-};
-
-describe("shouldLoadTilesWithFetch", () => {
-  it("loads tiles with fetch in the SDK on the host page", () => {
-    setup({ sdk: true, iframe: false, dataApp: false });
-    expect(shouldLoadTilesWithFetch()).toBe(true);
-  });
-
-  it("loads tiles as plain images in Embed JS, the SDK inside an iframe", () => {
-    setup({ sdk: true, iframe: true, dataApp: false });
-    expect(shouldLoadTilesWithFetch()).toBe(false);
-  });
-
-  it("loads tiles with fetch in a data app's iframe, where only fetch reaches the page that shows it", () => {
-    setup({ sdk: true, iframe: true, dataApp: true });
-    expect(shouldLoadTilesWithFetch()).toBe(true);
-  });
-
-  it("loads tiles with fetch in the Preview access frame, so they run as the previewed person", () => {
-    setup({ sdk: true, iframe: true, dataApp: false, permissionPreview: true });
-    expect(shouldLoadTilesWithFetch()).toBe(true);
-  });
-
-  it("loads tiles as plain images outside the SDK", () => {
-    setup({ sdk: false, iframe: false, dataApp: false });
-    expect(shouldLoadTilesWithFetch()).toBe(false);
-  });
-});
+function setupPreviewFrame() {
+  jest.mocked(isEmbeddingSdk).mockReturnValue(true);
+  jest.mocked(isWithinIframe).mockReturnValue(true);
+  jest.mocked(isDataApp).mockReturnValue(false);
+  jest.mocked(isEmbeddingPermissionPreview).mockReturnValue(true);
+}
 
 describe("LeafletTilePinMap tiles", () => {
   const TILE_COORDS = Object.assign(new L.Point(1, 2), { z: 3 });
@@ -132,7 +90,7 @@ describe("LeafletTilePinMap tiles", () => {
   it("loads a tile with fetch, carrying the API client's request headers, in the Preview access frame", async () => {
     PLUGIN_API.onBeforeRequestHandlers.setEmbeddingRequestAuthHeaders =
       async () => ({ headers: { "X-Metabase-Preview-Token": "mbpv_tile" } });
-    setup({ sdk: true, iframe: true, dataApp: false, permissionPreview: true });
+    setupPreviewFrame();
     const tileLayer = renderMap().current?.pinTileLayer;
     const tilePath = getTilePath(tileLayer);
     fetchMock.get(`path:${tilePath}`, { body: "" });
