@@ -394,8 +394,7 @@
 
 (deftest internal-content-metrics-test
   (testing "Internal content doesn't contribute to stats"
-    (mt/with-temp-empty-app-db [_conn :h2]
-      (mdb/setup-db! :create-sample-content? true)
+    (mt/with-sample-h2-app-db!
       (mbc/ensure-audit-db-installed!)
       (testing "sense check: internal content exists"
         (is (true? (t2/exists? :model/User)))
@@ -428,8 +427,7 @@
                (#'stats/dashboard-metrics)))))))
 
 (deftest activation-signals-test
-  (mt/with-temp-empty-app-db [_conn :h2]
-    (mdb/setup-db! :create-sample-content? true)
+  (mt/with-sample-h2-app-db!
     (testing "sufficient-users? correctly counts the number of users within three days of instance creation"
       (is (false? (@#'stats/sufficient-users? 1)))
       (mt/with-temp [:model/User _ {:date_joined
@@ -443,8 +441,7 @@
         (is (true? (@#'stats/sufficient-queries? 1)))))))
 
 (deftest csv-upload-available-test
-  (mt/with-temp-empty-app-db [_conn :h2]
-    (mdb/setup-db! :create-sample-content? true)
+  (mt/with-sample-h2-app-db!
     (testing "csv-upload-available? currently detects upload availability based on the current MB version"
       (mt/with-temp [:model/Database _ {:engine :postgres}]
         (mt/with-dynamic-fn-redefs [config/current-major-version (constantly 46)
@@ -542,7 +539,9 @@
   "Set of features intentionally excluded from the daily stats ping. If you add a new feature, either add it to the stats ping
   or to this set, so that [[every-feature-is-accounted-for-test]] passes."
   #{:audit-app ;; tracked under :mb-analytics
+    :change-log
     :collection-cleanup
+    :content-diagnostics
     :data-apps
     :data-complexity-score
     :development-mode
@@ -560,6 +559,7 @@
     :metabase-ai-managed
     :metabot-v3
     :cloud-custom-smtp
+    :session-management
     :session-timeout-config
     :sso-oidc
     :admin-security-center})
@@ -661,16 +661,16 @@
                      :model/Collection {sub-coll-id :id}     {:name     "Sub folder"
                                                               :location (format "/%d/%d/" library-id metrics-coll-id)}
                      ;; Published table in library-data collection
-                     :model/Table      _                     {:db_id         db-id
-                                                              :name          "published_table"
-                                                              :active        true
+                     :model/Table      {table-id :id}        {:db_id  db-id
+                                                              :name   "published_table"
+                                                              :active true}
+                     :model/TableUserSettings _              {:table_id      table-id
                                                               :is_published  true
                                                               :collection_id data-coll-id}
                      ;; Unpublished table (should not count)
-                     :model/Table      _                     {:db_id        db-id
-                                                              :name         "unpublished_table"
-                                                              :active       true
-                                                              :is_published false}
+                     :model/Table      _                     {:db_id  db-id
+                                                              :name   "unpublished_table"
+                                                              :active true}
                      ;; Metric in library-metrics collection
                      :model/Card       _                     {:name                   "Metric 1"
                                                               :type                   :metric
@@ -709,9 +709,10 @@
               (#'stats/transform-metrics))))
     (testing "with transforms and recent runs"
       (mt/with-temp [:model/Transform transform {:target {:database (mt/id)
-                                                          :table "test_table"}
+                                                          :type     "table"
+                                                          :name     "test_table"}
                                                  :name "Test SQL transform"
-                                                 :source {:type "query"
+                                                 :source {:type :query
                                                           :query (lib/native-query (mt/metadata-provider) "SELECT 1")}}
                      :model/TransformRun _ {:start_time (t/minus (t/offset-date-time) (t/hours 1))
                                             :transform_id (:id transform)}]
@@ -719,9 +720,10 @@
                 (#'stats/transform-metrics)))))
     (testing "with old transform runs"
       (mt/with-temp [:model/Transform transform {:target {:database (mt/id)
-                                                          :table "test_table"}
+                                                          :type     "table"
+                                                          :name     "test_table"}
                                                  :name "Test SQL transform"
-                                                 :source {:type "query"
+                                                 :source {:type :query
                                                           :query (lib/native-query (mt/metadata-provider) "SELECT 1")}}
                      :model/TransformRun _ {:start_time (t/minus (t/offset-date-time) (t/hours 25))
                                             :transform_id (:id transform)}]

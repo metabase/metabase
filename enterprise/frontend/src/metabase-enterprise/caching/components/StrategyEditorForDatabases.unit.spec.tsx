@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { act, screen, waitFor, within } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import type { SetupOpts } from "metabase/admin/performance/components/test-utils";
 import {
   setupStrategyEditorForDatabases as baseSetup,
@@ -22,6 +22,13 @@ import {
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
+// The search debounce is idle time in these tests: they assert what a search
+// returns, not that the input waits before it asks.
+jest.mock("metabase/utils/constants", () => ({
+  ...jest.requireActual("metabase/utils/constants"),
+  SEARCH_DEBOUNCE_DURATION: 0,
+}));
+
 function setup(opts: SetupOpts = {}) {
   baseSetup({
     enterprisePlugins: "*", // TODO be more granular about this
@@ -31,8 +38,11 @@ function setup(opts: SetupOpts = {}) {
 }
 
 describe("StrategyEditorForDatabases", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     setup();
+    // Let the initial data load settle, so a request does not resolve mid-test
+    // and rerender outside act().
+    await screen.findByLabelText(/Edit default policy/);
   });
 
   it("lets user override root strategy on enterprise instance", async () => {
@@ -195,10 +205,8 @@ describe("StrategyEditorForDatabases", () => {
 
     expect((await screen.findAllByRole("spinbutton")).length).toBe(2);
 
-    await act(async () => {
-      await changeInput(/minimum query duration/i, 1, 5);
-      await changeInput(/multiplier/i, 10, 3);
-    });
+    await changeInput(/minimum query duration/i, 1, 5);
+    await changeInput(/multiplier/i, 10, 3);
 
     await userEvent.click(
       await screen.findByTestId("strategy-form-submit-button"),
@@ -246,31 +254,6 @@ describe("StrategyEditorForDatabases", () => {
         `Edit policy for database 'Database 1' (currently: Scheduled: weekly)`,
       ),
     ).toBeInTheDocument();
-  });
-
-  it("can abbreviate a 'Schedule' strategy", () => {
-    const strategy: ScheduleStrategy = {
-      type: "schedule",
-      schedule: "0 0 * * * ?",
-      refresh_automatically: false,
-    };
-    const result = getShortStrategyLabel(strategy);
-    expect(result).toBe("Scheduled: hourly");
-  });
-
-  it.each([
-    [CacheDurationUnit.Hours, "Duration: 5h"],
-    [CacheDurationUnit.Minutes, "Duration: 5m"],
-    [CacheDurationUnit.Seconds, "Duration: 5s"],
-    [CacheDurationUnit.Days, "Duration: 5d"],
-  ])("can abbreviate a 'Duration' strategy with unit %s", (unit, expected) => {
-    const strategy: DurationStrategy = {
-      type: "duration",
-      duration: 5,
-      unit,
-      refresh_automatically: false,
-    };
-    expect(getShortStrategyLabel(strategy)).toBe(expected);
   });
 
   it("does not silently save default values when saving right after switching strategies", async () => {
@@ -364,6 +347,33 @@ describe("StrategyEditorForDatabases", () => {
   });
 });
 
+describe("getShortStrategyLabel", () => {
+  it("can abbreviate a 'Schedule' strategy", () => {
+    const strategy: ScheduleStrategy = {
+      type: "schedule",
+      schedule: "0 0 * * * ?",
+      refresh_automatically: false,
+    };
+    const result = getShortStrategyLabel(strategy);
+    expect(result).toBe("Scheduled: hourly");
+  });
+
+  it.each([
+    [CacheDurationUnit.Hours, "Duration: 5h"],
+    [CacheDurationUnit.Minutes, "Duration: 5m"],
+    [CacheDurationUnit.Seconds, "Duration: 5s"],
+    [CacheDurationUnit.Days, "Duration: 5d"],
+  ])("can abbreviate a 'Duration' strategy with unit %s", (unit, expected) => {
+    const strategy: DurationStrategy = {
+      type: "duration",
+      duration: 5,
+      unit,
+      refresh_automatically: false,
+    };
+    expect(getShortStrategyLabel(strategy)).toBe(expected);
+  });
+});
+
 describe("StrategyEditorForDatabases (table behaviors)", () => {
   it("keeps the default policy row pinned at the top", async () => {
     setup();
@@ -406,6 +416,72 @@ describe("StrategyEditorForDatabases (table behaviors)", () => {
       await screen.findByTestId("cache-strategy-select"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
+  });
+
+  it("resets the schedule form to the saved schedule when changes are discarded (metabase#45890)", async () => {
+    setup();
+    await userEvent.click(
+      await screen.findByLabelText(/Edit policy for database 'Database 2'/),
+    );
+    await selectCacheStrategy(/^Schedule/i);
+    await userEvent.click(await getSaveButton());
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/cache", { method: "PUT" }),
+      ).toHaveLength(1);
+    });
+    const putCall = fetchMock.callHistory.lastCall("path:/api/cache", {
+      method: "PUT",
+    });
+    expect(JSON.parse(String(putCall?.options.body))).toMatchObject({
+      model: "database",
+      model_id: 2,
+      strategy: { type: "schedule", schedule: "0 0 * * * ? *" },
+    });
+    expect(
+      await screen.findByLabelText(
+        "Edit policy for database 'Database 2' (currently: Scheduled: hourly)",
+      ),
+    ).toBeInTheDocument();
+
+    const panel = screen.getByTestId("cache-policy-panel");
+    expect(within(panel).getByLabelText("Frequency")).toHaveValue("hourly");
+    await userEvent.click(within(panel).getByLabelText("Frequency"));
+    await userEvent.click(
+      within(await screen.findByRole("listbox")).getByRole("option", {
+        name: "weekly",
+      }),
+    );
+    expect(within(panel).getByLabelText("Frequency")).toHaveValue("weekly");
+
+    await userEvent.click(
+      within(panel).getByRole("button", { name: "Cancel" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard your changes?",
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Discard" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("cache-policy-panel"),
+      ).not.toBeInTheDocument();
+    });
+    // Discarding drops the draft instead of saving it.
+    expect(
+      fetchMock.callHistory.calls("path:/api/cache", { method: "PUT" }),
+    ).toHaveLength(1);
+
+    await userEvent.click(
+      await screen.findByLabelText(/Edit policy for database 'Database 2'/),
+    );
+    expect(
+      within(await screen.findByTestId("cache-policy-panel")).getByLabelText(
+        "Frequency",
+      ),
+    ).toHaveValue("hourly");
   });
 
   it("navigates between rows with the sidesheet chevrons", async () => {
@@ -479,17 +555,20 @@ describe("StrategyEditorForDatabases (search)", () => {
 
     await userEvent.type(searchInput, "Database 10");
 
+    // The search filters asynchronously, and under React 19 the non-matching
+    // rows drop a render after the default policy row does. Wait for a
+    // non-matching row to leave before asserting the filtered result.
     await waitFor(() => {
       expect(
         screen.queryByLabelText(/Edit default policy/),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText(/Edit policy for database 'Database 11'/),
       ).not.toBeInTheDocument();
     });
     expect(
       screen.getByLabelText(/Edit policy for database 'Database 10'/),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByLabelText(/Edit policy for database 'Database 11'/),
-    ).not.toBeInTheDocument();
   });
 });
 
@@ -613,4 +692,72 @@ describe("StrategyEditorForDatabases (cache_preemptive enabled)", () => {
       ).not.toBeInTheDocument();
     },
   );
+});
+
+describe("StrategyEditorForDatabases (clear cache)", () => {
+  beforeEach(() => {
+    // No default policy config: databases without their own config inherit
+    // "Don't cache", so there is no cache to clear for them
+    setup({
+      cacheConfigs: [
+        createMockCacheConfig({
+          model: "database",
+          model_id: 2,
+          strategy: { type: "ttl", min_duration_ms: 1000, multiplier: 10 },
+        }),
+      ],
+    });
+    fetchMock.post(
+      "path:/api/cache/invalidate",
+      ({ url }) => {
+        const params = new URL(url).searchParams;
+        return params.get("include") === "overrides" &&
+          params.get("database") === "2"
+          ? { message: "Invalidated cache for database 2" }
+          : 400;
+      },
+      { name: "invalidate-database-cache" },
+    );
+  });
+
+  it("does not offer to clear the cache of a database that inherits 'Don't cache'", async () => {
+    await userEvent.click(
+      await screen.findByLabelText(
+        "Edit policy for database 'Database 1' (currently inheriting the default policy, No caching)",
+      ),
+    );
+    expect(await screen.findByTestId("cache-strategy-select")).toHaveValue(
+      "Default",
+    );
+    expect(
+      screen.queryByRole("button", { name: /Clear cache/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears the cache of the selected database after confirmation", async () => {
+    await userEvent.click(
+      await screen.findByLabelText(
+        "Edit policy for database 'Database 2' (currently: Adaptive)",
+      ),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: /Clear cache for this database/,
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Clear all cached results for Database 2?",
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Clear cache" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /Cache cleared/ }),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls("invalidate-database-cache"),
+    ).toHaveLength(1);
+  });
 });

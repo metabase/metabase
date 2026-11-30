@@ -12,7 +12,10 @@
    [metabase.api.macros :as api.macros]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as permissions-group]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.permissions.schema :as permissions.schema]
+   [metabase.users.models.user :as user]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -115,10 +118,11 @@
 (defn- throw-scim-error
   [status message]
   (throw (ex-info message
-                  {:schemas     [error-schema-uri]
-                   :detail      message
-                   :status      status
-                   :status-code status})))
+                  {:schemas       [error-schema-uri]
+                   :detail        message
+                   :status        status
+                   :status-code   status
+                   :response/keys #{:schemas :detail :status}})))
 
 (defn- scim-response
   "Wraps an object in a response with the correct SCIM content-type. Status defaults to 200 unless otherwise specified."
@@ -148,11 +152,9 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- hidden-group-ids
-  "IDs of the groups SCIM never exposes or manages: the static Administrators and All Users groups, and the groups
-  data apps own (see [[perms/data-app-group-ids]])."
+  "IDs of the static groups that SCIM never exposes or manages."
   []
-  (into [(:id (perms/all-users-group)) (:id (perms/admin-group))]
-        (perms/data-app-group-ids)))
+  [(:id (perms/all-users-group)) (:id (perms/admin-group))])
 
 (mi/define-batched-hydration-method add-scim-user-group-memberships
   :scim_user_group_memberships
@@ -273,7 +275,7 @@
       (when (scim.db/user-email-exists? email)
         (throw-scim-error 409 "Email address is already in use"))
       (let [new-user (t2/with-transaction [_]
-                       (scim.db/insert-user! mb-user)
+                       (user/create-users! [mb-user])
                        (-> (scim.db/scim-user-by-email email)
                            mb-user->scim))]
         (scim-response new-user 201)))))
@@ -296,17 +298,18 @@
         (throw-scim-error 400 "You may not update the email of an existing user.")
         (try
           (t2/with-transaction [_conn]
-            (scim.db/update-user! (u/the-id current-user) updates)
+            (user/update-users! [(assoc updates :id (u/the-id current-user))])
             (let [user (-> (scim.db/scim-user-by-entity-id id)
                            mb-user->scim)]
               (scim-response user)))
           (catch Exception e
             (let [message (format "Error updating user: %s" (ex-message e))]
               (throw (ex-info message
-                              {:schemas     [error-schema-uri]
-                               :detail      message
-                               :status      400
-                               :status-code 400})))))))))
+                              {:schemas       [error-schema-uri]
+                               :detail        message
+                               :status        400
+                               :status-code   400
+                               :response/keys #{:schemas :detail :status}})))))))))
 
 (defn- patch->boolean
   "SCIM sends `active` as a JSON boolean, but clients in the wild send the strings \"true\"/\"false\" too. Anything
@@ -358,7 +361,7 @@
                            (= (u/lower-case-en op) "replace") (patch->user-updates path value))))
                      {}
                      (:Operations patch-ops))]
-        (scim.db/update-user! (u/the-id user) updates)
+        (user/update-users! [(assoc updates :id (u/the-id user))])
         (-> (get-user-by-entity-id id)
             mb-user->scim
             scim-response)))))
@@ -380,8 +383,8 @@
                                    (sort-by :entity_id)))))))
 
 (mu/defn ^:private get-group-by-entity-id
-  "Fetches a group by entity ID, or throws a 404. Cannot fetch the Administrators or All Users groups, as these are
-  static, nor data-app groups, as Metabase manages their membership itself, so none can be managed via SCIM."
+  "Fetches a group by entity ID, or throws a 404. Cannot fetch the Administrators or All Users groups,
+  as these are static and cannot be managed via SCIM."
   [entity-id :- ms/NonBlankString]
   (or (scim.db/scim-group-by-entity-id entity-id (hidden-group-ids))
       (throw-scim-error 404 "Group not found")))
@@ -464,10 +467,9 @@
       (log/warnf "SCIM group %d membership push named %d member(s), none of them known users; leaving membership alone"
                  group-id (count user-entity-ids))
       (do
-        (doseq [user-id (set/difference current-ids desired-ids)]
-          (perms/remove-user-from-group! user-id group-id))
-        (perms/add-users-to-groups! (for [user-id (set/difference desired-ids current-ids)]
-                                      {:group group-id :user user-id}))))))
+        (perms-group-membership/remove-users-from-groups! (vec (set/difference current-ids desired-ids)) [group-id])
+        (perms-group-membership/add-users-to-groups! (for [user-id (set/difference desired-ids current-ids)]
+                                                       {:group group-id :user user-id}))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -484,7 +486,7 @@
       (when (scim.db/group-name-exists? group-name)
         (throw-scim-error 409 "A group with that name already exists"))
       (t2/with-transaction [_conn]
-        (let [new-group (scim.db/insert-group! {:name group-name})]
+        (let [[new-group] (permissions-group/create-permissions-groups! [{:name group-name}])]
           (when (seq entity-ids)
             (update-group-membership (:id new-group) entity-ids))
           (-> new-group
@@ -507,7 +509,7 @@
           entity-ids (map :value (:members scim-group))]
       (t2/with-transaction [_conn]
         (let [group (get-group-by-entity-id id)]
-          (scim.db/update-group! (u/the-id group) {:name group-name})
+          (permissions-group/update-permissions-groups! [{:id (u/the-id group) :name group-name}])
           (when (seq entity-ids)
             (update-group-membership (u/the-id group) entity-ids))
           (-> (get-group-by-entity-id id)
@@ -525,5 +527,5 @@
                     [:id ms/NonBlankString]]]
   (with-prometheus-counters
     (let [group (get-group-by-entity-id id)]
-      (scim.db/delete-group! (u/the-id group))
+      (permissions-group/delete-permissions-groups! [(u/the-id group)])
       (scim-response nil 204))))

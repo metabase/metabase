@@ -35,7 +35,7 @@
                 metabase.util.formatting.date
                 metabase.util.markdown.image
                 metabase.util.time
-                metabase.xrays.domain-entities.queries.util]}
+                metabase.visualization-settings.dynamic-goal-settings]}
 
   :test
   {:target           :node-test

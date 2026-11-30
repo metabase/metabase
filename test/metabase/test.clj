@@ -101,8 +101,8 @@
   u.random/keep-me)
 
 ;; Add more stuff here as needed
-;; re-exported vars keep their deprecated/discouraged status for callers; the facade must require them
-#_{:clj-kondo/ignore [:discouraged-var :deprecated-var]}
+;; re-exported vars keep their deprecated status for callers; the facade must require them
+#_{:clj-kondo/ignore [:deprecated-var]}
 (p/import-vars
  [actions.test-util
   action-executions
@@ -130,7 +130,8 @@
   run-mbql-query
   with-db
   with-temp-copy-of-db
-  with-empty-h2-app-db!]
+  with-empty-h2-app-db!
+  with-sample-h2-app-db!]
  [data.impl
   *db-is-temp-copy?*]
  [datasets
@@ -167,7 +168,8 @@
  [metabase.util.log.capture
   with-log-messages-for-level]
  [mdb.test-util
-  with-app-db-timezone-id!]
+  with-app-db-timezone-id!
+  with-partition-size]
  [metabase.model-persistence.test-util
   with-persistence-enabled!]
  [metabase.request.core
@@ -256,7 +258,6 @@
   metric-value
   obj->json->obj
   ordered-subset?
-  postwalk-pred
   round-all-decimals
   scheduler-current-tasks
   secret-value-equals?
@@ -279,6 +280,7 @@
   with-prometheus-system!
   with-random-premium-token!
   with-temp-env-var-value!
+  with-temp-system-property!
   with-temp-dir
   with-temp-file
   with-temp-scheduler!

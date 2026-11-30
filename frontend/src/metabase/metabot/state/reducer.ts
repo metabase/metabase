@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import {
   type PayloadAction,
   type UnknownAction,
@@ -48,11 +49,16 @@ import type {
   MetabotAgentId,
   MetabotMessage,
   MetabotMessagePart,
+  MetabotSavedDashboard,
   MetabotState,
   MetabotToolCall,
   MetabotUserTextChatMessage,
 } from "./types";
-import { createMessageId, hasInProgressMessage } from "./utils";
+import {
+  createMessageId,
+  hasInProgressMessage,
+  withServerErrorDisplay,
+} from "./utils";
 
 const isLocationChange = (
   action: UnknownAction,
@@ -201,22 +207,34 @@ export const metabot = createSlice({
       },
     ),
     addAgentTextDelta: convoReducer(
-      (convo, action: ConvoPayloadAction<{ text: string; nowMs?: number }>) => {
+      (
+        convo,
+        action: ConvoPayloadAction<{
+          text: string;
+          blockId: string;
+          nowMs?: number;
+        }>,
+      ) => {
+        const { text, blockId, nowMs } = action.payload;
         const hasToolCalls = convo.activeToolCalls.length > 0;
         const message = openAgentMessage(convo);
         const last = message.parts.at(-1);
         const canAppend =
-          !hasToolCalls && last?.role === "agent" && last.type === "text";
+          !hasToolCalls &&
+          last?.role === "agent" &&
+          last.type === "text" &&
+          last.blockId === blockId;
 
         if (canAppend) {
-          last.message = last.message + action.payload.text;
+          last.message = last.message + text;
         } else {
-          closeChain(convo, action.payload.nowMs);
+          closeChain(convo, nowMs);
           message.parts.push({
             id: createMessageId(),
             role: "agent",
             type: "text",
-            message: action.payload.text,
+            message: text,
+            blockId,
           });
         }
 
@@ -366,6 +384,12 @@ export const metabot = createSlice({
     setNavigateToPath: (state, action: PayloadAction<string | null>) => {
       state.reactions.navigateToPath = action.payload;
     },
+    dashboardSaved: (
+      state,
+      { payload }: PayloadAction<MetabotSavedDashboard>,
+    ) => {
+      state.reactions.dashboardSaveIds[payload.dashboardId] = payload.saveId;
+    },
     addSuggestedCodeEdit: (
       state,
       { payload: codeEdit }: PayloadAction<MetabotCodeEdit>,
@@ -405,7 +429,9 @@ export const metabot = createSlice({
         castDraft(createConversation({ conversationId }));
 
       convo.messages = castDraft(
-        messages.map((t) => ({ ...t, parts: [...t.parts] })),
+        messages.map((message) =>
+          withServerErrorDisplay({ ...message, parts: [...message.parts] }),
+        ),
       );
       convo.state = snapshotState ?? {};
       convo.activeToolCalls = activeToolCalls ?? [];
@@ -534,7 +560,7 @@ export const metabot = createSlice({
         )?.params.convoId;
         if (convoId) {
           attachAgent(state, "ask", convoId);
-        } else if (matchPath(Urls.newQuestion({ mode: "ask" }), pathname)) {
+        } else if (matchPath(Urls.askQuestion(), pathname)) {
           startNewConversationForAgent(state, "ask");
         }
       });

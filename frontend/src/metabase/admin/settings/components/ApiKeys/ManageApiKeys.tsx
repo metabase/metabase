@@ -3,6 +3,8 @@ import { useCallback, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import ApiKeysEmptyIllustration from "assets/img/api-keys-empty.svg?component";
+import { EmptyState } from "metabase/common/components/EmptyState";
+import { ForwardRefLink } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { SettingsPageWrapper } from "metabase/settings-components";
 import {
@@ -15,13 +17,13 @@ import {
   Group,
   Icon,
   Menu,
-  Stack,
   Text,
   Title,
   TreeTable,
   type TreeTableColumnDef,
   useTreeTableInstance,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { formatDateTimeWithUnit } from "metabase/value-formatting";
 import type { ApiKey } from "metabase-types/api";
 
@@ -36,24 +38,6 @@ import { formatMaskedKey } from "./utils";
 type Modal = null | "create" | "edit" | "delete";
 
 const getNodeId = (apiKey: ApiKey) => String(apiKey.id);
-
-// TODO: replace with the shared `metabase/common/components/EmptyState` once it's migrated off Emotion (UXW-3641).
-function EmptyState() {
-  return (
-    <Center mih="20rem" data-testid="empty-table-warning">
-      <Stack align="center" gap="sm">
-        <Box c="text-primary" lh={0}>
-          <ApiKeysEmptyIllustration aria-hidden />
-        </Box>
-        <Text
-          c="text-disabled"
-          size="sm"
-          ta="center"
-        >{t`No API keys yet`}</Text>
-      </Stack>
-    </Center>
-  );
-}
 
 function ApiKeyActionsMenu({
   apiKey,
@@ -260,9 +244,19 @@ export const ManageApiKeys = () => {
             {t`Create API keys to let users authenticate API calls or make them programmatically.`}
           </Text>
         </Box>
-        <Button variant="filled" onClick={() => setModal("create")}>
-          {t`Create an API key`}
-        </Button>
+        <Group gap="sm">
+          <Button
+            variant="subtle"
+            component={ForwardRefLink}
+            to={Urls.monitorApiKeyUsage()}
+            leftSection={<Icon name="key" />}
+          >
+            {t`View API key usage`}
+          </Button>
+          <Button variant="filled" onClick={() => setModal("create")}>
+            {t`Create an API key`}
+          </Button>
+        </Group>
       </Group>
       <Card withBorder radius="sm" p={0} style={{ overflow: "hidden" }}>
         {showLoadingOrError ? (
@@ -276,7 +270,17 @@ export const ManageApiKeys = () => {
             onDelete={handleDelete}
           />
         ) : (
-          <EmptyState />
+          <Center mih="20rem" data-testid="empty-table-warning">
+            <EmptyState
+              illustrationElement={
+                <Box c="text-primary" lh={0}>
+                  <ApiKeysEmptyIllustration aria-hidden />
+                </Box>
+              }
+              message={t`No API keys yet`}
+              spacing="sm"
+            />
+          </Center>
         )}
       </Card>
     </SettingsPageWrapper>

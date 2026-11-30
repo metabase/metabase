@@ -9,6 +9,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.audit-app.db :as audit-app.db]
    [metabase.audit-app.settings :as settings]
    [metabase.task.core :as task]
    [next.jdbc :as next.jdbc]))
@@ -56,11 +57,7 @@
 (defn current-partitions
   "List the names of the currently-attached query_execution partition tables."
   [conn]
-  (map :pg_class/relname
-       (next.jdbc/execute! conn ["SELECT c.relname FROM pg_inherits i
-                                    JOIN pg_class p ON i.inhparent = p.oid
-                                    JOIN pg_class c ON i.inhrelid = c.oid
-                                   WHERE p.relname='query_execution'"])))
+  (audit-app.db/query-execution-partitions conn))
 
 (defn fully-on-partitions?
   "Has the database fully switched to managing its truncation with partitions?
@@ -71,13 +68,11 @@
   []
   (and (= :postgres (mdb/db-type))
        (with-open [conn (.getConnection (mdb/data-source))]
-         (let [[oldest-partition] (sort (current-partitions conn))
-               [oldest] (next.jdbc/execute! conn [(str "SELECT min(started_at) AS min FROM "
-                                                       oldest-partition)])
-               oldest-date-time (some-> (:min oldest) t/instant
-                                        (t/local-date-time "UTC"))]
-           (or (nil? oldest-date-time)
-               (= oldest-partition (partition-for oldest-date-time)))))))
+         (when-let [oldest-partition (first (sort (current-partitions conn)))]
+           (let [oldest-date-time (some-> (audit-app.db/earliest-started-at conn oldest-partition) t/instant
+                                          (t/local-date-time "UTC"))]
+             (or (nil? oldest-date-time)
+                 (= oldest-partition (partition-for oldest-date-time))))))))
 
 ;;; and now for the side-effects...
 
@@ -101,8 +96,11 @@
 
 ;;; scheduling the jobs
 
-(task/defjob ^:private ^{org.quartz.DisallowConcurrentExecution true}
-  ManagePartitions [_]
+(task/defjob ManagePartitions
+  "Creates and drops the partitions of `query_execution`, under Postgres."
+  {:saved-class "metabase.audit_app.task.partitions.ManagePartitions"
+   :concurrent? false}
+  [_]
   (when (= :postgres (mdb/db-type)) ; mysql/h2 don't have partitions
     (let [retention-days (settings/audit-max-retention-days)]
       (with-open [conn (.getConnection (mdb/data-source))]

@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { Link } from "metabase/common/components/Link/Link";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import {
@@ -9,6 +11,8 @@ import { getLibraryCollectionDisplayName } from "metabase/data-studio/common/uti
 import * as Urls from "metabase/urls";
 import type { Table } from "metabase-types/api";
 
+import { TableModal, type TableModalState } from "../TableModal";
+
 import { TableMoreMenu } from "./TableMoreMenu";
 import { TableNameInput } from "./TableNameInput";
 import { TableTabs } from "./TableTabs";
@@ -19,31 +23,36 @@ type TableHeaderProps = {
 
 export function TableHeader({ table, ...rest }: TableHeaderProps) {
   const { path, isLoadingPath } = useCollectionPath({
-    collectionId: table.collection_id,
+    collectionId: table.collection?.id ?? null,
   });
+  const [tableModal, setTableModal] = useState<TableModalState>();
+
   return (
-    <PaneHeader
-      data-testid="table-pane-header"
-      title={<TableNameInput table={table} />}
-      icon="table"
-      menu={<TableMoreMenu table={table} />}
-      tabs={<TableTabs table={table} />}
-      {...rest}
-      breadcrumbs={
-        <DataStudioBreadcrumbs loading={isLoadingPath}>
-          {path?.map((collection, i) => (
-            <Link
-              key={collection.id}
-              to={Urls.dataStudioLibrary({
-                expandedIds: path.slice(1, i + 1).map((c) => c.id),
-              })}
-            >
-              {getLibraryCollectionDisplayName(collection)}
-            </Link>
-          ))}
-          <span>{table.display_name}</span>
-        </DataStudioBreadcrumbs>
-      }
-    />
+    <>
+      <PaneHeader
+        data-testid="table-pane-header"
+        title={<TableNameInput table={table} />}
+        icon="table"
+        menu={<TableMoreMenu table={table} onOpenModal={setTableModal} />}
+        tabs={<TableTabs table={table} />}
+        {...rest}
+        breadcrumbs={
+          <DataStudioBreadcrumbs loading={isLoadingPath}>
+            {path?.map((collection, i) => (
+              <Link
+                key={collection.id}
+                to={Urls.dataStudioLibrary({
+                  expandedIds: path.slice(1, i + 1).map((c) => c.id),
+                })}
+              >
+                {getLibraryCollectionDisplayName(collection)}
+              </Link>
+            ))}
+            <span>{table.display_name}</span>
+          </DataStudioBreadcrumbs>
+        }
+      />
+      <TableModal modal={tableModal} onClose={() => setTableModal(undefined)} />
+    </>
   );
 }

@@ -5,7 +5,10 @@
    [metabase.app-db.connection-pool-setup :as connection-pool-setup]
    [metabase.app-db.env :as mdb.env]
    [metabase.config.core :as config]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.util.log :as log]
+   [metabase.util.quick-task :as quick-task]
    [methodical.core :as methodical]
    [potemkin :as p]
    [toucan2.connection :as t2.conn]
@@ -48,7 +51,10 @@
                              ;; The main purpose of this is to power [[metabase.testing-api.api]] which allows you to
                              ;; reset the application DB with data from a SQL dump -- during the restore process it is
                              ;; important that we do not allow anyone to access the DB.
-                             ^ReentrantReadWriteLock lock]
+                             ^ReentrantReadWriteLock lock
+                             ;; Whether the DB is MariaDB, which `db-type` reports as `:mysql`. It is `false` for other
+                             ;; types, and `nil` for `:mysql` until [[mariadb?]] reads it from a connection.
+                             ^clojure.lang.Atom    mariadb?]
   javax.sql.DataSource
   (getConnection [_]
     (try
@@ -71,9 +77,9 @@
 
 (defn application-db
   "Create a new Metabase application database (type and [[javax.sql.DataSource]]). For use in combination
-  with [[*application-db*]]:
+  with [[with-application-db]]:
 
-    (binding [mdb.connection/*application-db* (mdb.connection/application-db :h2 my-data-source)]
+    (mdb.connection/with-application-db (mdb.connection/application-db :h2 my-data-source)
       ...)
 
   Options:
@@ -98,18 +104,42 @@
     :status      (atom initial-db-status)
     ;; for memoization purposes. See [[unique-identifier]] for more information.
     :id          (swap! application-db-counter inc)
-    :lock        (ReentrantReadWriteLock.)}))
+    :lock        (ReentrantReadWriteLock.)
+    :mariadb?    (atom (if (= db-type :mysql) nil false))}))
 
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic ^ApplicationDB *application-db*
-  "Type info and [[javax.sql.DataSource]] for the current Metabase application database. Create a new instance
-  with [[application-db]]."
-  (application-db mdb.env/db-type mdb.env/data-source :create-pool? true))
+;; A plain def, not a defonce, so reloading the protocol or the handle type leaves a handle that still works. The root,
+;; which owns the connection pool, is installed only the first time.
+(def ^:private application-db-component
+  (system/mutable-component-handle ::application-db
+                                   #(application-db mdb.env/db-type mdb.env/data-source :create-pool? true)))
+
+(defn application-db-handle
+  "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the application DB.
+  Deref it for the DB this thread sees, or use [[current-application-db]]."
+  []
+  application-db-component)
+
+(defn current-application-db
+  "The application DB currently visible to this thread."
+  ^ApplicationDB []
+  @(application-db-handle))
+
+(defn do-with-application-db
+  "Impl for [[with-application-db]]."
+  [application-db thunk]
+  (mc/binding (application-db-handle) application-db thunk))
+
+(defmacro with-application-db
+  "Run `body` with `application-db` as the application DB this thread sees.
+  Threads that inherit this thread's bindings, such as a `future` started in `body`, see it too."
+  {:style/indent [:defn]}
+  [application-db & body]
+  `(do-with-application-db ~application-db (^:once fn* [] ~@body)))
 
 (defn db-type
   "Keyword type name of the application DB. Matches corresponding db-type name e.g. `:h2`, `:mysql`, or `:postgres`."
   []
-  (.db-type *application-db*))
+  (.db-type (current-application-db)))
 
 (defn quoting-style
   "HoneySQL quoting style to use for application DBs of the given type. Note for H2 application DBs we automatically
@@ -121,21 +151,42 @@
     :h2       :h2
     :mysql    :mysql))
 
-;; TODO -- you can just use [[*application-db*]] directly, we can probably get rid of this and use that directly instead
 (defn data-source
   "Get a data source for the application DB, derived from environment variables. Usually this should be a pooled data
   source (i.e. a c3p0 pool) -- but in test situations it might not be."
   ^javax.sql.DataSource []
-  (.data-source *application-db*))
+  (.data-source (current-application-db)))
+
+(defn mariadb?
+  "Whether the application DB is MariaDB, which [[db-type]] reports as `:mysql`.
+  On a `:mysql` application DB, the first successful call opens a connection to read the product name.
+  A failed read throws, and the next call tries again."
+  []
+  (let [app-db (current-application-db)
+        cell   (.mariadb? ^ApplicationDB app-db)]
+    ;; Concurrent first callers share one read rather than each taking a connection.
+    (locking cell
+      (if-some [answer @cell]
+        answer
+        ;; Connects through `app-db` itself, so the read uses its pool and respects its lock.
+        (reset! cell (with-open [conn (.getConnection ^javax.sql.DataSource app-db)]
+                       (= "MariaDB" (.getDatabaseProductName (.getMetaData conn)))))))))
+
+(defn record-mariadb!
+  "Record whether the application DB is MariaDB, so [[mariadb?]] need not connect.
+  A no-op when the answer is already known, which it always is for types other than `:mysql`."
+  [answer]
+  (compare-and-set! (.mariadb? (current-application-db)) nil (boolean answer))
+  nil)
 
 (defn quartz-data-source
-  "Get a [[javax.sql.DataSource]] for the Quartz JDBC job store, backed by the current [[*application-db*]]'s
+  "Get a [[javax.sql.DataSource]] for the Quartz JDBC job store, backed by the [[current-application-db]]'s
   dedicated Quartz connection pool (or its regular data source if it was created without pooling).
 
   Like connections acquired through the [[ApplicationDB]] itself, acquiring a connection through this takes the
   application DB's read lock, so the testing API can block new connections while restoring the app DB."
   ^javax.sql.DataSource []
-  (let [^ApplicationDB app-db            *application-db*
+  (let [^ApplicationDB app-db            (current-application-db)
         ^ReentrantReadWriteLock lock     (.lock app-db)
         ^javax.sql.DataSource data-source (.quartz-data-source app-db)]
     (reify javax.sql.DataSource
@@ -163,27 +214,52 @@
   memoization with [[clojure.core.memoize]] or other special cases. See [[metabase.driver.util/database->driver*]] for
   an example of using this for TTL memoization."
   []
-  (.id *application-db*))
+  (.id (current-application-db)))
 
 (methodical/defmethod t2.conn/do-with-connection :default
   [_connectable f]
-  (t2.conn/do-with-connection *application-db* f))
+  (t2.conn/do-with-connection (current-application-db) f))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *transaction-depth* 0)
 
-(defn in-transaction?
-  "Whether we are currently in a transaction."
-  []
-  (pos? *transaction-depth*))
-
-;; Accumulate 0-arity thunks to run just before / just after the outermost transaction commits. Each is
-;; bound to a fresh atom when the outermost transaction starts (see [[do-with-transaction]]) and shared by
-;; the whole nested-transaction tree; nil outside any transaction.
+;; Thunks to run just before the outermost transaction commits, and when the transaction ends.
+;; Each var is bound to a fresh atom when the outermost transaction starts, see [[do-with-transaction]].
+;; The whole nested-transaction tree shares that atom, and both vars are nil outside any transaction.
+;; The end atom holds `{:after-commit [...] :after-rollback [...]}`; after-rollback thunks run when the scope that
+;; registered them rolls back, in registration order. When the transaction ends, the end atom holds `::committed` or
+;; `::rolled-back` in place of its thunks. Read its value through [[pending-callbacks]].
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *before-commit-callbacks* nil)
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:private ^:dynamic *after-commit-callbacks* nil)
+(def ^:private ^:dynamic *end-callbacks* nil)
+
+(defn- pending-callbacks
+  "Return the `k` thunks in `cbs`, the value of the end callbacks atom, if they are still waiting to run, else nil.
+  Once the transaction has ended the atom holds `::committed` or `::rolled-back`, so read its value through this."
+  [cbs k]
+  (when (map? cbs)
+    (get cbs k)))
+
+(defn- inherited-transaction-ended?
+  "Whether this thread still has the bindings of a transaction that has since ended."
+  []
+  (when-let [callbacks *end-callbacks*]
+    (not (map? @callbacks))))
+
+(defn- live-transaction-depth
+  "Return the depth of the transaction this thread is in.
+  A thread that inherited a transaction which has since ended is not in one, so its depth is 0."
+  []
+  (if (inherited-transaction-ended?)
+    0
+    *transaction-depth*))
+
+(defn in-transaction?
+  "Whether we are currently in a transaction.
+  A thread that outlived the transaction it started in is not."
+  []
+  (pos? (live-transaction-depth)))
 
 ;; Holds an atom set to true when a rollback fails and leaves behind writes that should have been discarded. The atom
 ;; is shared across the transaction tree so that the outermost scope cannot commit those writes, even if an
@@ -258,7 +334,27 @@
 (defn transaction-state
   "Returns the current per-transaction [[*transaction-state*]] atom, or nil if not in a transaction."
   []
-  *transaction-state*)
+  (when-not (inherited-transaction-ended?)
+    *transaction-state*))
+
+(defn- call-outside-transaction
+  "Call `thunk` with every transaction-scoped binding cleared, and return its result."
+  [thunk]
+  ;; A callback may start async work, such as a `future`, and that work must not inherit this transaction.
+  ;; It needs its own connection, because this one goes back to the pool when the callback returns.
+  ;; A do-after-commit it registers must run at once, because this accumulator has already been drained.
+  ;; A thunk registered late runs on a thread that still has every binding of the finished transaction, so clear
+  ;; the rest too: its before-commit callbacks have also run, and its state must not be mistaken for a live one.
+  (binding [t2.conn/*current-connectable* nil
+            *transaction-depth*           0
+            *end-callbacks*               nil
+            *before-commit-callbacks*     nil
+            *transaction-state*           nil
+            *rollback-required*           nil
+            *open-savepoints*             nil]
+    (thunk)))
+
+(quick-task/register-submission-wrapper! ::outside-transaction call-outside-transaction)
 
 (defn do-before-commit
   "Run `thunk` just before the current outermost transaction commits — while the transaction is still
@@ -266,9 +362,19 @@
   transaction back. Outside a transaction, runs `thunk` immediately. Mirror of [[do-after-commit]] for
   work that must land *inside* the committing transaction."
   [thunk]
-  (if-let [callbacks *before-commit-callbacks*]
-    (do (swap! callbacks conj thunk) nil)
-    (thunk)))
+  (cond
+    ;; A thread that outlived its transaction still has the callbacks bound, but they have already run.
+    ;; Its connection has gone too, so the thunk must find its own.
+    (inherited-transaction-ended?) (call-outside-transaction thunk)
+    *before-commit-callbacks*      (do (swap! *before-commit-callbacks* conj thunk) nil)
+    :else                          (thunk)))
+
+(defn- run-after-commit-callback! [thunk]
+  ;; the transaction already committed; a failing callback must not unwind it
+  (try
+    (call-outside-transaction thunk)
+    (catch Throwable t
+      (log/errorf "after-commit callback failed: %s" (ex-message t)))))
 
 (defn do-after-commit
   "Run `thunk` after the current outermost transaction commits successfully — never on rollback.
@@ -277,35 +383,65 @@
   observe committed state (e.g. a reconcile that reads the row).
   Do not do synchronous DB I/O in `thunk`: it runs while the transaction's connection is still checked out,
   so a query here would hold a second connection and can deadlock a saturated pool. Hand DB work to the
-  async job you schedule, which acquires its own connection."
+  async job you schedule, which acquires its own connection.
+  A thread started inside the transaction can call this after the commit, and `thunk` then runs immediately too.
+  An exception from `thunk` is logged, not thrown, whenever a transaction was involved."
   [thunk]
-  (if-let [callbacks *after-commit-callbacks*]
-    (do (swap! callbacks conj thunk) nil)
+  (if-let [callbacks *end-callbacks*]
+    ;; A thread started inside the transaction keeps this binding after the transaction ends.
+    ;; Once the callbacks have run, a thunk added to them would never run.
+    (let [[before] (swap-vals! callbacks #(cond-> % (map? %) (update :after-commit conj thunk)))]
+      (when (= ::committed before)
+        (run-after-commit-callback! thunk))
+      nil)
     (thunk)))
 
-(defn- run-after-commit-callbacks! [callbacks]
-  ;; Bind the transaction connection and callback accumulator to nil so they are not conveyed into async work
-  ;; (e.g. a reconcile `future`) a callback may start: that work must acquire its own connection rather than
-  ;; reuse this transaction's connection after it returns to the pool, and a do-after-commit it makes must run
-  ;; immediately rather than enqueue into this now-drained accumulator.
-  (binding [t2.conn/*current-connectable* nil
-            *transaction-depth*           0
-            *after-commit-callbacks*      nil]
-    (doseq [thunk @callbacks]
-      ;; the transaction already committed; a failing callback must not unwind it
-      (try (thunk) (catch Throwable t (log/errorf "after-commit callback failed: %s" (ex-message t)))))
-    (reset! callbacks [])))
+(defn do-after-rollback
+  "Run `thunk` when the transaction scope that registers it rolls back, or an enclosing scope does: by an exception,
+  as a `:rollback-only` scope, or because the tree may not commit. Never runs on commit; outside a transaction, never
+  runs.
+  A nested scope's rollback runs `thunk` inside the enclosing transaction, on its connection. The outermost
+  transaction's rollback runs it outside the transaction, under the same rule as a [[do-after-commit]] thunk: no
+  synchronous DB I/O.
+  A thread started inside the transaction can call this after the rollback, and `thunk` then runs immediately.
+  An exception from `thunk` is logged, not thrown."
+  [thunk]
+  (when-let [callbacks *end-callbacks*]
+    (let [[before] (swap-vals! callbacks #(cond-> % (map? %) (update :after-rollback conj thunk)))]
+      (when (= ::rolled-back before)
+        (run-after-commit-callback! thunk))))
+  nil)
 
-(defn- discard-callbacks-after!
-  "Truncate the `callbacks` atom back to its first `n` entries, dropping any that a now-rolling-back
-  nested transaction registered after its savepoint so they never fire at outer-commit time."
+(defn- take-callbacks
+  "The first `n` of the `callbacks` vector."
   [callbacks n]
-  (when callbacks
-    (swap! callbacks
-           (fn [cbs]
-             ;; copy rather than return the subvec view, which would retain the discarded callbacks (and their
-             ;; captured closures) through the backing array until the outer transaction finishes
-             (into [] (subvec cbs 0 (min n (count cbs))))))))
+  ;; copy rather than return the subvec view, which would retain the discarded callbacks (and their captured
+  ;; closures) through the backing array until the outer transaction finishes
+  (into [] (subvec callbacks 0 (min n (count callbacks)))))
+
+(defn- run-rollback-callbacks-after!
+  "Remove the after-rollback callbacks registered after the first `n`, and run them inside the transaction."
+  [n]
+  (when-let [callbacks *end-callbacks*]
+    (let [[cbs] (swap-vals! callbacks #(cond-> % (map? %) (update :after-rollback take-callbacks n)))]
+      (doseq [thunk (drop n (pending-callbacks cbs :after-rollback))]
+        (try
+          (thunk)
+          (catch Throwable t
+            (log/errorf "after-rollback callback failed: %s" (ex-message t))))))))
+
+(defn- end-callbacks!
+  "Mark the outermost transaction's end `callbacks` as ended, then run its after-commit thunks if it committed, or its
+  after-rollback thunks if it rolled back."
+  [callbacks committed?]
+  (let [[cbs] (reset-vals! callbacks (if committed? ::committed ::rolled-back))]
+    (run! run-after-commit-callback! (pending-callbacks cbs (if committed? :after-commit :after-rollback)))))
+
+(defn- discard-after-commit-callbacks-after!
+  "Drop the after-commit callbacks after the first `n`: a now-rolling-back nested transaction registered them after its
+  savepoint, and they must never fire at outer-commit time."
+  [n]
+  (swap! *end-callbacks* #(cond-> % (map? %) (update :after-commit take-callbacks n))))
 
 (defn- do-transaction [^java.sql.Connection connection rollback-only? f]
   ;; Set when a connection rollback fails and leaves pending writes. Restoring autocommit would commit those writes,
@@ -328,14 +464,15 @@
     (letfn [(thunk []
               (let [savepoint      (set-savepoint! connection)
                     before-count   (some-> *before-commit-callbacks* deref count)
-                    after-count    (some-> *after-commit-callbacks* deref count)
+                    after-count    (some-> *end-callbacks* deref (pending-callbacks :after-commit) count)
+                    rollback-count (some-> *end-callbacks* deref (pending-callbacks :after-rollback) count)
                     state-snapshot (when (and *transaction-state* (> *transaction-depth* 1))
                                      @*transaction-state*)]
                 (letfn [(rollback! []
                           ;; Rollback callbacks and transaction state together with the DB writes, whether the rollback
                           ;; is explicit or caused by an exception.
-                          (when after-count  (discard-callbacks-after! *after-commit-callbacks*  after-count))
-                          (when before-count (discard-callbacks-after! *before-commit-callbacks* before-count))
+                          (when after-count  (discard-after-commit-callbacks-after! after-count))
+                          (when before-count (swap! *before-commit-callbacks* take-callbacks before-count))
                           ;; Restore the state even if rollback throws. An outer scope must not see state from this one.
                           (try
                             (rollback-to-savepoint! connection savepoint)
@@ -348,7 +485,10 @@
                               (throw rollback-e))
                             (finally
                               (when state-snapshot
-                                (reset! *transaction-state* state-snapshot)))))
+                                (reset! *transaction-state* state-snapshot))
+                              ;; The outermost transaction runs its own once it has ended.
+                              (when (and rollback-count (> *transaction-depth* 1))
+                                (run-rollback-callbacks-after! rollback-count)))))
                         (rollback-after-error! [txn-e]
                           (try
                             (rollback!)
@@ -500,31 +640,39 @@
     (throw (ex-info (str "Cannot combine :rollback-only with :nested-transaction-rule :ignore -- an ignored "
                          "nested transaction has no savepoint to roll back to")
                     {:options options})))
-  (cond
-    (and (pos? *transaction-depth*)
-         (= nested-transaction-rule :ignore))
-    (f connection)
+  ;; Read the depth once: the outer transaction can commit on another thread between two reads.
+  (let [depth (live-transaction-depth)]
+    (cond
+      (and (pos? depth)
+           (= nested-transaction-rule :ignore))
+      (f connection)
 
-    (and (pos? *transaction-depth*)
-         (= nested-transaction-rule :prohibit))
-    (throw (ex-info "Attempted to create nested transaction with :nested-transaction-rule set to :prohibit"
-                    {:options options}))
+      (and (pos? depth)
+           (= nested-transaction-rule :prohibit))
+      (throw (ex-info "Attempted to create nested transaction with :nested-transaction-rule set to :prohibit"
+                      {:options options}))
 
-    :else
-    (let [outermost? (zero? *transaction-depth*)
-          callbacks  (if outermost? (atom []) *after-commit-callbacks*)
-          [result committed?]
-          (binding [*transaction-depth*       (inc *transaction-depth*)
-                    ;; Create one set of callback accumulators and transaction state for the entire tree.
-                    *before-commit-callbacks* (if outermost? (atom []) *before-commit-callbacks*)
-                    *transaction-state*       (if outermost? (atom {}) *transaction-state*)
-                    *rollback-required*       (if outermost? (atom false) *rollback-required*)
-                    *open-savepoints*         (if outermost? (atom []) *open-savepoints*)
-                    *after-commit-callbacks*  callbacks]
-            (do-transaction connection rollback-only f))]
-      (when (and outermost? committed?)
-        (run-after-commit-callbacks! callbacks))
-      result)))
+      :else
+      (let [outermost? (zero? depth)
+            callbacks  (if outermost? (atom {:after-commit [] :after-rollback []}) *end-callbacks*)
+            [result committed?]
+            (try
+              (binding [*transaction-depth*       (inc depth)
+                        ;; Create one set of callback accumulators and transaction state for the entire tree.
+                        *before-commit-callbacks* (if outermost? (atom []) *before-commit-callbacks*)
+                        *transaction-state*       (if outermost? (atom {}) *transaction-state*)
+                        *rollback-required*       (if outermost? (atom false) *rollback-required*)
+                        *open-savepoints*         (if outermost? (atom []) *open-savepoints*)
+                        *end-callbacks*           callbacks]
+                (do-transaction connection rollback-only f))
+              (catch Throwable e
+                (when outermost?
+                  (end-callbacks! callbacks false))
+                (throw e)))]
+        ;; Mark the end either way, so a thread that inherited this transaction can tell it is over.
+        (when outermost?
+          (end-callbacks! callbacks committed?))
+        result))))
 
 ;;;; Unshared connections
 ;;;;
@@ -538,8 +686,8 @@
 (defn do-with-unshared-connection
   "Impl for [[with-unshared-connection]]."
   [f]
-  ;; through *application-db* (not the raw data source) so its connection read-lock gate applies
-  (with-open [conn (.getConnection *application-db*)]
+  ;; through the ApplicationDB (not the raw data source) so its connection read-lock gate applies
+  (with-open [conn (.getConnection (current-application-db))]
     (f (t2.conn/unshared-connection! conn))))
 
 (defmacro with-unshared-connection

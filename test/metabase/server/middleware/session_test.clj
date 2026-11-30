@@ -15,12 +15,11 @@
    [metabase.server.db :as server.db]
    [metabase.server.middleware.session :as mw.session]
    [metabase.session.core :as session]
-   [metabase.session.events.revoke-on-deactivation] ; for side effects: deletes sessions on deactivation
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.users.models.user :as user]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :as i18n]
    [metabase.util.password :as u.password]
    [metabase.util.secret :as u.secret]
@@ -50,10 +49,10 @@
                      :created_at :%now})
         (testing "session authenticates while the user is active"
           (is (some? (#'mw.session/current-user-info-for-session session-key nil))))
-        (t2/update! :model/User user-id {:is_active false})
+        (user/update-users! [{:id user-id :is_active false}])
         (testing "after deactivation the session no longer authenticates"
           (is (nil? (#'mw.session/current-user-info-for-session session-key nil))))
-        (t2/update! :model/User user-id {:is_active true})
+        (user/update-users! [{:id user-id :is_active true}])
         (testing "after reactivation the same session STILL does not authenticate"
           (is (nil? (#'mw.session/current-user-info-for-session session-key nil))))))))
 
@@ -65,8 +64,8 @@
         (doseq [[created-at expected msg]
                 [[:%now                                                            false "brand-new session"]
                  [#t "1970-01-01T00:00:01Z"                                        true  "really old session"]
-                 [(h2x/add-interval-honeysql-form (mdb/db-type) :%now -61 :second) true  "session that is 61 seconds old"]
-                 [(h2x/add-interval-honeysql-form (mdb/db-type) :%now -59 :second) false "session that is 59 seconds old"]]]
+                 [[:date-add :%now -61 :second] true  "session that is 61 seconds old"]
+                 [[:date-add :%now -59 :second] false "session that is 59 seconds old"]]]
           (testing (format "\n%s %s be expired." msg (if expected "SHOULD" "SHOULD NOT"))
             (mt/with-temp [:model/User {user-id :id}]
               (let [session-id (session/generate-session-id)
@@ -93,12 +92,11 @@
 (deftest session-expires-at-test
   (init-status/set-complete!)
   (testing "`expires_at` is enforced server-side, even for a session well within `max-session-age`"
-    (let [db-type (mdb/db-type)
-          now     (h2x/current-datetime-honeysql-form db-type)]
+    (let [now [:current-timestamp]]
       (doseq [[expires-at expected msg]
               [[nil                                                    false "session with no expires_at"]
-               [(h2x/add-interval-honeysql-form db-type now 60 :second) false "session that expires in 60 seconds"]
-               [(h2x/add-interval-honeysql-form db-type now -1 :second) true  "session that expired 1 second ago"]
+               [[:date-add now 60 :second] false "session that expires in 60 seconds"]
+               [[:date-add now -1 :second] true  "session that expired 1 second ago"]
                [#t "1970-01-01T00:00:01Z"                              true  "session that expired long ago"]]]
         (testing (format "\n%s %s be expired." msg (if expected "SHOULD" "SHOULD NOT"))
           (mt/with-temp [:model/User {user-id :id}]
@@ -250,16 +248,21 @@
       (is (nil? (:metabase-user-id request'))))))
 
 (deftest current-user-info-for-api-key-test
-  (mt/with-temp [:model/ApiKey _ {:name                  "An API Key"
-                                  :user_id               (mt/user->id :lucky)
-                                  :creator_id            (mt/user->id :lucky)
-                                  :updated_by_id         (mt/user->id :lucky)
-                                  ::api-key/unhashed-key (u.secret/secret "mb_foobar123")}]
+  (mt/with-temp [:model/ApiKey {api-key-id :id} {:name                  "An API Key"
+                                                 :user_id               (mt/user->id :lucky)
+                                                 :creator_id            (mt/user->id :lucky)
+                                                 :updated_by_id         (mt/user->id :lucky)
+                                                 ::api-key/unhashed-key (u.secret/secret "mb_foobar123")}]
     (testing "A valid API key works, and user info is added to the request"
+      ;; `:api-key-id` and `:api-key-creator-id` are resolved for API-key auth only — the usage
+      ;; analytics hook in `metabase.server.middleware.log` reads both off the request rather than
+      ;; looking them up again.
       (let [req {:headers {"x-api-key" "mb_foobar123"}}]
         (testing "No premium features, do not include :is-group-manager?"
           (mt/with-premium-features #{}
-            (is (= (merge req {:metabase-user-id        (mt/user->id :lucky)
+            (is (= (merge req {:api-key-id              api-key-id
+                               :api-key-creator-id      (mt/user->id :lucky)
+                               :metabase-user-id        (mt/user->id :lucky)
                                :is-superuser?           false
                                :is-data-analyst?        false
                                :user-locale             nil
@@ -268,7 +271,9 @@
         (testing "Include :is-group-manager? if we have EE + :advanced-permissions "
           (when config/ee-available?
             (mt/with-premium-features #{:advanced-permissions}
-              (is (= (merge req {:metabase-user-id        (mt/user->id :lucky)
+              (is (= (merge req {:api-key-id              api-key-id
+                                 :api-key-creator-id      (mt/user->id :lucky)
+                                 :metabase-user-id        (mt/user->id :lucky)
                                  :is-superuser?           false
                                  :is-data-analyst?        false
                                  :is-group-manager?       false
@@ -288,7 +293,7 @@
                                                      ::api-key/unhashed-key (u.secret/secret "mb_encrypted123")}]
         (testing "the stored bcrypt hash is encrypted at rest"
           ;; select from the raw table to bypass the model's decrypting :out transform
-          (let [raw (t2/select-one-fn :key :api_key :id api-key-id)]
+          (let [raw (t2/select-one-fn :key (t2/table-name :model/ApiKey) :id api-key-id)]
             (is (encryption/possibly-encrypted-string? raw)
                 "raw column value should be ciphertext")
             (is (not (encryption/possibly-encrypted-string? (encryption/maybe-decrypt raw)))
@@ -297,14 +302,14 @@
           (is (= (mt/user->id :lucky)
                  (:metabase-user-id (#'mw.session/merge-current-user-info nil {:headers {"x-api-key" "mb_encrypted123"}})))))
         (testing "a plaintext bcrypt hash injected via direct SQL is rejected, even though it is a correct hash of the key"
-          (t2/query {:update :api_key
+          (t2/query {:update (t2/table-name :model/ApiKey)
                      :set    {:key (u.password/hash-bcrypt "mb_encrypted123")}
                      :where  [:= :id api-key-id]})
           (is (nil? (:metabase-user-id (#'mw.session/merge-current-user-info nil {:headers {"x-api-key" "mb_encrypted123"}})))
               "strict decrypt rejects the unencrypted hash")
           ;; restore a properly-encrypted hash so `with-temp` cleanup (whose before-delete reads the row) doesn't hit the
           ;; strict decrypt on the corrupted plaintext value
-          (t2/query {:update :api_key
+          (t2/query {:update (t2/table-name :model/ApiKey)
                      :set    {:key (encryption/maybe-encrypt (u.password/hash-bcrypt "mb_encrypted123"))}
                      :where  [:= :id api-key-id]}))))))
 
@@ -355,10 +360,10 @@
         (testing "authenticates while its synthetic user is active"
           (is (authed?)))
         (testing "deactivating the creator does NOT revoke the key — creator_id is attribution only"
-          (t2/update! :model/User creator-id {:is_active false})
+          (t2/update! :model/User :id creator-id {:is_active false})
           (is (authed?)))
         (testing "deactivating the key's own synthetic user DOES revoke it"
-          (t2/update! :model/User synthetic-id {:is_active false})
+          (t2/update! :model/User :id synthetic-id {:is_active false})
           (is (not (authed?))))))))
 
 (deftest ^:parallel current-user-info-for-api-key-test-2
@@ -437,7 +442,8 @@
                 :is-group-manager? false,
                 :user-locale nil
                 :is-data-analyst? false
-                :auth-provider nil}
+                :metabase/authed-session-key-hash test-session-key-hashed
+                :embedding/auth-method "session"}
                (#'mw.session/current-user-info-for-session test-session-key nil)))
         (finally
           (t2/delete! :model/Session :id test-session-id))))))
@@ -454,7 +460,8 @@
                 :is-group-manager? false,
                 :user-locale nil
                 :is-data-analyst? false
-                :auth-provider nil}
+                :metabase/authed-session-key-hash test-session-key-hashed
+                :embedding/auth-method "session"}
                (#'mw.session/current-user-info-for-session test-session-key nil)))
         (finally
           (t2/delete! :model/Session :id test-session-id))))))
@@ -507,7 +514,8 @@
                   :is-group-manager? false,
                   :user-locale nil
                   :is-data-analyst? false
-                  :auth-provider nil}
+                  :metabase/authed-session-key-hash test-session-key-hashed
+                  :embedding/auth-method "session"}
                  (#'mw.session/current-user-info-for-session test-session-key test-anti-csrf-token)))
           (finally
             (t2/delete! :model/Session :id test-session-id)))
@@ -558,21 +566,21 @@
           (t2/delete! :model/Session :id test-session-id))))))
 
 (deftest auth-provider-via-left-join-test
-  (testing "session LEFT JOIN on auth_identity returns correct provider for each auth method"
+  (testing "a session's auth method is its auth_identity provider, or \"session\" without one"
     (mt/with-temporary-setting-values [mfa-enforcement :off]
       (mt/with-temp [:model/User {user-id :id} {}]
-        ;; "password" is excluded - its before-insert hook requires credentials, and it's already
-        ;; tested via auth-method-test in view_log_test.clj. "api-key" is tested above in
-        ;; current-user-info-for-api-key-test (different code path, no auth_identity).
-        (doseq [provider ["jwt" "saml" "google" "ldap" "oidc"
-                          "custom-oidc" "slack-connect" "support-access-grant"]]
-          (testing (str "provider: " provider)
-            (let [ai         (first (t2/insert-returning-instances! (t2/table-name :model/AuthIdentity)
-                                                                    {:user_id     user-id
-                                                                     :provider    provider
-                                                                     :provider_id (str user-id "-" provider)
-                                                                     :created_at  :%now
-                                                                     :updated_at  :%now}))
+        ;; table inserts skip the AuthIdentity before-insert hook, which requires credentials for "password".
+        ;; "api-key" is tested above in current-user-info-for-api-key-test (no auth_identity).
+        (doseq [provider ["password" "jwt" "saml" "google" "ldap" "oidc"
+                          "custom-oidc" "slack-connect" "support-access-grant" nil]]
+          (testing (str "provider: " (or provider "none"))
+            (let [ai          (when provider
+                                (first (t2/insert-returning-instances! (t2/table-name :model/AuthIdentity)
+                                                                       {:user_id     user-id
+                                                                        :provider    provider
+                                                                        :provider_id (str user-id "-" provider)
+                                                                        :created_at  :%now
+                                                                        :updated_at  :%now})))
                   session-key (session/generate-session-key)
                   session-id  (session/generate-session-id)]
               (try
@@ -582,11 +590,12 @@
                              :user_id           user-id
                              :auth_identity_id  (:id ai)
                              :created_at        :%now})
-                (is (= provider
-                       (:auth-provider (#'mw.session/current-user-info-for-session session-key nil))))
+                (is (= (or provider "session")
+                       (:embedding/auth-method (#'mw.session/current-user-info-for-session session-key nil))))
                 (finally
                   (t2/delete! :model/Session :id session-id)
-                  (t2/delete! :model/AuthIdentity :id (:id ai)))))))))))
+                  (when ai
+                    (t2/delete! :model/AuthIdentity :id (:id ai))))))))))))
 
 ;; create a simple example of our middleware wrapped around a handler that simply returns our bound variables for users
 (defn- user-bound-handler [request]
@@ -718,34 +727,8 @@
               key-hashed  (session/hash-session-key session-key)]
           (t2/insert! (t2/table-name :model/Session)
                       {:id session-id :key_hashed key-hashed :user_id user-id :created_at :%now
-                       :last_active_at (h2x/add-interval-honeysql-form (mdb/db-type) :%now -600 :second)})
+                       :last_active_at [:date-add :%now -600 :second]})
           (is (some? (#'mw.session/current-user-info-for-session session-key nil))))))))
-
-(deftest auth-method-test
-  (testing "auth-method prefers route-based override on special routes"
-    (let [f #'mw.session/auth-method]
-      (are [session-info api-key-info oauth-info mcp-ui-info embedding-route expected]
-           (= expected (f session-info api-key-info oauth-info mcp-ui-info embedding-route))
-        ;; session-based auth on non-special routes
-        {:auth-provider "password"} nil nil nil nil            "password"
-        {:auth-provider "saml"}     nil nil nil nil            "saml"
-        {:auth-provider "jwt"}      nil nil nil nil            "jwt"
-        {:auth-provider "ldap"}     nil nil nil nil            "ldap"
-        {}                          nil nil nil nil            "session"
-        ;; api-key on non-special route
-        nil                         {}  nil nil nil            "api-key"
-        ;; oauth bearer on non-special route
-        nil                         nil {:metabase-user-id 1} nil nil "oauth"
-        ;; mcp-ui credential on non-special route
-        nil                         nil nil {:metabase-user-id 1} nil "mcp-ui"
-        ;; route override: special routes win over credentials
-        nil                         {}  nil nil "guest-embed"  "guest"   ; api-key + embed -> guest
-        nil                         nil nil nil "guest-embed"  "guest"   ; anon guest embed
-        nil                         nil nil nil "public"       "public"
-        nil                         nil nil nil "metabot"      "metabot"
-        nil                         nil nil nil "agent-api"    "agent-api"
-        ;; fully anonymous, non-special route
-        nil                         nil nil nil nil            nil))))
 
 (defn session-valid?
   [session-key]

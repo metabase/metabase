@@ -4,6 +4,7 @@
    [clojurewerkz.quartzite.schedule.simple :as simple]
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as mdb]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as ingestion]
@@ -13,8 +14,7 @@
    [metabase.util.queue :as queue])
   (:import
    (java.time Instant)
-   (java.util Date)
-   (org.quartz DisallowConcurrentExecution)))
+   (java.util Date)))
 
 (set! *warn-on-reflection* true)
 
@@ -32,23 +32,35 @@
 
 ;; We define the job bodies outside the defrecord, so that we can redefine them live from the REPL
 
+(defn- do-with-index-lock [thunk]
+  (if (= :mysql (mdb/db-type))
+    ;; MySQL index DDL commits implicitly, so keep the cluster lock on a separate connection.
+    ;; A rebuild then holds three app DB connections at once: the lock's, the transaction that streams source rows, and
+    ;; the one that writes batches. With a pool smaller than that, the rebuild times out waiting for a connection.
+    (cluster-lock/with-detached-cluster-lock {:lock cluster-lock-name}
+      (thunk))
+    (cluster-lock/with-cluster-lock cluster-lock-name
+      (thunk))))
+
 (defn init!
   "Create a new index, if necessary"
   []
   (when (search/supports-index?)
     (tracing/with-span :search "search.task.init" {}
-      (cluster-lock/with-cluster-lock cluster-lock-name
-        (search/init-index! {:force-reset? false, :re-populate? false})))))
+      (do-with-index-lock #(search/init-index! {:force-reset? false, :re-populate? false})))))
 
-(task/defjob ^{DisallowConcurrentExecution true
-               :doc                        "Populate a new Search Index"}
-  SearchIndexReindex [_ctx]
-  (cluster-lock/with-cluster-lock cluster-lock-name
-    (search/reindex! {:async? false})))
+(task/defjob SearchIndexReindex
+  "Populate a new Search Index"
+  {:saved-class "metabase.search.task.search_index.SearchIndexReindex"
+   :concurrent? false}
+  [_ctx]
+  (do-with-index-lock #(search/reindex! {:async? false})))
 
-(task/defjob ^{DisallowConcurrentExecution true
-               :doc                        "Ensure indexes exist for the active engines"}
-  SearchIndexInit [_ctx]
+(task/defjob SearchIndexInit
+  "Ensure indexes exist for the active engines"
+  {:saved-class "metabase.search.task.search_index.SearchIndexInit"
+   :concurrent? false}
+  [_ctx]
   (init!))
 
 ;; Atom holding a promise that is delivered when the background init thread finishes.

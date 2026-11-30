@@ -1,7 +1,8 @@
 (ns metabase.channel.render.util
   (:require
    [clojure.string :as str]
-   [hiccup.core :refer [h html]]
+   [hiccup.core :refer [html]]
+   [hiccup.util :as hiccup.util]
    [metabase.channel.render.style :as style]
    [metabase.parameters.shared :as shared.params]
    [metabase.system.core :as system]
@@ -42,11 +43,12 @@
         (get-in dashcard [:visualization_settings :visualization]))))
 
 (defn visualizer-display-type
-  "The display type a visualizer dashcard renders as (from its visualizer viz settings), or nil when
-  `dashcard` isn't a visualizer dashcard."
+  "The display type a visualizer dashcard renders as (from its visualizer viz settings, or `:bar` when they name
+  none, as in the app), or nil when `dashcard` isn't a visualizer dashcard."
   [dashcard]
   (when (is-visualizer-dashcard? dashcard)
-    (-> dashcard :visualization_settings :visualization :display keyword)))
+    (or (some-> dashcard :visualization_settings :visualization :display keyword)
+        :bar)))
 
 (defn merged-viz-settings
   "Merge a card's and dashcard's `:visualization_settings`, with the dashcard's taking precedence."
@@ -244,6 +246,6 @@
          {:style (style/style {:margin-bottom "4px"})}
          [:span {:style (style/style {:color style/color-text-dark
                                       :padding-right "8px"})}
-          (h name)]
+          (hiccup.util/escape-html name)]
          [:span {:style (style/style {:color style/color-text-medium})}
-          (h value-str)]])])))
+          (hiccup.util/escape-html value-str)]])])))

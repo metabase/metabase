@@ -16,10 +16,15 @@
   #{:text :function_call :reasoning})
 
 (def ^:private stop-reasons
-  "Responses API `incomplete_details.reason` → AI SDK v5 `FinishReason`. Only an incomplete response carries a reason,
-  so there is nothing here for a normal or tool-call finish."
+  "Responses API stop reason → AI SDK v5 `FinishReason`.
+
+  An incomplete response carries its `incomplete_details.reason`. A completed response has no reason, only its
+  `status`, so the adapter reports that status, `\"completed\"`. Every step then carries a reason, so a normal step
+  replaces an earlier step's `content-filter`, as it does for the other adapters.
+  https://platform.openai.com/docs/api-reference/responses/object"
   {"max_output_tokens" "length"
-   "content_filter"    "content-filter"})
+   "content_filter"    "content-filter"
+   "completed"         "stop"})
 
 (defn- openai-usage->aisdk-usage
   "Convert an OpenAI Responses API `usage` block into the AISDK `:usage` shape.
@@ -42,6 +47,22 @@
    :completionTokens    (:output_tokens u 0)
    :cacheCreationTokens (get-in u [:input_tokens_details :cache_write_tokens] 0)
    :cacheReadTokens     (get-in u [:input_tokens_details :cached_tokens] 0)})
+
+(defn- response-error-chunk
+  "The [[core/error-chunk]] for an `error` object that the Responses API streamed after its 200.
+  Its text is the object's message, else its code, else a generic text."
+  [error]
+  (core/error-chunk error (or (:message error)
+                              (some-> (:code error) str)
+                              (tru "The model provider failed to complete the response"))))
+
+(defn- error-event-object
+  "The error object of a Responses API `error` event. The event carries its `code` and `message` at the top level
+  (https://platform.openai.com/docs/api-reference/responses-streaming/error). Some servers nest an `error` object,
+  or send a string `error`. The event's own `message` is then the fallback text."
+  [{:keys [error message] :as event}]
+  (-> (if (map? error) error (select-keys event [:code :message :param]))
+      (update :message #(or % message (when (string? error) error)))))
 
 (defn openai->aisdk-chunks-xf
   "Translates OpenAI /v1/responses streaming events into AI SDK v5 protocol chunks.
@@ -86,7 +107,7 @@
            ;; in case the response was incomplete we'll close up latest type
            @current-type (close!)
            true          (rf)))
-        ([result {t :type :keys [response item delta error] :as chunk}]
+        ([result {t :type :keys [response item delta] :as chunk}]
          (let [middle     (second (str/split t #"\."))
                chunk-type (case middle
                             "output_item"             (case (:type item)
@@ -168,7 +189,9 @@
              ;; An incomplete response (e.g. truncated at max_output_tokens or stopped by a content filter)
              ;; still has valid partial output, so we record its usage rather than treating it as an error.
              (contains? #{"response.completed" "response.incomplete"} t)
-             (rf (let [raw (get-in response [:incomplete_details :reason])]
+             (rf (let [raw (if (= t "response.completed")
+                             "completed"
+                             (get-in response [:incomplete_details :reason]))]
                    (cond-> {:type  :usage
                             :usage (openai-usage->aisdk-usage (:usage response))
                             ;; non-standard extension, not in AISDK5
@@ -178,12 +201,8 @@
                                 :raw-finish-reason raw))))
              ;; `response.failed` is the Responses API's terminal failure event. Its error lives nested under
              ;; `response.error`, not in a top-level `error` event, so surface it explicitly.
-             (= t "response.failed")            (rf {:type      :error
-                                                     :errorText (or (get-in response [:error :message])
-                                                                    (get-in response [:error :code])
-                                                                    (tru "The model provider failed to complete the response"))})
-             (= t "error")                      (rf {:type      :error
-                                                     :errorText (or (:message error) (:message chunk))}))))))))
+             (= t "response.failed")            (rf (response-error-chunk (:error response)))
+             (= t "error")                      (rf (response-error-chunk (error-event-object chunk))))))))))
 
 ;;; AISDK parts → OpenAI Responses API input items
 
@@ -216,10 +235,7 @@
                                              (if (string? args) args (json/encode args)))}
                   :tool-output {:type    "function_call_output"
                                 :call_id (:id part)
-                                :output  (or (get-in part [:result :output])
-                                             (when-let [err (:error part)]
-                                               (str "Error: " (:message err)))
-                                             (pr-str (:result part)))}
+                                :output  (core/tool-result-text (:result part))}
                   ;; user messages
                   {:role    (name (or (:role part) "user"))
                    :content (or (:content part) "")})))
@@ -249,7 +265,9 @@
 (def supported-models
   "OpenAI chat models offered in the Metabot model picker, keyed by model id.
   `list-models` returns the intersection of this map with the account's `/v1/models` catalog."
-  {"gpt-6-astra"   {:display-name "GPT-6 Astra"   :context-window 922000}
+  {"gpt-6.2-astra" {:display-name "GPT-6.2 Astra" :context-window 922000}
+   "gpt-6.2-sol"   {:display-name "GPT-6.2 Sol"   :context-window 922000}
+   "gpt-6-astra"   {:display-name "GPT-6 Astra"   :context-window 922000}
    "gpt-5.6-sol"   {:display-name "GPT-5.6 Sol"   :context-window 922000}
    "gpt-5.6-terra" {:display-name "GPT-5.6 Terra" :context-window 922000}
    "gpt-5.6-luna"  {:display-name "GPT-5.6 Luna"  :context-window 922000}
@@ -297,13 +315,21 @@
   [model]
   (not (model-supports-temperature? model)))
 
+(defn- reasons-only-when-asked?
+  "Whether `model` defaults to reasoning effort `none`, so it doesn't reason unless the request sets an effort.
+  That's GPT-5.4 and its mini and nano; GPT-5.4 Pro defaults to `medium`."
+  [model]
+  (boolean (re-find #"^gpt-5\.4(?!-pro)" (strip-vendor-prefix model))))
+
 (mu/defn streams-reasoning? :- :boolean
   "Registry capability. OpenAI answers from the model name."
   [{:keys [model]} :- adapter/ResolvedRef]
   (reasoning-model? model))
 
 (mu/defn openai-request-body
-  "Build the OpenAI Responses API request body for an LLM request."
+  "Build the OpenAI Responses API request body for an LLM request.
+
+  `max_output_tokens` is sent only when the caller passes `:max-tokens`."
   [{:keys [model system input tools schema tool_choice temperature max-tokens reasoning?]
     :or   {model default-model reasoning? true}} :- core/LLMRequestOpts]
   (let [input     (cond->> input
@@ -325,12 +351,18 @@
                                         tool_choice tool_choice
                                         :else       "auto")
                          :tools       all-tools)
+      ;; No default cap: OpenAI and Azure meter a sent cap against the rate limit — "Your rate limit is calculated
+      ;; as the maximum of max_tokens and the estimated number of tokens"
+      ;; (https://developers.openai.com/api/docs/guides/rate-limits,
+      ;; https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota). Both pages name max_tokens; nothing
+      ;; says the Responses field max_output_tokens is metered differently.
       max-tokens  (assoc :max_output_tokens max-tokens)
 
       ;; encrypted_content lets us replay reasoning items across tool-call
       ;; round-trips despite store:false — see [[parts->openai-input]]
       (and reasoning? (reasoning-model? model))
-      (assoc :reasoning {:summary "auto"}
+      (assoc :reasoning (cond-> {:summary "auto"}
+                          (and (not schema) (reasons-only-when-asked? model)) (assoc :effort "low"))
              :include   ["reasoning.encrypted_content"])
 
       (and temperature (model-supports-temperature? model))

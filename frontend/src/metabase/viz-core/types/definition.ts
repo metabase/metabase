@@ -19,7 +19,7 @@ import type { VisualizationDisplay } from "metabase-types/api/visualization";
 import type { ComputedVisualizationSettings } from "./computed-settings";
 import type {
   ChartSettingColorRangeProps,
-  ChartSettingGoalInputProps,
+  ChartSettingGoalValueProps,
   ChartSettingMaxCategoriesProps,
   ChartSettingSegmentedControlProps,
   ChartSettingSegmentsEditorProps,
@@ -210,12 +210,16 @@ export type VisualizationSettingsDefinitions = {
   column_title?: DatasetColumnSettingDefinition<Value, Props>;
   currency?: DatasetColumnSettingDefinition<Value, Props>;
   currency_in_header?: DatasetColumnSettingDefinition<Value, Props>;
+  currency_position?: DatasetColumnSettingDefinition<Value, Props>;
   currency_style?: DatasetColumnSettingDefinition<Value, Props>;
   date_abbreviate?: DatasetColumnSettingDefinition<Value, Props>;
   date_separator?: DatasetColumnSettingDefinition<Value, Props>;
   date_style?: DatasetColumnSettingDefinition<Value, Props>;
   decimals?: DatasetColumnSettingDefinition<Value, Props>;
   display?: SingleSeriesSettingDefinition<Value, Props>;
+  duration_precision?: DatasetColumnSettingDefinition<Value, Props>;
+  duration_style?: DatasetColumnSettingDefinition<Value, Props>;
+  duration_unit?: DatasetColumnSettingDefinition<Value, Props>;
   "gauge.range"?: SeriesSettingDefinition<Value, Props>;
   "gauge.segments"?: SeriesSettingDefinition<
     Value,
@@ -224,7 +228,10 @@ export type VisualizationSettingsDefinitions = {
   "graph.colors"?: SeriesSettingDefinition<Value, Props>;
   "graph.dimensions"?: SeriesSettingDefinition<Value, Props>;
   "graph.goal_label"?: SeriesSettingDefinition<Value, Props>;
-  "graph.goal_value"?: SeriesSettingDefinition<Value, Props>;
+  "graph.goal_value"?: SeriesSettingDefinition<
+    Value,
+    ChartSettingGoalValueProps
+  >;
   "graph.metrics"?: SeriesSettingDefinition<Value, Props>;
   /**
    * "graph.label_value_frequency" key is used for 2 different settings:
@@ -265,6 +272,11 @@ export type VisualizationSettingsDefinitions = {
   >;
   "graph.tooltip_columns"?: SeriesSettingDefinition<Value, Props>;
   "graph.tooltip_type"?: SeriesSettingDefinition<Value, Props>;
+  "graph.trendline_color"?: SeriesSettingDefinition<Value, Props>;
+  "graph.trendline_style"?: SeriesSettingDefinition<
+    Value,
+    ChartSettingSegmentedControlProps
+  >;
   "graph.x_axis._is_histogram"?: SeriesSettingDefinition<Value, Props>;
   "graph.x_axis._is_numeric"?: SeriesSettingDefinition<Value, Props>;
   "graph.x_axis._is_timeseries"?: SeriesSettingDefinition<Value, Props>;
@@ -284,6 +296,7 @@ export type VisualizationSettingsDefinitions = {
   "graph.y_axis.title_text"?: SeriesSettingDefinition<Value, Props>;
   "graph.y_axis.unpin_from_zero"?: SeriesSettingDefinition<Value, Props>;
   "legend.is_reversed"?: SeriesSettingDefinition<Value, Props>;
+  "legend.position"?: SeriesSettingDefinition<Value, Props>;
   "line.interpolate"?: SingleSeriesSettingDefinition<Value, Props>;
   "line.marker_enabled"?: SingleSeriesSettingDefinition<Value, Props>;
   "line.missing"?: SingleSeriesSettingDefinition<Value, Props>;
@@ -313,13 +326,12 @@ export type VisualizationSettingsDefinitions = {
   "pie.rows"?: SeriesSettingDefinition<Value, Props>;
   "pie.slice_threshold"?: SeriesSettingDefinition<Value, Props>;
   "pie.show_labels"?: SeriesSettingDefinition<Value, Props>;
-  "pie.show_legend"?: SeriesSettingDefinition<Value, Props>;
   "pie.show_total"?: SeriesSettingDefinition<Value, Props>;
   "pie.sort_rows"?: SeriesSettingDefinition<Value, Props>;
   "pie.sort_rows_dimension"?: SeriesSettingDefinition<Value, Props>;
   prefix?: DatasetColumnSettingDefinition<Value, Props>;
   "progress.color"?: SeriesSettingDefinition<Value, Props>;
-  "progress.goal"?: SeriesSettingDefinition<Value, ChartSettingGoalInputProps>;
+  "progress.goal"?: SeriesSettingDefinition<Value, ChartSettingGoalValueProps>;
   "progress.value"?: SeriesSettingDefinition<Value, Props>;
   "sankey.edge_color"?: SeriesSettingDefinition<Value, Props>;
   "sankey.label_value_formatting"?: SeriesSettingDefinition<Value, Props>;
@@ -335,6 +347,10 @@ export type VisualizationSettingsDefinitions = {
     SmartScalarComparisonWidgetProps
   >;
   "scalar.field"?: SeriesSettingDefinition<Value, Props>;
+  "scalar.segments"?: SeriesSettingDefinition<
+    Value,
+    ChartSettingSegmentsEditorProps
+  >;
   "scalar.show_comparison_value"?: SeriesSettingDefinition<Value, Props>;
   "scalar.switch_positive_negative"?: SeriesSettingDefinition<Value, Props>;
   scale?: DatasetColumnSettingDefinition<Value, Props>;
@@ -349,6 +365,7 @@ export type VisualizationSettingsDefinitions = {
   >;
   time_enabled?: DatasetColumnSettingDefinition<Value, Props>;
   time_style?: DatasetColumnSettingDefinition<Value, Props>;
+  "timeline_events.enabled"?: SeriesSettingDefinition<Value, Props>;
   title?: SingleSeriesSettingDefinition<Value, Props>;
   "treemap._groups_widget"?: SeriesSettingDefinition<
     Value,
@@ -362,6 +379,11 @@ export type VisualizationSettingsDefinitions = {
   "treemap.show_parent_values"?: SeriesSettingDefinition<Value, Props>;
   "treemap.sub_grouping"?: SeriesSettingDefinition<Value, Props>;
   "treemap.value"?: SeriesSettingDefinition<Value, Props>;
+  "trendline.color"?: SingleSeriesSettingDefinition<Value, Props>;
+  "trendline.style"?: SingleSeriesSettingDefinition<
+    Value,
+    ChartSettingSegmentedControlProps
+  >;
   view_as?: SeriesSettingDefinition<Value, Props>;
   "waterfall.decrease_color"?: SeriesSettingDefinition<Value, Props>;
   "waterfall.increase_color"?: SeriesSettingDefinition<Value, Props>;

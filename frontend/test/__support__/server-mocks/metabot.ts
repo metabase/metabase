@@ -3,6 +3,7 @@ import fetchMock, {
   type UserRouteConfig,
 } from "fetch-mock";
 
+import { createMockMetadata } from "__support__/metadata";
 import type { MetabotConversationDetail } from "metabase/metabot/api";
 import type {
   MetabotAgentChainOfThoughtMessage,
@@ -12,10 +13,14 @@ import type {
   MetabotMessage,
 } from "metabase/metabot/state/types";
 import type { ParentedMessage } from "metabase/metabot/utils/message-tree";
+import * as Lib from "metabase-lib";
+import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
+  GenerateCustomExpressionResponse,
   LlmConnectionModels,
   LlmProviderConnection,
   LlmProviderType,
+  McpToolPermissionsResponse,
   MetabotConversation,
   MetabotConversationTitleResponse,
   MetabotGroupLimit,
@@ -30,7 +35,7 @@ import type {
   SuggestedMetabotPromptsResponse,
   UserMetabotPermissionsResponse,
 } from "metabase-types/api";
-import { createMockStructuredDatasetQuery } from "metabase-types/api/mocks";
+import { createMockDatabase, createMockTable } from "metabase-types/api/mocks";
 import { createMockLlmProviderConnection } from "metabase-types/api/mocks/llm";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks/metabot";
 
@@ -180,10 +185,24 @@ export function createMockMetabotGeneratedCardPart({
         title: "Orders",
         query: {
           id: "query-1",
-          query: createMockStructuredDatasetQuery({
-            database: databaseId,
-            query: { "source-table": tableId },
-          }),
+          query: Lib.toJsQuery(
+            Lib.createTestQuery(
+              createMetadataProvider({
+                databaseId,
+                metadata: createMockMetadata({
+                  databases: [
+                    createMockDatabase({
+                      id: databaseId,
+                      tables: [
+                        createMockTable({ id: tableId, db_id: databaseId }),
+                      ],
+                    }),
+                  ],
+                }),
+              }),
+              { stages: [{ source: { type: "table", id: tableId } }] },
+            ),
+          ),
         },
       },
     },
@@ -237,6 +256,17 @@ export function setupMetabotPromptSuggestionsEndpointError(
   fetchMock.get(`path:/api/metabot/metabot/${metabotId}/prompt-suggestions`, {
     status: 500,
   });
+}
+
+/** Mocks the prompt suggestions the chat samples for its empty state. */
+export function setupMetabotSamplePromptSuggestionsEndpoint(
+  metabotEntityId: MetabotInfo["entity_id"],
+  prompts: SuggestedMetabotPromptsResponse["prompts"] = [],
+) {
+  fetchMock.get(
+    `path:/api/metabot/metabot/${metabotEntityId}/prompt-suggestions`,
+    { prompts, limit: prompts.length, offset: 0, total: prompts.length },
+  );
 }
 
 export function setupMetabotAddEntitiesEndpoint(metabotId: MetabotId) {
@@ -508,6 +538,58 @@ export function setupUpdateMetabotGroupPermissionsEndpoint() {
   });
 }
 
+const MCP_TOOL_PERMISSIONS_ROUTE_NAME = "mcp-tool-permissions";
+
+export function setupMcpToolPermissionsEndpoint(
+  response: McpToolPermissionsResponse,
+) {
+  fetchMock.removeRoute(MCP_TOOL_PERMISSIONS_ROUTE_NAME);
+  fetchMock.get("path:/api/ee/ai-controls/mcp-permissions", response, {
+    name: MCP_TOOL_PERMISSIONS_ROUTE_NAME,
+  });
+}
+
+const UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME = "update-mcp-tool-permissions";
+
+export function setupUpdateMcpToolPermissionsEndpoint(
+  response: McpToolPermissionsResponse,
+) {
+  fetchMock.removeRoute(UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME);
+  fetchMock.put("path:/api/ee/ai-controls/mcp-permissions", response, {
+    name: UPDATE_MCP_TOOL_PERMISSIONS_ROUTE_NAME,
+  });
+}
+
+const ENABLE_ADVANCED_MCP_TOOL_PERMISSIONS_ROUTE_NAME =
+  "enable-advanced-mcp-tool-permissions";
+
+export function setupEnableAdvancedMcpToolPermissionsEndpoint(
+  response: McpToolPermissionsResponse,
+) {
+  fetchMock.removeRoute(ENABLE_ADVANCED_MCP_TOOL_PERMISSIONS_ROUTE_NAME);
+  fetchMock.post(
+    "path:/api/ee/ai-controls/mcp-permissions/advanced",
+    response,
+    {
+      name: ENABLE_ADVANCED_MCP_TOOL_PERMISSIONS_ROUTE_NAME,
+    },
+  );
+}
+
+const DISABLE_ADVANCED_MCP_TOOL_PERMISSIONS_ROUTE_NAME =
+  "disable-advanced-mcp-tool-permissions";
+
+export function setupDisableAdvancedMcpToolPermissionsEndpoint(
+  response: McpToolPermissionsResponse,
+) {
+  fetchMock.removeRoute(DISABLE_ADVANCED_MCP_TOOL_PERMISSIONS_ROUTE_NAME);
+  fetchMock.delete(
+    "path:/api/ee/ai-controls/mcp-permissions/advanced",
+    response,
+    { name: DISABLE_ADVANCED_MCP_TOOL_PERMISSIONS_ROUTE_NAME },
+  );
+}
+
 const AI_CONTROLS_INSTANCE_LIMIT_ROUTE_NAME = "ai-controls-instance-limit";
 
 export function setupAIControlsInstanceLimitEndpoint(
@@ -564,4 +646,19 @@ export function setupUserMetabotPermissionsEndpoint(
     response ?? createMockUserMetabotPermissions(),
     { name: USER_METABOT_PERMISSIONS_ROUTE_NAME },
   );
+}
+
+const GENERATE_CUSTOM_EXPRESSION_ROUTE_NAME =
+  "metabot-generate-custom-expression";
+
+export function setupGenerateCustomExpressionEndpoint(
+  response: RouteResponse = {
+    expression: "Average([Total])",
+    name: "Average total",
+  } satisfies GenerateCustomExpressionResponse,
+) {
+  fetchMock.removeRoute(GENERATE_CUSTOM_EXPRESSION_ROUTE_NAME);
+  fetchMock.post("path:/api/metabot/custom-expression/generate", response, {
+    name: GENERATE_CUSTOM_EXPRESSION_ROUTE_NAME,
+  });
 }

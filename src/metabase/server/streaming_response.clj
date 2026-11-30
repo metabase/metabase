@@ -1,16 +1,17 @@
 (ns metabase.server.streaming-response
   (:require
    [clojure.core.async :as a]
-   [clojure.walk :as walk]
    [compojure.response]
    [metabase.api.common.internal]
    [metabase.server.protocols :as server.protocols]
    [metabase.server.settings :as server.settings]
    [metabase.server.streaming-response.thread-pool :as thread-pool]
    [metabase.util :as u]
+   [metabase.util.api-error :as api-error]
    [metabase.util.async :as async.u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.match :as match]
    [potemkin.types :as p.types]
    [pretty.core :as pretty]
    [ring.util.jakarta.servlet :as servlet]
@@ -41,9 +42,9 @@
    (.write os ba offset len)))
 
 (defn- format-exception [e]
-  (cond-> (Throwable->map e)
-    ;; `:data` is the ex-data, which for QP exceptions routinely carries the whole query; drop it along with the
-    ;; stacktrace and cause chain, as the (non-streaming) exception middleware does.
+  (cond-> (api-error/throwable->map e)
+    ;; `:data` is the client-facing part of the ex-data; drop it along with the stacktrace and cause chain, as the
+    ;; (non-streaming) exception middleware does.
     (server.settings/hide-stacktraces) (dissoc :via :trace :data)))
 
 ;; Implemented by the output stream handed to a streaming response body, so that [[write-error!]] -- called from the
@@ -140,11 +141,7 @@
   (let [obj (cond-> obj
               response-fn response-fn)]
     (-> (if (not= :api export-format)
-          (walk/prewalk (fn [x]
-                          (if (map? x)
-                            (apply dissoc x [:json_query :preprocessed])
-                            x))
-                        obj)
+          (match/replace-all obj #'map? (dissoc &match :json_query :preprocessed))
           obj)
         (dissoc :export-format)
         (cond-> (server.settings/hide-stacktraces) (dissoc :stacktrace :trace :via)))))
@@ -250,6 +247,18 @@
                        (u/format-milliseconds server.settings/*thread-interrupt-escalation-timeout-ms*))
             (.cancel fut true)))))))
 
+(defn- close-output-stream!
+  "Close `os` unless the async context is already completed, when the response may be recycled. Logs errors instead of
+  throwing them."
+  [^OutputStream os ^AtomicBoolean completed?]
+  (when-not (.get completed?)
+    (try
+      (.close os)
+      (catch EofException _
+        (log/trace "Client went away before the streaming response output stream was closed"))
+      (catch Throwable e
+        (log/errorf "Error closing streaming response output stream: %s" (ex-message e))))))
+
 (defn- do-f-async
   "Runs `f` asynchronously on the `:executor` in `options` (the shared streaming response `thread-pool` when nil),
   returning immediately. When `f` finishes, completes (i.e., closes) Jetty `async-context`. `completed?` is an `AtomicBoolean`
@@ -271,6 +280,9 @@
                      ;; Clear the interrupted flag to prevent the thread from
                      ;; carrying stale interrupted state to the next task.
                      (Thread/interrupted)
+                     ;; Closing writes the trailer of the `GZIPOutputStream` from [[output-stream-delay]];
+                     ;; completing the async context only closes the servlet stream it wraps.
+                     (close-output-stream! os completed?)
                      (a/>!! finished-chan (if (a/poll! canceled-chan)
                                             :canceled
                                             :completed))
@@ -399,7 +411,7 @@
 
 (defn- respond
   [{:keys [^HttpServletResponse response ^AsyncContext async-context request-map response-map request]}
-   f {:keys [content-type status headers], :as options} finished-chan]
+   f {:keys [content-type status headers async-timeout-ms], :as options} finished-chan]
   (let [canceled-chan (a/promise-chan)
         completed?   (AtomicBoolean. false)]
     (.addListener async-context
@@ -415,6 +427,8 @@
                     (onComplete [_ _event])
                     (onStartAsync [_ _event])))
     (try
+      (when async-timeout-ms
+        (.setTimeout async-context async-timeout-ms))
       (.setStatus response (or status 202))
       (let [gzip?   (should-gzip-response? request-map)
             headers (cond-> (assoc (merge headers (:headers response-map))
@@ -521,6 +535,8 @@
      of a query) must supply their own executor so they cannot exhaust it. The supplied executor's futures must
      support real interruption (`Future.cancel(true)`) — the hung-request escalation interrupts the worker, and a
      ForkJoinPool-backed executor silently ignores it.
+  *  `:async-timeout-ms` -- how long the response may run before Jetty completes it, cutting the stream short.
+     Defaults to `MB_JETTY_ASYNC_RESPONSE_TIMEOUT`; `0` means no limit.
   *  `:error-response-fn` -- optional function applied to any error body right before [[write-error!]] writes it to the
      client. Usually added after the fact with [[with-error-response-fn]]."
   {:style/indent 2, :arglists '([options [os-binding canceled-chan-binding] & body])}

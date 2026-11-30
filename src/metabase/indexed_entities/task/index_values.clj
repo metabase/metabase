@@ -17,12 +17,8 @@
 
 (set! *warn-on-reflection* true)
 
-;; reference list of possible model-index :state values; not consulted by code
-#_{:clj-kondo/ignore [:unused-private-var]}
-;; Possible values for the :state field on model index records.
-;; Unused, but kept here for reference.
-(def ^:private model-index-states
-  #{"indexed" "initial" "error" "overflow"})
+;; Possible values for the :state field on model index records:
+#_#{"indexed" "initial" "error" "overflow"}
 
 (defn- should-deindex?
   "Whether to unindex the the model indexing job.
@@ -34,21 +30,24 @@
 
 (defn- refresh-index!
   "Refresh the index on a model. Note, if the index should be removed (no longer a model, archived,
-  etc, (see [[should-deindex?]])) will delete the indexing job."
+  etc, (see [[should-deindex?]])) will delete the indexing job, also when the index is gone, as with the remote sync
+  worktree it was created in."
   [model-index-id]
   (let [model-index (indexed-entities.db/model-index model-index-id)
         model       (when model-index
                       (indexed-entities.db/card (:model_id model-index)))]
-    (if (should-deindex? model model-index)
-      (u/ignore-exceptions
-        (let [trigger-key (model-index/trigger-key model-index-id)]
-          (task/delete-trigger! trigger-key)
-          (indexed-entities.db/delete-model-index! model-index-id)))
-      (model-index/add-values! model-index))))
+    (cond
+      (nil? model-index)                (u/ignore-exceptions
+                                          (model-index/remove-indexing-job {:id model-index-id}))
+      (should-deindex? model model-index) (u/ignore-exceptions
+                                            (model-index/delete-model-indexes! [model-index-id]))
+      :else                             (model-index/add-values! model-index))))
 
-(task/defjob ^{org.quartz.DisallowConcurrentExecution true
-               :doc "Refresh model indexed columns"}
-  ModelIndexRefresh [job-context]
+(task/defjob ModelIndexRefresh
+  "Refresh model indexed columns"
+  {:saved-class "metabase.indexed_entities.task.index_values.ModelIndexRefresh"
+   :concurrent? false}
+  [job-context]
   (let [{:strs [model-index-id]} (qc/from-job-data job-context)]
     (refresh-index! model-index-id)))
 
@@ -80,7 +79,7 @@
      (cron/with-misfire-handling-instruction-do-nothing)))))
 
 (defn add-indexing-job
-  "Public API to start indexing a model."
+  "Public API to start indexing a model, in the remote sync worktree this thread works in."
   [model-index]
   (let [trigger (refresh-trigger model-index)]
     (log/info (u/format-color :green "Scheduling indexing for model: %s" (:model_id model-index)))

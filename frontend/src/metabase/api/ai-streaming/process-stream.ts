@@ -41,7 +41,7 @@ export type StreamedError = { errorText: string };
 
 export type AIStreamingConfig = {
   onStart?: (event: StartEvent) => void;
-  onTextPart?: (delta: string) => void;
+  onTextPart?: (delta: string, blockId: string) => void;
   onReasoningStart?: (event: ReasoningStartEvent) => void;
   onReasoningDelta?: (event: ReasoningDeltaEvent) => void;
   onReasoningEnd?: (event: ReasoningEndEvent) => void;
@@ -53,6 +53,9 @@ export type AIStreamingConfig = {
   onToolErrorPart?: (event: ToolOutputErrorEvent) => void;
   onError?: (error: StreamedError) => void;
   onMessageMetadata?: (metadata: MessageMetadata) => void;
+  // Returns true while the user can see the reasoning of this stream.
+  // The pacer paces reasoning only then. See `smoothStreamEvents`.
+  shouldPaceReasoning?: () => boolean;
 };
 
 export interface ProcessedChatResponse {
@@ -93,13 +96,15 @@ export async function processChatResponse(
   const events = parseSSEStream(stream);
   const paced = isReducedMotionPreferred()
     ? events
-    : smoothStreamEvents(events);
+    : smoothStreamEvents(events, {
+        shouldPaceReasoning: config.shouldPaceReasoning,
+      });
 
   try {
     for await (const event of paced) {
       match(event)
         .with({ type: "start" }, (e) => config.onStart?.(e))
-        .with({ type: "text-delta" }, (e) => config.onTextPart?.(e.delta))
+        .with({ type: "text-delta" }, (e) => config.onTextPart?.(e.delta, e.id))
         .with({ type: "reasoning-start" }, (e) => config.onReasoningStart?.(e))
         .with({ type: "reasoning-delta" }, (e) => config.onReasoningDelta?.(e))
         .with({ type: "reasoning-end" }, (e) => config.onReasoningEnd?.(e))

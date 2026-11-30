@@ -37,6 +37,7 @@
    [metabase.metabot.self.google.models :as models]
    [metabase.metabot.self.google.raw-predict :as raw-predict]
    [metabase.metabot.self.google.stream-generate-content :as stream-generate-content]
+   [metabase.metabot.self.openai.chat-completions :as chat-completions]
    [metabase.metabot.self.vllm :as vllm]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -44,6 +45,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.memoize :as u.memoize])
   (:import
+   (com.google.api.client.http HttpResponseException)
    (com.google.auth.oauth2 GoogleCredentials ServiceAccountCredentials)
    (java.io ByteArrayInputStream IOException)
    (java.nio.charset StandardCharsets)
@@ -112,6 +114,17 @@
   [token]
   {"Authorization" (str "Bearer " token)})
 
+(defn- token-request-unanswered?
+  "True when the token request behind `e` got no response from Google: Google is unreachable, or the connection
+  timed out or broke."
+  ;; The auth library wraps two failures of the token request in one exception class, with the failure as the cause:
+  ;; an `HttpResponseException` when Google answered with an HTTP error, such as a disabled service account, and
+  ;; another `IOException` when the request got no response. An error from before the request has no such cause.
+  [^IOException e]
+  (let [cause (ex-cause e)]
+    (and (instance? IOException cause)
+         (not (instance? HttpResponseException cause)))))
+
 (defn- fresh-bearer-headers
   "Returns an Authorization header with a current OAuth2 access token for `creds`.
   `refreshIfExpired` is thread-safe: it gives the cached token until it is near its expiry, then gets a new one."
@@ -125,7 +138,9 @@
       (throw (ex-info (tru "Could not obtain a Google access token: {0}" (ex-message e))
                       {:api-error   true
                        :status-code 400
-                       :error-code  :google-token-refresh-failed}
+                       :error-code  (if (token-request-unanswered? e)
+                                      :google-token-request-failed
+                                      :google-token-refresh-failed)}
                       e)))))
 
 (defn- service-account-project-id
@@ -653,6 +668,7 @@
 
 (mu/defn google-raw
   "Makes a streaming request to the Gemini Enterprise Agent Platform.
+  Returns `[family stream]`, where `stream` is a reducible over raw events.
   Gemini models stream through `streamGenerateContent`; Anthropic partner models through `streamRawPredict`; Model
   Garden endpoints through their `chat/completions` route.
   `:ai-proxy?` is not supported and throws when it is true."
@@ -661,42 +677,39 @@
   (let [family (model->family model)
         opts   (assoc opts :model model)
         host   (volatile! nil)]
-    (adapter/stream! (cond-> provider
-                       (= :chat-completions family) (assoc :auth (endpoint-auth model host)))
-                     opts
-                     {;; a thunk, not a string: the project and the location are URL segments, so the path cannot be
-                      ;; built until the credentials resolve, and that resolution is the only one in the fleet that
-                      ;; can fail. [[adapter/stream!]] calls it inside the span and behind the proxy refusal, so a
-                      ;; bad project ID lands on the trace and a proxied request still hears about the proxy first.
-                      :path             #(let [credentials (resolve-credentials credentials)]
-                                           (if (= :chat-completions family)
-                                             (chat-completions-path credentials model)
-                                             (str (model-resource-path credentials model)
-                                                  (case family
-                                                    :anthropic raw-predict-method
-                                                    :google    generate-content-method))))
-                      :body             (case family
-                                          :anthropic        (raw-predict/request-body (model-id model) opts)
-                                          ;; `opts` carries the defaulted model: the thinking directive keys off it
-                                          :google           (stream-generate-content/request-body opts)
-                                          ;; the endpoint serves one model, and Model Garden's OpenAI client samples
-                                          ;; send an empty `model`
-                                          :chat-completions (assoc (vllm/vllm-request-body opts) :model ""))
-                      :span-attrs       {:family (name family)}
-                      ;; both read only `:location`, which resolution does not touch, so the raw map serves and
-                      ;; neither can mask a resolution failure with one of its own
-                      :error-msg        #((google-res->msg credentials @host) %)
-                      :on-request-error #(rethrow-google-api-error! credentials @host %)})))
+    [family
+     (adapter/stream! (cond-> provider
+                        (= :chat-completions family) (assoc :auth (endpoint-auth model host)))
+                      opts
+                      {;; a thunk, not a string: the project and the location are URL segments, so the path cannot be
+                       ;; built until the credentials resolve, and that resolution is the only one in the fleet that
+                       ;; can fail. [[adapter/stream!]] calls it inside the span and behind the proxy refusal, so a
+                       ;; bad project ID lands on the trace and a proxied request still hears about the proxy first.
+                       :path             #(let [credentials (resolve-credentials credentials)]
+                                            (if (= :chat-completions family)
+                                              (chat-completions-path credentials model)
+                                              (str (model-resource-path credentials model)
+                                                   (case family
+                                                     :anthropic raw-predict-method
+                                                     :google    generate-content-method))))
+                       :body             (case family
+                                           :anthropic        (raw-predict/request-body (model-id model) opts)
+                                           ;; `opts` carries the defaulted model: the thinking directive keys off it
+                                           :google           (stream-generate-content/request-body opts)
+                                           ;; the endpoint serves one model, and Model Garden's OpenAI client samples
+                                           ;; send an empty `model`
+                                           :chat-completions (assoc (vllm/vllm-request-body opts) :model ""))
+                       :span-attrs       {:family (name family)}
+                       ;; both read only `:location`, which resolution does not touch, so the raw map serves and
+                       ;; neither can mask a resolution failure with one of its own
+                       :error-msg        #((google-res->msg credentials @host) %)
+                       :on-request-error #(rethrow-google-api-error! credentials @host %)})]))
 
 (defn google
   "Call the Gemini Enterprise Agent Platform, return AISDK stream."
   [& args]
-  (let [{:keys [model] :or {model default-model}} (first args)
-        raw (apply google-raw args)]
-    ;; Keep this dispatch in sync with `google-raw`, which independently uses
-    ;; `model->family` to select the request protocol.
-    (eduction (case (model->family model)
-                :anthropic        (raw-predict/->aisdk-chunks-xf)
-                :google           (stream-generate-content/->aisdk-chunks-xf)
-                :chat-completions (vllm/vllm->aisdk-chunks-xf))
-              raw)))
+  (let [[family raw] (apply google-raw args)]
+    (case family
+      :anthropic        (eduction (raw-predict/->aisdk-chunks-xf) raw)
+      :google           (eduction (stream-generate-content/->aisdk-chunks-xf) raw)
+      :chat-completions (eduction (vllm/vllm->aisdk-chunks-xf) (chat-completions/usage-once raw)))))

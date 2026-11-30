@@ -1,6 +1,7 @@
 (ns metabase.session.core
   (:require
    [metabase.session.models.session]
+   [metabase.session.query]
    [metabase.session.settings]
    [metabase.util :as u]
    [potemkin :as p]))
@@ -8,9 +9,18 @@
 (set! *warn-on-reflection* true)
 
 (comment metabase.session.models.session/keep-me
+         metabase.session.query/keep-me
          metabase.session.settings/keep-me)
 
 (p/import-vars
+ [metabase.session.query
+  live-expr
+  live-session-conditions
+  liveness-params
+  mcp-provider
+  not-mcp-session
+  session-from-and-joins
+  session-left-joins]
  [metabase.session.models.session
   generate-session-key
   generate-session-id
@@ -52,6 +62,12 @@
   []
   (swap! session-last-update-times
          (fn [m] (into {} (filter (fn [[_ timer]] (<= (u/since-ms timer) activity-update-throttle-ms))) m))))
+
+(defn mark-session-active!
+  "Record that the session whose `key_hashed` is `key-hash` wrote its activity just now. Intended for use in tests."
+  [key-hash]
+  (swap! session-last-update-times assoc key-hash (u/start-timer))
+  nil)
 
 (defn clear-session-activity-cache!
   "Remove all entries from the session activity throttle cache. Intended for use in tests."

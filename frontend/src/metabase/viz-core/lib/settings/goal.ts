@@ -1,33 +1,17 @@
 import { t } from "ttag";
 
-import type { VisualizationSettings } from "metabase-types/api";
+import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
 
+import { getFormattingOptionsWithoutScaling } from "../../echarts/cartesian/model/util";
 import { getDefaultGoalLabel } from "../../shared/settings/cartesian-chart";
-import type { ChartGoal } from "../../shared/types/settings";
-import type { VisualizationSettingsDefinitions } from "../../types";
-
-import { getStackOffset } from "./stacking";
-
-const getGoalValue = (value: number, isPercent: boolean) =>
-  isPercent ? value / 100 : value;
-
-export const getChartGoal = (
-  settings: VisualizationSettings,
-): ChartGoal | null => {
-  if (!settings["graph.show_goal"]) {
-    return null;
-  }
-  const isPercent = getStackOffset(settings) === "expand";
-
-  return {
-    value: getGoalValue(settings["graph.goal_value"] ?? 0, isPercent),
-    label: settings["graph.goal_label"] ?? getDefaultGoalLabel(),
-  };
-};
+import type {
+  ComputedVisualizationSettings,
+  VisualizationSettingsDefinitions,
+} from "../../types";
 
 export const GRAPH_GOAL_SETTINGS: VisualizationSettingsDefinitions = {
   "graph.show_goal": {
-    getSection: () => t`Display`,
+    getSection: getGraphGoalSettingsSection,
     get title() {
       return t`Goal line`;
     },
@@ -39,18 +23,25 @@ export const GRAPH_GOAL_SETTINGS: VisualizationSettingsDefinitions = {
     }),
   },
   "graph.goal_value": {
-    getSection: () => t`Display`,
+    getSection: getGraphGoalSettingsSection,
     get title() {
       return t`Goal value`;
     },
-    widget: "number",
+    widget: "goalValue",
     getDefault: () => 0,
     getHidden: (_series, vizSettings) =>
       vizSettings["graph.show_goal"] !== true,
     readDependencies: ["graph.show_goal"],
+    useRawSeries: true,
+    getProps: ([{ card, data }], settings) => ({
+      data,
+      display: card.display,
+      formatOptions: getGoalFormatOptions(data.cols, settings),
+      showSelfColumns: false,
+    }),
   },
   "graph.goal_label": {
-    getSection: () => t`Display`,
+    getSection: getGraphGoalSettingsSection,
     get title() {
       return t`Goal label`;
     },
@@ -61,3 +52,32 @@ export const GRAPH_GOAL_SETTINGS: VisualizationSettingsDefinitions = {
     readDependencies: ["graph.show_goal"],
   },
 };
+
+export function getGraphGoalSettingsSection() {
+  return t`Display`;
+}
+
+// Matches the chart's goal line tooltip: y-axis formatting without the column's
+// `scale` multiplier, which applies to series data but not to the goal line
+// This is due to a pre-existing bug: https://github.com/metabase/metabase/issues/86067
+function getGoalFormatOptions(
+  cols: DatasetColumn[],
+  settings: ComputedVisualizationSettings,
+): ColumnSettings | undefined {
+  const column = cols.find(
+    (col) => col.name === settings["graph.metrics"]?.[0],
+  );
+
+  if (column == null) {
+    return undefined;
+  }
+
+  if (settings["stackable.stack_type"] === "normalized") {
+    return { column, number_style: "percent", scale: 0.01 };
+  }
+
+  return getFormattingOptionsWithoutScaling({
+    column,
+    ...settings.column?.(column),
+  });
+}

@@ -69,8 +69,7 @@
 (deftest ^:parallel tool-effect-test
   (are [expected annotations] (= expected (#'mcp-tools-dox/tool-effect {:annotations annotations}))
     :read-only   {:readOnlyHint true}
-    ;; `destructiveHint false` is a hint: `document_write` carries it and rewrites whole bodies, so the page
-    ;; promises nothing about what a writer won't touch
+    ;; `destructiveHint false` is only a hint, so the page promises nothing about what a writer won't touch
     :writes      {:destructiveHint false}
     :destructive {:destructiveHint true}
     ;; the registry always merges `destructiveHint false` in, so a tool with neither hint is a writer
@@ -161,6 +160,8 @@
   (are [expected property] (= expected (#'mcp-tools-dox/enum-values property))
     ["create" "update"] {:type "string" :enum ["create" "update"]}
     ["create" "update"] {:oneOf [{:type "string" :enum ["create" "update"]} {:type "null"}]}
+    ;; a nullable enum lists `nil` among its members, which is no value to document
+    ["create" "update"] {:type ["string" "null"] :enum ["create" "update" nil]}
     ["a" "b"]           {:type "array" :items {:type "string" :enum ["a" "b"]}}
     ;; object elements are opaque to the cell, enums included
     []                  {:type "array" :items {:type "object" :enum ["a"]}}

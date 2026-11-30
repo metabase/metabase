@@ -1,4 +1,5 @@
 import type { Widget } from "metabase/viz-core";
+import type { ExpressionClause } from "metabase-lib";
 import type {
   Card,
   CollectionItemModel,
@@ -6,7 +7,6 @@ import type {
   Field,
   NativeQuerySnippet,
   ParameterValuesMap,
-  TimelineEventId,
 } from "metabase-types/api";
 
 export type QueryModalType =
@@ -48,6 +48,12 @@ export type Range = {
   end: Position;
 };
 
+export type SummaryGeneratedExpression = {
+  stageIndex: number;
+  name: string;
+  clause: ExpressionClause;
+};
+
 export interface QueryBuilderUIControls {
   isModifiedFromNotebook: boolean;
   isShowingDataReference: boolean;
@@ -55,6 +61,8 @@ export interface QueryBuilderUIControls {
   isShowingNewbModal: boolean;
   isRunning: boolean;
   isShowingSummarySidebar: boolean;
+  summaryGeneratedExpressions: SummaryGeneratedExpression[];
+  summaryFormulaToEdit?: ExpressionClause;
   isShowingChartTypeSidebar: boolean;
   isShowingChartSettingsSidebar: boolean;
   isShowingQuestionDetailsSidebar: boolean;
@@ -73,7 +81,6 @@ export interface QueryBuilderUIControls {
   notebookNativePreviewSidebarWidth: number | null;
   showSidebarTitle: boolean;
   modal: QueryModalType | null;
-  modalContext: TimelineEventId | null;
   modalSnippet?:
     | NativeQuerySnippet
     | Partial<Omit<NativeQuerySnippet, "id">>
@@ -86,6 +93,21 @@ export interface QueryBuilderUIControls {
   recentlySaved?: boolean;
   nativeEditorSelectedRange: Range[];
 }
+
+/**
+ * The query, display, visualization settings and parameters of a native question.
+ * Metabot compares them to tell whether the user changed it.
+ */
+export type MetabotCardBaseline = Pick<
+  Card,
+  "dataset_query" | "display" | "visualization_settings" | "parameters"
+>;
+
+/** A question Metabot is opening, read and cleared by the next query builder init. */
+export type PendingMetabotCard = {
+  /** The location's pathname and hash, which the init must match. */
+  url: string;
+};
 
 export interface QueryBuilderLoadingControls {
   showLoadCompleteFavicon: boolean;
@@ -102,6 +124,12 @@ export interface QueryBuilderParentEntityState {
 
 export interface QueryBuilderState {
   uiControls: QueryBuilderUIControls;
+  pendingMetabotCard: PendingMetabotCard | null;
+  /**
+   * The native questions Metabot opened, as loaded and as the query builder has adjusted them since.
+   * A question that still matches one is not unsaved work.
+   */
+  metabotCardBaselines: MetabotCardBaseline[];
   loadingControls: QueryBuilderLoadingControls;
   parentEntity: QueryBuilderParentEntityState;
   queryStatus: QueryBuilderQueryStatus;
@@ -127,6 +155,4 @@ export interface QueryBuilderState {
     cardId?: number;
     serializedCard: string;
   } | null;
-
-  visibleTimelineEventIds: TimelineEventId[];
 }

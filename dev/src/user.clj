@@ -168,13 +168,12 @@
   `--hot` - Checks for modified files and reloads them during a request."
   [& args]
   (let [{:keys [help hot port]} (:options (cli/parse-opts args cli-spec))]
+    ;; CLI help text belongs on stdout
+    #_{:clj-kondo/ignore [:discouraged-var]}
     (when help
-      ;; CLI help text belongs on stdout
-      #_{:clj-kondo/ignore [:discouraged-var :redundant-do]}
-      (do
-        (println "Usage: clj -M:dev:dev-start:drivers:drivers-dev:ee:ee-dev [options]")
-        (println "Options:")
-        (println (:summary (cli/parse-opts [] cli-spec))))
+      (println "Usage: clj -M:dev:dev-start:drivers:drivers-dev:ee:ee-dev [options]")
+      (println "Options:")
+      (println (:summary (cli/parse-opts [] cli-spec)))
       (System/exit 0))
     (when hot
       ;; CLI startup message belongs on stdout
@@ -188,7 +187,6 @@
       (spit ".nrepl-port" port)
       (nrepl-server/start-server
        :port port
-       :bind "0.0.0.0"
        ;; this handler has cider middlewares installed:
        :handler (apply nrepl-server/default-handler
                        (conj cider-nrepl/cider-middleware 'refactor-nrepl.middleware/wrap-refactor)))))

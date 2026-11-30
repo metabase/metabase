@@ -24,6 +24,7 @@ import type {
   SeriesCard,
   TimelineEvent,
   TimelineEventId,
+  TimelineEventsVisibility,
   VisualizationSettings,
 } from "metabase-types/api";
 
@@ -42,6 +43,13 @@ export type OnChangeCardAndRunOpts = {
 
 export type OnChangeCardAndRun = (opts: OnChangeCardAndRunOpts) => void;
 
+export type OnOpenChartSettings = (data: {
+  initialChartSettings?: { section: string };
+  showSidebarTitle?: boolean;
+}) => void;
+
+export type OnUpdateGoalWarning = (hasGoalWarning: boolean) => void;
+
 export type OnBrush = (options: {
   clickObject: BrushClickObject;
   openClickActions: (clicked: ClickObject | null) => void;
@@ -53,11 +61,11 @@ export interface VisualizationProps {
   dashcard?: DashboardCard;
   card: SeriesCard;
   getHref?: () => string | undefined;
+  getCardHref?: (nextCard: SeriesCard) => string | undefined;
   data: DatasetData;
   rawSeries: RawSeries;
   visualizerRawSeries?: RawSeries;
   settings: ComputedVisualizationSettings;
-  autoAdjustSettings?: boolean;
   hiddenSeries?: Set<string>;
   headerIcon?: IconProps | null;
   errorIcon?: IconName | null;
@@ -86,6 +94,7 @@ export interface VisualizationProps {
   clicked?: ClickObject | null;
   className?: string;
   timelineEvents?: TimelineEvent[];
+  timelineEventsVisibility?: TimelineEventsVisibility;
   selectedTimelineEventIds?: TimelineEventId[];
   queryBuilderMode?: QueryBuilderMode;
 
@@ -109,6 +118,7 @@ export interface VisualizationProps {
   onActionDismissal: () => void;
   onChangeCardAndRun?: OnChangeCardAndRun | null;
   onBrush?: OnBrush | null;
+  onOpenChartSettings?: OnOpenChartSettings;
   onHoverChange: (hoverObject?: HoveredObject | null) => void;
   onVisualizationClick: (clickObject: ClickObject | null) => void;
   onUpdateVisualizationSettings: (
@@ -119,9 +129,12 @@ export interface VisualizationProps {
   onDeselectTimelineEvents?: () => void;
   onOpenTimelines?: (eventIds?: number[]) => void;
   onSeeAllEvents?: (timelineEvents: TimelineEvent[]) => void;
+  onTimelineEventsShown?: () => void;
+  onTimelineEventsEnabledChange?: (isEnabled: boolean) => void;
 
   canToggleSeriesVisibility?: boolean;
   onUpdateWarnings?: any;
+  onUpdateGoalWarning?: OnUpdateGoalWarning;
 
   dispatch: Dispatch;
 

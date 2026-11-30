@@ -130,7 +130,7 @@
 (defn- check-goal-line!
   "A goal condition compares results to the question's goal line; without one the notification
    backend can only fail at send time, silently. Reject it here instead, mirroring
-   [[metabase.util.ui-logic/find-goal-value]]'s reading of where a goal lives per display.
+   [[metabase.visualization-settings.ui-logic/find-goal-value]]'s reading of where a goal lives per display.
 
    The FE alert modal gates on `graph.show_goal` instead, and toggling the goal line on persists
    no `graph.goal_value` (the rendered 0 is a render-time default) — so a chart can draw a goal
@@ -172,13 +172,14 @@
 
 ;;; --------------------------------------------------- handlers ---------------------------------------------------
 
-(defn- email-recipient
-  "One email-handler recipient: an integer is a Metabase user, a string is a bare email address."
-  [recipient]
-  (let [[kind value] (mcp.recipients/classify recipient)]
-    (case kind
-      :user  {:type :notification-recipient/user :user_id value}
-      :email {:type :notification-recipient/raw-value :details {:value value}})))
+(defn- email-recipients
+  "The email-handler recipients of `recipients`: an integer is a Metabase user, a string is a bare email address."
+  [recipients]
+  (mapv (fn [[kind value]]
+          (case kind
+            :user  {:type :notification-recipient/user :user_id value}
+            :email {:type :notification-recipient/raw-value :details {:value value}}))
+        (mcp.recipients/classify-all recipients)))
 
 (defn- slack-recipient
   "The single raw-value recipient a slack handler carries: the channel's display name plus its
@@ -244,7 +245,7 @@
         (assoc base
                :channel_type :channel/email
                :recipients   (cond
-                               (seq recipients)         (mapv email-recipient recipients)
+                               (seq recipients)         (email-recipients recipients)
                                (seq (:recipients base)) (:recipients base)
                                :else [{:type    :notification-recipient/user
                                        :user_id api/*current-user-id*}]))))))
@@ -324,7 +325,7 @@
   (when-not (int? id)
     (common/throw-teaching-error (message/msg ["Alerts take a numeric id — they have no entity_id."])))
   (let [notification (mcp.db/notification-by-payload-type id :notification/card)]
-    (when-not (and notification (mi/can-read? notification) (mi/can-write? notification))
+    (when-not (and notification (mi/can-read? (t2/hydrate notification :can_read)) (mi/can-write? (t2/hydrate notification :can_write)))
       (common/throw-not-found :alert id))
     (notification.api/get-notification id)))
 
@@ -379,8 +380,7 @@
   "An alert is a scheduled run of its question with the results delivered, so establishing one — or
    redirecting where one delivers — needs the same scope that seeing those results in-session
    would. The send itself happens later, tokenlessly, under the creator's permissions; this check
-   at write time is the only place the token's scopes can bound that deferred execution. No-op for
-   unscoped callers (cookie sessions bind the unrestricted sentinel, which matches everything)."
+   at write time is the only place the token's scopes can bound that deferred execution."
   [token-scopes action]
   (when-not (mcp.scope/matches? token-scopes metabot.scope/agent-query-run)
     (common/throw-insufficient-scope!
@@ -478,10 +478,13 @@
   archived state, and this tool cannot delete one. An alert's question is fixed at creation. Creating an alert, changing
   its delivery or its schedule, resuming a paused one, or clearing send_once additionally requires the agent:query:run
   scope — the alert runs the question and delivers its results. Pausing one never does. Alerts are for saved questions; use subscription_write to schedule a whole dashboard."
-  {:name         "alert_write"
-   :scope        metabot.scope/agent-delivery-write
-   :annotations  {:readOnlyHint false :destructiveHint false}
-   :args         alert-write-args-schema}
+  {:name           "alert_write"
+   :default-access :allowed
+   :scope          metabot.scope/agent-delivery-write
+   ;; `destructiveHint`: an update can replace the recipients.
+   ;; `openWorldHint`: it sends to email addresses and Slack channels outside Metabase.
+   :annotations    {:readOnlyHint false, :destructiveHint true, :openWorldHint true}
+   :args           alert-write-args-schema}
   [args {:keys [token-scopes]}]
   (let [[op a b] (v2.write/dispatch-write {:create-required [:card_id :schedule]} args)]
     (common/success-content

@@ -1,14 +1,173 @@
 ---
 title: Driver interface changelog
+summary: Changes to the Metabase driver interface, listed by release.
 ---
 
 # Driver Interface Changelog
 
+## Metabase 0.66.0
+
+- `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
+  pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
+  nested field columns. Each JSON value must come back as JSON text. Override it if the driver reads JSON values as
+  something other than text, or if the default query (a join on the first and last PKs) is slow for the database.
+
+- New driver feature `:stage-ctes/nest-single-row-aggregation`. Drivers that use `:stage-ctes` can opt in to put an
+  aggregation with no breakouts over a previous stage in its own stage CTE. This is for databases like Postgres that
+  do not use an index for `MIN`/`MAX` when the aggregation is in a `SELECT` that has a `WITH` clause. The default is
+  `false`.
+
+- While a data test pins the clock (`metabase.query-processor.timezone/with-pinned-now`),
+  `metabase.driver.sql.query-processor/current-datetime-honeysql-form` dispatches to one method for every driver. It
+  calls the driver's own method to learn the type of its current-time form, and returns a literal of the pinned moment
+  with that type: a wall-clock time in the results timezone when the form is untyped or typed `timestamp` or
+  `datetime`, and an instant otherwise.
+
+- The `:sql-jdbc` implementation of `metabase.driver/do-with-test-connection` sets the session timezone to the report
+  timezone when the database supports `:set-timezone`. A driver that overrides the method without calling the
+  `:sql-jdbc` one should set it too, or a data test reads dates in whatever timezone its pooled connection last had.
+
+- Row actions (the implicit actions of models and Data Apps, and table editing) now reach drivers through three new
+  multimethods, one row at a time:
+
+  - `metabase.driver/action-create-row!` `[driver database {:keys [table-id pk-columns row]}]` inserts a row and returns
+    it as stored.
+  - `metabase.driver/action-update-row!` `[driver database {:keys [table-id pk row]}]` updates the one row whose primary
+    key is `pk`, and returns `{:before row, :after row}`.
+  - `metabase.driver/action-delete-row!` `[driver database {:keys [table-id pk]}]` deletes the one row whose primary
+    key is `pk`, and returns `{:before row}`.
+
+  Rows and primary keys are maps of column name to value. A driver that supports `:actions` implements all three;
+  `:sql-jdbc` has implementations that most JDBC drivers can use as they are. Drivers no longer implement
+  `metabase.actions.core/perform-action!*` for `:model.row/*` or `:table.row/*`.
+
+- The inputs of the `:model.row/*` actions have changed. Each one names its Table and the primary key of its row,
+  instead of carrying a legacy MBQL query: `{:database id, :table-id id, :create-row row}` for `:model.row/create`,
+  `{:database id, :table-id id, :pk pk, :update-row row}` for `:model.row/update`, and
+  `{:database id, :table-id id, :pk pk}` for `:model.row/delete`, where `pk` maps each primary key column's name to
+  its value. A driver that still implements `metabase.actions.core/perform-action!*` for a `:model.row/*` action gets
+  these inputs, and needs updating.
+
+- `metabase.driver.sql-jdbc.actions/prepare-query*` is deprecated, and no longer called; it is kept only so that
+  drivers that implement it still load. It was only used to add `RETURNING *` to an insert; to do that, implement
+  `metabase.driver/action-create-row!` with
+  `(metabase.driver.sql-jdbc.actions/create-row! driver database args {:returning? true})`, as Postgres does.
+
+- Added new driver feature flag `:actions/bulk`, which says whether a row action may act on several rows in one call.
+  Without it such a call fails with a 400. Drivers that support it should make the whole call atomic. It is true for
+  every `:sql-jdbc` driver that supports `:actions`, since the `:sql-jdbc` implementation runs the call in one
+  transaction; turn it off for a `:sql-jdbc` driver whose row methods don't run on that transaction's connection.
+  Table editing (`:actions/data-editing`) acts on several rows at once, so a driver that supports it should support
+  `:actions/bulk` too.
+
+- Added new driver feature flag `:jdbc/set-max-rows`, which says whether `metabase.driver/query-on-connection` may cap
+  a query's rows with `Statement.setMaxRows`. It is true for every `:sql-jdbc` driver except Redshift, where a capped
+  query in a data-test run left the transaction aborted. Without it, the query streams and the reader stops at the cap.
+  Return false for a driver where a capped query breaks the transaction it runs in.
+
+- New test-only features `:test/python-transforms-without-atomic-renames` and `:test/python-transforms-without-renames`.
+  A driver with `:transforms/python` but not `:atomic-renames` replaces a Python transform's target non-atomically,
+  and `metabase.transforms.execute-test/python-transform-replace-strategy-test` now fails unless the driver's test
+  extensions acknowledge that. Support `:test/python-transforms-without-atomic-renames` if the driver supports
+  `:rename`, and `:test/python-transforms-without-renames` if it doesn't. Better, implement
+  `metabase.driver/rename-tables!*` and support `:atomic-renames`.
+
+- `metabase.driver/url-building-detail-keys` `[driver]` -- new multimethod returning the connection-detail keys whose
+  values the driver splices into its connection URL. Metabase refuses a value of one of these that contains `?`, `&`,
+  `;` or `#`, even percent-encoded. Defaults to `[:host :port :db :dbname :catalog :account]`; override it if one of
+  those keys holds something else, such as a whole connection string (H2) or a file path (SQLite).
+
+- `metabase.driver/disallowed-connection-parameters` names now match ignoring percent-encoding, `_ . - +` and
+  whitespace as well as case.
+
+- The admin connection removed in 0.65.0 is back, for workspace provisioning:
+  `metabase.driver.connection/with-admin-connection`, `metabase.driver.connection/database-admin-details`, the
+  `:admin` connection type, `metabase.driver.common/admin-connection-option` and
+  `metabase.driver.util/fields-hidden-for-admin-connection`, and a Database's `:admin_details`.
+
+- Added new driver feature flag `:mbql-5-native-query-execution`, which signifies that the driver's implementations of
+  `metabase.driver/execute-reducible-query`, `metabase.driver/execute-write-query!`, and
+  `metabase.driver/query->remark` expect native MBQL queries in the MBQL 5 shape rather than the legacy MBQL shape.
+  This is more performant, since we don't need to convert MBQL 5 queries back to legacy queries just to execute them.
+
+  In 66, this defaults to `false` for non-JDBC drivers, and `true` for drivers deriving from `:sql-jdbc`; in a future
+  release it will change to `true` and in 69 or later it will be removed entirely as all drivers will be expected to
+  execute MBQL 5 native queries directly.
+
+  See notes in `metabase.driver/execute-reducible-query`'s docstring on the differences between the two shapes.
+
+- Various legacy MBQL utility functions that were deprecated in 57 have been removed from `driver-api`:
+  `aggregation-at-index`, `assoc-field-options`, `expression-with-name`, `field-options`, `normalize-token`,
+  `query->source-table-id`, and `update-field-options`.
+
+- `->legacy-MBQL` has been removed from the `driver-api`. Converting queries to Legacy MBQL is no longer supported.
+
+- `driver-api/add-alias-info` now only supports MBQL 5 queries.
+
+- `metabase.driver/disallowed-connection-parameters` now has a `:postgres` method, which Redshift extends.
+  If your driver derives from `:postgres` and overrides the method, extend `:postgres`'s list rather than `:sql-jdbc`'s.
+
+## Metabase 0.65.3
+
+- `metabase.driver.sql-jdbc.execute/impl-error-in-query?` `[driver exception]` identifies query errors raised while
+  reading rows. The default recognizes SQLState classes `21`, `22`, `23` and `42`. Override it to add vendor query
+  error codes or exclude SQLStates that also cover operational failures. Unknown failures remain QP errors;
+  cancellation takes precedence over query-error evidence.
+
+- `metabase.driver/validate-impersonated-query` `[driver query]` has moved from `:sql-jdbc` to `:sql`, so every
+  SQL driver -- not only the JDBC ones -- inherits the check that a connection-impersonated native query is a
+  single statement of the allowed type. It now walks native stages nested inside joins as well as the top-level
+  ones, and throws rather than returning a verdict when it cannot parse the exact string that would execute.
+  A driver that supports `:connection-impersonation` without descending from `:sql` must implement the method
+  itself; impersonated native queries on such a driver are refused outright.
+
 ## Metabase 0.65.0
 
-- `sql.qp/use-ctes-for-stages?` is a multi-method for drivers to opt-in to compiling multi-stage queries
-  with CTEs instead of nested subselects. Drivers should only do this if they satisfy all of the criteria
-  in the docstring of this method.
+- `metabase.driver.sql-jdbc.execute/set-role-if-supported!` moved to
+  `metabase.driver.sql-jdbc.connection/set-role-if-supported!`. The JDBC connection pool now sets the connection
+  impersonation role on every checkout, so a driver that overrides `do-with-connection-with-options` no longer calls
+  it, and `do-with-connection-with-options` no longer sets it either.
+
+- `metabase.driver.connection/effective-details` and `metabase.driver.sql-jdbc.connection/db->pooled-connection-spec`
+  resolve a database routing router to the current user's destination. Read connection details through
+  `effective-details` and get JDBC connections through the pool, so routing applies; building a connection from raw
+  details (`sql-jdbc.conn/connection-details->spec`, `driver.u/can-connect-with-details?`) is a discouraged var
+  outside driver namespaces.
+
+- The admin connection is removed: `metabase.driver.connection/with-admin-connection`,
+  `metabase.driver.connection/database-admin-details`, the `:admin` connection type,
+  `metabase.driver.common/admin-connection-option` (and its `"admin-connection"` `visible-if` marker) and
+  `metabase.driver.util/fields-hidden-for-admin-connection` are gone, and a Database no longer has `:admin_details`.
+  A driver's `normalize-db-details` normalizes only `:details` and `:write_data_details`.
+
+- `metabase.driver/disallowed-connection-parameters` `[driver]` -- new multimethod returning the names of client
+  connection parameters a user may never set, whether in `:additional-options` or as a detail key. Metabase refuses
+  details that set one when a connection is tested, when a connection pool is created, and when a Database is saved.
+  Names match case-insensitively and as substrings. Extend the parent's list rather than replacing it:
+
+  ```clj
+  (defmethod driver/disallowed-connection-parameters :my-driver
+    [driver]
+    (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver) ["someClassNameProperty"]))
+  ```
+
+- New driver feature `:stage-ctes`. It lets drivers opt in to compiling multi-stage queries with CTEs instead of nested
+  subselects. Drivers should only do this if they satisfy all of the criteria in the comment for this feature in
+  `metabase.driver/features`.
+
+- `driver/native-query-table-refs` has been removed. Nothing calls it anymore, so drivers that implement it should
+  delete their `defmethod`, which no longer compiles.
+
+- `driver/native-query-deps` can now return `{:unresolved-table {:schema ... :table ...}}` for a table the query names
+  that matches no synced table or transform target. Dependency tracking recomputes such a query once sync finds the
+  table. Drivers built on `:sql` get this from `metabase.sql-tools.core/referenced-tables`.
+
+- `driver-api/default-query->remark` now includes the following fields when they are set: `userID`, `queryType`,
+  `queryHash`, `accountID`, `dashboardID`, `cardID`, `pulseID`, `context`, and `databaseID`. Drivers that override
+  `driver-api/query->remark` and add some of these fields to the default remark should remove them.
+
+- `driver-api/query->remark-data` has been added. It returns the data of the default query remark as a map, so that
+  drivers that format the remark in a different way (for example as JSON) include the same data.
 
 ## Metabase 0.64.0
 
@@ -82,6 +241,18 @@ title: Driver interface changelog
 - `metabase.driver.sql-mbql5.pivot/pivot-grouping-hsql` `[driver exprs]` -- produces the HoneySQL
   form for the pivot-grouping bitmask. The default emits `GROUPING(exprs...)` (the Postgres/Oracle/Snowflake
   multi-arg extension); drivers whose SQL dialect uses a different function or shape override this method.
+
+- `metabase.driver.sql.pivot/null-pad-breakout-hsql` `[driver breakout breakout-expr]` -- produces the HoneySQL form
+  used to null-pad a dropped-breakout column in a `UNION ALL` branch of the pivot compiler's UNION ALL path (the
+  fallback used when the driver lacks `:native-pivot-tables` or the query has window-function
+  aggregations). `breakout` is the MBQL breakout clause (with `:base-type` in its options); `breakout-expr` is its
+  compiled HoneySQL form. Default is bare `NULL`, which most dialects infer from sibling `UNION ALL` branches.
+  Dialects that don't coerce untyped `NULL` across branches override to emit `CAST(NULL AS <type>)`, typically by
+  mapping the breakout `:base-type` to a driver-specific SQL type name.
+
+- `metabase.driver.sql.query-processor/apply-cte-hoist?` `[driver]` -- whether a `UNION ALL` pivot compiled for `driver`
+  should hoist the shared pre-pivot subquery into a `WITH` binding that every branch references by alias, rather
+  than inlining it once per branch. Defaults to `true`.
 
 - `:native-pivot-tables` is now enabled for `:hive-like` drivers.
   Hive-family dialects synthesise the pivot-grouping bitmask from single-arg `GROUPING(x)` calls.
@@ -1337,15 +1508,4 @@ The following methods and vars are slated for removal in Metabase 0.45.0 unless 
 
 ## Older versions
 
-Before 0.42.0, this information was tracked in our Wiki. You can find changes for versions before 0.42.0 in the
-table below:
-
-| Version | Wiki page                                                                                             |
-| ------- | ----------------------------------------------------------------------------------------------------- |
-| 0.41.0  | [changes](https://github.com/metabase/metabase/wiki/What's-new-in-0.41.0-for-Metabase-driver-authors) |
-| 0.40.0  | No changes.                                                                                           |
-| 0.39.0  | No changes.                                                                                           |
-| 0.38.0  | [changes](https://github.com/metabase/metabase/wiki/What's-new-in-0.38.0-for-Metabase-driver-authors) |
-| 0.37.0  | [changes](https://github.com/metabase/metabase/wiki/What's-new-in-0.37.0-for-Metabase-driver-authors) |
-| 0.36.0  | [changes](https://github.com/metabase/metabase/wiki/What's-new-in-0.36.0-for-Metabase-driver-authors) |
-| 0.35.0  | [changes](https://github.com/metabase/metabase/wiki/What's-new-in-0.35.0-for-Metabase-driver-authors) |
+Changes before 0.42.0 were tracked in the GitHub wiki, which is no longer available.

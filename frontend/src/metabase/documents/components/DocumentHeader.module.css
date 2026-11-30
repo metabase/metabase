@@ -11,8 +11,9 @@
 }
 
 .titleInput {
-  background-color: transparent !important;
   border: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
   padding: 0 !important;
   font-size: 2rem !important;
   font-weight: bold !important;
@@ -25,11 +26,6 @@
 
 .actionsContainer {
   flex-shrink: 0;
-
-  .commentsIcon:hover {
-    color: var(--mb-color-text-brand-hover);
-    background-color: var(--mb-color-background_surface-hover);
-  }
 }
 
 @media print {

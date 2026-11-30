@@ -95,8 +95,10 @@
       (let [data (ex-data e)]
         ;; throw an appropriate error if it's a connection error
         (if (= ::http/unexceptional-status (:type data))
-          (throw (ex-info (tru "Failed to connect to channel") {:request-status (:status data)
-                                                                :request-body   (maybe-parse-json (:body data))}))
+          (throw (ex-info (tru "Failed to connect to channel")
+                          {:request-status (:status data)
+                           :request-body   (maybe-parse-json (:body data))
+                           :response/keys  #{:request-status :request-body}}))
           (throw e))))))
 
 ;; ------------------------------------------------------------------------------------------------;;
@@ -111,7 +113,7 @@
 
 (mu/defmethod channel/render-notification [:channel/http :notification/card]
   [_channel-type {:keys [payload creator]} _handler]
-  (let [{:keys [card notification_card card_part]} payload
+  (let [{:keys [card notification_card card_part timezone]} payload
         card_part                        (channel.shared/maybe-realize-data-rows card_part)
         request-body {:type               "alert"
                       ;; TODO: can we rename this???
@@ -122,9 +124,10 @@
                                            :question_id   (:id card)
                                            :question_name (:name card)
                                            :question_url  (urls/card-url (:id card))
-                                           :visualization (let [{:keys [card dashcard result]} card_part]
+                                           :visualization (let [{:keys [card dashcard result goal-values]} card_part]
                                                             (channel.render/render-pulse-card-to-base64
-                                                             (channel.render/defaulted-timezone card) card dashcard result image-width))
+                                                             (or timezone (channel.render/defaulted-timezone card)) card dashcard result image-width
+                                                             {:channel.render/goal-values goal-values}))
                                            :raw_data      (qp-result->raw-data (:result card_part))}
                       :sent_at            (t/offset-date-time)}]
     [{:body request-body}]))

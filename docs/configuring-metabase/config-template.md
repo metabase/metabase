@@ -1,5 +1,6 @@
 ---
 title: "Metabase config file template"
+summary: A commented example config file you can copy and adapt to configure Metabase on launch.
 ---
 
 # Metabase config file template
@@ -13,6 +14,7 @@ clojure -M:doc:ee config-template
 The template lists example `database`, `user`, and `settings` sections for the [config file](./config-file.md).
 
 
+{% raw %}
 ```yaml
 # A config file template for Metabase.
 # You'll need to update (or remove) the `users` and `databases` sections.
@@ -69,7 +71,7 @@ config:
   settings:
     admin-email: null
     aggregated-query-row-limit: null
-    ai-features-enabled: true
+    ai-features-enabled?: true
     allowed-iframe-hosts: |-
       youtube.com,
       youtu.be,
@@ -104,7 +106,7 @@ config:
     application-name: Metabase
     attachment-row-limit: null
     attachment-table-row-limit: 20
-    bcc-enabled: true
+    bcc-enabled?: true
     breakout-bin-width: 10.0
     breakout-bins-num: 8
     check-for-updates: true
@@ -141,15 +143,15 @@ config:
     email-smtp-security-override: ssl
     email-smtp-username: null
     email-smtp-username-override: null
-    embedded-metabot-enabled: true
+    embedded-metabot-enabled?: true
     embedding-app-origins-interactive: null
     embedding-app-origins-sdk: ''
     embedding-homepage: hidden
     embedding-secret-key: null
     enable-embedding-interactive: false
+    enable-embedding-modular: false
     enable-embedding-sdk: false
-    enable-embedding-simple: false
-    enable-embedding-static: false
+    enable-embedding-sidecar: false
     enable-password-login: true
     enable-pivoted-exports: true
     enable-public-sharing: true
@@ -163,10 +165,11 @@ config:
     gsheets: null
     health-check-logging-enabled: true
     help-link: metabase
-    help-link-custom-destination: https://www.metabase.com/help/premium
+    help-link-custom-destination: https://www.metabase.com/help-premium
     hide-stacktraces: false
     humanization-strategy: simple
     index-update-thread-count: 2
+    interestingness-max-fields-per-sync: 100000
     jdbc-data-warehouse-connection-pool-checkout-timeout-ms: 0
     jdbc-data-warehouse-connection-pool-max-pending-checkouts: 0
     jdbc-data-warehouse-max-connection-pool-size: 15
@@ -182,7 +185,7 @@ config:
     jwt-group-sync: false
     jwt-identity-provider-uri: null
     jwt-shared-secret: null
-    jwt-user-provisioning-enabled: true
+    jwt-user-provisioning-enabled?: true
     landing-page: ''
     landing-page-illustration: default
     landing-page-illustration-custom: null
@@ -206,7 +209,7 @@ config:
     ldap-trust-store: null
     ldap-user-base: null
     ldap-user-filter: (&(objectClass=inetOrgPerson)(|(uid={login})(mail={login})))
-    ldap-user-provisioning-enabled: true
+    ldap-user-provisioning-enabled?: true
     license-token-missing-banner-dismissal-timestamp: []
     llm-anthropic-api-base-url: https://api.anthropic.com
     llm-anthropic-api-key: null
@@ -227,15 +230,19 @@ config:
     llm-google-oauth-access-token: null
     llm-google-project-id: null
     llm-google-service-account-key: null
-    llm-max-tokens: 4096
     llm-metabot-provider: anthropic/claude-sonnet-4-6
     llm-mini-model: null
     llm-mistral-api-base-url: https://api.mistral.ai/v1
     llm-mistral-api-key: null
     llm-moonshot-api-base-url: https://api.moonshot.ai/v1
     llm-moonshot-api-key: null
+    llm-ollama-api-base-url: null
+    llm-ollama-api-key: null
+    llm-ollama-request-timeout-ms: 300000
     llm-openai-api-base-url: https://api.openai.com
     llm-openai-api-key: null
+    llm-openai-compatible-api-base-url: null
+    llm-openai-compatible-api-key: null
     llm-openai-model: gpt-5.4
     llm-openrouter-api-base-url: https://openrouter.ai/api
     llm-openrouter-api-key: null
@@ -256,16 +263,19 @@ config:
     mcp-apps-cors-enabled-clients: []
     metabot-advanced-permissions: false
     metabot-chat-system-prompt: ''
-    metabot-enabled: true
+    metabot-chat-turn-async-timeout-ms: 1800000
+    metabot-enabled?: true
     metabot-icon: metabot
     metabot-limit-reset-rate: monthly
     metabot-limit-unit: tokens
     metabot-name: Metabot
     metabot-nlq-system-prompt: ''
+    metabot-query-execution-enabled?: true
     metabot-quota-reached-message: You have reached your AI usage limit for the current period. Please contact your administrator.
-    metabot-recent-views-enabled: true
+    metabot-recent-views-enabled?: true
     metabot-show-illustrations: true
     metabot-slack-signing-secret: null
+    metabot-sql-execution-enabled?: true
     metabot-sql-system-prompt: ''
     mfa-challenge-signing-key: null
     mfa-enforcement: 'off'
@@ -282,9 +292,10 @@ config:
     notification-system-event-thread-pool-size: 5
     notification-thread-pool-size: 3
     oidc-providers: []
-    oidc-user-provisioning-enabled: true
+    oidc-user-provisioning-enabled?: true
     persisted-model-refresh-cron-schedule: 0 0 0/6 * * ? *
     persisted-models-enabled: false
+    pivot-max-result-rows: 200000
     premium-embedding-token: null
     query-caching-early-refresh-ratio: 0.1
     query-caching-max-kb: 2000
@@ -296,11 +307,9 @@ config:
     remote-sync-auto-import: false
     remote-sync-auto-import-rate: 5
     remote-sync-branch: null
-    remote-sync-check-changes-cache-ttl-seconds: 60
     remote-sync-git-timeout-seconds: 60
     remote-sync-task-time-limit-ms: 300000
     remote-sync-token: null
-    remote-sync-transforms: false
     remote-sync-type: read-only
     remote-sync-url: null
     report-timezone: null
@@ -327,13 +336,13 @@ config:
     saml-keystore-password: changeit
     saml-keystore-path: null
     saml-slo-enabled: false
-    saml-user-provisioning-enabled: true
+    saml-user-provisioning-enabled?: true
     scan-max-fields-per-table: 10000
     scim-enabled: null
     sdk-encryption-validation-key: null
     search-language: null
     search-typeahead-enabled: true
-    send-new-sso-user-admin-email: null
+    send-new-sso-user-admin-email?: null
     session-cookie-samesite: lax
     session-cookies: false
     session-timeout: null
@@ -373,11 +382,13 @@ config:
     transforms-enabled: null
     unaggregated-query-row-limit: null
     uploads-settings: null
-    usage-metadata-enabled: false
+    usage-metadata-enabled?: false
     usage-metadata-last-completed-day: null
     usage-metadata-retention-days: 90
     usage-metadata-schedule: 0 0 2 * * ? *
     use-native-pivot-tables: false
     use-tenants: false
     user-visibility: all
+    workspaces-enabled: false
 ```
+{% endraw %}

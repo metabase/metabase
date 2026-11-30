@@ -132,6 +132,8 @@ export type IconName =
   | "google"
   | "google_drive"
   | "google_sheet"
+  | "heart_handshake"
+  | "hexagon"
   | "history"
   | "home"
   | "horizontal_bar"

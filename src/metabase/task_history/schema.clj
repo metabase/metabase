@@ -56,6 +56,12 @@
    [:run-method      [:= :cron]]
    [:skipped-reason  {:optional true} :string]])
 
+(mr/def ::task-details.content-diagnostics-scan
+  [:map {:closed true}
+   [:scan-id        {:optional true} :string]
+   [:skipped-reason {:optional true} :string]
+   [:run-method     {:optional true} [:enum :cron :upgrade-backfill]]])
+
 (mr/def ::task-details.remote-sync-auto-import
   [:map {:closed true}
    [:task-id ms/PositiveInt]])
@@ -107,7 +113,8 @@
    [:semantic-version       {:optional true} [:or
                                               [:sequential :int]
                                               [:map {:closed true} [:major :int] [:minor :int]]]]
-   [:cloud                  {:optional true} :boolean]])
+   [:cloud                  {:optional true} :boolean]
+   [:single-node            {:optional true} :boolean]])
 
 (mr/def ::task-details.empty
   [:map {:closed true}])
@@ -135,6 +142,7 @@
    ::task-details.notification-trigger
    ::task-details.send-pulse
    ::task-details.run-transforms
+   ::task-details.content-diagnostics-scan
    ::task-details.remote-sync-auto-import
    ::task-details.persist-refresh
    ::task-details.sync-step
@@ -166,6 +174,12 @@
    [:exception    {:optional true} [:sequential :string]]
    [:trunc        {:optional true} ::task-history.log.trunc]])
 
+(mr/def ::task-history.status
+  [:enum {:decode/normalize keyword} :started :unknown :success :failed])
+
+(mr/def ::task-run.status
+  [:enum {:decode/normalize keyword} :started :success :failed :abandoned])
+
 (mr/def ::task-history
   "A TaskHistory as selected from the app DB: every column of `:task_history`."
   [:merge
@@ -182,7 +196,7 @@
    [:ended_at     {:optional true} [:maybe ms/TemporalInstant]]
    [:duration     {:optional true} [:maybe :int]]
    [:task_details {:optional true} [:maybe ::task-history.task-details]]
-   [:status       {:optional true} [:maybe [:or :keyword :string]]]
+   [:status       {:optional true} ::task-history.status]
    [:run_id       {:optional true} [:maybe ms/PositiveInt]]
    [:logs         {:optional true} [:maybe [:sequential ::task-history.log]]]])
 
@@ -201,7 +215,15 @@
    [:entity_id       {:optional true} [:maybe ms/PositiveInt]]
    [:started_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:ended_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:status          {:optional true} [:maybe [:or :keyword :string]]]
+   [:status          {:optional true} ::task-run.status]
    [:process_uuid    {:optional true} [:maybe :string]]
    [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]
+   [:notification_id {:optional true} [:maybe ms/PositiveInt]]])
+
+(mr/def ::task-run.create
+  "What starting a TaskRun takes: the kind of run, the entity it runs for, and the notification it runs for, if any."
+  [:map {:closed true}
+   [:run_type                         [:enum :subscription :alert :sync :fingerprint]]
+   [:entity_type                      [:enum :database :card :dashboard]]
+   [:entity_id                        ms/PositiveInt]
    [:notification_id {:optional true} [:maybe ms/PositiveInt]]])

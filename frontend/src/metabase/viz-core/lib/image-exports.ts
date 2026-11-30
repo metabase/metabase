@@ -1,6 +1,3 @@
-// eslint-disable-next-line eslint-js/no-restricted-imports
-import { css } from "@emotion/react";
-
 import GlobalDashboardS from "metabase/css/dashboard.module.css";
 
 import { getCardKey } from "./utils";
@@ -13,35 +10,48 @@ export const SAVING_DOM_IMAGE_OVERFLOW_VISIBLE_CLASS =
   "saving-dom-image-overflow-visible";
 export const PARAMETERS_MARGIN_BOTTOM = 12;
 
-export const getSaveDomImageStyles = (allowTextOverflow: boolean) => css`
-  .${SAVING_DOM_IMAGE_CLASS} {
-    .${SAVING_DOM_IMAGE_HIDDEN_CLASS} {
-      visibility: hidden;
-    }
-    .${SAVING_DOM_IMAGE_DISPLAY_NONE_CLASS} {
-      display: none;
-    }
-    .${SAVING_DOM_IMAGE_OVERFLOW_VISIBLE_CLASS} {
-      overflow: visible;
-    }
+const DASHCARD_SELECTOR = `[data-dashcard-key].${GlobalDashboardS.Card}`;
 
-    [data-dashcard-key].${GlobalDashboardS.Card} {
-      /* the renderer we use for saving to image/pdf doesn't support box-shadow
-        so we replace it with a border */
-      box-shadow: none;
-      border: 1px solid var(--mb-color-border-neutral);
-    }
-
-    /* The export renderer clips text vertically when a custom theme changes the line height.
-       The flag works around that by capturing with overflow visible. */
-    ${allowTextOverflow &&
-    css`
-      [data-dashcard-key].${GlobalDashboardS.Card} * {
-        overflow: visible !important;
-      }
-    `};
+/**
+ * The export renderer clips text vertically when a custom theme changes the
+ * line height, so the SDK captures with overflow visible.
+ */
+const getTextOverflowStyles = (root: string) => `
+  ${root} ${DASHCARD_SELECTOR} * {
+    overflow: visible !important;
   }
 `;
+
+// Flat CSS rules, so they parse without nesting support; `scope` prefixes every selector
+export const getSaveDomImageStyles = (
+  allowTextOverflow: boolean,
+  scope?: string,
+) => {
+  const root = scope
+    ? `${scope} .${SAVING_DOM_IMAGE_CLASS}`
+    : `.${SAVING_DOM_IMAGE_CLASS}`;
+
+  return `
+  ${root} .${SAVING_DOM_IMAGE_HIDDEN_CLASS} {
+    visibility: hidden;
+  }
+  ${root} .${SAVING_DOM_IMAGE_DISPLAY_NONE_CLASS} {
+    display: none;
+  }
+  ${root} .${SAVING_DOM_IMAGE_OVERFLOW_VISIBLE_CLASS} {
+    overflow: visible;
+  }
+
+  ${root} ${DASHCARD_SELECTOR} {
+    /* the renderer we use for saving to image/pdf doesn't support box-shadow
+      so we replace it with a border */
+    box-shadow: none;
+    border: 1px solid var(--mb-color-border-neutral);
+  }
+
+  ${allowTextOverflow ? getTextOverflowStyles(root) : ""}
+`;
+};
 
 const SVG_VAR_PAINT_ATTRIBUTES = [
   "fill",

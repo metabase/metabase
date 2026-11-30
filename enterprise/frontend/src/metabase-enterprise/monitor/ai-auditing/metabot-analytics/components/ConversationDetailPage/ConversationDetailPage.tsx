@@ -2,7 +2,11 @@ import { useElementSize } from "@mantine/hooks";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
-import { skipToken, useGetAdhocQueryMetadataQuery } from "metabase/api";
+import {
+  skipToken,
+  useGetAdhocQueryMetadataQuery,
+  useGetDatabaseQuery,
+} from "metabase/api";
 import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -18,7 +22,10 @@ import type {
   MetabotMessage,
 } from "metabase/metabot/state/types";
 import { convertSlackMessage } from "metabase/metabot/utils/slack-mrkdwn";
-import { useQuestionFromCardBuilder } from "metabase/metadata-store";
+import {
+  useMetadataProvider,
+  useQuestionFromCardBuilder,
+} from "metabase/metadata-store";
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
 import { Sidebar } from "metabase/monitor/components/MonitorLayout/Sidebar";
 import { Notebook } from "metabase/querying/notebook/components/Notebook";
@@ -37,6 +44,7 @@ import {
   Stack,
   Text,
   Title,
+  Tooltip,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { question as ML_getUrl } from "metabase/urls/questions";
@@ -49,8 +57,10 @@ import type {
   ConversationFeedback,
   GeneratedQuery,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
+import * as Lib from "metabase-lib";
 import type { DatasetQuery, VisualizationDisplay } from "metabase-types/api";
 
+import { ConversationDownloadButton } from "./ConversationDownloadButton";
 import { ConversationHeader } from "./ConversationHeader";
 import { ForkBoundary } from "./ForkBoundary";
 import { ToolCallDetailsSidebar } from "./ToolCallDetailsSidebar";
@@ -125,7 +135,8 @@ export function ConversationDetailPage() {
   }
 
   const {
-    total_tokens,
+    uncached_tokens,
+    cache_read_tokens,
     message_count,
     search_count,
     query_count,
@@ -150,16 +161,19 @@ export function ConversationDetailPage() {
       <MonitorMain>
         <Box w="100%" maw={800} mx="auto">
           <Stack gap="xxl">
-            <ConversationHeader conversation={conversation} />
+            <ConversationHeader
+              conversation={conversation}
+              actions={
+                <ConversationDownloadButton
+                  conversationId={conversation.conversation_id}
+                />
+              }
+            />
 
-            <SimpleGrid cols={4}>
+            <SimpleGrid cols={3}>
               <StatCard
                 label={t`Messages`}
                 value={formatNumber(message_count)}
-              />
-              <StatCard
-                label={t`Total tokens`}
-                value={formatNumber(total_tokens)}
               />
               <StatCard
                 label={t`Queries run`}
@@ -168,6 +182,16 @@ export function ConversationDetailPage() {
               <StatCard
                 label={t`Searches`}
                 value={formatNumber(search_count)}
+              />
+              <StatCard
+                label={t`Tokens`}
+                tooltip={t`Sum of input tokens and output tokens, without cached tokens.`}
+                value={formatNumber(uncached_tokens)}
+              />
+              <StatCard
+                label={t`Cached tokens`}
+                tooltip={t`Cached input tokens. Not part of Tokens.`}
+                value={formatNumber(cache_read_tokens)}
               />
             </SimpleGrid>
 
@@ -243,12 +267,22 @@ export function ConversationDetailPage() {
   );
 }
 
-function StatCard({ label, value }: { label: string; value: string }) {
+function StatCard({
+  label,
+  value,
+  tooltip,
+}: {
+  label: string;
+  value: string;
+  tooltip?: string;
+}) {
   return (
     <Card withBorder shadow="none" p="lg">
-      <Text size="sm" c="text-secondary">
-        {label}
-      </Text>
+      <Tooltip label={tooltip} disabled={!tooltip}>
+        <Text size="sm" c="text-secondary" display="inline-block">
+          {label}
+        </Text>
+      </Tooltip>
       <Title order={2} mt="xxs">
         {value}
       </Title>
@@ -310,7 +344,6 @@ function FeedbackCard({
             submittedFeedback={undefined}
             bg="background_page-secondary"
             p="lg"
-            pb="0"
             bd="1px solid var(--mb-color-border-neutral)"
             bdrs="1rem"
           />
@@ -335,22 +368,27 @@ export function GeneratedQueryCard({ query }: { query: GeneratedQuery }) {
 function SqlGeneratedQueryCard({ query }: { query: GeneratedQuery }) {
   const buildQuestion = useQuestionFromCardBuilder();
 
+  const { data: database } = useGetDatabaseQuery(
+    query.database_id != null ? { id: query.database_id } : skipToken,
+  );
+  const metadataProvider = useMetadataProvider(database?.id ?? null);
+
   const runUrl = useMemo(() => {
-    if (query.database_id == null || !query.sql) {
+    if (database == null || !query.sql) {
       return null;
     }
-    const datasetQuery: DatasetQuery = {
-      type: "native",
-      database: query.database_id,
-      native: { query: query.sql, "template-tags": {} },
-    };
+    const nativeQuery = Lib.nativeQuery(
+      database.id,
+      metadataProvider,
+      query.sql,
+    );
     const question = buildQuestion({
       display: "table",
       visualization_settings: {},
-      dataset_query: datasetQuery,
+      dataset_query: Lib.toJsQuery(nativeQuery),
     }).setType("question");
     return ML_getUrl(question);
-  }, [buildQuestion, query.database_id, query.sql]);
+  }, [buildQuestion, database, metadataProvider, query.sql]);
 
   return (
     <Card withBorder shadow="none" p="lg">
