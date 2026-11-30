@@ -2,12 +2,17 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
    [metabase.documents.prose-mirror :as prose-mirror]
    [metabase.explorations.task.collect-orphaned-results :as collect]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase.explorations.task.collect_orphaned_results CollectOrphanedExplorationResults)))
 
 (set! *warn-on-reflection* true)
 
@@ -179,3 +184,12 @@
           "sanity: the card_id FK cascade takes the use row with the Card")
       (collect/collect-orphaned-results!)
       (is (false? (t2/exists? :model/StoredResult :id composite))))))
+
+(deftest keeps-blobs-worktree-exploration-reaches-test
+  (worktree.tu/with-worktree [worktree-id]
+    (let [live (blob!)]
+      (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+        (let [{:keys [query-id]} (exploration-with-query!)]
+          (t2/insert! :model/ExplorationQueryResult {:exploration_query_id query-id :stored_result_id live})))
+      (task.tu/execute-job! (CollectOrphanedExplorationResults.))
+      (is (true? (t2/exists? :model/StoredResult :id live))))))
