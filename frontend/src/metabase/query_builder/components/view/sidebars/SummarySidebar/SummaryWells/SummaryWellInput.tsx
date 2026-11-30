@@ -8,12 +8,15 @@ import {
   useState,
 } from "react";
 import { useLatest } from "react-use";
+import { t } from "ttag";
 
 import { Box, Combobox, Icon, PillsInput, useCombobox } from "metabase/ui";
 
+import { useIsFormulaBarOpen } from "../../../FormulaBar";
 import { MatchedLabel } from "../MatchedLabel";
 import type { SummaryFormulaInput } from "../SummaryFormulaBar";
 import type { SummaryFormulaGenerator } from "../SummaryFormulaGenerator";
+import { truncateGenerateErrorMessage } from "../SummaryFormulaGenerator/utils";
 import S from "../SummarySidebar.module.css";
 import type {
   SummaryField,
@@ -79,6 +82,8 @@ export function SummaryWellInput({
   const [generateState, setGenerateState] = useState<GenerateFormulaState>({
     status: "idle",
   });
+  const isFormulaBarOpen = useIsFormulaBarOpen();
+  const formulaBarOpenRef = useLatest(isFormulaBarOpen);
   const isGenerating = generateState.status === "loading";
   const texts = getFieldTexts(wellId, hasItems);
 
@@ -109,7 +114,7 @@ export function SummaryWellInput({
 
   const comboboxRef = useLatest(combobox);
   useEffect(() => {
-    if (searchText.length === 0) {
+    if (!combobox.dropdownOpened || searchText.length === 0) {
       return;
     }
     if (isGenerateOptionBlocked) {
@@ -118,6 +123,7 @@ export function SummaryWellInput({
       comboboxRef.current.selectFirstOption();
     }
   }, [
+    combobox.dropdownOpened,
     comboboxRef,
     matchingSections,
     searchText,
@@ -136,6 +142,15 @@ export function SummaryWellInput({
     }
     if (result.status === "error") {
       setGenerateState({ status: "error", message: result.message });
+      return;
+    }
+    if (result.status === "invalid" && formulaBarOpenRef.current) {
+      const preview = truncateGenerateErrorMessage(result.source);
+      setGenerateState({
+        status: "error",
+        message: t`Invalid generated formula: ${preview}`,
+      });
+      comboboxRef.current.openDropdown();
       return;
     }
     setGenerateState({ status: "idle" });
@@ -311,7 +326,9 @@ export function SummaryWellInput({
               ))}
             </Combobox.Group>
           ))}
-          {formulaInput && <CustomFormulaOption wellId={wellId} />}
+          {formulaInput && (
+            <CustomFormulaOption wellId={wellId} disabled={isGenerating} />
+          )}
         </Combobox.Options>
       </Combobox.Dropdown>
     </Combobox>
