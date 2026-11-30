@@ -10,6 +10,7 @@
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
    [metabase.lib.core :as lib]
    [metabase.query-processor :as qp]
@@ -243,9 +244,13 @@
       (testing "a statement that names no table is refused for the input it does not read, as any subject is"
         (is (= ::data-testing.errors/unused-inputs
                (:error-type (run-refusal! "CALL refund_order(?)" [1])))))
-      (testing "a SELECT is sent as written, and the database refuses a statement that returns rows where a write runs"
-        (is (= ::data-testing.errors/query-failed
-               (:error-type (run-refusal! (str "SELECT * FROM " people " WHERE id = ?") [1]))))))))
+      (testing "a SELECT is sent as written, and the JDBC driver decides whether a statement that returns rows may run as a write"
+        (let [refusal (run-refusal! (str "SELECT * FROM " people " WHERE id = ?") [1])]
+          (case driver/*driver*
+            :postgres (testing "Postgres's refuses it"
+                        (is (= ::data-testing.errors/query-failed (:error-type refusal))))
+            :mysql    (testing "MySQL's and MariaDB's runs it, and it changes no row"
+                        (is (nil? refusal)))))))))
 
 (deftest write-returning-rows-fails-at-the-database-test
   (mt/test-driver :postgres

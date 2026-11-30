@@ -89,8 +89,9 @@
   nil)
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
-  "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's
-  source database: a test's inputs and expectations are SQL run on that database.
+  "Run a transform test. Needs read access to the test and its transform, and unrestricted view-data permission on
+  every table of the transform's source database, with no row and column security there: a test's inputs and
+  expectations are SQL run on that database.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation
   reports what it found — including one that could not be evaluated, which comes back as that

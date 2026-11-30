@@ -23,7 +23,9 @@
    :model/FieldUserSettings
    :model/Dimension
    :model/Segment
-   :model/SegmentTest])
+   :model/SegmentTest
+   ;; a dynamic goal in viz settings can name a Measure
+   :model/Measure])
 
 (def content
   "Content model types"
@@ -91,6 +93,9 @@
    :model/BookmarkOrdering
    :model/CacheConfig
    :model/CardBookmark
+   :model/CardFavorite
+   :model/CardLabel
+   :model/ChangeLog
    :model/ChannelTemplate
    :model/CloudMigration
    :model/CollectionBookmark
@@ -101,6 +106,7 @@
    :model/ContentDiagnosticsFinding
    :model/ContentTranslation
    :model/DashboardBookmark
+   :model/DashboardFavorite
    :model/DataComplexityScore
    :model/DataPermissions
    :model/DatabaseRouter
@@ -164,6 +170,8 @@
    :model/RecentViews
    :model/ReplacementRun
    :model/RemoteSyncTask
+   :model/RemoteSyncWorktree
+   :model/RemoteSyncWorktreeUser
    :model/ResultMetadataStatus
    :model/Revision
    :model/Sandbox

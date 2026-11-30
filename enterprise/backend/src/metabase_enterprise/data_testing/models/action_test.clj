@@ -82,7 +82,7 @@
                         ::unfit
                         (throw e))))]
         (or (= ::unfit query)
-            (query-perms/can-run-query? query)))))
+            (first (query-perms/query-run-answers [query]))))))
 
 (mu/defn can-run? :- :boolean
   "Whether the current user may run the saved `action-test`: they may read its action, run the action's query with the

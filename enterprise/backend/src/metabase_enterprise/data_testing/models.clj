@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
+   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -36,6 +37,7 @@
 ;; `::saved-test` is the parent of every saved test model, for the methods they share.
 (doto :model/TransformTest
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/entity-id)
   (derive :hook/timestamped?)
   (derive ::saved-test))
@@ -155,15 +157,22 @@
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
 (defn assoc-can-query
-  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user reads the test, as its
-  `:can_read` says, and may run its subject, the one its `subject-key` names among `subjects`, as the subject's
-  `:can_query` says, all answered at once."
-  [tests k subject-key subjects]
-  (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))]
+  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it, all answered at
+  once. A run needs that they read the test, as its `:can_read` says, may run its subject, the one its `subject-key`
+  names among `subjects`, as the subject's `:can_query` says, and may see what native SQL returns on the subject's
+  Database, which `db-id` gives, as the SQL of a test is native SQL there. A subject with no Database needs no more
+  than the first two: a run of its test sends no SQL."
+  [tests k subject-key subjects db-id]
+  (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))
+        viewable    (query-perms/native-results-database-ids (into [] (keep db-id) subjects))]
     (for [saved-test (t2/hydrate tests :can_read)]
       (when saved-test
         (assoc saved-test k (boolean (and (mi/can-read? saved-test)
-                                          (some-> (get id->subject (subject-key saved-test)) mi/can-query?))))))))
+                                          (when-let [subject (get id->subject (subject-key saved-test))]
+                                            (and (mi/can-query? subject)
+                                                 (let [database-id (db-id subject)]
+                                                   (or (nil? database-id)
+                                                       (contains? viewable database-id))))))))))))
 
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
@@ -252,10 +261,11 @@
                                  :subject-check #(and (not refused?) (mi/can-write? %))}))))
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_query]
-  "Add whether the current user may run each saved test: they read it and may run its subject, as the subject's
-  `:can_query` says, loading the subjects at once."
+  "Add whether the current user may run each saved test, as [[assoc-can-query]] answers for its subject and the
+  Database a run of it sends SQL to, loading the subjects at once."
   [model k saved-tests]
-  (vec (assoc-can-query saved-tests k (:subject-key (saved-test-spec model)) (subjects-of model saved-tests))))
+  (let [{:keys [subject-key database-id]} (saved-test-spec model)]
+    (vec (assoc-can-query saved-tests k subject-key (subjects-of model saved-tests) database-id))))
 
 (defmethod mi/can-create? ::saved-test
   [model instance]
@@ -417,14 +427,23 @@
           (check-testable kept))
         (data-testing.subject/check-not-archived test-type kept)))))
 
+(defn check-revert-permission
+  "Throws a 403 unless the current user may make the edit that a revert of the saved test `current` to `snapshot`
+  makes: the change of the keys whose values the revert changes, as [[mi/can-update?]] answers for an edit."
+  [current snapshot]
+  (api/check-403 (mi/can-update? (t2/hydrate current :can_write)
+                                 (select-keys snapshot (reverted-keys current snapshot)))))
+
 (defn check-revert
   "Returns `snapshot`, after refusing a revert of the saved test `id` of `model` to it as an edit to the same state
   would be refused."
   [model id _user-id snapshot]
   (check-revert-available)
-  (data-testing.errors/refusing
-   (str (name (:test-type (saved-test-spec model))) "-test")
-   #(check-edit model snapshot (reverted-keys (first (data-testing.db/saved-tests-where model :id [id])) snapshot)))
+  (let [current (first (data-testing.db/saved-tests-where model :id [id]))]
+    (check-revert-permission current snapshot)
+    (data-testing.errors/refusing
+     (str (name (:test-type (saved-test-spec model))) "-test")
+     #(check-edit model snapshot (reverted-keys current snapshot))))
   snapshot)
 
 (defn- revert-transform-test!

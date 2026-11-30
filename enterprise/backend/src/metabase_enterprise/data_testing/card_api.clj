@@ -111,8 +111,8 @@
   nil)
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
-  "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the
-  database of that query.
+  "Run a card test. Needs read access to the test, permission to run its card's query, and unrestricted view-data
+  permission on every table of the database of that query, with no row and column security there.
 
   A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.

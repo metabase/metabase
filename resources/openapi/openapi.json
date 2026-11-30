@@ -23208,6 +23208,227 @@
         "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-query",
         "description" : "value must be a valid MBQL query with a source table."
       },
+      "metabase.metabot.api.custom-expression.request-schema" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "columns" : {
+            "items" : {
+              "additionalProperties" : false,
+              "properties" : {
+                "name" : {
+                  "allOf" : [ {
+                    "allOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "minLength" : 1,
+                      "type" : "string"
+                    }, {
+                      "maxLength" : 256,
+                      "type" : "string"
+                    } ]
+                  }, {
+                    "description" : "Column, metric and measure names must be references like [Total], with any [ or ] escaped.",
+                    "pattern" : "\\A\\[(?:[^\\[\\]\\\\\\x08\\t\\n\\f\\r\\x0B]|\\\\[^\\n\\r])+\\]\\z",
+                    "type" : "string"
+                  } ]
+                },
+                "type" : {
+                  "anyOf" : [ {
+                    "allOf" : [ {
+                      "allOf" : [ {
+                        "description" : "value must be a non-blank string.",
+                        "minLength" : 1,
+                        "type" : "string"
+                      }, {
+                        "maxLength" : 256,
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "description" : "Types can only have letters, digits, spaces and _ . / -",
+                      "pattern" : "\\A[A-Za-z0-9 _./-]+\\z",
+                      "type" : "string"
+                    } ]
+                  }, {
+                    "type" : "null"
+                  } ]
+                }
+              },
+              "required" : [ "name" ],
+              "type" : "object"
+            },
+            "maxItems" : 200,
+            "type" : "array"
+          },
+          "database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
+          },
+          "measures" : {
+            "anyOf" : [ {
+              "items" : {
+                "additionalProperties" : false,
+                "properties" : {
+                  "name" : {
+                    "allOf" : [ {
+                      "allOf" : [ {
+                        "description" : "value must be a non-blank string.",
+                        "minLength" : 1,
+                        "type" : "string"
+                      }, {
+                        "maxLength" : 256,
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "description" : "Column, metric and measure names must be references like [Total], with any [ or ] escaped.",
+                      "pattern" : "\\A\\[(?:[^\\[\\]\\\\\\x08\\t\\n\\f\\r\\x0B]|\\\\[^\\n\\r])+\\]\\z",
+                      "type" : "string"
+                    } ]
+                  },
+                  "type" : {
+                    "anyOf" : [ {
+                      "allOf" : [ {
+                        "allOf" : [ {
+                          "description" : "value must be a non-blank string.",
+                          "minLength" : 1,
+                          "type" : "string"
+                        }, {
+                          "maxLength" : 256,
+                          "type" : "string"
+                        } ]
+                      }, {
+                        "description" : "Types can only have letters, digits, spaces and _ . / -",
+                        "pattern" : "\\A[A-Za-z0-9 _./-]+\\z",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "name" ],
+                "type" : "object"
+              },
+              "maxItems" : 200,
+              "type" : "array"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabot_id" : {
+            "allOf" : [ {
+              "description" : "value must be a non-blank string.",
+              "minLength" : 1,
+              "type" : "string"
+            }, {
+              "maxLength" : 256,
+              "type" : "string"
+            } ]
+          },
+          "metrics" : {
+            "anyOf" : [ {
+              "items" : {
+                "additionalProperties" : false,
+                "properties" : {
+                  "name" : {
+                    "allOf" : [ {
+                      "allOf" : [ {
+                        "description" : "value must be a non-blank string.",
+                        "minLength" : 1,
+                        "type" : "string"
+                      }, {
+                        "maxLength" : 256,
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "description" : "Column, metric and measure names must be references like [Total], with any [ or ] escaped.",
+                      "pattern" : "\\A\\[(?:[^\\[\\]\\\\\\x08\\t\\n\\f\\r\\x0B]|\\\\[^\\n\\r])+\\]\\z",
+                      "type" : "string"
+                    } ]
+                  },
+                  "type" : {
+                    "anyOf" : [ {
+                      "allOf" : [ {
+                        "allOf" : [ {
+                          "description" : "value must be a non-blank string.",
+                          "minLength" : 1,
+                          "type" : "string"
+                        }, {
+                          "maxLength" : 256,
+                          "type" : "string"
+                        } ]
+                      }, {
+                        "description" : "Types can only have letters, digits, spaces and _ . / -",
+                        "pattern" : "\\A[A-Za-z0-9 _./-]+\\z",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "name" ],
+                "type" : "object"
+              },
+              "maxItems" : 200,
+              "type" : "array"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "mode" : {
+            "enum" : [ "aggregation", "expression" ],
+            "type" : "string"
+          },
+          "prompt" : {
+            "allOf" : [ {
+              "description" : "value must be a non-blank string.",
+              "minLength" : 1,
+              "type" : "string"
+            }, {
+              "maxLength" : 500,
+              "type" : "string"
+            } ]
+          },
+          "table_name" : {
+            "anyOf" : [ {
+              "allOf" : [ {
+                "description" : "value must be a non-blank string.",
+                "minLength" : 1,
+                "type" : "string"
+              }, {
+                "maxLength" : 256,
+                "type" : "string"
+              } ]
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "mode", "prompt", "columns", "database_id", "metabot_id" ],
+        "type" : "object"
+      },
+      "metabase.metabot.api.custom-expression.response-schema" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "expression" : {
+            "description" : "value must be a non-blank string.",
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "name" : {
+            "allOf" : [ {
+              "description" : "value must be a non-blank string.",
+              "minLength" : 1,
+              "type" : "string"
+            }, {
+              "maxLength" : 60,
+              "type" : "string"
+            } ]
+          }
+        },
+        "required" : [ "expression", "name" ],
+        "type" : "object"
+      },
       "metabase.metabot.context.context" : {
         "additionalProperties" : false,
         "description" : "The context a Metabot request carries. Besides what the client sends, [[create-context]] adds the user's recent\n  views, the current time and the caller's capabilities before the agent reads it.",
@@ -48607,7 +48828,7 @@
     },
     "/api/ee/card-test/{id}/run" : {
       "post" : {
-        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.",
+        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and unrestricted view-data\n  permission on every table of the database of that query, with no row and column security there.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose\n  query cannot be compiled.",
         "operationId" : "post-api-ee-card-test-id-run",
         "parameters" : [ {
           "description" : "value must be an integer greater than zero.",
@@ -57336,7 +57557,7 @@
     },
     "/api/ee/segment-test/{id}/run" : {
       "post" : {
-        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the segment's database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.",
+        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and unrestricted\n  view-data permission on every table of the segment's database, with no row and column security there. These are\n  checked before any refusal of the test.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition is empty,\n  cannot be read, names no table, or names a table that no longer exists is refused as one whose query cannot be\n  compiled.",
         "operationId" : "post-api-ee-segment-test-id-run",
         "parameters" : [ {
           "description" : "value must be an integer greater than zero.",
@@ -58529,7 +58750,7 @@
     },
     "/api/ee/transform-test/{id}/run" : {
       "post" : {
-        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database: a test's inputs and expectations are SQL run on that database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  Any other status means the run was refused and nothing meaningful ran; the body then carries the `:error-code`\n  naming which refusal it was, as [[refusing]] describes.",
+        "description" : "Run a transform test. Needs read access to the test and its transform, and unrestricted view-data permission on\n  every table of the transform's source database, with no row and column security there: a test's inputs and\n  expectations are SQL run on that database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  Any other status means the run was refused and nothing meaningful ran; the body then carries the `:error-code`\n  naming which refusal it was, as [[refusing]] describes.",
         "operationId" : "post-api-ee-transform-test-id-run",
         "parameters" : [ {
           "description" : "value must be an integer greater than zero.",
@@ -65066,6 +65287,42 @@
         },
         "summary" : "GET /api/metabot/conversations/{id}/title",
         "tags" : [ "/api/metabot/conversations" ]
+      }
+    },
+    "/api/metabot/custom-expression/generate" : {
+      "post" : {
+        "description" : "Draft a custom expression from the summary sidebar's natural-language request in `body`.",
+        "operationId" : "post-api-metabot-custom-expression-generate",
+        "parameters" : [ ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/metabase.metabot.api.custom-expression.request-schema"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "2XX" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.metabot.api.custom-expression.response-schema"
+                }
+              }
+            },
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "summary" : "POST /api/metabot/custom-expression/generate",
+        "tags" : [ "/api/metabot/custom-expression" ]
       }
     },
     "/api/metabot/document/generate-content" : {
