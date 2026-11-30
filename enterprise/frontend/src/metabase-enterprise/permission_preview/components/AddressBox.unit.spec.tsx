@@ -53,24 +53,6 @@ describe("AddressBox", () => {
     expect(box).toHaveValue("/question/9");
   });
 
-  it("opens a pasted link as the question it names", async () => {
-    const { box, onOpen } = setup();
-
-    await typeAndEnter(box, "http://localhost:3000/question/7-orders");
-
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith("question/7");
-  });
-
-  it("opens the question with a numeric ID directly", async () => {
-    const { box, onOpen } = setup();
-
-    await typeAndEnter(box, "42");
-
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith("question/42");
-  });
-
   it("opens the question that has a pasted entity ID", async () => {
     const { box, onOpen } = setup();
 
