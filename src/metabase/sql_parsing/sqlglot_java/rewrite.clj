@@ -347,6 +347,38 @@
     (replace-table! swapped replacement "this" dialect)
     (ast/sql swapped dialect)))
 
+(def ^:private pg-reserved-words
+  "The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
+  those it allows only as function or type names. The port's generator knows the reserved words of MySQL and Redshift,
+  and has no list for Postgres. Port of `_PG_RESERVED_WORDS`."
+  #{"all" "analyse" "analyze" "and" "any" "array" "as" "asc" "asymmetric" "authorization" "binary" "both" "case" "cast"
+    "check" "collate" "collation" "column" "concurrently" "constraint" "create" "cross" "current_catalog"
+    "current_date" "current_role" "current_schema" "current_time" "current_timestamp" "current_user" "default"
+    "deferrable" "desc" "distinct" "do" "else" "end" "except" "false" "fetch" "for" "foreign" "freeze" "from" "full"
+    "grant" "group" "having" "ilike" "in" "initially" "inner" "intersect" "into" "is" "isnull" "join" "lateral"
+    "leading" "left" "like" "limit" "localtime" "localtimestamp" "natural" "not" "notnull" "null" "offset" "on" "only"
+    "or" "order" "outer" "overlaps" "placing" "primary" "references" "returning" "right" "select" "session_user"
+    "similar" "some" "symmetric" "system_user" "table" "tablesample" "then" "to" "trailing" "true" "union" "unique"
+    "user" "using" "variadic" "verbose" "when" "where" "window" "with"})
+
+(def ^:private lower-folding-dialects
+  "The dialects whose database folds an unquoted name to lower case and reads a quoted name as written."
+  #{"postgres" "redshift"})
+
+(defn- table-alias
+  "The alias that names what the table name `identifier` names, which the SQL holds as `written`: `written`, or, when
+  `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
+  unquoted name to. Port of `_table_alias`."
+  [identifier written dialect]
+  (if (ast/quoted? identifier)
+    written
+    (let [ident-name (ast/node-name identifier)
+          folded     (cond-> ident-name (lower-folding-dialects dialect) ast/lower)
+          reserved?  (and (= dialect "postgres") (contains? pg-reserved-words (ast/lower ident-name)))
+          ;; The generator also quotes a word its own dialect reserves.
+          alias      (ast/sql (ast/identifier folded reserved?) dialect)]
+      (if (= alias folded) written alias))))
+
 (defn- not-located [label]
   {:reason "reference-not-located" :reason_detail label})
 
@@ -365,15 +397,21 @@
                         name-end
                         (cond-> (swapped-reference table replacement dialect)
                           ;; Oracle takes no AS before a table alias.
-                          aliased? (str (if (= dialect "oracle") " " " AS ") (subs sql name-start name-end)))]}
+                          aliased? (str (if (= dialect "oracle") " " " AS ")
+                                        (table-alias (ast/this table) (subs sql name-start name-end) dialect)))]}
           aliased? (assoc :alias [(ast/lower (ast/node-name table)) replacement]))))))
 
 (defn- qualifier-edit
-  "For `column`, whose qualifier names a replaced table with its schema: `{:edit [start end \"\"]}`, which removes the
-  schema, or `{:refusal result}`."
-  [column ^String sql token-spans inserts]
+  "For `column`, whose qualifier names a replaced table with its schema: `{:edit [start end text]}`, which removes the
+  schema and writes the table name as [[table-alias]] writes it, or `{:refusal result}`."
+  [column ^String sql token-spans inserts dialect]
   (if-let [spans (located-parts column ["catalog" "db" "table"] sql token-spans inserts)]
-    {:edit [(ffirst spans) (first (peek spans)) ""]}
+    (let [[name-start name-end] (peek spans)
+          written               (subs sql name-start name-end)
+          alias                 (table-alias (ast/arg column "table") written dialect)]
+      {:edit (if (= alias written)
+               [(ffirst spans) name-start ""]
+               [(ffirst spans) name-end alias])})
     {:refusal (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))}))
 
 (defn swap-tables
@@ -387,6 +425,8 @@
   - A replaced reference in FROM or a JOIN that has no alias takes its own table name, as written, as its alias, so
     that column qualifiers naming the table resolve as they did.
   - A column qualifier that names a replaced table with its schema loses the schema.
+  - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema, in the
+    case the database folds it to.
 
   Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
   no position for a name part, the text there is not that name, something other than a dot stands between two parts,
@@ -422,7 +462,7 @@
                                                          (ast/text column "db")
                                                          (ast/text column "table")
                                                          (quoted-parts column "table")))]
-                                     (qualifier-edit column sql token-spans inserts)))]
+                                     (qualifier-edit column sql token-spans inserts dialect)))]
                        result))
         ambiguous   (first (sort (for [[table-name aliases] (group-by first (keep :alias results))
                                        :when (< 1 (count (distinct (map second aliases))))]

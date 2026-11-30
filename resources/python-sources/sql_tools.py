@@ -697,6 +697,43 @@ def _query_source(table):
     return isinstance(parent, (exp.From, exp.Join))
 
 
+# The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
+# those it allows only as function or type names. SQLGlot's generator knows the reserved words of MySQL and Redshift,
+# and has no list for Postgres.
+_PG_RESERVED_WORDS = frozenset(
+    {
+        "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "authorization", "binary",
+        "both", "case", "cast", "check", "collate", "collation", "column", "concurrently", "constraint", "create",
+        "cross", "current_catalog", "current_date", "current_role", "current_schema", "current_time",
+        "current_timestamp", "current_user", "default", "deferrable", "desc", "distinct", "do", "else", "end",
+        "except", "false", "fetch", "for", "foreign", "freeze", "from", "full", "grant", "group", "having", "ilike",
+        "in", "initially", "inner", "intersect", "into", "is", "isnull", "join", "lateral", "leading", "left", "like",
+        "limit", "localtime", "localtimestamp", "natural", "not", "notnull", "null", "offset", "on", "only", "or",
+        "order", "outer", "overlaps", "placing", "primary", "references", "returning", "right", "select",
+        "session_user", "similar", "some", "symmetric", "system_user", "table", "tablesample", "then", "to",
+        "trailing", "true", "union", "unique", "user", "using", "variadic", "verbose", "when", "where", "window",
+        "with",
+    }
+)
+
+# The dialects whose database folds an unquoted name to lower case and reads a quoted name as written.
+_LOWER_FOLDING_DIALECTS = frozenset({"postgres", "redshift"})
+
+
+def _table_alias(identifier, written, dialect):
+    """The alias that names what the table name `identifier` names, which `sql` holds as `written`: `written`, or,
+    when `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
+    unquoted name to."""
+    if identifier.quoted:
+        return written
+    name = identifier.this
+    folded = name.lower() if dialect in _LOWER_FOLDING_DIALECTS else name
+    reserved = dialect == "postgres" and name.lower() in _PG_RESERVED_WORDS
+    # The generator also quotes a word its own dialect reserves.
+    alias = exp.Identifier(this=folded, quoted=reserved).sql(dialect=dialect)
+    return written if alias == folded else alias
+
+
 def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
     `sql` with each table reference that `replace_names` would replace under the `tables` of `replacements_json`
@@ -713,6 +750,9 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         then resolve as they did, and are not changed.
       - A column qualifier that names a replaced table with its schema, `public.orders.id`, loses the schema, since
         an alias has none.
+      - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema,
+        in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
+        `public.order.id` becomes `"order".id`.
 
     Reasons:
       - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
@@ -757,7 +797,9 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             if table.args.get("alias") is None and _query_source(table):
                 name_start, name_end = spans[-1]
                 # Oracle takes no AS before a table alias.
-                text += (" " if dialect == "oracle" else " AS ") + sql[name_start:name_end]
+                text += (" " if dialect == "oracle" else " AS ") + _table_alias(
+                    table.this, sql[name_start:name_end], dialect
+                )
                 alias_replacements.setdefault(table.name.lower(), set()).add(json.dumps(replacement, sort_keys=True))
             edits.append((spans[0][0], spans[-1][1], text))
         for column in ast.find_all(exp.Column):
@@ -773,7 +815,13 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             except _NotLocated:
                 label = ".".join(part for part in (column.catalog, column.db, column.table) if part)
                 return json.dumps({"reason": "reference-not-located", "reason_detail": label})
-            edits.append((spans[0][0], spans[-1][0], ""))
+            name_start, name_end = spans[-1]
+            written = sql[name_start:name_end]
+            alias = _table_alias(column.args["table"], written, dialect)
+            if alias == written:
+                edits.append((spans[0][0], name_start, ""))
+            else:
+                edits.append((spans[0][0], name_end, alias))
     for name, replaced_by in sorted(alias_replacements.items()):
         if len(replaced_by) > 1:
             return json.dumps({"reason": "ambiguous-table-name", "reason_detail": name})
