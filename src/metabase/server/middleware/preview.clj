@@ -10,16 +10,13 @@
 (def ^:private reading-methods #{:get :head :options})
 
 (def reading-post-routes
-  "The POST routes that only read, written as the `paths` keys of the OpenAPI spec are: they run a query, a saved
-  question or a dashboard card as the current user, download its result, or load filter values. Every other POST is
-  refused in a preview, and `metabase.server.middleware.preview-test` fails for a POST route that is on neither this
-  list nor its list of refused routes."
+  "The POST routes that only read and that a question's preview calls, written as the `paths` keys of the OpenAPI spec
+  are: they run a query or a saved question as the current user, download its result, or load filter values. Every
+  other POST is refused in a preview, and `metabase.server.middleware.preview-test` fails for a POST route that is on
+  neither this list nor its list of refused routes."
   ["/api/card/pivot/{card-id}/query"
    "/api/card/{card-id}/query"
    "/api/card/{card-id}/query/{export-format}"
-   "/api/dashboard/pivot/{dashboard-id}/dashcard/{dashcard-id}/card/{card-id}/query"
-   "/api/dashboard/{dashboard-id}/dashcard/{dashcard-id}/card/{card-id}/query"
-   "/api/dashboard/{dashboard-id}/dashcard/{dashcard-id}/card/{card-id}/query/{export-format}"
    "/api/dataset"
    "/api/dataset/native"
    "/api/dataset/parameter/remapping"

@@ -1020,10 +1020,8 @@
   (do-with-preview!
    (fn [{:keys [id token admin-session-key]}]
      (let [refused  (fn [token-value]
-                      (select-keys (user-current 401 {preview-token-header token-value} admin-session-key)
-                                   [:error-code :message]))
-           expected {:error-code "preview-token-invalid"
-                     :message    "The preview has ended or its token is invalid."}]
+                      (user-current 401 {preview-token-header token-value} admin-session-key))
+           expected "The preview has ended or its token is invalid."]
        (testing "an unknown token is a 401 even with the admin's session cookie, which it never falls back to"
          (is (= expected (refused (str "mbpv_" (random-uuid))))))
        (testing "an empty token is a 401"
@@ -1035,19 +1033,19 @@
                      {:expires_at (t/minus (t/offset-date-time) (t/seconds 1))})
          (is (= expected (refused token))))
        (testing "an unknown token is a 401 even with the admin's `X-Metabase-Session` header, which it never falls back to"
-         (is (= "preview-token-invalid"
-                (:error-code (user-current 401
-                                           {preview-token-header (str "mbpv_" (random-uuid))
-                                            session-header       admin-session-key}
-                                           nil)))))))))
+         (is (= expected
+                (user-current 401
+                              {preview-token-header (str "mbpv_" (random-uuid))
+                               session-header       admin-session-key}
+                              nil))))))))
 
 (deftest preview-token-before-initialization-is-refused-test
   (do-with-preview!
    (fn [{:keys [token admin-session-key]}]
      (mt/with-dynamic-fn-redefs [init-status/complete? (constantly false)]
        (testing "a live token is a 401 through the handler, with the admin's session cookie it never falls back to"
-         (is (= "preview-token-invalid"
-                (:error-code (user-current 401 {preview-token-header token} admin-session-key)))))))))
+         (is (= "The preview has ended or its token is invalid."
+                (user-current 401 {preview-token-header token} admin-session-key))))))))
 
 (deftest preview-token-user-info-test
   (do-with-found-preview!

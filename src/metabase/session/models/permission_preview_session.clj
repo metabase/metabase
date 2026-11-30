@@ -44,25 +44,21 @@
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (defn- check-previewable-user
-  "Throw a 404 when there is no User with `user-id`, and a 400 with an `:error-code` for each User who can't be
-  previewed: an admin, a deactivated user, a user who isn't a person, and a tenant user who can't sign in."
+  "Throw a 404 when there is no User with `user-id`, and a 400 for each User who can't be previewed: an admin, a
+  deactivated user, a user who isn't a person, and a tenant user who can't sign in."
   [user-id]
   (let [user (api/check-404 (session.db/previewable-user user-id))]
     (api/check (= :personal (keyword (:type user)))
-               400 {:message    (tru "Only active users who aren''t admins can be previewed.")
-                    :error-code "preview-target-not-a-person"})
+               400 (tru "Only active users who aren''t admins can be previewed."))
     (api/check (not (:is_superuser user))
-               400 {:message    (tru "Admins can''t be previewed: they see everything.")
-                    :error-code "preview-target-admin"})
+               400 (tru "Admins can''t be previewed: they see everything."))
     (api/check (:is_active user)
-               400 {:message    (tru "Only active users who aren''t admins can be previewed.")
-                    :error-code "preview-target-deactivated"})
+               400 (tru "Only active users who aren''t admins can be previewed."))
     (when-let [tenant-id (:tenant_id user)]
       (api/check (and (premium-features/enable-tenants?)
                       (setting/get :use-tenants)
                       (session.db/tenant-active? tenant-id))
-                 400 {:message    (tru "Only active users who aren''t admins can be previewed.")
-                      :error-code "preview-target-tenant-unavailable"}))))
+                 400 (tru "Only active users who aren''t admins can be previewed.")))))
 
 (mu/defn create-permission-preview-sessions! :- [:sequential ::session.schema/permission-preview-session]
   "Insert the previews `rows` and return them as stored. Publishes no event: a preview's audit row is written by the

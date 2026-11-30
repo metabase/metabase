@@ -31,13 +31,15 @@
   (client/client admin-session-key :post 200 start-endpoint {:user_id user-id}))
 
 (defn- refused-start
-  "The `:error-code` and `:message` of the 400 that refuses a preview of the user `user-id`."
+  "The message of the 400 that refuses a preview of the user `user-id`."
   [admin-session-key user-id]
-  (select-keys (client/client admin-session-key :post 400 start-endpoint {:user_id user-id})
-               [:error-code :message]))
+  (client/client admin-session-key :post 400 start-endpoint {:user_id user-id}))
 
 (def ^:private not-previewable-message
   "Only active users who aren't admins can be previewed.")
+
+(def ^:private browser-session-message
+  "A preview can only be started from a browser session.")
 
 (deftest start-preview-test
   (let [admin-session-key                    (insert-admin-session!)
@@ -74,17 +76,14 @@
       (is (= "You don't have permissions to do that."
              (mt/user-http-request :rasta :post 403 start-endpoint {:user_id (mt/user->id :lucky)}))))
     (testing "an admin can't be previewed"
-      (is (= {:error-code "preview-target-admin"
-              :message    "Admins can't be previewed: they see everything."}
+      (is (= "Admins can't be previewed: they see everything."
              (refused-start admin-session-key (mt/user->id :crowberto)))))
     (testing "a deactivated user can't be previewed"
       (mt/with-temp [:model/User {user-id :id} {:is_active false}]
-        (is (= {:error-code "preview-target-deactivated"
-                :message    not-previewable-message}
+        (is (= not-previewable-message
                (refused-start admin-session-key user-id)))))
     (testing "a user who isn't a person can't be previewed"
-      (is (= {:error-code "preview-target-not-a-person"
-              :message    not-previewable-message}
+      (is (= not-previewable-message
              (refused-start admin-session-key (t2/select-one-pk :model/User :type :internal)))))
     (testing "a user that doesn't exist is a 404"
       (client/client admin-session-key :post 404 start-endpoint {:user_id Integer/MAX_VALUE}))))
@@ -92,40 +91,38 @@
 (deftest tenant-user-who-cant-sign-in-refusals-test
   (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Preview tenant" :slug "preview-tenant"}
                  :model/User   {user-id :id}   {:tenant_id tenant-id}]
-    (let [admin-session-key (insert-admin-session!)
-          refusal           {:error-code "preview-target-tenant-unavailable"
-                             :message    not-previewable-message}]
+    (let [admin-session-key (insert-admin-session!)]
       (testing "a tenant user can't be previewed while the instance doesn't have the tenants feature"
-        (is (= refusal (refused-start admin-session-key user-id))))
+        (is (= not-previewable-message (refused-start admin-session-key user-id))))
       (mt/with-premium-features #{:advanced-permissions :tenants}
         (mt/with-temporary-setting-values [use-tenants true]
           (testing "a tenant user of a deactivated tenant can't be previewed, even when they are still active themself"
             (t2/update! :model/Tenant :id tenant-id {:is_active false})
             (t2/update! :model/User :id user-id {:is_active true})
-            (is (= refusal (refused-start admin-session-key user-id)))))
+            (is (= not-previewable-message (refused-start admin-session-key user-id)))))
         (testing "a tenant user can't be previewed while the instance doesn't use tenants"
           (mt/with-temporary-setting-values [use-tenants false]
             (t2/update! :model/Tenant :id tenant-id {:is_active true})
             (t2/update! :model/User :id user-id {:is_active true})
-            (is (= refusal (refused-start admin-session-key user-id)))))))))
+            (is (= not-previewable-message (refused-start admin-session-key user-id)))))))))
 
 (deftest start-preview-needs-a-browser-session-test
   (testing "an API key of an admin can't start a preview"
     (let [{api-key :unmasked_key} (mt/user-http-request :crowberto :post 200 "api-key"
                                                         {:group_id (:id (perms/admin-group))
                                                          :name     (str (random-uuid))})]
-      (is (= "preview-requires-browser-session"
-             (:error-code (client/client :post 403 start-endpoint
-                                         {:request-options {:headers {"x-api-key" api-key}}}
-                                         {:user_id (mt/user->id :rasta)}))))))
+      (is (= browser-session-message
+             (client/client :post 403 start-endpoint
+                            {:request-options {:headers {"x-api-key" api-key}}}
+                            {:user_id (mt/user->id :rasta)})))))
   (testing "a full-app embedding session of an admin can't start a preview"
     (let [anti-csrf-token (apply str (repeat 32 "a"))
           session-key     (session.tu/insert-session! (mt/user->id :crowberto) {:anti_csrf_token anti-csrf-token})]
-      (is (= "preview-requires-browser-session"
-             (:error-code (client/client :post 403 start-endpoint
-                                         {:request-options {:headers {"cookie"                     (str "metabase.EMBEDDED_SESSION=" session-key)
-                                                                      "x-metabase-anti-csrf-token" anti-csrf-token}}}
-                                         {:user_id (mt/user->id :rasta)})))))))
+      (is (= browser-session-message
+             (client/client :post 403 start-endpoint
+                            {:request-options {:headers {"cookie"                     (str "metabase.EMBEDDED_SESSION=" session-key)
+                                                         "x-metabase-anti-csrf-token" anti-csrf-token}}}
+                            {:user_id (mt/user->id :rasta)}))))))
 
 (deftest start-preview-needs-advanced-permissions-test
   (mt/with-premium-features #{}

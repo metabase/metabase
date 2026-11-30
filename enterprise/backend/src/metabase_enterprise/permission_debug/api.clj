@@ -86,8 +86,7 @@
   [request]
   (api/check (and (:metabase/authed-session-key-hash request)
                   (not= :full-app-embed (:metabase-session-type request)))
-             403 {:message    (tru "A preview can only be started from a browser session.")
-                  :error-code "preview-requires-browser-session"}))
+             403 (tru "A preview can only be started from a browser session.")))
 
 (api.macros/defendpoint :post "/preview/session" :- [:map
                                                      [:id         ms/PositiveInt]
