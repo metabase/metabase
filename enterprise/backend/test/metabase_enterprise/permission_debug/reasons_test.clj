@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
+   [metabase.driver :as driver]
    [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
    [metabase.test :as mt]
@@ -284,6 +285,28 @@
                  :db-id (mt/id)
                  :message "Connection impersonation attribute is invalid: role must be a single non-empty string."}]
                (-> result :reasons :problems)))))))
+
+(deftest impersonation-role-the-warehouse-lacks-is-broken-test
+  (mt/test-driver :postgres
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                     :model/User {user-id :id} {:login_attributes {"role" "no_such_role"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "role"}
+                     :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+        (grant-venues! group)
+        (try
+          (is (re-find #"role \"no_such_role\" does not exist" (str (run-error user-id card-id))))
+          (let [result (debug :card/query user-id card-id)]
+            (is (= "broken" (:outcome result)))
+            (is (=? [{:type    "query-error"
+                      :db-id   (mt/id)
+                      :message #".*role \"no_such_role\" does not exist.*"}]
+                    (-> result :reasons :problems))))
+          (finally
+            ;; the pool holds the connection whose role could not be set
+            (driver/notify-database-updated :postgres (mt/db))))))))
 
 (deftest uncoercible-security-attribute-is-broken-test
   (mt/with-no-data-perms-for-all-users!
