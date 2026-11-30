@@ -134,6 +134,8 @@ function parseBody(body: unknown): Record<string, unknown> {
   return parsed;
 }
 
+// Throws when the parameter has an operator other than `string/=`, because
+// the mocked counts are correct only for that operator
 function getParameterValue(body: Record<string, unknown>, id: string) {
   const parameters: unknown[] = Array.isArray(body.parameters)
     ? body.parameters
@@ -145,10 +147,14 @@ function getParameterValue(body: Record<string, unknown>, id: string) {
         parameter.id === id &&
         JSON.stringify(parameter.target) === JSON.stringify(CATEGORY_TARGET),
     );
+  if (parameter && parameter.type !== "string/=") {
+    throw new Error(`Unexpected parameter type ${String(parameter.type)}`);
+  }
   return parameter?.value;
 }
 
-// Like the backend, the count depends on the category filter in the request
+// Like the backend, the count depends on the category filter in the request.
+// A request with an unexpected operator fails, so the card shows no count.
 function setupDashcardQueryEndpoint(parameterId: string) {
   fetchMock.post(DASHCARD_QUERY_URL, (call) => {
     const value = getParameterValue(parseBody(call.options.body), parameterId);
@@ -358,10 +364,7 @@ async function toggleAutoApply({ from, to }: { from: boolean; to: boolean }) {
   const putCount = getPutCalls().length;
   const getCount = getDashboardGetCalls().length;
   const sidebar = await openSettingsSidebar();
-  expect(within(sidebar).getByLabelText("Auto-apply filters")).toHaveProperty(
-    "checked",
-    from,
-  );
+  expectChecked(within(sidebar).getByLabelText("Auto-apply filters"), from);
   await userEvent.click(within(sidebar).getByLabelText("Auto-apply filters"));
   await waitFor(() => expect(getPutCalls()).toHaveLength(putCount + 1));
   expect(parseBody(getPutCalls()[putCount].options.body)).toEqual({
@@ -372,12 +375,17 @@ async function toggleAutoApply({ from, to }: { from: boolean; to: boolean }) {
     expect(getDashboardGetCalls()).toHaveLength(getCount + 1),
   );
   await waitFor(() =>
-    expect(within(sidebar).getByLabelText("Auto-apply filters")).toHaveProperty(
-      "checked",
-      to,
-    ),
+    expectChecked(within(sidebar).getByLabelText("Auto-apply filters"), to),
   );
   await closeSettingsSidebar();
+}
+
+function expectChecked(element: HTMLElement, isChecked: boolean) {
+  if (isChecked) {
+    expect(element).toBeChecked();
+  } else {
+    expect(element).not.toBeChecked();
+  }
 }
 
 function checkToast() {
