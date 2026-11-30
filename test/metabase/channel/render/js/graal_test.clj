@@ -189,6 +189,16 @@
       (when (zero? before)
         (is (nil? @state) "the last destroy should close the engine and clear the shared state")))))
 
+(deftest fresh-context-render-keeps-engine-warm-test
+  (testing "a fresh-context render leaves the shared engine open, so the next one reuses it and its code cache"
+    (let [state        @#'graal/shared-untrusted-engine
+          render!      #(#'graal/do-with-fresh-context js.common/custom-viz-bundle-resource-path "plugin" (constantly nil))
+          _            (render!)
+          engine       (:engine @state)]
+      (is (some? engine) "the engine should outlive the render's context")
+      (render!)
+      (is (identical? engine (:engine @state)) "the next render should reuse the same engine"))))
+
 (deftest pooled-context-cpu-budget-is-per-render-test
   (testing "sandbox.MaxCPUTime is a per-render deadline on a pooled context, not a lifetime budget"
     (with-redefs [graal/max-cpu-time "2s"]

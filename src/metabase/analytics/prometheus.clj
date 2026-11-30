@@ -611,7 +611,7 @@
                        {:description "Number of static-viz renders executed on an untrusted sandbox context."
                         :labels [:tier]})
    (prometheus/gauge :metabase-static-viz/isolate-contexts
-                     {:description "Number of live untrusted isolate contexts (at most one builtin plus one plugin). 0 means the isolate engine is closed and its native heap freed."})
+                     {:description "Number of refs on the untrusted isolate engine: live contexts (at most one builtin plus one plugin) plus one that keeps the engine warm between plugin renders. 0 means the isolate engine is closed and its native heap freed."})
    (prometheus/gauge :metabase-static-viz/render-queue
                      {:description "Number of static-viz renders waiting on the global render lock (excludes the render in progress)."})
    (prometheus/counter :metabase-static-viz/sandbox-limit-hits

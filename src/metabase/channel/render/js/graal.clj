@@ -220,7 +220,7 @@
   "Atom holding `{:engine <Engine>, :refs <live context count>}`, or nil when no context is live. Guarded
   by [[engine-lock]]. The single UNTRUSTED isolate `Engine` is shared by every context, builtin or plugin:
   created with the first context ([[acquire-untrusted-engine!]]) and closed with the last
-  ([[release-untrusted-engine!]]), so once the builtin pool idle-shrinks and no plugin render is running, the
+  ([[release-untrusted-engine!]]), so once the builtin pool and [[engine-keepalive-pool]] idle-shrink, the
   isolate's native heap (up to [[max-isolate-memory]]) is freed instead of pinned for the process lifetime. GraalVM reclaims neither
   engine nor contexts on GC, so the last release must close the engine explicitly to get the memory back."
   (atom nil))
@@ -328,6 +328,15 @@
                       destroy-untrusted-context!
                       {:max-size 1, :idle-minutes 10}))
 
+(def ^:private ^Pool engine-keepalive-pool
+  "Pool of one ref on the shared engine, held by each fresh-context render ([[do-with-fresh-context]]) so the engine
+  and its code cache outlive the render's own context. Without it, when the builtin pool is empty, every plugin
+  render would create and close the engine and cold-parse the slim bundle (~770ms vs ~280ms warm). Freed 1–2 idle
+  minutes after the last such render."
+  (u.pool/create-pool acquire-untrusted-engine!
+                      (fn [_engine] (release-untrusted-engine!))
+                      {:max-size 1, :idle-minutes 1}))
+
 (def ^:private render-lock
   "Serializes *all* static-viz rendering — builtin or plugin, at most one render at a time — so only one
   context allocates its peak heap at a time, which is what lets [[max-isolate-memory]] sit as low as it
@@ -384,19 +393,24 @@
 
 (defn- do-with-fresh-context
   "Generate a context pre-loaded with the bundle at `bundle-path`, run `f` with it under a fresh
-  [[max-cpu-time]] budget, and close it. `label` only tags log messages and metrics."
+  [[max-cpu-time]] budget, and close it. Holds the [[engine-keepalive-pool]] ref throughout, so the engine survives
+  the context. `label` only tags log messages and metrics."
   [bundle-path label f]
-  (let [^Context context (generate-untrusted-context! bundle-path)]
+  (let [engine-ref (.acquire engine-keepalive-pool pool-key)]
     (try
-      ;; generating the context spent CPU time parsing the bundle; give the render its whole budget
-      (.resetLimits context)
-      (f context)
-      (catch PolyglotException e
-        (when (sandbox-limit-hit? e)
-          (record-sandbox-limit-hit! label e))
-        (throw e))
+      (let [^Context context (generate-untrusted-context! bundle-path)]
+        (try
+          ;; generating the context spent CPU time parsing the bundle; give the render its whole budget
+          (.resetLimits context)
+          (f context)
+          (catch PolyglotException e
+            (when (sandbox-limit-hit? e)
+              (record-sandbox-limit-hit! label e))
+            (throw e))
+          (finally
+            (destroy-untrusted-context! context))))
       (finally
-        (destroy-untrusted-context! context)))))
+        (.release engine-keepalive-pool pool-key engine-ref)))))
 
 (defn- do-with-render-lock
   "Call `thunk` under the global [[render-lock]], recording queueing metrics under `label`."
