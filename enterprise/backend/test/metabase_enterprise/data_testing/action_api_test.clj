@@ -234,8 +234,8 @@
                                                (mt/user-http-request :rasta :delete 403 path)))
                                            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                                                          :perms/create-queries :query-builder}
-                                             (testing "no native queries on the action's database: 403 on run"
-                                               (mt/user-http-request :rasta :post 403 (str path "/run"))
+                                             (testing "no native queries on the action's database: get and run"
+                                               (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
                                                (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))))
                                            (finally
                                              (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id))))))))))))

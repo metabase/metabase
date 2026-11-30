@@ -326,9 +326,10 @@
                      (testing "the newest runs of the tests are read at once"
                        (hydration :last_run 1)
                        (is (= (hydration :last_run 2) (hydration :last_run 6))))
-                     (testing "the statements of `:can_read`, beyond loading the subjects and their own checks"
-                       (beyond-own :can_read 1)
-                       (is (= (beyond-own :can_read 2) (beyond-own :can_read 6)))))))))))))))
+                     (doseq [k [:can_read :can_write :can_query]]
+                       (testing (str "the statements of " k ", beyond loading the subjects and their own checks")
+                         (beyond-own k 1)
+                         (is (= (beyond-own k 2) (beyond-own k 6))))))))))))))))
 
 (defn- other-inputs
   "Inputs that differ from those of a test made with no inputs."
@@ -405,7 +406,7 @@
                          (answers :crowberto false :no))))
                 (testing "a user who reads the action and has native queries: read and run, since only a superuser edits an action"
                   (is (= (only :read :run) (answers :rasta true :query-builder-and-native))))
-                (testing "a user who reads the action, without native queries: read"
-                  (is (= (only :read) (answers :rasta true :query-builder))))
+                (testing "a user who reads the action, without native queries: read and run"
+                  (is (= (only :read :run) (answers :rasta true :query-builder))))
                 (testing "native queries without access to the action: nothing"
                   (is (= (only) (answers :rasta false :query-builder-and-native))))))))))))
