@@ -232,7 +232,8 @@
 
   Nil when they may not, and `::unchecked` when the check could not be made at all - a query that
   will not normalize, permissions that will not calculate. That is not a denial, so the caller
-  still renders the query, just without resolving anything in it. Normalizing is the first thing
+  still renders the query, just without resolving anything in it. The exception is
+  [[card-sources-accessible?]]: when it cannot be made, the result is nil. Normalizing is the first thing
   the check does, so the result comes back rather than leaving the export to repeat it."
   [audited? resolved]
   (try
@@ -253,7 +254,16 @@
                      ;; the run check clears a query on a saved question on the card read alone, but the query
                      ;; processor also checks the expanded query. Skip the extra preprocess for a query that reads
                      ;; no saved question.
-                     (or (empty? card) (card-sources-accessible? normalized)))
+                     (or (empty? card)
+                         ;; only this check clears what is under a saved question, so here a check that cannot be
+                         ;; made is a refusal, not an unchecked query: the query processor refuses an inactive table
+                         ;; under the card before it checks any permission
+                         (try
+                           (card-sources-accessible? normalized)
+                           (catch Exception e
+                             (log/debugf "Withholding a query whose saved-question sources could not be checked: %s"
+                                         (ex-message e))
+                             false))))
             normalized))))
     (catch Exception e
       (log/debugf "Rendering a query unresolved, since it could not be permission-checked: %s"
@@ -278,7 +288,8 @@
   "How the caller should render `query`, or nil when the current user may not see it at all.
   Run permission is the rule: reading the database is not enough, and a saved question the user
   can read authorizes a query over a database they cannot query. A query on a saved question must
-  still pass the query processor's own permission check on the expanded query. With `audited?` the saved-question
+  still pass the query processor's own permission check on the expanded query, and is refused when that check
+  cannot be made, for example over an inactive table. With `audited?` the saved-question
   refusals are audited, for client-supplied queries where the ids are the caller's own.
 
   Three shapes come back, because a check that was never needed and a check that could not be made
