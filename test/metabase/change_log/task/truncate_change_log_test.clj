@@ -30,14 +30,13 @@
 
 (deftest truncate-job-sweeps-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
-    (mt/with-model-cleanup [:model/ChangeLog]
-      (let [old-row     (fn [] (t2/insert-returning-pk! :model/ChangeLog {:table_name "test_table" :row_id 1 :action "update"
-                                                                          :created_at (t/minus (t/offset-date-time) (t/days 31))}))
-            in-worktree #(mdb/with-worktree-scope worktree-id (%))
-            main-id     (old-row)
-            worktree-id (in-worktree old-row)]
-        (task.tu/execute-job! (TruncateChangeLog.))
-        (testing "old entry of main app is deleted"
-          (is (not (t2/exists? :model/ChangeLog :id main-id))))
-        (testing "old entry of worktree is deleted"
-          (is (not (in-worktree #(t2/exists? :model/ChangeLog :id worktree-id)))))))))
+    (let [old-row {:table_name "test_table" :row_id 1 :action "update"
+                   :created_at (t/minus (t/offset-date-time) (t/days 31))}]
+      (mt/with-temp [:model/ChangeLog {main-row-id :id} old-row]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/ChangeLog {worktree-row-id :id} old-row]
+            (task.tu/execute-job! (TruncateChangeLog.))
+            (testing "old entry of main app is deleted"
+              (is (not (mdb/with-default-worktree-scope (t2/exists? :model/ChangeLog :id main-row-id)))))
+            (testing "old entry of worktree is deleted"
+              (is (not (t2/exists? :model/ChangeLog :id worktree-row-id))))))))))

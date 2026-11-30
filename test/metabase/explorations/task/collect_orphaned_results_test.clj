@@ -187,15 +187,13 @@
 
 (deftest collects-blobs-of-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
-    (let [[live orphan] (mdb/with-worktree-scope worktree-id
-                          (let [{:keys [query-id]} (exploration-with-query!)
-                                live               (blob!)]
-                            (t2/insert! :model/ExplorationQueryResult {:exploration_query_id query-id :stored_result_id live})
-                            [live (blob!)]))
-          exists?       (fn [id] (mdb/with-worktree-scope worktree-id
-                                   (t2/exists? :model/StoredResult :id id)))]
-      (task.tu/execute-job! (CollectOrphanedExplorationResults.))
-      (testing "blob worktree exploration reaches is kept"
-        (is (true? (exists? live))))
-      (testing "unreferenced blob of worktree is collected"
-        (is (false? (exists? orphan)))))))
+    (mdb/with-worktree-scope worktree-id
+      (let [{:keys [query-id]} (exploration-with-query!)
+            live               (blob!)
+            orphan             (blob!)]
+        (mt/with-temp [:model/ExplorationQueryResult _ {:exploration_query_id query-id :stored_result_id live}]
+          (task.tu/execute-job! (CollectOrphanedExplorationResults.))
+          (testing "blob worktree exploration reaches is kept"
+            (is (t2/exists? :model/StoredResult :id live)))
+          (testing "unreferenced blob of worktree is collected"
+            (is (not (t2/exists? :model/StoredResult :id orphan)))))))))

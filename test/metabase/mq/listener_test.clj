@@ -2,11 +2,13 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.mq.core :as mq]
    [metabase.mq.listener :as listener]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.mq.test-util :as mq.tu]
-   [metabase.remote-sync.worktree-test-util :as worktree.tu])
+   [metabase.test :as mt]
+   [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
 
@@ -128,16 +130,19 @@
   (swap! worktree-scopes into (map (fn [message] [message (mdb/worktree-id)])) messages))
 
 (deftest listener-runs-in-worktree-of-publisher-test
-  (worktree.tu/with-worktree [worktree-id]
-    (reset! worktree-scopes [])
-    (mq.tu/with-test-mq [ctx]
-      (mdb/with-worktree-scope worktree-id
-        (mq/with-queue :queue/listener-worktree-test [q]
-          (mq/put q "from worktree")))
-      (mdb/with-all-worktrees-scope
-        (mq/with-queue :queue/listener-worktree-test [q]
-          (mq/put q "from every worktree")))
-      (mq.tu/eventually! ctx #(= 2 (count @worktree-scopes)) 5000)
-      (is (= #{["from worktree" worktree-id]
-               ["from every worktree" mdb/default-worktree-id]}
-             (set @worktree-scopes))))))
+  (when config/ee-available?
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "test-branch"})]
+          (reset! worktree-scopes [])
+          (mq.tu/with-test-mq [ctx]
+            (mdb/with-worktree-scope worktree-id
+              (mq/with-queue :queue/listener-worktree-test [q]
+                (mq/put q "from worktree")))
+            (mdb/with-all-worktrees-scope
+              (mq/with-queue :queue/listener-worktree-test [q]
+                (mq/put q "from every worktree")))
+            (mq.tu/eventually! ctx #(= 2 (count @worktree-scopes)) 5000)
+            (is (= #{["from worktree" worktree-id]
+                     ["from every worktree" mdb/default-worktree-id]}
+                   (set @worktree-scopes)))))))))

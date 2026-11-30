@@ -51,18 +51,19 @@
 
 (deftest ^:synchronized cleanup-sweeps-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
-    (let [old-task (fn [] (assoc (tht/make-10-millis-task (t/minus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::old)))
-          new-task (fn [] (assoc (tht/make-10-millis-task (t/plus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::new)))
-          in-worktree #(mdb/with-worktree-scope worktree-id (%))]
-      (mt/with-temp [:model/TaskHistory {main-old :id} (old-task)
-                     :model/TaskHistory {main-new :id} (new-task)]
-        (let [[worktree-old worktree-new] (in-worktree #(vector (t2/insert-returning-pk! :model/TaskHistory (old-task))
-                                                                (t2/insert-returning-pk! :model/TaskHistory (new-task))))]
-          (with-redefs [cleanup-task/history-rows-to-keep 1]
-            (task.tu/execute-job! (TaskHistoryCleanup.)))
-          (testing "older rows of main app are deleted and newest is kept"
-            (is (not (t2/exists? :model/TaskHistory :id main-old)))
-            (is (t2/exists? :model/TaskHistory :id main-new)))
-          (testing "older rows of worktree are deleted and newest is kept"
-            (in-worktree #(is (not (t2/exists? :model/TaskHistory :id worktree-old))))
-            (in-worktree #(is (t2/exists? :model/TaskHistory :id worktree-new)))))))))
+    (let [old-task (assoc (tht/make-10-millis-task (t/minus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::old))
+          new-task (assoc (tht/make-10-millis-task (t/plus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::new))]
+      (mt/with-temp [:model/TaskHistory {main-old :id} old-task
+                     :model/TaskHistory {main-new :id} new-task]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/TaskHistory {worktree-old :id} old-task
+                         :model/TaskHistory {worktree-new :id} new-task]
+            (with-redefs [cleanup-task/history-rows-to-keep 1]
+              (task.tu/execute-job! (TaskHistoryCleanup.)))
+            (testing "older rows of main app are deleted and newest is kept"
+              (mdb/with-default-worktree-scope
+                (is (not (t2/exists? :model/TaskHistory :id main-old)))
+                (is (t2/exists? :model/TaskHistory :id main-new))))
+            (testing "older rows of worktree are deleted and newest is kept"
+              (is (not (t2/exists? :model/TaskHistory :id worktree-old)))
+              (is (t2/exists? :model/TaskHistory :id worktree-new)))))))))

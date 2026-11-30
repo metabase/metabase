@@ -102,28 +102,26 @@
     (worktree.tu/with-worktree [worktree-id]
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing :remote-sync}
         (mdb/with-worktree-scope worktree-id
-          (with-people-transform
-            (fn [schema table transform-id]
-              (let [opts    (worktree.tu/worktree-request-options worktree-id)
-                    created (mt/user-http-request :crowberto :post 200 "ee/transform-test" opts
-                                                  {:transform_id transform-id
-                                                   :name         "Worktree test"
-                                                   :inputs       [{:table  {:schema schema :name table}
-                                                                   :format "sql"
-                                                                   :sql    "SELECT 1 AS id, 'abc' AS name"}]
-                                                   :expectations [{:type "empty"
-                                                                   :name "no null ids"
-                                                                   :sql  (str "SELECT * FROM " schema
-                                                                              ".people_summary WHERE id IS NULL")}]})]
-                (try
+          (mt/with-model-cleanup [:model/TransformTest]
+            (with-people-transform
+              (fn [schema table transform-id]
+                (let [opts    (worktree.tu/worktree-request-options worktree-id)
+                      created (mt/user-http-request :crowberto :post 200 "ee/transform-test" opts
+                                                    {:transform_id transform-id
+                                                     :name         "Worktree test"
+                                                     :inputs       [{:table  {:schema schema :name table}
+                                                                     :format "sql"
+                                                                     :sql    "SELECT 1 AS id, 'abc' AS name"}]
+                                                     :expectations [{:type "empty"
+                                                                     :name "no null ids"
+                                                                     :sql  (str "SELECT * FROM " schema
+                                                                                ".people_summary WHERE id IS NULL")}]})]
                   (testing "transform test runs in worktree"
                     (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
                                                                    (format "ee/transform-test/%d/run" (:id created))
                                                                    opts)))))
                   (testing "run is recorded in worktree"
-                    (is (t2/exists? :model/DataTestRun :test_type :transform :test_id (:id created))))
-                  (finally
-                    (t2/delete! :model/TransformTest :id (:id created))))))))))))
+                    (is (t2/exists? :model/DataTestRun :test_type :transform :test_id (:id created)))))))))))))
 
 (deftest run-refusal-test
   (testing "a non-200 from the run endpoint means nothing ran"
