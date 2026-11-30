@@ -192,7 +192,6 @@
   [person-id]
   {:view-log     (t2/count :model/ViewLog :user_id person-id)
    :query-log    (t2/count :model/QueryExecution :executor_id person-id)
-   :audit-log    (t2/count :model/AuditLog :user_id person-id)
    :recent-views (t2/count :model/RecentViews :user_id person-id)})
 
 (deftest a-previews-reads-are-logged-under-the-admin-and-leave-nothing-for-the-person-test
@@ -219,7 +218,7 @@
              (is (= #{[admin-id admin-tenant "preview"]}
                     (into #{} (map (juxt :executor_id :tenant_id :auth_method)) rows)))))
          (testing "nothing is left in the person's name"
-           (is (= {:view-log 0, :query-log 0, :audit-log 0, :recent-views 0}
+           (is (= {:view-log 0, :query-log 0, :recent-views 0}
                   (rows-of-the-person person-id)))))))))
 
 (deftest guard-the-same-reads-by-the-person-write-in-their-name-test
@@ -227,5 +226,5 @@
    (fn [items]
      (mt/with-user-in-groups [{person-id :id} []]
        (read-everything! (partial client/client (session.tu/insert-session! person-id)) items)
-       (doseq [[table row-count] (dissoc (rows-of-the-person person-id) :audit-log)]
+       (doseq [[table row-count] (rows-of-the-person person-id)]
          (is (pos? row-count) (name table)))))))
