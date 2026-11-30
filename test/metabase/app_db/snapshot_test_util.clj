@@ -107,6 +107,17 @@
   [version flavor]
   (format "%s/%s.sql" version (str/replace (name flavor) "-" "_")))
 
+(defn pin
+  "The SHA-256 that `test_resources/app_db_snapshots/SHA256SUMS` pins for the SQL of `version` and `flavor`, or nil
+  when it pins none. It reads only the classpath, so it needs no network."
+  [version flavor]
+  (let [path (sql-path version flavor)]
+    (some (fn [line]
+            (let [[digest pinned-path] (str/split (str/trim line) #"\s+" 2)]
+              (when (= path pinned-path)
+                digest)))
+          (str/split-lines (slurp (io/resource "app_db_snapshots/SHA256SUMS"))))))
+
 (defn- fetch-script
   "The fetch script, found from the pins on the classpath so it does not depend on the working directory."
   ^java.io.File []

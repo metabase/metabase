@@ -309,6 +309,21 @@
 
 ;;; --------------------------------------------------- the tests ---------------------------------------------------
 
+(defn- is-pinned
+  "Fail unless SHA256SUMS pins the SQL of `version` and `flavor`. Without a pin, tests cannot fetch the snapshot and
+  would skip it."
+  [version flavor]
+  (is (some? (snapshot/pin version flavor))
+      (format "test_resources/app_db_snapshots/SHA256SUMS should pin %s, since its meta.edn has a :generated-at"
+              (snapshot/sql-path version flavor))))
+
+(deftest every-published-snapshot-is-pinned-test
+  (testing "SHA256SUMS pins every flavor of every published snapshot"
+    (is (seq snapshot/snapshot-versions))
+    (doseq [version snapshot/snapshot-versions
+            flavor  (sort snapshot/flavors)]
+      (is-pinned version flavor))))
+
 (deftest snapshot-loads-cleanly-test
   (testing "the pinned snapshot loads into an empty app DB and leaves the changelog where its metadata says"
     (mt/test-drivers #{:h2 :mysql :postgres}
@@ -317,6 +332,7 @@
         (testing version
           (impl/with-temp-empty-app-db [conn driver]
             (let [flavor (snapshot/flavor conn driver)]
+              (is-pinned version flavor)
               (when (snapshot/loadable? conn driver version)
                 (snapshot/load-snapshot! conn driver version)
                 (let [changesets (snapshot/changesets conn)
@@ -378,6 +394,8 @@
                       :let    [{flavor :flavor, snapshot-ms :ms, from-snapshot :fingerprint}
                                (impl/with-temp-empty-app-db [conn driver]
                                  (migrate-from-snapshot! conn driver version))]]
+                (testing (format "snapshot %s" version)
+                  (is-pinned version flavor))
                 (when from-snapshot
                   (let [{full-ms :ms, from-scratch :fingerprint} @scratch]
                     (log-timings! flavor version full-ms snapshot-ms)
