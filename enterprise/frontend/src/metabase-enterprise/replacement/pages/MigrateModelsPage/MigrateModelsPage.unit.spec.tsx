@@ -6,9 +6,11 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
+  setupListGraphNodeDependentsEndpoint,
   setupListSourceReplacementRunsEndpoint,
   setupListTransformTagsEndpoint,
   setupReplaceModelWithTransformEndpoint,
+  setupSearchEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -77,25 +79,16 @@ function createModelSearchResult(card: Card, database: Database) {
 }
 
 function setup() {
-  fetchMock.get("path:/api/search", (call) => {
-    const params = new URL(call.url).searchParams;
-    const isModelMigrationSearch =
-      params.get("context") === "model-migration" &&
-      params.getAll("models").includes("dataset");
-    const data = isModelMigrationSearch
-      ? [
-          createModelSearchResult(SAMPLE_DB_MODEL, SAMPLE_DATABASE),
-          createModelSearchResult(TARGET_MODEL, WRITABLE_DATABASE),
-        ]
-      : [];
-    return { data, total: data.length, models: ["dataset"] };
-  });
+  setupSearchEndpoints([
+    createModelSearchResult(SAMPLE_DB_MODEL, SAMPLE_DATABASE),
+    createModelSearchResult(TARGET_MODEL, WRITABLE_DATABASE),
+  ]);
   setupCardEndpoints(SAMPLE_DB_MODEL);
   setupCardEndpoints(TARGET_MODEL);
   setupDatabaseEndpoints(SAMPLE_DATABASE);
   setupDatabaseEndpoints(WRITABLE_DATABASE);
   setupCollectionByIdEndpoint({ collections: [ROOT_COLLECTION] });
-  fetchMock.get("path:/api/ee/dependencies/graph/dependents", []);
+  setupListGraphNodeDependentsEndpoint([]);
   setupListSourceReplacementRunsEndpoint([]);
   setupListTransformTagsEndpoint([]);
   setupReplaceModelWithTransformEndpoint();

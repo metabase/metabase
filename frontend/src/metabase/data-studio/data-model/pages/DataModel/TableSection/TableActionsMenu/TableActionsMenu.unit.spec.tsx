@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  setupListGraphNodeDependentsEndpoint,
   setupListSourceReplacementRunsEndpoint,
   setupTableEndpoints,
   setupTablesBulkEndpoints,
@@ -132,7 +133,7 @@ describe("TableActionsMenu", () => {
       db: createMockDatabase(),
     });
     setupTableEndpoints(table);
-    fetchMock.get("path:/api/ee/dependencies/graph/dependents", []);
+    setupListGraphNodeDependentsEndpoint([]);
     setup({ table, isAdmin: true });
 
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));

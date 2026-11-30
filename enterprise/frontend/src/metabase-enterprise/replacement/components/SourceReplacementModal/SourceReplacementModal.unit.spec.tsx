@@ -4,11 +4,13 @@ import fetchMock from "fetch-mock";
 import {
   getLastCheckReplaceSourceRequest,
   getLastReplaceSourceRequest,
+  setupCardEndpoints,
   setupCheckReplaceSourceEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupListGraphNodeDependentsEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupReplaceSourceEndpoint,
   setupSearchEndpoints,
@@ -206,7 +208,7 @@ function setup({ dependents = DEPENDENTS, sourceErrors = [] }: SetupOpts = {}) {
   [SOURCE_TABLE, ...TARGET_TABLES].forEach((table) =>
     setupTableEndpoints(table),
   );
-  fetchMock.get(`path:/api/card/${QUESTION_ON_SOURCE.id}`, QUESTION_ON_SOURCE);
+  setupCardEndpoints(QUESTION_ON_SOURCE);
   setupSearchEndpoints(
     TARGET_TABLES.map((table) =>
       createMockSearchResult({
@@ -222,14 +224,7 @@ function setup({ dependents = DEPENDENTS, sourceErrors = [] }: SetupOpts = {}) {
     ),
   );
 
-  fetchMock.get("path:/api/ee/dependencies/graph/dependents", (call) => {
-    const params = new URL(call.url).searchParams;
-    const isSource =
-      params.get("id") === String(SOURCE_TABLE.id) &&
-      params.get("type") === "table";
-    return isSource ? dependents : [];
-  });
-
+  setupListGraphNodeDependentsEndpoint(dependents);
   setupCheckReplaceSourceEndpoint((request) => {
     const isSource =
       request.source_entity_id === SOURCE_TABLE.id &&
@@ -443,6 +438,9 @@ describe("SourceReplacementModal", () => {
       }),
     );
     expect(await within(modal).findByText("Q2 filtered")).toBeInTheDocument();
+    expect(getDependentsRequestParams()).toEqual([
+      { id: String(SOURCE_TABLE.id), type: "table" },
+    ]);
 
     await userEvent.click(
       within(modal).getByRole("button", {
