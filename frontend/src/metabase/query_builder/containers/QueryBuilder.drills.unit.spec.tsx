@@ -561,6 +561,11 @@ describe("QueryBuilder > drills", () => {
       ).toBeInTheDocument();
       await waitForRun(expectedBody);
       expect(await screen.findByText("Showing 2 rows")).toBeInTheDocument();
+      // the row without a date is gone, and the second row has a date
+      expect(screen.queryByText("117.03")).not.toBeInTheDocument();
+      expect(
+        screen.getByText("September 6, 2027, 2:18 PM"),
+      ).toBeInTheDocument();
     });
 
     it.each([
