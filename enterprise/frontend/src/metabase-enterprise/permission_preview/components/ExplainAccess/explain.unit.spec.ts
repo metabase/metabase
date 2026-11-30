@@ -5,11 +5,16 @@ import type {
 
 import {
   type TableStatus,
+  getCollectionName,
   getTableProblemNotes,
   getTableStatus,
+  getVerdict,
 } from "./explain";
 import {
+  GROUP_TARGET,
+  USER_TARGET,
   createAnswer,
+  createCollection,
   createImpersonation,
   createSandbox,
   createTable,
@@ -107,7 +112,7 @@ describe("getTableProblemNotes", () => {
             },
           ],
         },
-        "Sandy Sales",
+        USER_TARGET,
       ),
     ).toEqual([
       "Sales and Support both set row and column security on Orders. Keep one policy, or give one of the groups Can view on Orders.",
@@ -128,7 +133,7 @@ describe("getTableProblemNotes", () => {
             },
           ],
         },
-        "Sandy Sales",
+        USER_TARGET,
       ),
     ).toEqual([
       "Row and column security from Sales and connection impersonation from Support both apply on Sample Database. Keep one of the two policies.",
@@ -147,7 +152,7 @@ describe("getTableProblemNotes", () => {
             { type: "missing-attribute", attribute: "db_role", "db-id": 1 },
           ],
         },
-        "Sandy Sales",
+        USER_TARGET,
       ),
     ).toEqual([
       "Sales needs the attribute db_role, which Sandy Sales doesn't have. Set it on Sandy Sales in Admin › People, or in their sign-in provider.",
@@ -167,7 +172,7 @@ describe("getTableProblemNotes", () => {
             },
           ],
         },
-        "Sandy Sales",
+        USER_TARGET,
       ),
     ).toEqual(["Invalid role: Sales Reader"]);
   });
@@ -194,10 +199,106 @@ describe("getTableProblemNotes", () => {
             { type: "missing-attribute", attribute: "state", "table-id": 1 },
           ],
         },
-        "Sandy Sales",
+        USER_TARGET,
       ),
     ).toEqual([
       "Sales needs the attributes region and state, which Sandy Sales doesn't have. Set them on Sandy Sales in Admin › People, or in their sign-in provider.",
     ]);
+  });
+
+  it("asks for a value picked in the preview when a group preview lacks one another group's rule needs", () => {
+    expect(
+      getTableProblemNotes(
+        createTable(),
+        {
+          impersonations: [
+            createImpersonation({
+              "group-id": 10,
+              "group-name": "Support",
+              value: null,
+              "missing?": true,
+            }),
+          ],
+          problems: [
+            { type: "missing-attribute", attribute: "db_role", "db-id": 1 },
+          ],
+        },
+        GROUP_TARGET,
+      ),
+    ).toEqual([
+      "Members of Sales need the attribute db_role (rule set by Support). Pick a value for it in the preview to see their view.",
+    ]);
+  });
+});
+
+describe("getVerdict", () => {
+  it.each<{
+    case: string;
+    read: Partial<PermissionDebugAnswer>;
+    query: Partial<PermissionDebugAnswer>;
+    text: string;
+  }>([
+    {
+      case: "can't open it",
+      read: { decision: "denied" },
+      query: {},
+      text: "A member of Sales can't open this question.",
+    },
+    {
+      case: "gets failing queries",
+      read: {},
+      query: { outcome: "broken" },
+      text: "Queries fail for a member of Sales.",
+    },
+    {
+      case: "can't see its results",
+      read: {},
+      query: { decision: "denied" },
+      text: "A member of Sales can open this question but can't see its results.",
+    },
+    {
+      case: "can see it",
+      read: {},
+      query: {},
+      text: "A member of Sales can see this question.",
+    },
+  ])(
+    "says that a member of the previewed group $case",
+    ({ read, query, text }) => {
+      expect(
+        getVerdict(GROUP_TARGET, {
+          read: createAnswer(read),
+          query: createAnswer(query),
+        }).text,
+      ).toBe(text);
+    },
+  );
+});
+
+describe("getCollectionName", () => {
+  it("calls the previewed person's own personal collection theirs", () => {
+    expect(
+      getCollectionName(
+        createCollection({
+          name: "Sandy Sales's Personal Collection",
+          "personal?": true,
+          "by-rule": true,
+        }),
+        USER_TARGET,
+      ),
+    ).toBe("Sandy Sales's personal collection");
+  });
+
+  it("keeps the name of someone else's personal collection", () => {
+    expect(
+      getCollectionName(
+        createCollection({
+          name: "Tina Tenant's Personal Collection",
+          "personal?": true,
+          value: "none",
+        }),
+        USER_TARGET,
+      ),
+    ).toBe("Tina Tenant's Personal Collection");
   });
 });

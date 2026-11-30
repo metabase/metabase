@@ -7,7 +7,7 @@ import type {
   CollectionPermissionsGraph,
 } from "metabase-types/api";
 
-const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
+const { ORDERS, ORDERS_ID, PEOPLE, PEOPLE_ID } = SAMPLE_DATABASE;
 const { ALL_USERS_GROUP, COLLECTION_GROUP } = USER_GROUPS;
 
 const START_PREVIEW_PATH = "/api/ee/permission_debug/preview/session";
@@ -135,13 +135,20 @@ describe("scenarios > admin > permissions > preview access", () => {
     leavePreviewAccessTab();
   });
 
-  it("previews a group, with the rows that the picked attribute value allows", () => {
+  it("previews a group, and explains a question with the rows that the picked attribute value allows", () => {
     H.blockUserGroupPermissions(ALL_USERS_GROUP);
     cy.sandboxTable({
       table_id: ORDERS_ID,
       group_id: COLLECTION_GROUP,
       attribute_remappings: {
         user_id: ["dimension", ["field", ORDERS.USER_ID, null]],
+      },
+    });
+    cy.sandboxTable({
+      table_id: PEOPLE_ID,
+      group_id: COLLECTION_GROUP,
+      attribute_remappings: {
+        state: ["dimension", ["field", PEOPLE.STATE, null]],
       },
     });
     H.createCollection({ name: "Shared reports" }).then(({ body }) => {
@@ -162,7 +169,21 @@ describe("scenarios > admin > permissions > preview access", () => {
       "Previewing as a member of collection",
     );
 
+    cy.findByRole("button", { name: "state: No value" }).should("be.visible");
+
     cy.get("@questionId").then((id) => openInAddressBox(`/question/${id}`));
+
+    cy.log("Only the chip the open question reads stays");
+    cy.findByRole("button", { name: "state: No value" }).should("not.exist");
+    cy.findByRole("button", { name: "Explain access" }).click();
+    cy.findByRole("complementary", { name: "Explain access" }).within(() => {
+      cy.findByText("Queries fail for a member of collection.").should(
+        "be.visible",
+      );
+      cy.findByText(
+        "Members of collection need the attribute user_id (rule set by collection). Pick a value for it in the preview to see their view.",
+      ).should("be.visible");
+    });
 
     cy.findByRole("button", { name: "user_id: No value" }).click();
     cy.findByRole("textbox", { name: "user_id" }).type("1{enter}");
@@ -175,6 +196,13 @@ describe("scenarios > admin > permissions > preview access", () => {
       previewFrameBody(`question/${id}`, "collection")
         .findByTestId("scalar-value")
         .should("have.text", "11");
+    });
+    cy.findByRole("complementary", { name: "Explain access" }).within(() => {
+      cy.findByText("A member of collection can see this question.").should(
+        "be.visible",
+      );
+      cy.findByText("as a member of collection").should("be.visible");
+      cy.findByText("Rows filtered").should("be.visible");
     });
 
     leavePreviewAccessTab();

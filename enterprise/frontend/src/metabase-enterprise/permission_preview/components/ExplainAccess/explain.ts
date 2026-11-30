@@ -9,6 +9,8 @@ import type {
   PermissionDebugTable,
 } from "metabase-types/api";
 
+import type { PreviewTarget } from "../types";
+
 export type TableStatus = "blocked" | "cant-load" | "filtered" | "full-access";
 
 export type Verdict = {
@@ -23,24 +25,43 @@ export type QuestionAnswers = {
 };
 
 export function getVerdict(
-  userName: string,
+  target: PreviewTarget,
   { read, query }: QuestionAnswers,
 ): Verdict {
+  const sentences = getVerdictSentences(target);
+
   if (read.decision === "denied") {
-    return { kind: "error", text: t`${userName} can't open this question.` };
+    return { kind: "error", text: sentences.cannotOpen };
   }
   if (query.outcome === "broken") {
-    return { kind: "warning", text: t`Queries fail for ${userName}.` };
+    return { kind: "warning", text: sentences.queriesFail };
   }
   if (query.decision === "denied") {
-    return {
-      kind: "warning",
-      text: t`${userName} can open this question but can't see its results.`,
-    };
+    return { kind: "warning", text: sentences.cannotSeeResults };
   }
   return {
     kind: query.outcome === "reshaped" ? "filtered" : "success",
-    text: t`${userName} can see this question.`,
+    text: sentences.canSee,
+  };
+}
+
+// Whole sentences per kind: a translator can't fit a name phrase into a shared one
+function getVerdictSentences(target: PreviewTarget) {
+  if (target.kind === "group") {
+    const group = target.group.name;
+    return {
+      cannotOpen: t`A member of ${group} can't open this question.`,
+      queriesFail: t`Queries fail for a member of ${group}.`,
+      cannotSeeResults: t`A member of ${group} can open this question but can't see its results.`,
+      canSee: t`A member of ${group} can see this question.`,
+    };
+  }
+  const userName = target.user.common_name;
+  return {
+    cannotOpen: t`${userName} can't open this question.`,
+    queriesFail: t`Queries fail for ${userName}.`,
+    cannotSeeResults: t`${userName} can open this question but can't see its results.`,
+    canSee: t`${userName} can see this question.`,
   };
 }
 
@@ -130,13 +151,13 @@ function getTableProblems(
 export function getTableProblemNotes(
   table: PermissionDebugTable,
   reasons: PermissionDebugReasons,
-  userName: string,
+  target: PreviewTarget,
 ) {
   const problems = getTableProblems(table, reasons);
   const causeNotes = problems.flatMap((problem) =>
     getCauseNote(problem, table),
   );
-  const missing = getMissingAttributesNote(problems, table, reasons, userName);
+  const missing = getMissingAttributesNote(problems, table, reasons, target);
   return missing ? [...causeNotes, missing] : causeNotes;
 }
 
@@ -178,7 +199,7 @@ function getMissingAttributesNote(
   problems: PermissionDebugProblem[],
   table: PermissionDebugTable,
   reasons: PermissionDebugReasons,
-  userName: string,
+  target: PreviewTarget,
 ) {
   const attributesByGroup = new Map<string, Set<string>>();
   problems.forEach((problem) => {
@@ -206,23 +227,52 @@ function getMissingAttributesNote(
   if (attributesByGroup.size === 0) {
     return null;
   }
-  const sentences = Array.from(attributesByGroup, ([group, attributes]) => {
-    const list = formatList([...attributes]);
-    return ngettext(
-      msgid`${group} needs the attribute ${list}, which ${userName} doesn't have.`,
-      `${group} needs the attributes ${list}, which ${userName} doesn't have.`,
-      attributes.size,
-    );
-  });
+  const sentences = Array.from(attributesByGroup, ([group, attributes]) =>
+    getMissingSentence(target, group, [...attributes]),
+  );
   const attributeCount = new Set(
     Array.from(attributesByGroup.values()).flatMap((names) => [...names]),
   ).size;
-  const fix = ngettext(
+  return `${sentences.join(" ")} ${getMissingFix(target, attributeCount)}`;
+}
+
+function getMissingSentence(
+  target: PreviewTarget,
+  ruleGroup: string,
+  attributes: string[],
+) {
+  const list = formatList(attributes);
+
+  if (target.kind === "group") {
+    const group = target.group.name;
+    return ngettext(
+      msgid`Members of ${group} need the attribute ${list} (rule set by ${ruleGroup}).`,
+      `Members of ${group} need the attributes ${list} (rule set by ${ruleGroup}).`,
+      attributes.length,
+    );
+  }
+  const userName = target.user.common_name;
+  return ngettext(
+    msgid`${ruleGroup} needs the attribute ${list}, which ${userName} doesn't have.`,
+    `${ruleGroup} needs the attributes ${list}, which ${userName} doesn't have.`,
+    attributes.length,
+  );
+}
+
+function getMissingFix(target: PreviewTarget, attributeCount: number) {
+  if (target.kind === "group") {
+    return ngettext(
+      msgid`Pick a value for it in the preview to see their view.`,
+      `Pick values for them in the preview to see their view.`,
+      attributeCount,
+    );
+  }
+  const userName = target.user.common_name;
+  return ngettext(
     msgid`Set it on ${userName} in Admin › People, or in their sign-in provider.`,
     `Set them on ${userName} in Admin › People, or in their sign-in provider.`,
     attributeCount,
   );
-  return `${sentences.join(" ")} ${fix}`;
 }
 
 /** "A", "A and B", "A, B and C": the way the design spec writes lists */
@@ -236,10 +286,13 @@ function formatList(names: string[]) {
 
 export function getCollectionName(
   collection: PermissionDebugCollection,
-  userName: string,
+  target: PreviewTarget,
 ) {
-  return collection["personal?"]
-    ? t`${userName}'s personal collection`
+  // Only their own personal collection is theirs by rule, and a group's stand-in has none
+  const isOwnPersonal = collection["personal?"] && collection["by-rule"];
+
+  return isOwnPersonal && target.kind === "user"
+    ? t`${target.user.common_name}'s personal collection`
     : collection.name;
 }
 

@@ -2,8 +2,10 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupCardEndpoints,
   setupDatabasesEndpoints,
   setupGroupsEndpoint,
+  setupPermissionDebugEndpoints,
   setupTenantEntpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
@@ -23,17 +25,25 @@ import {
 } from "metabase/embedding/permission-preview/messages";
 import { setBasename } from "metabase/utils/basename";
 import { type Deferred, defer } from "metabase/utils/promise";
+import type { PermissionDebugAnswer } from "metabase-types/api";
 import {
+  createMockCard,
   createMockDatabase,
   createMockGroup,
   createMockUser,
 } from "metabase-types/api/mocks";
 
+import {
+  createAnswer,
+  createSandbox,
+  createTable,
+} from "./ExplainAccess/fixtures";
 import { PreviewAccessPage } from "./PreviewAccessPage";
 
 const SESSION_URL = "path:/api/ee/permission_debug/preview/session";
 const END_URL = "express:/api/ee/permission_debug/preview/session/:id";
 const TEN_MINUTES_MS = 10 * 60 * 1000;
+const STAND_IN_ID = 100;
 const OWN_ORIGIN = window.location.origin;
 
 const USERS = [
@@ -63,12 +73,15 @@ interface SetupOpts {
   refusal?: { status: number; body: string };
   /** All Users alone has a security rule on `rating`, and can view a database routed by `slug` */
   hasAllUsersRules?: boolean;
+  /** The user attributes the Sales group's row and column security reads */
+  policyAttributes?: string[];
 }
 
 function setup({
   holdStart = false,
   refusal,
   hasAllUsersRules = false,
+  policyAttributes = ["region"],
 }: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
@@ -78,18 +91,21 @@ function setup({
       ? [createMockDatabase({ id: 5, router_user_attribute: "slug" })]
       : [],
   );
-  const createPolicy = (groupId: number, attribute: string) => ({
+  const createPolicy = (groupId: number, attributes: string[]) => ({
     id: groupId,
     group_id: groupId,
     table_id: 10,
     card_id: null,
-    attribute_remappings: {
-      [attribute]: ["dimension", ["field", 1, null]],
-    },
+    attribute_remappings: Object.fromEntries(
+      attributes.map((attribute) => [
+        attribute,
+        ["dimension", ["field", 1, null]],
+      ]),
+    ),
   });
   fetchMock.get("path:/api/mt/gtap", [
-    createPolicy(4, "region"),
-    ...(hasAllUsersRules ? [createPolicy(1, "rating")] : []),
+    createPolicy(4, policyAttributes),
+    ...(hasAllUsersRules ? [createPolicy(1, ["rating"])] : []),
   ]);
   fetchMock.get("path:/api/ee/advanced-permissions/impersonation", []);
   fetchMock.get("express:/api/permissions/graph/group/:id", ({ url }) => ({
@@ -100,20 +116,26 @@ function setup({
         : {},
   }));
 
-  const startHeld: Deferred<void> = defer<void>();
+  let startHeld: Deferred<void> = defer<void>();
+  let isStartHeld = holdStart;
   let previewCount = 0;
-  fetchMock.post(SESSION_URL, async () => {
-    if (holdStart) {
+  fetchMock.post(SESSION_URL, async ({ options }) => {
+    if (isStartHeld) {
       await startHeld.promise;
     }
     if (refusal) {
       return refusal;
     }
     previewCount += 1;
+    const body: unknown = JSON.parse(String(options.body));
     return {
       id: previewCount,
       token: `mbpv_token-${previewCount}`,
       expires_at: new Date(Date.now() + TEN_MINUTES_MS).toISOString(),
+      user_id:
+        typeof body === "object" && body && "user_id" in body
+          ? body.user_id
+          : STAND_IN_ID,
     };
   });
   fetchMock.delete(END_URL, 204);
@@ -125,7 +147,39 @@ function setup({
     }),
   });
 
-  return { unmount, releaseStart: () => startHeld.resolve() };
+  return {
+    unmount,
+    releaseStart: () => startHeld.resolve(),
+    holdNextStarts: () => {
+      startHeld = defer<void>();
+      isStartHeld = true;
+    },
+  };
+}
+
+/** A run check of a question over a table whose row and column security reads `region` */
+function createRegionAnswer(opts: Partial<PermissionDebugAnswer> = {}) {
+  return createAnswer({
+    reasons: {
+      tables: [
+        createTable({
+          sandboxes: [
+            createSandbox({
+              filters: [
+                {
+                  attribute: "region",
+                  value: null,
+                  column: "Orders.State",
+                  "missing?": true,
+                },
+              ],
+            }),
+          ],
+        }),
+      ],
+    },
+    ...opts,
+  });
 }
 
 async function getFrame(name: string) {
@@ -265,6 +319,11 @@ describe("PreviewAccessPage", () => {
   });
 
   it("restarts a group's preview with a picked attribute value on the open item, and drops the value when another row is picked", async () => {
+    setupPermissionDebugEndpoints({
+      "card/read": createAnswer(),
+      "card/query": createRegionAnswer(),
+      "card/download-data": createAnswer(),
+    });
     setup();
     await userEvent.click(screen.getByRole("radio", { name: "Group" }));
     await userEvent.click(await screen.findByText("Sales"));
@@ -356,6 +415,99 @@ describe("PreviewAccessPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "region: No value" }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains a group's question again, with no old answer, after a picked value restarts the preview", async () => {
+    setupCardEndpoints(createMockCard({ id: 13, name: "Orders by region" }));
+    setupPermissionDebugEndpoints({
+      "card/read": createAnswer(),
+      "card/query": createRegionAnswer({
+        decision: "denied",
+        outcome: "broken",
+      }),
+      "card/download-data": createAnswer(),
+    });
+    const { holdNextStarts, releaseStart } = setup();
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(await screen.findByText("Sales"));
+    const frame = await getFrame("Sales");
+    sendMessage(createLocationMessage("question/13"), frame.contentWindow);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Explain access" }),
+    );
+    expect(
+      await screen.findByText("Queries fail for a member of Sales."),
+    ).toBeInTheDocument();
+
+    const secondAnswer = defer<PermissionDebugAnswer>();
+    fetchMock.modifyRoute("permission-debug-card/query", {
+      response: secondAnswer.promise,
+    });
+    holdNextStarts();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "region: No value" }),
+    );
+    await userEvent.type(
+      await screen.findByLabelText("region"),
+      "north{Enter}",
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Queries fail for a member of Sales."),
+      ).not.toBeInTheDocument(),
+    );
+    releaseStart();
+    // The stand-in's id is the same, so only a dropped answer is asked for again
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/permission_debug", {
+          query: { action_type: "card/query" },
+        }),
+      ).toHaveLength(2),
+    );
+    expect(
+      screen.queryByText("Queries fail for a member of Sales."),
+    ).not.toBeInTheDocument();
+    secondAnswer.resolve(createAnswer());
+
+    expect(
+      await screen.findByText("A member of Sales can see this question."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows only the chips the open question reads, and every chip until it knows and on other items", async () => {
+    const queryAnswer = defer<PermissionDebugAnswer>();
+    setupPermissionDebugEndpoints({
+      "card/read": createAnswer(),
+      "card/query": queryAnswer.promise,
+      "card/download-data": createAnswer(),
+    });
+    setup({ policyAttributes: ["region", "plan"] });
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(await screen.findByText("Sales"));
+    const frame = await getFrame("Sales");
+    sendMessage(createLocationMessage("question/13"), frame.contentWindow);
+
+    expect(
+      await screen.findByRole("button", { name: "plan: No value" }),
+    ).toBeInTheDocument();
+    queryAnswer.resolve(createRegionAnswer());
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "plan: No value" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("button", { name: "region: No value" }),
+    ).toBeInTheDocument();
+
+    sendMessage(createLocationMessage("dashboard/3"), frame.contentWindow);
+
+    expect(
+      await screen.findByRole("button", { name: "plan: No value" }),
     ).toBeInTheDocument();
   });
 

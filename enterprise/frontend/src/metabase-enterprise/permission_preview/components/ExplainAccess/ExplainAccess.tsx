@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { useGetCardQuery } from "metabase/api";
+import { skipToken, useGetCardQuery } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { Sidesheet } from "metabase/common/components/Sidesheet";
 import {
@@ -9,14 +9,17 @@ import {
 } from "metabase/embedding/permission-preview/item";
 import { ActionIcon, Box, Flex, Icon, Stack, Title } from "metabase/ui";
 import { useGetPermissionDebugQuery } from "metabase-enterprise/api";
-import type { CardId, UserId } from "metabase-types/api";
+import type { CardId, PermissionDebugAction, UserId } from "metabase-types/api";
+
+import type { PreviewTarget } from "../types";
 
 import { ExplainAccessBody } from "./ExplainAccessBody";
 import { BodyText, ItemLine } from "./ExplainAccessParts";
 
 interface ExplainAccessProps {
-  userId: UserId;
-  userName: string;
+  target: PreviewTarget;
+  /** The person to explain: a group's stand-in, `undefined` until its preview started */
+  userId?: UserId;
   /** The item the frame shows, as `type/id` */
   item: string;
   /** Over the frame, for a window too narrow to show it beside the frame */
@@ -26,8 +29,8 @@ interface ExplainAccessProps {
 
 /** Says why the person can or can't open the question the frame shows */
 export function ExplainAccess({
+  target,
   userId,
-  userName,
   item,
   isSheet,
   onClose,
@@ -35,8 +38,8 @@ export function ExplainAccess({
   const content = (
     <ExplainAccessContent
       key={item}
+      target={target}
       userId={userId}
-      userName={userName}
       item={item}
     />
   );
@@ -81,20 +84,18 @@ export function ExplainAccess({
 
 type ExplainAccessContentProps = Pick<
   ExplainAccessProps,
-  "userId" | "userName" | "item"
+  "target" | "userId" | "item"
 >;
 
 function ExplainAccessContent({
+  target,
   userId,
-  userName,
   item,
 }: ExplainAccessContentProps) {
   const parsed = parseItem(item);
 
   if (parsed?.type === "question") {
-    return (
-      <ExplainedQuestion userId={userId} userName={userName} id={parsed.id} />
-    );
+    return <ExplainedQuestion target={target} userId={userId} id={parsed.id} />;
   }
   return (
     <BodyText c="text-secondary">
@@ -106,26 +107,20 @@ function ExplainAccessContent({
 }
 
 interface ExplainedQuestionProps {
-  userId: UserId;
-  userName: string;
+  target: PreviewTarget;
+  userId: UserId | undefined;
   id: CardId;
 }
 
-function ExplainedQuestion({ userId, userName, id }: ExplainedQuestionProps) {
+function ExplainedQuestion({ target, userId, id }: ExplainedQuestionProps) {
   const card = useGetCardQuery({ id });
-  const request = { user_id: userId, model_id: id };
-  const read = useGetPermissionDebugQuery({
-    ...request,
-    action_type: "card/read",
-  });
-  const query = useGetPermissionDebugQuery({
-    ...request,
-    action_type: "card/query",
-  });
-  const download = useGetPermissionDebugQuery({
-    ...request,
-    action_type: "card/download-data",
-  });
+  const getRequest = (actionType: PermissionDebugAction) =>
+    userId === undefined
+      ? skipToken
+      : { user_id: userId, model_id: id, action_type: actionType };
+  const read = useGetPermissionDebugQuery(getRequest("card/read"));
+  const query = useGetPermissionDebugQuery(getRequest("card/query"));
+  const download = useGetPermissionDebugQuery(getRequest("card/download-data"));
 
   const error = read.error ?? query.error ?? download.error;
   const answers = read.currentData &&
@@ -136,14 +131,14 @@ function ExplainedQuestion({ userId, userName, id }: ExplainedQuestionProps) {
 
   return (
     <Stack gap="xl">
-      <ItemLine name={card.currentData?.name ?? ""} userName={userName} />
+      <ItemLine name={card.currentData?.name ?? ""} target={target} />
       <LoadingAndErrorWrapper
         loading={!error && !(answers && download.currentData)}
         error={error ? t`Couldn't explain this access.` : null}
       >
         {answers && download.currentData && (
           <ExplainAccessBody
-            userName={userName}
+            target={target}
             answers={answers}
             download={download.currentData}
           />

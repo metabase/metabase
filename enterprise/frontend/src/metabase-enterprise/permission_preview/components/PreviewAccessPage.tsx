@@ -243,6 +243,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
         {target.kind === "group" && !refusal && (
           <AttributeBar
             group={target.group}
+            userId={session?.user_id}
+            item={item}
             values={attributes}
             onApply={onApplyAttribute}
           />
@@ -289,10 +291,11 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
           )}
         </Box>
       </Flex>
-      {target.kind === "user" && !refusal && isExplainOpen && (
+      {!refusal && isExplainOpen && (
         <ExplainAccess
-          userId={target.user.id}
-          userName={name}
+          target={target}
+          // A group's stand-in asks again after each start, which may write other attribute values
+          userId={target.kind === "user" ? target.user.id : session?.user_id}
           item={item}
           isSheet={!isWide}
           onClose={() => setIsExplainOpen(false)}

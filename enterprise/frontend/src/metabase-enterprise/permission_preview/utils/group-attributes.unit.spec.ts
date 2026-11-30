@@ -1,7 +1,18 @@
 import type { GroupTableAccessPolicy } from "metabase-types/api";
 import { createMockDatabase } from "metabase-types/api/mocks";
 
-import { getGroupAttributes, getUseDescription } from "./group-attributes";
+import {
+  createImpersonation,
+  createRoute,
+  createSandbox,
+  createTable,
+} from "../components/ExplainAccess/fixtures";
+
+import {
+  getGroupAttributes,
+  getReadAttributeNames,
+  getUseDescription,
+} from "./group-attributes";
 
 const SALES_GROUP_ID = 4;
 const OTHER_GROUP_ID = 5;
@@ -57,5 +68,37 @@ describe("getGroupAttributes", () => {
       ],
       ["db_role", ["Used by connection impersonation"]],
     ]);
+  });
+});
+
+describe("getReadAttributeNames", () => {
+  it("names the attributes of the enforced security rules, impersonations and routes, and not a lifted rule's", () => {
+    const names = getReadAttributeNames({
+      tables: [
+        createTable({
+          sandboxes: [
+            createSandbox(),
+            createSandbox({
+              "enforced?": false,
+              filters: [
+                {
+                  attribute: "lifted_filter",
+                  value: null,
+                  column: "Orders.State",
+                  "missing?": true,
+                },
+              ],
+            }),
+          ],
+        }),
+      ],
+      impersonations: [
+        createImpersonation(),
+        createImpersonation({ attribute: "lifted_role", "enforced?": false }),
+      ],
+      routes: [createRoute()],
+    });
+
+    expect([...names]).toEqual(["category", "db_role", "region"]);
   });
 });
