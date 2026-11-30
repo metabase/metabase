@@ -1,0 +1,149 @@
+import fetchMock from "fetch-mock";
+
+import { act, render, screen } from "__support__/ui";
+import {
+  createReadyMessage,
+  createTokenMessage,
+} from "metabase/embedding/permission-preview/messages";
+
+import { PermissionPreviewFrame } from "./PermissionPreviewFrame";
+
+const mockComponentProvider = jest.fn();
+
+jest.mock("embedding-sdk-bundle/components/public/ComponentProvider", () => ({
+  ComponentProvider: (props: { children: React.ReactNode }) => {
+    mockComponentProvider(props);
+    return props.children;
+  },
+}));
+jest.mock("./PreviewContent", () => ({
+  PreviewContent: ({ item }: { item: string }) => <div>Preview of {item}</div>,
+}));
+
+const PARENT_ORIGIN = window.location.origin;
+const READ_ONLY_TEXT =
+  "This preview is read-only, so your change wasn't saved.";
+
+interface SetupOpts {
+  path?: string;
+}
+
+function setup({
+  path = "/embed/permission-preview-content/question/12",
+}: SetupOpts = {}) {
+  const parent = { postMessage: jest.fn() };
+  Object.defineProperty(window, "parent", {
+    value: parent,
+    configurable: true,
+  });
+  window.history.pushState({}, "", path);
+  render(<PermissionPreviewFrame />);
+  return { parent };
+}
+
+function asWindow(parent: { postMessage: jest.Mock }) {
+  // The frame only compares `event.source` with `window.parent`, which setup() replaces with this stand-in.
+  return parent as unknown as MessageEventSource;
+}
+
+function receive({ data, origin, source }: MessageEventInit) {
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { data, origin, source }));
+  });
+}
+
+function receiveToken(parent: { postMessage: jest.Mock }) {
+  receive({
+    data: createTokenMessage("mbpv_a"),
+    origin: PARENT_ORIGIN,
+    source: asWindow(parent),
+  });
+}
+
+describe("PermissionPreviewFrame", () => {
+  const originalRoot = window.MetabaseRoot;
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, "parent");
+    window.MetabaseRoot = originalRoot;
+    mockComponentProvider.mockClear();
+  });
+
+  it("says where to start when it is opened on its own", () => {
+    render(<PermissionPreviewFrame />);
+
+    expect(
+      screen.getByText(
+        "Open this preview from the Preview access tab in the permissions settings.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("asks its parent for the token, at its own origin only, then opens the item of its path and tells its parent which question is open", async () => {
+    const { parent } = setup();
+
+    expect(parent.postMessage).toHaveBeenCalledTimes(1);
+    expect(parent.postMessage).toHaveBeenCalledWith(
+      createReadyMessage(),
+      PARENT_ORIGIN,
+    );
+    expect(screen.queryByText(/Preview of/)).not.toBeInTheDocument();
+
+    receiveToken(parent);
+
+    expect(await screen.findByText("Preview of question/12")).toBeVisible();
+    expect(parent.postMessage).toHaveBeenLastCalledWith(
+      { type: "permission-preview-location", item: "question/12" },
+      PARENT_ORIGIN,
+    );
+  });
+
+  it.each([
+    ["another origin", "https://evil.example", true],
+    ["another window", PARENT_ORIGIN, false],
+  ])("ignores a token from %s", (_description, origin, isFromParent) => {
+    const { parent } = setup();
+
+    receive({
+      data: createTokenMessage("mbpv_b"),
+      origin,
+      source: isFromParent ? asWindow(parent) : window,
+    });
+
+    expect(screen.queryByText(/Preview of/)).not.toBeInTheDocument();
+  });
+
+  it("runs the SDK against the instance's subpath", async () => {
+    window.MetabaseRoot = "/metabase/";
+    const { parent } = setup({
+      path: "/metabase/embed/permission-preview-content/question/12",
+    });
+
+    receiveToken(parent);
+
+    expect(await screen.findByText("Preview of question/12")).toBeVisible();
+    expect(mockComponentProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authConfig: { metabaseInstanceUrl: `${PARENT_ORIGIN}/metabase` },
+      }),
+    );
+  });
+
+  it("tells the person a write was refused because the preview is read-only", async () => {
+    const { parent } = setup();
+    receiveToken(parent);
+    fetchMock.post("path:/api/card", {
+      status: 403,
+      body: {
+        message: "A preview is read-only.",
+        "error-code": "preview-read-only",
+      },
+    });
+
+    await act(async () => {
+      await window.fetch("/api/card", { method: "POST" });
+    });
+
+    expect(await screen.findByText(READ_ONLY_TEXT)).toBeVisible();
+  });
+});
