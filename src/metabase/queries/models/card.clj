@@ -26,6 +26,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
+   [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.metrics.core :as metrics]
@@ -152,6 +153,11 @@
                                  {:id metric-id :dimensions dimensions :dimension_mappings dimension-mappings})))
                        changes)))
 
+(def ^:private decode-product-analysis
+  {:in  mi/json-in
+   :out (comp #(lib.normalize/normalize ::lib.schema/product-analysis %)
+              mi/json-out-with-keywordization)})
+
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
    :public_uuid            (mi/transform-encrypted-text "report_card.public_uuid")
@@ -162,7 +168,7 @@
    :visualization_settings lib-be/transform-visualization-settings
    :parameters             parameters/transform-parameters
    :parameter_mappings     parameters/transform-parameter-mappings
-   :product_analysis       mi/transform-json
+   :product_analysis       decode-product-analysis
    :type                   mi/transform-keyword
    :dimensions             metrics/transform-dimensions
    :dimension_mappings     metrics/transform-dimension-mappings})

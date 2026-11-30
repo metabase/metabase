@@ -596,7 +596,8 @@
    [:cache_ttl              {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_id           {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]
-   [:product_analysis {:optional true} [:maybe {:decode/api queries.card/decode-product-analysis}
+   [:product_analysis {:optional true} [:maybe {:decode/api
+                                                #(set/rename-keys % {:base_query :base-query})}
                                         ::lib.schema/product-analysis]]])
 
 (defn- populate-collection-id

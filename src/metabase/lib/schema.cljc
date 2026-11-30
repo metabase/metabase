@@ -846,9 +846,9 @@
 
 (mr/def ::product-analysis
   [:map {:closed true}
-   [:kind [:enum {:decode/api keyword}:habit]]
+   [:kind [:enum {:decode/normalize keyword} :habit]]
    [:base-query ::query]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:habit.values {:optional? true :decode/api keyword} [:enum :count :percent]]
-   [:granularity [:enum {:decode/api keyword} :day :week :month :quarter :year]]])
+   [:habit.values {:optional? true :decode/normalize keyword} [:enum :count :percent]]
+   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]])
