@@ -240,7 +240,7 @@
         (throw (error :metabot/llm-not-configured 503 :llm-not-configured
                       (tru "AI isn''t set up yet. Please contact your administrator.")
                       {:model-ref model-ref} nil)))
-      (when (usage/model-managed-free-limit-reached? model-ref)
+      (when (usage/managed-free-limit-reached? model-ref)
         (throw (error :metabot/managed-limit-reached 402 "metabase_ai_managed_locked"
                       (usage/managed-free-limit-message))))
       (when-let [limit-msg (usage/check-usage-limits! (:request-id opts))]

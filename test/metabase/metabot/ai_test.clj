@@ -243,7 +243,7 @@
                  (metabot.ai/call-llm! :filters/ask-ai (opts)))]
              ["managed allowance used up"
               {:type :metabot/managed-limit-reached, :status-code 402, :error-code "metabase_ai_managed_locked"}
-              #(mt/with-dynamic-fn-redefs [usage/model-managed-free-limit-reached? (constantly true)]
+              #(mt/with-dynamic-fn-redefs [usage/managed-free-limit-reached? (constantly true)]
                  (metabot.ai/call-llm! :filters/ask-ai (opts)))]
              ["usage limit"
               {:type :metabot/usage-limit-reached, :status-code 429, :message "Over the limit."}
@@ -290,7 +290,7 @@
       (is (= :metabot/permission-denied (metabot.ai/unavailable-reason :filters/ask-ai :internal)))
       (testing "a feature on another permission is still available"
         (is (nil? (metabot.ai/unavailable-reason :metabot/conversation-title :internal)))))
-    (mt/with-dynamic-fn-redefs [usage/model-managed-free-limit-reached? (constantly true)]
+    (mt/with-dynamic-fn-redefs [usage/managed-free-limit-reached? (constantly true)]
       (is (= :metabot/managed-limit-reached (metabot.ai/unavailable-reason :filters/ask-ai :internal))))))
 
 (deftest check!-test
