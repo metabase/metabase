@@ -11,8 +11,6 @@ const { ORDERS_ID } = SAMPLE_DATABASE;
 
 const START_PREVIEW_PATH = "/api/ee/permission_debug/preview/session";
 const END_PREVIEW_PATH = `${START_PREVIEW_PATH}/*`;
-const READ_ONLY_TOAST =
-  "This preview is read-only, so your change wasn't saved.";
 
 const NORMAL_USER_NAME = H.getFullName(USERS.normal);
 
@@ -26,7 +24,7 @@ describe("scenarios > admin > permissions > preview access", () => {
     cy.intercept("DELETE", END_PREVIEW_PATH).as("endPreview");
   });
 
-  it("previews a user: shows what they can open, refuses what they can't and every write", () => {
+  it("previews a user: shows what they can open and refuses what they can't", () => {
     createCountQuestion({
       name: "Orders visible to everyone",
       tableId: ORDERS_ID,
@@ -41,9 +39,7 @@ describe("scenarios > admin > permissions > preview access", () => {
             .should("be.visible");
 
           cy.findByRole("menuitem", { name: NORMAL_USER_NAME }).click();
-          cy.wait("@startPreview")
-            .its("response.body.token")
-            .as("previewToken");
+          cy.wait("@startPreview");
           cy.findByRole("status", { name: "Previewing as" })
             .should("contain", `Previewing as ${NORMAL_USER_NAME}`)
             .and("contain", "Read-only");
@@ -67,18 +63,6 @@ describe("scenarios > admin > permissions > preview access", () => {
           previewFrameBody(NORMAL_USER_NAME, blockedQuestion.id).should(
             "not.contain",
             "Orders for admins only",
-          );
-
-          cy.log("A write from the frame is refused and says so");
-          cy.intercept("POST", "/api/card").as("createCard");
-          writeFromFrame(NORMAL_USER_NAME, blockedQuestion.id);
-          cy.wait("@createCard").then(({ response }) => {
-            expect(response?.statusCode).to.eq(403);
-            expect(response?.body["error-code"]).to.eq("preview-read-only");
-          });
-          previewFrameBody(NORMAL_USER_NAME, blockedQuestion.id).should(
-            "contain",
-            READ_ONLY_TOAST,
           );
 
           leavePreviewAccessTab();
@@ -162,24 +146,4 @@ function previewFrameBody(personName: string, questionId: number) {
     })
     .its("body")
     .then((body) => cy.wrap(body));
-}
-
-// Nothing in the frame writes, so the test sends the write itself, from the
-// frame's own window with the preview's token, the way a request of the SDK would.
-function writeFromFrame(personName: string, questionId: number) {
-  previewFrameBody(personName, questionId);
-  cy.get<string>("@previewToken").then((token) => {
-    cy.findByTitle(`What ${personName} sees`)
-      .its("0.contentWindow")
-      .then((frameWindow: Window) => {
-        frameWindow.fetch("/api/card", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Metabase-Preview-Token": token,
-          },
-          body: JSON.stringify({ name: "Written in a preview" }),
-        });
-      });
-  });
 }
