@@ -226,6 +226,20 @@ describe("custom visualizations settings pages", () => {
       expect(screen.getAllByText(/^Requires Metabase /)).toHaveLength(2);
     });
 
+    it("opens an empty add form from the Add button", async () => {
+      const { router } = await setup({ initialRoute: LIST_PATH });
+
+      await userEvent.click(await screen.findByRole("link", { name: /Add$/ }));
+
+      expect(
+        await screen.findByRole("heading", { name: "Add a new visualization" }),
+      ).toBeInTheDocument();
+      expect(router.location.pathname).toBe(`${LIST_PATH}/new`);
+      expect(
+        screen.getByRole("button", { name: "Add visualization" }),
+      ).toBeDisabled();
+    });
+
     it("opens the edit form only from the row's Plugin actions menu, not from the row itself", async () => {
       const { router } = await setup({ initialRoute: LIST_PATH });
 

@@ -317,6 +317,9 @@ describe("SettingsNav", () => {
           await screen.findByRole("link", { name: /Manage visualizations/ }),
         ).toHaveAttribute("data-active", "true");
         expect(
+          screen.getByRole("link", { name: /Manage visualizations/ }),
+        ).toHaveAttribute("href", "/admin/settings/custom-visualizations");
+        expect(
           screen.getByRole("link", { name: /Development/ }),
         ).not.toHaveAttribute("data-active");
       },
