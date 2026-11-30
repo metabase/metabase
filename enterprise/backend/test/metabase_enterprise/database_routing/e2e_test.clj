@@ -22,12 +22,14 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
+   [metabase.session.test-util :as session.tu]
    [metabase.sync.core :as sync]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
+   [metabase.test.http-client :as client]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -127,6 +129,32 @@
                   (is (= [["destination-2"]] (mt/rows response))))
                 (let [response (mt/user-http-request :crowberto :post 202 (str "card/" (u/the-id card) "/query"))]
                   (is (= [["router"]] (mt/rows response))))))))))))
+
+(deftest a-previews-query-goes-to-the-persons-destination-database-test
+  (testing "a preview's query reads the destination of the person previewed, not the admin's who started it"
+    (mt/with-premium-features #{:database-routing :advanced-permissions}
+      (binding [driver.settings/*allow-testing-h2-connections* true]
+        (met/with-user-attributes! :crowberto {"db_name" "admin-destination-db"}
+          (met/with-user-attributes! :rasta {"db_name" "person-destination-db"}
+            (with-routing-setup! [router-db [[admin-destination-db "admin-destination-db"]
+                                             [person-destination-db "person-destination-db"]]]
+              (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                      :user_attribute "db_name"}]
+                (execute-statement! admin-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('admin-rows')")
+                (execute-statement! person-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('person-rows')")
+                (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
+                      {:keys [token]} (client/client admin-session :post 200 "ee/permission_debug/preview/session"
+                                                     {:user_id (mt/user->id :rasta)})
+                      query         {:database (u/the-id router-db)
+                                     :type     :query
+                                     :query    {:source-table (t2/select-one-pk :model/Table :db_id (u/the-id router-db))}}]
+                  (testing "guard: the admin's own query goes to the admin's destination"
+                    (is (= [["admin-rows"]] (mt/rows (client/client admin-session :post 202 "dataset" query)))))
+                  (testing "the preview's query goes to the person's destination"
+                    (is (= [["person-rows"]]
+                           (mt/rows (client/client :post 202 "dataset"
+                                                   {:request-options {:headers {"x-metabase-preview-token" token}}}
+                                                   query))))))))))))))
 
 ;; The reported exploit, verbatim: POST /api/dataset with a destination's id and a native query.
 ;; Before the fix this returned the destination's rows (a cross-tenant leak); it must be rejected,
