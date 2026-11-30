@@ -408,7 +408,7 @@
         (set-visibility-type-via-api! table-id "hidden")
         (set-visibility-type-via-api! table-id nil)
         (is (in-sync-tables? table-id))))
-    (testing "a cruft table takes part in sync once the user sets its visibility_type to NULL"
+    (testing "a table inserted with visibility_type cruft takes part in sync once the user sets it to NULL"
       (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "VENUES" :visibility_type :cruft}]
         (is (not (in-sync-tables? table-id)))
         (set-visibility-type-via-api! table-id nil)
