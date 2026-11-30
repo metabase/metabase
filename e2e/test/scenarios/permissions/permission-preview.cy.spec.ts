@@ -25,7 +25,7 @@ describe("scenarios > admin > permissions > preview access", () => {
     cy.intercept("DELETE", END_PREVIEW_PATH).as("endPreview");
   });
 
-  it("previews a user: shows what they can open, refuses what they can't, and saves nothing", () => {
+  it("previews a user: shows what they can open, and refuses what they can't open or change", () => {
     H.createCollection({ name: "Shared reports" }).then(({ body }) => {
       createCountQuestion({
         name: "Orders visible to everyone",
