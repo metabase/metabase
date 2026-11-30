@@ -1009,18 +1009,44 @@
          db
          {:stream? true}
          (fn [^Connection conn]
-           (with-open [stmt          (statement-or-prepared-statement driver conn sql params nil)
-                       ^ResultSet rs (try
-                                       (let [max-rows 0] ; 0 means no limit
-                                         (execute-statement-or-prepared-statement! driver stmt max-rows params sql))
-                                       (catch Throwable e
-                                         (throw (ex-info (tru "Error executing query: {0}" (ex-message e))
-                                                         {:driver driver
-                                                          :sql    (str/split-lines (driver/prettify-native-form driver sql))
-                                                          :params params}
-                                                         e))))]
-             ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
-             (reduce rf init (jdbc/reducible-result-set rs {})))))))))
+           ;; as in [[execute-reducible-query]], a reduction that stops before the ResultSet runs out of rows cancels
+           ;; the Statement, so that closing it does not wait for the rows nobody reads. A Connection that the caller
+           ;; owns can't be discarded, so on a driver whose cancelation poisons the Connection it is not canceled.
+           (let [caller-connection? (some? (:connection db))
+                 poisons?           (cancelation-poisons-connection? driver)
+                 canceled?          (volatile! false)]
+             (try
+               (with-open [stmt          (statement-or-prepared-statement driver conn sql params nil)
+                           ^ResultSet rs (try
+                                           (let [max-rows 0] ; 0 means no limit
+                                             (execute-statement-or-prepared-statement! driver stmt max-rows params sql))
+                                           (catch Throwable e
+                                             (throw (ex-info (tru "Error executing query: {0}" (ex-message e))
+                                                             {:driver driver
+                                                              :sql    (str/split-lines (driver/prettify-native-form driver sql))
+                                                              :params params}
+                                                             e))))]
+                 (let [stopped?   (volatile! false)
+                       exhausted? (volatile! false)]
+                   (try
+                     ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
+                     (let [result (reduce (fn [acc row]
+                                            (let [acc (rf acc row)]
+                                              (when (reduced? acc)
+                                                (vreset! stopped? true))
+                                              acc))
+                                          init
+                                          (jdbc/reducible-result-set rs {}))]
+                       (vreset! exhausted? (not @stopped?))
+                       result)
+                     (finally
+                       (when-not (or @exhausted?
+                                     (drivers-exempt-from-cancelation driver)
+                                     (and caller-connection? poisons?))
+                         (vreset! canceled? (cancel-statement! driver stmt)))))))
+               (finally
+                 (when (and @canceled? poisons? (not caller-connection?))
+                   (sql-jdbc.conn/discard-pooled-connection! conn)))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                 Actions Stuff                                                  |
