@@ -98,10 +98,12 @@
 
 (defn- map-key-query
   "The value of the key `map-key` of the `Map` column `parent` of the type `value-type`, or NULL if the row does not
-  have the key. `parent['key']` alone gives the default value of the type, e.g. 0, for a missing key."
-  [parent map-key value-type]
-  (-> [:if [:'mapContains parent map-key] [:'arrayElement parent map-key] nil]
-      (h2x/with-database-type-info (format "Nullable(%s)" value-type))))
+  have the key. `parent['key']` alone gives the default value of the type, e.g. 0, for a missing key. The key is a
+  literal, not a parameter: a native query's field filter keeps the SQL of the field but not its parameters."
+  [driver parent map-key value-type]
+  (let [map-key [:raw (sql.qp/inline-value driver map-key)]]
+    (-> [:if [:'mapContains parent map-key] [:'arrayElement parent map-key] nil]
+        (h2x/with-database-type-info (format "Nullable(%s)" value-type)))))
 
 (defn- unfolded-map-value-type
   "The value type of the `Map` column of the nested field column `nfc-field`, if its parent is an unfolded `Map`."
@@ -117,7 +119,7 @@
              clickhouse-introspection/unfolded-map-value-type)))
 
 (defmethod sql.qp/json-query :clickhouse
-  [_driver unwrapped-identifier nfc-field]
+  [driver unwrapped-identifier nfc-field]
   {:pre [(h2x/identifier? unwrapped-identifier)]}
   (let [parent    (sql.qp.u/nfc-field->parent-identifier unwrapped-identifier nfc-field)
         map-type  (unfolded-map-value-type nfc-field)
@@ -126,7 +128,7 @@
         base-type (:base-type nfc-field)]
     (cond
       map-type
-      (map-key-query parent (second (:nfc-path nfc-field)) map-type)
+      (map-key-query driver parent (second (:nfc-path nfc-field)) map-type)
 
       (isa? base-type :type/DateTime)
       (-> [:'parseDateTime64BestEffortOrNull (h2x/cast "Nullable(String)" subcolumn) [:inline 3]]

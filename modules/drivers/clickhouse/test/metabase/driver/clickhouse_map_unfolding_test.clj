@@ -139,6 +139,26 @@
                   (rows (-> query
                             (lib/with-fields [(field "id")])
                             (lib/filter (lib/= (field "attrs → a\\'b") "r")))))))
+         (testing "a field filter in a native query"
+           (doseq [[field-name value expected] [["attrs → plan" "pro" [[2]]]
+                                                ["attrs → a\\'b" "r" [[1]]]]]
+             (testing field-name
+               (is (= expected
+                      (mt/formatted-rows [int]
+                                         (qp/process-query
+                                          {:database   (mt/id)
+                                           :type       :native
+                                           :native     {:query         (str "SELECT count(*) FROM map_unfolding_test."
+                                                                            (:name table) " WHERE {{f}}")
+                                                        :template-tags {"f" {:name         "f"
+                                                                             :display-name "f"
+                                                                             :id           "f"
+                                                                             :type         :dimension
+                                                                             :widget-type  :category
+                                                                             :dimension    [:field (:id (field field-name)) nil]}}}
+                                           :parameters [{:type   :category
+                                                         :target [:dimension [:template-tag "f"]]
+                                                         :value  [value]}]})))))))
          (testing "in a nested query"
            (is (= [["pro" 2]]
                   (rows (-> query
