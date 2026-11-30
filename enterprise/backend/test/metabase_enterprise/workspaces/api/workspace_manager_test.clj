@@ -19,6 +19,8 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
+(set! *warn-on-reflection* true)
+
 (use-fixtures :once (fixtures/initialize :db))
 
 (defn- with-premium-feature [f]
@@ -1365,14 +1367,20 @@
   1000)
 
 (defn- starting-once-before!
-  "A replacement for the function `f`. Its first call starts `thunk` on another thread, delivers that future to the
-  promise `other`, and waits [[unblocked-request-margin-ms]] for it. Then, and on every later call, it calls `f`."
+  "A replacement for the function `f`. Its first call starts `thunk` on another thread, delivers a promise of its
+  answer to the promise `other`, and waits [[unblocked-request-margin-ms]] for that answer. Then, and on every later
+  call, it calls `f`. `thunk` runs with the bindings of the caller of this function."
   [f other thunk]
-  (let [fired? (atom false)]
+  (let [fired? (atom false)
+        thunk  (bound-fn* thunk)]
     (fn [& args]
       (when (compare-and-set! fired? false true)
-        (deliver other (future (thunk)))
-        (deref @other unblocked-request-margin-ms nil))
+        (let [answer (promise)]
+          ;; A new thread, not a `future`: a future inherits the bindings of the thread that calls `f`, and with them
+          ;; the app-DB transaction of the request it must race, so it would run inside that request's lock.
+          (.start (Thread. ^Runnable (fn [] (deliver answer (try (thunk) (catch Throwable t t))))))
+          (deliver other answer)
+          (deref answer unblocked-request-margin-ms nil)))
       (apply f args))))
 
 (defn- waiting-provisioner
@@ -1435,8 +1443,7 @@
                 (is (=? {:status 200} first))
                 (is (=? {:status 409 :body {:error-code "workspace_busy"}} second))
                 (is (= [[:init db2-id]] calls))
-                (is (= {db1-id :provisioned db2-id :provisioned} (database-statuses ws-id)))
-                (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))))))))
+                (is (= {db1-id :provisioned db2-id :provisioned} (database-statuses ws-id))))))))))))
 
 (deftest remove-database-racing-another-remove-test
   (testing "a remove that starts between another remove's checks and its mark answers 409, so one database is left"
@@ -1487,8 +1494,7 @@
          (is (=? {:status 200} first))
          (is (=? {:status 409 :body {:error-code "workspace_busy"}} second))
          (is (= [[:init db2-id]] calls))
-         (is (= {db1-id :provisioned db2-id :provisioned} (database-statuses ws-id)))
-         (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id))))
+         (is (= {db1-id :provisioned db2-id :provisioned} (database-statuses ws-id)))))
      (testing "an add that starts between a delete's checks and its first mark answers 409 and provisions nothing"
        (let [ws-id                (create-workspace-of! [db1-id])
              [first second calls] (interleaved-responses! #'workspace-database/transition-workspace-database-at!
