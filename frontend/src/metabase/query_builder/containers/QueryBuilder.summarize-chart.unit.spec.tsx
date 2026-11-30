@@ -3,11 +3,13 @@ import fetchMock, { type CallLog } from "fetch-mock";
 
 import {
   act,
+  fireEvent,
   mockGetBoundingClientRect,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -16,7 +18,9 @@ import {
   createMockColumn,
   createMockDataset,
   createMockDatasetData,
+  createMockSettings,
   createMockUnsavedCard,
+  createMockUser,
 } from "metabase-types/api/mocks";
 import {
   PRODUCTS,
@@ -184,13 +188,12 @@ async function waitForDatasetRequest(previousCount: number) {
   return getRequestBody(calls[calls.length - 1]);
 }
 
-async function addBreakout(columnName: string) {
-  const sidebar = screen.getByTestId("sidebar-right");
-  const item = await within(sidebar).findByRole("listitem", {
-    name: columnName,
-  });
+/** Alt+click adds the column as another grouping instead of replacing the groupings. */
+async function addBreakout(columnName: string, { add = false } = {}) {
+  const section = await screen.findByRole("region", { name: "Products" });
+  const button = within(section).getByRole("button", { name: columnName });
   const previousCount = getDatasetCalls().length;
-  await userEvent.click(within(item).getByLabelText("Add dimension"));
+  fireEvent.click(button, { altKey: add });
   return waitForDatasetRequest(previousCount);
 }
 
@@ -258,7 +261,7 @@ describe("QueryBuilder > summarize sidebar > chart", () => {
     );
     await assertChartByCategory();
 
-    const createdAtBody = await addBreakout("Created At");
+    const createdAtBody = await addBreakout("Created At", { add: true });
     expect(createdAtBody).toEqual(
       expect.objectContaining({
         stages: [expect.objectContaining(CATEGORY_AND_CREATED_AT_STAGE)],
@@ -266,16 +269,9 @@ describe("QueryBuilder > summarize sidebar > chart", () => {
     );
     await assertChartByCreatedAtAndCategory();
 
-    const previousCount = getDatasetCalls().length;
     await userEvent.click(
-      within(screen.getByTestId("sidebar-right")).getByRole("button", {
-        name: "Done",
-      }),
-    );
-    const doneBody = await waitForDatasetRequest(previousCount);
-    expect(doneBody).toEqual(
-      expect.objectContaining({
-        stages: [expect.objectContaining(CATEGORY_AND_CREATED_AT_STAGE)],
+      within(screen.getByTestId("qb-header")).getByRole("button", {
+        name: /Summarize/,
       }),
     );
     await waitFor(() =>
@@ -283,4 +279,140 @@ describe("QueryBuilder > summarize sidebar > chart", () => {
     );
     await assertChartByCreatedAtAndCategory();
   });
+});
+
+describe("QueryBuilder > summarize sidebar > chart_generated analytics", () => {
+  const SETTING_URL = "path:/api/setting/non-table-chart-generated";
+  const PRODUCT_TITLE = "Rustic Paper Wallet";
+  // a table needs rows to render, an empty result shows no visualization
+  const PRODUCTS_WITH_ROW_DATASET = createDataset(
+    createProductsTableDatasetColumns(),
+    [
+      [
+        1,
+        "1018947080336",
+        PRODUCT_TITLE,
+        "Gizmo",
+        "Swaniawski, Casper and Hilll",
+        29.46,
+        4.6,
+        "2025-07-19T19:44:56.582Z",
+      ],
+    ],
+  );
+  let trackSimpleEvent: jest.SpiedFunction<typeof Analytics.trackSimpleEvent>;
+
+  beforeEach(() => {
+    mockGetBoundingClientRect();
+    trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
+  });
+
+  afterEach(() => {
+    trackSimpleEvent.mockRestore();
+  });
+
+  async function setupChartGenerated({
+    isAdmin,
+    isChartGenerated,
+  }: {
+    isAdmin: boolean;
+    isChartGenerated: boolean;
+  }) {
+    await setup({
+      card: PRODUCTS_CARD,
+      dataset: PRODUCTS_WITH_ROW_DATASET,
+      database: createSampleDatabase({ auto_run_queries: true }),
+      currentUser: createMockUser({ is_superuser: isAdmin }),
+      settings: { "non-table-chart-generated": isChartGenerated },
+    });
+    setupDatasetEndpoint();
+
+    // Stands in for the backend setting: it is stored only by the PUT below,
+    // and session properties read it back.
+    let storedIsChartGenerated = isChartGenerated;
+    fetchMock.removeRoute("get-session-properties");
+    fetchMock.get(
+      "path:/api/session/properties",
+      () =>
+        createMockSettings({
+          "non-table-chart-generated": storedIsChartGenerated,
+        }),
+      { name: "get-session-properties" },
+    );
+    fetchMock.put(SETTING_URL, async (call: CallLog) => {
+      const body = JSON.parse(String(call.options.body));
+      if (body.value === true) {
+        storedIsChartGenerated = true;
+      }
+      return 204;
+    });
+  }
+
+  function getChartGeneratedCalls() {
+    return trackSimpleEvent.mock.calls.filter(
+      ([event]) => event.event === "chart_generated",
+    );
+  }
+
+  it("should track the first non-table visualization once and save the setting", async () => {
+    await setupChartGenerated({
+      isAdmin: true,
+      isChartGenerated: false,
+    });
+
+    // the table rendered on load is not a non-table chart
+    expect(await screen.findByText(PRODUCT_TITLE)).toBeInTheDocument();
+    expect(getChartGeneratedCalls()).toHaveLength(0);
+    expect(fetchMock.callHistory.calls(SETTING_URL)).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+    await addBreakout("Category");
+    await assertChartByCategory();
+
+    await waitFor(() =>
+      expect(getChartGeneratedCalls()).toEqual([
+        [{ event: "chart_generated", event_detail: "bar" }],
+      ]),
+    );
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(SETTING_URL)).toHaveLength(1),
+    );
+    const [settingCall] = fetchMock.callHistory.calls(SETTING_URL);
+    expect(settingCall.options.method).toBe("PUT");
+    expect(JSON.parse(String(settingCall.options.body))).toEqual({
+      value: true,
+    });
+
+    // a second non-table chart in the same session is not tracked again
+    await addBreakout("Created At", { add: true });
+    await assertChartByCreatedAtAndCategory();
+    expect(getChartGeneratedCalls()).toHaveLength(1);
+    expect(fetchMock.callHistory.calls(SETTING_URL)).toHaveLength(1);
+  });
+
+  it.each([
+    { name: "a non-admin", isAdmin: false, isChartGenerated: false },
+    {
+      name: "an admin after the first chart was generated",
+      isAdmin: true,
+      isChartGenerated: true,
+    },
+  ])(
+    "should not track a non-table visualization for $name",
+    async ({ isAdmin, isChartGenerated }) => {
+      await setupChartGenerated({
+        isAdmin,
+        isChartGenerated,
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Summarize/ }),
+      );
+      await addBreakout("Category");
+      await assertChartByCategory();
+
+      expect(getChartGeneratedCalls()).toHaveLength(0);
+      expect(fetchMock.callHistory.calls(SETTING_URL)).toHaveLength(0);
+    },
+  );
 });

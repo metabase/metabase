@@ -28,6 +28,7 @@
 
 (doto :model/CardTest
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/entity-id)
   (derive :hook/timestamped?)
   (derive ::data-testing.models/saved-test))
@@ -71,12 +72,13 @@
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/CardTest :can_query]
-  "Add whether the current user may run each card test: they read it and may run its card, as its `:can_query`
-  says, loading the cards at once."
+  "Add whether the current user may run each card test, as [[data-testing.models/assoc-can-query]] answers for its
+  card and the Database of the card's query, loading the cards at once."
   [_model k card-tests]
   (vec (data-testing.models/assoc-can-query
         card-tests k :card_id
-        (data-testing.db/cards-by-ids (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests)))))
+        (data-testing.db/cards-by-ids (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))
+        card-database-id)))
 
 (defmethod mi/can-create? :model/CardTest
   [_model instance]
@@ -167,6 +169,7 @@
   "Returns `snapshot`, after refusing it as an edit to the same state would be refused."
   [id _user-id snapshot]
   (data-testing.models/check-revert-available)
+  (data-testing.models/check-revert-permission (data-testing.db/card-test id) snapshot)
   (data-testing.errors/refusing
    "card-test"
    #(check-edit snapshot (data-testing.models/reverted-keys (data-testing.db/card-test id) snapshot)))

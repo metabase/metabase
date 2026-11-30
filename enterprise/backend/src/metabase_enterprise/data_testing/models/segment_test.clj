@@ -30,6 +30,7 @@
 
 (doto :model/SegmentTest
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/entity-id)
   (derive :hook/timestamped?)
   (derive ::data-testing.models/saved-test))
@@ -72,12 +73,13 @@
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/SegmentTest :can_query]
-  "Add whether the current user may run each segment test: they read it and may run its segment, as its `:can_query`
-  says, loading the segments at once."
+  "Add whether the current user may run each segment test, as [[data-testing.models/assoc-can-query]] answers for its
+  segment and the Database of the segment's query, loading the segments at once."
   [_model k segment-tests]
   (vec (data-testing.models/assoc-can-query
         segment-tests k :segment_id
-        (data-testing.db/segments-by-ids (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests)))))
+        (data-testing.db/segments-by-ids (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))
+        segment-database-id)))
 
 (defmethod mi/can-create? :model/SegmentTest
   [_model instance]
@@ -169,6 +171,7 @@
   "Returns `snapshot`, after refusing it as an edit to the same state would be refused."
   [id _user-id snapshot]
   (data-testing.models/check-revert-available)
+  (data-testing.models/check-revert-permission (data-testing.db/segment-test id) snapshot)
   (data-testing.errors/refusing
    "segment-test"
    #(check-edit snapshot (data-testing.models/reverted-keys (data-testing.db/segment-test id) snapshot)))
