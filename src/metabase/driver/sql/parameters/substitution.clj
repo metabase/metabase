@@ -229,8 +229,9 @@
 (mu/defmethod ->replacement-snippet-info [:sql :metabase.lib.parameters.parse.types/date-time-range]
   [driver              :- :keyword
    {:keys [start end]} :- :metabase.lib.parameters.parse.types/date-time-range
-   & [field-identifier]]
-  (let [[start end]       (map (fn [s]
+   & [field-identifier-info]]
+  (let [{field-identifier :replacement-snippet, field-args :prepared-statement-args} field-identifier-info
+        [start end]       (map (fn [s]
                                  (when s
                                    (->prepared-substitution driver (maybe-parse-temporal-literal s))))
                                [start end])
@@ -239,9 +240,10 @@
         end-expr-native   (when end
                             (format "%s < %s" field-identifier (:sql-string end)))]
     {:replacement-snippet     (str/join " AND " (remove nil? [start-expr-native end-expr-native]))
+     ;; the field identifier can have parameters too, and it comes once before each bound
      :prepared-statement-args (into []
-                                    (comp (keep :param-values)
-                                          cat)
+                                    (comp (remove nil?)
+                                          (mapcat #(concat field-args (:param-values %))))
                                     [start end])}))
 
 ;;; ------------------------------------- Field Filter replacement snippet info --------------------------------------
@@ -299,18 +301,17 @@
                             driver-api/qp.add.source-table (:table-id col)
                             ::compiling-field-filter?      true))))
 
-(mu/defn- field->identifier :- driver-api/schema.common.non-blank-string
-  "Return an appropriate snippet to represent this `field` in SQL given its param type.
-   For non-date Fields, this is just a quoted identifier; for dates, the SQL includes appropriately bucketing based on
-   the `param-type`."
+(mu/defn- field->identifier :- ::param-snippet-info
+  "Return an appropriate snippet to represent this `field` in SQL given its param type, with the parameters of the
+  snippet. For non-date Fields, this is just a quoted identifier; for dates, the SQL includes appropriately bucketing
+  based on the `param-type`. A driver can also give a Field SQL with parameters, e.g. a key of a ClickHouse `Map`."
   [driver     :- :keyword
    field      :- driver-api/schema.metadata.column
    param-type :- driver-api/schema.parameter.type
    value      :- ::substitutable-value]
   (->> (field->field-ref driver field param-type value)
        (->honeysql driver)
-       (honeysql->replacement-snippet-info driver)
-       :replacement-snippet))
+       (honeysql->replacement-snippet-info driver)))
 
 (defn- field-filter->replacement-snippet-for-datetime-field
   "Generate replacement snippet for field filter on datetime field. For details on how range is generated see
@@ -330,8 +331,10 @@
    :- :metabase.lib.parameters.parse.types/field-filter]
   (assert (:id field) (format "Why doesn't Field have an ID?\n%s" (u/pprint-to-str field)))
   (letfn [(prepend-field [x]
-            (update x :replacement-snippet
-                    (partial str (field->identifier driver field param-type value) " ")))
+            (let [{identifier :replacement-snippet, args :prepared-statement-args}
+                  (field->identifier driver field param-type value)]
+              (cond-> (update x :replacement-snippet (partial str identifier " "))
+                (seq args) (update :prepared-statement-args #(into (vec args) %)))))
           (->honeysql* [form]
             (->honeysql driver form))]
     (cond

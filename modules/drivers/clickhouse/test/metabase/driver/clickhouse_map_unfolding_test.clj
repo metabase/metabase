@@ -295,3 +295,43 @@
                                                                        (sample driver conn table-identifier pk-identifiers column)))]
              (sync/sync-table! table))
            (is (= before (key-names)))))))))
+
+(deftest ^:synchronized map-key-date-field-filter-test
+  (mt/test-driver :clickhouse
+    (testing "a date field filter in a native query on a key of a map of dates"
+      (mt/dataset map_unfolding_test
+        (let [db    (mt/db)
+              exec! #(metabase.test.data.clickhouse/exec-statements % (:details db))]
+          (exec! ["DROP TABLE IF EXISTS map_unfolding_test.visits"
+                  (str "CREATE TABLE map_unfolding_test.visits (id UInt32, seen Map(String, DateTime)) "
+                       "ENGINE = MergeTree ORDER BY id")
+                  (str "INSERT INTO map_unfolding_test.visits VALUES "
+                       "(1, {'home': '2024-01-15 10:00:00'}), (2, {'home': '2024-02-03 10:00:00'}), (3, {})")])
+          (try
+            (mt/with-temp-vals-in-db :model/Database (:id db) {:details (assoc (:details db) :json-unfolding true)}
+              (sync/sync-database! (:id db))
+              (let [table-id (t2/select-one-pk :model/Table :db_id (:id db) :name "visits")
+                    field-id (t2/select-one-pk :model/Field :table_id table-id :name "seen → home")
+                    ids      (fn [widget-type value]
+                               (mt/rows
+                                (qp/process-query
+                                 {:database   (:id db)
+                                  :type       :native
+                                  :native     {:query         "SELECT id FROM map_unfolding_test.visits WHERE {{f}} ORDER BY id"
+                                               :template-tags {"f" {:name         "f"
+                                                                    :display-name "f"
+                                                                    :id           "f"
+                                                                    :type         :dimension
+                                                                    :widget-type  widget-type
+                                                                    :dimension    [:field field-id nil]}}}
+                                  :parameters [{:type   widget-type
+                                                :target [:dimension [:template-tag "f"]]
+                                                :value  value}]})))]
+                (testing "a range"
+                  (is (= [[1]]
+                         (ids :date/range "2024-01-01~2024-01-31"))))
+                (testing "a single date"
+                  (is (= [[2]]
+                         (ids :date/single "2024-02-03"))))))
+            (finally
+              (exec! ["DROP TABLE IF EXISTS map_unfolding_test.visits"]))))))))
