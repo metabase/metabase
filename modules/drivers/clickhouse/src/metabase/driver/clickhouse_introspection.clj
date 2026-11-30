@@ -181,48 +181,53 @@
   [quoted]
   (str/replace (subs quoted 1 (dec (count quoted))) #"\\(.)" "$1"))
 
-(def ^:private type-token
-  "A token of a ClickHouse type. The possessive `++` and `*+` stop a stack overflow on a long string."
-  #"(?x)
-    '(?:[^'\\]++|\\.)*+'   # a string, e.g. 'a, b'
-  | `(?:[^`\\]++|\\.)*+`   # a quoted name, e.g. `my key`
-  | [(),]                  # a delimiter
-  | [^'`(),]+              # anything else")
+(def ^:private type-parser
+  "Parses a ClickHouse type such as `Map(String, Tuple(a Int32, b Int32))` into its name and its arguments, and parses
+  one argument of a `Tuple` into the element name and type. An argument stays a string: it is parsed only far enough to
+  find where it ends. The possessive `++` and `*+` in `:string` and `:quoted-name` stop a stack overflow on a long
+  string."
+  (insta/parser
+   (merge
+    (insta.c/ebnf
+     "type           = type-name (<'('> arguments <')'>)?
+      arguments      = argument (<','> argument)*
+      argument       = part*
+      <part>         = other / string / quoted-name / group
+      <group>        = '(' (part / ',')* ')'
+      element        = (element-name <#'\\s+'> / quoted-element-name <#'\\s*'>) element-type")
+    (let [quoted-name #"`(?:[^`\\]++|\\.)*+`"]
+      {:type-name           (insta.c/regexp #"[^(]*")
+       :element-name        (insta.c/regexp #"\w+")
+       :quoted-element-name (insta.c/regexp quoted-name)
+       :element-type        (insta.c/regexp #"(?s).+")
+       :quoted-name         (insta.c/hide-tag (insta.c/regexp quoted-name))
+       :string              (insta.c/hide-tag (insta.c/regexp #"'(?:[^'\\]++|\\.)*+'"))
+       ;; everything up to the next comma, parenthesis, string or quoted name
+       :other               (insta.c/hide-tag (insta.c/regexp #"[^'`(),]+"))}))
+   :start :type))
 
 (defn type-arguments
   "The arguments of `database-type` if it is a `type-name` type, or else nil. For example, the arguments of the `Map`
   type `Map(String, Tuple(a Int32, b Int32))` are `[\"String\" \"Tuple(a Int32, b Int32)\"]`."
   [type-name database-type]
-  (let [prefix (str type-name "(")]
-    (when (and (some-> database-type (str/starts-with? prefix))
-               (str/ends-with? database-type ")"))
-      (loop [[token & tokens] (re-seq type-token (subs database-type (count prefix) (dec (count database-type))))
-             depth            0
-             argument         []
-             arguments        []]
-        (cond
-          (nil? token)
-          (conj arguments (str/trim (str/join argument)))
-
-          (and (= token ",") (zero? depth))
-          (recur tokens depth [] (conj arguments (str/trim (str/join argument))))
-
-          :else
-          (recur tokens
-                 (case token "(" (inc depth) ")" (dec depth) depth)
-                 (conj argument token)
-                 arguments))))))
+  (when (some-> database-type (str/starts-with? (str type-name "(")))
+    (let [tree (insta/parse type-parser database-type)]
+      (when-not (insta/failure? tree)
+        (insta/transform {:type      (fn [_type-name & [arguments]] arguments)
+                          :arguments vector
+                          :argument  (fn [& parts] (str/trim (str/join parts)))}
+                         tree)))))
 
 (defn- named-element
   "The `[name type]` of a `Tuple` type argument such as `lat Float64`, or nil if it has no name."
   [argument]
-  (let [token        (str (re-find type-token argument))
-        quoted?      (str/starts-with? token "`")
-        raw-name     (if quoted? token (re-find #"^\w+(?=\s)" token))
-        element-name (cond-> raw-name quoted? unquote-name)
-        element-type (str/trim (subs argument (count raw-name)))]
-    (when element-name
-      [element-name element-type])))
+  (let [tree (insta/parse type-parser argument :start :element)]
+    (when-not (insta/failure? tree)
+      (insta/transform {:element             vector
+                        :element-name        identity
+                        :quoted-element-name unquote-name
+                        :element-type        str/trim}
+                       tree))))
 
 (defn tuple-elements
   "The `[name type]` of each element of `database-type` if it is a `Tuple` type with named elements, or else nil. For
