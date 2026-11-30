@@ -24,7 +24,9 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)))
 
 (set! *warn-on-reflection* true)
 
@@ -453,28 +455,65 @@
     (when-let [at (last-refreshed-at)]
       (t/after? at (t/minus (t/offset-date-time) duration)))))
 
+(def ^:private refresh-stale-after
+  "How long after its start a refresh that never cleared its start time stops counting as running, as when its process
+  died. Longer than any `:refresh` takes."
+  (t/hours 1))
+
+(defonce ^:private ^ReentrantLock local-refresh-lock
+  ;; the cluster lock waits on H2 instead of timing out, so this keeps a second refresh in this process from waiting
+  (ReentrantLock.))
+
+(defn refreshing?
+  "Whether a refresh of the background checks is running on any node."
+  []
+  (or (.isLocked local-refresh-lock)
+      ;; another node may have stored the start time after this process cached the setting
+      (binding [config/*disable-setting-cache* true]
+        (boolean (some-> (settings/security-center-health-check-refresh-started-at)
+                         (t/after? (t/minus (t/offset-date-time) refresh-stale-after)))))))
+
+(defn- refresh-background-checks!
+  [skip-if-refreshed-within]
+  (try
+    ;; detached: the refresh can take minutes, and the lock must not keep an app-DB transaction open for that long
+    (cluster-lock/with-detached-cluster-lock {:lock refresh-lock, :timeout-seconds 1, :retry-config {:max-retries 0}}
+      (if (and skip-if-refreshed-within (refreshed-within? skip-if-refreshed-within))
+        (log/info "Health checks refreshed recently; using the stored results")
+        (do
+          (settings/security-center-health-check-refresh-started-at! (t/offset-date-time))
+          (try
+            ;; one after the other: there is one background check so far
+            (run! refresh-check! (background-checks))
+            (finally
+              (settings/security-center-health-check-refresh-started-at! nil))))))
+    (catch Throwable e
+      (if (refresh-lock-held-elsewhere? e)
+        (log/info "Another process is refreshing the health checks; using the stored results")
+        (throw e)))))
+
 (mu/defn refresh-and-run-checks :- [:sequential ::security-center.schema/health-check]
   "Refreshes every background check that applies, then runs every check that applies, as [[run-checks]] does. Blocks
   until every refresh is done; each `:refresh` caps its own duration.
 
-  One process in the cluster refreshes at a time. When another process is refreshing, this one does not refresh and
-  does not wait: it runs the checks on the results stored before. With `:skip-if-refreshed-within`, a duration, it
-  does not refresh either when a stored result is newer than that."
+  One refresh runs at a time in the cluster. When one is already running, this call does not refresh and does not
+  wait: it runs the checks on the results stored before. With `:skip-if-refreshed-within`, a duration, it does not
+  refresh either when a stored result is newer than that."
   ([]
    (refresh-and-run-checks {}))
   ([{:keys [skip-if-refreshed-within]} :- [:map [:skip-if-refreshed-within {:optional true} (ms/InstanceOfClass java.time.Duration)]]]
-   (try
-     ;; detached: the refresh can take up to 30 s, and the lock must not keep an app-DB transaction open for that long
-     (cluster-lock/with-detached-cluster-lock {:lock refresh-lock, :timeout-seconds 1, :retry-config {:max-retries 0}}
-       (if (and skip-if-refreshed-within (refreshed-within? skip-if-refreshed-within))
-         (log/info "Health checks refreshed recently; using the stored results")
-         ;; one after the other: there is one background check so far
-         (run! refresh-check! (background-checks))))
-     (catch Throwable e
-       (if (refresh-lock-held-elsewhere? e)
-         (log/info "Another process is refreshing the health checks; using the stored results")
-         (throw e))))
+   (if (.tryLock local-refresh-lock)
+     (try
+       (refresh-background-checks! skip-if-refreshed-within)
+       (finally
+         (.unlock local-refresh-lock)))
+     (log/info "This process is already refreshing the health checks; using the stored results"))
    (run-checks)))
+
+(defn background-checks?
+  "Whether any background check applies, so that a refresh has something to do."
+  []
+  (boolean (seq (background-checks))))
 
 (defn background-check-without-result?
   "Whether a background check that applies has no stored result yet."
