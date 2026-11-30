@@ -412,7 +412,7 @@
                   (is (zero? @calls))
                   (is (= 0.0 (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds))
                       "GET does not set the last-run gauge"))
-                (testing "POST recheck starts the refresh and returns at once, with the stored result"
+                (testing "POST recheck starts the refresh without blocking and returns the stored result"
                   (is (=? {:refreshing true
                            :checks     [{:status "unknown", :items [{:message "Not checked yet"}]}]}
                           (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))

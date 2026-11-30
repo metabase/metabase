@@ -158,7 +158,7 @@
 
 (api.macros/defendpoint :post "/health-checks/recheck" :- HealthChecksResponse
   "Start a refresh of every background health check that applies, in the background, and run every health check that
-  applies. Returns at once; the background checks keep their stored result until the refresh ends."
+  applies. Nonblocking: the background checks keep their stored result until the refresh ends."
   []
   (api/check-superuser)
   (let [refreshing (run-health-checks/start-recheck!)]

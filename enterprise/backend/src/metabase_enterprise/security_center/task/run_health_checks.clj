@@ -70,8 +70,8 @@
 
 (defn start-recheck!
   "Starts a refresh of every background health check on a background thread, then runs every health check and sets the
-  gauges, as the scheduled job does. Returns at once: true while a refresh is running, false when no background check
-  applies."
+  gauges, as the scheduled job does. Nonblocking. Returns true while a refresh is running, false when no background
+  check applies."
   []
   (when (health-checks/background-checks?)
     (let [{:keys [^ExecutorService executor ^AtomicBoolean pending]}
