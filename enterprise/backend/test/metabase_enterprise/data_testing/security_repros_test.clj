@@ -435,7 +435,7 @@
                                                                    [:put path {:expectations [(assoc (first (:expectations body))
                                                                                                      :name "changed")]}]]]
                          (let [{:keys [result sent]} (with-recorder! #(mt/user-http-request :rasta method 403 request-path
-                                                                                           request-body))]
+                                                                                            request-body))]
                            (is (= "You don't have permissions to do that." result) (pr-str result))
                            (is (= [] sent))))
                        (is (= ["check"] (map :name (t2/select-one-fn :expectations :model/ActionTest :id test-id)))))))
