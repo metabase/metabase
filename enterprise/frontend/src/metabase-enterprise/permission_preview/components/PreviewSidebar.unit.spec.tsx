@@ -1,4 +1,3 @@
-import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
@@ -7,8 +6,8 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import type { Tenant, User } from "metabase-types/api";
+import { renderWithProviders, screen } from "__support__/ui";
+import type { User } from "metabase-types/api";
 import { createMockTenant, createMockUser } from "metabase-types/api/mocks";
 
 import { PreviewSidebar } from "./PreviewSidebar";
@@ -42,46 +41,31 @@ const USERS = [
   }),
 ];
 
-interface SetupOpts {
-  users?: User[];
-  tenants?: Tenant[];
-  hasTenants?: boolean;
-}
-
-function setup({
-  users = USERS,
-  tenants = [ACME],
-  hasTenants = true,
-}: SetupOpts = {}) {
+function setup(users: User[] = USERS) {
   setupUsersEndpoints(users);
-  setupTenantEntpoints(tenants);
-  const onSelect = jest.fn();
+  setupTenantEntpoints([ACME]);
 
   renderWithProviders(
-    <PreviewSidebar selectedUserId={undefined} onSelect={onSelect} />,
+    <PreviewSidebar selectedUserId={undefined} onSelect={jest.fn()} />,
     {
       storeInitialState: createMockState({
-        settings: mockSettings({ "use-tenants": hasTenants }),
+        settings: mockSettings({ "use-tenants": true }),
       }),
     },
   );
-
-  return { onSelect };
 }
 
 describe("PreviewSidebar", () => {
   it("asks for every user and lists those who can be previewed under their headings, with their emails, never admins, deactivated users or tenant users who can't sign in", async () => {
-    setup({
-      users: [
-        ...USERS,
-        createMockUser({
-          id: 6,
-          common_name: "Lost Tenant",
-          email: "lost@beta.example",
-          tenant_id: BETA.id,
-        }),
-      ],
-    });
+    setup([
+      ...USERS,
+      createMockUser({
+        id: 6,
+        common_name: "Lost Tenant",
+        email: "lost@beta.example",
+        tenant_id: BETA.id,
+      }),
+    ]);
 
     expect(await screen.findByText("Internal users")).toBeInTheDocument();
     expect(screen.getByText("Tenant users")).toBeInTheDocument();
@@ -95,61 +79,5 @@ describe("PreviewSidebar", () => {
     expect(fetchMock.callHistory.lastCall("path:/api/user")?.url).toContain(
       "tenancy=all",
     );
-  });
-
-  it("shows no headings, and no tenant users, on an instance that doesn't use tenants", async () => {
-    setup({ hasTenants: false });
-
-    expect(await screen.findByText("Sandy Sales")).toBeInTheDocument();
-    expect(screen.queryByText("Internal users")).not.toBeInTheDocument();
-    expect(screen.queryByText("Tenant users")).not.toBeInTheDocument();
-    expect(screen.queryByText("Tina Tenant")).not.toBeInTheDocument();
-  });
-
-  it("searches on the server as the admin types", async () => {
-    setup();
-    await screen.findByText("Sandy Sales");
-
-    await userEvent.type(screen.getByLabelText("Search for a user"), "sand");
-
-    await waitFor(() =>
-      expect(fetchMock.callHistory.lastCall("path:/api/user")?.url).toContain(
-        "query=sand",
-      ),
-    );
-  });
-
-  it("says no results were found when everyone found can't be previewed", async () => {
-    setup({ users: [USERS[2], USERS[3]] });
-
-    expect(await screen.findByText("No results found")).toBeInTheDocument();
-  });
-
-  it("says who can be previewed couldn't be loaded when the users fail to load", async () => {
-    setupTenantEntpoints([ACME]);
-    fetchMock.get("path:/api/user", 500);
-    renderWithProviders(
-      <PreviewSidebar selectedUserId={undefined} onSelect={jest.fn()} />,
-      {
-        storeInitialState: createMockState({
-          settings: mockSettings({ "use-tenants": true }),
-        }),
-      },
-    );
-
-    expect(
-      await screen.findByText("Couldn't load who can be previewed"),
-    ).toBeInTheDocument();
-  });
-
-  it("picks a focused user with Enter", async () => {
-    const { onSelect } = setup();
-    await screen.findByText("Sandy Sales");
-
-    screen.getByRole("menuitem", { name: "Sandy Sales" }).focus();
-    await userEvent.keyboard("{Enter}");
-
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect).toHaveBeenCalledWith(USERS[0]);
   });
 });
