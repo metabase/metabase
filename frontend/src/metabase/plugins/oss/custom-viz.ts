@@ -125,11 +125,18 @@ const getDefaultPluginCustomViz = () => ({
 
   // Static viz rendering (GraalJS context)
   customVizRegistry: new Map<CustomVizDisplayType, CustomVizStaticDefinition>(),
+  // The backend sends a plugin only when custom viz is enabled, which also
+  // installs the EE override, so reaching this means an OSS build or a missing
+  // token feature. Throwing keeps the render from quietly falling back to a table.
   registerCustomVizPlugin: (
     _factory: CreateCustomVisualization<Record<string, unknown>>,
-    _identifier: string,
+    identifier: string,
     _pluginId: CustomVizPluginId,
-  ) => {},
+  ): void => {
+    throw new Error(
+      `Can't register custom viz plugin "${identifier}": this static-viz context has no custom viz support (an OSS build, or the custom-viz token feature is off).`,
+    );
+  },
 });
 
 export const PLUGIN_CUSTOM_VIZ = definePluginSlot(getDefaultPluginCustomViz);
