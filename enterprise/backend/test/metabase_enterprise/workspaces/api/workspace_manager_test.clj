@@ -14,6 +14,7 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.yaml :as yaml]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
@@ -931,6 +932,408 @@
                (is (=? {:workspace_id ws-id :cleanup_required true}
                        (create-with-key 500 idempotency-key "Crashed" db-id)))))))))))
 
+;;; ------------------------------------- Add and remove a database --------------------------------------------
+
+(defn- per-database-provisioner
+  "A stub provisioner that names each schema and user after its WorkspaceDatabase row, records in the atom `calls`
+  the `[step database-id]` of every `init!` and `destroy!`, and throws `(get errors [step database-id])` when there
+  is one."
+  [calls errors]
+  (letfn [(step! [step db]
+            (swap! calls conj [step (:id db)])
+            (some-> (get errors [step (:id db)]) throw)
+            nil)]
+    (reify provisioning/Provisioner
+      (details  [_ _ _ workspace]
+        {:schema           (str "mb_iso_" (:name workspace))
+         :database_details {:user (str "user_" (:name workspace)) :password "stub_pass"}})
+      (init!    [_ _ db _]  (step! :init db))
+      (grant!   [_ _ _ _ _] nil)
+      (destroy! [_ _ db _]  (step! :destroy db)))))
+
+(defn- do-with-eligible-databases!
+  "Call `f` with the ids of two committed Databases that are eligible for workspaces, see
+  [[do-with-eligible-database!]]."
+  [f]
+  (do-with-eligible-database!
+   (fn [db1-id]
+     (do-with-eligible-database!
+      (fn [db2-id]
+        (f db1-id db2-id))))))
+
+(defn- create-workspace-of!
+  "Create a workspace of the Databases `db-ids` through the API, and return its id."
+  [db-ids]
+  (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner (atom []) {})]
+    (:id (mt/user-http-request :crowberto :post 200 "ee/workspace-manager/"
+                               {:name "Flock" :database_ids db-ids}))))
+
+(defn- database-url [ws-id db-id]
+  (str "ee/workspace-manager/" ws-id "/database/" db-id))
+
+(defn- add-database! [expected-status ws-id db-id]
+  (mt/user-http-request :crowberto :post expected-status (str "ee/workspace-manager/" ws-id "/database")
+                        {:database_id db-id}))
+
+(defn- remove-database! [expected-status ws-id db-id]
+  (mt/user-http-request :crowberto :delete expected-status (database-url ws-id db-id)))
+
+(defn- workspace-database-row [ws-id db-id]
+  (t2/select-one :model/WorkspaceDatabase :workspace_id ws-id :database_id db-id))
+
+(defn- database-statuses [ws-id]
+  (t2/select-fn->fn :database_id :status :model/WorkspaceDatabase :workspace_id ws-id))
+
+(defn- downloaded-config
+  "The downloaded config of `ws-id`, as `{:connections {<db-name> <entry>}, :workspace {<db-name> <entry>}}`."
+  [ws-id]
+  (let [config (:config (yaml/parse-string
+                         (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id "/config"))))]
+    {:connections (into {} (map (juxt :name #(dissoc % :name))) (:databases config))
+     :workspace   (update-keys (get-in config [:workspace :databases]) name)}))
+
+(defn- database-name [db-id]
+  (t2/select-one-fn :name :model/Database :id db-id))
+
+(deftest add-database-test
+  (testing "POST /:id/database provisions one more database and leaves the workspace's other database alone"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id    (create-workspace-of! [db1-id])
+             db1-name (database-name db1-id)
+             db2-name (database-name db2-id)
+             row1     (workspace-database-row ws-id db1-id)
+             config   (downloaded-config ws-id)
+             calls    (atom [])]
+         (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+           (let [response (add-database! 200 ws-id db2-id)]
+             (is (=? {:id        ws-id
+                      :databases [{:database_id db1-id :status "provisioned"}
+                                  {:database_id      db2-id
+                                   :status           "provisioned"
+                                   :input_schemas    ["public"]
+                                   :output_namespace #"mb_iso_wsd-\d+"}]}
+                     response))
+             (is (= response (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id)))
+                 "the response is the workspace as GET /:id answers it")
+             (is (= [[:init db2-id]] @calls) "only the new database reached the warehouse")
+             (testing "the first database keeps its row: output namespace, credentials and updated_at"
+               (is (= row1 (workspace-database-row ws-id db1-id))))
+             (testing "the config lists both databases, and the first one's entries are unchanged"
+               (let [config-after (downloaded-config ws-id)]
+                 (is (= #{db1-name db2-name} (set (keys (:workspace config-after)))))
+                 (is (= (get-in config [:workspace db1-name]) (get-in config-after [:workspace db1-name])))
+                 (is (= (get-in config [:connections db1-name]) (get-in config-after [:connections db1-name])))
+                 (is (=? {:is_stub true} (get-in config [:connections db2-name]))
+                     "premise: before the add the second database was a stub")
+                 (is (=? {:details {:user #"user_wsd-\d+"}} (get-in config-after [:connections db2-name])))
+                 (is (not= (get-in config-after [:workspace db1-name :output])
+                           (get-in config-after [:workspace db2-name :output])))))
+             (testing "a repeated add answers the same workspace and provisions nothing"
+               (is (= response (add-database! 200 ws-id db2-id)))
+               (is (= [[:init db2-id]] @calls))))))))))
+
+(deftest add-database-already-attached-not-provisioned-test
+  (testing "POST /:id/database of a database the workspace has in a failed status is a 409 that says to remove it first"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id (create-workspace-of! [db1-id db2-id])
+             calls (atom [])]
+         (t2/update! :model/WorkspaceDatabase {:workspace_id ws-id :database_id db2-id} {:status :teardown_failed})
+         (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+           (is (=? {:error-code "workspace_database_not_provisioned"
+                    :message    #".*Remove the database from the workspace, then add it again.*"}
+                   (add-database! 409 ws-id db2-id)))
+           (is (= [] @calls))
+           (is (= {db1-id :provisioned db2-id :teardown_failed} (database-statuses ws-id)))
+           (testing "removing it, then adding it again, provisions it"
+             (remove-database! 204 ws-id db2-id)
+             (is (=? {:databases [{:database_id db1-id :status "provisioned"}
+                                  {:database_id db2-id :status "provisioned"}]}
+                     (add-database! 200 ws-id db2-id)))
+             (is (= [[:destroy db2-id] [:init db2-id]] @calls)))))))))
+
+(deftest add-database-validation-test
+  (testing "POST /:id/database makes the checks of a create"
+    (mt/with-temp [:model/Database {eligible-id :id} {:engine   :postgres
+                                                      :details  {}
+                                                      :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id eligible-id :schema "public" :active true}
+                   :model/Database {ineligible-id :id} {:engine :postgres :details {}}
+                   :model/Database {tableless-id :id} {:engine   :postgres
+                                                       :details  {}
+                                                       :settings {:database-enable-workspaces true}}
+                   :model/Workspace {ws-id :id} {:name "Checks"}]
+      (let [calls (atom [])]
+        (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+          (testing "an ineligible database is a 400"
+            (add-database! 400 ws-id ineligible-id))
+          (testing "a database with no synced schemas is a 400"
+            (is (=? #".*no synced schemas.*" (add-database! 400 ws-id tableless-id))))
+          (testing "an unknown database is a 404"
+            (add-database! 404 ws-id Integer/MAX_VALUE))
+          (testing "an unknown workspace is a 404"
+            (add-database! 404 Integer/MAX_VALUE eligible-id))
+          (testing "a body without a database id is a 400"
+            (mt/user-http-request :crowberto :post 400 (str "ee/workspace-manager/" ws-id "/database") {}))
+          (is (= [] @calls))
+          (is (= {} (database-statuses ws-id))))))))
+
+(deftest add-and-remove-database-while-busy-test
+  (testing "while a create or deprovision runs on a database of the workspace, an add and a remove answer 409 and change nothing"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (do-with-eligible-database!
+        (fn [db3-id]
+          (let [ws-id (create-workspace-of! [db1-id db2-id])
+                calls (atom [])]
+            (doseq [status [:provisioning :deprovisioning]]
+              (testing status
+                (t2/update! :model/WorkspaceDatabase {:workspace_id ws-id :database_id db1-id}
+                            {:status status :updated_at (t/offset-date-time)})
+                (let [rows (t2/select :model/WorkspaceDatabase :workspace_id ws-id {:order-by [:id]})]
+                  (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+                    (is (=? {:error-code "workspace_busy"} (add-database! 409 ws-id db3-id)))
+                    (is (=? {:error-code "workspace_busy"} (remove-database! 409 ws-id db2-id)))
+                    (is (=? {:error-code "workspace_busy"} (remove-database! 409 ws-id db1-id))))
+                  (is (= rows (t2/select :model/WorkspaceDatabase :workspace_id ws-id {:order-by [:id]})))
+                  (is (= [] @calls))))))))))))
+
+(deftest add-database-provisioning-failure-test
+  (testing "POST /:id/database whose provisioning fails removes the new database again and leaves the workspace as it was"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id  (create-workspace-of! [db1-id])
+             row1   (workspace-database-row ws-id db1-id)
+             config (downloaded-config ws-id)
+             calls  (atom [])]
+         (doseq [[status-code error] [[409 (ex-info "refused" {:status-code 409})]
+                                      [500 (ex-info "refused" {})]]]
+           (testing (str "the database's error is a " status-code)
+             (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {[:init db2-id] error})]
+               (is (=? {:message "refused" :cleanup_required false}
+                       (add-database! status-code ws-id db2-id))))
+             (is (= {db1-id :provisioned} (database-statuses ws-id)))
+             (is (= row1 (workspace-database-row ws-id db1-id)))
+             (is (= config (downloaded-config ws-id)) "the config still downloads, unchanged")))
+         (is (not-any? #{[:init db1-id] [:destroy db1-id]} @calls) "the first database never reached the warehouse")
+         (testing "a retry provisions the database"
+           (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+             (is (=? {:databases [{:database_id db1-id :status "provisioned"}
+                                  {:database_id db2-id :status "provisioned"}]}
+                     (add-database! 200 ws-id db2-id))))))))))
+
+(deftest add-database-failed-cleanup-test
+  (testing "POST /:id/database whose provisioning and cleanup both fail keeps the new database as teardown_failed"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id (create-workspace-of! [db1-id])
+             row1  (workspace-database-row ws-id db1-id)
+             calls (atom [])]
+         (with-redefs [provisioning/dispatching-provisioner
+                       (per-database-provisioner calls {[:init db2-id]    (ex-info "refused" {:status-code 409})
+                                                        [:destroy db2-id] (ex-info "warehouse down" {})})]
+           (is (=? {:message "refused; warehouse down" :cleanup_required true}
+                   (add-database! 500 ws-id db2-id))))
+         (is (= {db1-id :provisioned db2-id :teardown_failed} (database-statuses ws-id)))
+         (is (= row1 (workspace-database-row ws-id db1-id)) "the first database is untouched")
+         (testing "the config answers 409 until the failed database is removed"
+           (mt/user-http-request :crowberto :get 409 (str "ee/workspace-manager/" ws-id "/config")))
+         (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+           (testing "a repeated add does not provision over the leftovers"
+             (is (=? {:error-code "workspace_database_not_provisioned"} (add-database! 409 ws-id db2-id))))
+           (testing "removing the failed database retries its teardown"
+             (remove-database! 204 ws-id db2-id)
+             (is (= [:destroy db2-id] (peek @calls)))
+             (is (= {db1-id :provisioned} (database-statuses ws-id)))
+             (is (= #{(database-name db1-id)} (set (keys (:workspace (downloaded-config ws-id)))))))))))))
+
+(deftest remove-database-test
+  (testing "DELETE /:id/database/:database-id tears down one database and leaves the workspace's other database alone"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id     (create-workspace-of! [db1-id db2-id])
+             db1-name  (database-name db1-id)
+             db2-name  (database-name db2-id)
+             row1      (workspace-database-row ws-id db1-id)
+             row2      (workspace-database-row ws-id db2-id)
+             config    (downloaded-config ws-id)
+             remapping (fn [db-id output-namespace]
+                         {:database_id db-id
+                          :from_db     "" :from_schema "public"         :from_table_name "birds"
+                          :to_db       "" :to_schema   output-namespace :to_table_name   "birds"})
+             calls     (atom [])]
+         (t2/insert! :model/TableRemapping [(remapping db1-id (:output_namespace row1))
+                                            (remapping db2-id (:output_namespace row2))])
+         (try
+           (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+             (is (nil? (remove-database! 204 ws-id db2-id))))
+           (is (= [[:destroy db2-id]] @calls) "only the removed database reached the warehouse")
+           (is (=? {:databases [{:database_id db1-id :status "provisioned"}]}
+                   (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id))))
+           (testing "the other database keeps its row: output namespace, credentials and updated_at"
+             (is (= row1 (workspace-database-row ws-id db1-id))))
+           (testing "the config no longer lists the removed database, and the other one's entries are unchanged"
+             (let [config-after (downloaded-config ws-id)]
+               (is (= #{db1-name} (set (keys (:workspace config-after)))))
+               (is (= (get-in config [:workspace db1-name]) (get-in config-after [:workspace db1-name])))
+               (is (= (get-in config [:connections db1-name]) (get-in config-after [:connections db1-name])))
+               (is (=? {:is_stub true} (get-in config-after [:connections db2-name])))))
+           (testing "only the removed database's table remappings are deleted"
+             (is (= [db1-id] (t2/select-fn-vec :database_id :model/TableRemapping
+                                               :database_id [:in [db1-id db2-id]]))))
+           (testing "a repeated remove is a 404, and so is a database the workspace never had"
+             (is (= "This database is not attached to the workspace." (remove-database! 404 ws-id db2-id)))
+             (remove-database! 404 ws-id Integer/MAX_VALUE)
+             (remove-database! 404 Integer/MAX_VALUE db1-id))
+           (is (= [[:destroy db2-id]] @calls))
+           (finally
+             (t2/delete! :model/TableRemapping :database_id [:in [db1-id db2-id]]))))))))
+
+(deftest remove-last-database-test
+  (testing "DELETE /:id/database/:database-id refuses the only database of a workspace"
+    (do-with-eligible-database!
+     (fn [db-id]
+       (let [ws-id (create-workspace-of! [db-id])
+             row   (workspace-database-row ws-id db-id)
+             calls (atom [])]
+         (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+           (is (=? {:error-code "workspace_last_database"
+                    :message    #".*Delete the workspace instead.*"}
+                   (remove-database! 409 ws-id db-id)))
+           (is (= row (workspace-database-row ws-id db-id)))
+           (is (= [] @calls))
+           (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id "/config"))
+           (testing "deleting the workspace removes it"
+             (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))))))
+
+(deftest remove-database-teardown-failure-test
+  (testing "DELETE /:id/database/:database-id whose teardown fails keeps the database as teardown_failed"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id (create-workspace-of! [db1-id db2-id])
+             row1  (workspace-database-row ws-id db1-id)
+             row2  (workspace-database-row ws-id db2-id)
+             calls (atom [])]
+         (testing "the database's own status code reaches the caller"
+           (with-redefs [provisioning/dispatching-provisioner
+                         (per-database-provisioner calls {[:destroy db2-id] (ex-info "1 session(s) still open"
+                                                                                     {:status-code 409})})]
+             (is (=? {:message "1 session(s) still open"} (remove-database! 409 ws-id db2-id)))))
+         (with-redefs [provisioning/dispatching-provisioner
+                       (per-database-provisioner calls {[:destroy db2-id] (ex-info "Connection refused" {})})]
+           (is (=? {:message "Connection refused"} (remove-database! 500 ws-id db2-id)))
+           (is (=? {:status           :teardown_failed
+                    :output_namespace (:output_namespace row2)
+                    :database_details (:database_details row2)}
+                   (workspace-database-row ws-id db2-id))
+               "the row keeps the identifiers of what may remain in the warehouse")
+           (is (= row1 (workspace-database-row ws-id db1-id)) "the other database is untouched")
+           (mt/user-http-request :crowberto :get 409 (str "ee/workspace-manager/" ws-id "/config"))
+           (testing "a repeated remove retries the teardown"
+             (remove-database! 500 ws-id db2-id)
+             (is (= 3 (count (filter #{[:destroy db2-id]} @calls)))))
+           (testing "DELETE /:id?force=true still deletes the workspace"
+             (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id) :force true)
+             (is (= [:destroy db1-id] (peek @calls)) "the other database was torn down")
+             (is (= 3 (count (filter #{[:destroy db2-id]} @calls))) "the failed one was not tried again")
+             (mt/user-http-request :crowberto :get 404 (str "ee/workspace-manager/" ws-id)))))))))
+
+(deftest remove-database-failure-before-the-warehouse-call-test
+  (testing "DELETE /:id/database/:database-id that fails before the warehouse call leaves the database's status as it was"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id (create-workspace-of! [db1-id db2-id])
+             row2  (workspace-database-row ws-id db2-id)
+             calls (atom [])]
+         (with-redefs [provisioning/dispatching-provisioner          (per-database-provisioner calls {})
+                       provisioning/do-with-workspace-database-lock (lock-that-fails-once db2-id 1)]
+           (is (=? {:message "lock timed out"} (remove-database! 500 ws-id db2-id)))
+           (is (= row2 (workspace-database-row ws-id db2-id)))
+           (is (= [] @calls))
+           (testing "so a retry removes it"
+             (remove-database! 204 ws-id db2-id)
+             (is (= {db1-id :provisioned} (database-statuses ws-id))))))))))
+
+(deftest remove-database-in-progress-test
+  (testing "while a remove is in a database's destroy, other requests on the workspace answer 409 and change nothing"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (do-with-eligible-database!
+        (fn [db3-id]
+          (let [ws-id      (create-workspace-of! [db1-id db2-id])
+                in-destroy (promise)
+                release    (promise)
+                calls      (atom [])
+                blocking   (reify provisioning/Provisioner
+                             (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
+                             (init!    [_ _ db _]  (swap! calls conj [:init (:id db)]) nil)
+                             (grant!   [_ _ _ _ _] nil)
+                             (destroy! [_ _ db _]
+                               (swap! calls conj [:destroy (:id db)])
+                               (deliver in-destroy true)
+                               (deref release 30000 nil)
+                               nil))
+                refused    (fn [thunk]
+                             ;; in a future: without the mark the request waits for the remove's per-row lock
+                             (deref (future (thunk)) 5000 ::still-waiting))]
+            (with-redefs [provisioning/dispatching-provisioner blocking]
+              (let [removal (future (remove-database! 204 ws-id db2-id))]
+                (try
+                  (is (true? (deref in-destroy 10000 false)) "premise: the remove reached the destroy")
+                  (is (= {db1-id :provisioned db2-id :deprovisioning} (database-statuses ws-id)))
+                  (testing "an add"
+                    (is (=? {:error-code "workspace_busy"} (refused #(add-database! 409 ws-id db3-id)))))
+                  (testing "a remove of the other database"
+                    (is (=? {:error-code "workspace_busy"} (refused #(remove-database! 409 ws-id db1-id)))))
+                  (testing "a second remove of the same database"
+                    (is (=? {:error-code "workspace_busy"} (refused #(remove-database! 409 ws-id db2-id)))))
+                  (testing "a delete of the workspace"
+                    (is (=? {:error-code "workspace_busy"}
+                            (refused #(mt/user-http-request :crowberto :delete 409 (str "ee/workspace-manager/" ws-id))))))
+                  (testing "the config download"
+                    (mt/user-http-request :crowberto :get 409 (str "ee/workspace-manager/" ws-id "/config")))
+                  (is (= {db1-id :provisioned db2-id :deprovisioning} (database-statuses ws-id)))
+                  (is (= [[:destroy db2-id]] @calls) "the refused requests reached no warehouse")
+                  (deliver release true)
+                  (is (nil? (deref removal 10000 ::timed-out)) "the remove finishes")
+                  (is (= {db1-id :provisioned} (database-statuses ws-id)))
+                  (finally
+                    (deliver release true)
+                    (deref removal 10000 nil))))))))))))
+
+(deftest add-database-in-progress-test
+  (testing "while an add is provisioning its database, other requests on the workspace answer 409, and the add still succeeds"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id   (create-workspace-of! [db1-id])
+             started (promise)
+             release (promise)
+             inits   (atom 0)]
+         (with-redefs [provisioning/dispatching-provisioner (counting-provisioner
+                                                             inits
+                                                             #(do (deliver started true)
+                                                                  (deref release 30000 nil)))]
+           (let [addition (future (add-database! 200 ws-id db2-id))]
+             (try
+               (is (true? (deref started 10000 false)) "premise: the add reached the warehouse step")
+               (is (= {db1-id :provisioned db2-id :provisioning} (database-statuses ws-id)))
+               (testing "a second add of the same database"
+                 (is (=? {:error-code "workspace_busy"} (add-database! 409 ws-id db2-id))))
+               (testing "a remove of the other database"
+                 (is (=? {:error-code "workspace_busy"} (remove-database! 409 ws-id db1-id))))
+               (testing "a delete of the workspace"
+                 (is (=? {:error-code "workspace_busy"}
+                         (mt/user-http-request :crowberto :delete 409 (str "ee/workspace-manager/" ws-id)))))
+               (deliver release true)
+               (is (=? {:databases [{:database_id db1-id :status "provisioned"}
+                                    {:database_id db2-id :status "provisioned"}]}
+                       (deref addition 10000 ::timed-out)))
+               (is (= 1 @inits))
+               (finally
+                 (deliver release true)
+                 (deref addition 10000 nil))))))))))
+
 (deftest rename-workspace-test
   (testing "PUT /:id renames a workspace and returns the updated WorkspaceResponse"
     (mt/with-temp [:model/Workspace {ws-id :id} {:name "Before"}]
@@ -1039,6 +1442,9 @@
                               {:name "Nope" :database_ids [(mt/id)]})
         (mt/user-http-request :rasta :put 403 (str "ee/workspace-manager/" ws-id) {:name "Nope"})
         (mt/user-http-request :rasta :get 403 (str "ee/workspace-manager/" ws-id "/config"))
+        (mt/user-http-request :rasta :post 403 (str "ee/workspace-manager/" ws-id "/database")
+                              {:database_id (mt/id)})
+        (mt/user-http-request :rasta :delete 403 (str "ee/workspace-manager/" ws-id "/database/" (mt/id)))
         (mt/user-http-request :rasta :delete 403 (str "ee/workspace-manager/" ws-id))))))
 
 (deftest contract-version-header-test
@@ -1058,7 +1464,11 @@
     (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
                                                 :details  {}
                                                 :settings {:database-enable-workspaces true}}
-                   :model/Table _ {:db_id db-id :schema "public" :active true}]
+                   :model/Table _ {:db_id db-id :schema "public" :active true}
+                   :model/Database {db2-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db2-id :schema "public" :active true}]
       (mt/with-model-cleanup [:model/Workspace]
         (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
           (let [version (fn [resp] (get-in resp [:headers "X-Metabase-Workspaces-Version"]))
@@ -1078,6 +1488,13 @@
                        "Content-Disposition"           "attachment; filename=\"config.yml\""}
                       (:headers (mt/user-http-request-full-response :crowberto :get 200
                                                                     (str "ee/workspace-manager/" ws-id "/config"))))))
+            (testing "POST /:id/database 200"
+              (is (= "2" (version (mt/user-http-request-full-response
+                                   :crowberto :post 200 (str "ee/workspace-manager/" ws-id "/database")
+                                   {:database_id db2-id})))))
+            (testing "DELETE /:id/database/:database-id 204"
+              (is (= "2" (version (mt/user-http-request-full-response
+                                   :crowberto :delete 204 (database-url ws-id db2-id))))))
             (testing "DELETE /:id 204, an endpoint that returns nil"
               (is (= "2" (version (mt/user-http-request-full-response :crowberto :delete 204
                                                                       (str "ee/workspace-manager/" ws-id))))))))))))
