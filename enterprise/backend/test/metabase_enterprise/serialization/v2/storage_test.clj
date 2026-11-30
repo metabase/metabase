@@ -7,6 +7,7 @@
    [metabase-enterprise.serialization.dump :as dump]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.extract :as extract]
+   [metabase-enterprise.serialization.v2.ingest :as ingest]
    [metabase-enterprise.serialization.v2.storage :as storage]
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
    [metabase-enterprise.serialization.v2.storage.util :as storage.util]
@@ -141,6 +142,22 @@
                                                 "fields"     "company__SLASH__organization_website.yaml"))
                        (update :visibility_type keyword)
                        (update :base_type       keyword))))))))))
+
+(deftest leading-dot-name-test
+  (testing "An entity whose name starts with a dot is not exported as a dotfile, which ingestion skips (#41567)"
+    (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+      (mt/with-empty-h2-app-db!
+        (ts/with-temp-dpc [:model/Collection dotted  {:name ".Archive"}
+                           :model/Collection regular {:name "Regular"}]
+          (storage/store! (into [] (extract/extract {})) (storage.files/file-writer dump-dir))
+          (testing "no exported file or directory name starts with a dot"
+            (is (= #{}
+                   (into #{} (filter (fn [path] (some #(str/starts-with? % ".") path))) (file-set (io/file dump-dir))))))
+          (testing "ingestion finds both Collections"
+            (is (= #{[:model/Collection (:entity_id dotted)]
+                     [:model/Collection (:entity_id regular)]}
+                   (into #{} (filter (comp #{:model/Collection} first))
+                         (ingest/ingest-list (ingest/ingest-yaml dump-dir)))))))))))
 
 (deftest field-data-sensitivity-yaml-test
   (ts/with-random-dump-dir [dump-dir "serdesv2-"]
