@@ -22,6 +22,7 @@
    [metabase.util.match :as match]
    [metabase.util.performance :refer [mapv some]])
   (:import
+   [com.clickhouse.client.api.data_formats.internal BinaryStreamReader$EnumValue]
    [java.net Inet4Address Inet6Address InetAddress]
    [java.sql ResultSet ResultSetMetaData Types]
    [java.time
@@ -729,6 +730,10 @@
 
     (instance? InetAddress value)
     (.getHostAddress ^InetAddress value)
+
+    ;; e.g. an `Enum` in a `Variant` or in a `JSON` path with a type
+    (instance? BinaryStreamReader$EnumValue value)
+    (str value)
 
     :else
     value))
