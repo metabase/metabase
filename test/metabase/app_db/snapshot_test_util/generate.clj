@@ -5,14 +5,14 @@
   the snapshot loads, as it does on an upgrading install. If the drift test in [[metabase.app-db.snapshot-test]] then
   fails, the changeset gives a different result when it runs late, so fix the changeset, not the snapshot.
 
-  To add a snapshot or move a boundary:
+  To add a snapshot, create `test_resources/app_db_snapshots/<version>/meta.edn` with only the boundary, and merge it:
 
-  1. Add or edit `test_resources/app_db_snapshots/<version>/meta.edn`, with `:through-changeset-id` and the date of
-     that changeset as `:executed-at`.
-  2. Update [[metabase.app-db.snapshot-test-util/snapshot-versions]], and
-     [[metabase.app-db.snapshot-test-util/snapshot-version]] if the newest snapshot changes.
-  3. Push the branch and run `gh workflow run publish-app-db-snapshots.yml --ref <branch>`. The workflow generates
-     every version and flavor, publishes them, checks them, and commits the new `SHA256SUMS` to the branch.
+    {:through-changeset-id \"v67.2027-01-15T00:00:00\"}
+
+  On master, the Publish App DB Snapshots workflow runs [[generate-pending!]]. It generates each version whose
+  `meta.edn` has no `:executed-at`, publishes the files, writes `:executed-at` and the new `SHA256SUMS`, and opens a
+  PR that merges when CI passes. Tests ignore a version until it has an `:executed-at`.
+  To move a boundary or regenerate a version, change its `meta.edn` and remove `:executed-at`.
 
   To try one file locally, start a REPL with `:dev` and `:test` and Docker running, and call [[generate!]].
   The check in [[metabase.app-db.snapshot-regeneration-test]] shows whether regenerating would change a file.
@@ -77,9 +77,9 @@
     (.commit conn)))
 
 (defn- migrate-and-dump!
-  "Migrate the empty DB `server` is running through the snapshot boundary and dump it.
-  Returns `{:flavor ..., :content ...}`. With a nil `server` it uses a fresh in-memory H2 DB."
-  [flavor version server]
+  "Migrate the empty DB `server` is running through the snapshot boundary, stamp its changelog with `executed-at`,
+  and dump it. Returns `{:flavor ..., :content ...}`. With a nil `server` it uses a fresh in-memory H2 DB."
+  [flavor version executed-at server]
   (let [[db-type spec] (if server
                          [(:db-type server)
                           (sql-jdbc.conn/connection-details->spec (:db-type server) (:details server))]
@@ -109,7 +109,7 @@
            ;; way such an install is upgraded. Migration tests split it into per-major deployments as they would a full
            ;; replay.
            (impl/run-migrations-in-range! conn ["v00.00-000" through] {:track-versions? false}))))
-      (stamp-changelog! conn (snapshot/executed-at version))
+      (stamp-changelog! conn executed-at)
       {:flavor  flavor
        :content (file-content version flavor
                               (dump/dump-statements (flavor->dumper flavor) server conn))})))
@@ -126,25 +126,42 @@
   ([flavor]
    (dump-snapshot! flavor snapshot/snapshot-version))
   ([flavor version]
+   (dump-snapshot! flavor version (snapshot/executed-at version)))
+  ([flavor version executed-at]
    (if (= flavor :h2)
-     (migrate-and-dump! flavor version nil)
-     (server/do-with-server! flavor #(migrate-and-dump! flavor version %)))))
+     (migrate-and-dump! flavor version executed-at nil)
+     (server/do-with-server! flavor #(migrate-and-dump! flavor version executed-at %)))))
 
 (defn generate!
-  "Write the SQL for `version` and `flavor` to the CI staging directory and return the file."
+  "Write the SQL for `version` and `flavor` to the CI staging directory and return the file.
+  The changelog rows carry `executed-at`, by default the one in the version's `meta.edn`."
   ([flavor]
    (generate! flavor snapshot/snapshot-version))
   ([flavor version]
-   (let [{:keys [flavor content]} (dump-snapshot! flavor version)
+   (generate! flavor version (snapshot/executed-at version)))
+  ([flavor version executed-at]
+   (let [{:keys [flavor content]} (dump-snapshot! flavor version executed-at)
          file                     (io/file "target/app-db-snapshots/generated" (snapshot/sql-path version flavor))]
      (io/make-parents file)
      (spit file content)
      (log/info (u/format-color 'green "Wrote %s" (str file)))
      file)))
 
-(defn generate-all!
-  "Generate all versions and flavors for publication by CI."
+(defn- write-meta!
+  "Write the `meta.edn` of `version` with its boundary and `executed-at`."
+  [version ^java.time.OffsetDateTime executed-at]
+  (spit (io/file "test_resources/app_db_snapshots" version "meta.edn")
+        (format "{:through-changeset-id %s\n :executed-at          %s}\n"
+                (pr-str (snapshot/through-changeset-id version))
+                (pr-str (str executed-at)))))
+
+(defn generate-pending!
+  "Generate every flavor of each version in [[metabase.app-db.snapshot-test-util/pending-versions]], then write the
+  generation time to its `meta.edn` as `:executed-at`. It does nothing when no version is pending."
   [_]
-  (doseq [version snapshot/snapshot-versions
-          flavor  (sort snapshot/flavors)]
-    (generate! flavor version)))
+  (let [executed-at (.truncatedTo (java.time.OffsetDateTime/now java.time.ZoneOffset/UTC)
+                                  java.time.temporal.ChronoUnit/SECONDS)]
+    (doseq [version (snapshot/pending-versions)]
+      (doseq [flavor (sort snapshot/flavors)]
+        (generate! flavor version executed-at))
+      (write-meta! version executed-at))))

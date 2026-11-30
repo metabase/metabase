@@ -153,24 +153,20 @@ Tests fetch the SQL from S3 through the translation CDN. They verify the SQL aga
 A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
 installation can apply it late. Fix the changeset, not the snapshot.
 
-To add a version, choose the last changeset to include. It must have a `vNN.` id. For example, the newest
-snapshot, v65, ends at `v65.2026-10-26T00:00:00`, the last v65 changeset.
+To add a version, choose the last changeset to include. It must have a `vNN.` id. Create
+`test_resources/app_db_snapshots/<version>/meta.edn` with only that id, for example:
 
-1. Create `test_resources/app_db_snapshots/<version>/meta.edn`. The v65 file is a model:
+```edn
+{:through-changeset-id "v67.2027-01-15T00:00:00"}
+```
 
-   ```edn
-   {:through-changeset-id "v65.2026-10-26T00:00:00"
-    :executed-at          "2026-10-26T00:00:00Z"}
-   ```
+Merge it to `master`. The Publish App DB Snapshots workflow then generates all five database variants of each
+version whose `meta.edn` has no `:executed-at`, and publishes the SQL to `s3://metabase-ci-infra/app-db-snapshots/`.
+It writes `:executed-at` and the new `SHA256SUMS`, and opens a PR that merges automatically when CI passes. Tests
+ignore a version until it has an `:executed-at`, and the newest version with one is the one test app DBs load.
 
-2. In `test/metabase/app_db/snapshot_test_util.clj`, add the version to `snapshot-versions`. If it is the newest,
-   set `snapshot-version` to it and keep the old newest version in the list, for example
-   `["v57" "v61" "v65" snapshot-version]`.
-3. Push those changes to a branch in `metabase/metabase`, then run
-   `gh workflow run publish-app-db-snapshots.yml --ref BRANCH` with your branch name.
-   CI generates all five database variants for every listed version, publishes the SQL to
-   `s3://metabase-ci-infra/app-db-snapshots/`, checks it, and commits the new `SHA256SUMS` to your branch.
-   That commit starts the app DB tests, which check the new pins for drift.
+To move a boundary or regenerate a version, change its `meta.edn` and remove `:executed-at`. To start the workflow
+by hand, run `gh workflow run publish-app-db-snapshots.yml`.
 
 ## Running and rolling back in development
 

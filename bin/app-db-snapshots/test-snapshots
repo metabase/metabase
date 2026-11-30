@@ -53,14 +53,22 @@ manifest=test_resources/app_db_snapshots/SHA256SUMS
 mkdir -p "$generated/v55"
 printf 'SELECT 1;\n' > "$generated/v55/h2.sql"
 printf 'SELECT 2;\n' > "$generated/v55/mysql.sql"
+old_pin="$(printf '%064d' 0)  v50/h2.sql"
+replaced_pin="$(printf '%064d' 1)  v55/h2.sql"
+printf '%s\n%s\n' "$replaced_pin" "$old_pin" > "$manifest"
+cp "$manifest" "$temp/before"
 
-if fail_upload=mysql.sql.gz "$publish" > "$manifest"; then exit 1; fi
-[ ! -s "$manifest" ]
-"$publish" > "$manifest"
-(cd "$generated" && shasum -a 256 -c "$root/$manifest")
-"$publish" > "$temp/retry"
-cmp "$manifest" "$temp/retry"
-echo 'PASS: publication, partial failure, and retry'
+if fail_upload=mysql.sql.gz "$publish"; then exit 1; fi
+cmp "$manifest" "$temp/before"
+"$publish"
+[ "$(head -n 1 "$manifest")" = "$old_pin" ]
+if grep -qF "$replaced_pin" "$manifest"; then exit 1; fi
+(cd "$generated" && grep ' v55/' "$root/$manifest" | shasum -a 256 -c -)
+cp "$manifest" "$temp/first"
+"$publish"
+cmp "$manifest" "$temp/first"
+grep -v ' v50/' "$temp/first" > "$manifest"
+echo 'PASS: publication, merged pins, partial failure, and retry'
 
 read -r digest name < "$manifest"
 cached="$root/target/app-db-snapshots/cache/$digest/$name"

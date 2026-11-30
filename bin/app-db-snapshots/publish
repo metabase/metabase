@@ -15,6 +15,7 @@ upload() {
 }
 
 root=$(snapshot_root)
+manifest="$root/test_resources/app_db_snapshots/SHA256SUMS"
 cd "$root/target/app-db-snapshots/generated"
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
@@ -25,4 +26,7 @@ for name in v*/*.sql; do
   upload "$(object_key "$name" "$digest")"
   printf '%s  %s\n' "$digest" "$name" >> "$temp/SHA256SUMS"
 done
-cat "$temp/SHA256SUMS"
+touch "$manifest"
+awk 'NR == FNR { published[$2] = 1; print; next } !($2 in published)' "$temp/SHA256SUMS" "$manifest" \
+  | sort -k 2,2 > "$temp/merged"
+mv "$temp/merged" "$manifest"

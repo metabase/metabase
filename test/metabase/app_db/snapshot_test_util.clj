@@ -52,13 +52,35 @@
   It is a SQL comment, so the file still reads as SQL."
   "--;;")
 
-(def snapshot-version
-  "Snapshot directory test app DBs boot from. It is the newest of [[snapshot-versions]]."
-  "v65")
+(defn- snapshot-meta [version]
+  (let [resource (io/resource (format "app_db_snapshots/%s/meta.edn" version))]
+    (when-not resource
+      (throw (ex-info "No app DB snapshot metadata on the classpath" {:version version})))
+    (edn/read-string (slurp resource))))
+
+(defn- version-dirs
+  "Every `vNN` directory under `app_db_snapshots/` on the classpath that has a `meta.edn`, oldest first."
+  []
+  (->> (.listFiles (io/file (io/resource "app_db_snapshots")))
+       (filter #(.isFile (io/file ^java.io.File % "meta.edn")))
+       (map #(.getName ^java.io.File %))
+       (filter #(re-matches #"v\d+" %))
+       (sort-by #(parse-long (subs % 1)))))
+
+(defn pending-versions
+  "Snapshot directories whose `meta.edn` has no `:executed-at` yet, oldest first.
+  The Publish App DB Snapshots workflow generates them, and tests ignore them until then."
+  []
+  (remove #(:executed-at (snapshot-meta %)) (version-dirs)))
 
 (def snapshot-versions
-  "Every snapshot directory. A migration test loads the one with the latest boundary before its start."
-  ["v57" "v61" snapshot-version])
+  "Every published snapshot, oldest first: each directory under `test_resources/app_db_snapshots/` whose `meta.edn`
+  has an `:executed-at`. A migration test loads the one with the latest boundary before its start."
+  (vec (filter #(:executed-at (snapshot-meta %)) (version-dirs))))
+
+(def snapshot-version
+  "Snapshot directory test app DBs boot from. It is the newest of [[snapshot-versions]]."
+  (peek snapshot-versions))
 
 ;; MariaDB is not a MySQL alias: MySQL 8 dumps declare functional indexes (`KEY x ((case when ...)))`) that MariaDB
 ;; cannot parse. It also needs two snapshots of its own, because `explicit_defaults_for_timestamp` changes the schema
@@ -93,12 +115,6 @@
          (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err)) {:path path})))
        (io/file (str/trim out))))))
 
-(defn- snapshot-meta [version]
-  (let [resource (io/resource (format "app_db_snapshots/%s/meta.edn" version))]
-    (when-not resource
-      (throw (ex-info "No app DB snapshot metadata on the classpath" {:version version})))
-    (edn/read-string (slurp resource))))
-
 (defn through-changeset-id
   "ID of the last changeset baked into the snapshot for `version`."
   ([]
@@ -108,7 +124,7 @@
 
 (defn executed-at
   "The `dateexecuted` every changelog row in the snapshot for `version` carries, read from its `meta.edn`.
-  By convention it is the date of the boundary changeset, so the rows read as plausible."
+  The generator sets it to the time it generated the snapshot."
   ^java.time.OffsetDateTime [version]
   (java.time.OffsetDateTime/parse (:executed-at (snapshot-meta version))))
 
