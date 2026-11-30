@@ -269,6 +269,41 @@ describe("scenarios > question > nested", () => {
     });
   });
 
+  it("should keep the existing aggregation when adding one from the sidebar on a saved question (metabase#15725)", () => {
+    cy.intercept("POST", "/api/dataset").as("dataset");
+    H.createNativeQuestion({
+      name: "15725",
+      native: { query: "select 'A' as cat, 5 as val" },
+    });
+
+    H.startNewQuestion();
+    H.miniPicker().within(() => {
+      cy.findByText("Our analytics").click();
+      cy.findByText("15725").click();
+    });
+    H.getNotebookStep("summarize")
+      .findByText("Pick a function or metric")
+      .click();
+    H.popover().findByText("Count of rows").click();
+    H.getNotebookStep("summarize")
+      .findByText("Pick a column to group by")
+      .click();
+    H.popover().findByText("CAT").click();
+    H.visualize();
+
+    H.summarize();
+    H.addSummaryValue("VAL");
+    cy.wait("@dataset");
+    H.summaryWellItem("values", "Count").should("be.visible");
+    H.summaryWellItem("values", "Sum of VAL").should("be.visible");
+
+    H.queryBuilderFooter().findByLabelText("Switch to data").click();
+    H.assertTableData({
+      columns: ["CAT", "Count", "Sum of VAL"],
+      firstRows: [["A", "1", "5"]],
+    });
+  });
+
   it("should properly work with native questions (metabase#15808, metabase#16938, metabase#18364)", () => {
     H.createNativeQuestion(
       {
