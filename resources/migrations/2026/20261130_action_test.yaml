@@ -1,10 +1,12 @@
 ## Adds action_test: a test of one action, replacing the tables it modifies and reads with fixture data, running it
 ## with the test's parameter values, and checking the tables afterwards. The parameters, inputs and expectations are JSON
 ## documents validated by metabase-enterprise.data-testing.schema, as for card_test. An action's tests are deleted with it.
+## Its rows belong to a remote sync worktree, as card_test's do after 20261128_remote_sync_worktrees.yaml, which creates
+## remote_sync_worktree and so has to run first.
 
 databaseChangeLog:
   - changeSet:
-      id: emkt4b
+      id: zr2g4p
       author: galdre
       comment: Add action_test
       changes:
@@ -23,10 +25,16 @@ databaseChangeLog:
               - column:
                   name: entity_id
                   type: ${entity_id.type}
-                  remarks: NanoID for serdes
+                  remarks: NanoID for serdes, unique in each worktree
                   constraints:
                     nullable: false
-                    unique: true
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The worktree of the test, the default one (1) for the main app
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
               - column:
                   name: action_id
                   type: int
@@ -81,7 +89,42 @@ databaseChangeLog:
                     nullable: false
 
   - changeSet:
-      id: 0dju5i
+      id: 50b235
+      author: galdre
+      comment: Make action_test.entity_id unique in each worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: action_test
+            columnNames: entity_id, worktree_id
+            constraintName: uq_action_test_entity_id_worktree_id
+
+  - changeSet:
+      id: ua8es7
+      author: galdre
+      comment: Index the rows of each worktree in action_test, which deleting a worktree deletes
+      changes:
+        - createIndex:
+            tableName: action_test
+            indexName: idx_action_test_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: fdq3wk
+      author: galdre
+      comment: Delete the action_test rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: action_test
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_action_test_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: symypj
       author: galdre
       comment: Index action_test.action_id
       changes:
@@ -93,7 +136,7 @@ databaseChangeLog:
                   name: action_id
 
   - changeSet:
-      id: 3kl2oi
+      id: 5lrb7k
       author: galdre
       comment: Add FK constraint on action_test.action_id
       changes:
@@ -106,7 +149,21 @@ databaseChangeLog:
             onDelete: CASCADE
 
   - changeSet:
-      id: hhn6kq
+      id: szyjjj
+      author: galdre
+      comment: Index the worktree and action_id of action_test, which a query keeping to a worktree reads
+      changes:
+        - createIndex:
+            tableName: action_test
+            indexName: idx_action_test_action_wt
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: action_id
+
+  - changeSet:
+      id: amygu3
       author: galdre
       comment: Index action_test.creator_id
       changes:
@@ -118,7 +175,7 @@ databaseChangeLog:
                   name: creator_id
 
   - changeSet:
-      id: lpbxqj
+      id: 5mdmx3
       author: galdre
       comment: Add FK constraint on action_test.creator_id
       changes:
