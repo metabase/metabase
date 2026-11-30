@@ -618,7 +618,7 @@
   (mt/rows (qp/process-query {:database db-id :type :native :native {:query sql}})))
 
 (deftest run-reads-strings-with-standard-conforming-strings-on-test
-  (testing "with standard_conforming_strings off on the server, input SQL runs as the statement check read it"
+  (testing "with standard_conforming_strings off on the server, a data test reads input SQL with the setting on"
     (mt/test-driver :postgres
       ;; Postgres 19 refuses a connection that turns standard_conforming_strings off.
       (when (some-> (mt/db) :dbms_version :semantic-version first (< 19))

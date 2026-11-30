@@ -56,10 +56,23 @@
   [x]
   (into #{} (filter string?) (tree-seq coll? seq x)))
 
-(defn- run-response-strings
-  "Every string in the body of `user`'s run of the card test `test-id`, whatever its status: a refusal shows no rows."
+(defn- run-response
+  "The `:status` of `user`'s run of the card test `test-id`, and every string in its body as `:strings`."
   [user test-id]
-  (strings-in (:body (mt/user-http-request-full-response user :post (str "ee/card-test/" test-id "/run")))))
+  (let [{:keys [status body]} (mt/user-http-request-full-response user :post (str "ee/card-test/" test-id "/run"))]
+    {:status status :strings (strings-in body)}))
+
+(defn- run-response-strings
+  "Every string in the body of `user`'s run of the card test `test-id`, whatever its status."
+  [user test-id]
+  (:strings (run-response user test-id)))
+
+(defn- refused-run-strings
+  "Every string in the body of `user`'s run of the card test `test-id`, after asserting that the run is a 403."
+  [user test-id]
+  (let [{:keys [status strings]} (run-response user test-id)]
+    (is (= 403 status))
+    strings))
 
 (defn- create-card-test!
   "Create a card test of `card-id` as crowberto through the API, and return its id."
@@ -80,7 +93,7 @@
                                                    (-> (lib/query mp (lib.metadata/table mp (mt/id table-key)))
                                                        (lib/with-fields [(lib.metadata/field mp (mt/id table-key :name))]))))))))
 
-;;; ------------------------------------------------ Claim 1: a run ------------------------------------------------
+;;; ------------------------------------------ A run shows no hidden data ------------------------------------------
 
 (deftest a-sandboxed-user-s-run-shows-no-row-the-sandbox-hides-test
   (mt/test-driver :postgres
@@ -92,9 +105,8 @@
                          :model/Card       {card-id :id} (venues-card coll-id)]
             (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
             (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
-              ;; The query under test compiles through the query processor as the runner, so a sandboxed runner's output
-              ;; is filtered. The input table is not: it holds what the input SQL read on the default connection, and an
-              ;; expectation may read it. This one checks that every input venue reaches the output.
+              ;; An input table holds what the input SQL read on the default connection, unfiltered, and an expectation
+              ;; may read it. A sandboxed user must not be able to run a test that shows it.
               (let [input   [(venues-input (str "SELECT * FROM " (qualified :venues)))]
                     test-id (create-card-test! card-id input
                                                [{:type :empty
@@ -114,8 +126,8 @@
                   (is (seq (set/intersection hidden (run-response-strings :crowberto probe)))))
                 (testing "premise: the admin's test passes for the admin"
                   (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" test-id "/run"))))))
-                (testing "rasta's run of the admin's test shows no venue the sandbox hides"
-                  (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))))))))))
+                (testing "rasta's run of the admin's test is refused, and the response holds no venue the sandbox hides"
+                  (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))))))))))
 
 (deftest a-run-shows-no-row-of-a-table-the-user-may-not-view-test
   (mt/test-driver :postgres
@@ -144,17 +156,17 @@
                       (let [test-id (create-card-test! card-id [(venues-input users-sql)] every-output-row)]
                         (testing "premise: an admin's run shows user names, so the probe can find them"
                           (is (seq (set/intersection hidden (run-response-strings :crowberto test-id)))))
-                        (testing "rasta's run shows no user name"
-                          (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))))
+                        (testing "rasta's run is refused, and the response holds no user name"
+                          (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))))
                     (testing "an admin's passing test, whose card rasta may edit"
                       (let [test-id (create-card-test! nothing-id [(venues-input users-sql)] every-output-row)]
-                        (testing "premise: before the edit, the test passes and shows no user name"
+                        (testing "premise: before the edit, the test passes for the admin, and rasta's run is refused and holds no user name"
                           (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" test-id "/run")))))
-                          (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))
+                          (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))
                         (mt/user-http-request :rasta :put 200 (str "card/" nothing-id)
                                               {:dataset_query (:dataset_query (venues-card coll-id))})
-                        (testing "after rasta edits the card, rasta's run shows no user name"
-                          (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))))))))))))))
+                        (testing "after rasta edits the card, rasta's run is refused, and the response holds no user name"
+                          (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))))))))))))))
 
 ;;; --------------------------------------------- Who may run a saved test ---------------------------------------------
 
@@ -258,7 +270,7 @@
                  (testing "control: an admin runs them"
                    (runs-every-test :crowberto tests)))))))))))
 
-;;; ------------------------------------------------ Claim 2: a revert ------------------------------------------------
+;;; --------------------------------------------------- A revert ---------------------------------------------------
 
 (deftest a-revert-cannot-change-inputs-without-native-permission-test
   (mt/test-driver :postgres
