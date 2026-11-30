@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupGroupsEndpoint,
   setupTenantEntpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
@@ -13,9 +14,14 @@ import {
   waitForElementToBeRemoved,
 } from "__support__/ui";
 import type { User } from "metabase-types/api";
-import { createMockTenant, createMockUser } from "metabase-types/api/mocks";
+import {
+  createMockGroup,
+  createMockTenant,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import { PreviewTargetSidebar } from "./PreviewTargetSidebar";
+import type { PreviewTarget } from "./types";
 
 const ACME = createMockTenant({ id: 8, name: "Acme" });
 const BETA = createMockTenant({ id: 9, name: "Beta" });
@@ -40,19 +46,54 @@ const USERS = [
   }),
 ];
 
+const GROUPS = [
+  createMockGroup({
+    id: 1,
+    name: "All Users",
+    magic_group_type: "all-internal-users",
+    member_count: 5,
+  }),
+  createMockGroup({
+    id: 2,
+    name: "Administrators",
+    magic_group_type: "admin",
+    member_count: 1,
+  }),
+  createMockGroup({
+    id: 3,
+    name: "All tenant users",
+    magic_group_type: "all-external-users",
+    is_tenant_group: true,
+  }),
+  createMockGroup({
+    id: 4,
+    name: "Accounting",
+    magic_group_type: null,
+    member_count: 1,
+  }),
+  createMockGroup({
+    id: 5,
+    name: "Acme staff",
+    magic_group_type: null,
+    is_tenant_group: true,
+    member_count: 0,
+  }),
+];
+
 interface SetupOpts {
   users?: User[];
-  selectedUserId?: User["id"];
+  selectedUser?: User;
 }
 
-function setup({ users = USERS, selectedUserId }: SetupOpts = {}) {
+function setup({ users = USERS, selectedUser }: SetupOpts = {}) {
   setupUsersEndpoints(users);
   setupTenantEntpoints([ACME]);
-  const onSelect = jest.fn<void, [User]>();
+  setupGroupsEndpoint(GROUPS);
+  const onSelect = jest.fn<void, [PreviewTarget]>();
 
   renderWithProviders(
     <PreviewTargetSidebar
-      selectedUserId={selectedUserId}
+      target={selectedUser ? { kind: "user", user: selectedUser } : null}
       onSelect={onSelect}
     />,
     {
@@ -63,6 +104,10 @@ function setup({ users = USERS, selectedUserId }: SetupOpts = {}) {
   );
 
   return { onSelect };
+}
+
+function getRowTexts() {
+  return screen.getAllByRole("listitem").map((row) => row.textContent);
 }
 
 describe("PreviewTargetSidebar", () => {
@@ -96,7 +141,7 @@ describe("PreviewTargetSidebar", () => {
   it("marks and scrolls to the selected person, and picks another with the keyboard", async () => {
     const scrollIntoView = jest.fn();
     window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
-    const { onSelect } = setup({ selectedUserId: 2 });
+    const { onSelect } = setup({ selectedUser: USERS[0] });
 
     const selected = await screen.findByRole("button", { name: "Sandy Sales" });
     expect(selected).toHaveAttribute("aria-current", "true");
@@ -106,13 +151,13 @@ describe("PreviewTargetSidebar", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect.mock.calls[0][0].common_name).toBe("Tina Tenant");
+    expect(onSelect).toHaveBeenCalledWith({ kind: "user", user: USERS[1] });
   });
 
   it("scrolls to the selected person again when a search that emptied their section is cleared", async () => {
     const scrollIntoView = jest.fn();
     window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
-    setup({ selectedUserId: 2 });
+    setup({ selectedUser: USERS[0] });
     await screen.findByRole("button", { name: "Sandy Sales" });
 
     fetchMock.removeRoutes();
@@ -129,5 +174,30 @@ describe("PreviewTargetSidebar", () => {
 
     const selected = await screen.findByRole("button", { name: "Sandy Sales" });
     expect(scrollIntoView.mock.contexts.at(-1)).toBe(selected);
+  });
+
+  it("lists the groups that can be previewed under their headings, built-in ones first, with member counts, and searches them by name", async () => {
+    setup();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+
+    expect(await screen.findByText("Internal groups")).toBeInTheDocument();
+    expect(screen.getByText("Tenant groups")).toBeInTheDocument();
+    expect(
+      screen.getByText("Previews a stand-in member, not a real user."),
+    ).toBeInTheDocument();
+    expect(getRowTexts()).toEqual([
+      "All Users5 members",
+      "Accounting1 member",
+      "Acme staff0 members",
+    ]);
+
+    await userEvent.type(
+      screen.getByLabelText("Search for a group"),
+      "account",
+    );
+
+    expect(getRowTexts()).toEqual(["Accounting1 member"]);
+    expect(screen.queryByText("Tenant groups")).not.toBeInTheDocument();
   });
 });

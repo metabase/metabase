@@ -17,15 +17,16 @@ import {
   useEndPermissionPreviewMutation,
   useStartPermissionPreviewMutation,
 } from "metabase-enterprise/api";
-import type { PermissionPreviewSession, User } from "metabase-types/api";
+import type { PermissionPreviewSession } from "metabase-types/api";
 
 import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
 import { PreviewTargetSidebar } from "./PreviewTargetSidebar";
 import { PreviewToolbar } from "./PreviewToolbar";
+import type { PreviewTarget } from "./types";
 
 export function PreviewAccessPage() {
-  const [user, setUser] = useState<User | null>(null);
+  const [target, setTarget] = useState<PreviewTarget | null>(null);
   const isSmallScreen = useIsSmallScreen();
 
   return (
@@ -37,10 +38,10 @@ export function PreviewAccessPage() {
         />
       ) : (
         <>
-          <PreviewTargetSidebar selectedUserId={user?.id} onSelect={setUser} />
+          <PreviewTargetSidebar target={target} onSelect={setTarget} />
           <Flex flex={1} miw={0} mih={0} h="100%">
-            {user ? (
-              <Preview user={user} />
+            {target ? (
+              <Preview target={target} />
             ) : (
               <PermissionsEditorEmptyState
                 icon="eye"
@@ -54,8 +55,8 @@ export function PreviewAccessPage() {
   );
 }
 
-// One component for every person picked, so the open item stays when the person changes.
-function Preview({ user }: { user: User }) {
+// One component for every user or group picked, so the open item stays when the pick changes.
+function Preview({ target }: { target: PreviewTarget }) {
   const [startPreview] = useStartPermissionPreviewMutation();
   const [endPreview] = useEndPermissionPreviewMutation();
   const [session, setSession] = useState<PermissionPreviewSession | null>(null);
@@ -66,6 +67,8 @@ function Preview({ user }: { user: User }) {
   const [linkText, setLinkText] = useState(getLinkText(ALL_COLLECTIONS_ITEM));
   const [openCount, setOpenCount] = useState(0);
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
+  const targetKind = target.kind;
+  const targetId = target.kind === "user" ? target.user.id : target.group.id;
 
   useEffect(() => {
     let isCurrent = true;
@@ -74,7 +77,9 @@ function Preview({ user }: { user: User }) {
     setRefusal(null);
     setIsEnded(false);
 
-    startPreview({ user_id: user.id })
+    startPreview(
+      targetKind === "user" ? { user_id: targetId } : { group_id: targetId },
+    )
       .unwrap()
       .then((started) => {
         if (isCurrent) {
@@ -99,7 +104,7 @@ function Preview({ user }: { user: User }) {
         endPreview(startedSession.id);
       }
     };
-  }, [user.id, restartCount, startPreview, endPreview]);
+  }, [targetKind, targetId, restartCount, startPreview, endPreview]);
 
   useEffect(() => {
     if (!session) {
@@ -144,7 +149,8 @@ function Preview({ user }: { user: User }) {
     setOpenCount((count) => count + 1);
   }
 
-  const name = user.common_name;
+  const name =
+    target.kind === "user" ? target.user.common_name : target.group.name;
   const frameKey = session ? `${session.id}:${openCount}` : null;
   const isFrameShown = frameKey != null && shownFrameKey === frameKey;
   const isLoading = !refusal && !isEnded && !isFrameShown;
@@ -157,7 +163,7 @@ function Preview({ user }: { user: User }) {
         </Text>
       ) : (
         <PreviewToolbar
-          user={user}
+          target={target}
           isStarted={session != null}
           linkText={linkText}
           frameKey={frameKey}
