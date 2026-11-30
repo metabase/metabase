@@ -1,0 +1,18 @@
+## v_worktree_table gives every column of metabase_table, so it gets last_empty_sample_at too. The column is state of
+## sync, which no worktree sets in its metabase_table_user_settings, so the view gives the stored value.
+
+databaseChangeLog:
+  - changeSet:
+      id: zc4xd5
+      author: nvoxland
+      comment: Recreate v_worktree_table with metabase_table.last_empty_sample_at as its last column
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/20261130_last_empty_sample_at/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v1/worktree_table.sql
+            relativeToChangelogFile: true
