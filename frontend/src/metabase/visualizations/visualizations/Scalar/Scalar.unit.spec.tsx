@@ -86,6 +86,32 @@ describe("Scalar", () => {
     expect(screen.getByText("12.3k")).toBeInTheDocument();
   });
 
+  // A 5-column dashcard is about 180px wide on a tablet and about 215px on a
+  // fixed-width desktop dashboard. On mobile every dashcard spans the full
+  // screen width, so a 600px wide phone gives the card about 570px.
+  it.each([
+    { size: "tablet", width: 180, value: /^1\.5T$/ },
+    { size: "desktop", width: 215, value: /^1\.5T$/ },
+    { size: "hd", width: 245, value: /^1\.5T$/ },
+    { size: "mobile", width: 570, value: /^1,510,621,683,050\.63$/ },
+  ])(
+    "should render a human readable number on the $size card size (metabase#12629)",
+    ({ width, value }) => {
+      renderWithProviders(
+        <Scalar
+          {...mockedProps}
+          series={series(1510621683050.63)}
+          rawSeries={series(1510621683050.63)}
+          settings={settings}
+          visualizationIsClickable={() => false}
+          width={width}
+          height={160}
+        />,
+      );
+      expect(screen.getByTestId("scalar-value")).toHaveTextContent(value);
+    },
+  );
+
   it.each([82, 126, 170, 214])(
     "should keep the title visible on a short card of width %s (#84334)",
     async (width) => {
