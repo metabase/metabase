@@ -11,6 +11,7 @@ const { ORDERS_ID } = SAMPLE_DATABASE;
 
 const START_PREVIEW_PATH = "/api/ee/permission_debug/preview/session";
 const END_PREVIEW_PATH = `${START_PREVIEW_PATH}/*`;
+const TOKEN_HEADER = "x-metabase-preview-token";
 
 const NORMAL_USER_NAME = H.getFullName(USERS.normal);
 
@@ -24,68 +25,127 @@ describe("scenarios > admin > permissions > preview access", () => {
     cy.intercept("DELETE", END_PREVIEW_PATH).as("endPreview");
   });
 
-  it("previews a user: shows what they can open and refuses what they can't", () => {
-    createCountQuestion({
-      name: "Orders visible to everyone",
-      tableId: ORDERS_ID,
-    }).then(({ body: allowedQuestion }) => {
-      createAdminsOnlyQuestion("Orders for admins only").then(
-        ({ body: blockedQuestion }) => {
-          openPreviewAccessTab();
-
-          cy.log("Nobody is picked yet");
-          H.main()
-            .findByText("Select a user or group to see what they can open")
-            .should("be.visible");
-
-          cy.findByRole("menuitem", { name: NORMAL_USER_NAME }).click();
-          cy.wait("@startPreview");
-          cy.findByRole("status", { name: "Previewing as" })
-            .should("contain", `Previewing as ${NORMAL_USER_NAME}`)
-            .and("contain", "Read-only");
-          H.main()
-            .findByText(
-              `Paste a question's link to see it as ${NORMAL_USER_NAME}`,
-            )
-            .should("be.visible");
-
-          cy.log("A question the user can open renders as they see it");
-          openInAddressBox(String(allowedQuestion.id));
-          previewFrameBody(NORMAL_USER_NAME, allowedQuestion.id)
-            .should("contain", "Orders visible to everyone")
-            .and("contain", "18,760");
-
-          cy.log("A question the user can't open shows the SDK's refusal");
-          openInAddressBox(`/question/${blockedQuestion.id}`);
-          previewFrameBody(NORMAL_USER_NAME, blockedQuestion.id)
-            .findByTestId("sdk-error-container")
-            .should("contain", "not found");
-          previewFrameBody(NORMAL_USER_NAME, blockedQuestion.id).should(
-            "not.contain",
-            "Orders for admins only",
-          );
-
-          leavePreviewAccessTab();
+  it("previews a user: shows what they can open, refuses what they can't, and saves nothing", () => {
+    H.createCollection({ name: "Shared reports" }).then(({ body }) => {
+      createCountQuestion({
+        name: "Orders visible to everyone",
+        collectionId: Number(body.id),
+      }).then(({ body: question }) => {
+        cy.wrap(question.id).as("questionId");
+      });
+      H.createDashboardWithQuestions({
+        dashboardDetails: {
+          name: "Sales overview",
+          collection_id: Number(body.id),
         },
+        questions: [
+          {
+            name: "Orders on the dashboard",
+            display: "scalar",
+            query: { "source-table": ORDERS_ID, aggregation: [["count"]] },
+          },
+        ],
+      }).then(({ dashboard }) => cy.wrap(dashboard.id).as("dashboardId"));
+    });
+    createAdminsOnlyQuestion("Orders for admins only").then(({ body }) =>
+      cy.wrap(body.id).as("blockedQuestionId"),
+    );
+    cy.intercept("GET", "/api/card/*").as("getCard");
+
+    openPreviewAccessTab();
+
+    cy.log("Nobody is picked yet");
+    H.main()
+      .findByText("Select a user or group to see what they can open")
+      .should("be.visible");
+
+    cy.findByRole("menuitem", { name: NORMAL_USER_NAME }).click();
+    cy.wait("@startPreview").its("response.body.token").as("token");
+    cy.findByRole("status", { name: "Previewing as" })
+      .should("contain", `Previewing as ${NORMAL_USER_NAME}`)
+      .and("contain", "Read-only");
+
+    cy.log("The address box follows the person's way through the frame");
+    previewFrameBody("collection/all").findByText("Our analytics").click();
+    previewFrameBody("collection/all").findByText("Shared reports").click();
+    cy.findByLabelText("Address")
+      .invoke("val")
+      .should("match", /^\/collection\/\d+$/);
+
+    previewFrameBody("collection/all").findByText("Sales overview").click();
+    previewFrameBody("collection/all").should("contain", "18,760");
+    cy.get("@dashboardId").then((id) =>
+      cy.findByLabelText("Address").should("have.value", `/dashboard/${id}`),
+    );
+
+    previewFrameBody("collection/all")
+      .findByRole("button", { name: /Back to collections$/ })
+      .click();
+    previewFrameBody("collection/all")
+      .findByText("Orders visible to everyone")
+      .click();
+    previewFrameBody("collection/all").should("contain", "18,760");
+
+    cy.log("The frame's requests carry the preview token and no cookie");
+    cy.wait("@getCard")
+      .its("request.headers")
+      .should("have.property", TOKEN_HEADER);
+    cy.get("@getCard")
+      .its("request.headers")
+      .should("not.have.property", "cookie");
+
+    cy.log("A question the user can't open shows the SDK's refusal");
+    cy.get("@blockedQuestionId").then((id) => {
+      openInAddressBox(`/question/${id}`);
+      previewFrameBody(`question/${id}`)
+        .findByTestId("sdk-error-container")
+        .should("contain", "not found");
+      previewFrameBody(`question/${id}`).should(
+        "not.contain",
+        "Orders for admins only",
       );
     });
+
+    cy.log("An item that doesn't exist shows Metabase's not found page");
+    openInAddressBox("/dashboard/999999");
+    previewFrameBody("dashboard/999999")
+      .findByText("We're a little lost...")
+      .should("be.visible");
+
+    cy.log("A write is refused, and the frame says so");
+    cy.get<number>("@questionId").then((id) => {
+      cy.get<string>("@token").then((token) => {
+        previewFrameWindow()
+          .then((frameWindow) =>
+            frameWindow.fetch(`/api/bookmark/card/${id}`, {
+              method: "POST",
+              headers: { [TOKEN_HEADER]: token },
+            }),
+          )
+          .its("status")
+          .should("eq", 403);
+      });
+    });
+    previewFrameBody("dashboard/999999")
+      .findByText("This preview is read-only, so your change wasn't saved.")
+      .should("be.visible");
+
+    leavePreviewAccessTab();
   });
 });
 
 function createCountQuestion({
   name,
-  tableId,
-  collectionId = null,
+  collectionId,
 }: {
   name: string;
-  tableId: number;
-  collectionId?: number | null;
+  collectionId: number;
 }) {
   return H.createQuestion({
     name,
     display: "scalar",
     collection_id: collectionId,
-    query: { "source-table": tableId, aggregation: [["count"]] },
+    query: { "source-table": ORDERS_ID, aggregation: [["count"]] },
   });
 }
 
@@ -95,7 +155,6 @@ function createAdminsOnlyQuestion(name: string) {
       revokeCollectionFromEveryoneButAdmins(Number(collection.id));
       return createCountQuestion({
         name,
-        tableId: ORDERS_ID,
         collectionId: Number(collection.id),
       });
     },
@@ -134,16 +193,24 @@ function openInAddressBox(text: string) {
   cy.findByLabelText("Address").clear().type(`${text}{enter}`);
 }
 
-function previewFrameBody(personName: string, questionId: number) {
-  return cy
-    .findByTitle(`What ${personName} sees`)
+function previewFrame() {
+  return cy.findByTitle(`What ${NORMAL_USER_NAME} sees`);
+}
+
+/** The body of the frame, once it has loaded the document that opened `loadedItem`. */
+function previewFrameBody(loadedItem: string) {
+  return previewFrame()
     .its("0.contentDocument")
     .should((document: Document) => {
       expect(document.location.pathname).to.contain(
-        `/embed/permission-preview-content/question/${questionId}`,
+        `/embed/permission-preview-content/${loadedItem}`,
       );
       expect(document.readyState).to.eq("complete");
     })
     .its("body")
     .then((body) => cy.wrap(body));
+}
+
+function previewFrameWindow() {
+  return previewFrame().its("0.contentWindow");
 }
