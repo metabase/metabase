@@ -154,7 +154,7 @@
 (deftest card-source-not-runnable-test
   (testing "MCP relays the refusal of a model whose tables the user cannot view, with a step that says not to retry"
     (mt/with-premium-features #{}
-      (mt/with-temp [:model/Card {model-id :id} {:name          "Venues model"
+      (mt/with-temp [:model/Card {model-id :id} {:name          "Venues \"model\""
                                                  :type          :model
                                                  :database_id   (mt/id)
                                                  :table_id      (mt/id :venues)
@@ -169,7 +169,7 @@
               (testing "execute_query and visualize_query"
                 (let [[status message] (thrown #(v2.queries/execute-representations-query query))]
                   (is (= 403 status))
-                  (is (str/includes? (str message) "Venues model"))
+                  (is (str/starts-with? (str message) "You can open \"Venues \\\"model\\\"\", but"))
                   (is (str/includes? (str message) "Do not retry"))))
               (testing "a `definition` passes the refusal through, not as a teaching error about its shape"
                 (let [[status message] (thrown #(v2.queries/resolve-external-query
@@ -260,6 +260,22 @@
   (testing "GHY-4544: a non-agent error gains no hint"
     (let [original (ex-info "boom" {:status-code 500 :error :unknown-table})]
       (is (identical? original (pipeline-failure original))))))
+
+(deftest ^:parallel card-source-refusal-not-quoted-again-test
+  (testing "A card-source refusal is server text with the card name already quoted, so v2 does not quote it again"
+    (doseq [[error text hint]
+            [[:card-source-not-runnable
+              (str "You can open \"Venues \\\"model\\\"\", but you do not have access to the data or the saved "
+                   "questions under it, so no query on it can run.")
+              (str "Tell the user that they need access to the data and the saved questions under it. "
+                   "Do not retry with other columns or with another query on it.")]
+             [:card-source-preprocessing-failed
+              "Metabase cannot prepare the query of \"Venues \\\"model\\\"\", so no query on it can run."
+              (str "Tell the user that Metabase cannot run a query on it. "
+                   "Do not retry with other columns or with another query on it.")]]]
+      (testing error
+        (is (= (str text "\n" hint)
+               (ex-message (pipeline-failure (ex-info text {:agent-error? true :status-code 400 :error error})))))))))
 
 (deftest ^:parallel recovery-hint-test
   (testing "GHY-4544: a hint is a message"
