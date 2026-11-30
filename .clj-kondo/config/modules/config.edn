@@ -4435,7 +4435,7 @@
 
   enterprise/dependencies.replacement
   {:team "Data Apps"
-   :codeowners false
+   :codeowners true
    :ns-prefix "metabase-enterprise.replacement"
    :api #{metabase-enterprise.replacement.api metabase-enterprise.replacement.init}
    :uses #{analytics
