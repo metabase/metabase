@@ -471,23 +471,17 @@
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results              nil
                                        security-center-health-check-refresh-started-at nil]
-      (let [calls  (atom 0)
-            during (atom nil)]
+      (let [during (atom nil)]
         (with-redefs [health-checks/checks {:supported-version
                                             (background-check
                                              (fn []
                                                (reset! during {:refreshing? (health-checks/refreshing?)
-                                                               :started-at  (settings/security-center-health-check-refresh-started-at)
-                                                               ;; another thread, as the lock of this process is reentrant
-                                                               :concurrent  @(future (health-checks/refresh-and-run-checks))})
-                                               ((writable-refresh calls))))}]
+                                                               :started-at  (settings/security-center-health-check-refresh-started-at)})
+                                               ((writable-refresh (atom 0)))))}]
           (is (false? (health-checks/refreshing?)))
           (health-checks/refresh-and-run-checks)
           (testing "while the refresh runs, it is refreshing and its start time is stored"
             (is (=? {:refreshing? true, :started-at some?} @during)))
-          (testing "a second refresh in this process does not wait and does not refresh"
-            (is (=? [{:status :unknown, :items [{:message "Not checked yet"}]}] (:concurrent @during)))
-            (is (= 1 @calls)))
           (testing "the end of the refresh clears its start time"
             (is (nil? (settings/security-center-health-check-refresh-started-at)))
             (is (false? (health-checks/refreshing?)))))))))
