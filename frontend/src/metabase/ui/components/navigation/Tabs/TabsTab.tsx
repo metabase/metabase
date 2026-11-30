@@ -7,8 +7,7 @@ import {
   useCallback,
 } from "react";
 
-import { StaticIcon } from "../../icons/Icon/StaticIcon";
-import CloseIcon from "../../icons/Icon/icons/close.svg?component";
+import { CloseIcon, StaticIcon } from "metabase/ui/icons";
 
 import S from "./Tab.module.css";
 
