@@ -1192,6 +1192,13 @@
           tabular?
           (draw-table-card! doc cs timezone chart-type part x body-top cell-w body-h)
 
+          ;; a custom viz that drew no SVG: the table email falls back to, without running the plugin again
+          (and fill? (render.util/custom-viz-display? display))
+          (do
+            (log/warnf "Custom viz plugin for card %s (%s) produced no SVG static visualization; falling back to table rendering."
+                       (:id card) display)
+            (draw-table-card! doc cs timezone :table part x body-top cell-w body-h))
+
           ;; other types (and charts whose render produced no SVG): title-less body PNG,
           ;; fit preserving aspect
           :else

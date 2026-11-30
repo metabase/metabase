@@ -17,6 +17,7 @@
    [metabase.channel.render.pdf :as pdf]
    [metabase.channel.render.pdf.font :as font]
    [metabase.channel.render.pdf.typeset :as typeset]
+   [metabase.channel.render.util :as render.util]
    [metabase.channel.shared :as channel.shared]
    [metabase.notification.payload.temp-storage :as temp-storage]
    [metabase.notification.settings :as notification.settings]
@@ -1085,6 +1086,32 @@
                         :content "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"></svg>"}))))
     (testing "a chart that draws no SVG leaves the warning to the card-body fallback"
       (is (empty? (warnings {:type :html :content "<div></div>"}))))))
+
+(deftest ^:synchronized custom-viz-without-svg-draws-native-table-test
+  (testing "a custom viz that draws no SVG runs its bundle once, then draws the native table card like email's fallback"
+    (let [part     {:card     {:id 1 :display :custom:html-viz}
+                    :dashcard {:id 3 :card_id 1}
+                    :result   {:data {:cols [{:name "n" :display_name "N" :base_type :type/Integer}]
+                                      :rows [[1]]}}}
+          viz-runs (atom 0)
+          rendered (atom [])
+          orig     body/render]
+      (with-redefs [render.util/custom-viz-static-support? (constantly true)
+                    body/custom-viz-bundles                (constantly nil)
+                    body/render                            (fn [chart-type & args]
+                                                             (swap! rendered conj chart-type)
+                                                             (apply orig chart-type args))]
+        (binding [js.svg/*javascript-visualization* (fn [& _]
+                                                      (swap! viz-runs inc)
+                                                      {:type :html :content "<div></div>"})]
+          (with-open [doc (PDDocument.)]
+            (binding [font/*fonts* (#'font/load-fonts! doc)]
+              (let [page (PDPage. PDRectangle/A4)]
+                (.addPage doc page)
+                (with-open [cs (PDPageContentStream. doc page)]
+                  (#'pdf/render-card-cell! doc cs nil part 36.0 760.0 480.0 360.0)))))))
+      (is (= 1 @viz-runs))
+      (is (= [:table] @rendered)))))
 
 (deftest ^:parallel sized-chart-resolves-dynamic-goals-test
   (testing "the chart is handed goal values substituted from the part's goal values, not references"
