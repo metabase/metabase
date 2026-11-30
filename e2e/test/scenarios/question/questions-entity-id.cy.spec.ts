@@ -38,7 +38,9 @@ describe("scenarios > questions > entity id support", () => {
     const entityId = "12".padEnd(21, "x");
 
     // this is a request that could be made by mistake if some paths of the code think that the entity id is a slug of a question
-    cy.intercept("GET", "/api/card/12").as("wrongCardRequest");
+    cy.intercept({ method: "GET", pathname: "/api/card/12" }).as(
+      "wrongCardRequest",
+    );
 
     cy.intercept("GET", `/api/card/${entityId}`).as("entityIdRequest");
 
