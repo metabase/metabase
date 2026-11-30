@@ -2,7 +2,6 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  setupDatabaseAnonymousReachEndpoint,
   setupDatabaseEndpoints,
   setupDatabaseNotFoundEndpoint,
   setupDatabaseUsageInfoEndpoint,
@@ -18,7 +17,6 @@ import { Route } from "metabase/router";
 import type { Database, DatabaseId, TokenFeatures } from "metabase-types/api";
 import {
   createMockDatabase,
-  createMockDatabaseAnonymousReach,
   createMockEngines,
   createMockTokenFeatures,
   createMockUser,
@@ -64,10 +62,6 @@ const setup = ({
     segment: 0,
     transform: 0,
   });
-  setupDatabaseAnonymousReachEndpoint(
-    database,
-    createMockDatabaseAnonymousReach(),
-  );
   setupUserAttributesEndpoint([]);
   setupListTransformsEndpoint([]);
   fetchMock.get(`path:/api/database/${database.id}/settings-available`, {
