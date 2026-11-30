@@ -6,6 +6,8 @@
    [metabase.api-routes.core :as api-routes]
    [metabase.api.open-api :as open-api]
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.server.middleware.preview :as mw.preview]
    [metabase.server.middleware.session :as mw.session]
    [metabase.session.test-util :as session.tu]
@@ -357,10 +359,10 @@
            (is (= "rasta@metabase.com"
                   (:email (client/client :get 200 "user/current" options)))))
          (testing "a reading POST passes and runs the query"
-           (let [query {:database (mt/id)
-                        :type     :query
-                        :query    {:source-table (mt/id :venues), :limit 1}}]
-             (is (= 1 (:row_count (client/client :post 202 "dataset" options query))))))
+           (let [mp    (mt/metadata-provider)
+                 query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                           (lib/limit 1))]
+             (is (= 1 (:row_count (client/client :post 202 "dataset" options (dissoc query :lib/metadata)))))))
          (testing "a write is a 403, and nothing is saved"
            (let [cards-before (t2/count :model/Card)]
              (is (= "preview-read-only"

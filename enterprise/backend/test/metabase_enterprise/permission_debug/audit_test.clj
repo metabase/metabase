@@ -6,6 +6,8 @@
    [metabase.api.common :as api]
    [metabase.cache.models.cache-config :as cache-config]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.query-processor.middleware.cache-test :as cache-test]
    [metabase.session.test-util :as session.tu]
@@ -87,11 +89,15 @@
 (defn- venues-count-query
   "A query counting the venues, with a filter no other query has, so it is saved as a new query."
   []
-  {:database (mt/id)
-   :type     :query
-   :query    {:source-table (mt/id :venues)
-              :aggregation  [[:count]]
-              :filter       [:!= [:field (mt/id :venues :name) nil] (str (random-uuid))]}})
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (lib/count))
+        (lib/filter (lib/!= (lib.metadata/field mp (mt/id :venues :name)) (str (random-uuid)))))))
+
+(defn- venues-count-request
+  "[[venues-count-query]] as a request body."
+  []
+  (dissoc (venues-count-query) :lib/metadata))
 
 (defn- last-query-execution []
   (t2/select-one :model/QueryExecution {:order-by [[:id :desc]]}))
@@ -112,7 +118,7 @@
             (is (= admin-row
                    (select-keys (t2/select-one :model/ViewLog :model "card" :model_id card-id) [:user_id :tenant_id]))))
           (testing "the query log row of a refused run"
-            (session.tu/as-preview token :post 403 "dataset" (venues-count-query))
+            (session.tu/as-preview token :post 403 "dataset" (venues-count-request))
             (is (= {:executor_id (mt/user->id :crowberto), :tenant_id nil}
                    (select-keys (last-query-execution) [:executor_id :tenant_id])))))))))
 
@@ -122,7 +128,7 @@
                     :attributes {"category" "50"}}
     (mt/with-temporary-setting-values [synchronous-batch-updates true]
       (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})]
-        (session.tu/as-preview token :post 202 "dataset" (venues-count-query))
+        (session.tu/as-preview token :post 202 "dataset" (venues-count-request))
         (is (=? {:executor_id     (mt/user->id :crowberto)
                  :is_sandboxed    true
                  :sandbox_details seq}
@@ -134,11 +140,12 @@
                     :attributes {"category" "50"}}
     (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})
           count-of        (fn [response] (-> response :data :rows ffirst))
-          all-venues      (count-of (mt/user-http-request :crowberto :post 202 "dataset" (venues-count-query)))
-          person-venues   (count-of (session.tu/as-preview token :post 202 "dataset" (venues-count-query)))]
+          query           (venues-count-request)
+          all-venues      (count-of (mt/user-http-request :crowberto :post 202 "dataset" query))
+          person-venues   (count-of (session.tu/as-preview token :post 202 "dataset" query))]
       (is (< 0 person-venues all-venues))
       (is (= person-venues
-             (count-of (mt/user-http-request :rasta :post 202 "dataset" (venues-count-query))))))))
+             (count-of (mt/user-http-request :rasta :post 202 "dataset" query)))))))
 
 (deftest a-previews-query-never-reads-the-admins-cached-result-test
   (met/with-gtaps! {:gtaps      {:venues {:remappings {:category [:dimension
@@ -179,7 +186,7 @@
                                                 :dataset_query (venues-count-query)}]
       (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
       (f {:collection-id collection-id, :card-id card-id, :metric-id metric-id, :hidden-card-id hidden-card-id
-          :ad-hoc-query (venues-count-query)}))))
+          :ad-hoc-query (venues-count-request)}))))
 
 (defn- read-everything!
   "Do the main reads with `request-fn`, which takes the method, the status, the endpoint and a body: open a question,
