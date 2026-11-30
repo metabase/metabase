@@ -9,9 +9,11 @@
    [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.task.impl :as task.impl]
    [metabase.task.job-factory :as job-factory]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
@@ -634,3 +636,24 @@
         (task/reschedule-trigger! (hourly-scope-trigger)))
       (is (= 43 (trigger-worktree-id))))
     (task/delete-task! scope-job-key scope-trigger-key)))
+
+(def ^:private each-scope-job-scopes (atom []))
+
+(task/defjob EachScopeJob
+  {:saved-class    "metabase.task_test.EachScopeJob"
+   :worktree-scope :each}
+  [_]
+  (swap! each-scope-job-scopes conj (mdb/worktree-scope)))
+
+(deftest each-worktree-job-runs-in-every-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (worktree.tu/with-worktree [other-worktree-id]
+      (reset! each-scope-job-scopes [])
+      (task.tu/execute-job! (EachScopeJob.) (task.tu/worktree-job-data worktree-id))
+      (let [scopes @each-scope-job-scopes]
+        (testing "job runs in default worktree first"
+          (is (= mdb/default-worktree-scope (first scopes))))
+        (testing "job runs once in each worktree, whatever worktree scheduled its trigger"
+          (is (= 1 (count (filter #{(mdb/worktree-id->scope worktree-id)} scopes))))
+          (is (= 1 (count (filter #{(mdb/worktree-id->scope other-worktree-id)} scopes))))
+          (is (= (count scopes) (count (distinct scopes)))))))))

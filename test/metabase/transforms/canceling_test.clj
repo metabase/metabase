@@ -4,13 +4,17 @@
    [clojure.test :refer :all]
    [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.prometheus-test :as prometheus-test]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.transforms.canceling :as canceling]
    [metabase.transforms.models.transform-run-cancelation :as trc]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)
+   (metabase.transforms.canceling CancelOldTransformRuns)
    (org.quartz JobExecutionContext)))
 
 (set! *warn-on-reflection* true)
@@ -141,3 +145,23 @@
             ;; Healthy: success=1, error=0. Buggy (double-count): success=1, error=1.
             (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "success"})))
             (is (== 0 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "error"})))))))))
+
+(deftest cancel-job-sweeps-every-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mt/with-additional-premium-features #{:transforms-basic}
+      (let [canceling-run (fn [transform-id] (assoc run-defaults :transform_id transform-id :status "canceling"))
+            request!      (fn [run-id] (t2/insert! :model/TransformRunCancelation
+                                                   {:run_id run-id :time (.minusMinutes (OffsetDateTime/now) 5)}))]
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {main-run-id :id}  (canceling-run transform-id)]
+          (request! main-run-id)
+          (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+            (mt/with-temp [:model/Transform    {worktree-transform-id :id} {}
+                           :model/TransformRun {worktree-run-id :id}       (canceling-run worktree-transform-id)]
+              (request! worktree-run-id)
+              (mdb/with-worktree-scope mdb/default-worktree-scope
+                (task.tu/execute-job! (CancelOldTransformRuns.))
+                (testing "run of main app canceling for too long is canceled"
+                  (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id main-run-id)))))
+              (testing "run of worktree canceling for too long is canceled"
+                (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id worktree-run-id)))))))))))
