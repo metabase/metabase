@@ -883,17 +883,24 @@
                                                    :admin_details       {:user "osprey"}
                                                    :uploads_enabled     true
                                                    :uploads_schema_name "PUBLIC"
-                                                   :initial_sync_status "incomplete"}
+                                                   :dbms_version        {:flavor "Finch" :version "1.0"}
+                                                   :timezone            "UTC"
+                                                   :initial_sync_status "aborted"
+                                                   :initial_sync_error  "the nest was empty"}
                    :model/Table    {table-id :id} {:db_id db-id}
                    :model/Field    {field-id :id} {:table_id table-id}
                    :model/Card     {card-id :id}  {:database_id db-id :table_id table-id}]
-      (is (=? {:id db-id :is_stub true :details {}}
-              (stub-database! :crowberto 200 db-id)))
+      (testing "the response is the Database as GET /api/database/:id returns it"
+        (is (=? {:id db-id :is_stub true :details {} :can_upload false :schedules map? :can-manage true}
+                (stub-database! :crowberto 200 db-id))))
       (is (=? {:details             {}
                :write_data_details  nil
                :admin_details       nil
                :is_stub             true
                :initial_sync_status "complete"
+               :initial_sync_error  nil
+               :dbms_version        nil
+               :timezone            nil
                :uploads_enabled     false
                :uploads_schema_name nil}
               (t2/select-one :model/Database :id db-id)))
@@ -926,7 +933,20 @@
         (is (=? {:details {:db "nest"} :is_stub false}
                 (t2/select-one :model/Database :id db-id)))))
     (testing "answers 404 for no such Database"
-      (stub-database! :crowberto 404 Integer/MAX_VALUE))))
+      (stub-database! :crowberto 404 Integer/MAX_VALUE))
+    (testing "refuses a user who is not a superuser before it says whether the Database exists"
+      (stub-database! :rasta 403 Integer/MAX_VALUE))))
+
+(deftest stub-database-settings-test
+  (testing "POST /api/database/:id/stub turns off the settings that make Metabase connect on its own, and keeps the others"
+    (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                                :details  {:host "localhost"}
+                                                :settings {:database-enable-actions       true
+                                                           :persist-models-enabled        true
+                                                           :database-source-dataset-name "finches"}}]
+      (stub-database! :crowberto 200 db-id)
+      (is (= {:database-source-dataset-name "finches"}
+             (t2/select-one-fn :settings :model/Database :id db-id))))))
 
 (deftest stub-database-clears-stub-with-details-test
   (testing "POST /api/database/:id/stub clears the connection details a stub has, and leaves it a stub"
@@ -938,16 +958,19 @@
               (t2/select-one :model/Database :id db-id))))))
 
 (deftest stub-database-deletes-secrets-test
-  (testing "POST /api/database/:id/stub deletes the Secrets the connection details of the Database refer to"
-    (mt/with-temp [:model/Secret   {secret-id :id} {:name       "root cert"
-                                                    :kind       :pem-cert
-                                                    :value      "feather"
-                                                    :creator_id (mt/user->id :crowberto)}
-                   :model/Database {db-id :id}     {:engine  :postgres
-                                                    :details {:host "localhost" :ssl-root-cert-id secret-id}}]
-      (stub-database! :crowberto 200 db-id)
-      (is (= {} (t2/select-one-fn :details :model/Database :id db-id)))
-      (is (not (t2/exists? :model/Secret :id secret-id))))))
+  (testing "POST /api/database/:id/stub deletes the Secrets that each set of connection details of the Database refers to"
+    (let [secret {:kind :pem-cert :value "feather" :creator_id (mt/user->id :crowberto)}]
+      (mt/with-temp [:model/Secret   {secret-id :id}       (assoc secret :name "root cert")
+                     :model/Secret   {write-secret-id :id} (assoc secret :name "write root cert")
+                     :model/Secret   {admin-secret-id :id} (assoc secret :name "admin root cert")
+                     :model/Database {db-id :id}           {:engine             :postgres
+                                                            :details            {:host             "localhost"
+                                                                                 :ssl-root-cert-id secret-id}
+                                                            :write_data_details {:ssl-root-cert-id write-secret-id}
+                                                            :admin_details      {:ssl-root-cert-id admin-secret-id}}]
+        (stub-database! :crowberto 200 db-id)
+        (is (= {} (t2/select-one-fn :details :model/Database :id db-id)))
+        (is (not (t2/exists? :model/Secret :id [:in [secret-id write-secret-id admin-secret-id]])))))))
 
 (driver/register! ::notified-driver, :parent ::test-driver)
 
@@ -960,17 +983,22 @@
   (swap! notified-databases conj database))
 
 (deftest stub-database-releases-connections-test
-  (testing "POST /api/database/:id/stub tells the driver of the Database to release its connections and unschedules its sync"
+  (testing "POST /api/database/:id/stub, once its transaction commits"
     (with-db-scheduler-setup!
-      (mt/with-temp [:model/Database db {:engine ::notified-driver :details {:db "nest"}}]
-        (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
-        (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))
-        (reset! notified-databases [])
-        (stub-database! :crowberto 200 (:id db))
-        (testing "its driver is told, and never gets the connection details back, which it could store again"
-          (is (seq @notified-databases))
-          (is (every? #(= [(:id db) {}] ((juxt :id :details) %)) @notified-databases)))
-        (is (empty? (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))
+      ;; created outside `mt/with-temp`, whose transaction never commits
+      (mt/with-model-cleanup [:model/Database]
+        (let [db (first (database/create-databases! [{:name    (mt/random-name)
+                                                      :engine  ::notified-driver
+                                                      :details {:db "nest"}}]))]
+          (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
+          (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))
+          (reset! notified-databases [])
+          (stub-database! :crowberto 200 (:id db))
+          (testing "tells the driver in the transaction and after it, and never gives it the connection details"
+            (is (= [[(:id db) {}] [(:id db) {}]]
+                   (mapv (juxt :id :details) @notified-databases))))
+          (testing "unschedules its sync"
+            (is (empty? (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))))
 
 (deftest stub-database-refusals-test
   (testing "POST /api/database/:id/stub answers 400 for a Database that cannot be a stub"
@@ -987,6 +1015,16 @@
         (testing message
           (is (= message (stub-database! :crowberto 400 db-id)))
           (is (false? (t2/select-one-fn :is_stub :model/Database :id db-id))))))))
+
+(deftest stub-database-refuses-router-without-destinations-test
+  (when config/ee-available?
+    (testing "POST /api/database/:id/stub answers 400 for a Database with database routing enabled and no destination"
+      (mt/with-temp [:model/Database       {db-id :id} {:engine ::test-driver :details {:db "nest"}}
+                     :model/DatabaseRouter _           {:database_id db-id :user_attribute "flock"}]
+        (is (= "A database with database routing enabled cannot be turned into a stub."
+               (stub-database! :crowberto 400 db-id)))
+        (is (=? {:details {:db "nest"} :is_stub false}
+                (t2/select-one :model/Database :id db-id)))))))
 
 (deftest reject-sample-database-edit-test
   (testing "PUT /api/database/:id rejects any edit to the sample database"

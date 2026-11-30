@@ -1031,20 +1031,17 @@
 
 ;;; ------------------------------------------ POST /api/database/:id/stub ------------------------------------------
 
-(api.macros/defendpoint :post "/:id/stub" :- [:map
-                                              [:id      ms/PositiveInt]
-                                              [:is_stub [:= true]]]
+(api.macros/defendpoint :post "/:id/stub" :- ::warehouses.schema/database
   "Turn a `Database` into a stub: a placeholder with no connection details that keeps its Tables, its Fields and the
-  content built on them. Its connection details and their secrets are deleted and it is no longer synced. Giving it
+  content built on them. Its connection details and their secrets are deleted, and it is no longer synced. Giving it
   connection details again with `PUT /api/database/:id` makes it a Database to sync. A Database that is already a stub
-  stays one. Answers 400 for the Sample Database, the audit Database, an attached data warehouse, a destination
-  database and a Database that has destination databases."
+  stays one. Returns the Database as `GET /api/database/:id` does."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
   (api/check-404 (warehouses-rest.db/database-exists? id))
   (database/stub-databases! [id])
-  (warehouses-rest.db/database id))
+  (present-database (warehouses-rest.db/database id) {}))
 
 ;;; -------------------------------------------- DELETE /api/database/:id --------------------------------------------
 
