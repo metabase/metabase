@@ -1,10 +1,9 @@
-const yaml = require("js-yaml");
-const { StatsWriterPlugin } = require("webpack-stats-plugin");
-
 const {
   createStaticVizConfig,
-  ROOT_PATH,
 } = require("./frontend/build/shared/rspack/static-viz-config");
+const {
+  createSourcesFilterPlugin,
+} = require("./frontend/build/shared/rspack/static-viz-sources-filter");
 
 const MAX_ASSET_SIZE = 3.5 * 1024 * 1024;
 
@@ -14,28 +13,9 @@ module.exports = () =>
     entryImport: "./app-static-viz.ts",
     maxAssetSize: MAX_ASSET_SIZE,
     plugins: [
-      new StatsWriterPlugin({
-        stats: {
-          modules: true,
-          assets: false,
-          nestedModules: false,
-          reasons: false,
-          excludeModules: [/node_modules/],
-        },
-        filename: "../../../../.github/static-viz-sources.yaml",
-        transform: (stats) =>
-          yaml.dump({
-            static_viz: stats.modules
-              .filter(
-                (module) =>
-                  module.type !== "hidden modules" &&
-                  module.moduleType !== "runtime" &&
-                  module.nameForCondition != null,
-              )
-              .map((module) =>
-                module.nameForCondition.replace(`${ROOT_PATH}/`, ""),
-              ),
-          }),
+      createSourcesFilterPlugin({
+        filterName: "static_viz",
+        filename: ".github/static-viz-sources.yaml",
       }),
     ],
   });

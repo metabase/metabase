@@ -173,6 +173,7 @@ mise.local.toml
 .clj-kondo/metosin/malli-types-clj
 
 .github/static-viz-sources.yaml
+.github/static-viz-custom-sources.yaml
 
 
 # swc

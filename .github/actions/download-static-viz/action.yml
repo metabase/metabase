@@ -1,7 +1,8 @@
 name: Download static-viz bundle
 description: >-
   Put the static-viz bundle built by .github/workflows/static-viz.yml into the workspace: the bundle in
-  resources/frontend_client/app/dist and the generated .github/static-viz-sources.yaml. The calling job
+  resources/frontend_client/app/dist and the generated .github/static-viz-sources.yaml and
+  .github/static-viz-custom-sources.yaml. The calling job
   must (transitively) `needs` that workflow, in the same run.
 inputs:
   edition:
