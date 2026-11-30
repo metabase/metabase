@@ -316,6 +316,31 @@
         (assoc details :security working-security-type)
         initial-attempt))))
 
+(def ^:private smtp-check-timeout-ms
+  "Connect and read timeout of [[check-smtp-connection!]]."
+  "10000")
+
+(defn- smtp-connect!
+  "Connects and authenticates with `settings`, as [[smtp-settings]] returns them, then disconnects."
+  [{:keys [host port user pass from-address ssl] :as settings}]
+  (let [proto   (if ssl "smtps" "smtp")
+        props   (-> settings
+                    (select-keys [:host :port :user :tls :starttls.enable :starttls.required])
+                    (assoc :connectiontimeout smtp-check-timeout-ms
+                           :timeout           smtp-check-timeout-ms)
+                    add-mail-args)
+        session (Session/getInstance (make-props from-address props))]
+    (with-open [transport (.getTransport session ^String proto)]
+      (.connect transport ^String host (int (or port (if ssl 465 25))) ^String user ^String pass))))
+
+(defn check-smtp-connection!
+  "Connects and authenticates to the SMTP server that sends email, the custom one when it is active, then disconnects
+  without sending anything. Throws when it can't."
+  []
+  (when-not (channel.settings/email-configured?)
+    (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
+  (smtp-connect! (smtp-settings)))
+
 (defn- smtp->mb-setting
   "Convert a SMTP setting to a Metabase setting name."
   [smtp-setting mb-to-smtp-map]
