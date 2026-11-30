@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       all:
-        description: Regenerate every version, not only the versions whose meta.edn has no :executed-at
+        description: Regenerate every version, not only the versions whose meta.edn has no :generated-at
         type: boolean
         default: false
 

@@ -5,16 +5,23 @@
   the snapshot loads, as it does on an upgrading install. If the drift test in [[metabase.app-db.snapshot-test]] then
   fails, the changeset gives a different result when it runs late, so fix the changeset, not the snapshot.
 
-  To add a snapshot, create `test_resources/app_db_snapshots/<version>/meta.edn` with only the boundary, and merge it:
+  To add a snapshot, create `test_resources/app_db_snapshots/<version>/meta.edn` with the boundary and its date, and
+  merge it:
 
-    {:through-changeset-id \"v67.2027-01-15T00:00:00\"}
+    {:through-changeset-id \"v67.2027-01-15T00:00:00\"
+     :executed-at          \"2027-01-15T00:00:00Z\"}
+
+  `:executed-at` is the `dateexecuted` of every changelog row in the snapshot. By convention it is the date of the
+  boundary changeset, so the rows read as plausible. The generator never changes it, so regenerating an unchanged
+  schema writes the same file.
 
   A push to master that changes a `meta.edn` starts the Publish App DB Snapshots workflow. It runs
-  [[generate-snapshots!]] for each version whose `meta.edn` has no `:executed-at`, publishes the files, writes
-  `:executed-at` and the new `SHA256SUMS`, and opens a PR that merges when CI passes. Tests ignore a version until it
-  has an `:executed-at`.
-  To move a boundary, change `:through-changeset-id` and remove `:executed-at` in the same PR. Tests ignore that
-  version until the workflow regenerates it after the merge. A manual run with `all` regenerates every version.
+  [[generate-snapshots!]] for each version whose `meta.edn` has no `:generated-at`, publishes the files, writes
+  `:generated-at` (the time it generated them) and the new `SHA256SUMS`, and opens a PR that merges when CI passes.
+  Tests ignore a version until it has a `:generated-at`.
+  To move a boundary, change `:through-changeset-id` and `:executed-at`, and remove `:generated-at`, in the same PR.
+  Tests ignore that version until the workflow regenerates it after the merge. A manual run with `all` regenerates
+  every version.
 
   To try one file locally, start a REPL with `:dev` and `:test` and Docker running, and call [[generate!]].
   The check in [[metabase.app-db.snapshot-regeneration-test]] shows whether regenerating would change a file.
@@ -149,22 +156,27 @@
      (log/info (u/format-color 'green "Wrote %s" (str file)))
      file)))
 
+(defn meta-content
+  "The text of the `meta.edn` of `version` with its boundary, its `executed-at` and `generated-at`.
+  Times print as UTC instants, which always keep their seconds."
+  [version ^java.time.Instant generated-at]
+  (format "{:through-changeset-id %s\n :executed-at          %s\n :generated-at         %s}\n"
+          (pr-str (snapshot/through-changeset-id version))
+          (pr-str (str (.toInstant (snapshot/executed-at version))))
+          (pr-str (str generated-at))))
+
 (defn- write-meta!
-  "Write the `meta.edn` of `version` with its boundary and `executed-at`."
-  [version ^java.time.OffsetDateTime executed-at]
+  [version ^java.time.Instant generated-at]
   (spit (io/file "test_resources/app_db_snapshots" version "meta.edn")
-        (format "{:through-changeset-id %s\n :executed-at          %s}\n"
-                (pr-str (snapshot/through-changeset-id version))
-                (pr-str (str executed-at)))))
+        (meta-content version generated-at)))
 
 (defn generate-snapshots!
   "Generate every flavor of each pending version, or of every version with `:all true`, then write the generation time
-  to each `meta.edn` as `:executed-at`. Without `:all` it does nothing when no version is pending.
+  to each `meta.edn` as `:generated-at`. Without `:all` it does nothing when no version is pending.
   Pending versions are [[metabase.app-db.snapshot-test-util/pending-versions]]."
   [{:keys [all]}]
-  (let [executed-at (.truncatedTo (java.time.OffsetDateTime/now java.time.ZoneOffset/UTC)
-                                  java.time.temporal.ChronoUnit/SECONDS)]
+  (let [generated-at (.truncatedTo (java.time.Instant/now) java.time.temporal.ChronoUnit/SECONDS)]
     (doseq [version (if all (snapshot/all-versions) (snapshot/pending-versions))]
       (doseq [flavor (sort snapshot/flavors)]
-        (generate! flavor version executed-at))
-      (write-meta! version executed-at))))
+        (generate! flavor version))
+      (write-meta! version generated-at))))

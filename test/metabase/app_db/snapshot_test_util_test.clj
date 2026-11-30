@@ -151,3 +151,25 @@
          (mt/with-dynamic-fn-redefs [snapshot/run-fetch-script (constantly {:exit 2, :err "Could not download"})]
            (is (nil? (snapshot/snapshot-file "v65" :h2)))
            (is (true? @offline?))))))))
+
+(deftest published-versions-test
+  (testing "a version is published once its meta.edn has a :generated-at, and keeps the :executed-at a person set"
+    (is (seq snapshot/snapshot-versions))
+    (is (= [] (snapshot/pending-versions)))
+    (is (= (java.time.OffsetDateTime/parse "2026-10-26T00:00:00Z")
+           (snapshot/executed-at "v65"))))
+  (testing "regenerating writes each meta.edn with the same text, apart from :generated-at"
+    (doseq [version snapshot/snapshot-versions
+            :let    [meta-file (str "test_resources/app_db_snapshots/" version "/meta.edn")
+                     current   (slurp meta-file)
+                     generated (second (re-find #":generated-at\s+\"([^\"]+)\"" current))]]
+      (is (= current
+             (generate/meta-content version (java.time.Instant/parse generated)))
+          version)))
+  (testing "a time at a whole minute keeps its seconds"
+    (is (re-find #"\"2027-01-15T00:00:00Z\"}"
+                 (generate/meta-content "v65" (java.time.Instant/parse "2027-01-15T00:00:00Z")))))
+  (testing "a meta.edn without :executed-at gives a clear error"
+    (mt/with-dynamic-fn-redefs [snapshot/snapshot-meta (constantly {:through-changeset-id "v67.2027-01-15T00:00:00"})]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"needs an :executed-at"
+                            (snapshot/executed-at "v67"))))))

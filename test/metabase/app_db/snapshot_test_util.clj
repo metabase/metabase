@@ -70,15 +70,15 @@
        (sort-by #(parse-long (subs % 1)))))
 
 (defn pending-versions
-  "Snapshot directories whose `meta.edn` has no `:executed-at` yet, oldest first.
+  "Snapshot directories whose `meta.edn` has no `:generated-at` yet, oldest first.
   The Publish App DB Snapshots workflow generates them, and tests ignore them until then."
   []
-  (remove #(:executed-at (snapshot-meta %)) (all-versions)))
+  (remove #(:generated-at (snapshot-meta %)) (all-versions)))
 
 (def snapshot-versions
   "Every published snapshot, oldest first: each directory under `test_resources/app_db_snapshots/` whose `meta.edn`
-  has an `:executed-at`. A migration test loads the one with the latest boundary before its start."
-  (vec (filter #(:executed-at (snapshot-meta %)) (all-versions))))
+  has a `:generated-at`. A migration test loads the one with the latest boundary before its start."
+  (vec (filter #(:generated-at (snapshot-meta %)) (all-versions))))
 
 (def snapshot-version
   "Snapshot directory test app DBs boot from. It is the newest of [[snapshot-versions]]."
@@ -155,9 +155,15 @@
 
 (defn executed-at
   "The `dateexecuted` every changelog row in the snapshot for `version` carries, read from its `meta.edn`.
-  The generator sets it to the time it generated the snapshot."
+  By convention it is the date of the boundary changeset, so the rows read as plausible. A person sets it with the
+  boundary, and the generator never changes it, so regenerating an unchanged schema writes the same file."
   ^java.time.OffsetDateTime [version]
-  (java.time.OffsetDateTime/parse (:executed-at (snapshot-meta version))))
+  (let [executed-at (:executed-at (snapshot-meta version))]
+    (when-not executed-at
+      (throw (ex-info (format "app_db_snapshots/%s/meta.edn needs an :executed-at, the date of its boundary changeset"
+                              version)
+                      {:version version})))
+    (java.time.OffsetDateTime/parse executed-at)))
 
 (def deployment-id
   "The `deployment_id` every changelog row in a snapshot carries, in place of the random one Liquibase gives each run.
