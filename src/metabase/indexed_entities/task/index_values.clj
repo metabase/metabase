@@ -116,9 +116,10 @@
       (log/errorf "Error during model index trigger recreation: %s" (ex-message e)))))
 
 (defn- job-init!
+  "Add the refresh job, and the triggers of the model indexes of each remote sync worktree that lack one."
   []
   (task/add-job! refresh-job)
-  (recreate-missing-triggers!))
+  (task/run-in-each-worktree recreate-missing-triggers!))
 
 (defmethod task/init! ::ModelIndexValues
   [_]
