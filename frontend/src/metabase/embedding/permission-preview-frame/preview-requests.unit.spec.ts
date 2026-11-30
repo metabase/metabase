@@ -57,6 +57,7 @@ describe("preview requests", () => {
     ["/api/card/9", "question/9"],
     ["/metabase/api/dashboard/9", "dashboard/9"],
     ["/api/collection/9/items", "collection/9"],
+    ["/api/dashboard/9/query_metadata", "dashboard/9"],
   ])("reports a 404 from %s as the missing item %s", async (path, item) => {
     const { onItemMissing, uninstall } = setup();
     fetchMock.get(`path:${path}`, 404);

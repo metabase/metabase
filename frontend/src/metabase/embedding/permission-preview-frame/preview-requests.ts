@@ -5,8 +5,9 @@ import { isObject } from "metabase-types/guards";
 const TOKEN_HEADER = "X-Metabase-Preview-Token";
 const READ_ONLY_ERROR_CODE = "preview-read-only";
 const RECENTS_PATH = "/api/activity/recents";
+// The metadata request counts too: when it fails first, the item's own request is cancelled.
 const ITEM_API_PATH_PATTERN =
-  /\/api\/(card|dashboard|collection)\/(\d+)(?:\/items)?$/;
+  /\/api\/(card|dashboard|collection)\/(\d+)(?:\/items|\/query_metadata)?$/;
 
 interface PreviewFetchHandlers {
   onWriteRefused: () => void;
