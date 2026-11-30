@@ -271,14 +271,11 @@ export const PLUGIN_ADMIN_PERMISSIONS_TABS = definePluginSlot(
   getDefaultAdminPermissionsTabs,
 );
 
-const getDefaultApplicationPermissions = () => {
-  const tabs: { name: string; value: string }[] = [];
-
-  return {
-    getRoutes: (): ReactNode => null,
-    tabs,
-  };
-};
+const getDefaultApplicationPermissions = () => ({
+  getRoutes: (): ReactNode => null,
+  // Unjustified type cast. FIXME
+  tabs: [] as any,
+});
 
 export const PLUGIN_APPLICATION_PERMISSIONS = definePluginSlot(
   getDefaultApplicationPermissions,
