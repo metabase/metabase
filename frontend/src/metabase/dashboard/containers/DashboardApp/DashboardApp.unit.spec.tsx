@@ -78,6 +78,7 @@ import {
   ORDERS_ID,
   PEOPLE,
   PEOPLE_ID,
+  PRODUCTS,
   REVIEWS,
   REVIEWS_ID,
   createSampleDatabase,
@@ -1431,7 +1432,7 @@ describe("DashboardApp", () => {
     }
 
     // Like the backend, the card is filtered only when the saved dashcard maps
-    // the filter to Reviews.Rating, and the filter has the value 3. A mapping
+    // the filter to Product.Price, and the filter has the value 3. A mapping
     // to the SQL template tag is ignored.
     function setupRevertedDashboardEndpoints(dashboard: Dashboard) {
       let persistedDashboard = dashboard;
@@ -1471,16 +1472,16 @@ describe("DashboardApp", () => {
             [NUMBER_PARAMETER.id]: isNumberArray(value) ? value : null,
           },
         };
-        const isMappedToRating = persistedDashboard.dashcards.some(
+        const isMappedToPrice = persistedDashboard.dashcards.some(
           (dashcard) =>
             dashcard.id === REVIEWS_DASHCARD.id &&
             dashcard.parameter_mappings?.some(
               (mapping) =>
                 mapping.parameter_id === NUMBER_PARAMETER.id &&
-                getMappedFieldId(mapping.target) === REVIEWS.RATING,
+                getMappedFieldId(mapping.target) === PRODUCTS.PRICE,
             ),
         );
-        const isFiltered = isMappedToRating && isEqual(value, [3]);
+        const isFiltered = isMappedToPrice && isEqual(value, [3]);
 
         return createMockDataset({
           data: {
@@ -1573,15 +1574,13 @@ describe("DashboardApp", () => {
       await userEvent.click(
         within(getDashcard()).getByRole("button", { name: /Select…/ }),
       );
-      // Reviews.Rating and Product.Rating have the same label, and the list
-      // has no element per section. Reviews comes first, as in the e2e test.
-      const [reviewsRating] = await screen.findAllByRole("option", {
-        name: "Rating",
-      });
-      await userEvent.click(within(reviewsRating).getByText("Rating"));
+      // Reviews.Rating is the first option, so a picker that always maps the
+      // first option would pass. Product.Price is not.
+      const priceOption = await screen.findByRole("option", { name: "Price" });
+      await userEvent.click(within(priceOption).getByText("Price"));
       expect(
         await within(getDashcard()).findByRole("button", {
-          name: /Reviews\.Rating/,
+          name: /Product\.Price/,
         }),
       ).toBeInTheDocument();
 
@@ -1601,7 +1600,13 @@ describe("DashboardApp", () => {
               card_id: REVIEWS_CARD.id,
               target: [
                 "dimension",
-                ["field", REVIEWS.RATING, expect.anything()],
+                [
+                  "field",
+                  PRODUCTS.PRICE,
+                  expect.objectContaining({
+                    "source-field": REVIEWS.PRODUCT_ID,
+                  }),
+                ],
                 expect.anything(),
               ],
             },
