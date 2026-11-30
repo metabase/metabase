@@ -213,6 +213,23 @@
               ;; The second advisory should still be notified despite the first one failing
               (is (= 1 (count @notified))))))))))
 
+(deftest repeat-notification-failure-logs-error-test
+  (with-clean-advisories
+    (fn []
+      (testing "failing to notify about an advisory logs an error, not a warning (GDGT-3488)"
+        (mt/with-temp [:model/SecurityAdvisory _
+                       (advisory-fixture {:advisory_id      "SC-LOG-001"
+                                          :severity         "critical"
+                                          :match_status     "active"
+                                          :last_notified_at nil})]
+          (mt/with-dynamic-fn-redefs [notification/notify-advisory! (fn [_] (throw (ex-info "Failed to deliver" {})))]
+            (mt/with-log-messages-for-level [messages [metabase-enterprise.security-center.task.sync-advisories :error]]
+              (task.sync/send-repeat-notifications!)
+              (is (=? [{:level   :error
+                        :message "Failed to send notification for advisory SC-LOG-001"
+                        :e       #(= "Failed to deliver" (ex-message %))}]
+                      (messages))))))))))
+
 ;;; ------------------------------------------------ notify-advisory! ------------------------------------------------
 
 (deftest notify-advisory-publishes-event-test
