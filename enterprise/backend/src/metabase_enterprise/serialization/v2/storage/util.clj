@@ -25,19 +25,35 @@
         (u.str/limit-bytes max-label-bytes)
         (u.str/limit-chars max-label-length))))
 
+(def ^:private windows-reserved-name
+  "A name Windows reserves for a device, alone or before an extension: no file or directory can be named `aux`,
+  `aux.yaml` or `con.backup.yaml`."
+  #"(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?=\.|$)")
+
+(defn- windows-safe
+  "The file or directory name `segment`, changed so Windows can create it: a reserved device name gets an underscore
+  (`aux` becomes `aux_`), and trailing dots and spaces, which Windows does not allow, become underscores (`inc.`
+  becomes `inc_`)."
+  [^String segment]
+  (-> segment
+      (str/replace windows-reserved-name "$1_")
+      (str/replace #"[. ]+$" #(str/replace % #"[. ]" "_"))))
+
 (defn- resolve-path
   "Given a storage path (vector of `{:label ... :key ... :style ... :suffix ...}` maps), resolves to a vector of
-  strings with deduplication per folder; a `:suffix` is appended after the label is slugified and truncated."
+  strings with deduplication per folder; a `:suffix` is appended after the label is slugified and truncated. Each
+  segment is made [[windows-safe]]."
   [unique-name-fns path]
   (loop [remaining    path
          resolved     []]
     (if (empty? remaining)
       resolved
       (let [{:keys [label key style suffix] :or {style :name}} (first remaining)
-            slug (str (case style
-                        :name (slugify-name label)
-                        :slug label)
-                      suffix)
+            slug (windows-safe
+                  (str (case style
+                         :name (slugify-name label)
+                         :slug label)
+                       suffix))
             gen  (or (get @unique-name-fns resolved)
                      (let [g (lib/non-truncating-unique-name-generator)]
                        (swap! unique-name-fns assoc resolved g)
