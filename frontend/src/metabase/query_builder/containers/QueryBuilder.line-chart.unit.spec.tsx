@@ -17,7 +17,10 @@ import { serializeCardForUrl } from "metabase/common/utils/card";
 import { color } from "metabase/ui/colors";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
-import { TREND_LINE_WIDTH } from "metabase/viz-core";
+import {
+  ECHARTS_TOOLTIP_CONTAINER_CLASS,
+  TREND_LINE_WIDTH,
+} from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -440,7 +443,14 @@ async function getTooltip(header: string) {
       ),
     ).toHaveTextContent(new RegExp(`^${header}$`)),
   );
-  return screen.getByTestId("echarts-tooltip");
+  const tooltip = screen.getByTestId("echarts-tooltip");
+  // a fixed container keeps the tooltip above the fold in an embedded chart
+  // (metabase#51904)
+  expect(
+    // eslint-disable-next-line testing-library/no-node-access -- the tooltip container has no role or label
+    tooltip.closest(`.${ECHARTS_TOOLTIP_CONTAINER_CLASS}`),
+  ).toHaveStyle({ position: "fixed" });
+  return tooltip;
 }
 
 function assertTooltipRow(
@@ -1641,6 +1651,12 @@ describe("QueryBuilder > line chart", () => {
       { length: 1076 },
       (_, index) => `reviewer${index}`,
     );
+    // broken viz settings - dimensions cannot have a text column, and the
+    // metric is a nested list, which the setting type does not allow
+    const settings: VisualizationSettings = {
+      "graph.dimensions": ["REVIEWER"],
+    };
+    Object.assign(settings, { "graph.metrics": [["count"]] });
     await setupSavedQuestion({
       query: createStructuredQuery({
         source: { type: "table", id: REVIEWS_ID },
@@ -1658,17 +1674,15 @@ describe("QueryBuilder > line chart", () => {
         ],
         reviewers.map((reviewer, index) => [reviewer, 1 + (index % 3)]),
       ),
-      // broken viz settings - dimensions cannot have a text column
-      settings: {
-        "graph.dimensions": ["REVIEWER"],
-        "graph.metrics": ["count"],
-      },
+      settings,
     });
 
     expect(await screen.findByTestId("question-row-count")).toHaveTextContent(
       "Showing 1,076 rows",
     );
     expect(screen.getByTestId("query-builder-main")).toBeInTheDocument();
+    // the nested metric matches no column; the chart still renders
+    expect(await screen.findByTestId("chart-container")).toBeInTheDocument();
   });
 
   it("should not fire POST request after every character during display name change (metabase#21452)", async () => {
