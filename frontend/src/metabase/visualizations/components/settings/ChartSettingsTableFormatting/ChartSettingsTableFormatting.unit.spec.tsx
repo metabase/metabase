@@ -92,13 +92,20 @@ type WrapperProps = Partial<ChartSettingsTableFormattingProps> & {
   initialValue?: ColumnFormattingSetting[];
 };
 
-const Wrapper = ({ initialValue = [], ...props }: WrapperProps = {}) => {
+const Wrapper = ({
+  initialValue = [],
+  onChange,
+  ...props
+}: WrapperProps = {}) => {
   const [value, setValue] = useState<ColumnFormattingSetting[]>(initialValue);
 
   return (
     <ChartSettingsTableFormatting
       cols={COLUMNS}
-      onChange={setValue}
+      onChange={(newValue) => {
+        setValue(newValue);
+        onChange?.(newValue);
+      }}
       value={value}
       {...props}
     />
@@ -358,7 +365,12 @@ describe("ChartSettingsTableFormatting rule list", () => {
   };
 
   it("should be able to remove, add, and re-order rules", async () => {
-    setup({ cols: [TAX_COLUMN, SUBTOTAL_COLUMN], initialValue: RULES });
+    const onChange = jest.fn();
+    setup({
+      cols: [TAX_COLUMN, SUBTOTAL_COLUMN],
+      initialValue: RULES,
+      onChange,
+    });
     expect(getPreviewTexts()).toEqual([
       getPreviewText("Tax", 3),
       getPreviewText("Tax", 6),
@@ -424,5 +436,11 @@ describe("ChartSettingsTableFormatting rule list", () => {
         getPreviewText("Tax", 6),
       ]),
     );
+    // the list keeps its own order after a drag, so check the setting too
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ columns: ["TAX"], value: 10 }),
+      expect.objectContaining({ columns: ["SUBTOTAL"], value: 20 }),
+      expect.objectContaining({ columns: ["TAX"], value: 6 }),
+    ]);
   });
 });
