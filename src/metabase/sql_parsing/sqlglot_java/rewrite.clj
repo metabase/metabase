@@ -321,8 +321,9 @@
     (when (and (every? some? spans)
                (every? (fn [[[_ previous-end] [next-start _]]]
                          (and (<= previous-end next-start)
-                              ;; `(?U)`: Python's `\s` matches every Unicode space.
-                              (re-matches #"(?U)\s*\.\s*" (subs sql previous-end next-start))))
+                              ;; `(?U)`: Python's `\s` matches every Unicode space, and U+001C to U+001F, which
+                              ;; Java's does not.
+                              (re-matches #"(?U)[\s\x1C-\x1F]*\.[\s\x1C-\x1F]*" (subs sql previous-end next-start))))
                        (partition 2 1 spans)))
       spans)))
 

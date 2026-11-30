@@ -68,6 +68,12 @@
    :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
    :expected     "select  ID\nfrom\tmb_tmp AS ORDERS\n  where Total>1"}
 
+  {:name         "a control character from U+001C to U+001F between the parts of a name is whitespace"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM public\u001C.\u001Forders WHERE public\u001D.orders\u001E.id > 0"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS orders WHERE orders\u001E.id > 0"}
+
   {:name         "a reference inside a subquery"
    :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
    :sql          "SELECT * FROM (SELECT id FROM orders WHERE total > 0) AS s WHERE s.id IN (SELECT parent_id FROM orders o)"
