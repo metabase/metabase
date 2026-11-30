@@ -91,3 +91,12 @@
     (let [version (graal/expected-sqlglot-version)]
       (is (string? version))
       (is (re-matches #"\d+\.\d+\.\d+" version)))))
+
+(deftest destroying-context-releases-engine-when-metric-inc-fails-test
+  (testing "A failing disposal-metric bump must not leak the context or its engine ref."
+    (let [ctx (#'graal/generate-context!)]
+      (dynamic-redefs/with-dynamic-fn-redefs [analytics-interface/inc! (fn [k & _]
+                                                                         (when (= k :metabase-sql-parsing/context-disposals-expired)
+                                                                           (throw (Exception. "boom"))))]
+        (try (#'graal/destroy-context! ctx) (catch Exception _)))
+      (is (nil? @@#'graal/shared-engine)))))
