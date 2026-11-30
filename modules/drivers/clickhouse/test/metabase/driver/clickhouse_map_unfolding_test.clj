@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.driver.clickhouse :as clickhouse]
    [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.lib.core :as lib]
@@ -277,3 +278,20 @@
                     (sort (filter #(str/includes? % " → ") (keys (fields table))))))
              (finally
                (t2/delete! :model/FieldUserSettings :field_id field-id)))))))))
+
+(deftest ^:synchronized map-sample-failure-test
+  (mt/test-driver :clickhouse
+    (testing "when the sample of the keys of a map fails, sync keeps the fields of the keys"
+      (do-with-events-table!
+       "events_sample_failure" true
+       (fn [table]
+         (let [key-names #(set (filter (fn [field-name] (str/includes? field-name " → ")) (keys (fields table))))
+               before    (key-names)
+               sample    (mt/original-fn #'clickhouse/sampled-map-keys)]
+           (is (= 8 (count before)))
+           (mt/with-dynamic-fn-redefs [clickhouse/sampled-map-keys (fn [driver conn table-identifier pk-identifiers column]
+                                                                     (if (= "attrs" column)
+                                                                       (throw (ex-info "Timeout" {}))
+                                                                       (sample driver conn table-identifier pk-identifiers column)))]
+             (sync/sync-table! table))
+           (is (= before (key-names)))))))))

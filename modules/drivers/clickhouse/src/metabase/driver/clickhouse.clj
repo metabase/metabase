@@ -331,13 +331,9 @@
   (into
    ;; the `JSON` columns: a field for each path in a sample of rows, from the shared method
    ((get-method sql-jdbc.sync/describe-nested-field-columns :sql-jdbc) driver database table)
-   ;; the `Map` columns: a field for each key in a sample of rows. A failure here would stop the sync of all the fields
-   ;; of the table, so log it and leave out the map keys.
-   (try
-     (map-key-fields driver database table)
-     (catch Exception e
-       (log/warnf e "Cannot sample the Map keys of %s" (pr-str (:name table)))
-       nil))))
+   ;; the `Map` columns: a field for each key in a sample of rows. A failure fails the sync of the fields of the table,
+   ;; as for the JSON columns, so the fields of the keys stay. Without the keys, sync would retire their fields.
+   (map-key-fields driver database table)))
 
 (defmethod driver/database-supports? [:clickhouse :uploads] [_driver _feature db]
   (let [{:keys [cloud single-node]} (clickhouse-version/dbms-version db)]
