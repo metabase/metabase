@@ -160,25 +160,38 @@
               (is (< 0 (-> preview :data :rows ffirst) (-> admin-second :data :rows ffirst))))))))))
 
 (defn- do-with-readable-items!
-  "Call `f` with the ids of a question in a collection that all users can read, a query, and a question in a
-  collection nobody but admins can read."
+  "Call `f` with the ids of a collection that all users can read, a question and a dashboard with a filter in that
+  collection, a query, and a question in a collection nobody but admins can read."
   [f]
-  (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
-                 :model/Collection {hidden-collection-id :id} {}
-                 :model/Card {card-id :id} {:collection_id collection-id
-                                            :dataset_query (venues-count-query)}
-                 :model/Card {hidden-card-id :id} {:collection_id hidden-collection-id
-                                                   :dataset_query (venues-count-query)}]
-    (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
-    (f {:card-id card-id, :hidden-card-id hidden-card-id
-        :ad-hoc-query (venues-count-request)})))
+  (mt/with-temporary-setting-values [synchronous-batch-updates true]
+    (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
+                   :model/Collection {hidden-collection-id :id} {}
+                   :model/Card {card-id :id} {:collection_id collection-id
+                                              :dataset_query (venues-count-query)}
+                   :model/Card {hidden-card-id :id} {:collection_id hidden-collection-id
+                                                     :dataset_query (venues-count-query)}
+                   :model/Dashboard {dashboard-id :id} {:collection_id collection-id
+                                                        :parameters    [{:name "Name" :slug "name" :id "a" :type :string/contains}]}
+                   :model/DashboardCard {dashcard-id :id} {:dashboard_id       dashboard-id
+                                                           :card_id            card-id
+                                                           :parameter_mappings [{:parameter_id "a"
+                                                                                 :card_id      card-id
+                                                                                 :target       [:dimension [:field (mt/id :venues :name) nil]]}]}]
+      (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
+      (f {:collection-id collection-id, :card-id card-id, :dashboard-id dashboard-id, :dashcard-id dashcard-id
+          :hidden-card-id hidden-card-id, :ad-hoc-query (venues-count-request)}))))
 
 (defn- read-everything!
-  "Do the main reads with `request-fn`, which takes the method, the status, the endpoint and a body: open a question,
-  run a saved question and an ad hoc query, download a question's results, and open a question the person may not
-  read."
-  [request-fn {:keys [card-id hidden-card-id ad-hoc-query]}]
+  "Do the main reads with `request-fn`, which takes the method, the status, the endpoint and a body: open a question
+  and a dashboard, open a collection, change a dashboard filter, run a saved question and an ad hoc query, download a
+  question's results, and open a question the person may not read."
+  [request-fn {:keys [collection-id card-id dashboard-id dashcard-id hidden-card-id ad-hoc-query]}]
   (request-fn :get 200 (str "card/" card-id))
+  (request-fn :get 200 (str "dashboard/" dashboard-id))
+  (request-fn :get 200 (str "collection/" collection-id))
+  (request-fn :get 200 (format "collection/%d/items" collection-id))
+  (request-fn :post 202 (format "dashboard/%d/dashcard/%d/card/%d/query" dashboard-id dashcard-id card-id)
+              {:parameters [{:id "a" :value ["Marcus"]}]})
   (request-fn :post 202 (format "card/%d/query" card-id) {})
   (request-fn :post 202 "dataset" ad-hoc-query)
   (request-fn :post 200 (format "card/%d/query/csv" card-id) {})
@@ -192,11 +205,12 @@
   [person-id]
   {:view-log     (t2/count :model/ViewLog :user_id person-id)
    :query-log    (t2/count :model/QueryExecution :executor_id person-id)
-   :recent-views (t2/count :model/RecentViews :user_id person-id)})
+   :recent-views (t2/count :model/RecentViews :user_id person-id)
+   :filter-value (t2/count :model/UserParameterValue :user_id person-id)})
 
 (deftest a-previews-reads-are-logged-under-the-admin-and-leave-nothing-for-the-person-test
   (do-with-readable-items!
-   (fn [{:keys [card-id hidden-card-id] :as items}]
+   (fn [{:keys [card-id dashboard-id collection-id hidden-card-id] :as items}]
      (mt/with-user-in-groups [{person-id :id} []]
        (let [admin-id      (mt/user->id :crowberto)
              admin-tenant  (t2/select-one-fn :tenant_id :model/User :id admin-id)
@@ -207,18 +221,20 @@
          (testing "the view log has each view and the refused open, all under the admin with Auth Method preview"
            (let [rows (t2/select :model/ViewLog :id [:> view-log-from])]
              (is (set/subset? #{["card" card-id true]
+                                ["dashboard" dashboard-id true]
+                                ["collection" collection-id true]
                                 ["card" hidden-card-id false]}
                               (into #{} (map (juxt :model :model_id :has_access)) rows)))
              (is (= #{[admin-id admin-tenant "preview"]}
                     (into #{} (map (juxt :user_id :tenant_id :auth_method)) rows)))))
          (testing "the query log has each run and the download, all under the admin with Auth Method preview"
            (let [rows (t2/select :model/QueryExecution :id [:> query-from])]
-             (is (= [:ad-hoc :csv-download :question]
+             (is (= [:ad-hoc :csv-download :dashboard :question]
                     (sort (map :context rows))))
              (is (= #{[admin-id admin-tenant "preview"]}
                     (into #{} (map (juxt :executor_id :tenant_id :auth_method)) rows)))))
          (testing "nothing is left in the person's name"
-           (is (= {:view-log 0, :query-log 0, :recent-views 0}
+           (is (= {:view-log 0, :query-log 0, :recent-views 0, :filter-value 0}
                   (rows-of-the-person person-id)))))))))
 
 (deftest guard-the-same-reads-by-the-person-write-in-their-name-test
