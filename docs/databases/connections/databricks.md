@@ -88,11 +88,11 @@ See [Compute settings for the Databricks JDBC Driver](https://docs.databricks.co
 
 How the driver returns large query results depends on whether Metabase can reach your Databricks workspace's cloud storage.
 
-If Metabase can reach your workspace storage, you don't need to add any options. Metabase sets `UseThriftClient=0` by default, so the driver downloads results with CloudFetch.
+If Metabase can reach your workspace storage, set `UseThriftClient=0` to use CloudFetch.
 
 If Metabase can't reach your workspace storage, add these options to return results inline:
 
-```
+```txt
 UseThriftClient=0;EnableQueryResultDownload=0;UseBoundedSeaApi=1
 ```
 
