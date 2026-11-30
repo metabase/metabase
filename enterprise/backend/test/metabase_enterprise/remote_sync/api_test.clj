@@ -7,6 +7,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -23,13 +24,15 @@
     (remote-sync.tu/wait-for-task! task_id)))
 
 (defn- rename-remotely!
-  "Renames `card` to `new-name` in its YAML file at the tip of `main` of the repository of `url`, as another instance
-  would."
-  [url card new-name]
-  (let [path (remote-sync.tu/entity-path! url "main" card)]
-    (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
-                                                          (str "name: " (:name card))
-                                                          (str "name: " new-name))})))
+  "Renames `card` to `new-name` in its YAML file at the tip of `branch`, `main` by default, of the repository of `url`,
+  as another instance would."
+  ([url card new-name]
+   (rename-remotely! url "main" card new-name))
+  ([url branch card new-name]
+   (let [path (remote-sync.tu/entity-path! url branch card)]
+     (remote-sync.tu/commit! url branch {path (str/replace (remote-sync.tu/read-file! url branch path)
+                                                           (str "name: " (:name card))
+                                                           (str "name: " new-name))}))))
 
 (deftest endpoints-require-superuser-test
   (doseq [path ["ee/remote-sync/is-dirty" "ee/remote-sync/dirty" "ee/remote-sync/current-task"
@@ -560,3 +563,86 @@
           (testing "default worktree content is untouched"
             (is (t2/exists? :model/Card :id main-card-id))
             (is (t2/exists? :model/Collection :id main-collection-id))))))))
+
+(defn- worktree-card
+  "The copy of `card` in the worktree with `worktree-id`."
+  [worktree-id card]
+  (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+    (t2/select-one :model/Card :entity_id (:entity_id card))))
+
+(defn- entity-file!
+  "The YAML file of `entity` at the tip of `branch` of the repository of `url`."
+  [url branch entity]
+  (remote-sync.tu/read-file! url branch (remote-sync.tu/entity-path! url branch entity)))
+
+(defn- do-with-pulled-worktree!
+  "Calls `f` with the id of a worktree of the branch `feature`, created at the tip of `main` after a push of `card`, and
+  that worktree's copy of `card` once it pulled `feature`."
+  [card f]
+  (push!)
+  (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+  (let [worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "feature"}))
+        opts        (worktree.tu/worktree-request-options worktree-id)
+        {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+    (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+            (remote-sync.tu/wait-for-task! task_id opts)))
+    (f worktree-id (worktree-card worktree-id card))))
+
+(deftest worktree-pushes-its-branch-on-read-only-instance-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (let [opts (worktree.tu/worktree-request-options worktree-id)]
+               (mt/with-temporary-setting-values [remote-sync-type :read-only]
+                 (testing "worktree edits synced content that main app keeps read-only"
+                   (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"})
+                   (is (=? {:name "Worktree edit"}
+                           (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts
+                                                 {:name "Worktree edit"}))))
+                 (testing "only worktree is dirty"
+                   (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
+                   (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))
+                 (testing "main app cannot push and worktree cannot push to main"
+                   (is (= "You can only push from a read-write instance or a worktree."
+                          (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"})))
+                   (is (=? {:current_branch "feature"}
+                           (mt/user-http-request :crowberto :post 409 "ee/remote-sync/export" opts {:branch "main"}))))
+                 (testing "worktree pushes to its branch and leaves main as it was"
+                   (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts
+                                                                 {:branch "feature"})]
+                     (is (=? {:status "successful" :outcome {:kind "pushed" :branch "feature"}}
+                             (remote-sync.tu/wait-for-task! task_id opts))))
+                   (is (str/includes? (entity-file! url "feature" card) "name: Worktree edit"))
+                   (is (str/includes? (entity-file! url "main" card) "name: Synced card"))
+                   (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card))))))))))))))
+
+(deftest worktree-pulls-its-branch-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (let [opts (worktree.tu/worktree-request-options worktree-id)]
+               (testing "pulled worktree has its own copy of synced content"
+                 (is (not= (:id card) (:id wt-card)))
+                 (is (= "Synced card" (:name wt-card))))
+               (rename-remotely! url "feature" card "Renamed on feature")
+               (testing "only worktree sees changes of its branch"
+                 (is (=? {:has_changes true}
+                         (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-remote-changes" opts)))
+                 (is (=? {:has_changes false}
+                         (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-remote-changes"))))
+               (testing "worktree pull loads its branch and leaves main app as it was"
+                 (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                   (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+                           (remote-sync.tu/wait-for-task! task_id opts))))
+                 (is (= "Renamed on feature" (:name (worktree-card worktree-id card))))
+                 (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))
