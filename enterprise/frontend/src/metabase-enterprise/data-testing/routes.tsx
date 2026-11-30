@@ -1,6 +1,5 @@
-import type { PluginRoute } from "metabase/plugins/types";
 import { Route } from "metabase/router";
-import { featureGatedRoute } from "metabase-enterprise/settings/feature-gated-route";
+import { featureGate } from "metabase-enterprise/settings/feature-gated-route";
 
 const testListPage = () =>
   import(
@@ -23,8 +22,7 @@ const testRunsPage = () =>
     Component: TransformTestRunsPage,
   }));
 
-const gated = (enabled: PluginRoute) =>
-  featureGatedRoute("transforms-testing", enabled);
+const gated = featureGate("transforms-testing");
 
 export function getTransformTestRoutes() {
   return (

@@ -3,10 +3,10 @@ import {
   outletRoute,
   redirectRoute,
 } from "metabase/plugins/components/PluginPlaceholder";
-import type { PluginRoute } from "metabase/plugins/types";
 import { Outlet, Route, redirect, registerPagePrefetch } from "metabase/router";
 import * as Urls from "metabase/urls";
 import {
+  featureGate,
   featureGatedComponent,
   featureGatedRoute,
 } from "metabase-enterprise/settings/feature-gated-route";
@@ -170,8 +170,10 @@ const GatedMetabotAnalyticsAvailabilityLayout = featureGatedComponent(
   Outlet,
 );
 
-const gatedOnAiControls = (enabled: PluginRoute) =>
-  featureGatedRoute("ai_controls", enabled, metabotAnalyticsUpsellPage);
+const gatedOnAiControls = featureGate(
+  "ai_controls",
+  metabotAnalyticsUpsellPage,
+);
 
 /**
  * The union of the licensed tree and the upsell tree, mounted on every

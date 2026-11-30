@@ -38,6 +38,7 @@ import { Box, Text } from "metabase/ui";
 import { useListTenantsQuery } from "metabase-enterprise/api";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 import {
+  featureGate,
   featureGatedComponent,
   featureGatedRoute,
 } from "metabase-enterprise/settings/feature-gated-route";
@@ -142,6 +143,9 @@ const tenantsUpsellPage = () =>
     /* webpackChunkName: "admin" */ "metabase/admin/upsells/UpsellTenants"
   ).then(({ UpsellTenants }) => ({ Component: UpsellTenants }));
 
+/** The tenant listings follow the feature their section is gated on. */
+const gated = featureGate("tenants");
+
 export function initializePlugin() {
   PLUGIN_TENANTS.userStrategyRoute = modalRoute(
     "user-strategy",
@@ -160,10 +164,10 @@ export function initializePlugin() {
         {modalRoute("user-strategy", EditUserStrategyModal)}
       </Route>
       <Route path="groups">
-        <Route index lazy={externalGroupsListing} />
-        <Route path=":groupId" lazy={externalGroupDetail} />
+        <Route index lazy={gated(externalGroupsListing)} />
+        <Route path=":groupId" lazy={gated(externalGroupDetail)} />
       </Route>
-      <Route path="people" lazy={externalPeopleListing}>
+      <Route path="people" lazy={gated(externalPeopleListing)}>
         {modalRoute("new", (props) => (
           <NewUserModal {...props} external />
         ))}

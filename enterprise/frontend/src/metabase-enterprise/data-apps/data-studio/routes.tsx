@@ -4,7 +4,10 @@ import { dataAppsUpsellPage } from "metabase/data-studio/routes";
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import { featureGatedRoute } from "metabase-enterprise/settings/feature-gated-route";
+import {
+  featureGate,
+  featureGatedRoute,
+} from "metabase-enterprise/settings/feature-gated-route";
 
 const sectionLayout = () =>
   import(
@@ -71,33 +74,42 @@ const actionDependenciesPage = () =>
     Component: DataAppActionDependenciesPage,
   }));
 
+/** Each page follows the feature its section is gated on. */
+const gated = featureGate("data-apps");
+
 export function getDataStudioDataAppRoutes(IsAdmin: ComponentType) {
   return (
     <Route path={Urls.DATA_APP_URL_SEGMENT} element={<IsAdmin />}>
       <Route
         lazy={featureGatedRoute("data-apps", sectionLayout, dataAppsUpsellPage)}
       >
-        <Route index lazy={listPage} />
-        <Route path=":slug" lazy={overviewPage} />
-        <Route path=":slug/questions" lazy={questionsPage} />
-        <Route path=":slug/actions" lazy={actionsPage} />
-        <Route path=":slug/permissions" lazy={permissionsPage} />
-        <Route path=":slug/questions/:cardId" lazy={questionPage} />
+        <Route index lazy={gated(listPage)} />
+        <Route path=":slug" lazy={gated(overviewPage)} />
+        <Route path=":slug/questions" lazy={gated(questionsPage)} />
+        <Route path=":slug/actions" lazy={gated(actionsPage)} />
+        <Route path=":slug/permissions" lazy={gated(permissionsPage)} />
+        <Route path=":slug/questions/:cardId" lazy={gated(questionPage)} />
         <Route
           path=":slug/questions/:cardId/dependencies"
-          lazy={questionDependenciesPage}
+          lazy={gated(questionDependenciesPage)}
         >
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
-        <Route path=":slug/actions/:actionId" lazy={actionDefinitionPage} />
-        <Route path=":slug/actions/:actionId/fields" lazy={actionFieldsPage} />
+        <Route
+          path=":slug/actions/:actionId"
+          lazy={gated(actionDefinitionPage)}
+        />
+        <Route
+          path=":slug/actions/:actionId/fields"
+          lazy={gated(actionFieldsPage)}
+        />
         <Route
           path=":slug/actions/:actionId/fields/:fieldId"
-          lazy={actionFieldsPage}
+          lazy={gated(actionFieldsPage)}
         />
         <Route
           path=":slug/actions/:actionId/dependencies"
-          lazy={actionDependenciesPage}
+          lazy={gated(actionDependenciesPage)}
         >
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>

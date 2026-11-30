@@ -4,10 +4,12 @@ import {
   outletRoute,
   redirectRoute,
 } from "metabase/plugins/components/PluginPlaceholder";
-import type { PluginRoute } from "metabase/plugins/types";
 import { Route, registerPagePrefetch } from "metabase/router";
 import * as Urls from "metabase/urls";
-import { featureGatedRoute } from "metabase-enterprise/settings/feature-gated-route";
+import {
+  featureGate,
+  featureGatedRoute,
+} from "metabase-enterprise/settings/feature-gated-route";
 
 /**
  * The API key usage pages sit behind one barrel, so a single `import()` reaches all three and
@@ -36,8 +38,7 @@ const apiKeyUsageEventsPage = () =>
  */
 registerPagePrefetch(Urls.monitorApiKeyUsage(), apiKeyUsageSectionLayout);
 
-const gated = (enabled: PluginRoute) =>
-  featureGatedRoute("audit_app", enabled, apiKeyUsageUpsellPage);
+const gated = featureGate("audit_app", apiKeyUsageUpsellPage);
 
 export function getApiKeyUsageRoutes() {
   return (

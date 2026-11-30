@@ -102,6 +102,32 @@ export function featureGatedRoute(
 }
 
 /**
+ * `featureGatedRoute` with the feature and the off page bound, for a section
+ * whose pages all follow one feature.
+ *
+ * Gating the children of a gated layout keeps the router from downloading the
+ * licensed pages under an upsell, because it resolves every matched route's
+ * `lazy`, rendered or not. A loader gets the same gate each time, so routes
+ * that share a page also share its component and do not remount it.
+ */
+export function featureGate(
+  feature: TokenFeature,
+  disabled?: PluginRoute,
+): (enabled: PluginRoute) => FeatureGatedRoute {
+  const gates = new WeakMap<PluginRoute, FeatureGatedRoute>();
+
+  return (enabled) => {
+    const existing = gates.get(enabled);
+    if (existing) {
+      return existing;
+    }
+    const gate = featureGatedRoute(feature, enabled, disabled);
+    gates.set(enabled, gate);
+    return gate;
+  };
+}
+
+/**
  * A component that follows a premium feature, for route leaves that hold their
  * component eagerly, such as modal routes and guard wrappers. Without the
  * feature it renders `Disabled`: by default the page an unknown URL gets, and

@@ -2,7 +2,10 @@ import { lazyModalRouteComponent } from "metabase/common/components/ModalRoute";
 import { outletRoute } from "metabase/plugins/components/PluginPlaceholder";
 import type { PluginRoute } from "metabase/plugins/types";
 import { Route } from "metabase/router";
-import { featureGatedRoute } from "metabase-enterprise/settings/feature-gated-route";
+import {
+  featureGate,
+  featureGatedRoute,
+} from "metabase-enterprise/settings/feature-gated-route";
 
 import { PythonTransformsUpsellModal } from "./upsells/PythonTransformsUpsellModal";
 
@@ -43,8 +46,7 @@ const pythonUpsellModal: PluginRoute = lazyModalRouteComponent(
   async () => PythonTransformsUpsellModal,
 );
 
-const gated = (enabled: PluginRoute) =>
-  featureGatedRoute("transforms-python", enabled, pythonUpsellModal);
+const gated = featureGate("transforms-python", pythonUpsellModal);
 
 /**
  * Without the feature the wrapper renders the transform list and each page

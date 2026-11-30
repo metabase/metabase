@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
+import { featureGate } from "metabase-enterprise/settings/feature-gated-route";
 
 /**
  * The Data Studio library table pages, in one chunk. Every loader names it, so
@@ -96,43 +97,52 @@ const measureDependenciesPage = () =>
     Component: PublishedTableMeasureDependenciesPage,
   }));
 
+/** Each page follows the feature its section is gated on. */
+const gated = featureGate("library");
+
 export function getDataStudioTableRoutes(IsAdmin: ComponentType) {
   return (
     <Route path="tables">
-      <Route path=":tableId" lazy={tableOverviewPage} />
-      <Route path=":tableId/fields" lazy={tableFieldsPage} />
-      <Route path=":tableId/fields/:fieldId" lazy={tableFieldsPage} />
-      <Route path=":tableId/segments" lazy={tableSegmentsPage} />
+      <Route path=":tableId" lazy={gated(tableOverviewPage)} />
+      <Route path=":tableId/fields" lazy={gated(tableFieldsPage)} />
+      <Route path=":tableId/fields/:fieldId" lazy={gated(tableFieldsPage)} />
+      <Route path=":tableId/segments" lazy={gated(tableSegmentsPage)} />
       <Route path=":tableId/segments/new" element={<IsAdmin />}>
-        <Route index lazy={newSegmentPage} />
+        <Route index lazy={gated(newSegmentPage)} />
       </Route>
-      <Route path=":tableId/segments/:segmentId" lazy={segmentDetailPage} />
+      <Route
+        path=":tableId/segments/:segmentId"
+        lazy={gated(segmentDetailPage)}
+      />
       <Route
         path=":tableId/segments/:segmentId/revisions"
-        lazy={segmentRevisionHistoryPage}
+        lazy={gated(segmentRevisionHistoryPage)}
       />
       <Route
         path=":tableId/segments/:segmentId/dependencies"
-        lazy={segmentDependenciesPage}
+        lazy={gated(segmentDependenciesPage)}
       >
         <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
       </Route>
-      <Route path=":tableId/measures" lazy={tableMeasuresPage} />
+      <Route path=":tableId/measures" lazy={gated(tableMeasuresPage)} />
       <Route path=":tableId/measures/new" element={<IsAdmin />}>
-        <Route index lazy={newMeasurePage} />
+        <Route index lazy={gated(newMeasurePage)} />
       </Route>
-      <Route path=":tableId/measures/:measureId" lazy={measureDetailPage} />
+      <Route
+        path=":tableId/measures/:measureId"
+        lazy={gated(measureDetailPage)}
+      />
       <Route
         path=":tableId/measures/:measureId/revisions"
-        lazy={measureRevisionHistoryPage}
+        lazy={gated(measureRevisionHistoryPage)}
       />
       <Route
         path=":tableId/measures/:measureId/dependencies"
-        lazy={measureDependenciesPage}
+        lazy={gated(measureDependenciesPage)}
       >
         <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
       </Route>
-      <Route path=":tableId/dependencies" lazy={tableDependenciesPage}>
+      <Route path=":tableId/dependencies" lazy={gated(tableDependenciesPage)}>
         <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
       </Route>
     </Route>

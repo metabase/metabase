@@ -11,7 +11,10 @@ import {
 } from "metabase/plugins/components/PluginPlaceholder";
 import type { PluginRoute } from "metabase/plugins/types";
 import { Route } from "metabase/router";
-import { featureGatedRoute } from "metabase-enterprise/settings/feature-gated-route";
+import {
+  featureGate,
+  featureGatedRoute,
+} from "metabase-enterprise/settings/feature-gated-route";
 
 import {
   CrowdedContentPage,
@@ -26,12 +29,7 @@ const page =
   (Component: ComponentType): PluginRoute =>
   async () => ({ Component });
 
-const gated = (enabled: PluginRoute) =>
-  featureGatedRoute(
-    "content_diagnostics",
-    enabled,
-    contentDiagnosticsUpsellPage,
-  );
+const gated = featureGate("content_diagnostics", contentDiagnosticsUpsellPage);
 
 export function getContentDiagnosticsRoutes() {
   return (

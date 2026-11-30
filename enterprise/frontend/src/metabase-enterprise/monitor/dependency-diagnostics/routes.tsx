@@ -7,9 +7,11 @@ import {
   outletRoute,
   redirectRoute,
 } from "metabase/plugins/components/PluginPlaceholder";
-import type { PluginRoute } from "metabase/plugins/types";
 import { Route } from "metabase/router";
-import { featureGatedRoute } from "metabase-enterprise/settings/feature-gated-route";
+import {
+  featureGate,
+  featureGatedRoute,
+} from "metabase-enterprise/settings/feature-gated-route";
 
 /**
  * The two diagnostics pages sit behind one barrel, so a single `import()`
@@ -28,8 +30,7 @@ const unreferencedPage = () =>
     Component: UnreferencedDependencyDiagnosticsPage,
   }));
 
-const gated = (enabled: PluginRoute) =>
-  featureGatedRoute("dependencies", enabled, dependencyDiagnosticsUpsellPage);
+const gated = featureGate("dependencies", dependencyDiagnosticsUpsellPage);
 
 export function getDependencyDiagnosticsRoutes() {
   return (
