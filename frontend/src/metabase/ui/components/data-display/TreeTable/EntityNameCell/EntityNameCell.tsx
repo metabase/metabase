@@ -3,7 +3,7 @@ import { type ComponentProps, memo } from "react";
 import { FixedSizeIcon, Group, Text } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import { Ellipsified } from "metabase/ui/components/data-display/Ellipsified";
-import { type IconComponent, StaticIcon } from "metabase/ui/icons";
+import { type IconComponent, StaticIcon } from "metabase/ui/icons/StaticIcon";
 import type { IconName } from "metabase-types/api/icon";
 
 interface EntityNameCellProps {

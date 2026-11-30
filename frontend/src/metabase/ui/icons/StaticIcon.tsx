@@ -13,7 +13,7 @@ import { ALL_COLOR_NAMES } from "metabase/ui/colors/constants/color-names";
 import type { ColorName } from "metabase/ui/colors/types";
 import type { IconName } from "metabase-types/api/icon";
 
-import { Tooltip } from "../../overlays/Tooltip";
+import { Tooltip } from "../components/overlays/Tooltip";
 
 const PALETTE_KEYS = new Set<string>(ALL_COLOR_NAMES);
 
