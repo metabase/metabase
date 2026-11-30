@@ -250,23 +250,23 @@
        :from   [[{:union-all [(edge-rows :asc) (edge-rows :desc)]}]]}
       (sample table-rows-sample/nested-field-sample-limit))))
 
+(defn- json-text-select
+  "The select of the `JSON` column `field-identifier` as JSON text, or NULL if the text is too long. JDBC reads a `JSON`
+  value as a map with dotted keys, but sync needs JSON text."
+  [field-identifier]
+  (let [field (column-identifier field-identifier)]
+    [[:case
+      [:<
+       [:inline (driver.settings/nested-field-columns-value-length-limit)]
+       [:'length [:'toJSONString field]]]
+      nil
+      :else
+      [:'toJSONString field]]
+     (last (h2x/identifier->components field))]))
+
 (defmethod sql-jdbc.sync/sample-json-row-honeysql :clickhouse
   [_driver table-identifier json-field-identifiers pk-identifiers]
-  (sample-rows-honeysql
-   table-identifier
-   (perf/mapv (fn [field-identifier]
-                (let [field (column-identifier field-identifier)]
-                  ;; JDBC reads a `JSON` value as a map with dotted keys, but sync needs JSON text
-                  [[:case
-                    [:<
-                     [:inline (driver.settings/nested-field-columns-value-length-limit)]
-                     [:'length [:'toJSONString field]]]
-                    nil
-                    :else
-                    [:'toJSONString field]]
-                   (last (h2x/identifier->components field))]))
-              json-field-identifiers)
-   pk-identifiers))
+  (sample-rows-honeysql table-identifier (perf/mapv json-text-select json-field-identifiers) pk-identifiers))
 
 (defn- unfolded-map-columns
   "The `Map` columns of `table` that JSON unfolding unfolds (see [[clickhouse-introspection/unfolded-map-value-type]]),
