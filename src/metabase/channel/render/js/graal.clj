@@ -345,16 +345,19 @@
       (re-find #"(?i)cpu time" message) "cpu"
       :else                             "other")))
 
-(defn- sandbox-limit-hit!
-  "If `e` is a sandbox-limit hit (cancelled or resource-exhausted, which leaves the context permanently
-  unusable), count and log it under `label` and return true."
+(defn- sandbox-limit-hit?
+  "Whether `e` is a sandbox-limit hit (cancelled or resource-exhausted), which leaves the context permanently
+  unusable."
+  [^PolyglotException e]
+  (or (.isCancelled e) (.isResourceExhausted e)))
+
+(defn- record-sandbox-limit-hit!
+  "Count and log a sandbox-limit hit under `label`."
   [label ^PolyglotException e]
-  (when (or (.isCancelled e) (.isResourceExhausted e))
-    (analytics/inc! :metabase-static-viz/sandbox-limit-hits
-                    {:tier label, :limit (sandbox-limit-label e)})
-    (log/warnf "static-viz: untrusted %s context hit a sandbox limit (cancelled=%s resource-exhausted=%s). %s"
-               label (.isCancelled e) (.isResourceExhausted e) (.getMessage e))
-    true))
+  (analytics/inc! :metabase-static-viz/sandbox-limit-hits
+                  {:tier label, :limit (sandbox-limit-label e)})
+  (log/warnf "static-viz: untrusted %s context hit a sandbox limit (cancelled=%s resource-exhausted=%s). %s"
+             label (.isCancelled e) (.isResourceExhausted e) (.getMessage e)))
 
 (defn- do-with-pooled-context
   "Borrow a context from `pool` and run `f` with it under a fresh [[max-cpu-time]] budget. The context is
@@ -368,10 +371,12 @@
       (.resetLimits context)
       (f context)
       (catch PolyglotException e
-        ;; dispose a dead context so the pool regenerates a fresh one rather than handing it to the next render
-        (when (sandbox-limit-hit! label e)
+        ;; dispose a dead context so the pool regenerates a fresh one rather than handing it to the next render;
+        ;; before recording, so a throwing metric or log can't send the dead context back to the pool
+        (when (sandbox-limit-hit? e)
           (vreset! disposed? true)
-          (.dispose pool pool-key context))
+          (.dispose pool pool-key context)
+          (record-sandbox-limit-hit! label e))
         (throw e))
       (finally
         (when-not @disposed?
@@ -387,7 +392,8 @@
       (.resetLimits context)
       (f context)
       (catch PolyglotException e
-        (sandbox-limit-hit! label e)
+        (when (sandbox-limit-hit? e)
+          (record-sandbox-limit-hit! label e))
         (throw e))
       (finally
         (destroy-untrusted-context! context)))))
