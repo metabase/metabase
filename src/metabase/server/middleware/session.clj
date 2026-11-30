@@ -359,7 +359,7 @@
   (fn [{:keys [preview-token-refused?], :as request} respond raise]
     (if preview-token-refused?
       (raise (ex-info (str (i18n/tru "The preview has ended or its token is invalid."))
-                      {:status-code 401, :error-code "preview-token-invalid"}))
+                      {:status-code 401}))
       (handler request respond raise))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
