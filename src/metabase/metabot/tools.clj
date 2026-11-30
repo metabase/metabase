@@ -192,21 +192,30 @@
                                  (tools.runtime/invoke entries ctx tool-name arguments))})))))
 
 (def ^:private retrievers
-  "The read-only retrieval tools [[run-retriever]] can run, each with a profile that offers it."
-  {"general" {:tool search-tool,                    :profile-id :internal}
-   "library" {:tool retrieve-library-entities-tool, :profile-id :nlq}
-   "nlq"     {:tool nlq-search-tool,                :profile-id :nlq}
-   "sql"     {:tool sql-search-tool,                :profile-id :sql}})
+  "The read-only retrieval tools [[run-retriever]] can run, each with a profile that offers it. Each search tool is
+  named for its profile and matcher."
+  {"library"           {:tool retrieve-library-entities-tool, :profile-id :nlq}
+   "general-semantic"  {:tool semantic-search-tool,           :profile-id :internal}
+   "general-fulltext"  {:tool fulltext-search-tool,           :profile-id :internal}
+   "general-substring" {:tool substring-search-tool,          :profile-id :internal}
+   "nlq-semantic"      {:tool nlq-semantic-search-tool,       :profile-id :nlq}
+   "nlq-fulltext"      {:tool nlq-fulltext-search-tool,       :profile-id :nlq}
+   "nlq-substring"     {:tool nlq-substring-search-tool,      :profile-id :nlq}
+   "sql-semantic"      {:tool sql-semantic-search-tool,       :profile-id :sql}
+   "sql-fulltext"      {:tool sql-fulltext-search-tool,       :profile-id :sql}
+   "sql-substring"     {:tool sql-substring-search-tool,      :profile-id :sql}})
 
 (def retriever-names
   "The names [[run-retriever]] accepts."
   (sort (keys retrievers)))
 
 (def ^:private retriever-caller-error-codes
-  "Codes of the recoverable errors the retrieval tools raise for arguments that pass their schema but name nothing
-  to search."
+  "Codes of the recoverable errors the retrieval tools raise for arguments that pass their schema but can't be
+  searched."
   #{::tools.entity-retrieval/blank-search-prompt
-    ::tools.search/missing-query
+    ::tools.search/query-too-large
+    ::tools.search/query-matches-nothing
+    ::tools.search/query-matches-everything
     ::tools.search/unavailable-database})
 
 (defn retriever-caller-error?
@@ -218,20 +227,16 @@
 
 (defn run-retriever
   "Run the named retrieval tool once with `args`, as `metabot` and the current user, with no model.
-  Returns the `metabase.metabot.tools.runtime/invoke` outcome, which carries `:error` when the call failed.
-  A call that succeeded with some of its queries failing also carries those queries as `:failed-queries`."
+  Returns the `metabase.metabot.tools.runtime/invoke` outcome, which carries `:error` when the call failed."
   [retriever args metabot]
   (let [{:keys [tool profile-id]} (get retrievers retriever)
         entries                   (tools.core/entries (tools.legacy/adapt-all [tool]))
-        [tool-name]               (keys entries)
-        outcome                   (tools.runtime/invoke entries
-                                                        {:profile-id  profile-id
-                                                         :metabot     metabot
-                                                         :user-scope  #{scope/agent-search}
-                                                         :tool-names  #{tool-name}
-                                                         :memory-atom (atom {})}
-                                                        tool-name
-                                                        args)
-        failed-queries            (-> outcome :structured-output :data meta :failed-queries not-empty)]
-    (cond-> outcome
-      failed-queries (assoc :failed-queries failed-queries))))
+        [tool-name]               (keys entries)]
+    (tools.runtime/invoke entries
+                          {:profile-id  profile-id
+                           :metabot     metabot
+                           :user-scope  #{scope/agent-search}
+                           :tool-names  #{tool-name}
+                           :memory-atom (atom {})}
+                          tool-name
+                          args)))
