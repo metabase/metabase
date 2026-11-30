@@ -11,18 +11,30 @@
 
 (set! *warn-on-reflection* true)
 
+(defn- fetch-snapshot!
+  "Fetch the pinned snapshot SQL for this connection and return true.
+  If the fetch fails, for example without network access, log a warning and return false, so every migration runs."
+  [conn db-type]
+  (try
+    (snapshot/snapshot-file! snapshot/snapshot-version (snapshot/flavor conn db-type))
+    true
+    (catch Exception e
+      (log/warnf "Could not fetch the app DB snapshot, so every migration runs: %s" (ex-message e))
+      false)))
+
 (defn- load-snapshot-if-empty!
   "Seed a not-yet-migrated test app DB from the pinned snapshot, so the Liquibase run that follows only applies
   what the snapshot does not record.
   It does nothing when the DB already has tables (a reused app DB), when no snapshot is available for this server's
-  dialect, or when this JVM does not set up an app DB the way the snapshot was made (see
-  [[snapshot/matches-environment?]])."
+  dialect, when the snapshot cannot be fetched, or when this JVM does not set up an app DB the way the snapshot was
+  made (see [[snapshot/matches-environment?]])."
   []
   (let [db-type (mdb/db-type)]
     (with-open [conn (.getConnection (mdb/data-source))]
       (when (and (snapshot/matches-environment?)
                  (snapshot/loadable? conn db-type)
-                 (empty? (snapshot/user-tables conn db-type)))
+                 (empty? (snapshot/user-tables conn db-type))
+                 (fetch-snapshot! conn db-type))
         (log/info (u/format-color 'blue "Loading %s app DB snapshot %s (migrated through %s)..."
                                   (snapshot/flavor conn db-type) snapshot/snapshot-version
                                   (snapshot/through-changeset-id)))
