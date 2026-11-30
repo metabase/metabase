@@ -22,6 +22,7 @@
    (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
    (org.apache.batik.transcoder TranscoderInput TranscoderOutput)
    (org.apache.batik.transcoder.image PNGTranscoder)
+   (org.apache.batik.util HaltingThread)
    (org.w3c.dom Element Node NodeList)))
 
 (set! *warn-on-reflection* true)
@@ -241,6 +242,59 @@
                          total max-embedded-image-pixels)
                {:pixels total}))))
 
+(def ^:private max-expanded-elements
+  "Budget for the svg's element count, counting each `<use>` as a copy of what it references."
+  200000)
+
+(defn- check-expanded-size!
+  "Fail the render if the svg's element count, with every `<use>` expanded, exceeds [[max-expanded-elements]]. Nested
+  `<use>`s multiply, so a svg of a few hundred bytes can otherwise expand to billions of elements in Batik."
+  [^SVGOMDocument svg-document]
+  (let [sizes (volatile! {})
+        size  (fn size [^Element el]
+                (or (@sizes el)
+                    (do
+                      ;; seeded so a `<use>` cycle terminates; Batik refuses cycles itself
+                      (vswap! sizes assoc el 0)
+                      (let [href     (when (= "use" (.getLocalName el)) (element-href el))
+                            target   (when (some-> href (str/starts-with? "#"))
+                                       (.getElementById svg-document (subs href 1)))
+                            children (.getChildNodes el)
+                            n        (reduce (fn [n i]
+                                               (let [child (.item children i)]
+                                                 (cond-> n (instance? Element child) (+ (size child)))))
+                                             (inc (if target (size target) 0))
+                                             (range (.getLength children)))]
+                        (when (> n (long max-expanded-elements))
+                          (throw (ex-info (i18n/tru "SVG expands to more than {0} elements" max-expanded-elements)
+                                          {:type ::too-many-elements})))
+                        (vswap! sizes assoc el n)
+                        n))))]
+    (size (.getDocumentElement svg-document))))
+
+(def ^:private max-transcode-ms
+  "Deadline for a transcode; past it the transcode is halted and the render fails."
+  30000)
+
+(defn- transcode-with-deadline!
+  [^PNGTranscoder transcoder ^TranscoderInput in ^TranscoderOutput out]
+  (let [error  (atom nil)
+        thread (HaltingThread. ^Runnable (fn []
+                                           (try
+                                             (.transcode transcoder in out)
+                                             (catch Throwable e
+                                               (reset! error e)))))]
+    (.start thread)
+    (.join thread (long max-transcode-ms))
+    (when (.isAlive thread)
+      ;; Batik checks for a halt only while building its render tree, not while painting, so wait for it to stop
+      (.halt thread)
+      (.join thread)
+      (throw (ex-info (i18n/tru "SVG took longer than {0} ms to render" max-transcode-ms)
+                      {:type ::render-timed-out})))
+    (when-let [e @error]
+      (throw e))))
+
 (defn- render-svg
   ^bytes [^SVGOMDocument svg-document]
   (style/register-fonts-if-needed!)
@@ -263,16 +317,22 @@
       (when *svg-background-color*
         (.addTranscodingHint transcoder PNGTranscoder/KEY_BACKGROUND_COLOR *svg-background-color*))
       (try
-        (.transcode transcoder in out)
+        (transcode-with-deadline! transcoder in out)
         (finally
           ;; Return the borrowed buffer to the pool. Guarded so a release failure can't mask a transcode error.
           (try (image-buffer/release @acquired) (catch Throwable _)))))
     (.toByteArray os)))
 
 (defn svg-string->bytes
-  "Convert a string (from svg rendering) an svg document then return the bytes"
-  [s]
-  (-> s parse-svg-string render-svg))
+  "Convert a string (from svg rendering) an svg document then return the bytes. Pass `:builtin? true` only for svg our
+  own charts produced; it skips the element budget meant for svg from custom-viz plugins."
+  ([s]
+   (svg-string->bytes s nil))
+  ([s {:keys [builtin?]}]
+   (let [svg-document (parse-svg-string s)]
+     (when-not builtin?
+       (check-expanded-size! svg-document))
+     (render-svg svg-document))))
 
 (defn funnel
   "Clojure entrypoint to render a funnel chart. Data should be vec of [[Step Measure]] where Step is
@@ -313,7 +373,8 @@
     (-> (if (seq custom-viz-bundles)
           (js.protocol/chart-with-custom-viz (renderer/renderer) input custom-viz-bundles)
           (js.protocol/chart (renderer/renderer) input))
-        (update :type (fnil keyword "unknown")))))
+        (update :type (fnil keyword "unknown"))
+        (assoc :custom-viz? (boolean (seq custom-viz-bundles))))))
 
 (defn gauge
   "Clojure entrypoint to render a gauge chart. Returns a byte array of a png file"

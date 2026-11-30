@@ -161,7 +161,7 @@
   (let [{:keys [visualization_settings] :as card} (t2/select-one :model/Card :id card-id)
         query                                     (qp.card/query-for-card card [] nil {:process-viz-settings? true} nil)
         results                                   (qp/process-query (assoc query :viz-settings visualization_settings))]
-    (with-redefs [js.svg/svg-string->bytes       identity
+    (with-redefs [js.svg/svg-string->bytes       (fn [s & _] s)
                   image-bundle/make-image-bundle (fn [_ s]
                                                    {:image-src   s
                                                     :render-type :inline})]
@@ -181,7 +181,7 @@
   (let [{:keys [visualization_settings] :as card} (t2/select-one :model/Card :id card-id)
         query                                     (qp.card/query-for-card card [] nil {:process-viz-settings? true} nil)
         results                                   (qp.pivot/run-pivot-query (assoc query :viz-settings visualization_settings))]
-    (with-redefs [js.svg/svg-string->bytes       identity
+    (with-redefs [js.svg/svg-string->bytes       (fn [s & _] s)
                   image-bundle/make-image-bundle (fn [_ s]
                                                    {:image-src   s
                                                     :render-type :inline})]
@@ -203,7 +203,7 @@
          card                      (t2/select-one :model/Card :id (:card_id dashcard))
          {:keys [result dashcard]} (channel.shared/maybe-realize-data-rows
                                     (notification.execute/execute-dashboard-subscription-card dashcard parameters))]
-     (with-redefs [js.svg/svg-string->bytes       identity
+     (with-redefs [js.svg/svg-string->bytes       (fn [s & _] s)
                    image-bundle/make-image-bundle (fn [_ s]
                                                     {:image-src   s
                                                      :render-type :inline})]

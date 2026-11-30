@@ -190,6 +190,36 @@
       (is (pos? (.getWidth image))
           "the image is scaled down to fit, not refused"))))
 
+(defn- nested-use-svg
+  "An svg whose `depth` levels each `<use>` the level below twice, so it expands to ~2^depth elements."
+  [depth]
+  (str "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">"
+       "<defs><rect id=\"a0\" width=\"1\" height=\"1\"/>"
+       (apply str (for [i (range 1 depth)]
+                    (format "<g id=\"a%d\"><use xlink:href=\"#a%d\"/><use xlink:href=\"#a%d\"/></g>" i (dec i) (dec i))))
+       (format "</defs><use xlink:href=\"#a%d\"/></svg>" (dec depth))))
+
+(deftest ^:parallel svg-string->bytes-bounds-expanded-size-test
+  (testing "an svg whose nested <use>s expand past the element budget is refused before transcoding"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"expands to more than"
+                          (js.svg/svg-string->bytes (nested-use-svg 30)))))
+  (testing "modest <use> nesting still renders"
+    (is (bytes? (js.svg/svg-string->bytes (nested-use-svg 8))))))
+
+(deftest svg-string->bytes-builtin-skips-expanded-size-test
+  (testing "our own charts are not held to the element budget meant for plugin svg"
+    (with-redefs [js.svg/max-expanded-elements 10]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"expands to more than"
+                            (js.svg/svg-string->bytes (nested-use-svg 6))))
+      (is (bytes? (js.svg/svg-string->bytes (nested-use-svg 6) {:builtin? true}))))))
+
+(deftest svg-string->bytes-times-out-test
+  (testing "a transcode past the deadline is halted and the render fails"
+    (with-redefs [js.svg/max-expanded-elements Long/MAX_VALUE
+                  js.svg/max-transcode-ms      1]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"took longer than"
+                            (js.svg/svg-string->bytes (nested-use-svg 18)))))))
+
 (deftest svg-string->bytes-refuses-doctype-test
   (testing "an svg declaring a DOCTYPE or entities is refused before parsing"
     (doseq [svg [(str "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY a \"aaaa\">]>"
