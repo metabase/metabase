@@ -3,7 +3,6 @@
   appropriate [[metabase-enterprise.sandbox.models.sandbox]]s (Sandboxes). See dox
   for [[metabase.permissions.models.permissions]] for a high-level overview of the Metabase permissions system."
   (:require
-   [better-cond.core :as b]
    [medley.core :as m]
    [metabase-enterprise.sandbox.api.util :as sandbox.api.util]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
@@ -280,9 +279,8 @@
                                  (get table-by-name col-name)
                                  (get table-by-flat-name col-name)))
         fixed-cols         (remove (fn [{:keys [table-id], :as sandbox-col}]
-                                     (b/cond
-                                       (and table-id
-                                            (not= table-id original-table-id))
+                                     (if (and table-id
+                                              (not= table-id original-table-id))
                                        (do
                                          (log/warnf (str "Sandbox %s (Card %s) of Table %d returns column %s from Table %d."
                                                          " Sandboxes can only include columns from the original Table, so the"
@@ -293,23 +291,19 @@
                                                     (pr-str (:name sandbox-col))
                                                     table-id)
                                          true)
-
-                                       :let [matching-table-col (find-table-col sandbox-col)]
-                                       (not matching-table-col)
-                                       (do
-                                         (log/warnf (str "Sandbox %s (Card %s) of Table %d returns column %s, which is not a"
-                                                         " visible column of that Table, so the column is left out.")
-                                                    sandbox-id
-                                                    card-id
-                                                    original-table-id
-                                                    (pr-str (:name sandbox-col)))
-                                         true)
-
-                                       :else
-                                       (do
-                                         ;; this will throw an exception if types don't match up
-                                         (sandbox/check-column-types-match sandbox-col matching-table-col)
-                                         false)))
+                                       (if-let [matching-table-col (find-table-col sandbox-col)]
+                                         (do
+                                           ;; this will throw an exception if types don't match up
+                                           (sandbox/check-column-types-match sandbox-col matching-table-col)
+                                           false)
+                                         (do
+                                           (log/warnf (str "Sandbox %s (Card %s) of Table %d returns column %s, which is not a"
+                                                           " visible column of that Table, so the column is left out.")
+                                                      sandbox-id
+                                                      card-id
+                                                      original-table-id
+                                                      (pr-str (:name sandbox-col)))
+                                           true))))
                                    sandbox-cols)]
     (if (= fixed-cols sandbox-cols)
       sandbox-query
