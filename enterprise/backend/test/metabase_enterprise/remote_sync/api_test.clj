@@ -80,6 +80,21 @@
           (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
           (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection)))))))))
 
+(deftest settings-failed-repository-check-leaves-nothing-configured-test
+  (mt/with-temporary-setting-values [remote-sync-url    nil
+                                     remote-sync-token  nil
+                                     remote-sync-branch nil
+                                     remote-sync-type   :read-write]
+    (mt/with-temp [:model/Collection collection {:name "To sync" :location "/"}]
+      (testing "a repository that can't be reached is refused and leaves remote sync not configured"
+        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                              {:remote-sync-url  "file:///does/not/exist"
+                               :remote-sync-type "read-only"
+                               :collections      {(:id collection) true}})
+        (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
+        (is (nil? (mt/user-http-request :crowberto :get 204 "setting/remote-sync-url")))
+        (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection))))))))
+
 (deftest test-connection-test
   (remote-sync.tu/with-repository [url]
     (testing "a reachable repository passes"
@@ -143,6 +158,20 @@
                        (filter (comp #{["fieldusersettings" (:id fs)] ["segment" (:id segment)]} (juxt :model :id)))
                        (filter (comp #{"fieldusersettings" "segment"} :model))
                        (sort-by :model)))))))))
+
+(deftest dirty-lists-trashed-sub-collection-by-name-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Collection folder {:name "Deleted folder" :is_remote_synced true :location (str "/" (:id synced) "/")}
+                     :model/Card       _      {:name "Card in folder" :collection_id (:id folder)}]
+        (push!)
+        (mt/user-http-request :crowberto :put 200 (str "collection/" (:id folder)) {:archived true})
+        (let [dirty (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))]
+          (testing "the trashed sub-collection is listed under its own name, not as the root"
+            (is (=? [{:id (:id folder) :model "collection" :name "Deleted folder" :sync_status "removed"
+                      :data {:id (:id folder) :name "Deleted folder"}}]
+                    (filter #(= "collection" (:model %)) dirty)))))))))
 
 (deftest dimension-push-and-pull-test
   (remote-sync.tu/with-repository [url]
@@ -316,7 +345,7 @@
         (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                        :model/Card       _      {:name "Synced card" :collection_id (:id synced)}
                        :model/RemoteSyncTask _  {:sync_task_type "export" :version "0000000000000000000000000000000000000000"
-                                                 :started_at :%now :ended_at :%now}]
+                                                 :started_at [:now] :ended_at [:now]}]
           (testing "all synced content is dirty when the repository lacks the version of the last sync"
             (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
             (is (=? {:dirty [{:name "Synced card" :sync_status "create"}]}
