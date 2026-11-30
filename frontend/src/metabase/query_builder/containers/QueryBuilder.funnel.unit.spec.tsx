@@ -23,6 +23,7 @@ import type {
   Dataset,
   DatasetColumn,
   RowValue,
+  TestStageWithSourceSpec,
   UnsavedCard,
 } from "metabase-types/api";
 import {
@@ -209,15 +210,12 @@ function respondToProductsByCategory(body: unknown): Dataset {
   );
 }
 
-function createFunnelCard(
-  stage: Parameters<typeof Lib.createTestQuery>[1]["stages"][number],
-  visualizationSettings = {},
-): UnsavedCard {
+function createFunnelCard(stage: TestStageWithSourceSpec): UnsavedCard {
   return createMockUnsavedCard({
     display: "funnel",
     // as visitQuestionAdhoc does: an unlocked display is replaced by the QB's pick
     displayIsLocked: true,
-    visualization_settings: visualizationSettings,
+    visualization_settings: {},
     dataset_query: Lib.toJsQuery(
       Lib.createTestQuery(SAMPLE_PROVIDER, { stages: [stage] }),
     ),
@@ -240,7 +238,8 @@ interface SetupFunnelQuestionOpts {
  */
 async function setupFunnelQuestion({ card, respond }: SetupFunnelQuestionOpts) {
   const isNative =
-    card.dataset_query.stages?.[0]?.["lib/type"] === "mbql.stage/native";
+    getIn(card.dataset_query, ["stages", 0, "lib/type"]) ===
+    "mbql.stage/native";
   if (isNative) {
     // the real editor loads snippets for autocomplete
     setupNativeQuerySnippetEndpoints();
@@ -396,7 +395,7 @@ describe("QueryBuilder > funnel chart", () => {
       card: createFunnelCard({
         source: { type: "table", id: PEOPLE_ID },
         aggregations: [{ type: "operator", operator: "count", args: [] }],
-        breakouts: [{ type: "column", name: "SOURCE", sourceName: "PEOPLE" }],
+        breakouts: [{ type: "column", name: "SOURCE" }],
       }),
       respond: respondToPeopleBySource,
     });
