@@ -140,7 +140,7 @@
     width: var(--empty-icon-size);
     height: var(--empty-icon-size);
     background-color: var(--mb-color-icon-disabled);
-    mask: url("../../icons/Icon/icons/search.svg") center / contain no-repeat;
+    mask: url("../../../icons/search.svg") center / contain no-repeat;
   }
 }
 
