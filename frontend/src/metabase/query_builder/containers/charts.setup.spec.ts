@@ -186,6 +186,7 @@ type ChartElementStyle = {
 
 /** What a test can match a zrender element by */
 export type ChartElementMatcher = (element: {
+  type?: string;
   style: ChartElementStyle;
   shape?: unknown;
 }) => boolean;
@@ -275,7 +276,9 @@ export function assertTooltipRow(
   { name, value, color }: { name: string; value: string; color?: string },
 ) {
   const nameCell = within(tooltip).getByText(name);
-  expect(nameCell.nextElementSibling?.textContent).toBe(value);
+  // Testing Library matches text with its whitespace collapsed, as here
+  const valueText = nameCell.nextElementSibling?.textContent ?? "";
+  expect(valueText.replace(/\s+/g, " ").trim()).toBe(value);
   if (color) {
     const row = checkNotNull(nameCell.closest("tr"));
     expect(row.querySelector("td span")).toHaveClass(
@@ -302,3 +305,10 @@ export const withFill =
   (fill: string): ChartElementMatcher =>
   ({ style }) =>
     style.fill === fill;
+
+/** A point of a series: a circle, or the diamond of a box plot mean */
+export const isSymbol =
+  (symbolType: "circle" | "diamond", fill?: string): ChartElementMatcher =>
+  ({ style, shape }) =>
+    getIn(shape, ["symbolType"]) === symbolType &&
+    (fill == null || style.fill === fill);

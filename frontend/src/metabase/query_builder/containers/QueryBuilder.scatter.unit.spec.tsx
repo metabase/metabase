@@ -34,7 +34,6 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import {
-  type ChartElementMatcher,
   assertTooltipRow,
   createAggregationColumn,
   createDataset,
@@ -43,12 +42,12 @@ import {
   getChartElementPoint,
   getChartElements,
   getDataLabels,
-  getIn,
   getSettingsSidebar,
   getStage,
   getTooltip,
   getTooltipHeader,
   hoverChartPoint,
+  isSymbol,
   openSettingsTab,
   setupAdhocQuestion,
 } from "./charts.setup.spec";
@@ -60,11 +59,7 @@ const FIRST_SERIES_COLOR = "#509EE3";
 const SECOND_SERIES_COLOR = "#A989C5";
 const WIDGET_COLOR = "#F2A86F";
 
-const isCircle =
-  (fill?: string): ChartElementMatcher =>
-  ({ style, shape }) =>
-    getIn(shape, ["symbolType"]) === "circle" &&
-    (fill == null || style.fill === fill);
+const isCircle = (fill?: string) => isSymbol("circle", fill);
 
 function createBreakoutColumn(
   column: DatasetColumn,
