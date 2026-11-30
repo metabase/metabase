@@ -125,20 +125,24 @@
 
 (defn- unreplaceable-reference
   "The `::data-testing.errors/unreplaceable-reference` refusal for the `reason` and `detail` that
-  [[sql-tools/swap-tables]] gives."
-  [reason detail]
-  (data-testing.errors/ex
-   ::data-testing.errors/unreplaceable-reference
-   (case reason
-     "ambiguous-table-name"
-     (tru "The SQL reads more than one table named {0} without an alias, and the test stands in for each with its own table. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
-          detail)
-     (if detail
-       (tru "The test could not point the SQL''s reference to {0} at a test table: it could not find the reference exactly in the SQL''s text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
-            detail)
-       (tru "The test could not point the SQL at its test tables: it could not find a table reference exactly in the SQL''s text.")))
-   (cond-> {:reason reason}
-     detail (assoc :detail detail))))
+  [[sql-tools/swap-tables]] gives. `source-label`, when given, names whose SQL was refused."
+  [reason detail source-label]
+  (let [whose-sql (if source-label
+                    (tru "the SQL of {0}" source-label)
+                    (tru "the SQL"))]
+    (data-testing.errors/ex
+     ::data-testing.errors/unreplaceable-reference
+     (case reason
+       "ambiguous-table-name"
+       (tru "The test stands in for each table with a table of its own, and {0} reads more than one table named {1} without an alias. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
+            whose-sql detail)
+       (if detail
+         (tru "The test could not point the reference to {0} in {1} at a test table: it could not find the reference exactly in the text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
+              detail whose-sql)
+         (tru "The test could not point {0} at its test tables: it could not find a table reference exactly in the text."
+              whose-sql)))
+     (cond-> {:reason reason}
+       detail (assoc :detail detail)))))
 
 (mu/defn replace-tables :- :string
   "`sql` reading from the temp tables of `replacements` instead of the tables they replace, and every other character
@@ -148,7 +152,8 @@
   With `output-token`, every occurrence of it, whitespace inside its braces allowed, first becomes [[output-name]],
   string literals included.
 
-  Throws `::data-testing.errors/unreplaceable-reference` when a reference cannot be replaced in the text of `sql`."
+  Throws `::data-testing.errors/unreplaceable-reference` when a reference cannot be replaced in the text of `sql`.
+  Its message names `source-label`, when given, as the owner of the SQL."
   ([driver       :- :keyword
     sql          :- :string
     replacements :- ::table-replacements]
@@ -157,20 +162,28 @@
     sql          :- :string
     replacements :- ::table-replacements
     output-token :- [:maybe ::output-token]]
+   (replace-tables driver sql replacements output-token nil))
+  ([driver       :- :keyword
+    sql          :- :string
+    replacements :- ::table-replacements
+    output-token :- [:maybe ::output-token]
+    source-label :- [:maybe :string]]
    (let [{swapped :sql :keys [reason detail]} (sql-tools/swap-tables driver
                                                                      (cond-> sql
                                                                        output-token (replace-output-token output-token))
                                                                      replacements)]
      (or swapped
-         (throw (unreplaceable-reference reason detail))))))
+         (throw (unreplaceable-reference reason detail source-label))))))
 
 (mu/defn rewrite-query :- ::compiled-query
-  "`compiled` reading from the temp tables of `replacements` instead of the tables they replace (see
-  [[replace-tables]]). `:params` stay as they are: the placeholders do not move."
+  "`compiled`, the query under test, reading from the temp tables of `replacements` instead of the tables they replace,
+  and every other character as written. `:params` stay as they are: the placeholders do not move.
+
+  Throws `::data-testing.errors/unreplaceable-reference` when a reference cannot be replaced in the text of the query."
   [driver       :- :keyword
    compiled     :- ::compiled-query
    replacements :- ::table-replacements]
-  (update compiled :query #(replace-tables driver % replacements)))
+  (update compiled :query #(replace-tables driver % replacements nil (tru "the query under test"))))
 
 ;;; ------------------------------------------------- Queries -------------------------------------------------
 

@@ -204,6 +204,10 @@
                        [{:type :empty :name "output" :sql "SELECT * FROM UNREFERENCED_TARGET"}
                         {:type :empty :name "input"  :sql "SELECT * FROM PUBLIC.PEOPLE"}]
                        source))))
+    (testing "an expectation holding a reference that cannot be replaced in its text is refused, naming the expectation"
+      (is (thrown-with-msg?
+           ExceptionInfo #"^The test could not point the reference to PUBLIC\.PEOPLE in the SQL of expectation \"split\" at a test table: "
+           (validate inputs [{:type :empty :name "split" :sql "SELECT * FROM PUBLIC /* c */ . PEOPLE"}] source))))
     (testing "an expectation whose SQL cannot be parsed is refused as an authoring error, not a parser escape"
       (is (thrown-with-msg?
            ExceptionInfo #"^The SQL of expectation \"broken\" could not be parsed: "
@@ -216,6 +220,17 @@
                           source))))))
 
 ;;; ----------------------------------- Replacement-map construction -----------------------------------
+
+(deftest a-table-the-swap-gives-no-alias-is-refused-with-the-aliasing-advice-test
+  (let [inputs       [(declared-input "PUBLIC" "PEOPLE") (declared-input "PUBLIC" "ORDERS")]
+        expectations [{:type :empty :name "none" :sql "SELECT * FROM UNREFERENCED_TARGET"}]]
+    (testing "control: a column qualified by the name of a table read plainly in FROM resolves"
+      (is (= ["none"]
+             (keys (validate inputs expectations "SELECT PEOPLE.ID FROM PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID")))))
+    (testing "a table in a parenthesized join takes no alias, and the refusal says where a table is replaced"
+      (is (thrown-with-msg?
+           ExceptionInfo #"these reference\(s\) remain: PEOPLE\. The test replaces a table only where the query names it plainly in FROM or a JOIN\. Alias each such table and qualify its columns by the alias"
+           (validate inputs expectations "SELECT PEOPLE.ID FROM (PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID)"))))))
 
 (deftest same-table-name-in-two-schemas-test
   (let [inputs       [(declared-input "SALES" "ORDERS") (declared-input "ARCHIVE" "ORDERS")]

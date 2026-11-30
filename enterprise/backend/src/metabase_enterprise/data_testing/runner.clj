@@ -12,6 +12,7 @@
   Flow — compile the subject once, then thread that one result so the guard and the rewrite agree:
 
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output
+      → user (app-db)           : refuse a user whose connection to the database is impersonated
       → referenced tables (pure): the tables the SQL reads
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
@@ -357,7 +358,7 @@
   Throws the run's typed refusals — an archived subject, a current user whose connection to the database is
   impersonated, an untestable subject or driver, SQL that will not parse, a table reference that cannot be replaced in
   the SQL's text, a test the validator rejects — so a caller that only wants the answer to \"could this run?\" gets it
-  by asking for the plan and discarding it."
+  by asking for the plan and discarding it. Throws a 403 when no current user is bound."
   [subject-type                         :- ::data-testing.subject/subject-type
    subject                              :- ::data-testing.subject/subject
    {:keys [inputs expectations now]}    :- ::definition]

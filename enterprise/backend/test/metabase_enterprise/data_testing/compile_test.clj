@@ -249,6 +249,16 @@
               :detail     "public.orders"}
              (refusal "SELECT id FROM public /* c */ . orders"
                       {{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}}))))
+    (testing "the refusal of the query under test names it"
+      (is (= (str "The test could not point the reference to public.orders in the SQL of the query under test at a test "
+                  "table: it could not find the reference exactly in the text. Write it as a plain name, such as "
+                  "`my_schema.my_table`, with no comment inside the name.")
+             (try
+               (data-testing.compile/rewrite-query :postgres
+                                                   {:query "SELECT id FROM public /* c */ . orders" :params []}
+                                                   {{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}})
+               (catch clojure.lang.ExceptionInfo e
+                 (ex-message e))))))
     (testing "two tables of one name, each read without an alias"
       (is (= {:error-type ::data-testing.errors/unreplaceable-reference
               :reason     "ambiguous-table-name"
