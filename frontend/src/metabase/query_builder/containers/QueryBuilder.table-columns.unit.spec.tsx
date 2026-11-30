@@ -1783,6 +1783,20 @@ describe("QueryBuilder > table columns settings", () => {
     );
   });
   describe("column reordering between pinned and unpinned sections", () => {
+    const originalPointerEvent = window.PointerEvent;
+
+    beforeAll(() => {
+      // jsdom has no PointerEvent, and dnd-kit's pointer sensor reads
+      // `isPrimary` from it
+      window.PointerEvent ??=
+        // the polyfill has only the properties that dnd-kit reads
+        PointerEventPolyfill as unknown as typeof PointerEvent;
+    });
+
+    afterAll(() => {
+      window.PointerEvent = originalPointerEvent;
+    });
+
     it("should allow reordering a column from the unpinned section into the pinned section", async () => {
       await setupColumnsQuestion({
         card: getAdhocCard(ORDERS_QUERY, {
@@ -2405,6 +2419,19 @@ async function getSavedColumnOrder(count: number) {
   return getItemNames(columnList).slice(0, count);
 }
 
+class PointerEventPolyfill extends MouseEvent {
+  readonly pointerId: number;
+  readonly pointerType: string;
+  readonly isPrimary: boolean;
+
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerId = init.pointerId ?? 0;
+    this.pointerType = init.pointerType ?? "mouse";
+    this.isPrimary = init.isPrimary ?? false;
+  }
+}
+
 /** Drags the header of a column and drops it on the header of another */
 async function dragHeader({ from, to }: { from: string; to: string }) {
   const getCenterX = (name: string) => {
@@ -2421,14 +2448,15 @@ async function dragHeader({ from, to }: { from: string; to: string }) {
   const y = HEADER_HEIGHT / 2;
   const step = endX > startX ? 20 : -20;
 
-  fireEvent.mouseDown(within(header).getByText(from), {
-    button: 0,
+  // pointer events of a primary pointer, as the browser sends for a mouse
+  const pointer = { button: 0, isPrimary: true, pointerId: 1, clientY: y };
+  fireEvent.pointerDown(within(header).getByText(from), {
+    ...pointer,
     clientX: startX,
-    clientY: y,
   });
-  fireEvent.mouseMove(document, { clientX: startX + step, clientY: y });
-  fireEvent.mouseMove(document, { clientX: endX, clientY: y });
-  fireEvent.mouseUp(document, { clientX: endX, clientY: y });
+  fireEvent.pointerMove(document, { ...pointer, clientX: startX + step });
+  fireEvent.pointerMove(document, { ...pointer, clientX: endX });
+  fireEvent.pointerUp(document, { ...pointer, clientX: endX });
   // the drop saves the new order to the question, which updates the URL
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
