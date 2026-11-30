@@ -13,7 +13,6 @@
    [metabase.documents.test-util :as documents.test-util]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
-   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -950,16 +949,27 @@
       (is (= {} (t2/select-one-fn :details :model/Database :id db-id)))
       (is (not (t2/exists? :model/Secret :id secret-id))))))
 
+(driver/register! ::notified-driver, :parent ::test-driver)
+
+(def ^:private notified-databases
+  "The Databases that [[driver/notify-database-updated]] got for `::notified-driver`."
+  (atom []))
+
+(defmethod driver/notify-database-updated ::notified-driver
+  [_driver database]
+  (swap! notified-databases conj database))
+
 (deftest stub-database-releases-connections-test
-  (testing "POST /api/database/:id/stub closes the connection pools of the Database and unschedules its sync"
+  (testing "POST /api/database/:id/stub tells the driver of the Database to release its connections and unschedules its sync"
     (with-db-scheduler-setup!
-      (mt/with-temp [:model/Database db {:engine ::test-driver :details {:db "nest"}}]
+      (mt/with-temp [:model/Database db {:engine ::notified-driver :details {:db "nest"}}]
         (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
         (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))
-        (let [invalidated (atom [])]
-          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/invalidate-pool-for-db! #(swap! invalidated conj %)]
-            (stub-database! :crowberto 200 (:id db)))
-          (is (contains? (set @invalidated) (:id db))))
+        (reset! notified-databases [])
+        (stub-database! :crowberto 200 (:id db))
+        (testing "its driver is told, and never gets the connection details back, which it could store again"
+          (is (seq @notified-databases))
+          (is (every? #(= [(:id db) {}] ((juxt :id :details) %)) @notified-databases)))
         (is (empty? (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))
 
 (deftest stub-database-refusals-test

@@ -1047,8 +1047,10 @@
                                          (map (fn [[id database]]
                                                 [id {:previous-object database :object (id->stubbed id)}]))
                                          id->stored)
-                                   nil))
-      (mdb/do-after-commit #(run! release-connections! databases))))
+                                   nil)
+        ;; the drivers get the stubs, never the rows that still hold the details: a driver may write back what it
+        ;; derives from them
+        (mdb/do-after-commit #(run! release-connections! (vals id->stubbed))))))
   nil)
 
 (defmulti delete-for-databases!
