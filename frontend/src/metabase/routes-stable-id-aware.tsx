@@ -1,4 +1,3 @@
-import type { UnknownAction } from "@reduxjs/toolkit";
 import { useEffect, useMemo, useState } from "react";
 import _ from "underscore";
 
@@ -21,7 +20,7 @@ import { NotFound } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { setPrefetchedDashboard } from "metabase/dashboard/actions/core";
 import { PLUGIN_DATA_TESTING } from "metabase/plugins";
-import { useDispatch } from "metabase/redux";
+import { type DispatchFn, useDispatch } from "metabase/redux";
 import { setErrorPage } from "metabase/redux/app";
 import {
   type RouteObject,
@@ -75,10 +74,10 @@ type EntityRedirectProps<Entity> = {
     searchAndHash: SearchAndHash,
   ) => SearchAndHash | undefined;
   /**
-   * Makes the action that leaves the entity for the page the redirect opens, so that the page does not load it again.
-   * With null it makes the action that takes the entity back.
+   * Leaves the entity for the page the redirect opens, so that the page does not load it again.
+   * Returns the function that takes the entity back.
    */
-  getHandOverAction?: (entity: Entity | null) => UnknownAction;
+  handOver?: (entity: Entity, dispatch: DispatchFn) => () => void;
 };
 
 type LoadAndRedirectProps<Entity> = EntityRedirectProps<Entity> & {
@@ -110,7 +109,7 @@ function LoadAndRedirect<Entity>({
   getUrl,
   keepsSubPath,
   getSearchAndHash,
-  getHandOverAction,
+  handOver,
 }: LoadAndRedirectProps<Entity>) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -135,22 +134,16 @@ function LoadAndRedirect<Entity>({
     const entityUrl = getUrl(entity);
     const hasSubPath = keepsSubPath?.(entity) ?? true;
     const pathname = hasSubPath ? `${entityUrl}${subPath}` : entityUrl;
-    if (getHandOverAction) {
-      dispatch(getHandOverAction(entity));
-    }
+    const takeBack = handOver?.(entity, dispatch);
     navigate({ pathname, ...searchAndHash }, { replace: true });
 
     // What is handed over is only for the page this redirect opens.
-    return () => {
-      if (getHandOverAction) {
-        dispatch(getHandOverAction(null));
-      }
-    };
+    return takeBack;
   }, [
     dispatch,
     entity,
-    getHandOverAction,
     getUrl,
+    handOver,
     keepsSubPath,
     navigate,
     searchAndHash,
@@ -262,7 +255,6 @@ function useWithTable<Entity extends { table_id: TableId }>({
   } = useGetTableQueryMetadataQuery(
     entity ? { id: entity.table_id } : skipToken,
   );
-  // The entity's request has been made by now, so an error that the cache kept for the table would count without this.
   const tableErrorAfterRequest = useErrorAfterRequest(
     tableError,
     isTableFetching,
@@ -300,7 +292,6 @@ function useTimelineEventWithTimeline(
   } = useGetTimelineQuery(
     event ? { id: event.timeline_id, include: "events" } : skipToken,
   );
-  // The event's request has been made by now, so an error that the cache kept for the timeline would count without this.
   const timelineErrorAfterRequest = useErrorAfterRequest(
     timelineError,
     isTimelineFetching,
@@ -331,8 +322,10 @@ function useRequestedDashboard(
     requestDashboard({ id: entityId });
   }, [entityId, requestDashboard]);
 
-  // Until the request is answered, the data is the copy that the cache kept.
-  return { data: isFetching ? undefined : dashboard, error, isFetching };
+  // While a request is on its way, and after one that failed, the data is the copy that the cache kept.
+  const isFresh = !isFetching && !error;
+
+  return { data: isFresh ? dashboard : undefined, error, isFetching };
 }
 
 /** The app's `/<type>/entity/<entityId>` routes, one per kind of entity. */
@@ -370,7 +363,12 @@ export function getEntityIdRoutes(): RouteObject[] {
         useEntityQuery: useRequestedDashboard,
         getUrl: (dashboard) => `/dashboard/${dashboard.id}`,
         getSearchAndHash: getDashboardSearchAndHash,
-        getHandOverAction: setPrefetchedDashboard,
+        handOver: (dashboard, dispatch) => {
+          dispatch(setPrefetchedDashboard(dashboard));
+          return () => {
+            dispatch(setPrefetchedDashboard(null));
+          };
+        },
       }),
     },
     {

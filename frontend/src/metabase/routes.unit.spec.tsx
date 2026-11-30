@@ -10,6 +10,7 @@ import {
   setupCollectionByEntityIdEndpoint,
   setupCurrentUserEndpoint,
   setupDashboardByEntityIdEndpoint,
+  setupDashboardByEntityIdNotFoundEndpoint,
   setupDashboardQuestionCandidatesEndpoint,
   setupDocumentByEntityIdEndpoint,
   setupDocumentEndpoints,
@@ -515,6 +516,32 @@ describe("dashboard entity-id deep links", () => {
     expect(
       await screen.findByText("handed over: Online store insights"),
     ).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls(`path:/api/dashboard/${DASHBOARD_EID}`),
+    ).toHaveLength(2);
+  });
+
+  it("reports a request that fails when the same address is opened again", async () => {
+    const { router, store } = setup({
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}`,
+    });
+    expect(
+      await screen.findByText(`handed over: ${DASHBOARD.name}`),
+    ).toBeInTheDocument();
+    fetchMock.removeRoutes();
+    setupDashboardByEntityIdNotFoundEndpoint(DASHBOARD);
+
+    act(() => {
+      router?.navigate(`/dashboard/entity/${DASHBOARD_EID}`);
+    });
+
+    await waitFor(() =>
+      expect(store.getState().app.errorPage).toMatchObject({ status: 404 }),
+    );
+    expect(router?.location.pathname).toBe(
+      `/dashboard/entity/${DASHBOARD_EID}`,
+    );
+    expect(screen.queryByText("dashboard app")).not.toBeInTheDocument();
     expect(
       fetchMock.callHistory.calls(`path:/api/dashboard/${DASHBOARD_EID}`),
     ).toHaveLength(2);
