@@ -48,7 +48,15 @@ const TEST_PROVIDER = createMetadataProvider({
 
 const CARD_ID = 1;
 
-function setup({ initialItem = `question/${CARD_ID}` } = {}) {
+interface SetupOpts {
+  initialItem?: string;
+  missingItem?: string | null;
+}
+
+function setup({
+  initialItem = `question/${CARD_ID}`,
+  missingItem = null,
+}: SetupOpts = {}) {
   const onNavigate = jest.fn();
   const collection = createMockCollection({ id: 1, can_write: true });
   const query = Lib.createTestNativeQuery(TEST_PROVIDER, {
@@ -101,7 +109,11 @@ function setup({ initialItem = `question/${CARD_ID}` } = {}) {
 
   const { state } = setupSdkState();
   renderWithSDKProviders(
-    <PreviewContent initialItem={initialItem} onNavigate={onNavigate} />,
+    <PreviewContent
+      initialItem={initialItem}
+      missingItem={missingItem}
+      onNavigate={onNavigate}
+    />,
     {
       componentProviderProps: { authConfig: createMockSdkConfig() },
       storeInitialState: state,
@@ -133,6 +145,15 @@ describe("PreviewContent", () => {
 
     expect(await screen.findByText("We're a little lost...")).toBeVisible();
   });
+
+  it.each([`question/${CARD_ID}`, "collection/1"])(
+    "should show the not found page for %s when it doesn't exist",
+    async (item) => {
+      setup({ initialItem: item, missingItem: item });
+
+      expect(await screen.findByText("We're a little lost...")).toBeVisible();
+    },
+  );
 
   it("should show the filter widgets of a SQL question", async () => {
     setup();

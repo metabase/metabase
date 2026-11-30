@@ -15,6 +15,7 @@ import { Breadcrumb } from "metabase/common/components/Breadcrumb";
 import { NotFound } from "metabase/common/components/ErrorPages";
 import {
   ALL_COLLECTIONS_ITEM,
+  NOT_FOUND_ITEM,
   parseItem,
 } from "metabase/embedding/permission-preview/item";
 import { Box, Button, Flex, Icon, Stack, Text } from "metabase/ui";
@@ -23,11 +24,14 @@ const DRILL_THROUGH_QUESTION_PROPS = { isSaveEnabled: false };
 
 interface PreviewContentProps {
   initialItem: string;
+  /** An item the server said doesn't exist: it shows as Metabase's "not found" page. */
+  missingItem: string | null;
   onNavigate: (item: string) => void;
 }
 
 export function PreviewContent({
   initialItem,
+  missingItem,
   onNavigate,
 }: PreviewContentProps) {
   const initialPreviewItem = parseItem(initialItem);
@@ -54,6 +58,10 @@ export function PreviewContent({
     }
   }
 
+  if (openItem == null && browserItem === missingItem) {
+    return <NotFound />;
+  }
+
   return (
     <>
       {/* Kept mounted, so Back returns to the collection the item was opened from. Collapsed rather than
@@ -75,7 +83,10 @@ export function PreviewContent({
         </SdkBreadcrumbsProvider>
       </Box>
       {openItem != null && (
-        <OpenItem item={openItem} onBack={() => setOpenItem(null)} />
+        <OpenItem
+          item={openItem === missingItem ? NOT_FOUND_ITEM : openItem}
+          onBack={() => setOpenItem(null)}
+        />
       )}
     </>
   );
