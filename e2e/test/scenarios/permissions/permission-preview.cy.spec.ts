@@ -15,6 +15,7 @@ const END_PREVIEW_PATH = `${START_PREVIEW_PATH}/*`;
 const TOKEN_HEADER = "x-metabase-preview-token";
 
 const NORMAL_USER_NAME = H.getFullName(USERS.normal);
+const SANDBOXED_USER_NAME = H.getFullName(USERS.sandboxed);
 
 describe("scenarios > admin > permissions > preview access", () => {
   beforeEach(() => {
@@ -178,6 +179,43 @@ describe("scenarios > admin > permissions > preview access", () => {
 
     leavePreviewAccessTab();
   });
+
+  it("explains a question the user can see only in part", () => {
+    H.blockUserGroupPermissions(ALL_USERS_GROUP);
+    cy.sandboxTable({
+      table_id: ORDERS_ID,
+      attribute_remappings: {
+        attr_uid: ["dimension", ["field", ORDERS.USER_ID, null]],
+      },
+    });
+    createCountQuestion({ name: "My orders" }).then(({ body }) =>
+      cy.wrap(body.id).as("questionId"),
+    );
+
+    openPreviewAccessTab();
+    cy.findByRole("button", { name: SANDBOXED_USER_NAME }).click();
+    cy.wait("@startPreview");
+
+    cy.get("@questionId").then((id) => {
+      openInAddressBox(`/question/${id}`);
+      previewFrameBody(`question/${id}`, SANDBOXED_USER_NAME)
+        .findByTestId("scalar-value")
+        .should("have.text", "11");
+    });
+    cy.findByRole("button", { name: "Explain access" }).click();
+
+    cy.findByRole("complementary", { name: "Explain access" }).within(() => {
+      cy.findByText(`${SANDBOXED_USER_NAME} can see this question.`).should(
+        "be.visible",
+      );
+      cy.findByText("Rows filtered").should("be.visible");
+      cy.findByText("attr_uid").should("be.visible");
+      cy.findByText("→ Orders.User ID").should("be.visible");
+      cy.findByText("Rules set by collection").should("be.visible");
+    });
+
+    leavePreviewAccessTab();
+  });
 });
 
 function createCountQuestion({
@@ -185,7 +223,7 @@ function createCountQuestion({
   collectionId,
 }: {
   name: string;
-  collectionId: number;
+  collectionId?: number;
 }) {
   return H.createQuestion({
     name,

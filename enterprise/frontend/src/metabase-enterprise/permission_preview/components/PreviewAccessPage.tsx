@@ -1,3 +1,4 @@
+import { useMediaQuery } from "@mantine/hooks";
 import { useCallback, useEffect, useState } from "react";
 import { t } from "ttag";
 
@@ -20,6 +21,7 @@ import {
 import type { PermissionPreviewSession } from "metabase-types/api";
 
 import { AttributeBar } from "./AttributeBar";
+import { ExplainAccess } from "./ExplainAccess/ExplainAccess";
 import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
 import { PreviewTargetSidebar } from "./PreviewTargetSidebar";
@@ -119,6 +121,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
   const [linkText, setLinkText] = useState(getLinkText(ALL_COLLECTIONS_ITEM));
   const [openCount, setOpenCount] = useState(0);
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
+  const [isExplainOpen, setIsExplainOpen] = useState(false);
+  const isWide = useMediaQuery("(min-width: 80rem)");
   const targetKind = target.kind;
   const targetId = getTargetId(target);
 
@@ -213,71 +217,87 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
   const isLoading = !refusal && !isEnded && !isFrameShown;
 
   return (
-    <Flex flex={1} direction="column" miw={0} p="md" gap="sm">
-      {refusal ? (
-        <Text c="feedback-negative" fz="md">
-          {refusal}
-        </Text>
-      ) : (
-        <PreviewToolbar
-          target={target}
-          isStarted={session != null}
-          linkText={linkText}
-          frameKey={frameKey}
-          onOpen={handleOpen}
-          onGoHome={() =>
-            handleOpen(ALL_COLLECTIONS_ITEM, getLinkText(ALL_COLLECTIONS_ITEM))
-          }
-        />
-      )}
-      {target.kind === "group" && !refusal && (
-        <AttributeBar
-          group={target.group}
-          values={attributes}
-          onApply={onApplyAttribute}
-        />
-      )}
-      <Box
-        flex={1}
-        mih={0}
-        pos="relative"
-        bdrs="md"
-        bd="1px solid var(--mb-color-border-neutral-strong)"
-        style={{ overflow: "hidden" }}
-      >
-        {session && !isEnded && (
-          <PreviewFrame
-            key={frameKey}
-            token={session.token}
-            name={name}
-            initialItem={item}
-            onContentShown={() => setShownFrameKey(frameKey)}
-            onLocationChange={handleLocationChange}
+    <>
+      <Flex flex={1} direction="column" miw={0} p="md" gap="sm">
+        {refusal ? (
+          <Text c="feedback-negative" fz="md">
+            {refusal}
+          </Text>
+        ) : (
+          <PreviewToolbar
+            target={target}
+            isStarted={session != null}
+            linkText={linkText}
+            frameKey={frameKey}
+            onOpen={handleOpen}
+            onGoHome={() =>
+              handleOpen(
+                ALL_COLLECTIONS_ITEM,
+                getLinkText(ALL_COLLECTIONS_ITEM),
+              )
+            }
+            isExplainOpen={isExplainOpen}
+            onToggleExplain={() => setIsExplainOpen((isOpen) => !isOpen)}
           />
         )}
-        {isEnded && (
-          <PreviewEnded
-            onPreviewAgain={() => setRestartCount((count) => count + 1)}
+        {target.kind === "group" && !refusal && (
+          <AttributeBar
+            group={target.group}
+            values={attributes}
+            onApply={onApplyAttribute}
           />
         )}
-        {isLoading && (
-          <Flex
-            pos="absolute"
-            inset={0}
-            direction="column"
-            align="center"
-            justify="center"
-            gap="md"
-            bg="background_page-primary"
-            style={{ zIndex: 1 }}
-          >
-            <Loader />
-            <Text c="text-secondary">
-              {session ? t`Loading ${name}'s view…` : t`Loading…`}
-            </Text>
-          </Flex>
-        )}
-      </Box>
-    </Flex>
+        <Box
+          flex={1}
+          mih={0}
+          pos="relative"
+          bdrs="md"
+          bd="1px solid var(--mb-color-border-neutral-strong)"
+          style={{ overflow: "hidden" }}
+        >
+          {session && !isEnded && (
+            <PreviewFrame
+              key={frameKey}
+              token={session.token}
+              name={name}
+              initialItem={item}
+              onContentShown={() => setShownFrameKey(frameKey)}
+              onLocationChange={handleLocationChange}
+            />
+          )}
+          {isEnded && (
+            <PreviewEnded
+              onPreviewAgain={() => setRestartCount((count) => count + 1)}
+            />
+          )}
+          {isLoading && (
+            <Flex
+              pos="absolute"
+              inset={0}
+              direction="column"
+              align="center"
+              justify="center"
+              gap="md"
+              bg="background_page-primary"
+              style={{ zIndex: 1 }}
+            >
+              <Loader />
+              <Text c="text-secondary">
+                {session ? t`Loading ${name}'s view…` : t`Loading…`}
+              </Text>
+            </Flex>
+          )}
+        </Box>
+      </Flex>
+      {target.kind === "user" && !refusal && isExplainOpen && (
+        <ExplainAccess
+          userId={target.user.id}
+          userName={name}
+          item={item}
+          isSheet={!isWide}
+          onClose={() => setIsExplainOpen(false)}
+        />
+      )}
+    </>
   );
 }
