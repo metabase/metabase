@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupGroupsEndpoint,
   setupTenantEntpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
@@ -21,7 +22,7 @@ import {
 } from "metabase/embedding/permission-preview/messages";
 import { setBasename } from "metabase/utils/basename";
 import { type Deferred, defer } from "metabase/utils/promise";
-import { createMockUser } from "metabase-types/api/mocks";
+import { createMockGroup, createMockUser } from "metabase-types/api/mocks";
 
 import { PreviewAccessPage } from "./PreviewAccessPage";
 
@@ -43,6 +44,15 @@ const USERS = [
   }),
 ];
 
+const GROUPS = [
+  createMockGroup({
+    id: 1,
+    name: "All Users",
+    magic_group_type: "all-internal-users",
+  }),
+  createMockGroup({ id: 4, name: "Sales", magic_group_type: null }),
+];
+
 interface SetupOpts {
   holdStart?: boolean;
   refusal?: { status: number; body: string };
@@ -51,6 +61,7 @@ interface SetupOpts {
 function setup({ holdStart = false, refusal }: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
+  setupGroupsEndpoint(GROUPS);
 
   const startHeld: Deferred<void> = defer<void>();
   let previewCount = 0;
@@ -174,6 +185,34 @@ describe("PreviewAccessPage", () => {
     expect(
       screen.getByRole("status", { name: "Previewing as" }),
     ).toHaveTextContent("Previewing as Sandy Sales");
+  });
+
+  it("previews a picked group as its stand-in member, and keeps that preview until another row is picked", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+
+    await userEvent.click(await screen.findByText("Sales"));
+
+    await getFrame("Sales");
+    expect(startedBodies()).toEqual([JSON.stringify({ group_id: 4 })]);
+    expect(
+      screen.getByRole("status", { name: "Previewing as" }),
+    ).toHaveTextContent("Previewing as a member of Sales");
+    await userEvent.hover(
+      screen.getByRole("button", { name: "How it works: group preview" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "A stand-in, not a real userIn Sales and All Users only. Where a rule reads an attribute, it uses the value you pick.Real members may see more through their other groups.",
+    );
+
+    await userEvent.click(screen.getByRole("radio", { name: "User" }));
+    expect(await getFrame("Sales")).toBeInTheDocument();
+    await userEvent.click(await screen.findByText("Sandy Sales"));
+
+    expect(await getFrame("Sandy Sales")).toBeInTheDocument();
+    expect(endedPreviews()).toEqual([
+      "/api/ee/permission_debug/preview/session/1",
+    ]);
   });
 
   it("keeps what was typed when it leads nowhere, and leaves the error to the frame", async () => {

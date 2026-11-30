@@ -1,14 +1,15 @@
 import { jt, t } from "ttag";
 
 import { Badge, Button, Flex, Icon, Text, Tooltip } from "metabase/ui";
-import type { User } from "metabase-types/api";
 
 import { AddressBox } from "./AddressBox";
+import { GroupPreviewInfo } from "./GroupPreviewInfo";
 import S from "./PreviewToolbar.module.css";
 import { PreviewedUserName } from "./PreviewedUserName";
+import type { PreviewTarget } from "./types";
 
 interface PreviewToolbarProps {
-  user: User;
+  target: PreviewTarget;
   isStarted: boolean;
   linkText: string;
   frameKey: string | null;
@@ -18,7 +19,7 @@ interface PreviewToolbarProps {
 
 /** Says whose view the frame shows and that it is read-only, above the address box. */
 export function PreviewToolbar({
-  user,
+  target,
   isStarted,
   linkText,
   frameKey,
@@ -43,9 +44,7 @@ export function PreviewToolbar({
         <Flex align="center" gap="sm">
           <Icon name="eye" c="text-primary" />
           <Text fw="bold" c="text-primary">
-            {isStarted
-              ? jt`Previewing as ${<PreviewedUserName key="name" user={user} />}`
-              : t`Starting the preview…`}
+            {isStarted ? getSentence(target) : t`Starting the preview…`}
           </Text>
         </Flex>
         <Tooltip
@@ -53,6 +52,7 @@ export function PreviewToolbar({
         >
           <Badge variant="outline" color="neutral">{t`Read-only`}</Badge>
         </Tooltip>
+        {target.kind === "group" && <GroupPreviewInfo group={target.group} />}
       </Flex>
       {/* Take the room that is left, and drop to a row of their own when narrower than 26rem. */}
       <Flex align="flex-start" flex="1000 1 26rem" gap="md" miw={0}>
@@ -68,4 +68,10 @@ export function PreviewToolbar({
       </Flex>
     </Flex>
   );
+}
+
+function getSentence(target: PreviewTarget) {
+  return target.kind === "user"
+    ? jt`Previewing as ${<PreviewedUserName key="name" user={target.user} />}`
+    : t`Previewing as a member of ${target.group.name}`;
 }
