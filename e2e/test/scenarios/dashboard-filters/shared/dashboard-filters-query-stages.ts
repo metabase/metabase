@@ -60,6 +60,9 @@ const PRODUCT_ID_FIELD: ConcreteFieldReference = [
   },
 ];
 
+export const QUESTION_BASED_MODEL_INDEX = 2;
+export const MODEL_BASED_MODEL_INDEX = 3;
+
 export function createBaseQuestions() {
   H.createQuestion({
     type: "question",
@@ -654,6 +657,21 @@ export function waitForPublicDashboardData(requestCount: number) {
 
 export function waitForEmbeddedDashboardData(requestCount: number) {
   cy.wait(Array(requestCount).fill("@embeddedDashboardData"));
+}
+
+export function verifyNoDashcardMappingOptions(dashcardIndex: number) {
+  H.getDashboardCard(dashcardIndex)
+    .findByText("No valid fields")
+    .should("be.visible");
+
+  H.getDashboardCard(dashcardIndex)
+    .findByText("No valid fields")
+    .trigger("mouseenter");
+  H.tooltip()
+    .findByText(
+      "This card doesn't have any fields or parameters that can be mapped to this parameter type.",
+    )
+    .should("be.visible");
 }
 
 export function verifyDashcardRowsCount({

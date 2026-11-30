@@ -36,7 +36,19 @@ describe("scenarios > dashboard > filters > query stages", () => {
         );
       });
 
-      it("applies a 1st stage implicit join (data source) filter", () => {
+      it("shows no valid date fields for models and applies a 1st stage implicit join (data source) filter", () => {
+        cy.log("## the disabled mapper is visible in the browser");
+        H.editDashboard();
+        QSHelpers.getFilter("Date").click();
+        QSHelpers.verifyNoDashcardMappingOptions(
+          QSHelpers.QUESTION_BASED_MODEL_INDEX,
+        );
+        QSHelpers.verifyNoDashcardMappingOptions(
+          QSHelpers.MODEL_BASED_MODEL_INDEX,
+        );
+        H.dashboardCancelButton().click();
+
+        cy.log("## 1st stage implicit join (data source)");
         QSHelpers.setup1stStageImplicitJoinFromSourceFilter();
 
         QSHelpers.verifyDashcardRowsCount({
