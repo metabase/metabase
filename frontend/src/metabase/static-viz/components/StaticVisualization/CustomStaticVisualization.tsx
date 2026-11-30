@@ -36,8 +36,11 @@ export const CustomStaticVisualization = ({
     return null;
   }
 
-  const transformedSeries = getVisualizationTransformed(rawSeries).series;
+  const { series: transformedSeries, visualization } =
+    getVisualizationTransformed(rawSeries);
   const settings = getComputedSettingsForSeries(transformedSeries);
+  // Like the interactive path; a failed check reaches the backend as an error card.
+  visualization?.checkRenderable(transformedSeries, settings);
   const { StaticVisualizationComponent } = customViz;
 
   const customVizRenderingContext: CustomVizRenderingContext = {

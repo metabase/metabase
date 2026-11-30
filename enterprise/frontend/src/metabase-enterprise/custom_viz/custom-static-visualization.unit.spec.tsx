@@ -112,9 +112,9 @@ describe("CustomStaticVisualization", () => {
     );
   });
 
-  it("lets a plugin error propagate so the backend renders the error card", () => {
+  it("throws the plugin's checkRenderable error so the backend renders the error card", () => {
     expect(() => setup({ rawSeries: makeRawSeries("not-a-number") })).toThrow(
-      "Value and threshold need to be numbers",
+      "Result is not a number",
     );
   });
 });
