@@ -113,3 +113,18 @@
       (testing "it is never used with an encryption key, since it was generated without one"
         (encryption-test/with-secret-key "dont-tell-anyone-about-this"
           (is (nil? (snapshot/version-for-start conn :h2 after-boundary))))))))
+
+(deftest snapshot-file-without-a-runnable-fetch-script-test
+  (testing "a fetch script that cannot run makes the snapshot unavailable, so tests migrate from scratch"
+    (let [fetched  @#'snapshot/fetched
+          offline? @#'snapshot/offline?
+          before   [@fetched @offline?]]
+      (try
+        (reset! fetched {})
+        (reset! offline? false)
+        (mt/with-dynamic-fn-redefs [snapshot/fetch-script (constantly (java.io.File. "/no/such/fetch"))]
+          (is (nil? (snapshot/snapshot-file "v65" :h2)))
+          (is (true? @offline?)))
+        (finally
+          (reset! fetched (first before))
+          (reset! offline? (second before)))))))

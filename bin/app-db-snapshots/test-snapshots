@@ -45,9 +45,14 @@ while (( $# )); do
   [[ $1 == -o ]] && out=$2
   shift
 done
-[[ ${unreachable:-0} == 0 ]] || { echo 'curl: (7) Failed to connect' >&2; exit 7; }
-[[ $url == https://d3rmfk6uwjyg5s.cloudfront.net/* && ${fail_cdn:-0} == 0 ]] || { echo 'curl: (22) 404' >&2; exit 22; }
+[[ ${unreachable:-0} == 0 ]] || { printf 000; echo 'curl: (7) Failed to connect' >&2; exit 7; }
+[[ $url == https://d3rmfk6uwjyg5s.cloudfront.net/* && -z ${fail_cdn:-} ]] || {
+  printf '%s' "${fail_cdn:-404}"
+  echo "curl: (22) ${fail_cdn:-404}" >&2
+  exit 22
+}
 cat "$remote/${url#https://d3rmfk6uwjyg5s.cloudfront.net/}" > "$out"
+printf 200
 STUB
 chmod +x "$temp/stubs/"*
 export PATH="$temp/stubs:$PATH"
@@ -87,8 +92,11 @@ expect_exit() {
   "$@" > /dev/null 2> "$temp/err" || got=$?
   [ "$got" -eq "$want" ] || { echo "Expected exit $want, got $got: $*" >&2; cat "$temp/err" >&2; exit 1; }
 }
-expect_exit 1 env fail_cdn=1 "$fetch" "$name"
-grep -q 'The CDN refused' "$temp/err"
+expect_exit 1 env fail_cdn=404 "$fetch" "$name"
+grep -q 'The CDN refused .*(HTTP 404)' "$temp/err"
+expect_exit 2 env fail_cdn=503 "$fetch" "$name"
+grep -q 'The CDN could not serve .*(HTTP 503)' "$temp/err"
+expect_exit 2 env fail_cdn=429 "$fetch" "$name"
 expect_exit 2 env unreachable=1 "$fetch" "$name"
 grep -q 'Could not download' "$temp/err"
 : > "$requests"
@@ -108,7 +116,7 @@ rm "$cached"
 expect_exit 1 "$fetch" "$name"
 grep -q "Checksum mismatch for $name" "$temp/err"
 mv "$temp/good.gz" "$object"
-echo 'PASS: cold fetch, refused, unreachable and offline download, checksum mismatch, and cache repair'
+echo 'PASS: cold fetch, refused, server error, unreachable and offline download, checksum mismatch, and cache repair'
 
 "$fetch" > "$temp/paths"
 [ "$(wc -l < "$temp/paths")" -eq 2 ]

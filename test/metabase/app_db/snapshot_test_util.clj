@@ -113,12 +113,16 @@
 (defn- run-fetch-script [path]
   (let [env (cond-> (into {} (System/getenv))
               @offline? (assoc "MB_APP_DB_SNAPSHOT_OFFLINE" "true"))]
-    (shell/sh (str (fetch-script)) path :env env)))
+    (try
+      (shell/sh (str (fetch-script)) path :env env)
+      (catch java.io.IOException e
+        {:exit 2, :err (str "Could not run " (fetch-script) ": " (ex-message e))}))))
 
 (defn snapshot-file
-  "Return the verified local copy of the pinned SQL for `version` and `flavor`, or nil when it is not cached and the
-  CDN cannot be reached. After the first such failure, this JVM uses only the cache.
-  Throws for other failures, such as a checksum mismatch or a CDN error response."
+  "Return the verified local copy of the pinned SQL for `version` and `flavor`, or nil when it is not cached and
+  cannot be downloaded: no network, a CDN server error, or a fetch script that cannot run. After the first such
+  failure, this JVM uses only the cache.
+  Throws for other failures, such as a checksum mismatch or a CDN refusal of the object."
   ^java.io.File [version flavor]
   (let [path (sql-path version flavor)]
     (or (@fetched path)
