@@ -346,7 +346,8 @@
         :else
         (if-let [[dollar dollar-end] (looking-at pg-dollar-quote sql i)]
           (index-after sql dollar dollar-end)
-          ;; A number runs into a following letter: `1e'...'` is a number and then an E'' literal.
+          ;; Any other character is one token here. A digit before a letter lets the letter start a word, so
+          ;; `1e'...'` reads as `1` and an E'' literal, as Postgres before 15 reads it; Postgres 15 and later refuse it.
           (inc i))))))
 
 (defn- line-comment-end
@@ -369,8 +370,9 @@
 
 (defn- postgres-statement-count
   "The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a piece
-  between semicolons only when it holds more than whitespace and comments. A literal, quoted name or comment that does
-  not end ends the count, with the piece it started counted. Port of `_postgres_statement_count`."
+  between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does not end
+  ends the count, and its piece counts; a comment that does not end runs to the end of `sql`.
+  Port of `_postgres_statement_count`."
   [^String sql standard-conforming-strings?]
   (let [n (count sql)]
     (loop [i 0, stmt-count 0, content? false]
@@ -451,8 +453,8 @@
   share. `:reason` (and `:reason_detail`) say why a query is refused for what it holds.
 
   `check-rebuild` is nil or `\"rebuild\"`. With `\"rebuild\"`, the regenerated SQL of a statement of the allowed
-  type must also pass the same checks (`:reason` `\"rebuild-differs\"`, with the regenerated SQL's own reason as
-  `:reason_detail`), and for `\"postgres\"`, Postgres must read it as one statement with
+  type must also pass the same checks (`:reason` `\"rebuild-differs\"`, with the regenerated SQL's own reason, when it
+  has one, as `:reason_detail`), and for `\"postgres\"`, Postgres must read it as one statement with
   `standard_conforming_strings` on (`:reason` `\"rebuild-differs\"`, `:reason_detail` `\"multiple-statements\"`)
   and with it off (`:reason` `\"backslash-quote\"`). Port of `is_single_stmt_of_type`."
   [dialect sql stmt-type check-rebuild]

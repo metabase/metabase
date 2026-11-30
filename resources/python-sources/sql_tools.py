@@ -699,8 +699,8 @@ def _query_source(table):
 
 def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
-    `sql` with each table reference that the `tables` of `replacements_json` replace (as `replace_names` reads
-    them, and for the same references) written as its replacement, and every other character as given.
+    `sql` with each table reference that `replace_names` would replace under the `tables` of `replacements_json`
+    written as its replacement, and every other character as given.
 
     Returns JSON: `{"sql": ...}`, or `{"reason": ..., "reason_detail": ...}` when a reference cannot be replaced in
     the text. Nothing in `sql` is reconstructed from the parsed tree: the tree only says where each name is.
@@ -715,11 +715,11 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         an alias has none.
 
     Reasons:
-      - "reference-not-located", detail the table: the parser recorded no position for one of the reference's
-        name parts, the text at that position is not that name, something other than a dot stands between two
-        parts (a comment), or the reference is a T-SQL `#` temp table.
-      - "ambiguous-table-name", detail the table name: two references without an alias have the same table name and
-        different replacements, so one alias cannot stand for both.
+      - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
+        position for one of the reference's name parts, the text at that position is not that name, something other
+        than a dot stands between two parts (a comment), or the reference is a T-SQL `#` temp table.
+      - "ambiguous-table-name", detail the table name: two references in FROM or a JOIN without an alias have the
+        same table name and different replacements, so one alias cannot stand for both.
 
     Raises ValueError when `replacements_json` holds `schemas` or `columns`.
     """
@@ -2171,8 +2171,8 @@ def _pg_quoted_end(sql: str, i: int, quote: str, backslash_escapes: bool):
 
 def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> int:
     """The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a
-    piece between semicolons only when it holds more than whitespace and comments. A literal, quoted name or comment
-    that does not end ends the count, with the piece it started counted."""
+    piece between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does
+    not end ends the count, and its piece counts; a comment that does not end runs to the end of `sql`."""
     count, content, i, n = 0, False, 0, len(sql)
     while i < n:
         c = sql[i]
@@ -2222,7 +2222,8 @@ def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> in
             close = sql.find(dollar.group(), dollar.end())
             end = None if close == -1 else close + len(dollar.group())
         else:
-            # A number runs into a following letter: `1e'...'` is a number and then an E'' literal.
+            # Any other character is one token here. A digit before a letter lets the letter start a word, so `1e'...'`
+            # reads as `1` and an E'' literal, as Postgres before 15 reads it; Postgres 15 and later refuse it.
             i += 1
             continue
         if end is None:
@@ -2294,9 +2295,9 @@ def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = Non
     refused for what it holds, `reason` says why, with `reason_detail` for the reasons that have one.
 
     `check_rebuild` is None or "rebuild". With "rebuild", the reconstruction of a statement of the allowed type must
-    also pass the same checks (reason "rebuild-differs", with the reconstruction's own reason as `reason_detail`), and
-    for "postgres", Postgres must read it as one statement with `standard_conforming_strings` on (reason
-    "rebuild-differs", detail "multiple-statements") and with it off (reason "backslash-quote").
+    also pass the same checks (reason "rebuild-differs", with the reconstruction's own reason, when it has one, as
+    `reason_detail`), and for "postgres", Postgres must read it as one statement with `standard_conforming_strings` on
+    (reason "rebuild-differs", detail "multiple-statements") and with it off (reason "backslash-quote").
     """
     result = {"is_single_stmt?": False, "allowed_stmt_type?": False}
     try:

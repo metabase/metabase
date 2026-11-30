@@ -519,13 +519,14 @@
   (protocol/replace-names parser dialect sql replacements))
 
 (defn swap-tables
-  "`sql` with each table reference that the `:tables` of `replacements` (a [[replace-names]] map) replace written as
-  its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes its
-  own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema.
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
+  as its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes
+  its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema.
 
   Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
-  `\"reference-not-located\"`, or `\"ambiguous-table-name\"` when two unaliased references share a table name and
-  have different replacements.
+  `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap; or
+  `\"ambiguous-table-name\"`, when two references in FROM or a JOIN without an alias share a table name and have
+  different replacements.
 
   SECURITY: as for [[replace-names]], replacement values must be system-generated."
   [parser dialect sql replacements]
@@ -619,8 +620,8 @@
   same question asked by a caller that only needs a verdict.
 
   The `:sql` must itself pass the same checks; otherwise the verdict is `:disallowed` with `:reason
-  \"rebuild-differs\"` and the reconstruction's own reason as `:detail`. On Postgres, it must also read as one
-  statement with `standard_conforming_strings` on (else `:reason \"rebuild-differs\"` with `:detail
+  \"rebuild-differs\"`, and with the reconstruction's own reason, when it has one, as `:detail`. On Postgres, it must
+  also read as one statement with `standard_conforming_strings` on (else `:reason \"rebuild-differs\"` with `:detail
   \"multiple-statements\"`) and with it off (else `:reason \"backslash-quote\"`)."
   [parser dialect sql stmt-type]
   (classify-single-stmt parser dialect sql stmt-type executable-limits))

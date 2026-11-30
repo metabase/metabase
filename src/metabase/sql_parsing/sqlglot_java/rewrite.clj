@@ -376,8 +376,8 @@
     {:refusal (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))}))
 
 (defn swap-tables
-  "`sql` with each table reference that the `tables` of `replacements` replace (as [[replace-names]] reads them, and
-  for the same references) written as its replacement, and every other character as given: `{:sql ...}`, or
+  "`sql` with each table reference that [[replace-names]] would replace under the `tables` of `replacements` written
+  as its replacement, and every other character as given: `{:sql ...}`, or
   `{:reason ... :reason_detail ...}` when a reference cannot be replaced in the text. Nothing in `sql` is
   reconstructed from the parsed tree: the tree only says where each name is.
 
@@ -387,10 +387,11 @@
     that column qualifiers naming the table resolve as they did.
   - A column qualifier that names a replaced table with its schema loses the schema.
 
-  Reasons: `\"reference-not-located\"` (the parser recorded no position for a name part, the text there is not that
-  name, something other than a dot stands between two parts, or the reference is a T-SQL `#` temp table) and
-  `\"ambiguous-table-name\"` (two references without an alias have the same table name and different
-  replacements). A `replacements` holding `schemas` or `columns` is a ValueError. Port of `swap_tables`."
+  Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
+  no position for a name part, the text there is not that name, something other than a dot stands between two parts,
+  or the reference is a T-SQL `#` temp table) and `\"ambiguous-table-name\"`, detail the table name (two references
+  in FROM or a JOIN without an alias have the same table name and different replacements). A `replacements` holding
+  `schemas` or `columns` is a ValueError. Port of `swap_tables`."
   [dialect ^String sql replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))

@@ -399,7 +399,8 @@
 
    Queries that cannot be parsed are always rejected. Admins are allowed to run parseable queries that
    aren't a single select/write statement (e.g. `SHOW TIMEZONE`); non-admins are restricted to a single
-   statement of the required type whose rebuild, which is what runs, passes the same checks.
+   statement of the required type whose rebuild, which is what runs, passes the same checks and, on Postgres, reads
+   as one statement whether `standard_conforming_strings` is on or off.
 
    Throws a [[metabase.query-processor.error-type/invalid-query]] `ex-info` when the query is rejected —
    including when the validator refused without checking the SQL at all (a large VALUES/IN/ARRAY list it
