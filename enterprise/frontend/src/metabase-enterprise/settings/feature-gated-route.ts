@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { createElement, useEffect, useReducer } from "react";
+import { createElement } from "react";
 
 // Not the barrel: through the diagnostic modal and the whitelabel selectors
 // it closes an import cycle back onto the plugin slots this module helps
@@ -24,6 +24,11 @@ export interface FeatureGatedRoute extends PluginRoute {
 
 type Branch = "enabled" | "disabled";
 
+type BranchState =
+  | { status: "loading"; promise: Promise<void> }
+  | { status: "ready"; Component: ComponentType }
+  | { status: "failed"; error: unknown };
+
 /**
  * A lazy route that picks its page by a premium feature.
  *
@@ -34,7 +39,13 @@ type Branch = "enabled" | "disabled";
  *
  * The page the current state picks loads before the navigation commits, which
  * keeps `lazy`'s contract of not committing to a blank frame. The other page
- * is only fetched when the feature changes under an open session.
+ * is only fetched when the feature changes under an open session, and the
+ * component suspends while it arrives, so the route's loading fallback shows.
+ *
+ * A failed load is dropped for the loader, so the router's chunk retries ask
+ * for the chunk again. A load that fails after a feature change is thrown to
+ * the route's error boundary and stays failed until the page reloads:
+ * dropping it from render would make React's re-render a fetch loop.
  *
  * Routes must mount unconditionally; a gate like this is how one of them
  * depends on a feature.
@@ -45,26 +56,41 @@ export function featureGatedRoute(
   disabled: PluginRoute = notFoundRoute,
 ): FeatureGatedRoute {
   const loaders: Record<Branch, PluginRoute> = { enabled, disabled };
-  const pages: Partial<Record<Branch, ComponentType>> = {};
-  const loading: Partial<Record<Branch, Promise<void>>> = {};
+  const states: Partial<Record<Branch, BranchState>> = {};
 
-  const load = (branch: Branch) =>
-    (loading[branch] ??= loaders[branch]().then(({ Component }) => {
-      pages[branch] = Component;
-    }));
+  const load = (branch: Branch): Promise<void> => {
+    const current = states[branch];
+    if (current?.status === "loading") {
+      return current.promise;
+    }
+    if (current?.status === "ready") {
+      return Promise.resolve();
+    }
+
+    const promise = loaders[branch]().then(
+      ({ Component }) => {
+        states[branch] = { status: "ready", Component };
+      },
+      (error: unknown) => {
+        states[branch] = { status: "failed", error };
+        throw error;
+      },
+    );
+    states[branch] = { status: "loading", promise };
+    return promise;
+  };
 
   function FeatureGated() {
     const branch: Branch = useHasTokenFeature(feature) ? "enabled" : "disabled";
-    const [, pageArrived] = useReducer((count: number) => count + 1, 0);
-    const Component = pages[branch];
+    const state = states[branch];
 
-    useEffect(() => {
-      if (!pages[branch]) {
-        load(branch).then(pageArrived);
-      }
-    }, [branch]);
-
-    return Component ? createElement(Component) : null;
+    if (state?.status === "ready") {
+      return createElement(state.Component);
+    }
+    if (state?.status === "failed") {
+      throw state.error;
+    }
+    throw load(branch);
   }
 
   const route = async () => {
@@ -73,12 +99,6 @@ export function featureGatedRoute(
   };
 
   return Object.assign(route, { gatedOn: feature, enabled, disabled });
-}
-
-export function isFeatureGatedRoute(
-  loader: () => Promise<unknown>,
-): loader is FeatureGatedRoute {
-  return "gatedOn" in loader;
 }
 
 /**

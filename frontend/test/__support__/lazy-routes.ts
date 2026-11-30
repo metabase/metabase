@@ -9,8 +9,8 @@ type GatedLoader = LazyLoader & {
   disabled: LazyLoader;
 };
 
-// Structural rather than `isFeatureGatedRoute`, so OSS test support does not
-// import the enterprise module that builds the gates.
+// Structural, so OSS test support does not import the enterprise module that
+// builds the gates.
 const isGatedLoader = (loader: LazyLoader): loader is GatedLoader =>
   "gatedOn" in loader;
 
