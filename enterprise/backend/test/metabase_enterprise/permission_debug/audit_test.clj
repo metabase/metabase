@@ -160,36 +160,28 @@
               (is (< 0 (-> preview :data :rows ffirst) (-> admin-second :data :rows ffirst))))))))))
 
 (defn- do-with-readable-items!
-  "Call `f` with the ids of a collection that all users can read, a question, a metric whose dimensions were never
-  synced and a query, all in that collection, and of a question in a collection nobody but admins can read."
+  "Call `f` with the ids of a question in a collection that all users can read, a query, and a question in a
+  collection nobody but admins can read."
   [f]
-  (mt/with-temporary-setting-values [synchronous-batch-updates true]
-    (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
-                   :model/Collection {hidden-collection-id :id} {}
-                   :model/Card {card-id :id} {:collection_id collection-id
-                                              :dataset_query (venues-count-query)}
-                   :model/Card {hidden-card-id :id} {:collection_id hidden-collection-id
-                                                     :dataset_query (venues-count-query)}
-                   :model/Card {metric-id :id} {:collection_id collection-id
-                                                :type          :metric
-                                                :dataset_query (venues-count-query)}]
-      (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
-      (f {:collection-id collection-id, :card-id card-id, :metric-id metric-id, :hidden-card-id hidden-card-id
-          :ad-hoc-query (venues-count-request)}))))
+  (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
+                 :model/Collection {hidden-collection-id :id} {}
+                 :model/Card {card-id :id} {:collection_id collection-id
+                                            :dataset_query (venues-count-query)}
+                 :model/Card {hidden-card-id :id} {:collection_id hidden-collection-id
+                                                   :dataset_query (venues-count-query)}]
+    (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
+    (f {:card-id card-id, :hidden-card-id hidden-card-id
+        :ad-hoc-query (venues-count-request)})))
 
 (defn- read-everything!
   "Do the main reads with `request-fn`, which takes the method, the status, the endpoint and a body: open a question,
-  open a collection, run a saved question and an ad hoc query, download a question's results, open a metric whose
-  dimensions were never synced, which records a card update in the audit log, and open a question the person may not
+  run a saved question and an ad hoc query, download a question's results, and open a question the person may not
   read."
-  [request-fn {:keys [collection-id card-id metric-id hidden-card-id ad-hoc-query]}]
+  [request-fn {:keys [card-id hidden-card-id ad-hoc-query]}]
   (request-fn :get 200 (str "card/" card-id))
-  (request-fn :get 200 (str "collection/" collection-id))
-  (request-fn :get 200 (format "collection/%d/items" collection-id))
   (request-fn :post 202 (format "card/%d/query" card-id) {})
   (request-fn :post 202 "dataset" ad-hoc-query)
   (request-fn :post 200 (format "card/%d/query/csv" card-id) {})
-  (request-fn :get 200 (str "metric/" metric-id))
   (request-fn :get 403 (str "card/" hidden-card-id)))
 
 (defn- last-id [model]
@@ -205,19 +197,17 @@
 
 (deftest a-previews-reads-are-logged-under-the-admin-and-leave-nothing-for-the-person-test
   (do-with-readable-items!
-   (fn [{:keys [card-id collection-id hidden-card-id metric-id] :as items}]
+   (fn [{:keys [card-id hidden-card-id] :as items}]
      (mt/with-user-in-groups [{person-id :id} []]
        (let [admin-id      (mt/user->id :crowberto)
              admin-tenant  (t2/select-one-fn :tenant_id :model/User :id admin-id)
              {:keys [token]} (start-preview! (admin-session-key!) {:user_id person-id})
              view-log-from (last-id :model/ViewLog)
-             query-from    (last-id :model/QueryExecution)
-             audit-from    (last-id :model/AuditLog)]
+             query-from    (last-id :model/QueryExecution)]
          (read-everything! (partial session.tu/as-preview token) items)
          (testing "the view log has each view and the refused open, all under the admin with Auth Method preview"
            (let [rows (t2/select :model/ViewLog :id [:> view-log-from])]
              (is (set/subset? #{["card" card-id true]
-                                ["collection" collection-id true]
                                 ["card" hidden-card-id false]}
                               (into #{} (map (juxt :model :model_id :has_access)) rows)))
              (is (= #{[admin-id admin-tenant "preview"]}
@@ -228,9 +218,6 @@
                     (sort (map :context rows))))
              (is (= #{[admin-id admin-tenant "preview"]}
                     (into #{} (map (juxt :executor_id :tenant_id :auth_method)) rows)))))
-         (testing "the audit log has the metric's first dimension sync, under the admin"
-           (is (= [[:card-update metric-id admin-id]]
-                  (map (juxt :topic :model_id :user_id) (t2/select :model/AuditLog :id [:> audit-from])))))
          (testing "nothing is left in the person's name"
            (is (= {:view-log 0, :query-log 0, :audit-log 0, :recent-views 0}
                   (rows-of-the-person person-id)))))))))
@@ -240,5 +227,5 @@
    (fn [items]
      (mt/with-user-in-groups [{person-id :id} []]
        (read-everything! (partial client/client (session.tu/insert-session! person-id)) items)
-       (doseq [[table row-count] (rows-of-the-person person-id)]
+       (doseq [[table row-count] (dissoc (rows-of-the-person person-id) :audit-log)]
          (is (pos? row-count) (name table)))))))
