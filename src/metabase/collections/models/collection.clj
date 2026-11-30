@@ -1044,8 +1044,8 @@
   [user-or-id :- UserOrId]
   (when (and (not (mdb/non-default-worktree?))
              (if (and (map? user-or-id) (contains? user-or-id :type))
-               (not= :api-key (:type user-or-id))
-               (contains? (collections.db/non-api-key-user-ids #{(u/the-id user-or-id)}) (u/the-id user-or-id))))
+               (not (contains? #{:api-key :permission-preview} (:type user-or-id)))
+               (contains? (collections.db/personal-collection-user-ids #{(u/the-id user-or-id)}) (u/the-id user-or-id))))
     (or (user->existing-personal-collection user-or-id)
         (try
           (first (create-collections! [{:name              (user->personal-collection-name (u/the-id user-or-id) :site)
@@ -1059,7 +1059,7 @@
 (defn- create-personal-collections-batch!
   "Creates the Personal Collection of each of the `user-ids`, one batch of the Users of a call, that has none."
   [user-ids]
-  (when-let [user-ids (not-empty (collections.db/non-api-key-user-ids (set user-ids)))]
+  (when-let [user-ids (not-empty (collections.db/personal-collection-user-ids (set user-ids)))]
     (let [owned   (collections.db/personal-collection-ids-by-owner user-ids)
           missing (vec (remove #(contains? owned %) (sort user-ids)))]
       (when (seq missing)
@@ -1094,11 +1094,11 @@
 (mi/define-batched-hydration-method include-personal-collection-ids
   :personal_collection_id
   "Efficiently hydrate the `:personal_collection_id` property of a sequence of Users, creating the Personal Collections
-  that are missing, so that this property comes back as `nil` only for an API key or in a remote sync worktree other than the default
-  one."
+  that are missing, so that this property comes back as `nil` only for a User who gets none or in a remote sync
+  worktree other than the default one."
   [users]
   (when (seq users)
-    (let [non-api-user-ids       (collections.db/non-api-key-user-ids (set (map u/the-id users)))
+    (let [non-api-user-ids       (collections.db/personal-collection-user-ids (set (map u/the-id users)))
           user-id->collection-id (when (and (seq non-api-user-ids) (not (mdb/non-default-worktree?)))
                                    (personal-collection-ids-creating-missing non-api-user-ids))]
       (for [user users]
