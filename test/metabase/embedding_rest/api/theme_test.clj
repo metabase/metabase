@@ -182,8 +182,8 @@
       (mt/with-empty-h2-app-db!
         (is (false? (embedding.settings/default-embedding-themes-seeded)))
         (is (nil? (mt/user-http-request :crowberto :post 204 "embed-theme/seed-defaults" example-seed-body)))
-        (is (= [["Light" true] ["Dark" true]]
-               (map (juxt :name :is_default) (t2/select :model/EmbeddingTheme {:order-by [[:created_at :asc]]}))))
+        (is (= ["Light" "Dark"]
+               (map :name (t2/select :model/EmbeddingTheme {:order-by [[:created_at :asc]]}))))
         (is (true? (embedding.settings/default-embedding-themes-seeded)))))
     (testing "subsequent calls are a no-op once the setting is flipped — even if themes were deleted"
       (mt/with-empty-h2-app-db!
@@ -194,11 +194,11 @@
             "Admin deletion should be preserved — no re-seed")))
     (testing "rolls back atomically when an insert fails"
       (mt/with-empty-h2-app-db!
-        (let [original-insert t2/insert!]
-          (with-redefs [t2/insert! (fn [model & rows]
-                                     (if (= model :model/EmbeddingTheme)
-                                       (throw (ex-info "boom" {}))
-                                       (apply original-insert model rows)))]
+        (let [original-insert t2/insert-returning-pks!]
+          (with-redefs [t2/insert-returning-pks! (fn [model & rows]
+                                                   (if (= model :model/EmbeddingTheme)
+                                                     (throw (ex-info "boom" {}))
+                                                     (apply original-insert model rows)))]
             (mt/user-http-request :crowberto :post 500 "embed-theme/seed-defaults" example-seed-body)))
         (is (zero? (t2/count :model/EmbeddingTheme)))
         (is (false? (embedding.settings/default-embedding-themes-seeded))

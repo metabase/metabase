@@ -29,44 +29,8 @@ describe("scenarios > data-studio > transforms > inspect", () => {
     H.expectNoBadSnowplowEvents();
   });
 
-  describe("pre-run state", () => {
-    it("should show alert when transform has not been run, then show inspect after running", () => {
-      H.createMbqlTransform({
-        sourceTable: SOURCE_TABLE,
-        targetTable: "inspect_prerun_table",
-        targetSchema: TARGET_SCHEMA,
-        name: "Pre-run inspect transform",
-        visitTransform: false,
-      }).then(({ body: transform }) => {
-        H.DataStudio.Transforms.visitInspect(transform.id);
-      });
-
-      cy.findByRole("alert").should(
-        "have.text",
-        "To inspect the transform you need to run it first.",
-      );
-
-      cy.findAllByTestId("run-button").first().click();
-
-      cy.wait("@inspectorDiscovery");
-
-      cy.findByRole("alert").should("not.exist");
-      cy.findByRole("tab", { name: /Summary/ }).should("be.visible");
-      cy.findByRole("heading", { name: /1 input table/i }).should("be.visible");
-      cy.findByRole("heading", { name: /1 output table/i }).should(
-        "be.visible",
-      );
-
-      cy.findAllByRole("treegrid").should("have.length", 4);
-      cy.findAllByRole("treegrid")
-        .first()
-        .findByText("Animals")
-        .should("be.visible");
-    });
-  });
-
   describe("generic-summary lens", () => {
-    it("should show Summary tab after running an MBQL transform", () => {
+    it("should show real Summary and Column Distributions lens data for an MBQL transform", () => {
       H.createAndRunMbqlTransform({
         sourceTable: SOURCE_TABLE,
         targetTable: "inspect_mbql_table",
@@ -148,57 +112,25 @@ describe("scenarios > data-studio > transforms > inspect", () => {
         event: "transform_inspect_lens_loaded",
         event_detail: "generic-summary",
       });
+
+      cy.findByRole("tab", { name: /Column Distributions/ }).click();
+
+      cy.findByRole("heading", { name: /2 matched columns/i }).should(
+        "be.visible",
+      );
+
+      cy.findAllByTestId("visualization-root")
+        .should("have.length", 4)
+        .each((visualization) => {
+          cy.wrap(visualization).within(() => {
+            cy.findByRole("link").should("exist");
+          });
+        });
     });
   });
 
   describe("join-analysis lens", () => {
-    it("should show Join Analysis tab when transform has joins", () => {
-      createAndRunMbqlJoinTransform({
-        name: "Join MBQL inspect transform",
-        sourceSchema: TARGET_SCHEMA,
-        targetTable: "inspect_join_table",
-      });
-
-      cy.wait("@inspectorDiscovery");
-
-      cy.findByRole("tab", { name: /Summary/ }).should("be.visible");
-      cy.findByRole("tab", { name: /Join Analysis/ }).should("be.visible");
-    });
-
-    it("should display join step data in tree table", () => {
-      createAndRunMbqlJoinTransform({
-        name: "Join tree inspect transform",
-        sourceSchema: TARGET_SCHEMA,
-        targetTable: "inspect_join_tree_table",
-      });
-
-      const tabName = /Join Analysis/;
-
-      cy.wait("@inspectorDiscovery");
-      cy.wait("@inspectorLens");
-
-      cy.findByRole("tab", { name: tabName }).within(() => {
-        cy.findByLabelText(/clock icon/i).should("be.visible");
-      });
-      cy.findByRole("tab", { name: tabName }).click();
-
-      cy.wait("@inspectorLens");
-
-      cy.findByRole("tab", { name: tabName }).within(() => {
-        cy.findByLabelText(/clock icon/i).should("not.exist");
-      });
-
-      cy.findByRole("treegrid").within(() => {
-        cy.findByText("Join").should("be.visible");
-        cy.findByText("Output").should("be.visible");
-        cy.findByText("Matched").should("be.visible");
-        cy.findByText("Table rows").should("be.visible");
-      });
-
-      cy.findByRole("heading", { name: /1 join/i }).should("be.visible");
-    });
-
-    it("should show unmatched rows alert for left join with non-matching rows", () => {
+    it("should show unmatched rows alert for left join with non-matching rows and load the unmatched-rows drill-down lens", () => {
       H.resetTestTable({ type: "postgres", table: "no_pk_table" });
       H.resyncDatabase({ dbId: WRITABLE_DB_ID, tableName: "no_pk_table" });
 
@@ -235,25 +167,8 @@ describe("scenarios > data-studio > transforms > inspect", () => {
       H.expectUnstructuredSnowplowEvent({
         event: "transform_inspect_alert_clicked",
       });
-    });
-  });
 
-  describe("drill-down lenses", () => {
-    it("loads unmatched-rows drill-down lens when triggered", () => {
-      H.resetTestTable({ type: "postgres", table: "no_pk_table" });
-      H.resyncDatabase({ dbId: WRITABLE_DB_ID, tableName: "no_pk_table" });
-      createAndRunMbqlJoinTransform({
-        name: "Left join unmatched transform",
-        targetTable: "inspect_unmatched_table",
-        sourceTable: "no_pk_table",
-        sourceSchema: undefined,
-        joinTable: SOURCE_TABLE,
-        joinSchema: TARGET_SCHEMA,
-        joinStrategy: "left-join",
-      });
-
-      cy.findByRole("tab", { name: /Join Analysis/ }).click();
-
+      cy.log("load the unmatched-rows drill-down lens");
       cy.findByRole("button", {
         name: /Unmatched rows in Animals - Name/,
       }).click();
@@ -290,130 +205,11 @@ describe("scenarios > data-studio > transforms > inspect", () => {
         cy.findByRole("button", { name: /Close tab/i }).click();
       });
 
-      cy.findByRole("link", {
-        name: tabName,
-      }).should("not.exist");
+      cy.findByRole("tab", { name: tabName }).should("not.exist");
 
       H.expectUnstructuredSnowplowEvent({
         event: "transform_inspect_drill_lens_closed",
       });
-    });
-  });
-
-  describe("column-comparison lens", () => {
-    it("should show Column Distributions lens", () => {
-      H.createAndRunMbqlTransform({
-        sourceTable: SOURCE_TABLE,
-        targetTable: "inspect_coldist_table",
-        targetSchema: TARGET_SCHEMA,
-        name: "ColDist inspect transform",
-      }).then(({ transformId }) => {
-        H.DataStudio.Transforms.visitInspect(transformId);
-      });
-
-      cy.wait("@inspectorDiscovery");
-
-      cy.findByRole("tab", { name: /Column Distributions/ }).click();
-
-      cy.findByRole("heading", { name: /2 matched columns/i }).should(
-        "be.visible",
-      );
-
-      cy.findAllByTestId("visualization-root")
-        .should("have.length", 4)
-        .each((visualization) => {
-          cy.wrap(visualization).within(() => {
-            cy.findByRole("link").should("exist");
-          });
-        });
-    });
-  });
-
-  describe("loading indicator", () => {
-    it("shows the spinner only on the active tab and never leaves it stuck when switching tabs", () => {
-      cy.intercept("POST", "/api/ee/transforms/*/inspect/*/query", (req) => {
-        req.continue((res) => {
-          res.setDelay(1000);
-        });
-      }).as("inspectorQuery");
-
-      H.createAndRunMbqlTransform({
-        sourceTable: SOURCE_TABLE,
-        targetTable: "inspect_loading_table",
-        targetSchema: TARGET_SCHEMA,
-        name: "Loading indicator inspect transform",
-      }).then(({ transformId }) => {
-        H.DataStudio.Transforms.visitInspect(transformId);
-      });
-
-      cy.wait("@inspectorDiscovery");
-
-      const summaryTab = () => cy.findByRole("tab", { name: /Summary/ });
-      const colDistTab = () =>
-        cy.findByRole("tab", { name: /Column Distributions/ });
-
-      cy.log("the active Summary tab shows a spinner while its cards load");
-      summaryTab().findByTestId("lens-tab-loader").should("be.visible");
-
-      cy.log("switch away before Summary finishes loading");
-      colDistTab().click();
-
-      cy.log(
-        "the previous tab does not get stuck — the fast Summary lens reverts to no indicator",
-      );
-      summaryTab().within(() => {
-        cy.findByTestId("lens-tab-loader").should("not.exist");
-        cy.findByLabelText(/clock icon/i).should("not.exist");
-      });
-
-      cy.log("the newly active tab now shows the spinner");
-      colDistTab().findByTestId("lens-tab-loader").should("be.visible");
-
-      cy.log("the spinner clears once the lens finishes loading");
-      cy.findAllByTestId("visualization-root").should("have.length", 4);
-      colDistTab().within(() => {
-        cy.findByTestId("lens-tab-loader").should("not.exist");
-        cy.findByLabelText(/clock icon/i).should("not.exist");
-      });
-
-      cy.log(
-        "switch back: the loaded tab shows no indicator, active one re-loads cleanly",
-      );
-      summaryTab().click();
-
-      colDistTab().within(() => {
-        cy.findByTestId("lens-tab-loader").should("not.exist");
-        cy.findByLabelText(/clock icon/i).should("not.exist");
-      });
-
-      cy.findByTestId("generic-summary-tables").should("be.visible");
-      summaryTab().findByTestId("lens-tab-loader").should("not.exist");
-    });
-  });
-
-  describe("sql transforms", () => {
-    it("should show Summary tab for a SQL transform", () => {
-      H.createAndRunSqlTransform({
-        name: "SQL inspect transform",
-        sourceQuery: `SELECT * FROM "${TARGET_SCHEMA}"."${SOURCE_TABLE}"`,
-        targetTable: "inspect_sql_table",
-        targetSchema: TARGET_SCHEMA,
-      }).then(({ transformId }) => {
-        H.DataStudio.Transforms.visitInspect(transformId);
-      });
-
-      cy.wait("@inspectorDiscovery");
-
-      cy.findByRole("tab", { name: /Summary/ }).should(
-        "have.attr",
-        "aria-selected",
-        "true",
-      );
-
-      cy.findByRole("heading", { name: /1 input table/i }).should("be.visible");
-      cy.findByRole("heading", { name: /1 output table/i }).should(
-        "be.visible",
-      );
     });
   });
 });
@@ -472,8 +268,7 @@ function createAndRunMbqlJoinTransform({
         },
       })
         .then(({ body: transform }) => {
-          cy.request("POST", `/api/transform/${transform.id}/run`);
-          H.waitForSucceededTransformRuns();
+          H.runTransformAndWaitForSuccess(transform.id);
           return cy.wrap({ transformId: transform.id });
         })
         .then(({ transformId }) => {

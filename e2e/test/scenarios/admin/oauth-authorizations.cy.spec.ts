@@ -15,7 +15,8 @@ const SCOPE = "agent:content:read";
  * backend integration tests in `oauth_server/api_test.clj` and `oauth_server/api/admin_test.clj`.
  *
  * Note: `POST /oauth/register` is throttled to 10/min/IP, so we deliberately seed only a handful of
- * events here. Pagination is covered by the page's unit test instead.
+ * events here. Pagination and the event-type filter UI are covered by the page's unit test, and the
+ * superuser-only permission check by `oauth_server/api/admin_test.clj`.
  */
 describe("scenarios > admin > metabot > oauth authorizations", () => {
   beforeEach(() => {
@@ -32,7 +33,9 @@ describe("scenarios > admin > metabot > oauth authorizations", () => {
       token_endpoint_auth_method: "client_secret_basic",
     }).then(denyClient);
 
+    cy.intercept("GET", "/api/oauth/authorizations*").as("list");
     cy.visit(PATH);
+    cy.wait("@list");
 
     // Every client's registration row renders, and each decision event lands in the same row as
     // its client (and the deciding user). Client A's row also shows the registered redirect URI.
@@ -43,37 +46,40 @@ describe("scenarios > admin > metabot > oauth authorizations", () => {
     assertEventRow("E2E MCP Client C", "Denied", USERS.admin.email);
   });
 
-  it("filters events by type via the API", () => {
-    registerClient("E2E Filter Client", {
+  it("does not send the long authorization URL as a Referer header on submit (#76305)", () => {
+    // A long authorization URL (many scopes, PKCE challenge, etc.) sent as the Referer header on
+    // the consent form POST can exceed the server's header size limit and cause a 431. The consent
+    // page sets `<meta name="referrer" content="no-referrer">` so the browser omits it entirely.
+    // This needs a real browser navigation (cy.visit + click) — cy.request would not replicate the
+    // browser's automatic Referer behavior.
+    registerClient("E2E Referer Client", {
       token_endpoint_auth_method: "client_secret_basic",
-    }).then(approveClient);
+    }).then((client) => {
+      const authorizeUrl =
+        `/oauth/authorize?client_id=${client.client_id}` +
+        `&redirect_uri=${encodeURIComponent(REDIRECT_URI)}` +
+        `&response_type=code&scope=${encodeURIComponent(SCOPE)}&state=test-state` +
+        `&resource=${encodeURIComponent(mcpResource())}`;
 
-    cy.intercept("GET", "/api/oauth/authorizations*").as("list");
-    cy.visit(PATH);
-    cy.wait("@list");
+      // Stub a same-origin HTML response so the browser navigates to it (firing a `load` event
+      // Cypress can wait on) instead of following the real 302 to the external redirect_uri, which
+      // would break Cypress with a cross-origin navigation. A 204 would leave the browser on the
+      // current page with no `load` event, so `cy.wait` would hang until the page-load timeout.
+      cy.intercept("POST", "/oauth/authorize/decision", (req) => {
+        req.reply({
+          statusCode: 200,
+          headers: { "content-type": "text/html" },
+          body: "<html><body>ok</body></html>",
+        });
+      }).as("decision");
 
-    cy.findByLabelText("Filter by event").click();
-    cy.findByRole("option", { name: "Approved" }).click();
+      cy.visit(authorizeUrl);
+      cy.findByRole("button", { name: "Authorize" }).click();
 
-    cy.wait("@list")
-      .its("request.url")
-      .should("include", "event-type=approved");
-
-    cy.findByTestId("oauth-authorizations-table").within(() => {
-      cy.findByText("Approved").should("be.visible");
-      cy.findByText("Registered").should("not.exist");
+      cy.wait("@decision").then(({ request }) => {
+        expect(request.headers).to.not.have.property("referer");
+      });
     });
-  });
-
-  it("is accessible to superusers only", () => {
-    cy.signInAsNormalUser();
-    cy.request({
-      method: "GET",
-      url: "/api/oauth/authorizations",
-      failOnStatusCode: false,
-    })
-      .its("status")
-      .should("eq", 403);
   });
 });
 
@@ -122,7 +128,8 @@ function decideClient(client: RegisteredClient, approved: boolean) {
   const authorizeUrl =
     `/oauth/authorize?client_id=${clientId}` +
     `&redirect_uri=${encodeURIComponent(REDIRECT_URI)}` +
-    `&response_type=code&scope=${encodeURIComponent(SCOPE)}&state=test-state`;
+    `&response_type=code&scope=${encodeURIComponent(SCOPE)}&state=test-state` +
+    `&resource=${encodeURIComponent(mcpResource())}`;
 
   return cy.request("GET", authorizeUrl).then(({ body }) => {
     cy.request({
@@ -139,11 +146,16 @@ function decideClient(client: RegisteredClient, approved: boolean) {
         response_type: "code",
         scope: SCOPE,
         state: "test-state",
+        resource: mcpResource(),
       },
     })
       .its("status")
       .should("eq", 302);
   });
+}
+
+function mcpResource() {
+  return `${Cypress.config("baseUrl")}/api/metabase-mcp`;
 }
 
 /**

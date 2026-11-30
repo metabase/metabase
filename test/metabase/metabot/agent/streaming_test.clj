@@ -70,20 +70,6 @@
 
 ;;; New Data Part Types (AI Service Parity)
 
-(deftest todo-list-part-test
-  (testing "creates todo_list data part with correct structure"
-    (let [todos [{:id "1" :content "Task 1" :status "pending" :priority "high"}
-                 {:id "2" :content "Task 2" :status "completed" :priority "low"}]
-          part (streaming/todo-list-part todos)]
-      (is (= :data (:type part)))
-      (is (= "todo_list" (:data-type part)))
-      (is (= todos (:data part)))))
-  (testing "handles empty todo list"
-    (let [part (streaming/todo-list-part [])]
-      (is (= :data (:type part)))
-      (is (= "todo_list" (:data-type part)))
-      (is (= [] (:data part))))))
-
 (deftest code-edit-part-test
   (testing "creates code_edit data part with correct structure"
     (let [edit-data {:buffer_id "buffer-123"
@@ -129,7 +115,6 @@
 (deftest data-type-constants-test
   (testing "data type constants are defined correctly"
     (is (= "state" streaming/state-type))
-    (is (= "todo_list" streaming/todo-list-type))
     (is (= "code_edit" streaming/code-edit-type))
     (is (= "generated_entity" streaming/generated-entity-type))
     (is (= "adhoc_viz" streaming/adhoc-viz-type))
@@ -143,7 +128,8 @@
   (testing "tool-title parts are not persisted (they render under the ephemeral chain of thought)"
     (is (false? (streaming/persistable-data-part? (streaming/tool-title-part "[Orders](metabase://table/1)")))))
   (testing "other parts are persisted"
-    (is (true? (streaming/persistable-data-part? (streaming/todo-list-part []))))
+    (is (true? (streaming/persistable-data-part? {:type :data :data-type "todo_list" :data []})))
+    (is (true? (streaming/persistable-data-part? (streaming/dashboard-saved-part {:dashboard_id 1}))))
     (is (true? (streaming/persistable-data-part? {:type :text :text "hi"})))))
 
 ;;; Transducer Tests
@@ -246,3 +232,74 @@
       (is (= :tool-output (:type (nth result 0))))
       (is (= "dp" (:data-type (nth result 1))))
       (is (= "text" (:text (nth result 2)))))))
+
+(deftest ^:parallel combine-text-parts-xf-merges-consecutive-text-test
+  (testing "consecutive :text parts coalesce; non-text parts split runs"
+    (let [parts [{:type :text :text "Hello, "}
+                 {:type :text :text "world"}
+                 {:type :text :text "!"}
+                 {:type :tool-input :id "c1" :function "search"}
+                 {:type :text :text "After "}
+                 {:type :text :text "tool."}]
+          out   (into [] (streaming/combine-text-parts-xf) parts)]
+      (is (= [{:type :text :text "Hello, world!"}
+              {:type :tool-input :id "c1" :function "search"}
+              {:type :text :text "After tool."}]
+             out))))
+  (testing "adjacent non-text parts pass through unchanged"
+    (is (= [{:type :tool :id 1} {:type :tool :id 2}]
+           (into [] (streaming/combine-text-parts-xf) [{:type :tool :id 1} {:type :tool :id 2}]))))
+  (testing "single text part flushes on completion"
+    (is (= [{:type :text :text "lone"}]
+           (into [] (streaming/combine-text-parts-xf) [{:type :text :text "lone"}]))))
+  (testing "empty input"
+    (is (= [] (into [] (streaming/combine-text-parts-xf) []))))
+  (testing "the deltas of one text block coalesce, and two text blocks stay two parts"
+    (is (= [{:type :text :id "t1" :text "First point."}
+            {:type :text :id "t2" :text "Second point."}]
+           (into [] (streaming/combine-text-parts-xf)
+                 [{:type :text :id "t1" :text "First "}
+                  {:type :text :id "t1" :text "point."}
+                  {:type :text :id "t2" :text "Second "}
+                  {:type :text :id "t2" :text "point."}]))))
+  (testing "a text part with an :id and a text part with no :id stay two parts"
+    (is (= [{:type :text :id "t1" :text "a"}
+            {:type :text :text "b"}]
+           (into [] (streaming/combine-text-parts-xf)
+                 [{:type :text :id "t1" :text "a"}
+                  {:type :text :text "b"}])))))
+
+(deftest ^:parallel combine-text-parts-xf-drops-nil-test
+  (testing "a nil part is dropped and does not split a run of text"
+    (is (= [{:type :text :text "ab"}]
+           (into [] (streaming/combine-text-parts-xf)
+                 [{:type :text :text "a"} nil {:type :text :text "b"}]))))
+  (testing "a nil part alone, first or last gives no part"
+    (is (= [] (into [] (streaming/combine-text-parts-xf) [nil])))
+    (is (= [{:type :text :text "a"}]
+           (into [] (streaming/combine-text-parts-xf) [nil {:type :text :text "a"} nil])))))
+
+(deftest ^:parallel combine-text-parts-xf-stops-early-test
+  (testing "when the downstream stops, the result is its value, not a reduced wrapper"
+    (testing "at the text that waits for the completion"
+      (is (= [{:type :text :text "lone"}]
+             (transduce (comp (streaming/combine-text-parts-xf) (take 1)) conj []
+                        [{:type :text :text "lone"}])))
+      (testing "with into, the callers' call form, which calls persistent! on the result"
+        (is (= [{:type :text :text "lone"}]
+               (into [] (comp (streaming/combine-text-parts-xf) (take 1))
+                     [{:type :text :text "lone"}])))))
+    (testing "at a part before the text"
+      (is (= [{:type :tool-input :id "c1" :function "search"}]
+             (transduce (comp (streaming/combine-text-parts-xf) (take 1)) conj []
+                        [{:type :tool-input :id "c1" :function "search"}
+                         {:type :text :text "After tool."}])))))
+  (testing "when the downstream stops at a part before a text, the text does not go downstream"
+    ;; `take-while` keeps any text part it receives, so it shows a text that the completion sends late
+    (let [a    {:type :text :text "a"}
+          stop {:type :stop}
+          b    {:type :text :text "b"}]
+      (is (= [a]
+             (into [] (comp (streaming/combine-text-parts-xf)
+                            (take-while #(not= :stop (:type %))))
+                   [a stop b]))))))

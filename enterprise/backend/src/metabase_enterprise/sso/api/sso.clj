@@ -13,6 +13,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.request.core :as request]
    [metabase.session.core :as session]
+   [metabase.session.models.session :as models.session]
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -105,9 +106,9 @@
         {:keys [email sso_source saml_session_index saml_name_id saml_name_id_format]}
         (sso.db/session-user-email-and-source metabase-session-key-hashed)]
     ;; If a user doesn't have SLO setup on their IdP,
-    ;; they will never hit "/handle_slo" so we must delete the session here:
+    ;; they will never hit "/handle_slo" so we must end the session here:
     (when-not (sso-settings/saml-slo-enabled)
-      (sso.db/delete-session! metabase-session-key-hashed))
+      (models.session/end-session-for-key! metabase-session-key-hashed "sso-logout" :self))
     {:saml-logout-url
      (when (and (sso-settings/saml-slo-enabled)
                 (= sso_source "saml"))

@@ -23,7 +23,6 @@ export const DataModel = {
   Shared: {
     visitArea,
     getBasePathForArea,
-    getCheckLocation,
     getTriggeredFromArea,
     verifyAndCloseToast,
     verifyTablePreview,
@@ -53,7 +52,6 @@ export const DataModel = {
   TableSection: {
     get: getTableSection,
     clickFieldsTab,
-    clickDetailsTab,
     getNameInput: getTableNameInput,
     getDescriptionInput: getTableDescriptionInput,
     getQueryBuilderLink: getTableQueryBuilderLink,
@@ -68,9 +66,7 @@ export const DataModel = {
     getFieldDescriptionInput: getTableSectionFieldDescriptionInput,
     getSortableField: getTableSectionSortableField,
     getSortableFields: getTableSectionSortableFields,
-    getVisibilityTypeInput: getTableSectionVisibilityTypeInput,
     clickField: clickTableSectionField,
-    getCloseButton: getTableSectionCloseButton,
   },
   FieldSection: {
     get: getFieldSection,
@@ -79,9 +75,7 @@ export const DataModel = {
     getDescriptionInput: getFieldDescriptionInput,
     getPreviewButton: getFieldPreviewButton,
     getFieldValuesButton: getFieldValuesButton,
-    getDataType: getFieldDataType,
     getCoercionToggle: getFieldCoercionToggle,
-    getCoercionInput: getFieldCoercionInput,
     getSemanticTypeInput: getFieldSemanticTypeInput,
     getSemanticTypeCurrencyInput: getFieldSemanticTypeCurrencyInput,
     getSemanticTypeFkTarget: getFieldSemanticTypeFkTargetInput,
@@ -90,11 +84,7 @@ export const DataModel = {
     getDisplayValuesInput: getFieldDisplayValuesInput,
     getDisplayValuesFkTargetInput: getFieldDisplayValuesFkTargetInput,
     getUnfoldJsonInput: getFieldUnfoldJsonInput,
-    getStyleInput: getFieldStyleInput,
-    getMiniBarChartToggle: getFieldMiniBarChartToggle,
-    getMultiplyByNumberInput: getFieldMultiplyByNumberInput,
     getPrefixInput: getFieldPrefixInput,
-    getSuffixInput: getFieldSuffixInput,
     getCloseButton: getFieldSectionCloseButton,
   },
   PreviewSection: {
@@ -155,7 +145,6 @@ export const DataModel = {
     getReplaceButton: getSourceReplacementReplaceButton,
     getCancelButton: getSourceReplacementCancelButton,
     getTargetPickerButton: getSourceReplacementTargetPickerButton,
-    getDependentsTab: getSourceReplacementDependentsTab,
     getFindAndReplaceButton: getSourceReplacementFindAndReplaceButton,
   },
 };
@@ -178,7 +167,9 @@ function visit({
   basePath?: string;
 } = {}) {
   const normalizedBasePath = getNormalizedBasePath(basePath);
-  cy.intercept("GET", "/api/database").as("datamodel/visit/databases");
+  cy.intercept({ method: "GET", pathname: "/api/database" }).as(
+    "datamodel/visit/databases",
+  );
   cy.intercept("GET", "/api/database/*").as("datamodel/visit/database");
   cy.intercept("GET", "/api/table/*/query_metadata*").as(
     "datamodel/visit/metadata",
@@ -405,16 +396,8 @@ function clickFieldsTab() {
   cy.findByRole("tab", { name: /Fields/ }).click();
 }
 
-function clickDetailsTab() {
-  cy.findByRole("tab", { name: /Details/ }).click();
-}
-
 function getTableSection() {
   return cy.findByTestId("table-section");
-}
-
-function getTableSectionHeader() {
-  return cy.findByTestId("table-section-header");
 }
 
 function getTableNameInput() {
@@ -467,10 +450,6 @@ function getTableSectionSortableFields() {
   return getTableSection().findAllByRole("listitem");
 }
 
-function getTableSectionVisibilityTypeInput() {
-  return getTableSection().findByRole("textbox", { name: "Visibility layer" });
-}
-
 function getTableSectionFieldNameInput(name: string) {
   return getTableSectionField(name).findByPlaceholderText(
     "Give this field a name",
@@ -491,10 +470,6 @@ function clickTableSectionField(name: string) {
     .findByRole("img")
     .scrollIntoView()
     .click();
-}
-
-function getTableSectionCloseButton() {
-  return getTableSectionHeader().findByRole("link", { name: /close/ });
 }
 
 /** field section helpers */
@@ -529,16 +504,8 @@ function getRawFieldName() {
   return getFieldSection().findByLabelText("Field name");
 }
 
-function getFieldDataType() {
-  return getFieldSection().findByLabelText("Data type");
-}
-
 function getFieldCoercionToggle() {
   return getFieldSection().findByLabelText("Cast to a specific data type");
-}
-
-function getFieldCoercionInput() {
-  return getFieldSection().findByPlaceholderText("Select data type");
 }
 
 function getFieldSemanticTypeInput() {
@@ -575,28 +542,12 @@ function getFieldUnfoldJsonInput() {
   );
 }
 
-function getFieldMiniBarChartToggle() {
-  return getFieldSection().findByLabelText("Show a mini bar chart");
-}
-
-function getFieldMultiplyByNumberInput() {
-  return getFieldSection().findByLabelText("Multiply by a number");
-}
-
-function getFieldStyleInput() {
-  return getFieldSection().findByLabelText("Style");
-}
-
 function getFieldPrefixInput() {
   return getFieldSection().findByTestId("prefix");
 }
 
-function getFieldSuffixInput() {
-  return getFieldSection().findByTestId("suffix");
-}
-
 function getFieldSectionCloseButton() {
-  return getFieldSectioHeader().findByRole("link", { name: /close/ });
+  return getFieldSectioHeader().findByRole("link", { name: /close/i });
 }
 
 /** preview section helpers */
@@ -825,13 +776,6 @@ export function getBasePathForArea(area: Area) {
   return () => (area === "admin" ? "/admin/datamodel" : "/data-studio/data");
 }
 
-export function getCheckLocation(area: Area) {
-  return (path: string) => {
-    const basePath = getBasePathForArea(area)();
-    cy.location("pathname").should("eq", `${basePath}${path}`);
-  };
-}
-
 export function getTriggeredFromArea(area: Area) {
   return () => (area === "admin" ? "admin" : "data_studio");
 }
@@ -946,14 +890,11 @@ function getInterceptsForArea(area: Area) {
   cy.intercept("PUT", "/api/table").as("updateTables");
   cy.intercept("PUT", "/api/table/*").as("updateTable");
 
+  cy.intercept({ method: "GET", pathname: "/api/database" }).as("databases");
+
   if (area === "admin") {
-    cy.intercept("GET", "/api/database?*").as("databases");
     cy.intercept("GET", "/api/field/*/values").as("fieldValues");
     cy.intercept("PUT", "/api/table/*").as("updateTable");
-  }
-
-  if (area === "data studio") {
-    cy.intercept("GET", "/api/database").as("databases");
   }
 }
 
@@ -982,12 +923,6 @@ function getSourceReplacementTargetPickerButton() {
     "button",
     "Pick a table, model, or saved question",
   );
-}
-
-function getSourceReplacementDependentsTab(count: number) {
-  return getSourceReplacementModal().findByRole("tab", {
-    name: new RegExp(`${count} items? will be changed`),
-  });
 }
 
 function getSourceReplacementFindAndReplaceButton() {

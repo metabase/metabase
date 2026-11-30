@@ -37,6 +37,8 @@ import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import type { SdkQuestionTitleProps } from "embedding-sdk-bundle/types/question";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { BaseEntityId, CardId, UnsavedCard } from "metabase-types/api";
 import {
   createMockCard,
@@ -104,6 +106,7 @@ const TEST_ENTITY_ID = createMockEntityId();
 const TEST_CARD = createMockCard({
   name: "My Question",
   parameters: [TEST_PARAM],
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
 });
 
 function makeMockNavigation(
@@ -205,7 +208,12 @@ const setup = async ({
     },
   );
 
-  if (!preventWaitForLoader) {
+  if (preventWaitForLoader) {
+    // These callers assert on the loader, so wait for it to appear rather than
+    // for it to go. The provider settles while this waits, which keeps that
+    // update inside act().
+    await screen.findByTestId("loading-indicator");
+  } else {
     await waitForLoaderToBeRemoved();
   }
 };
@@ -427,6 +435,7 @@ describe("InteractiveQuestion", () => {
         type: "dashboard" as const,
         id: 1,
         name: "Sales Dashboard",
+        navigationId: "visit-1",
       };
       const mockNavigation = makeMockNavigation({ stack: [existingEntry] });
       await setup({ mockNavigation });

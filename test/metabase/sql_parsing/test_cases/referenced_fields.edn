@@ -207,9 +207,34 @@
   {:name "update-with-join"
    :sql "UPDATE users SET last_purchase = t.max_date FROM (SELECT user_id, MAX(created_at) as max_date FROM transactions GROUP BY user_id) t WHERE users.id = t.user_id"
    :dialect "postgres"
-   :expected []}
+   :expected [["transactions" "created_at"] ["transactions" "user_id"]]}
 
   {:name "delete-with-subquery"
    :sql "DELETE FROM users WHERE id IN (SELECT user_id FROM transactions WHERE total < 10)"
    :dialect "postgres"
-   :expected [["transactions" "total"] ["transactions" "user_id"]]}]}
+   :expected [["transactions" "total"] ["transactions" "user_id"]]}
+
+  {:name "clickhouse-backtick-quoted-function-name"
+   :sql "SELECT `parseDateTimeBestEffort`(ts) FROM events"
+   :dialect "clickhouse"
+   :expected [["events" "ts"]]}
+
+  {:name "postgres-jsonb-operators"
+   :sql "SELECT j->'k'->>'v' AS v, data::jsonb FROM events WHERE j @> '{\"a\": 1}'"
+   :dialect "postgres"
+   :expected [[nil nil "events" "data"] [nil nil "events" "j"]]}
+
+  {:name "postgres-double-colon-casts"
+   :sql "SELECT total::numeric(10,2), created_at::date FROM orders"
+   :dialect "postgres"
+   :expected [[nil nil "orders" "created_at"] [nil nil "orders" "total"]]}
+
+  {:name "snowflake-variant-path"
+   :sql "SELECT v:path.to.field::string AS f FROM raw_events"
+   :dialect "snowflake"
+   :expected [[nil nil "raw_events" "v"]]}
+
+  {:name "bigquery-struct-access-reads-no-known-field"
+   :sql "SELECT user.address.city FROM events"
+   :dialect "bigquery"
+   :expected []}]}

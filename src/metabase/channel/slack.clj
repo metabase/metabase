@@ -25,6 +25,7 @@
   ;; received. This would happen if access to the Slack workspace is manually revoked via the Slack UI.
   #{"invalid_auth", "account_inactive", "token_revoked", "token_expired"})
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *send-token-error-emails?*
   "Whether to send an email to all admins when an invalid or revoked token error is received in response to a Slack
   API call. Should be set to false when checking if an unsaved token is valid. (Default: `true`)"
@@ -367,7 +368,7 @@
 
 (mr/def ::slack-block
   "A Slack Block Kit block or legacy `attachments` entry, whose keys are Slack's (see https://api.slack.com/block-kit)."
-  [:map {:closed false, ::mr/deliberately-open true, :description "Slack Block Kit block"}])
+  [:map {:closed false, :description "Slack Block Kit block"}])
 
 (mu/defn post-chat-message!
   "Calls Slack API `chat.postMessage` endpoint and posts a message to a channel.

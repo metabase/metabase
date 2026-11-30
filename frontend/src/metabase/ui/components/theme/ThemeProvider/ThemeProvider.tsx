@@ -1,14 +1,12 @@
-// eslint-disable-next-line no-restricted-imports
-import { ThemeProvider as _CompatibilityEmotionThemeProvider } from "@emotion/react";
 import type { MantineTheme, MantineThemeOverride } from "@mantine/core";
-import { MantineProvider } from "@mantine/core";
-import { merge } from "icepick";
+import { MantineProvider, getPrimaryShade } from "@mantine/core";
 import { type ReactNode, useContext, useMemo } from "react";
 
 import type { ColorName } from "metabase/ui/colors/types";
 import type { ResolvedColorScheme } from "metabase/utils/color-scheme";
 import { getCspNonce } from "metabase/utils/csp";
-import type { ColorSettings } from "metabase-types/api";
+import { deepMerge } from "metabase/utils/deep-merge";
+import type { ColorSettings } from "metabase-types/api/color-settings";
 
 import { getThemeOverrides } from "../../../theme";
 import "../../overlays/Popover/register-popover-dropdown";
@@ -46,6 +44,12 @@ export interface ThemeProviderProps {
    * CSS selector for Mantine CSS variables injection.
    */
   cssVariablesSelector?: string;
+
+  /**
+   * Keeps brand-derived colors as `color-mix()` over `--mb-color-core-brand` instead of
+   * replacing them with Ocean stops. Used by SDK.
+   */
+  forceDynamicBrandRamp?: boolean;
 }
 
 export const ThemeProvider = ({
@@ -55,6 +59,7 @@ export const ThemeProvider = ({
   whitelabelColors,
   onUpdateWhitelabelColors,
   cssVariablesSelector,
+  forceDynamicBrandRamp,
 }: ThemeProviderProps) => {
   const colorSchemeContext = useColorScheme();
   const resolvedColorScheme =
@@ -62,8 +67,12 @@ export const ThemeProvider = ({
 
   const theme = useMemo(() => {
     // Unjustified type cast. FIXME
-    const baseTheme = merge(
-      getThemeOverrides(resolvedColorScheme, whitelabelColors),
+    const baseTheme = deepMerge(
+      getThemeOverrides({
+        colorScheme: resolvedColorScheme,
+        whitelabelColors,
+        forceDynamicBrandRamp,
+      }),
       themeOverride,
     ) as MantineTheme;
 
@@ -78,21 +87,18 @@ export const ThemeProvider = ({
       },
       fn: {
         themeColor: (color: ColorName): string => {
-          const { primaryShade, primaryColor } = baseTheme;
+          const shade = getPrimaryShade(baseTheme, resolvedColorScheme);
 
           return color in baseTheme.colors
-            ? // Unjustified type cast. FIXME
-              baseTheme.colors[color][primaryShade as number]
+            ? baseTheme.colors[color][shade]
             : // Unjustified type cast. FIXME
-              baseTheme.colors[primaryColor as ColorName][
-                // Unjustified type cast. FIXME
-                primaryShade as number
-              ];
+              baseTheme.colors[baseTheme.primaryColor as ColorName][shade];
         },
       },
     } as MantineTheme;
   }, [
     themeOverride,
+    forceDynamicBrandRamp,
     resolvedColorScheme,
     whitelabelColors,
     onUpdateWhitelabelColors,
@@ -111,9 +117,7 @@ export const ThemeProvider = ({
       withCssVariables={withCssVariables}
       withGlobalClasses={withGlobalClasses}
     >
-      <_CompatibilityEmotionThemeProvider theme={theme}>
-        <DatesProvider>{children}</DatesProvider>
-      </_CompatibilityEmotionThemeProvider>
+      <DatesProvider>{children}</DatesProvider>
     </MantineProvider>
   );
 };

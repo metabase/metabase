@@ -10,7 +10,6 @@
    [metabase.embedding-rest.api.embed-test :as embed-test]
    [metabase.embedding-rest.api.preview-embed :as api.preview-embed]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.test :as mt]
@@ -36,7 +35,7 @@
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (card-url card)))))
         (testing "check that the endpoint doesn't work if embedding isn't enabled"
-          (mt/with-temporary-setting-values [enable-embedding-static false]
+          (mt/with-temporary-setting-values [enable-embedding-modular false]
             (is (= "Embedding is not enabled."
                    (embed-test/with-temp-card [card]
                      (mt/user-http-request :crowberto :get 400 (card-url card)))))))
@@ -86,7 +85,7 @@
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (card-query-url card)))))
         (testing "check that the endpoint doesn't work if embedding isn't enabled"
-          (mt/with-temporary-setting-values [enable-embedding-static false]
+          (mt/with-temporary-setting-values [enable-embedding-modular false]
             (is (= "Embedding is not enabled."
                    (mt/user-http-request :crowberto :get 400 (card-query-url card))))))
         (testing "check that if embedding is enabled globally requests fail if they are signed with the wrong key"
@@ -232,7 +231,7 @@
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (dashboard-url dash)))))
         (testing "check that the endpoint doesn't work if embedding isn't enabled"
-          (mt/with-temporary-setting-values [enable-embedding-static false]
+          (mt/with-temporary-setting-values [enable-embedding-modular false]
             (is (= "Embedding is not enabled."
                    (mt/user-http-request :crowberto :get 400 (dashboard-url dash))))))
         (testing "check that if embedding is enabled globally requests fail if they are signed with the wrong key"
@@ -262,6 +261,42 @@
        "/dashcard/" (u/the-id dashcard)
        "/card/" (:card_id dashcard)))
 
+(defn- goal-segments
+  "Scalar viz settings whose range starts at the count of the card `goal-id`."
+  [goal-id]
+  {:scalar.segments [{:min {:id goal-id :type "card" :column "count"} :max nil :color "red"}]})
+
+(deftest card-goal-values-test
+  (testing "GET /api/preview_embed/card/:token/goal-values resolves the dynamic goal in the card's viz settings"
+    (embed-test/with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+        (embed-test/with-temp-card [card {:display :scalar :visualization_settings (goal-segments goal-id)}]
+          (testing "the chart response carries no goal values"
+            (is (not (contains? (:data (mt/user-http-request :crowberto :get 202 (card-query-url card)))
+                                :referenced_entities))))
+          (is (= [[1000]]
+                 (-> (mt/user-http-request :crowberto :get 202 (str (card-url card) "/goal-values"))
+                     (get-in [:card goal-id :data :rows]))))
+          (testing "requires a superuser"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :get 403 (str (card-url card) "/goal-values"))))))))))
+
+(deftest dashcard-goal-values-test
+  (testing "GET /api/preview_embed/dashboard/:token/dashcard/:id/card/:id/goal-values resolves the dynamic goal in the card's viz settings"
+    (embed-test/with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+        (embed-test/with-temp-dashcard [dashcard {:card {:display                :scalar
+                                                         :visualization_settings (goal-segments goal-id)}}]
+          (testing "the chart response carries no goal values"
+            (is (not (contains? (:data (mt/user-http-request :crowberto :get 202 (dashcard-url dashcard)))
+                                :referenced_entities))))
+          (is (= [[1000]]
+                 (-> (mt/user-http-request :crowberto :get 202 (str (dashcard-url dashcard) "/goal-values"))
+                     (get-in [:card goal-id :data :rows]))))
+          (testing "requires a superuser"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :get 403 (str (dashcard-url dashcard) "/goal-values"))))))))))
+
 (deftest dashcard-test
   (testing "/api/preview_embed/dashboard/:token/dashcard/:dashcard-id/card/:card-id"
     (embed-test/with-embedding-enabled-and-new-secret-key!
@@ -276,7 +311,7 @@
                  (mt/user-http-request :rasta :get 403 (dashcard-url dashcard)))))
         (testing "check that the endpoint doesn't work if embedding isn't enabled"
           (is (= "Embedding is not enabled."
-                 (mt/with-temporary-setting-values [enable-embedding-static false]
+                 (mt/with-temporary-setting-values [enable-embedding-modular false]
                    (mt/user-http-request :crowberto :get 400 (dashcard-url dashcard))))))
         (testing "check that if embedding is enabled globally requests fail if they are signed with the wrong key"
           (is (= "Message seems corrupt or manipulated"
@@ -476,7 +511,7 @@
                      (mt/user-http-request :rasta :get 403 (pivot-dashcard-url dashcard)))))
             (testing "should fail if embedding is disabled"
               (is (= "Embedding is not enabled."
-                     (mt/with-temporary-setting-values [enable-embedding-static false]
+                     (mt/with-temporary-setting-values [enable-embedding-modular false]
                        (embed-test/with-new-secret-key!
                          (mt/user-http-request :crowberto :get 400 (pivot-dashcard-url dashcard)))))))
             (testing "should fail if embedding is enabled and the wrong key is used"
@@ -504,7 +539,7 @@
                                                                                                  :display-name "Name"
                                                                                                  :id           "_name_"
                                                                                                  :type         :dimension
-                                                                                                 :dimension    [:field (mt/id :people :name) nil]
+                                                                                                 :field-id     (mt/id :people :name)
                                                                                                  :widget-type  :string/=
                                                                                                  :default      nil}}})
                                                             :enable_embedding true
@@ -550,7 +585,7 @@
   `(do-with-new-secret-key! (fn [] ~@body)))
 
 (defmacro with-embedding-enabled-and-new-secret-key! {:style/indent 0} [& body]
-  `(mt/with-temporary-setting-values [~'enable-embedding-static true]
+  `(mt/with-temporary-setting-values [~'enable-embedding-modular true]
      (with-new-secret-key!
        ~@body)))
 
@@ -564,7 +599,7 @@
 
 (deftest card-params-values-test
   (testing "GET /api/preview_embed/card/:token/params/:param-key/values"
-    ;; Card endpoint uses check-and-unsign which requires enable-embedding-static,
+    ;; Card endpoint uses check-and-unsign which requires enable-embedding-modular,
     ;; unlike dashboard endpoints which skip the check in preview mode
     (embed-test/with-embedding-enabled-and-new-secret-key!
       (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues)
@@ -612,19 +647,19 @@
                                                   :display-name "Internal"
                                                   :type         :dimension
                                                   :widget-type  :number/=
-                                                  :dimension    (lib/ref (lib.metadata/field mp (mt/id :orders :quantity)))}
+                                                  :field-id     (mt/id :orders :quantity)}
                                  "product_id_fk" {:id           "product_id_fk"
                                                   :name         "product_id_fk"
                                                   :display-name "FK"
                                                   :type         :dimension
                                                   :widget-type  :id
-                                                  :dimension    (lib/ref (lib.metadata/field mp (mt/id :orders :product_id)))}
+                                                  :field-id     (mt/id :orders :product_id)}
                                  "user_id_pk"    {:id           "user_id_pk"
                                                   :name         "user_id_pk"
                                                   :display-name "PK->Name"
                                                   :type         :dimension
                                                   :widget-type  :id
-                                                  :dimension    (lib/ref (lib.metadata/field mp (mt/id :people :id)))}}))
+                                                  :field-id     (mt/id :people :id)}}))
                           :parameters [{:id "quantity", :name "Internal", :slug "quantity", :type "number/="
                                         :target ["dimension" ["template-tag" "quantity"]]}
                                        {:id "product_id_fk", :name "FK", :slug "product_id_fk", :type "id"
@@ -649,9 +684,9 @@
   (testing "embedding with parameter that has source is a static list"
     (with-embedding-enabled-and-new-secret-key!
       (api.dashboard-test/with-chain-filter-fixtures [{:keys [dashboard]}]
-        (t2/update! :model/Dashboard (u/the-id dashboard) {:enable_embedding false ;; works without enabling embedding on the dashboard (#44962)
-                                                           :embedding_params {"static_category"       "enabled"
-                                                                              "static_category_label" "enabled"}})
+        (t2/update! :model/Dashboard :id (u/the-id dashboard) {:enable_embedding false ;; works without enabling embedding on the dashboard (#44962)
+                                                               :embedding_params {"static_category"       "enabled"
+                                                                                  "static_category_label" "enabled"}})
         (let [signed-token (dash-token dashboard)
               url            (format "preview_embed/dashboard/%s/params/%s/values" signed-token "_STATIC_CATEGORY_")]
           (testing "Should work if the param we're fetching values for is enabled"
@@ -677,8 +712,8 @@
   (testing "GET /api/preview_embed/dashboard/:token/params/:param-key/search/:prefix"
     (with-embedding-enabled-and-new-secret-key!
       (api.dashboard-test/with-chain-filter-fixtures [{:keys [dashboard]}]
-        (t2/update! :model/Dashboard (u/the-id dashboard) {:enable_embedding false ;; works without enabling embedding on the dashboard (#44962)
-                                                           :embedding_params {"static_category_label" "enabled"}})
+        (t2/update! :model/Dashboard :id (u/the-id dashboard) {:enable_embedding false ;; works without enabling embedding on the dashboard (#44962)
+                                                               :embedding_params {"static_category_label" "enabled"}})
         (let [signed-token (dash-token dashboard)
               search-url   (format "preview_embed/dashboard/%s/params/%s/search/%s" signed-token "_STATIC_CATEGORY_LABEL_" "AF")]
           (testing "Should work if the param we're fetching values for is enabled"
@@ -701,7 +736,7 @@
                                                                :name         "LIKED"
                                                                :type         :dimension
                                                                :id           "LIKED"
-                                                               :dimension    [:field (mt/id :places :liked) nil]
+                                                               :field-id     (mt/id :places :liked)
                                                                :display-name "Liked"
                                                                :options      nil
                                                                :required     true}}

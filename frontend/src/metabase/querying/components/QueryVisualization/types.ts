@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import type {
   ClickObject,
+  OnUpdateGoalWarning,
   VisualizationPassThroughProps,
 } from "metabase/visualizations/types";
 import type Question from "metabase-lib/v1/Question";
@@ -11,6 +12,7 @@ import type {
   Series,
   SeriesCard,
   TimelineEvent,
+  TimelineEventsVisibility,
   VisualizationSettings,
 } from "metabase-types/api";
 
@@ -48,7 +50,7 @@ export type QueryVisualizationProps = VisualizationPassThroughProps & {
   scrollToLastColumn?: boolean;
   getExtraDataForClick?: () => Record<string, unknown>;
 
-  timelineEvents?: TimelineEvent[];
+  timelineEventsVisibility?: TimelineEventsVisibility;
   selectedTimelineEventIds?: number[];
 
   runQuestionQuery?: () => void;
@@ -70,6 +72,7 @@ export type QueryVisualizationProps = VisualizationPassThroughProps & {
   }) => void;
   onUpdateQuestion?: (question: Question, opts?: { run?: boolean }) => void;
   onUpdateWarnings?: (warnings: string[]) => void;
+  onUpdateGoalWarning?: OnUpdateGoalWarning;
   onUpdateVisualizationSettings?: (
     settings: VisualizationSettings,
     question?: Question,

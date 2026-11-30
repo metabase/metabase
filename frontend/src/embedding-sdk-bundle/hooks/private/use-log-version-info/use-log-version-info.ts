@@ -1,18 +1,17 @@
 import { useEffect } from "react";
 
-import { getIsLocalhost } from "embedding-sdk-bundle/lib/get-is-localhost";
-import { getHostReactMajorVersion } from "embedding-sdk-bundle/lib/host-react-version";
-import { printUsageProblemToConsole } from "embedding-sdk-bundle/lib/print-usage-problem";
+import {
+  isHostReactVersionSupported,
+  useLogUnsupportedReactVersion,
+} from "embedding-sdk-bundle/lib/host-react-version";
 import { useMetabaseProviderPropsStore } from "embedding-sdk-bundle/lib/provider-props-store";
-import { toWarning } from "embedding-sdk-bundle/lib/usage-problem";
 import { getBuildInfo } from "embedding-sdk-shared/lib/get-build-info";
-import { isHostAppInDevMode } from "embedding-sdk-shared/lib/is-host-app-in-dev-mode";
 import {
   isInvalidMetabaseVersion,
   isSdkPackageCompatibleWithSdkBundle,
 } from "embedding-sdk-shared/lib/version-utils";
 
-export const useLogVersionInfo = () => {
+const useLogVersionInfoOnSupportedReact = () => {
   const {
     state: { props },
   } = useMetabaseProviderPropsStore();
@@ -56,13 +55,8 @@ export const useLogVersionInfo = () => {
       );
     }
   }, [allowConsoleLog, sdkPackageVersion, sdkBundleVersion]);
-
-  useEffect(() => {
-    // Development hosts already get this warning from the usage problem banner.
-    const isProductionHost = !getIsLocalhost() && !isHostAppInDevMode();
-
-    if (getHostReactMajorVersion() === 18 && isProductionHost) {
-      printUsageProblemToConsole(toWarning("REACT_18_DEPRECATED"));
-    }
-  }, []);
 };
+
+export const useLogVersionInfo = isHostReactVersionSupported()
+  ? useLogVersionInfoOnSupportedReact
+  : useLogUnsupportedReactVersion;

@@ -42,18 +42,20 @@
       (throw (ex-info "Error: Query Processor store is not initialized. Initialize it with qp.store/with-metadata-provider"
                       {})))))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *store*
   "Dynamic var used as the QP store for a given query execution."
   uninitialized-store)
 
 (mr/def ::miscellaneous-value
   "Any value cached for the duration of a QP run via [[store-miscellaneous-value!]] or [[cached]]."
-  [:schema {::mr/deliberately-open true, :description "a per-query-execution cached value of any kind"} :any])
+  [:maybe :metabase.util.malli/object])
 
 (mr/def ::miscellaneous-value.ks
   "Key sequence for a value in the store's miscellaneous cache; [[cached]] prefixes it with a unique symbol."
   [:sequential [:or :keyword :symbol :int :string]])
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *DANGER-allow-replacing-metadata-provider*
   "This is (almost) only for tests! When enabled, [[with-metadata-provider]] can completely replace the current metadata
   provider (and cache) with a new one. This is reset to false after the QP store is replaced the first time.

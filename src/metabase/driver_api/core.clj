@@ -47,6 +47,7 @@
    [metabase.query-processor.util :as qp.util]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.query-processor.util.add-alias-info.helpers]
+   [metabase.query-processor.util.nest-query]
    [metabase.query-processor.util.relative-datetime :as qp.relative-datetime]
    [metabase.query-processor.util.transformations.nest-breakouts :as qp.util.transformations.nest-breakouts]
    [metabase.query-processor.writeback :as qp.writeback]
@@ -55,6 +56,7 @@
    [metabase.sync.util :as sync-util]
    [metabase.system.core :as system]
    [metabase.upload.db :as upload.db]
+   [metabase.util.date-2 :as u.date]
    [metabase.util.match :as match]
    [metabase.warehouse-schema.models.table :as table]
    [potemkin :as p]))
@@ -109,7 +111,6 @@
  match/match-many
  match/replace
  lib/truncate-alias
- lib/->legacy-MBQL
  lib/->metadata-provider
  lib/duplicate-column-error
  lib/json-field?
@@ -126,14 +127,7 @@
  limit/absolute-max-results
  limit/determine-query-max-rows
  logger/level-enabled?
- mbql.u/aggregation-at-index
- mbql.u/assoc-field-options
- mbql.u/expression-with-name
- mbql.u/field-options
- mbql.u/normalize-token
  mbql.u/query->max-rows-limit
- mbql.u/query->source-table-id
- mbql.u/update-field-options
  mdb/clob->str
  mdb/data-source
  mdb/make-subname
@@ -143,7 +137,6 @@
  metabase.driver-api.impl/dispatch-by-clause-name-or-class
  metabase.driver-api.impl/is-clause?
  metabase.driver-api.impl/mbql-clause?
- metabase.driver-api.impl/nest-expressions
  mi/instance-of?
  premium-features/is-hosted?
  qp.compile/compile
@@ -165,8 +158,12 @@
  qp.timezone/system-timezone-id
  qp.util.transformations.nest-breakouts/finest-temporal-breakout-index
  qp.util.transformations.nest-breakouts/nest-breakouts-in-stages-with-window-aggregation
+ qp.util.transformations.nest-breakouts/nest-pivot-joins
+ qp.util.transformations.nest-breakouts/nest-single-row-aggregation
  qp.util/default-query->remark
  qp.util/query->remark
+ qp.util/query->remark-data
+ metabase.query-processor.util.nest-query/nest-expressions
  qp.wrap-value-literals/wrap-value-literals-in-mbql5
  qp.writeback/execute-write-sql!
  qp/process-query
@@ -175,6 +172,9 @@
  setting/defsetting
  sync-util/name-for-logging
  sync-util/reducible-sync-tables
+ system/ensure-readable-path!
+ system/ensure-writable-path!
+ system/readable-path?
  system/site-uuid
  upload.db/current-database)
 
@@ -188,6 +188,47 @@
   to see if the query has been canceled."
   []
   qp.pipeline/*canceled-chan*)
+
+;; These fill in the instance's time config, so drivers don't have to pass one.
+
+(defn desugar-filter-clause
+  "[[metabase.lib.core/desugar-filter-clause]] with this instance's time config."
+  [filter-clause]
+  (lib/desugar-filter-clause (lib-be/time-config) filter-clause))
+
+(defn negate-boolean-expression
+  "[[metabase.lib.core/negate-boolean-expression]] with this instance's time config."
+  [expression]
+  (lib/negate-boolean-expression (lib-be/time-config) expression))
+
+(defn date-extract
+  "[[metabase.util.date-2/extract]] with this instance's time config."
+  [t unit]
+  (u.date/extract (lib-be/time-config) t unit))
+
+(defn date-truncate
+  "[[metabase.util.date-2/truncate]] with this instance's time config."
+  [t unit]
+  (u.date/truncate (lib-be/time-config) t unit))
+
+(defn date-bucket
+  "[[metabase.util.date-2/bucket]] with this instance's time config."
+  [t unit]
+  (u.date/bucket (lib-be/time-config) t unit))
+
+(defn date-range
+  "[[metabase.util.date-2/range]] with this instance's time config."
+  ([t unit]
+   (u.date/range (lib-be/time-config) t unit))
+  ([t unit options]
+   (u.date/range (lib-be/time-config) t unit options)))
+
+(defn date-comparison-range
+  "[[metabase.util.date-2/comparison-range]] with this instance's time config."
+  ([t unit comparison-type]
+   (u.date/comparison-range (lib-be/time-config) t unit comparison-type))
+  ([t unit comparison-type options]
+   (u.date/comparison-range (lib-be/time-config) t unit comparison-type options)))
 ;; should use import-vars :rename once https://github.com/clj-kondo/clj-kondo/issues/2498 is fixed
 (p/import-fn setting/get-value-of-type setting-get-value-of-type)
 (p/import-fn secrets/value-as-string secret-value-as-string)

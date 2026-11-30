@@ -9,7 +9,7 @@
     and vice versa.
 
   This lets callers build intent-lock patterns (shared on a root + exclusive on
-  a leaf) — see [[metabase.permissions.models.data-permissions/with-db-scoped-permissions-lock]]
+  a leaf) — see [[metabase.permissions.data-permissions/with-db-scoped-permissions-lock]]
   for an example.
 
   Lock ordering rule: if you acquire multiple cluster locks, always acquire them
@@ -85,11 +85,17 @@
                  " LOCK IN SHARE MODE"
                  " FOR SHARE")))
 
+(def ^:private placeholder
+  "A value standing in for the lock name, which compiles to a `?` that the prepared statement binds itself."
+  "?")
+
+;; TODO (Cam 2026-10-06) this isn't going to work if we change the app DB type in tests or the REPL, use
+;; [[metabase.app-db.core/memoize-for-application-db]] instead of a delay to fix this
 (def ^:private base-lock-sql
   (delay
     (first (mdb.query/compile {:select [:lock.lock_name]
                                :from [[:metabase_cluster_lock :lock]]
-                               :where [:= :lock.lock_name [:raw "?"]]}))))
+                               :where [:= :lock.lock_name placeholder]}))))
 
 (defn- lock-sql ^String [mode]
   (str @base-lock-sql (lock-clause mode)))
@@ -114,9 +120,9 @@
 (defn- session-lock-wait-timeout
   [^Connection conn]
   (with-open [stmt (.createStatement conn)
-              rset (.executeQuery stmt "SELECT @@session.innodb_lock_wait_timeout")]
+              rset (.executeQuery stmt "SHOW SESSION VARIABLES LIKE 'innodb_lock_wait_timeout'")]
     (when (.next rset)
-      (.getLong rset 1))))
+      (.getLong rset 2))))
 
 (defn- set-session-lock-wait-timeout!
   [^Connection conn seconds]
@@ -172,7 +178,7 @@
   failure so [[fall-back-in-band?]] can retry on the caller's connection."
   ^Connection []
   (try
-    (.getConnection ^javax.sql.DataSource mdb.connection/*application-db*)
+    (.getConnection ^javax.sql.DataSource (mdb.connection/current-application-db))
     (catch Exception e
       (throw (ex-info "Could not check out a connection to insert the cluster lock row"
                       {::checkout-failed true}
@@ -194,7 +200,7 @@
   [lock-name-str timeout]
   (let [[sql] (mdb.query/compile {:insert-into [:metabase_cluster_lock]
                                   :columns     [:lock_name]
-                                  :values      [[[:raw "?"]]]})]
+                                  :values      [[placeholder]]})]
     (with-open [conn (checkout-connection!)
                 stmt (.prepareStatement conn ^String sql)]
       ;; The row must be durable before the SELECT below can find it, and the pool does not guarantee autocommit.
@@ -236,7 +242,7 @@
   [^Connection conn lock-name-str timeout]
   (let [[sql] (mdb.query/compile {:insert-into [:metabase_cluster_lock]
                                   :columns     [:lock_name]
-                                  :values      [[[:raw "?"]]]})]
+                                  :values      [[placeholder]]})]
     (with-open [insert-stmt (.prepareStatement conn ^String sql)]
       (u.connection/set-query-timeout! insert-stmt timeout)
       (.setString insert-stmt 1 lock-name-str)
@@ -285,6 +291,7 @@
     (do-with-lock-wait-timeout conn timeout #(acquire-lock-row!* conn lock-name-str timeout mode ambient-transaction?))
     (acquire-lock-row!* conn lock-name-str timeout mode ambient-transaction?)))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *detached-locks-held*
   "Lock-name strings currently held by [[do-with-detached-cluster-lock]] in this dynamic scope. A detached
   hold lives on a dedicated connection, so re-acquiring the same name from this scope — detached or

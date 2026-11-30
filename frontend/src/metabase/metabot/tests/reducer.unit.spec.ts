@@ -1,6 +1,7 @@
 import { configureStore } from "@reduxjs/toolkit";
 import { createDraft } from "immer";
 
+import { createMockMetabotMessage } from "__support__/server-mocks";
 import {
   type MetabotState,
   metabotActions,
@@ -156,6 +157,29 @@ describe("metabot reducer", () => {
       );
 
       expect(store.getState().metabot.conversations[abandoned]).toBeDefined();
+    });
+
+    it("rebuilds the display of a server-coded error from a snapshot", () => {
+      const store = createTestStore();
+      const conversationId = testConversationId("omnibot");
+      const error = { type: "ai_provider_context_full", message: "full" };
+      store.dispatch(
+        metabotActions.setConversationSnapshot({
+          conversationId,
+          messages: [
+            createMockMetabotMessage({
+              role: "agent",
+              status: { type: "errored", error },
+            }),
+          ],
+        }),
+      );
+
+      expect(convoForAgent(store, "omnibot").messages[0].status).toEqual({
+        type: "errored",
+        error,
+        display: { type: "message", message: "full" },
+      });
     });
   });
 
@@ -442,6 +466,38 @@ describe("metabot reducer", () => {
       ]);
     });
 
+    it("marks the matching tool step errored when its call fails", () => {
+      const store = createStreamingStore();
+      store.dispatch(
+        metabotActions.toolCallStart({
+          conversationId,
+          toolCallId: "t1",
+          toolName: "search",
+        }),
+      );
+      store.dispatch(
+        metabotActions.toolCallStart({
+          conversationId,
+          toolCallId: "t2",
+          toolName: "read_resource",
+        }),
+      );
+      store.dispatch(
+        metabotActions.toolCallEnd({
+          conversationId,
+          toolCallId: "t1",
+          result: "Search is unavailable",
+          isError: true,
+        }),
+      );
+
+      const chain = getChain(store);
+      expect(chain?.type === "chain_of_thought" && chain.steps).toEqual([
+        { kind: "tool", id: "t1", name: "search", status: "errored" },
+        { kind: "tool", id: "t2", name: "read_resource", status: "started" },
+      ]);
+    });
+
     it("persists the chain but closes it when the answer text starts", () => {
       const store = createStreamingStore();
       store.dispatch(metabotActions.reasoningStart({ conversationId }));
@@ -449,7 +505,11 @@ describe("metabot reducer", () => {
         metabotActions.reasoningDelta({ conversationId, text: "hmm" }),
       );
       store.dispatch(
-        metabotActions.addAgentTextDelta({ conversationId, text: "hi" }),
+        metabotActions.addAgentTextDelta({
+          conversationId,
+          text: "hi",
+          blockId: "t1",
+        }),
       );
 
       // the chain message stays in history, and its id is released
@@ -474,7 +534,11 @@ describe("metabot reducer", () => {
         }),
       );
       store.dispatch(
-        metabotActions.addAgentTextDelta({ conversationId, text: "hi" }),
+        metabotActions.addAgentTextDelta({
+          conversationId,
+          text: "hi",
+          blockId: "t1",
+        }),
       );
       store.dispatch(
         metabotActions.toolCallSearchResults({
@@ -501,7 +565,11 @@ describe("metabot reducer", () => {
         }),
       );
       store.dispatch(
-        metabotActions.addAgentTextDelta({ conversationId, text: "hi" }),
+        metabotActions.addAgentTextDelta({
+          conversationId,
+          text: "hi",
+          blockId: "t1",
+        }),
       );
       // the saved card's link only exists once the tool finishes
       store.dispatch(

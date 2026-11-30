@@ -22,7 +22,7 @@
   unavailable — fail closed, never leak.
 
   Each contributor's raw value is replaced by a [[digest]] of it before it leaves this namespace.
-  A token is persisted verbatim (`stored_result.data_access_token`, plaintext EDN) and the raw
+  A token is persisted verbatim (`stored_result.data_access_token`, plaintext JSON) and the raw
   values can contain sensitive information for sandbox contributors and others.
   Nothing here needs to read those values back so a one-way digest keeps the
   gate's semantics exactly while keeping the values out of a table whose rows outlive the attributes
@@ -34,9 +34,11 @@
   (:require
    [buddy.core.codecs :as codecs]
    [buddy.core.hash :as buddy-hash]
-   [clojure.edn :as edn]
+   [metabase.api.common :as api]
+   [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -47,6 +49,12 @@
   metabase-enterprise.sandbox.models.params.field-values
   [_table-id]
   nil)
+
+(defenterprise sandbox-tokens-for-tables
+  "[[sandbox-token-for-table]] of each of `table-ids`, by id, read together."
+  metabase-enterprise.sandbox.models.params.field-values
+  [table-ids]
+  (zipmap table-ids (repeat nil)))
 
 (defenterprise impersonation-token-for-db
   "Connection-impersonation fingerprint for the current user on `db-id`, or nil when not
@@ -77,10 +85,27 @@
     (sequential? x) (into [::seq] (map canonical) x)
     :else           x))
 
-(defn- digest
+(defn digest
   "SHA-256 hex of `x`'s canonical printed form."
   ^String [x]
   (codecs/bytes->hex (buddy-hash/sha256 (.getBytes (pr-str (canonical x)) "UTF-8"))))
+
+(defn- token-with
+  "[[data-access-token]], reading each contributor through `(read-contributor k f)`."
+  [read-contributor {:keys [database-id table-ids]}]
+  (let [sandbox (into {}
+                      (keep (fn [table-id]
+                              (when-let [t (read-contributor [:sandbox table-id] #(sandbox-token-for-table table-id))]
+                                [table-id (digest t)])))
+                      table-ids)
+        imp     (when database-id
+                  (read-contributor [:impersonation database-id] #(impersonation-token-for-db database-id)))
+        routing (when database-id
+                  (read-contributor [:routing database-id] #(routing-token-for-db database-id)))]
+    (cond-> {}
+      (seq sandbox) (assoc :sandbox sandbox)
+      imp           (assoc :impersonation {database-id (digest imp)})
+      routing       (assoc :routing {database-id (digest routing)}))))
 
 (defn data-access-token
   "Compute the current user's effective-data-access token over `table-ids` in `database-id`.
@@ -89,18 +114,46 @@
 
   Each contributor's raw value is [[digest]]ed here, so a raw sandbox attribute / role never reaches
   a caller and never lands in `stored_result.data_access_token`."
-  [{:keys [database-id table-ids]}]
-  (let [sandbox (into {}
-                      (keep (fn [table-id]
-                              (when-let [t (sandbox-token-for-table table-id)]
-                                [table-id (digest t)])))
-                      table-ids)
-        imp     (when database-id (impersonation-token-for-db database-id))
-        routing (when database-id (routing-token-for-db database-id))]
-    (cond-> {}
-      (seq sandbox) (assoc :sandbox sandbox)
-      imp           (assoc :impersonation {database-id (digest imp)})
-      routing       (assoc :routing {database-id (digest routing)}))))
+  [target]
+  (token-with (fn [_k f] (f)) target))
+
+(defn- memo-key
+  "The key under which a memoizing reader holds what contributor `k` answers for the current user, as a superuser or
+  not."
+  [k]
+  [api/*current-user-id* api/*is-superuser?* k])
+
+(defn- read-sandbox-tokens
+  "The memo entries of the sandbox tokens of the current user on each Table of `targets`, read together, or none when
+  reading them throws, so that each is read on its own."
+  [targets]
+  (let [table-ids (into [] (comp (mapcat :table-ids) (distinct)) targets)]
+    (when (seq table-ids)
+      (try
+        (let [tokens (sandbox-tokens-for-tables table-ids)]
+          (into {} (map (fn [table-id] [(memo-key [:sandbox table-id]) (get tokens table-id)])) table-ids))
+        (catch Exception e
+          (log/debugf "Could not read the sandbox tokens of %d Tables together: %s" (count table-ids) (ex-message e))
+          nil)))))
+
+(defn data-access-token-reader
+  "Memoizing [[data-access-token]] for one batch of checks, to be created and used under one binding of the current
+  user, sharing contributor reads across its calls and, given the `targets` it will be asked for, starting from the
+  sandbox tokens of all their Tables read together."
+  ([]
+   (data-access-token-reader nil))
+  ([targets]
+   (let [memo (atom (or (read-sandbox-tokens targets) {}))]
+     (fn [target]
+       (token-with (fn [k f]
+                     (let [k (memo-key k)]
+                       (if-let [[_ v] (find @memo k)]
+                         v
+                         ;; a throw is not memoized: a later call throws again rather than reading as a value
+                         (let [v (f)]
+                           (swap! memo assoc k v)
+                           v))))
+                   target)))))
 
 (defn data-access-compatible?
   "True when a viewer holding `viewer-token` may be served a blob computed under `creator-token`:
@@ -119,29 +172,20 @@
   [creator-token viewer-token]
   (= creator-token viewer-token))
 
-(defn- token-in
-  "Serialize a token as EDN. JSON can't be used: the token is keyed by integer table-id /
-  database-id, and JSON mangles non-string map keys. `nil` is stored as SQL NULL rather than the
-  string \"nil\"."
-  [v]
-  (when (some? v)
-    (pr-str v)))
-
-(defn- token-out
-  "Read a token back. Reader tags are refused rather than dispatched — this parses a column, and
-  nothing legitimately writes a tagged literal into one. An unreadable blob decodes to `nil`, which
-  every gate built on [[data-access-compatible?]] denies to non-superusers: fail closed, never widen
-  access on a parse error. Logged at ERROR because a write path that persisted an unreadable token
-  is a bug, and the denial it causes is otherwise hard to trace."
-  [s]
-  (when (string? s)
-    (try
-      (edn/read-string {:readers {} :default (fn [_tag v] v)} s)
-      (catch Throwable e
-        (log/error e "Failed to parse a stored data_access_token; the read gate will deny non-admins")
-        nil))))
+(mr/def ::token
+  "A persisted [[data-access-token]]. Declared so the transform can put the integer target ids back
+  after a JSON round trip: [[data-access-compatible?]] is bare `=`, and `{:10 …}` does not equal
+  `{10 …}`."
+  [:map
+   [:sandbox       {:optional true} [:map-of :int :string]]
+   [:impersonation {:optional true} [:map-of :int :string]]
+   [:routing       {:optional true} [:map-of :int :string]]])
 
 (def data-access-token-transform
   "Toucan transform for a persisted [[data-access-token]]. Used by every table that stamps the lens
-  its content was produced under."
-  {:in token-in :out token-out})
+  its content was produced under.
+
+  Logged at ERROR rather than the default WARN: a write path that persisted an unreadable token is a
+  bug, and the denial it causes -- an unreadable blob reads as `nil`, which every gate built on
+  [[data-access-compatible?]] denies to non-superusers -- is otherwise hard to trace."
+  (mi/transform-json-with-schema "stored_result.data_access_token" ::token {:log-level :error}))

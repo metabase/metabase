@@ -9,8 +9,6 @@ import { EditBar } from "metabase/common/components/EditBar";
 import { Button } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
-import S from "./MetricEditorHeader.module.css";
-
 type MetricEditorHeaderProps = {
   question: Question;
   isDirty: boolean;
@@ -34,19 +32,13 @@ export function MetricEditorHeader({
 
   return (
     <EditBar
-      className={S.root}
       title={question.displayName() ?? t`New metric`}
       buttons={[
-        <Button key="cancel" variant="subtle" size="sm" onClick={onCancel}>
+        <Button key="cancel" variant="on-dark-secondary" onClick={onCancel}>
           {t`Cancel`}
         </Button>,
         !question.isSaved() ? (
-          <Button
-            key="create"
-            variant="filled"
-            size="sm"
-            onClick={handleCreate}
-          >
+          <Button key="create" variant="on-dark-primary" onClick={handleCreate}>
             {t`Save`}
           </Button>
         ) : (
@@ -59,8 +51,7 @@ export function MetricEditorHeader({
             activeText={t`Saving…`}
             failedText={t`Save failed`}
             successText={t`Saved`}
-            variant="filled"
-            size="sm"
+            variant="on-dark-primary"
           />
         ),
       ]}

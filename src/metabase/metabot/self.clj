@@ -10,99 +10,46 @@
   TODO:
   - figure out what's lacking compared to ai-service"
   (:require
+   [clojure.string :as str]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.scope :as scope]
-   [metabase.metabot.self.azure :as azure]
-   [metabase.metabot.self.bedrock :as bedrock]
-   [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.core :as core]
-   [metabase.metabot.self.deepseek :as deepseek]
-   [metabase.metabot.self.google :as google]
-   [metabase.metabot.self.mistral :as mistral]
-   [metabase.metabot.self.moonshot :as moonshot]
-   [metabase.metabot.self.openai :as openai]
-   [metabase.metabot.self.openrouter :as openrouter]
-   [metabase.metabot.self.vllm :as vllm]
-   [metabase.metabot.self.zai :as zai]
+   [metabase.metabot.self.registry :as registry]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.usage :as usage]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.o11y :refer [with-span]]))
 
 (set! *warn-on-reflection* true)
 
-(defn- resolve-adapter [provider]
-  ;; a `case` inside of function instead of a map so that with-redefs work well
-  (case provider
-    "anthropic"  claude/claude
-    "azure"      azure/azure
-    "bedrock"    bedrock/bedrock
-    "deepseek"   deepseek/deepseek
-    "google"     google/google
-    "mistral"    mistral/mistral
-    "moonshot"   moonshot/moonshot
-    "openai"     openai/openai
-    "openrouter" openrouter/openrouter
-    "vllm"       vllm/vllm
-    "zai"        zai/zai
-    (throw (ex-info (str "Unknown LLM provider: " provider)
-                    {:provider provider}))))
-
-(defn- resolve-model-lister [provider]
-  ;; a `case` inside of function instead of a map so that with-redefs work well
-  (case provider
-    "anthropic"  claude/list-models
-    "azure"      azure/list-models
-    "bedrock"    bedrock/list-models
-    "deepseek"   deepseek/list-models
-    "google"     google/list-models
-    "mistral"    mistral/list-models
-    "moonshot"   moonshot/list-models
-    "openai"     openai/list-models
-    "openrouter" openrouter/list-models
-    "vllm"       vllm/list-models
-    "zai"        zai/list-models
-    (throw (ex-info (str "Unknown LLM provider: " provider)
-                    {:provider provider}))))
-
 (defn- normalize-known-model
-  "Coerce one adapter's `supported-models` value into `{:display-name ... :context-window ...}`. Most adapters store a
-  map already; DeepSeek stores the display name on its own. Anything else throws, so an adapter that invents a third
-  shape fails loudly instead of quietly documenting a model with no name."
+  "Check one adapter's `supported-models` value carries a `:display-name` (and optionally a
+  `:context-window`). Anything else throws, so an adapter that invents a different shape fails loudly
+  instead of quietly documenting a model with no name — [[metabase.cmd.ai-provider-dox]] falls back to the
+  model id in the Model column, which reads as a name rather than as a gap."
   [provider model-id value]
-  (cond
-    (map? value)    value
-    (string? value) {:display-name value}
-    :else           (throw (ex-info (str "Unrecognized supported-models entry for " provider)
-                                    {:provider provider :model model-id :value value}))))
+  (if (:display-name value)
+    value
+    (throw (ex-info (str "Unrecognized supported-models entry for " provider)
+                    {:provider provider :model model-id :value value}))))
 
 (defn known-models
   "The models `provider`'s adapter is willing to offer, as `{model-id {:display-name ... :context-window ...}}`.
 
   This is the allow-list [[list-models]] intersects with the provider's live catalog, so a model listed here is
   available only if the connection's credentials can actually reach it. Returns nil for the provider types that have
-  no allow-list: `azure`, whose model is the deployment name the admin gives it, `vllm`, which serves whatever the
-  operator loaded, and `google` and `metabase`, whose catalogs are fixed in [[metabase.llm.provider]] instead."
+  no allow-list: `azure` and `openai-compatible`, whose model is the one the admin names, `vllm` and `ollama`, which
+  serve whatever the operator loaded, and `google` and `metabase`, whose catalogs are fixed in [[metabase.llm.provider]]
+  instead."
   [provider]
-  ;; a `case` like [[resolve-adapter]], so a new adapter that forgets to register here throws rather than reading as
-  ;; a provider that simply has no models
-  (when-let [models (case provider
-                      "anthropic"  claude/supported-models
-                      "bedrock"    bedrock/supported-models
-                      "deepseek"   deepseek/supported-models
-                      "mistral"    mistral/supported-models
-                      "moonshot"   moonshot/supported-models
-                      "openai"     openai/supported-models
-                      "openrouter" openrouter/supported-models
-                      "zai"        zai/supported-models
-                      ("azure" "google" "metabase" "vllm") nil
-                      (throw (ex-info (str "Unknown LLM provider: " provider)
-                                      {:provider provider})))]
+  (when-let [models (registry/optional provider :supported-models)]
     (into {}
           (map (fn [[model-id value]] [model-id (normalize-known-model provider model-id value)]))
           models)))
@@ -121,24 +68,10 @@
                              :error-code  :llm-not-configured
                              :model-ref   s})))]
     {:provider    type
-     :stream-fn   (resolve-adapter type)
+     :stream-fn   (registry/required type :stream)
      :model       model
      :credentials credentials
      :ai-proxy?   ai-proxy?}))
-
-(defn- resolve-context-window-fn [provider]
-  ;; a `case` inside of function instead of a map so that with-redefs work well
-  (case provider
-    "anthropic"  claude/context-window-tokens
-    "azure"      azure/context-window-tokens
-    "bedrock"    bedrock/context-window-tokens
-    "google"     google/context-window-tokens
-    "mistral"    mistral/context-window-tokens
-    "moonshot"   moonshot/context-window-tokens
-    "openai"     openai/context-window-tokens
-    "openrouter" openrouter/context-window-tokens
-    "zai"        zai/context-window-tokens
-    nil))
 
 (defn context-window-tokens
   "Input context window (tokens) for a `connection-key/model` string, or nil when the
@@ -150,19 +83,16 @@
   128,000 output), and the shared context window for providers whose output counts
   against the window itself (Anthropic et al.)."
   [model-ref]
-  (let [{:keys [type model]} (llm.provider/resolve-model-ref model-ref)
-        window-fn            (resolve-context-window-fn type)]
-    (when (and window-fn model)
-      (window-fn model))))
+  (registry/context-window-tokens model-ref))
 
 (defn list-models
   "List available models for a provider using its configured credentials, or `:credentials` in `opts`.
   The shape of the credentials map varies by provider: API-key providers take `{:api-key ...}`, while Bedrock takes
-  optional AWS key material and region (see [[bedrock/list-models]])."
+  optional AWS key material and region (see [[metabase.metabot.self.bedrock/list-models]])."
   ([provider]
-   ((resolve-model-lister provider)))
+   ((registry/required provider :list-models)))
   ([provider opts]
-   ((resolve-model-lister provider) opts)))
+   ((registry/required provider :list-models) opts)))
 
 ;;; General LLM calling
 ;; Matches the Python ai-service retry behavior:
@@ -274,10 +204,11 @@
            ;; A streamed `:error` part means the provider failed mid-response (e.g. an OpenAI
            ;; `response.failed`) without throwing, so nothing else logs it. Surface it here so it
            ;; shows up in the server logs alongside the metric and the persisted turn error.
+           ;; Only these fields: the others of a provider's error object can name an account or a project.
            (log/error "Metabot LLM stream returned an error"
                       {:model  (:model tracking-opts "unknown")
                        :source (:tag tracking-opts "none")
-                       :error  (:error part)})
+                       :error  (select-keys (:error part) [:message :code :type :status :error-code])})
            (analytics/inc! :metabase-metabot/llm-errors
                            {:model      (:model tracking-opts "unknown")
                             :source     (:tag tracking-opts "none")
@@ -293,20 +224,16 @@
   Prometheus + Snowplow:
     - `:model`      - the model reference (e.g. `openrouter/anthropic/claude-haiku-4.5`)
     - `:tag`        - the specific purpose for which the tokens were used (e.g. 'agent', 'sql-fixing')
-
-  Prometheus only:
     - `:provider`   - the provider type serving it (e.g. `openrouter`)
-    - `:ai-proxy?`  - whether the call went through the managed AI proxy
+    - `:ai-proxy?`  - whether the call went through the managed AI proxy, reported as the `metabase` provider
 
   Snowplow only:
+    - `:model-name` - the model as the provider names it (e.g. `anthropic/claude-haiku-4.5`)
     - `:profile-id` - the profile id (e.g. `:internal`)
     - `:request-id` - UUID string for this request
     - `:session-id` - conversation UUID string
     - `:source`     - the source of the request (e.g., 'metabot_agent', 'document_generate_content').
-                      Indicates which API endpoint or workflow initiated the LLM call.
-
-  Neither:
-    - `:model-name` - the model as the provider names it (e.g. `anthropic/claude-haiku-4.5`)"
+                      Indicates which API endpoint or workflow initiated the LLM call."
   [{:keys [model model-name provider profile-id request-id session-id source tag ai-proxy?] :as tracking-opts}]
   (let [start-ms      (u/start-timer)]
     (map (fn [part]
@@ -324,6 +251,7 @@
                  :profile               (some-> profile-id name)
                  :model-id              model
                  :provider              (provider-label tracking-opts)
+                 :model-name            model-name
                  :prompt-tokens         prompt
                  :completion-tokens     completion
                  :cache-creation-tokens cache-creation
@@ -346,31 +274,71 @@
                  :cache-creation-tokens cache-creation
                  :cache-read-tokens     cache-read
                  :conversation-id       session-id
-                 :profile-id            profile-id
+                 ;; ai_usage_log names only the profiles its analytics views label, so a profile outside that
+                 ;; list is logged without one rather than failing the turn.
+                 :profile-id            (usage/valid-usage-profile-id profile-id)
                  :request-id            request-id
                  :ai-proxied            (boolean ai-proxy?)})))
            part))))
 
+(defn track-ai-service-event!
+  "Fires one :snowplow/ai_service_event named `event` for the turn in `tracking-opts`, with the envelope every
+  Metabot event shares: the hashed license token, the request id in its hex form, source, user, session, profile.
+  Fires only when :source and :request-id are present. `event-fields` carries what is the event's own:
+  :result, :duration-ms, :event-details. One envelope keeps the events of a turn joinable on request_id.
+
+  Never throws: a report must not change the outcome of the turn it reports. The envelope reads settings
+  before `track-event!` and its own guard run, so a failure there is caught here, logged, and returns false,
+  the same contract as `track-event!`."
+  [{:keys [request-id session-id source profile-id]} event event-fields]
+  (boolean
+   (when (and (some? source)
+              (some? request-id))
+     (try
+       (analytics.core/track-event! :snowplow/ai_service_event
+                                    (merge {:hashed-metabase-license-token (analytics.core/hashed-metabase-token-or-uuid)
+                                            :request-id                    (analytics.core/uuid->ai-service-hex-uuid request-id)
+                                            :source                        source
+                                            :event                         event
+                                            :user-id                       api/*current-user-id*
+                                            :session-id                    session-id
+                                            :profile                       (some-> profile-id name)}
+                                           event-fields))
+       (catch Throwable e
+         (log/warnf e "Error sending %s ai_service_event" event)
+         false)))))
+
 (defn- report-tool-usage-xf
   "Transducer that fires an agent_used_tool :snowplow/ai_service_event per tool call.
-  Only fires when :source and :request-id are present in tracking-opts."
-  [{:keys [request-id session-id source profile-id iteration]}]
+  Only fires when :source and :request-id are present in tracking-opts. A tool name outside `tools` is
+  model output that may carry user data, so it is reported as \"unknown\".
+
+  A failed call also reports its error's class and code from `tools.runtime/invoke`.
+  The codes are namespaced keywords, so moving or renaming one changes the reported value.
+  They describe the whole call, not the failed items inside a batched call.
+  The message and the recovery text never leave the instance.
+
+  A call that ran the query repair reports `repairs`, the names of the repair passes that changed its query
+  (`metabase.agent-lib.representations.repair/repairs`): `[]` when none did. The key is absent for a tool that
+  runs no repair and for a failed call. The names are code constants, so a rename of a pass changes the
+  reported value."
+  [{:keys [iteration] :as tracking-opts} tools]
   (map (fn [part]
-         (when (and (some? source)
-                    (some? request-id)
-                    (= (:type part) :tool-output))
-           (analytics.core/track-event! :snowplow/ai_service_event
-                                        {:hashed-metabase-license-token (analytics.core/hashed-metabase-token-or-uuid)
-                                         :request-id                    (analytics.core/uuid->ai-service-hex-uuid request-id)
-                                         :source                        source
-                                         :event                         "agent_used_tool"
-                                         :user-id                       api/*current-user-id*
-                                         :session-id                    session-id
-                                         :profile                       (some-> profile-id name)
-                                         :duration-ms                   (some-> (:duration-ms part) long)
-                                         :result                        (if (:error part) "error" "success")
-                                         :event-details                 (cond-> {"tool_name" (:function part)}
-                                                                          (some? iteration) (assoc "step" iteration))}))
+         (when (= (:type part) :tool-output)
+           (let [{:keys [class code] :as error} (get-in part [:result :error])
+                 repairs                        (get-in part [:result :structured-output :repairs])]
+             (track-ai-service-event! tracking-opts "agent_used_tool"
+                                      {:duration-ms   (some-> (:duration-ms part) long)
+                                       ;; A failed call carries `:error` on its result — success
+                                       ;; is the absence of it, as it is everywhere else.
+                                       :result        (if error "error" "success")
+                                       :event-details (cond-> {"tool_name" (if (contains? tools (:function part))
+                                                                             (:function part)
+                                                                             "unknown")}
+                                                        (some? iteration) (assoc "step" iteration)
+                                                        (some? repairs)   (assoc "repairs" repairs)
+                                                        error             (assoc "error_class" (name class)
+                                                                                 "error_code"  (u/qualified-name code)))})))
          part)))
 
 (defn- with-retries
@@ -415,6 +383,273 @@
                (recur (inc attempt)))
            (:ok result)))))))
 
+(def ^:private provider-billing-error-codes
+  "Codes Anthropic and OpenAI put in an error body when the account is out of credit or over a spend limit."
+  #{"billing_error" "enforced_spend_limit_reached" "insufficient_quota" "credit_balance_exhausted"
+    "organization_spend_limit_exceeded" "project_spend_limit_exceeded" "organization_usage_limit_exceeded"})
+
+(def ^:private provider-unavailable-error-types
+  "Error types Anthropic uses for a failure on its side, in a 5xx response or in an error event streamed after a 200."
+  #{"api_error" "timeout_error" "overloaded_error"})
+
+(defn- provider-failure
+  "Classify a provider failure as `:billing`, `:rate-limit`, `:auth` or `:unavailable`, or nil for any other failure.
+  Reads its HTTP `status`, nil for an error streamed after a 200, and the `error` object the provider sent."
+  [status {error-type :type error-code :code :keys [message details]}]
+  (cond
+    (or (= status 402)
+        (some provider-billing-error-codes [error-type error-code (:error_code details)])
+        ;; Anthropic reports a used-up credit balance or spend limit as a plain invalid_request_error
+        (and (= status 400) (re-find #"credit balance|API usage limits" (str message))))
+    :billing
+
+    (= status 429)
+    :rate-limit
+
+    (or (= status 401) (= "permission_error" error-type))
+    :auth
+
+    (or (some-> status (>= 500)) (provider-unavailable-error-types error-type))
+    :unavailable))
+
+(defn- error-object
+  "The provider's `error` object in the body of an error response."
+  [body]
+  ;; Mistral puts its error at the top level, not under `error`.
+  (or (:error body) body))
+
+(def ^:private kind-only-failures
+  "The kind of provider failure for each HTTP status, and each error type or code of a provider, that has no
+  user-facing message in [[provider-error]]."
+  ;; A 403 gets a kind and no message: its cause can be a blocked region, which the `:auth` message does not describe.
+  {403                           :auth
+   404                           :not-found
+   408                           :unavailable
+   "rate_limit_error"            :rate-limit
+   "rate_limit_exceeded"         :rate-limit
+   "authentication_error"        :auth
+   "invalid_api_key"             :auth
+   "not_found_error"             :not-found
+   "model_not_found"             :not-found
+   ;; Mistral's 400 for a model that does not exist. https://docs.mistral.ai/resources/error-glossary
+   "invalid_model"               :not-found
+   ;; Z.AI's 400 "Unknown Model". https://docs.z.ai/api-reference/api-code
+   "1211"                        :not-found
+   "server_error"                :unavailable
+   ;; Z.AI's finish reason for a failure upstream of it. https://docs.z.ai/api-reference/llm/chat-completion
+   "network_error"               :unavailable
+   ;; The exception types that Bedrock's `InvokeModelWithResponseStream` streams after its 200.
+   ;; https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ResponseStream.html
+   "throttlingException"         :rate-limit
+   "serviceUnavailableException" :unavailable
+   "internalServerException"     :unavailable
+   "modelTimeoutException"       :unavailable
+   "modelStreamErrorException"   :unavailable})
+
+(defn- streamed-status
+  "The HTTP status of a failure that the provider streamed after its 200, or nil.
+
+  OpenRouter and Gemini stream the HTTP status as an integer `error.code`. Other providers send their own integer
+  codes there, such as Z.AI's 1261 and 1113, so only a code in the HTTP status range is a status."
+  [{error-code :code}]
+  (when (and (int? error-code) (<= 100 error-code 599))
+    error-code))
+
+(defn- content-rejection?
+  "True when the `error` is one of OpenRouter's 403s for the content of the exchange: input that its moderation
+  flagged, a content filter that flagged the input or the output, or a model refusal that the provider sent as an
+  error."
+  ;; The content is at fault, not the credentials. The same refusal is model output on other providers.
+  ;; https://openrouter.ai/docs/api_reference/errors-and-debugging ("Moderation errors", "Typed error codes")
+  [{{:keys [reasons flagged_input error_type]} :metadata}]
+  (boolean (or (seq reasons)
+               flagged_input
+               (#{"content_policy_violation" "refusal"} error_type))))
+
+(defn- unknown-model?
+  "True when the `error` is OpenRouter's 400 for a model ID that does not exist."
+  ;; OpenRouter sends no code for it, only this text (probed 2026-11-24, stream and non-stream):
+  ;; {"error": {"message": "does-not-exist-123 is not a valid model ID", "code": 400}}
+  [status {:keys [message]}]
+  (and (= 400 status)
+       (boolean (re-find #"is not a valid model ID" (str message)))))
+
+(defn- provider-failure-kind
+  "Classify a provider failure as `:billing`, `:rate-limit`, `:auth`, `:not-found` or `:unavailable`, or nil when
+  the provider rejected a request that Metabot made, such as a malformed, too long, flagged or refused one.
+
+  Reads the same `status` and `error` as [[provider-failure]], and the [[streamed-status]] when `status` is nil.
+
+  All rules read a status, a type or a code, with two exceptions that read the message text, because the provider
+  sends a plain 400 with no code: Anthropic's used-up credit balance, which [[provider-failure]] matches for
+  `:billing`, and OpenRouter's [[unknown-model?]] for `:not-found`. When a provider changes that text, the failure
+  gets no kind."
+  [status {error-type :type error-code :code :as error}]
+  (let [status (or status (streamed-status error))]
+    (when-not (and (= 403 status) (content-rejection? error))
+      (or (provider-failure status error)
+          (when (unknown-model? status error) :not-found)
+          ;; A provider can send its own numeric code as a number or as a string, so read it as a string too.
+          (some kind-only-failures [status error-type error-code (some-> error-code str)])))))
+
+(def ^:private transport-error-codes
+  "The `:error-code` of each exception for a request that Metabot sent and that got no response from the provider:
+  the provider is unreachable, or the connection timed out or broke.
+
+  [[core/rethrow-api-error!]] sets `:provider-request-failed`. The Ollama and vLLM adapters set their own codes, and
+  the Google adapter sets one for its token request."
+  #{:provider-request-failed
+    :google-token-request-failed
+    :ollama-unreachable :ollama-timeout :ollama-stream-interrupted
+    :vllm-unreachable :vllm-timeout :vllm-stream-interrupted})
+
+(defn call-failure
+  "The kind of provider failure that made the LLM call throw `e`, or nil when the provider is not at fault.
+
+  The `:error-code` of a provider API exception gives one of three cases:
+  - `:provider-api-error`: the provider answered with an HTTP error. The kind is its [[provider-failure-kind]].
+  - one of the [[transport-error-codes]]: `:request-failed`.
+  - any other code: `:not-configured`. Metabot threw the exception before it sent a request, because a setting of
+    the provider connection is absent or has a value that Metabot refuses (no API key, a stale
+    `llm-metabot-provider`, an invalid region, a base URL on a network that the policy does not allow).
+
+  Unlike [[provider-error]], this is the same on the managed provider: it says whose the failure is, not what to
+  tell the user."
+  [e]
+  (let [{:keys [api-error status body error-code]} (ex-data e)]
+    (when api-error
+      (cond
+        ;; Not the presence of `:status`: an exception of Metabot's own can have one, such as `:llm-host-not-allowed`.
+        (= :provider-api-error error-code) (provider-failure-kind status (error-object body))
+        (transport-error-codes error-code) :request-failed
+        :else                              :not-configured))))
+
+(def ^:private context-overflow-message
+  "The overflow 400 text of providers that send no structured code for it.
+
+  Probed 2026-10-09 (https://github.com/metabase/metabase/pull/83989): OpenRouter \"This endpoint's maximum context
+  length is 200000 tokens\", DeepSeek \"This model's maximum context length is 1048576 tokens\", Mistral \"Prompt
+  1000015 > 262144 maximum context length\", Moonshot \"exceeded model token limit: 262144\". Documented: Moonshot
+  \"Input token length too long\" and \"prompt tokens + max_tokens exceeds the model specification\"
+  (https://platform.kimi.ai/docs/api/errors), Anthropic \"prompt is too long\"
+  (https://platform.claude.com/docs/en/build-with-claude/context-windows). Probed 2026-10-13: OpenRouter relays an
+  upstream overflow as that upstream's own text, \"prompt is too long: 250027 tokens > 200000 maximum\". Gemini on
+  Vertex: \"The input token count exceeds the maximum number of tokens allowed 1048576.\" with `INVALID_ARGUMENT`."
+  (re-pattern (str/join "|" ["maximum context length"                    ; OpenRouter, DeepSeek, Mistral
+                             "exceeded model token limit"                ; Moonshot
+                             "token length too long"                     ; Moonshot
+                             "exceeds the model specification"           ; Moonshot
+                             "prompt is too long"                        ; Anthropic; OpenRouter relaying it
+                             "input token count exceeds the maximum"]))) ; Gemini
+
+(defn- context-overflow-object?
+  "True when a provider's `error` object says the prompt does not fit the model's context window.
+
+  Reads the object of a 400 body or of an error streamed after a 200."
+  [{:keys [message code metadata]}]
+  (or ;; https://openrouter.ai/docs/api_reference/errors-and-debugging ("Typed error codes")
+   (= "context_length_exceeded" (:error_type metadata))
+   ;; https://docs.z.ai/api-reference/api-code (1261 "Prompt too long")
+   (= "1261" (str code))
+   (boolean (re-find context-overflow-message (str message)))
+   ;; OpenRouter sends an upstream's overflow as "Provider returned error", with no `error_type`. The upstream's own
+   ;; body is a JSON string in `metadata.raw` (probed 2026-10-13, https://github.com/metabase/metabase/pull/83989).
+   (boolean (re-find context-overflow-message (str (:raw metadata))))))
+
+(defn- context-overflow?
+  "True when a provider API error's ex-data is a 400 for a prompt that does not fit the model's context window."
+  [{:keys [status body]}]
+  (and (= status 400)
+       (context-overflow-object? (error-object body))))
+
+(defn- context-full-error
+  "The user-facing `{:message :error-code}` for a conversation too long for the model's context window."
+  []
+  {:error-code core/context-full-error-code
+   :message    (tru "This conversation has reached its maximum length and can''t continue. Please start a new chat.")})
+
+(defn context-overflow-error
+  "A user-facing `{:message :error-code}` for a request too long for the model's context window, or nil.
+
+  Returns the map when the provider rejected the request because the conversation does not fit the window.
+  Unlike [[provider-error]], this also applies on the managed provider: the conversation is full, not the account."
+  [e]
+  (let [data (ex-data e)]
+    (when (and (:api-error data) (context-overflow? data))
+      (context-full-error))))
+
+(defn provider-error
+  "A user-facing `{:message :error-code}` for a provider failure we can explain better than the generic error, or nil.
+  Takes a provider API exception, or the failure's `provider`, `status` and `error` as [[provider-failure]] reads them.
+  The optional `model-ref` is the model the failed call used, and defaults to [[metabot.settings/llm-metabot-provider]].
+
+  On the managed provider only an outage gets one, since billing, rate limits and credentials there are Metabase's to
+  fix. Only admins on their own key are told which provider failed and where to fix it."
+  ([e]
+   (provider-error e nil))
+  ([e model-ref]
+   (let [{:keys [api-error provider status body]} (ex-data e)]
+     (when (and api-error provider)
+       (provider-error provider status (error-object body) model-ref))))
+  ([provider status error]
+   (provider-error provider status error nil))
+  ([provider status error model-ref]
+   (when-let [failure (provider-failure status error)]
+     (let [managed?      (llm.provider/managed-model-ref? (or model-ref (metabot.settings/llm-metabot-provider)))
+           admin?        (and api/*is-superuser?* (not managed?))
+           provider-name (or (some-> (llm.provider/provider-type provider) :label str) provider)]
+       (when (or (= :unavailable failure) (not managed?))
+         (case failure
+           :billing     {:error-code "ai_provider_billing"
+                         :message    (if admin?
+                                       (tru "{0} rejected the request because of a billing issue, such as running out of credits. Check the billing settings for your account." provider-name)
+                                       (tru "The AI provider rejected the request because of a billing issue. Please contact your administrator."))}
+           :rate-limit  {:error-code "ai_provider_rate_limit"
+                         :message    (if admin?
+                                       (tru "{0} is rate limiting requests from Metabase. Try again in a moment, and if it keeps happening, check the rate limits for your account." provider-name)
+                                       (tru "The AI provider is rate limiting requests right now. Please try again in a moment."))}
+           :auth        {:error-code "ai_provider_auth"
+                         :message    (if admin?
+                                       (tru "{0} rejected the API key or credentials that Metabase sent. Check them in the AI settings." provider-name)
+                                       (tru "The AI provider rejected the credentials that Metabase sent. Please contact your administrator."))}
+           :unavailable {:error-code "ai_provider_unavailable"
+                         :message    (if admin?
+                                       (tru "{0} is having problems right now. Try again in a few minutes." provider-name)
+                                       (tru "The AI provider is having problems right now. Please try again in a few minutes."))}))))))
+
+(defn- streamed-error
+  "The user-facing `{:message :error-code}` for an `error` object streamed after a 200, or nil.
+
+  A context overflow gets [[context-full-error]], whatever the status. Other failures are classified with the
+  [[streamed-status]], as [[provider-failure-kind]] does. OpenRouter sends every failure after its 200 inside the
+  stream, with a typed `error.metadata.error_type` (https://openrouter.ai/docs/api_reference/errors-and-debugging)."
+  [provider error]
+  (if (context-overflow-object? error)
+    (context-full-error)
+    (provider-error provider (streamed-status error) error)))
+
+(defn- classified-error-part
+  "The streamed `:error` `part` with its `:error` reduced to what Metabot stores and shows: the [[streamed-error]], or
+  else the provider's `:message` and any `:error-code` of Metabot's own. The other fields of the provider's error
+  object can name an account or a project, so they do not go past this step.
+
+  Has the [[provider-failure-kind]] as `:provider-failure`, except for a context overflow, which is the request's
+  fault."
+  [provider {:keys [error] :as part}]
+  (let [kind (when-not (context-overflow-object? error)
+               (provider-failure-kind nil error))]
+    (cond-> (assoc part :error (or (streamed-error provider error)
+                                   (select-keys error [:message :error-code])))
+      kind (assoc :provider-failure kind))))
+
+(defn- streamed-error-xf
+  "Transducer that classifies each streamed `:error` part with [[classified-error-part]]."
+  [provider]
+  (map (fn [part]
+         (if (= :error (:type part))
+           (classified-error-part provider part)
+           part))))
+
 (defn- missing-required-permission
   "Returns the metabot permission keyword that the current user is missing
   (the base `:permission/metabot` or `required-perm`), or nil when granted.
@@ -452,6 +687,15 @@
   [fn-name opts]
   (when-not (:required-permission opts)
     (log/warnf "%s invoked without :required-permission (source=%s tag=%s) — every LLM call should declare which metabot permission gates it."
+               fn-name (pr-str (:source opts)) (pr-str (:tag opts)))))
+
+(defn- warn-when-missing-request-id
+  "Every LLM call should carry the `:request-id` of its agent loop: a message limit leaves that loop out of its count,
+  so a call without one counts its own loop's earlier calls and can be blocked mid-turn. Logs a warn pointing at the
+  source/tag when the caller forgets. Shared by [[call-llm]] and [[call-llm-structured-with-trace]]."
+  [fn-name opts]
+  (when-not (:request-id opts)
+    (log/warnf "%s invoked without :request-id (source=%s tag=%s) — every LLM call should carry the id of its agent loop."
                fn-name (pr-str (:source opts)) (pr-str (:tag opts)))))
 
 (defn llm-call-unavailable-reason
@@ -506,7 +750,8 @@
                            log/warn pointing at the caller's source/tag.
 
   `llm-opts` is an optional map of provider-facing call options — see
-  [[parse-provider-model]]'s adapters for what each one honors.
+  [[parse-provider-model]]'s adapters for what each one honors. With `:tool-choice \"none\"` the tools are still
+  declared, but no tool runs, even when a provider that ignores the field returns a call.
 
   Returns a reducible that, when consumed, traces the full LLM round-trip as an
   OTel span and retries transient errors with exponential backoff. Global usage
@@ -517,7 +762,8 @@
    (call-llm provider-and-model system-msg parts tools tracking-opts nil))
   ([provider-and-model system-msg parts tools tracking-opts {:keys [tool-choice]}]
    (warn-when-missing-required-permission "call-llm" tracking-opts)
-   (or (when-let [limit-msg (usage/check-usage-limits!)]
+   (warn-when-missing-request-id "call-llm" tracking-opts)
+   (or (when-let [limit-msg (usage/check-usage-limits! (:request-id tracking-opts))]
          (error-reducible limit-msg "ai_usage_limit_reached"))
        (when-let [missing (missing-required-permission (:required-permission tracking-opts))]
          (error-reducible (format "Permission denied: %s required" missing) "permission_denied"))
@@ -534,12 +780,13 @@
                                      tool-choice)           (assoc :tool_choice tool-choice)
                                 (:session-id tracking-opts) (assoc :prompt-cache-key (:session-id tracking-opts)))
                make-source    (fn []
-                                (eduction (comp (core/tool-executor-xf tools)
+                                (eduction (comp (core/tool-executor-xf (if (= "none" tool-choice) {} tools))
                                                 (core/lite-aisdk-xf)
                                                 (core/stamp-tool-titles-xf tools)
                                                 (report-aisdk-errors-xf tracking-opts)
+                                                (streamed-error-xf provider)
                                                 (report-token-usage-xf tracking-opts)
-                                                (report-tool-usage-xf tracking-opts))
+                                                (report-tool-usage-xf tracking-opts tools))
                                           (stream-fn streaming-opts)))]
            (reify clojure.lang.IReduceInit
              (reduce [_ rf init]
@@ -561,6 +808,64 @@
                      #(reduce rf* init (make-source))
                      (fn [_e] (not @emitted?))))))))))))
 
+(defn- json-schema->malli
+  "Malli equivalent of `json-schema`, for the JSON Schema subset [[core/LLMRequestOpts]] accepts as `:schema`."
+  [{:keys [type properties required additionalProperties items minimum maximum]}]
+  (let [schema (case type
+                 "object"  (into [:map {:closed (false? additionalProperties)}]
+                                 (for [[k v] properties]
+                                   [(keyword k) {:optional (not-any? #{(name k)} required)} (json-schema->malli v)]))
+                 "array"   [:sequential (if items (json-schema->malli items) :any)]
+                 "string"  :string
+                 "integer" :int
+                 "number"  number?
+                 "boolean" :boolean
+                 :any)]
+    (if (or minimum maximum)
+      (cond-> [:and schema]
+        minimum (conj [:>= minimum])
+        maximum (conj [:<= maximum]))
+      schema)))
+
+(defn- structured-output-in-text
+  "JSON matching `json-schema` in the text reply of a model that didn't call the structured-output tool.
+  Tries the whole reply, then each fenced code block in it from the last one back. Nil when none of them matches.
+  Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]])."
+  [parts json-schema]
+  (let [text   (str/join (keep #(when (= :text (:type %)) (:text %)) parts))
+        schema (json-schema->malli json-schema)]
+    (some (fn [candidate]
+            (let [value (try (json/decode-document+kw candidate) (catch Exception _ nil))]
+              (when (mr/validate schema value)
+                (core/stringify-nested-keys value))))
+          (cons text (reverse (map second (re-seq #"(?is)```(?:json)?\s*(.*?)```" text)))))))
+
+(defn- incomplete-structured-output-error
+  "The error for a structured call whose turn stopped early without a usable result.
+
+  Two cases use it: the tool call was cut off, or the turn made no tool call and its text held no JSON that
+  matches the schema.
+
+  Reports `:error-code \"structured-output-incomplete\"` with `:finish-reason` and `:raw-finish-reason` in
+  ex-data, so callers can tell it from a model that simply did not call the tool. It carries no `:status`
+  and no cause, so [[retryable-error?]] is false — a replay would stop at the same ceiling."
+  [parts reason]
+  (ex-info "LLM stopped before completing its structured response"
+           {:parts             parts
+            :error-code        "structured-output-incomplete"
+            :finish-reason     reason
+            :raw-finish-reason (core/parts->raw-finish-reason parts)}))
+
+(defn- no-structured-output-error
+  "The error for a structured call with no tool call and no text JSON that matches the schema.
+
+  When the turn stopped early, this is [[incomplete-structured-output-error]], so the caller sees why.
+  Otherwise the model chose not to call the tool, and the error says so."
+  [parts incomplete-reason]
+  (if incomplete-reason
+    (incomplete-structured-output-error parts incomplete-reason)
+    (ex-info "LLM returned no tool call in structured response" {:parts parts})))
+
 (defn call-llm-structured-with-trace
   "Like [[call-llm-structured]], but returns `{:result <map> :parts [<part>...]}`
   so callers can inspect everything the model emitted — any non-tool text, the
@@ -581,7 +886,8 @@
   provider system prompt, keeping untrusted content in the user channel."
   [provider-and-model messages json-schema temperature max-tokens opts]
   (warn-when-missing-required-permission "call-llm-structured-with-trace" opts)
-  (when-let [limit-msg (usage/check-usage-limits!)]
+  (warn-when-missing-request-id "call-llm-structured-with-trace" opts)
+  (when-let [limit-msg (usage/check-usage-limits! (:request-id opts))]
     (throw (ex-info limit-msg
                     {:type       :metabot/usage-limit-reached
                      :error-code "ai_usage_limit_reached"
@@ -615,28 +921,42 @@
       (with-retries
         tracking-opts
         (fn []
-          (let [parts (into []
-                            (comp (core/aisdk-xf)
-                                  (report-aisdk-errors-xf tracking-opts)
-                                  (report-token-usage-xf tracking-opts))
-                            (stream-fn streaming-opts))
-                result (some (fn [{:keys [type arguments]}]
-                               (when (= type :tool-input)
-                                 arguments))
-                             parts)
-                error  (some (fn [{:keys [type error]}]
-                               (when (= type :error)
-                                 error))
-                             parts)]
+          (let [parts    (into []
+                               (comp (core/aisdk-xf)
+                                     (report-aisdk-errors-xf tracking-opts)
+                                     (streamed-error-xf provider)
+                                     (report-token-usage-xf tracking-opts))
+                               (stream-fn streaming-opts))
+                result   (some (fn [{:keys [type arguments]}]
+                                 (when (= type :tool-input)
+                                   arguments))
+                               parts)
+                error    (some (fn [{:keys [type error]}]
+                                 (when (= type :error)
+                                   error))
+                               parts)
+                unparsed (core/unparsed-arguments result)
+                ;; Only `length` or `content-filter` can turn up here: `"tool-calls"` needs a `:finish`
+                ;; part, which the agent loop emits and this single-shot path never runs.
+                incomplete-reason (core/parts->incomplete-finish-reason parts)
+                ;; Only malformed JSON can be a cut-off tool call. A non-object reply parsed in full.
+                malformed?        (contains? unparsed :raw-arguments)]
             (cond
-              ;; The tool call's JSON failed to parse; `parse-tool-arguments` returned the
-              ;; `{:_raw_arguments ...}` sentinel. Reject it as invalid rather than handing a
-              ;; bogus map back to the caller as if it were a valid structured result.
-              (and (map? result) (contains? result :_raw_arguments))
-              (throw (ex-info "LLM returned malformed JSON in its structured tool call"
-                              {:parts         parts
-                               :error-code    "structured-output-invalid"
-                               :raw-arguments (:_raw_arguments result)}))
+              ;; A tool call cut off mid-JSON is not a model emitting bad JSON — the turn ran out of
+              ;; room — so report why it stopped. Only `length` reroutes this branch: a content filter
+              ;; ends the turn without truncating the JSON it already sent.
+              (and malformed? (= incomplete-reason "length"))
+              (throw (incomplete-structured-output-error parts incomplete-reason))
+
+              ;; The tool call's arguments were malformed JSON or valid JSON that isn't an object. Reject them
+              ;; rather than handing the parse sentinel back to the caller as if it were a structured result.
+              unparsed
+              (throw (ex-info (if malformed?
+                                "LLM returned malformed JSON in its structured tool call"
+                                "LLM returned a JSON value that is not an object in its structured tool call")
+                              (merge {:parts      parts
+                                      :error-code "structured-output-invalid"}
+                                     unparsed)))
 
               result
               {:result result :parts parts}
@@ -648,9 +968,19 @@
               (throw (ex-info (or (:message error) "LLM stream returned an error")
                               {:parts parts :error error :error-code "llm-stream-error"}))
 
+              ;; No tool call. Use JSON from the text when it matches the schema, also when the turn
+              ;; stopped early: JSON that the model completed before the stop, in the whole reply or in
+              ;; a fenced block, is usable.
               :else
-              (throw (ex-info "LLM returned no tool call in structured response"
-                              {:parts parts})))))))))
+              (if-let [output (structured-output-in-text parts json-schema)]
+                (do (log/info "LLM answered in text instead of calling the structured-output tool"
+                              {:provider          provider
+                               :model             model
+                               :tag               (:tag opts)
+                               :finish-reason     incomplete-reason
+                               :raw-finish-reason (core/parts->raw-finish-reason parts)})
+                    {:result output :parts parts})
+                (throw (no-structured-output-error parts incomplete-reason))))))))))
 
 (defn call-llm-structured
   "Make an LLM call that returns structured JSON output.
@@ -671,8 +1001,12 @@
                     tracking fields and [[call-llm-structured-with-trace]] for
                     `:required-permission`.
 
-  Returns the parsed JSON map from the forced tool call. For access to the
-  full streamed trace (non-tool text), see
+  Returns the parsed JSON map from the forced tool call. When the model answers
+  in text instead, the JSON in that text is returned if it matches `json-schema`.
+  This is also true after an early stop, but not when the stop truncated the JSON
+  of a tool call. That case, and an early stop with no matching JSON, throw
+  `structured-output-incomplete`.
+  For access to the full streamed trace (non-tool text), see
   [[call-llm-structured-with-trace]]."
   [provider-and-model messages json-schema temperature max-tokens opts]
   (:result (call-llm-structured-with-trace

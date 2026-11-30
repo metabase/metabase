@@ -6,6 +6,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.registry :as registry]
+   [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.parameters :as parameters]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.custom-values :as custom-values]
@@ -23,9 +24,8 @@
 
 (defn- call-params
   "Invoke get_parameter_values through the registry — the same seam the JSON-RPC route uses, so
-   scope gating and argument validation are exercised. `token-scopes` of nil means an internal
-   caller, which satisfies every scope check."
-  ([args] (call-params nil args))
+   scope gating and argument validation are exercised. The 1-arity holds every MCP scope."
+  ([args] (call-params v2.tu/all-scopes args))
   ([token-scopes args]
    (registry/call-tool token-scopes "test-session" "get_parameter_values" args)))
 
@@ -40,16 +40,16 @@
     (throw (ex-info (str "get_parameter_values returned a tool-level error: "
                          (-> result :content first :text))
                     {:result result})))
-  (-> result :content first :text))
+  (-> result :content first :text v2.tu/strip-data-boundary))
 
 (defn- params-text
-  ([args] (params-text nil args))
+  ([args] (params-text v2.tu/all-scopes args))
   ([token-scopes args] (success-text (call-params token-scopes args))))
 
 (defn- params-result
   "The decoded JSON payload of a successful call — the first line of the text block, since a
    steering line may follow it."
-  ([args] (params-result nil args))
+  ([args] (params-result v2.tu/all-scopes args))
   ([token-scopes args]
    (-> (params-text token-scopes args) str/split-lines first json/decode+kw)))
 
@@ -57,7 +57,7 @@
   "The error text of a rejected call, registry-level (scope, argument validation) and tool-level
    (teaching error) alike. Throws when the call succeeded, so a passing call can never satisfy an
    error assertion."
-  ([args] (params-error nil args))
+  ([args] (params-error v2.tu/all-scopes args))
   ([token-scopes args]
    (let [{:keys [result error]} (call-params token-scopes args)]
      (cond
@@ -141,7 +141,7 @@
                                                                                  :display-name "Name"
                                                                                  :id           "_CARD_NAME_"
                                                                                  :type         :dimension
-                                                                                 :dimension    [:field (mt/id :categories :name) nil]
+                                                                                 :field-id     (mt/id :categories :name)
                                                                                  :widget-type  :string/=}}}}}]
     (f {:dashboard   dashboard
         :native-card native-card})))
@@ -464,8 +464,7 @@
   "The description a client sees for one argument, dug out of the published inputSchema rather than
    the Malli source — that string is what reaches the model."
   [arg]
-  (->> (get-in (tool-manifest-entry) [:inputSchema :properties arg :oneOf])
-       (some :description)))
+  (get-in (tool-manifest-entry) [:inputSchema :properties arg :description]))
 
 (deftest offset-description-test
   (testing "GHY-4141: the offset description names the source cap and points at query — an agent paging
@@ -771,7 +770,7 @@
                                                                        :display-name "Name"
                                                                        :id           "_PN_"
                                                                        :type         :dimension
-                                                                       :dimension    [:field (mt/id :people :name) nil]
+                                                                       :field-id     (mt/id :people :name)
                                                                        :widget-type  :string/=}}}}}]
       (mt/with-test-user :rasta
         (f card-id)))))

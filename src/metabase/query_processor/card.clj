@@ -54,6 +54,11 @@
            (assoc strategy :avg-execution-ms (or et 0)))
     strategy))
 
+(defn card-cache-strategy
+  "The cache strategy for running `query`, a query of `card`, on the dashboard with `dashboard-id` (nil for none)."
+  [card dashboard-id query]
+  (enrich-strategy (cache-strategy card dashboard-id) query))
+
 (mu/defn- explict-stage-references :- [:set :int]
   [parameters :- [:maybe ::parameters.schema/parameters]]
   (into #{}
@@ -126,12 +131,12 @@
                                                     :parameters  (not-empty (cond-> parameters
                                                                               filter-stage-added? add-stage-to-temporal-unit-parameters))
                                                     :middleware  (not-empty middleware)))
-          cs                      (-> (cache-strategy card (:dashboard-id ids))
-                                      (enrich-strategy query))]
+          cs                      (card-cache-strategy card (:dashboard-id ids) query)]
       (-> query
           (assoc :cache-strategy cs)
           (->> (lib/normalize ::lib.schema/query))))))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *allow-arbitrary-mbql-parameters*
   "In 0.41.0+ you can no longer add arbitrary `:parameters` to a query for a saved question -- only parameters for
   template tags that are part of a /native/ query may be supplied (only native queries can have template tags); the
@@ -282,7 +287,8 @@
                                                             (pr-str parameter-name))
                                                        {:type               qp.error-type/invalid-parameter
                                                         :invalid-parameter  request-parameter
-                                                        :allowed-parameters (keys template-tags)})))]
+                                                        :allowed-parameters (keys template-tags)
+                                                        :response/keys      #{:invalid-parameter :allowed-parameters}})))]
           ;; now make sure the type agrees as well
           (check-allowed-parameter-value-type parameter-name matching-widget-type (:type request-parameter)))))))
 
@@ -433,7 +439,11 @@
                         (assoc :viz-settings merged-viz)
                         (update :middleware (fn [middleware]
                                               (merge
-                                               {:js-int-to-string? true, :ignore-cached-results? ignore-cache}
+                                               {:js-int-to-string?      true
+                                                :ignore-cached-results? ignore-cache
+                                                ;; a visualizer dashcard renders as its own display, not the card's
+                                                :display                (or (some-> dash-viz :visualization :display keyword)
+                                                                            (:display card))}
                                                middleware))))
         info        (cond-> {:executed-by            api/*current-user-id*
                              :context                context

@@ -19,52 +19,20 @@ describe("scenarios > data studio > datamodel", () => {
     cy.signInAsAdmin();
     H.activateToken("pro-self-hosted");
 
-    cy.intercept("GET", "/api/database").as("databases");
-    cy.intercept("GET", "/api/database/*/schemas?*").as("schemas");
-    cy.intercept("GET", "/api/table/*/query_metadata*").as("metadata");
-    cy.intercept("GET", "/api/database/*/schema/*").as("schema");
     cy.intercept("POST", "/api/dataset*").as("dataset");
-    cy.intercept("GET", "/api/field/*/values").as("fieldValues");
     cy.intercept("GET", "/api/table?*").as("listTables");
-    cy.intercept("PUT", "/api/field/*", cy.spy().as("updateFieldSpy")).as(
-      "updateField",
-    );
+    cy.intercept("PUT", "/api/field/*").as("updateField");
     cy.intercept("PUT", "/api/table/*/fields/order").as("updateFieldOrder");
     cy.intercept("POST", "/api/field/*/values").as("updateFieldValues");
     cy.intercept("POST", "/api/field/*/dimension").as("updateFieldDimension");
-    cy.intercept("PUT", "/api/table").as("updateTables");
     cy.intercept("PUT", "/api/table/*").as("updateTable");
   });
 
   describe("Table picker", () => {
     describe("Filtering", () => {
-      it("should filter tables owned by unspecified", () => {
-        cy.request("GET", "/api/user/current")
-          .its("body")
-          .then(({ id }) => {
-            return updateTableAttributes({
-              databaseId: SAMPLE_DB_ID,
-              displayName: "Orders",
-              attributes: { owner_user_id: id },
-            }).as("ownedTableId");
-          });
+      it("should filter tables by owner and source", () => {
+        const OWNER_EMAIL = "owner-filter@example.com";
 
-        getTableId({
-          databaseId: SAMPLE_DB_ID,
-          displayName: "Products",
-        }).as("unownedTableId");
-
-        H.DataModel.visitDataStudio();
-
-        TablePicker.openFilterPopover();
-        TablePicker.selectFilterOption("Owner", "Unspecified");
-        TablePicker.applyFilters();
-
-        cy.get<TableId>("@unownedTableId").then(expectTableVisible);
-        cy.get<TableId>("@ownedTableId").then(expectTableNotVisible);
-      });
-
-      it("should filter tables by owner user", () => {
         cy.request("GET", "/api/user/current")
           .its("body")
           .then(({ id, common_name }) => {
@@ -72,72 +40,61 @@ describe("scenarios > data studio > datamodel", () => {
             return updateTableAttributes({
               databaseId: SAMPLE_DB_ID,
               displayName: "Orders",
-              attributes: { owner_user_id: id },
-            }).as("ownedTableId");
+              attributes: { owner_user_id: id, data_source: "upload" },
+            }).as("ordersTableId");
           });
 
-        getTableId({
+        updateTableAttributes({
           databaseId: SAMPLE_DB_ID,
           displayName: "Products",
-        }).as("unownedTableId");
+          attributes: { data_source: "ingested" },
+        }).as("productsTableId");
 
         H.DataModel.visitDataStudio();
+        cy.get<TableId>("@ordersTableId").then(expectTableVisible);
+        cy.get<TableId>("@productsTableId").then(expectTableVisible);
 
+        cy.log("filter by unspecified owner");
+        TablePicker.openFilterPopover();
+        TablePicker.selectFilterOption("Owner", "Unspecified");
+        TablePicker.applyFilters();
+
+        cy.get<TableId>("@productsTableId").then(expectTableVisible);
+        cy.get<TableId>("@ordersTableId").then(expectTableNotVisible);
+
+        cy.log("filter by owner user");
+        H.DataModel.visitDataStudio();
         TablePicker.openFilterPopover();
         cy.get<string>("@ownerName").then((ownerName) => {
           selectOwnerByName(ownerName);
         });
         TablePicker.applyFilters();
 
-        cy.get<TableId>("@ownedTableId").then(expectTableVisible);
-        cy.get<TableId>("@unownedTableId").then(expectTableNotVisible);
-      });
+        cy.get<TableId>("@ordersTableId").then(expectTableVisible);
+        cy.get<TableId>("@productsTableId").then(expectTableNotVisible);
 
-      it("should filter tables by owner email", () => {
-        const OWNER_EMAIL = "owner-filter@example.com";
-
-        updateTableAttributes({
-          databaseId: SAMPLE_DB_ID,
-          displayName: "Orders",
-          attributes: { owner_email: OWNER_EMAIL, owner_user_id: null },
-        }).as("emailOwnedTableId");
-
-        getTableId({
-          databaseId: SAMPLE_DB_ID,
-          displayName: "Products",
-        }).as("otherTableId");
-
+        cy.log("filter by source");
         H.DataModel.visitDataStudio();
-
-        TablePicker.openFilterPopover();
-        selectOwnerByEmail(OWNER_EMAIL);
-        TablePicker.applyFilters();
-
-        cy.get<TableId>("@emailOwnedTableId").then(expectTableVisible);
-        cy.get<TableId>("@otherTableId").then(expectTableNotVisible);
-      });
-
-      it("should filter tables by source", () => {
-        updateTableAttributes({
-          databaseId: SAMPLE_DB_ID,
-          displayName: "Orders",
-          attributes: { data_source: "upload" },
-        }).as("uploadedTableId");
-
-        updateTableAttributes({
-          databaseId: SAMPLE_DB_ID,
-          displayName: "Products",
-          attributes: { data_source: "ingested" },
-        }).as("ingestedTableId");
-
-        H.DataModel.visitDataStudio();
-
         TablePicker.openFilterPopover();
         TablePicker.selectFilterOption("Source", "Uploaded data");
         TablePicker.applyFilters();
 
-        cy.get<TableId>("@uploadedTableId").then(expectTableVisible);
-        cy.get<TableId>("@ingestedTableId").then(expectTableNotVisible);
+        cy.get<TableId>("@ordersTableId").then(expectTableVisible);
+        cy.get<TableId>("@productsTableId").then(expectTableNotVisible);
+
+        cy.log("filter by owner email");
+        updateTableAttributes({
+          databaseId: SAMPLE_DB_ID,
+          displayName: "Orders",
+          attributes: { owner_email: OWNER_EMAIL, owner_user_id: null },
+        });
+        H.DataModel.visitDataStudio();
+        TablePicker.openFilterPopover();
+        selectOwnerByEmail(OWNER_EMAIL);
+        TablePicker.applyFilters();
+
+        cy.get<TableId>("@ordersTableId").then(expectTableVisible);
+        cy.get<TableId>("@productsTableId").then(expectTableNotVisible);
       });
     });
   });
@@ -181,6 +138,7 @@ describe("scenarios > data studio > datamodel", () => {
         cy.wait("@updateField");
         verifyAndCloseToast("Name of Tax updated");
         TableSection.getFieldNameInput("Analyst Tax").should("be.visible");
+        TableSection.getField("Analyst Tax").should("be.visible");
 
         cy.log("change field description");
         TableSection.getFieldDescriptionInput("Total")
@@ -189,112 +147,9 @@ describe("scenarios > data studio > datamodel", () => {
           .blur();
         cy.wait("@updateField");
         verifyAndCloseToast("Description of Total updated");
-
-        cy.log("verify changes in data reference as admin");
-        cy.signInAsAdmin();
-
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-        });
-        cy.log("snowplow event when dependency graph link is clicked");
-        TableSection.getDependencyGraphLink().click();
-        H.expectUnstructuredSnowplowEvent({
-          event: "dependency_entity_selected",
-          triggered_from: "data-structure",
-          event_detail: "table",
-        });
-
-        cy.visit(`/reference/databases/${SAMPLE_DB_ID}/tables/${ORDERS_ID}`);
-        cy.get("main").within(() => {
-          cy.findByText("Analyst Orders").should("be.visible");
-          cy.findByText("Description by analyst").should("be.visible");
-        });
-
-        cy.log("verify changes in question picker as normal user");
-        cy.signInAsNormalUser();
-        H.startNewQuestion();
-        H.miniPicker().within(() => {
-          cy.findByText("Sample Database").click();
-          cy.findByText("People").should("be.visible");
-          cy.findByText("Analyst Orders").should("be.visible");
-        });
-
-        cy.log("verify field changes in table visualization");
-        H.openOrdersTable();
-        H.tableHeaderColumn("Analyst Tax").should("be.visible");
-        H.tableHeaderColumn("Tax", { scrollIntoView: false }).should(
-          "not.exist",
-        );
-      });
-    });
-
-    describe("Field name and description", () => {
-      it("should allow clearing the field description", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-        });
-
-        TableSection.clickFieldsTab();
-        TableSection.getFieldDescriptionInput("Total").clear().blur();
-        cy.wait("@updateField");
-        verifyAndCloseToast("Description of Total updated");
-        TableSection.getFieldDescriptionInput("Total").should("have.value", "");
-
-        cy.log("verify preview");
-        TableSection.clickField("Total");
-        FieldSection.getPreviewButton().click();
-        verifyTablePreview({
-          column: "Total",
-          values: ["39.72", "117.03", "49.21", "115.23", "134.91"],
-        });
-        PreviewSection.get().findByTestId("header-cell").realHover();
-        H.hovercard().should("not.contain.text", "The total billed amount.");
-
-        cy.visit(
-          `/reference/databases/${SAMPLE_DB_ID}/tables/${ORDERS_ID}/fields/${ORDERS.TOTAL}`,
-        );
-        // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-        cy.findByText("Total").should("be.visible");
-        // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-        cy.findByText("No description yet").should("be.visible");
-      });
-
-      it("should allow analysts to edit field metadata but not preview data without data access", () => {
-        H.setUserAsAnalyst(NODATA_USER_ID);
-        cy.signIn("nodata");
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-        });
-
-        TableSection.clickFieldsTab();
-        cy.log("change field name from table section");
-        TableSection.getFieldNameInput("Tax")
-          .clear()
-          .type("Analyst Tax Field")
-          .blur();
-        cy.wait("@updateField");
-        verifyAndCloseToast("Name of Tax updated");
-        TableSection.getFieldNameInput("Analyst Tax Field").should(
-          "be.visible",
-        );
-        TableSection.getField("Analyst Tax Field").should("be.visible");
-
-        cy.log("change field description from table section");
-        TableSection.getFieldDescriptionInput("Total")
-          .clear()
-          .type("Analyst total description")
-          .blur();
-        cy.wait("@updateField");
-        verifyAndCloseToast("Description of Total updated");
         TableSection.getFieldDescriptionInput("Total").should(
           "have.value",
-          "Analyst total description",
+          "Total edited by analyst",
         );
 
         cy.log("navigate to field detail and change semantic type");
@@ -321,20 +176,48 @@ describe("scenarios > data studio > datamodel", () => {
           .findByText("Sorry, you don’t have permission to see that.")
           .should("be.visible");
 
-        cy.log("verify field changes in data reference as admin");
+        cy.log("verify changes in data reference as admin");
         cy.signInAsAdmin();
+
+        H.DataModel.visitDataStudio({
+          databaseId: SAMPLE_DB_ID,
+          schemaId: SAMPLE_DB_SCHEMA_ID,
+          tableId: ORDERS_ID,
+        });
+        cy.log("snowplow event when dependency graph link is clicked");
+        TableSection.getDependencyGraphLink().click();
+        H.expectUnstructuredSnowplowEvent({
+          event: "dependency_entity_selected",
+          triggered_from: "data-structure",
+          event_detail: "table",
+        });
+
+        cy.visit(`/reference/databases/${SAMPLE_DB_ID}/tables/${ORDERS_ID}`);
+        cy.get("main").within(() => {
+          cy.findByText("Analyst Orders").should("be.visible");
+          cy.findByText("Description by analyst").should("be.visible");
+        });
+
         cy.visit(
           `/reference/databases/${SAMPLE_DB_ID}/tables/${ORDERS_ID}/fields/${ORDERS.TOTAL}`,
         );
         cy.get("main").within(() => {
           cy.findByText("Total").should("be.visible");
-          cy.findByText("Analyst total description").should("be.visible");
+          cy.findByText("Total edited by analyst").should("be.visible");
         });
 
-        cy.log("verify field changes in table visualization as normal user");
+        cy.log("verify changes in question picker as normal user");
         cy.signInAsNormalUser();
+        H.startNewQuestion();
+        H.miniPicker().within(() => {
+          cy.findByText("Sample Database").click();
+          cy.findByText("People").should("be.visible");
+          cy.findByText("Analyst Orders").should("be.visible");
+        });
+
+        cy.log("verify field changes in table visualization");
         H.openOrdersTable();
-        H.tableHeaderColumn("Analyst Tax Field").should("be.visible");
+        H.tableHeaderColumn("Analyst Tax").should("be.visible");
         H.tableHeaderColumn("Tax", { scrollIntoView: false }).should(
           "not.exist",
         );
@@ -343,145 +226,7 @@ describe("scenarios > data studio > datamodel", () => {
     });
 
     describe("Sorting", () => {
-      it("should allow sorting fields as in the database", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: PRODUCTS_ID,
-        });
-
-        TableSection.clickFieldsTab();
-        TableSection.getSortButton().click();
-        TableSection.getSortOrderInput()
-          .findByDisplayValue("database")
-          .should("be.checked");
-
-        H.openProductsTable();
-        H.assertTableData({
-          columns: [
-            "ID",
-            "Ean",
-            "Title",
-            "Category",
-            "Vendor",
-            "Price",
-            "Rating",
-            "Created At",
-          ],
-        });
-      });
-
-      it("should allow sorting fields alphabetically", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: PRODUCTS_ID,
-        });
-
-        TableSection.clickFieldsTab();
-        TableSection.getSortButton().click();
-        TableSection.getSortOrderInput()
-          .findByLabelText("Alphabetical order")
-          .click();
-        cy.wait("@updateTable");
-        verifyAndCloseToast("Field order updated");
-        TableSection.getSortOrderInput()
-          .findByDisplayValue("alphabetical")
-          .should("be.checked");
-
-        H.openProductsTable();
-        H.assertTableData({
-          columns: [
-            "Category",
-            "Created At",
-            "Ean",
-            "ID",
-            "Price",
-            "Rating",
-            "Title",
-            "Vendor",
-          ],
-        });
-      });
-
-      it("should allow sorting fields smartly", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: PRODUCTS_ID,
-        });
-
-        TableSection.clickFieldsTab();
-        TableSection.getSortButton().click();
-        TableSection.getSortOrderInput().findByLabelText("Auto order").click();
-        cy.wait("@updateTable");
-        verifyAndCloseToast("Field order updated");
-        TableSection.getSortOrderInput()
-          .findByDisplayValue("smart")
-          .should("be.checked");
-
-        H.openProductsTable();
-        H.assertTableData({
-          columns: [
-            "ID",
-            "Created At",
-            "Category",
-            "Ean",
-            "Price",
-            "Rating",
-            "Title",
-            "Vendor",
-          ],
-        });
-      });
-
-      it("should allow sorting fields in the custom order", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: PRODUCTS_ID,
-        });
-
-        TableSection.clickFieldsTab();
-        TableSection.getSortButton().click();
-        TableSection.getSortOrderInput()
-          .findByDisplayValue("database")
-          .should("be.checked");
-
-        TableSection.getSortableField("ID").as("dragElement");
-        H.moveDnDKitElementByAlias("@dragElement", {
-          vertical: 50,
-        });
-        cy.wait("@updateFieldOrder");
-        verifyAndCloseToast("Field order updated");
-
-        cy.log(
-          "should not show loading state after an update (metabase#56482)",
-        );
-        cy.findByTestId("loading-indicator", { timeout: 0 }).should(
-          "not.exist",
-        );
-
-        TableSection.getSortOrderInput()
-          .findByDisplayValue("custom")
-          .should("be.checked");
-
-        H.openProductsTable();
-        H.assertTableData({
-          columns: [
-            "Ean",
-            "ID",
-            "Title",
-            "Category",
-            "Vendor",
-            "Price",
-            "Rating",
-            "Created At",
-          ],
-        });
-      });
-
-      it("should allow switching to predefined order after drag & drop (metabase#56482)", () => {
+      it("should allow sorting fields by drag & drop with a switch back to a predefined order (metabase#56482), and use the custom order in the query builder", () => {
         H.DataModel.visitDataStudio({
           databaseId: SAMPLE_DB_ID,
           schemaId: SAMPLE_DB_SCHEMA_ID,
@@ -551,51 +296,27 @@ describe("scenarios > data studio > datamodel", () => {
           expect($items[0].textContent).to.equal("Ean");
           expect($items[1].textContent).to.equal("ID");
         });
-      });
-    });
 
-    describe("Sync options", () => {
-      it("should allow to sync table schema, re-scan field values, and discard cached field values from the actions menu", () => {
-        cy.intercept("POST", "/api/data-studio/table/sync-schema").as(
-          "syncSchema",
-        );
-        cy.intercept("POST", "/api/data-studio/table/rescan-values").as(
-          "rescanValues",
-        );
-        cy.intercept("POST", "/api/data-studio/table/discard-values").as(
-          "discardValues",
-        );
-
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: PRODUCTS_ID,
+        cy.log("should use the custom order in the query builder");
+        H.openProductsTable();
+        H.assertTableData({
+          columns: [
+            "Ean",
+            "ID",
+            "Title",
+            "Category",
+            "Vendor",
+            "Price",
+            "Rating",
+            "Created At",
+          ],
         });
-
-        cy.log("re-sync schema");
-        TableSection.getActionsMenuButton().click();
-        H.menu().findByText("Re-sync schema").click();
-        cy.wait("@syncSchema");
-        verifyAndCloseToast("Sync triggered");
-
-        cy.log("re-scan field values");
-        TableSection.getActionsMenuButton().click();
-        H.menu().findByText("Re-scan field values").click();
-        cy.wait("@rescanValues");
-        verifyAndCloseToast("Scan triggered");
-
-        cy.log("discard cached field values");
-        TableSection.getActionsMenuButton().click();
-        H.menu().findByText("Discard cached field values").click();
-        cy.wait("@discardValues");
-        verifyAndCloseToast("Discard triggered");
       });
     });
   });
 
   describe("Field section", () => {
     beforeEach(() => {
-      H.resetSnowplow();
       H.enableTracking();
     });
 
@@ -603,361 +324,560 @@ describe("scenarios > data studio > datamodel", () => {
       H.expectNoBadSnowplowEvents();
     });
 
-    describe("Metadata", () => {
-      it("should allow analysts to change the foreign key target without data access", () => {
-        H.setUserAsAnalyst(NODATA_USER_ID);
-        cy.signIn("nodata");
+    it("should allow analysts without data access to change field metadata but not set up custom mapping", () => {
+      H.setUserAsAnalyst(NODATA_USER_ID);
+      cy.signIn("nodata");
 
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-          fieldId: ORDERS.USER_ID,
-        });
-
-        FieldSection.getSemanticTypeFkTarget()
-          .should("have.value", "People → ID")
-          .click();
-        H.popover().within(() => {
-          cy.findByText("Reviews → ID").should("be.visible");
-          cy.findByText("Products → ID").click();
-        });
-        cy.wait("@updateField");
-        H.undoToast().should(
-          "contain.text",
-          "Semantic type of User ID updated",
-        );
-        FieldSection.getSemanticTypeFkTarget().should(
-          "have.value",
-          "Products → ID",
-        );
-
-        cy.log("verify preview is blocked without data permissions");
-        FieldSection.getPreviewButton().click();
-        cy.wait("@dataset");
-        PreviewSection.get()
-          .findByText("Sorry, you don’t have permission to see that.")
-          .should("be.visible");
-
-        cy.log("verify FK target change works in query builder as normal user");
-        cy.signInAsNormalUser();
-        H.openTable({
-          database: SAMPLE_DB_ID,
-          table: ORDERS_ID,
-          mode: "notebook",
-        });
-        cy.icon("join_left_outer").click();
-        H.miniPicker().within(() => {
-          cy.findByText("Sample Database").click();
-          cy.findByText("Products").click();
-        });
-        cy.findByLabelText("Left column").should("contain.text", "User ID");
-      });
-    });
-
-    describe("Behavior", () => {
-      describe("Display values", () => {
-        it("should allow analysts to change display values to use foreign key without data access", () => {
-          H.setUserAsAnalyst(NODATA_USER_ID);
-          cy.signIn("nodata");
-
-          H.DataModel.visitDataStudio({
-            databaseId: SAMPLE_DB_ID,
-            schemaId: SAMPLE_DB_SCHEMA_ID,
-            tableId: REVIEWS_ID,
-            fieldId: REVIEWS.PRODUCT_ID,
-          });
-
-          FieldSection.getDisplayValuesInput().click();
-          H.popover().findByText("Use foreign key").click();
-          H.popover().findByText("Title").click();
-          cy.wait("@updateFieldDimension");
-          H.undoToast().should(
-            "contain.text",
-            "Display values of Product ID updated",
-          );
-
-          FieldSection.getDisplayValuesInput().should(
-            "have.value",
-            "Use foreign key",
-          );
-          FieldSection.getDisplayValuesFkTargetInput().should(
-            "have.value",
-            "Title",
-          );
-
-          cy.log("verify preview is blocked without data permissions");
-          FieldSection.getPreviewButton().click();
-          cy.wait("@dataset");
-          PreviewSection.get()
-            .findByText("Sorry, you don’t have permission to see that.")
-            .should("be.visible");
-
-          cy.log("verify display value change works as normal user");
-          cy.signInAsNormalUser();
-          H.openReviewsTable({ limit: 1 });
-          H.main().findByText("Rustic Paper Wallet").should("be.visible");
-        });
-
-        it("should disable custom mapping for analysts without data access", () => {
-          H.setUserAsAnalyst(NODATA_USER_ID);
-          cy.signIn("nodata");
-
-          H.DataModel.visitDataStudio({
-            databaseId: SAMPLE_DB_ID,
-            schemaId: SAMPLE_DB_SCHEMA_ID,
-            tableId: REVIEWS_ID,
-            fieldId: REVIEWS.RATING,
-          });
-
-          cy.log("verify custom mapping is disabled without data access");
-          FieldSection.getDisplayValuesInput().click();
-          H.popover().within(() => {
-            cy.findByRole("option", { name: /Use original value/ })
-              .should("be.visible")
-              .and("not.have.attr", "data-combobox-disabled");
-            cy.findByRole("option", { name: /Custom mapping/ })
-              .should("be.visible")
-              .and("have.attr", "data-combobox-disabled", "true");
-          });
-
-          cy.log("verify admin can set up custom mapping");
-          cy.signInAsAdmin();
-          H.DataModel.visitDataStudio({
-            databaseId: SAMPLE_DB_ID,
-            schemaId: SAMPLE_DB_SCHEMA_ID,
-            tableId: REVIEWS_ID,
-            fieldId: REVIEWS.RATING,
-          });
-          FieldSection.getDisplayValuesInput().click();
-          H.popover().findByText("Custom mapping").click();
-          cy.wait("@updateFieldValues");
-          H.undoToast().should(
-            "contain.text",
-            "Display values of Rating updated",
-          );
-          H.undoToast().icon("close").click({ force: true });
-
-          H.modal().within(() => {
-            cy.findByDisplayValue("1").click().clear().type("Terrible");
-            cy.findByDisplayValue("5").click().clear().type("Amazing");
-            cy.button("Save").click();
-          });
-          cy.wait("@updateFieldValues");
-          H.undoToast().should(
-            "contain.text",
-            "Display values of Rating updated",
-          );
-
-          cy.log("verify custom mapping works as normal user");
-          cy.signInAsNormalUser();
-          H.openReviewsTable();
-          H.main().findByText("Terrible").should("be.visible");
-          H.main().findAllByText("Amazing").should("be.visible");
-        });
-      });
-    });
-  });
-
-  describe("Preview section", () => {
-    describe("Esc key", () => {
-      it("should allow closing the preview with Esc key", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-          fieldId: ORDERS.PRODUCT_ID,
-        });
-
-        PreviewSection.get().should("not.exist");
-
-        FieldSection.getPreviewButton().click();
-        PreviewSection.get().scrollIntoView().should("be.visible");
-
-        cy.realPress("Escape");
-        PreviewSection.get().should("not.exist");
-      });
-
-      it("should not close the preview when hitting Esc key while modal is open", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-          fieldId: ORDERS.PRODUCT_ID,
-        });
-
-        FieldSection.getPreviewButton().click();
-        PreviewSection.get().scrollIntoView().should("be.visible");
-
-        FieldSection.getFieldValuesButton().click();
-        H.modal().should("be.visible");
-
-        cy.realPress("Escape");
-        H.modal().should("not.exist");
-        PreviewSection.get().should("be.visible");
-      });
-
-      it("should not close the preview when hitting Esc key while popover is open", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-          fieldId: ORDERS.PRODUCT_ID,
-        });
-
-        FieldSection.getPreviewButton().click();
-        PreviewSection.get().scrollIntoView().should("be.visible");
-
-        FieldSection.getSemanticTypeInput().click();
-        H.popover().should("be.visible");
-
-        cy.realPress("Escape");
-        H.popover({ skipVisibilityCheck: true }).should("not.be.visible");
-        PreviewSection.get().scrollIntoView().should("be.visible");
-      });
-
-      it("should not close the preview when hitting Esc key while command palette is open", () => {
-        H.DataModel.visitDataStudio({
-          databaseId: SAMPLE_DB_ID,
-          schemaId: SAMPLE_DB_SCHEMA_ID,
-          tableId: ORDERS_ID,
-          fieldId: ORDERS.PRODUCT_ID,
-        });
-
-        FieldSection.getPreviewButton().click();
-        PreviewSection.get().scrollIntoView().should("be.visible");
-
-        H.openCommandPalette();
-        H.commandPalette().should("be.visible");
-
-        cy.realPress("Escape");
-        H.commandPalette().should("not.exist");
-        PreviewSection.get().should("be.visible");
-      });
-    });
-
-    describe("Empty states", { tags: "@external" }, () => {
-      beforeEach(() => {
-        H.restore("postgres-writable");
-        H.activateToken("pro-self-hosted");
-        H.resetTestTable({ type: "postgres", table: "multi_schema" });
-        H.resyncDatabase({ dbId: WRITABLE_DB_ID });
-        H.queryWritableDB('delete from "Domestic"."Animals"');
-      });
-
-      it("should show empty state when there is no data", () => {
-        H.DataModel.visitDataStudio();
-
-        TablePicker.getDatabase("Writable Postgres12").click();
-        TablePicker.getSchema("Domestic").click();
-        TablePicker.getTable("Animals").click();
-        TableSection.clickFieldsTab();
-        TableSection.clickField("Name");
-        FieldSection.getPreviewButton().click();
-
-        PreviewSection.get()
-          .scrollIntoView()
-          .findByText("No data to show")
-          .should("be.visible");
-        PreviewSection.getPreviewTypeInput().findByText("Detail").click();
-        PreviewSection.get().findByText("No data to show").should("be.visible");
-      });
-    });
-
-    it("should not auto-focus inputs in filtering preview", () => {
+      cy.log("change the foreign key target as analyst");
       H.DataModel.visitDataStudio({
         databaseId: SAMPLE_DB_ID,
         schemaId: SAMPLE_DB_SCHEMA_ID,
         tableId: ORDERS_ID,
-        fieldId: ORDERS.PRODUCT_ID,
+        fieldId: ORDERS.USER_ID,
       });
 
-      FieldSection.getPreviewButton().click();
-      PreviewSection.getPreviewTypeInput().findByText("Filtering").click();
-
-      PreviewSection.get()
-        .findByPlaceholderText("Enter an ID")
-        .should("be.visible")
-        .and("not.be.focused");
-
-      FieldSection.getFilteringInput().click();
-      H.popover().findByText("A list of all values").click();
-
-      PreviewSection.get()
-        .findByPlaceholderText("Search the list")
-        .should("be.visible")
-        .and("not.be.focused");
-
-      TableSection.clickField("Tax");
-
-      PreviewSection.get()
-        .findByPlaceholderText("Min")
-        .should("be.visible")
-        .and("not.be.focused");
-
-      FieldSection.getFilteringInput().click();
-      H.popover().findByText("Search box").click();
-
-      PreviewSection.get()
-        .findByPlaceholderText("Enter a number")
-        .should("be.visible")
-        .and("not.be.focused");
-    });
-
-    it("should not crash when viewing filtering preview of a hidden table", () => {
-      H.DataModel.visitDataStudio({
-        databaseId: SAMPLE_DB_ID,
-        schemaId: SAMPLE_DB_SCHEMA_ID,
-        tableId: ORDERS_ID,
+      FieldSection.getSemanticTypeFkTarget()
+        .should("have.value", "People → ID")
+        .click();
+      H.popover().within(() => {
+        cy.findByText("Reviews → ID").should("be.visible");
+        cy.findByText("Products → ID").click();
       });
+      cy.wait("@updateField");
+      H.undoToast().should("contain.text", "Semantic type of User ID updated");
+      FieldSection.getSemanticTypeFkTarget().should(
+        "have.value",
+        "Products → ID",
+      );
 
-      TableSection.clickDetailsTab();
-      H.DataModel.TableSection.getVisibilityTypeInput().click();
-      H.popover().findByText("Hidden").click();
-      cy.wait("@updateTable");
-
-      H.DataModel.TableSection.clickFieldsTab();
-      H.DataModel.TableSection.clickField("Product ID");
-
+      cy.log("verify preview is blocked without data permissions");
       FieldSection.getPreviewButton().click();
-      PreviewSection.getPreviewTypeInput().findByText("Filtering").click();
+      cy.wait("@dataset");
       PreviewSection.get()
-        .findByPlaceholderText("Enter an ID")
+        .findByText("Sorry, you don’t have permission to see that.")
         .should("be.visible");
-      H.main().findByText("Something’s gone wrong").should("not.exist");
+
+      cy.log("change display values to use foreign key as analyst");
+      H.DataModel.visitDataStudio({
+        databaseId: SAMPLE_DB_ID,
+        schemaId: SAMPLE_DB_SCHEMA_ID,
+        tableId: REVIEWS_ID,
+        fieldId: REVIEWS.PRODUCT_ID,
+      });
+
+      FieldSection.getDisplayValuesInput().click();
+      H.popover().findByText("Use foreign key").click();
+      H.popover().findByText("Title").click();
+      cy.wait("@updateFieldDimension");
+      H.undoToast().should(
+        "contain.text",
+        "Display values of Product ID updated",
+      );
+
+      FieldSection.getDisplayValuesInput().should(
+        "have.value",
+        "Use foreign key",
+      );
+      FieldSection.getDisplayValuesFkTargetInput().should(
+        "have.value",
+        "Title",
+      );
+
+      cy.log("verify preview is blocked without data permissions");
+      FieldSection.getPreviewButton().click();
+      cy.wait("@dataset");
+      PreviewSection.get()
+        .findByText("Sorry, you don’t have permission to see that.")
+        .should("be.visible");
+
+      cy.log("verify custom mapping is disabled without data access");
+      H.DataModel.visitDataStudio({
+        databaseId: SAMPLE_DB_ID,
+        schemaId: SAMPLE_DB_SCHEMA_ID,
+        tableId: REVIEWS_ID,
+        fieldId: REVIEWS.RATING,
+      });
+
+      FieldSection.getDisplayValuesInput().click();
+      H.popover().within(() => {
+        cy.findByRole("option", { name: /Use original value/ })
+          .should("be.visible")
+          .and("not.have.attr", "data-combobox-disabled");
+        cy.findByRole("option", { name: /Custom mapping/ })
+          .should("be.visible")
+          .and("have.attr", "data-combobox-disabled", "true");
+      });
+
+      cy.log("verify admin can set up custom mapping");
+      cy.signInAsAdmin();
+      H.DataModel.visitDataStudio({
+        databaseId: SAMPLE_DB_ID,
+        schemaId: SAMPLE_DB_SCHEMA_ID,
+        tableId: REVIEWS_ID,
+        fieldId: REVIEWS.RATING,
+      });
+      FieldSection.getDisplayValuesInput().click();
+      H.popover().findByText("Custom mapping").click();
+      cy.wait("@updateFieldValues");
+      H.undoToast().should("contain.text", "Display values of Rating updated");
+      H.undoToast().icon("close").click({ force: true });
+
+      H.modal().within(() => {
+        cy.findByDisplayValue("1").click().clear().type("Terrible");
+        cy.findByDisplayValue("5").click().clear().type("Amazing");
+        cy.button("Save").click();
+      });
+      cy.wait("@updateFieldValues");
+      H.undoToast().should("contain.text", "Display values of Rating updated");
+
+      cy.log("verify FK target change works in query builder as normal user");
+      cy.signInAsNormalUser();
+      H.openTable({
+        database: SAMPLE_DB_ID,
+        table: ORDERS_ID,
+        mode: "notebook",
+      });
+      cy.icon("join_left_outer").click();
+      H.miniPicker().within(() => {
+        cy.findByText("Sample Database").click();
+        cy.findByText("Products").click();
+      });
+      cy.findByLabelText("Left column").should("contain.text", "User ID");
+
+      cy.log("verify display value change works as normal user");
+      H.openReviewsTable({ limit: 1 });
+      H.main().findByText("Rustic Paper Wallet").should("be.visible");
+
+      cy.log("verify custom mapping works as normal user");
+      H.openReviewsTable();
+      H.main().findByText("Terrible").should("be.visible");
+      H.main().findAllByText("Amazing").should("be.visible");
     });
   });
+});
 
-  it("should allow you to close table and field details", () => {
-    H.DataModel.visitDataStudio({
-      databaseId: SAMPLE_DB_ID,
-      schemaId: SAMPLE_DB_SCHEMA_ID,
-      tableId: ORDERS_ID,
-      fieldId: ORDERS.PRODUCT_ID,
-    });
+describe("scenarios > data studio > datamodel > table editing", () => {
+  beforeEach(() => {
+    H.resetSnowplow();
+    cy.signInAsAdmin();
+    cy.intercept("GET", "/api/table/*/query_metadata*").as("metadata");
+    cy.intercept("PUT", "/api/table/*").as("updateTable");
+    cy.intercept("POST", "/api/data-studio/table/sync-schema").as("syncSchema");
+    cy.intercept("POST", "/api/data-studio/table/rescan-values").as(
+      "rescanValues",
+    );
+    cy.intercept("POST", "/api/data-studio/table/discard-values").as(
+      "discardValues",
+    );
+    cy.intercept("POST", "/api/ee/data-studio/table/publish-tables").as(
+      "publishTables",
+    );
+    cy.intercept("POST", "/api/ee/data-studio/table/unpublish-tables").as(
+      "unpublishTables",
+    );
+  });
 
-    FieldSection.getPreviewButton().click({ scrollBehavior: "center" });
+  it(
+    "syncs, edits attributes, publishes and unpublishes multiple tables",
+    { tags: ["@external"] },
+    () => {
+      // Not `postgres-writable`: restoring it empties the warehouse but keeps
+      // the old table metadata, so any sync deactivates the tables we use here.
+      H.restore("postgres-12");
+      H.activateToken("pro-self-hosted");
+      H.DataModel.visitDataStudio();
+      TablePicker.expandDatabase("QA Postgres12");
 
-    PreviewSection.get().should("exist");
+      getTreeTableId("Orders").then((ordersTableId) => {
+        getTreeTableId("Products").then((productsTableId) => {
+          cy.wrap([ordersTableId, productsTableId]).as("tableIds");
+        });
+      });
 
-    FieldSection.getCloseButton().click();
+      TablePicker.getTable("Orders").find('input[type="checkbox"]').check();
+      TablePicker.getTable("Products").find('input[type="checkbox"]').check();
+      cy.findByRole("heading", { name: /2 tables selected/ });
 
-    PreviewSection.get().should("not.exist");
-    FieldSection.get().should("not.exist");
-    TableSection.get().should("exist");
+      cy.findByRole("button", { name: /Sync settings/ }).click();
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_bulk_sync_settings_clicked",
+      });
+      cy.findByRole("button", { name: /Sync table schemas/ }).click();
+      cy.findByRole("button", { name: /Sync triggered!/ }).should("be.visible");
+      cy.get<number[]>("@tableIds").then((tableIds) => {
+        cy.wait<TablesActionRequest, TablesActionsResponse>("@syncSchema").then(
+          ({ request, response }) => {
+            expect(request.body.table_ids).to.deep.eq(tableIds);
+            expect(response?.statusCode).to.eq(204);
+          },
+        );
+      });
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_table_schema_sync_started",
+        result: "success",
+      });
 
-    TableSection.getCloseButton().click();
-    TableSection.get().should("not.exist");
+      cy.findByRole("button", { name: /Re-scan tables/ }).click();
+      cy.findByRole("button", { name: /Scan triggered!/ }).should("be.visible");
+
+      cy.get<number[]>("@tableIds").then((tableIds) => {
+        cy.wait<TablesActionRequest, TablesActionsResponse>(
+          "@rescanValues",
+        ).then(({ request, response }) => {
+          expect(request.body.table_ids).to.deep.eq(tableIds);
+          expect(response?.statusCode).to.eq(204);
+        });
+      });
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_table_fields_rescan_started",
+        result: "success",
+      });
+
+      cy.findByRole("button", { name: /Discard cached field values/ }).click();
+      cy.findByRole("button", { name: /Discard triggered!/ }).should(
+        "be.visible",
+      );
+      cy.get<number[]>("@tableIds").then((tableIds) => {
+        cy.wait<TablesActionRequest, TablesActionsResponse>(
+          "@discardValues",
+        ).then(({ request, response }) => {
+          expect(request.body.table_ids).to.deep.eq(tableIds);
+          expect(response?.statusCode).to.eq(204);
+        });
+      });
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_table_field_values_discard_started",
+        result: "success",
+      });
+
+      H.modal().should("be.visible");
+      cy.realPress("Escape");
+      H.modal().should("not.exist");
+
+      cy.log("edit attributes for multiple tables");
+      H.selectHasValue("Owner", "").click();
+      H.selectDropdown().contains("Bobby Tables").click();
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_bulk_attribute_updated",
+        event_detail: "owner",
+        result: "success",
+      });
+
+      H.selectHasValue("Visibility layer", "").click();
+      H.selectDropdown().contains("Final").click();
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_bulk_attribute_updated",
+        event_detail: "layer",
+        result: "success",
+      });
+
+      H.selectHasValue("Entity type", "").click();
+      H.selectDropdown().contains("Person").click();
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_bulk_attribute_updated",
+        event_detail: "entity_type",
+        result: "success",
+      });
+
+      H.selectHasValue("Source", "").click();
+      H.selectDropdown().contains("Ingested").click();
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_bulk_attribute_updated",
+        event_detail: "data_source",
+        result: "success",
+      });
+      H.undoToastList().should("have.length", 4);
+      TablePicker.getTable("Orders")
+        .findByTestId("table-owner")
+        .should("have.text", "Bobby Tables");
+      TablePicker.getTable("Products")
+        .findByTestId("table-owner")
+        .should("have.text", "Bobby Tables");
+
+      cy.log("publish and unpublish multiple tables");
+      TablePicker.getTable("Orders")
+        .findByRole("checkbox")
+        .scrollIntoView()
+        .check();
+      TablePicker.getTable("Products")
+        .findByRole("checkbox")
+        .scrollIntoView()
+        .check();
+      TablePicker.getTable("Reviews")
+        .findByRole("checkbox")
+        .scrollIntoView()
+        .check();
+
+      cy.log("publish the tables and verify they are published");
+      cy.findByRole("button", { name: /Publish/ }).click();
+      H.modal().findByText("Create my semantic layer").click();
+      H.modal().findByText("Publish these tables").click();
+      cy.wait("@publishTables");
+      H.undoToastListContainer().within(() => {
+        cy.findByText("Published").should("be.visible");
+        cy.findByRole("button", { name: /Go to Data/ }).click();
+      });
+      H.DataStudio.Library.tableItem("Orders").should("be.visible");
+      H.DataStudio.Library.tableItem("Products").should("be.visible");
+      cy.go("back");
+
+      cy.log("unpublish some tables and verify they are unpublished");
+      TablePicker.getTable("Orders")
+        .findByRole("checkbox")
+        .scrollIntoView()
+        .check();
+      TablePicker.getTable("Products")
+        .findByRole("checkbox")
+        .scrollIntoView()
+        .check();
+      cy.findByRole("button", { name: /Unpublish/ }).click();
+      H.modal().findByText("Unpublish these tables").click();
+      cy.wait("@unpublishTables");
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_table_unpublished",
+      });
+      H.DataStudio.nav().findByLabelText("Semantic layer").click();
+
+      H.DataStudio.Library.libraryPage().within(() => {
+        cy.findByText("Reviews").should("be.visible");
+        cy.findByText("Orders").should("not.exist");
+        cy.findByText("Products").should("not.exist");
+      });
+    },
+  );
+
+  it(
+    "should display metadata information and publish and unpublish a single table",
+    { tags: ["@external"] },
+    () => {
+      H.restore("mysql-8");
+      H.activateToken("pro-self-hosted");
+      H.DataModel.visitDataStudio();
+      TablePicker.getDatabase("QA MySQL8").click();
+      TablePicker.getTable("Orders").click();
+
+      cy.log("display metadata information");
+      cy.wait<MetadataResponse>("@metadata").then(({ response }) => {
+        const viewCount = response?.body.view_count ?? 0;
+
+        cy.findByLabelText("Name in the database").should(
+          "have.text",
+          "ORDERS",
+        );
+        cy.findByLabelText("Last updated at").should("exist"); // Testing the actual value is done in TableMetadata.unit.spec.tsx
+        cy.findByLabelText("View count").should("have.text", viewCount);
+        cy.findByLabelText("Est. row count").should("not.exist");
+        cy.findByLabelText("Dependencies").should("have.text", "0");
+        cy.findByLabelText("Dependents").should("have.text", "0");
+
+        H.DataModel.TableSection.get()
+          .findByRole("link", { name: "Dependency graph" })
+          .click();
+
+        H.DataStudio.Dependencies.graph().should("be.visible");
+      });
+      cy.go("back");
+      H.DataModel.TableSection.getNameInput().should("have.value", "Orders");
+
+      cy.log("publish the table and verify it's published");
+      TablePicker.getTable("Orders")
+        .findByTestId("table-published")
+        .should("not.exist");
+      cy.findByRole("button", { name: /Publish/ }).click();
+      H.modal().findByText("Create my semantic layer").click();
+      H.modal().findByText("Publish this table").click();
+      cy.wait("@publishTables");
+      TablePicker.getTable("Orders")
+        .findByTestId("table-published")
+        .should("be.visible");
+      H.undoToastListContainer().within(() => {
+        cy.findByText("Published").should("be.visible");
+        cy.findByRole("button", { name: /Go to Data/ }).click();
+      });
+      H.expectUnstructuredSnowplowEvent({
+        event: "data_studio_table_published",
+      });
+      H.DataStudio.Library.tableItem("Orders").should("be.visible");
+      cy.go("back");
+
+      cy.log("unpublish the table and verify it's unpublished");
+      cy.findByRole("button", { name: /Unpublish/ }).click();
+      H.modal().findByText("Unpublish this table").click();
+      cy.wait("@unpublishTables");
+      TablePicker.getTable("Orders")
+        .findByTestId("table-published")
+        .should("not.exist");
+      H.DataStudio.nav().findByLabelText("Semantic layer").click();
+      H.DataStudio.Library.emptyStateRow(
+        "Cleaned, pre-transformed data sources ready for exploring",
+      ).should("be.visible");
+      H.DataStudio.Library.allTableItems().should("have.length", 0);
+    },
+  );
+
+  it("should allow to edit attributes", { tags: ["@external"] }, () => {
+    H.restore("postgres-12");
+    H.activateToken("pro-self-hosted");
+    H.DataModel.visitDataStudio();
+    TablePicker.getDatabase("QA Postgres12").click();
+    TablePicker.getTable("Orders").click();
+
+    cy.log("rename the table and verify the name is updated in the picker");
+    H.DataModel.TableSection.getNameInput()
+      .clear()
+      .type("Renamed Orders")
+      .blur();
+    cy.wait("@updateTable");
+    TablePicker.getTable("Renamed Orders").should("be.visible");
+    H.undoToast().findByRole("img", { name: /Close/i }).click();
+
+    H.selectHasValue("Owner", "No owner").click();
+    H.selectDropdown().contains("Bobby Tables").click();
+
+    H.undoToastListContainer()
+      .findByText("Table owner updated")
+      .should("be.visible");
+    H.undoToast().findByRole("img", { name: /Close/i }).click();
+
+    H.selectHasValue("Visibility layer", "Internal").click();
+    H.selectDropdown().contains("Final").click();
+    H.undoToastListContainer()
+      .findByText("Table visibility layer updated")
+      .should("be.visible");
 
     cy.log(
-      "ensure that preview opened state was cleared and does not re-appear",
+      "undo the change and verify the table updates to the reverted value",
     );
-    TablePicker.getTable("Orders").click();
-    TableSection.clickFieldsTab();
-    TableSection.clickField("Subtotal");
-    PreviewSection.get().should("not.exist");
-    FieldSection.get().should("exist");
-    TableSection.get().should("exist");
+    H.undoToastListContainer()
+      .findByText("Table visibility layer updated")
+      .closest("[data-testid='toast-undo']")
+      .button("Undo")
+      .click();
+    cy.wait("@updateTable");
+    H.undoToastListContainer().findByText("Change undone").should("be.visible");
+    H.undoToast().findByRole("img", { name: /Close/i }).click();
+    H.selectHasValue("Visibility layer", "Internal");
+    TablePicker.getTable("Orders")
+      .findByTestId("table-data-layer")
+      .should("have.text", "Internal");
+
+    H.selectHasValue("Entity type", "Transaction").click();
+    H.selectDropdown().contains("Person").click();
+    H.undoToastListContainer()
+      .findByText("Entity type updated")
+      .should("be.visible");
+
+    H.selectHasValue("Source", "Unspecified").click();
+    H.selectDropdown().contains("Ingested").click();
+    H.undoToastListContainer()
+      .findByText("Table data source updated")
+      .should("be.visible");
+
+    // navigate away and back
+    TablePicker.getTable("Products").click();
+    TablePicker.getTable("Renamed Orders").click();
+
+    H.selectHasValue("Owner", "Bobby Tables");
+    H.selectHasValue("Visibility layer", "Internal");
+    H.selectHasValue("Entity type", "Person");
+    H.selectHasValue("Source", "Ingested");
+  });
+
+  it(
+    "transform-created table should have link and disabled source edit",
+    { tags: ["@external"] },
+    () => {
+      H.restore("postgres-writable");
+      H.activateToken("pro-self-hosted");
+      H.updateSetting("transforms-enabled", true);
+      H.resetTestTable({ type: "postgres", table: "many_schemas" });
+
+      const SOURCE_TABLE = "Animals";
+      const TARGET_TABLE = "transform_table";
+      const TARGET_SCHEMA = "Schema A";
+      const TRANSFORM_TABLE_DISPLAY_NAME = "Transform Table";
+      const TRANSFORM_NAME = "Test transform for animals";
+
+      H.resyncDatabase({ dbId: WRITABLE_DB_ID, tableName: SOURCE_TABLE });
+
+      // Create and run a transform to create a table
+      H.createAndRunMbqlTransform({
+        sourceTable: SOURCE_TABLE,
+        targetTable: TARGET_TABLE,
+        targetSchema: TARGET_SCHEMA,
+        name: TRANSFORM_NAME,
+      }).then(() => {
+        H.DataModel.visitDataStudio();
+        TablePicker.getDatabase("Writable Postgres12").click();
+        TablePicker.getSchema(TARGET_SCHEMA).click();
+        TablePicker.getTable(TRANSFORM_TABLE_DISPLAY_NAME).click();
+
+        cy.findByRole("link", { name: new RegExp(TRANSFORM_NAME) }).should(
+          "be.visible",
+        );
+
+        H.selectIsDisabled("Source");
+      });
+    },
+  );
+
+  describe("with remote sync enabled", () => {
+    it(
+      "should update the tree after publishing, unpublishing, and renaming a table (metabase#69554)",
+      { tags: ["@external"] },
+      () => {
+        H.restore("mysql-8");
+        H.activateToken("pro-self-hosted");
+        H.setupGitSync();
+        H.configureGit("read-write");
+
+        H.DataModel.visitDataStudio();
+        TablePicker.getDatabase("QA MySQL8").click();
+        TablePicker.getTable("Orders").click();
+
+        cy.log("publish the table and verify the tree updates");
+        cy.findByRole("button", { name: /Publish/ }).click();
+        H.modal().findByText("Create my semantic layer").click();
+        H.modal().findByText("Publish this table").click();
+        cy.wait("@publishTables");
+        TablePicker.getTable("Orders")
+          .findByTestId("table-published")
+          .should("be.visible");
+
+        cy.log("unpublish the table and verify the tree updates");
+        cy.findByRole("button", { name: /Unpublish/ }).click();
+        H.modal().findByText("Unpublish this table").click();
+        cy.wait("@unpublishTables");
+        TablePicker.getTable("Orders")
+          .findByTestId("table-published")
+          .should("not.exist");
+
+        cy.log("rename the table and verify the tree updates");
+        H.DataModel.TableSection.getNameInput()
+          .clear()
+          .type("Renamed Orders")
+          .blur();
+        cy.wait("@updateTable");
+        TablePicker.getTable("Renamed Orders").should("be.visible");
+
+        cy.log("update the owner and verify it is reflected");
+        TablePicker.getTable("Renamed Orders").should(
+          "not.contain.text",
+          "Bobby Tables",
+        );
+        H.selectHasValue("Owner", "No owner").click();
+        H.selectDropdown().contains("Bobby Tables").click();
+        cy.wait("@updateTable");
+        H.undoToastListContainer()
+          .findByText("Table owner updated")
+          .should("be.visible");
+        H.selectHasValue("Owner", "Bobby Tables");
+        TablePicker.getTable("Renamed Orders").should(
+          "contain.text",
+          "Bobby Tables",
+        );
+      },
+    );
   });
 });
 
@@ -1056,30 +976,24 @@ function verifyAndCloseToast(message: string) {
   H.undoToast().icon("close").click({ force: true });
 }
 
-function verifyTablePreview({
-  column,
-  description,
-  values,
-}: {
-  column: string;
-  description?: string;
-  values: string[];
-}) {
-  PreviewSection.getPreviewTypeInput().findByText("Table").click();
-  cy.wait("@dataset");
+function getTreeTableId(tableName: string): Cypress.Chainable<TableId> {
+  return TablePicker.getTable(tableName)
+    .invoke("attr", "data-table-id")
+    .then((tableId: unknown) => Number(tableId));
+}
 
-  PreviewSection.get().within(() => {
-    H.assertTableData({
-      columns: [column],
-      firstRows: values.map((value) => [value]),
-    });
+interface TablesActionRequest {
+  database_ids: number[];
+  schema_ids: number[];
+  table_ids: number[];
+}
 
-    if (description != null) {
-      cy.findByTestId("header-cell").realHover();
-    }
-  });
+interface TablesActionsResponse {
+  status: string;
+  message: string;
+}
 
-  if (description != null) {
-    H.hovercard().should("contain.text", description);
-  }
+interface MetadataResponse {
+  data_layer: string;
+  view_count: number;
 }

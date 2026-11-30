@@ -1,25 +1,20 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import "@mantine/core/styles.css";
 import "@mantine/dates/styles.css";
-
 // This is conditionally aliased in the webpack config.
 // If EE isn't enabled, it loads an empty file.
 // Should be imported before any other metabase import
 import "ee-overrides";
-
 // set the locale before loading anything else
 import "metabase/utils/i18n";
-
 // NOTE: why do we need to load this here?
 import "metabase/ui/colors";
-
 // NOTE: this loads all builtin plugins
 import "metabase/auth/plugins";
-
 // This is conditionally aliased in the webpack config.
 // If EE isn't enabled, it loads an empty file.
 // Set CSP nonce for dynamic style injection (e.g. CodeMirror)
 import "metabase/utils/csp-setup";
-
 import { type Middleware, isAction } from "@reduxjs/toolkit";
 import { useLayoutEffect } from "react";
 import { DragDropContextProvider } from "react-dnd";
@@ -30,6 +25,7 @@ import { initializePlugins } from "ee-plugins";
 import { AppThemeProvider } from "metabase/AppThemeProvider";
 import { createSnowplowTracker } from "metabase/analytics";
 import { DelayedLoadingSpinner } from "metabase/common/components/DelayedLoading/DelayedLoading";
+import { ChunkLoadFailed } from "metabase/common/components/ErrorPages";
 import { ModifiedBackend } from "metabase/common/components/dnd/ModifiedBackend";
 import { getUserId } from "metabase/current-user";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
@@ -47,11 +43,11 @@ import {
 import { refetchSiteSettings } from "metabase/settings";
 import { GlobalStyles } from "metabase/styled-components/containers/GlobalStyles";
 import { PortalContainer } from "metabase/ui";
-import { EmotionCacheProvider } from "metabase/ui/components/theme/EmotionCacheProvider";
 import { captureClickModifierKeys } from "metabase/urls";
 import { setBasename } from "metabase/utils/basename";
+import { applyDocumentLocales } from "metabase/utils/boot-locale";
 import { captureConsoleErrors } from "metabase/utils/errors";
-import { initMetaplow } from "metabase/utils/metaplow";
+import { getCollectorHostUrl, initMetaplow } from "metabase/utils/metaplow";
 import { initTracing, rotateTraceId } from "metabase/utils/otel";
 import { PERFORMANCE_MARKS, markOnce } from "metabase/utils/performance-marks";
 import MetabaseSettings from "metabase/utils/settings";
@@ -84,11 +80,15 @@ function isLocationChangeAction(
   return isAction(action) && action.type === LOCATION_CHANGE;
 }
 
-function _init(
+async function _init(
   reducers: Parameters<typeof getStore>[0],
   getRoutes: (store: Store) => RouteObject[],
   callback?: (store: Store) => void,
 ) {
+  // The catalogues are already in the page as installed chunks, so this resolves
+  // without a request. Rendering before it would paint the app in English.
+  await applyDocumentLocales();
+
   // Initialize distributed tracing if enabled via MB_TRACING_ENABLED.
   // Uses bootstrap data so it's available before the first API call.
   const extraMiddlewares: Middleware[] = [];
@@ -115,6 +115,7 @@ function _init(
 
   createSnowplowTracker(() => getUserId(store.getState()));
   initMetaplow({
+    hostUrl: getCollectorHostUrl(),
     getUserId: () => getUserId(store.getState()),
   });
 
@@ -130,23 +131,22 @@ function _init(
   root.render(
     <MetabaseReduxProvider store={store}>
       <AppMountedMark />
-      <EmotionCacheProvider>
-        <DragDropContextProvider backend={ModifiedBackend} context={{ window }}>
-          <OverlayStackProvider>
-            <AppThemeProvider>
-              <GlobalStyles />
-              {createPortal(<PortalContainer />, document.body)}
-              <MetabotProvider>
-                <RouterProvider
-                  routes={routes}
-                  onLocationChange={mirrorLocation}
-                  hydrateFallback={<DelayedLoadingSpinner />}
-                />
-              </MetabotProvider>
-            </AppThemeProvider>
-          </OverlayStackProvider>
-        </DragDropContextProvider>
-      </EmotionCacheProvider>
+      <DragDropContextProvider backend={ModifiedBackend} context={{ window }}>
+        <OverlayStackProvider>
+          <AppThemeProvider>
+            <GlobalStyles />
+            {createPortal(<PortalContainer />, document.body)}
+            <MetabotProvider>
+              <RouterProvider
+                routes={routes}
+                onLocationChange={mirrorLocation}
+                loadingFallback={<DelayedLoadingSpinner />}
+                chunkErrorFallback={ChunkLoadFailed}
+              />
+            </MetabotProvider>
+          </AppThemeProvider>
+        </OverlayStackProvider>
+      </DragDropContextProvider>
     </MetabaseReduxProvider>,
   );
 

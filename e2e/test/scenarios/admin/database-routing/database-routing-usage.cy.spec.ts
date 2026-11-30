@@ -2,7 +2,7 @@ const { H } = cy;
 import _ from "underscore";
 
 import { USER_GROUPS } from "e2e/support/cypress_data";
-import { DataPermissionValue } from "metabase/admin/permissions/types";
+import { DataPermissionValue } from "metabase-types/api/permissions";
 
 import {
   BASE_POSTGRES_DESTINATION_DB_INFO,
@@ -120,6 +120,7 @@ describe("admin > database > database routing", { tags: ["@external"] }, () => {
 
       cy.log("User with __METABASE_ROUTER__ should see primary db");
       signInAs(DB_ROUTER_USERS.userWithMetabaseRouterAttr);
+      H.visitQuestion(questionId);
       cy.get('[data-column-id="name"]').should("contain", "lead");
       cy.get('[data-column-id="name"]')
         .should("not.contain", "destination_one")
@@ -174,6 +175,7 @@ describe("admin > database > database routing", { tags: ["@external"] }, () => {
 
       cy.log("User with __METABASE_ROUTER__ should see primary db");
       signInAs(DB_ROUTER_USERS.userWithMetabaseRouterAttr);
+      H.visitQuestion(questionId);
       cy.get('[data-column-id="name"]').should("contain", "lead");
       cy.get('[data-column-id="name"]')
         .should("not.contain", "destination_one")

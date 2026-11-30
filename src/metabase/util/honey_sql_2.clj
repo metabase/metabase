@@ -9,7 +9,6 @@
    [honey.sql.protocols :as sql.protocols]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [potemkin.types :as p.types])
   (:import
@@ -17,30 +16,15 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- escape-like-pattern
-  "Escape `%`, `_` and the escape character `!` so `s` matches literally in a `LIKE` pattern."
-  ^String [^String s]
-  (str/replace s #"([!%_])" "!$1"))
+(defn assert-map-or-nil!
+  "`honeysql`, a Honey SQL query or conditions map (or nil), to pass to a Toucan 2 call such as `t2/select` after the
+  model. Throws for anything else.
 
-(defn like-pattern
-  "`LIKE` right-hand side matching `s` literally, with an explicit `ESCAPE` clause so it behaves the same on every app DB.
-  `wrap` receives the escaped string and returns the final pattern (string or HoneySQL expr), e.g. to add wildcards."
-  ([s]
-   (like-pattern s identity))
-  ([s wrap]
-   ;; `::literal` rather than [:inline "!"]: with a driver bound, inline strings compile via driver-specific
-   ;; `inline-value` (MySQL emits `_utf8mb4 X'21'`, whose collation can clash with LIKE's other operands)
-   [:escape (wrap (escape-like-pattern s)) [::literal "!"]]))
-
-(defn like-substring
-  "`LIKE` right-hand side matching `s` case-insensitively as a literal substring; compare it against a lowercased column."
-  [s]
-  (like-pattern (u/lower-case-en s) #(str "%" % "%")))
-
-(defn like-prefix
-  "`LIKE` right-hand side matching `s` case-insensitively as a literal prefix; compare it against a lowercased column."
-  [s]
-  (like-pattern (u/lower-case-en s) #(str % "%")))
+  The `:metabase/t2-implicit-pk` linter accepts a call to this where it would otherwise ask for `:id`."
+  [honeysql]
+  (when-not (or (nil? honeysql) (map? honeysql))
+    (throw (ex-info "Expected a Honey SQL map" {:value honeysql})))
+  honeysql)
 
 ;;; `[:inline <clojure.lang.Ratio>] should emit something wrapped in parens. Because otherwise the result could be
 ;;; something unintended. e.g.
@@ -88,6 +72,7 @@
           args)))
 
 (sql/register-fn! ::extract #'format-extract)
+(sql/register-fn! :extract #'format-extract)
 
 (defn extract
   "Create a Honey SQL form that will compile to SQL like
@@ -97,6 +82,24 @@
   ;; make sure no one tries to be sneaky and pass some sort of malicious unit in.
   {:pre [(some-fn keyword? string?) (re-matches #"^[a-zA-Z0-9]+$" (name unit))]}
   [::extract unit expr])
+
+;; register the `::timestampdiff` function with HoneySQL. MySQL's `TIMESTAMPDIFF` takes its unit as a bare keyword, which
+;; no plain Honey SQL form produces short of `:raw` -- a keyword unit comes out as a quoted identifier, `` `microsecond` ``.
+;; Funny SQL ([[metabase.funnysql.core]]) compiles this form to the same SQL.
+(defn- format-timestampdiff
+  "(sql/format-expr [::timestampdiff :microsecond :a :b])
+   => [\"timestampdiff(microsecond, a, b)\"]"
+  [_tag [unit x y]]
+  (when-not (and ((some-fn keyword? string?) unit)
+                 (re-matches #"^[a-zA-Z0-9]+$" (name unit)))
+    (throw (ex-info "Invalid unit" {:unit unit})))
+  (let [[x-sql & x-args] (sql/format-expr x {:nested true})
+        [y-sql & y-args] (sql/format-expr y {:nested true})]
+    (into [(clojure.core/format "timestampdiff(%s, %s, %s)" (name unit) x-sql y-sql)]
+          cat
+          [x-args y-args])))
+
+(sql/register-fn! ::timestampdiff #'format-timestampdiff)
 
 ;; register the function `::distinct-count` with HoneySQL
 (defn- format-distinct-count
@@ -152,19 +155,6 @@
    :field-alias ; is `f`
    ;; for [[quoted-cast]]
    :type-name])
-
-(mr/def ::expr
-  "A Honey SQL 2 expression: a literal value, a column/table identifier keyword, or a vector-form SQL clause
-  (recursively, e.g. a function call, cast, or tagged form like [[identifier]] or a `TypedHoneySQLForm`)."
-  [:or
-   :keyword
-   :string
-   number?
-   :boolean
-   nil?
-   ms/TemporalInstant
-   [:fn {:error/message "::h2x/typed Honey SQL form"} (fn [x] (and (vector? x) (= (first x) ::typed)))]
-   [:sequential [:ref ::expr]]])
 
 (defn identifier?
   "Whether `x` is a valid `::identifier`."
@@ -228,6 +218,7 @@
   [(escape-and-quote-literal s)])
 
 (sql/register-fn! ::literal #'format-literal)
+(sql/register-fn! :literal #'format-literal)
 
 (def Literal "A `literal` tagged string or keyword" [:tuple [:= ::literal] :string])
 
@@ -288,7 +279,7 @@
 
 (def ^:private TypeInfo
   "Type info for a `TypedHoneySQLForm` before [[normalize-type-info]], open to the namespaced keys drivers own (e.g. `:metabase.driver.postgres/target-timezone`)."
-  [:map {:closed false, ::mr/deliberately-open true}
+  [:map {:closed false}
    [:database-type  {:optional true} [:maybe ms/KeywordOrString]]
    [:base-type      {:optional true} [:maybe :keyword]]
    [:effective-type {:optional true} [:maybe :keyword]]])
@@ -392,32 +383,14 @@
     (with-database-type-info :field \"text\")
     ;; -> [::typed :field \"text\"]"
   {:style/indent [:form]}
-  [honeysql-form :- ::honeysql-expr
+  [honeysql-form :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]
    db-type       :- [:maybe ms/KeywordOrString]]
   (if (some? db-type)
     (with-type-info honeysql-form {:database-type db-type})
     (unwrap-typed-honeysql-form honeysql-form)))
 
 (def ^:private TypedExpression
-  [:fn {:error/message "::h2x/typed Honey SQL form"} typed?])
-
-(mr/def ::honeysql-clause-opts
-  "A map inside a Honey SQL 2 clause (a window spec, a subquery, ...), whose keys the Honey SQL library and the clauses drivers register own."
-  [:map {:closed false, ::mr/deliberately-open true}])
-
-(mr/def ::honeysql-expr
-  "A Honey SQL 2 expression: a literal value, a column/identifier keyword, a `TypedHoneySQLForm` wrapping another
-  expression, or a clause vector whose args are themselves Honey SQL expressions (or a clause options map, e.g.
-  `:over`'s window spec)."
-  [:or
-   :string
-   :keyword
-   number?
-   :boolean
-   nil?
-   ms/TemporalInstant
-   [:fn {:error/message "::h2x/typed Honey SQL form"} typed?]
-   [:sequential [:or [:ref ::honeysql-expr] ::honeysql-clause-opts]]])
+  [:fn {:error/message "::h2x/typed Honey SQL form", :json-schema {:type "array"}} typed?])
 
 (def ^:private raw-type-name-regex
   "The shape of a plain SQL type name, from the grammar the supported engines report their types in:
@@ -465,19 +438,37 @@
   [sql-type]
   (boolean (re-matches raw-type-name-regex (name sql-type))))
 
+(defn- format-raw-type-name
+  "Emit a [[raw-type-name?]] type name as the SQL it names: unquoted, and with its spelling preserved exactly as the
+  engine reported it.
+
+  A type name needs its own form because neither shape Honey SQL splices on its own is the name we were given. A
+  string in the type position of `:cast` becomes a `?` parameter, which is not a type at all, so the engine rejects
+  the statement. A keyword goes through `honey.sql/sql-kw`, which upper-cases it and drops everything before a `/` --
+  so `timestamp` becomes `TIMESTAMP`, and ClickHouse's `DateTime64(3, 'America/New_York')` loses its timezone."
+  [_fn [sql-type]]
+  (let [type-name (name sql-type)]
+    ;; [[cast]] checks this before building the form; check it again here so the guarantee holds for anyone who writes
+    ;; the form directly, and so nothing unvalidated can reach the SQL through this path.
+    (when-not (raw-type-name? type-name)
+      (throw (ex-info "Invalid SQL type name" {:type type-name})))
+    [type-name]))
+
+(sql/register-fn! ::raw-type-name #'format-raw-type-name)
+
 (mu/defn cast :- TypedExpression
   "Generate a statement like `cast(expr AS sql-type)`. Returns a typed HoneySQL form."
   [sql-type :- ms/KeywordOrString
-   expr     :- ::honeysql-expr]
+   expr     :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
   (-> (if (raw-type-name? sql-type)
-        [:cast expr ^:allow-raw-sql [:raw (name sql-type)]]
+        [:cast expr [::raw-type-name (name sql-type)]]
         [:cast expr (identifier :type-name (name sql-type))])
       (with-database-type-info sql-type)))
 
 (mu/defn maybe-cast :- TypedExpression
   "Cast `expr` to `sql-type`, unless `expr` is typed and already of that type. Returns a typed HoneySQL form."
   [sql-type :- [:maybe ms/KeywordOrString]
-   expr     :- ::honeysql-expr]
+   expr     :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
   (if (or (nil? sql-type)
           (is-of-type? expr sql-type))
     expr
@@ -705,7 +696,7 @@
 
 (defmethod calculate-interval-honeysql-form :mysql
   [_db-type end-form start-form]
-  [:timestampdiff ^:allow-raw-sql [:raw "MICROSECOND"] start-form end-form])
+  [::timestampdiff :microsecond start-form end-form])
 
 (defmethod calculate-interval-honeysql-form :h2
   [_db-type end-form start-form]

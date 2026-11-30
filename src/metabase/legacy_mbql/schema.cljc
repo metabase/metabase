@@ -38,6 +38,7 @@
    [metabase.lib.schema.settings :as lib.schema.settings]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -81,15 +82,18 @@
         (into (remove (comp own-keys first)) common-clause-option-entries)
         (into entries))))
 
-(defn- normalize-mbql-clause [x]
+(defn- normalize-mbql-clause [x options]
   (when-let [schema (infer-mbql-clause-schema x)]
-    (lib.normalize/normalize schema x)))
+    (lib.normalize/normalize schema x options)))
 
+;;; The nested normalize doesn't inherit the outer coercer's options, so the `:decode/normalize` pass keeps raw
+;;; integers as literals and the `:decode/legacy-int-field-ids` pass, which runs after it, coerces them.
 (mr/def ::AnyMBQLClause
   "Schema for ANY valid MBQL clause"
   [:fn
-   {:error/message "Valid MBQL clause"
-    :decode/normalize normalize-mbql-clause}
+   {:error/message               "Valid MBQL clause"
+    :decode/normalize            #(normalize-mbql-clause % {:legacy-int-field-ids? false})
+    :decode/legacy-int-field-ids #(normalize-mbql-clause % nil)}
    helpers/normalized-mbql-clause?])
 
 (mr/def ::options-style
@@ -450,7 +454,10 @@
 (defn- normalize-raw-positive-int-to-field-ref
   "Treats raw positive integers as Field IDs for backwards compatibility with MBQL 2, e.g.
 
-    [:= 10 20] => [:= [:field 10 nil] 20]"
+    [:= 10 20] => [:= [:field 10 nil] 20]
+
+  Runs as a `:decode/legacy-int-field-ids` decoder, which [[metabase.lib.normalize/normalize]] applies unless called
+  with `{:legacy-int-field-ids? false}`."
   [x]
   (if (pos-int? x)
     [:field x nil]
@@ -458,7 +465,7 @@
 
 (mr/def ::FieldOrExpressionRef
   [:schema
-   {:decode/normalize #'normalize-raw-positive-int-to-field-ref}
+   {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}
    (one-of expression field)])
 
 ;; aggregate field reference refers to an aggregation, e.g.
@@ -506,8 +513,12 @@
 
 (defmethod options-style-method :aggregation [_tag] ::options-style.last-unless-empty)
 
+;; TODO (Cam 2026-11-16) give this a name to make it clear that it's not ANY ref (Metrics/Segments/Measures aren't
+;; allowed by this schema) -- just the subset that refers to specific columns. See my note on
+;; `:metabase.lib.schema.ref/ref`.
 (mr/def ::Reference
-  "Schema for any type of valid Field clause, or for an indexed reference to an aggregation clause."
+  "Schema for any type of valid Field clause, expression reference, or for an indexed reference to an aggregation
+  clause."
   (one-of aggregation expression field))
 
 (defclause ^{:added "0.50.0"} offset
@@ -977,7 +988,7 @@
 (mr/def ::EqualityFilterFieldArg
   "Schema for the first arg to `=`, `!=`, and friends."
   [:schema
-   {:decode/normalize #'normalize-raw-positive-int-to-field-ref}
+   {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}
    [:ref ::EqualityComparable]])
 
 (defclause =
@@ -1006,7 +1017,7 @@
                              :quarter-of-year [:get-quarter field])
               extract-unit (if (= unit :day-of-week) :day-of-week-iso unit)]
           (into [:!= extract-expr]
-                (map #(u.time/extract % extract-unit))
+                (map #(u.time/extract {:start-of-week :monday} % extract-unit))
                 args))
         &match))))
 
@@ -1034,7 +1045,7 @@
 
 (mr/def ::OrderedFilterFieldArg
   [:schema
-   {:decode/normalize #'normalize-raw-positive-int-to-field-ref}
+   {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}
    [:ref ::OrderComparable]])
 
 (defclause <,  field [:ref ::OrderedFilterFieldArg], value-or-field [:ref ::OrderComparable])
@@ -1316,10 +1327,7 @@
   [:and
    [:ref ::FieldOrExpressionDef]
    [:any
-    {:decode/normalize (fn [x]
-                         (if (pos-int? x)
-                           [:field x nil]
-                           x))}]])
+    {:decode/legacy-int-field-ids #'normalize-raw-positive-int-to-field-ref}]])
 
 ;; For all of the 'normal' Aggregations below (excluding Metrics) fields are implicit Field IDs
 
@@ -1570,7 +1578,7 @@
      [:snippet-id   ::lib.schema.id/snippet]
      ;; database to which this Snippet belongs. Doesn't always seen to be specified.
      [:database {:optional true} ::lib.schema.id/database]]]
-   [:ref ::lib.schema.template-tag/disallow-dimension]])
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 ;; Example:
 ;;
@@ -1589,7 +1597,7 @@
      [:card-id  ::lib.schema.id/card]
      [:default  {:optional true} [:ref ::lib.schema.parameter/parameter.value]]
      [:required {:optional true} :boolean]]]
-   [:ref ::lib.schema.template-tag/disallow-dimension]])
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 (mr/def ::TemplateTag.SourceFilter
   "Schema for a single source-filter applied to a table template tag."
@@ -1618,7 +1626,7 @@
      [:source-filters        {:optional true} [:sequential [:ref ::TemplateTag.SourceFilter]]]
      [:default               {:optional true} [:ref ::lib.schema.parameter/parameter.value]]
      [:required              {:optional true} :boolean]]]
-   [:ref ::lib.schema.template-tag/disallow-dimension]])
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 (mr/def ::TemplateTag.Value.Common
   "Stuff shared between the Field filter and raw value template tag schemas."
@@ -1636,7 +1644,7 @@
 ;;     :name         "date"
 ;;     :display-name "Date"
 ;;     :type         :dimension,
-;;     :dimension    [:field 4 nil]
+;;     :field-id     4
 ;;     :widget-type  :date/all-options}
 (mr/def ::TemplateTag.FieldFilter.Options
   "Options appended to the filter clause a Field Filter template tag generates. Mirrors its MBQL 5 twin,
@@ -1655,7 +1663,7 @@
    ::TemplateTag.Value.Common
    [:map {:closed true}
     [:type      [:= {:decode/normalize helpers/normalize-keyword} :dimension]]
-    [:dimension [:ref ::field]]
+    [:field-id  {:optional true} ::lib.schema.id/field]
     [:alias     {:optional true} :string]
     [:widget-type
      {:default :category}
@@ -1681,7 +1689,7 @@
    ::TemplateTag.Value.Common
    [:map {:closed true}
     [:type      [:= {:decode/normalize helpers/normalize-keyword} :temporal-unit]]
-    [:dimension [:ref ::field]]
+    [:field-id  {:optional true} ::lib.schema.id/field]
     [:alias     {:optional true} :string]]])
 
 ;; Example:
@@ -1705,7 +1713,7 @@
   which types of parameters are allowed to be passed in for this template tag."}
        ::lib.schema.template-tag/raw-value.type]]
      [:widget-type {:optional true} [:maybe [:ref ::WidgetType]]]]]
-   [:ref ::lib.schema.template-tag/disallow-dimension]])
+   [:ref ::lib.schema.template-tag/disallow-field-id]])
 
 (mr/def ::TemplateTag
   "Schema for a template tag as specified in a native query. There are four types of template tags, differentiated by
@@ -1740,7 +1748,8 @@
 
   Field filters and raw values usually have their value specified by `:parameters`."
   [:multi
-   {:dispatch (comp keyword (some-fn :type #(get % "type")))}
+   {:dispatch         (comp keyword (some-fn :type #(get % "type")))
+    :decode/normalize #(cond-> % (map? %) lib.schema.template-tag/normalize-dimension)}
    [:dimension     [:ref ::TemplateTag.FieldFilter]]
    [:snippet       [:ref ::TemplateTag.Snippet]]
    [:card          [:ref ::TemplateTag.SourceQuery]]
@@ -1784,6 +1793,7 @@
    [:qp/stage-is-from-source-card  {:optional true} [:ref ::lib.schema.id/card]]
    [:qp/stage-had-source-card      {:optional true} [:ref ::lib.schema.id/card]]
    [:qp/skip-persisted-cache       {:optional true} :boolean]
+   [:qp.pivot/forced-shape         {:optional true} [:enum :native-pivot-query :union-all]]
    [:persisted-info/native         {:optional true} ::lib.schema.common/non-blank-string]
    [:source-query/model?           {:optional true} :boolean]
    [:source-query/native-model?    {:optional true} [:maybe :boolean]]
@@ -1794,8 +1804,7 @@
   "The native query itself: a SQL string, or for drivers like MongoDB a query in the driver's own shape."
   [:or
    :string
-   [:schema {::mr/deliberately-open true
-             :description "a driver's native query when it is not a string, e.g. a MongoDB pipeline; its shape is the driver's"}
+   [:schema {:description "a driver's native query when it is not a string, e.g. a MongoDB pipeline; its shape is the driver's"}
     :some]])
 
 (mr/def ::NativeQuery.Common
@@ -2002,7 +2011,7 @@
      [:selected?          {:optional true} :boolean]
      ;; name is allowed to be empty in some databases like SQL Server.
      [:semantic_type      {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
-     [:settings           {:optional true} [:maybe [:ref ::lib.schema.common/visualization-settings]]]
+     [:settings           {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
      [:source             {:optional true} [:maybe [:ref ::lib.schema.metadata/column.legacy-source]]]
      [:table_id           {:optional true} [:maybe [:ref ::SourceTable]]]
      [:unit               {:optional true} [:maybe [:ref ::lib.schema.temporal-bucketing/unit]]]
@@ -2401,10 +2410,11 @@
     [:pivot-measures                       {:optional true} [:maybe [:sequential [:int {:min 0}]]]]
     [:show-row-totals                      {:optional true} [:maybe :boolean]]
     [:show-column-totals                   {:optional true} [:maybe :boolean]]
-    [:viz-settings                         {:optional true} [:maybe [:ref ::lib.schema.common/visualization-settings]]]
+    [:viz-settings                         {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
     [:user-parameters                      {:optional true} [:maybe [:ref ::lib.schema.parameter/parameters]]]
     [:qp/source-card-id                    {:optional true} [:ref ::lib.schema.id/card]]
     [:qp/skip-result-metadata-persistence  {:optional true} :boolean]
+    [:qp/non-default-parameterized?        {:optional true} :boolean]
     [:qp.pivot/unremapped-breakout-combination {:optional true} [:sequential [:int {:min 0}]]]
     [:qp.pivot/remapped-breakout-combination   {:optional true} [:maybe [:sequential [:int {:min 0}]]]]
     [:qp.pivot/num-remapped-cols               {:optional true} [:int {:min 0}]]
@@ -2417,6 +2427,9 @@
     [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/original-metadata
      {:optional true}
      :metabase.lib.schema/sandboxing.original-metadata]
+    [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/details
+     {:optional true}
+     :metabase.lib.schema/sandboxing.details]
     ;;
     ;; ACTIONS
     ;;

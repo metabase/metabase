@@ -5,6 +5,7 @@
    [metabase.channel.core :as channel]
    [metabase.channel.impl.util :as impl.util]
    [metabase.channel.render.core :as channel.render]
+   [metabase.channel.render.markdown :as markdown]
    [metabase.channel.shared :as channel.shared]
    [metabase.channel.slack :as slack]
    [metabase.channel.urls :as urls]
@@ -13,8 +14,7 @@
    [metabase.system.core :as system]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
-   [metabase.util.markdown :as markdown]))
+   [metabase.util.malli :as mu]))
 
 (defn- notification-recipient->channel
   "Returns the Slack channel target for a raw-value notification recipient.
@@ -104,19 +104,23 @@
   ([part]
    (part->sections! {} part))
   ([all-params part]
+   (part->sections! all-params part nil))
+  ([all-params part timezone]
    (let [part (channel.shared/maybe-realize-data-rows part)]
      (case (:type part)
        :card
        (binding [urls/*dashcard-parameters* all-params]
-         (let [{:keys [card dashcard result]}         part
-               {card-id :id card-name :name :as card} card
-               title                                  (or (-> dashcard :visualization_settings :card.title)
-                                                          card-name)
-               rendered-info                          (channel.render/render-pulse-card :inline (channel.render/defaulted-timezone card) card dashcard result)
-               title-link                             (if dashcard
-                                                        (urls/dashcard-url dashcard)
-                                                        (when-not (= :table-editable (:display card))
-                                                          (urls/card-url card-id)))]
+         (let [{:keys [card dashcard result goal-values]} part
+               {card-id :id card-name :name :as card}     card
+               title                                      (or (-> dashcard :visualization_settings :card.title)
+                                                              card-name)
+               rendered-info                              (channel.render/render-pulse-card
+                                                           :inline (or timezone (channel.render/defaulted-timezone card)) card dashcard result
+                                                           {:channel.render/goal-values goal-values})
+               title-link                                 (if dashcard
+                                                            (urls/dashcard-url dashcard)
+                                                            (when-not (= :table-editable (:display card))
+                                                              (urls/card-url card-id)))]
            (conj (maybe-append-params-block
                   [{:type "section"
                     :text {:type     "mrkdwn"
@@ -212,7 +216,7 @@
                          :text {:type "plain_text"
                                 :text (truncate (str "🔔 " (-> payload :card :name)) header-text-limit)
                                 :emoji true}}]
-                       (part->sections! (:card_part payload)))]
+                       (part->sections! {} (:card_part payload) (:timezone payload)))]
     (doall (for [channel (map notification-recipient->channel recipients)]
              {:channel channel
               :blocks  blocks}))))

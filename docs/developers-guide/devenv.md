@@ -1,5 +1,6 @@
 ---
 title: Development environment
+summary: Set up a Metabase development environment, including the frontend, the backend, and your editor.
 ---
 
 # Development environment
@@ -188,7 +189,10 @@ Unit tests use an enforced file naming convention `<test-suite-name>.unit.spec.j
 ```
 bun run test-unit # Run all tests at once
 bun run test-unit-watch # Watch for file changes
+bun run test-unit-jest # Run all tests on jest's own runner
 ```
+
+`test-unit` runs the tests through jest on the faster runner in `frontend/test/harness`. Use `test-unit-jest` for coverage, or to check a test that behaves differently on the two runners.
 
 ## Backend development
 
@@ -463,8 +467,12 @@ mage kondo
 # Lint the migrations file (if you've written a database migration):
 mage lint-migrations
 
-# Run Eastwood
-clojure -X:dev:ee:ee-dev:drivers:drivers-dev:eastwood
+# Load every namespace we ship, failing on reflection warnings
+clojure -M:ee:drivers:load-namespaces
+
+# Run Eastwood on the source, then on the tests
+clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
+clojure -X:dev:dev/test:ee:ee-dev:drivers:drivers-dev:test:eastwood/test
 
 # Run the namespace checker
 clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:namespace-checker

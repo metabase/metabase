@@ -3,6 +3,7 @@
   (:require
    [metabase.api.common :as api]
    [metabase.channel.render.core :as channel.render]
+   [metabase.dynamic-goals.core :as dynamic-goals]
    [metabase.formatter.core :as formatter]
    [metabase.lib.core :as lib]
    [metabase.query-processor.core :as qp]
@@ -80,10 +81,12 @@
   "Maximum number of columns Slack table blocks support."
   20)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *slack-table-max-cell-length*
   "Maximum text length per cell. Longer values are truncated with ellipsis."
   128)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *slack-table-max-chars*
   "Undocumented Slack limit: table blocks exceeding 10,000 characters are rejected with
    `table_character_count_must_not_exceed_10000`. We use 9,500 as a budget for cell text content
@@ -243,12 +246,14 @@
        :card-id     card-id}))))
 
 (defn- render-saved-card-png
-  "Render a saved card (already fetched from DB) and pre-fetched results to PNG bytes."
-  [card results]
+  "Render a saved card (already fetched from DB) and pre-fetched results to PNG bytes. `goal-values` resolve the card's
+  dynamic goals."
+  [card results goal-values]
   (let [{:keys [width]} (render-dimensions (:display card))
         options          {:channel.render/include-title? false
                           :channel.render/padding-x      render-padding-x-px
-                          :channel.render/padding-y      0}]
+                          :channel.render/padding-y      0
+                          :channel.render/goal-values    goal-values}]
     ;; TODO: should we use the user's timezone for this?
     (channel.render/render-pulse-card-to-png (channel.render/defaulted-timezone card)
                                              card
@@ -272,7 +277,7 @@
     (if (and (-> card :display keyword supported-png-display-types)
              (seq (get-in results [:data :rows])))
       {:type      :image
-       :content   (render-saved-card-png card results)
+       :content   (render-saved-card-png card results (dynamic-goals/chart-goal-values-or-nil card nil))
        :card-name card-name}
       {:type      :table
        :content   (format-results-as-table-blocks results)

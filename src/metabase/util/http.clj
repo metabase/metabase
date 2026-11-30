@@ -24,6 +24,7 @@
 (defn- parse-http-headers [headers]
   (json/decode headers))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defn ^:dynamic *fetch-as-json*
   "Fetches url and parses body as json, returning it."
   [url headers]
@@ -240,6 +241,11 @@
                 :else s)]
         (not-empty (str/trim s))))))
 
+(defn host-name
+  "The lower-case host name in `s`, as [[->hostname]] reads it, for comparing host names."
+  [s]
+  (some-> (->hostname s) lower-case-en))
+
 (defn ip-literal?
   "Whether `host` is an IP address written out rather than a name that would have to be resolved. Deciding this takes
   no DNS lookup, which is what makes it safe to ask of a value that may not be a host at all."
@@ -273,6 +279,7 @@
          (every? #(address-allowed-for-network-policy? policy %)
                  (host->inet-addresses hostname))))))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^DnsResolver ^:dynamic *system-dns-resolver*
   "The underlying system DNS resolver. Exposed as a dynamic var so tests can inject a fake
   host->address mapping"
@@ -294,6 +301,7 @@
             (throw (ex-info "Refusing to connect to a non-permitted network address"
                             {:ssrf true :policy policy :host host}))))))))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *proxy-selector*
   "The `ProxySelector` [[jvm-proxied-url?]] asks. nil reads `ProxySelector/getDefault` at call time, which is what
   Apache HttpClient's route planner does; tests bind it rather than installing a selector process-wide."

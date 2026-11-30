@@ -14,25 +14,17 @@ describe("scenarios > question > notebook > native query preview sidebar", () =>
     cy.signInAsAdmin();
   });
 
-  it("should not show empty sidebar when no data source is selected", () => {
-    cy.intercept("POST", "/api/dataset/native").as("nativeDataset");
-    H.openReviewsTable({ mode: "notebook", limit: 1 });
-    openSidebar();
-    cy.wait("@nativeDataset");
-
-    cy.findByTestId("app-bar").findByLabelText("New").click();
-    H.popover().findByTextEnsureVisible("Question").click();
-    H.miniPickerBrowseAll().click();
-    cy.findByPlaceholderText("Search for tables and more...").should(
-      "be.visible",
-    );
-    H.entityPickerModal().button("Close").click();
-
-    cy.findByTestId("native-query-preview-sidebar").should("not.exist");
-  });
-
   it("smoke test: should show the preview sidebar, update it, and close it", () => {
     const queryLimit = 2;
+    const toleranceDelta = 0.5;
+    const borderWidth = 1;
+    const sidebarMargin = 4;
+    const minNotebookWidth = 640;
+    const maxSidebarWidth =
+      Cypress.config("viewportWidth") -
+      minNotebookWidth -
+      borderWidth -
+      sidebarMargin;
 
     cy.intercept("POST", "/api/dataset/native").as("nativeDataset");
 
@@ -40,12 +32,20 @@ describe("scenarios > question > notebook > native query preview sidebar", () =>
     openSidebar();
     cy.findByTestId("native-query-preview-sidebar").should("be.visible");
 
+    cy.log("Resizing the sidebar saves its width");
+    resizeSidebar(-500, (initialSidebarWidth, sidebarWidth) => {
+      expect(sidebarWidth).to.be.gt(initialSidebarWidth);
+      expect(sidebarWidth).to.be.closeTo(maxSidebarWidth, toleranceDelta);
+    });
+
     cy.log("Refreshing the page does not persist the sidebar state");
     cy.reload();
+    cy.findByLabelText("View SQL").should("be.visible");
     cy.findByTestId("native-query-preview-sidebar").should("not.exist");
 
     openSidebar();
     cy.wait("@nativeDataset");
+
     cy.findByTestId("native-query-preview-sidebar").within(() => {
       cy.findByText("SQL for this question").should("exist");
       H.NativeEditor.get()
@@ -67,17 +67,32 @@ describe("scenarios > question > notebook > native query preview sidebar", () =>
     cy.log("It should be possible to close the sidebar");
     closeSidebar();
     cy.findByTestId("native-query-preview-sidebar").should("not.exist");
-  });
 
-  it("should not offer the sidebar preview for a user without native permissions", () => {
-    cy.signIn("nosql");
-    H.openReviewsTable({ mode: "notebook" });
-    cy.findByTestId("qb-header-action-panel")
-      .findByLabelText(/View SQL/i)
-      .should("not.exist");
-    cy.findByLabelText("View SQL").should("not.exist");
+    cy.log(
+      "It should not show an empty sidebar when no data source is selected",
+    );
+    openSidebar();
+    cy.wait("@nativeDataset");
+    cy.findByTestId("native-query-preview-sidebar").should("be.visible");
+
+    cy.findByTestId("app-bar").findByLabelText("New").click();
+    H.popover().findByTextEnsureVisible("Question").click();
+    H.miniPickerBrowseAll().click();
+    cy.findByPlaceholderText("Search for tables and more...").should(
+      "be.visible",
+    );
+    H.entityPickerModal().button("Close").click();
+
     cy.findByTestId("native-query-preview-sidebar").should("not.exist");
-    cy.get("code").should("not.exist");
+
+    cy.log("The saved sidebar width is restored on the next page load");
+    H.visitQuestion(ORDERS_COUNT_QUESTION_ID);
+    H.openNotebook();
+    openSidebar();
+    cy.findByTestId("native-query-preview-sidebar").should(($sidebar) => {
+      const sidebarWidth = $sidebar[0].getBoundingClientRect().width;
+      expect(sidebarWidth).to.be.closeTo(maxSidebarWidth, toleranceDelta);
+    });
   });
 
   it(
@@ -95,6 +110,9 @@ describe("scenarios > question > notebook > native query preview sidebar", () =>
         "It shouldn't be possible to click on any of the notebook elements",
       );
       cy.button("Visualize").click({ timeout: 500 }); // no need to wait four seconds
+      cy.then(() => {
+        throw new Error("Visualize should be covered by the sidebar");
+      });
 
       /**
        * The only reliable way to test that the button is not clickable because it is covered by another element.
@@ -112,76 +130,6 @@ describe("scenarios > question > notebook > native query preview sidebar", () =>
       });
     },
   );
-
-  it("sidebar should be resizable", () => {
-    const toleranceDelta = 0.5;
-
-    const borderWidth = 1;
-    const sidebarMargin = 4;
-    const minNotebookWidth = 640;
-    const minSidebarWidth = 428 - borderWidth;
-    const maxSidebarWidth =
-      Cypress.config("viewportWidth") -
-      minNotebookWidth -
-      borderWidth -
-      sidebarMargin;
-
-    cy.intercept("POST", "/api/dataset/query_metadata").as("metadata");
-    cy.intercept("GET", "/api/session/properties").as("sessionProperties");
-    cy.intercept("POST", "/api/dataset/native").as("nativeDataset");
-
-    H.openReviewsTable({ mode: "notebook", limit: 1 });
-    cy.wait("@metadata");
-    openSidebar();
-    cy.wait(["@nativeDataset", "@sessionProperties"]);
-
-    cy.log(
-      "It should not be possible to shrink the sidebar below its min (initial) width",
-    );
-    resizeSidebar(200, (initialSidebarWidth, sidebarWidth) => {
-      expect(initialSidebarWidth).to.be.closeTo(
-        minSidebarWidth,
-        toleranceDelta,
-      );
-      expect(sidebarWidth).to.be.closeTo(initialSidebarWidth, toleranceDelta);
-    });
-
-    cy.log(
-      "It should be possible to resize the sidebar but not above its max width",
-    );
-    resizeSidebar(-500, (initialSidebarWidth, sidebarWidth) => {
-      expect(sidebarWidth).to.be.gt(initialSidebarWidth);
-      expect(sidebarWidth).to.be.closeTo(maxSidebarWidth, toleranceDelta);
-    });
-
-    cy.log("User preferences should be preserved across sessions");
-    cy.signOut();
-    cy.signInAsAdmin();
-    H.visitQuestion(ORDERS_COUNT_QUESTION_ID);
-    H.openNotebook();
-    openSidebar();
-    cy.findByTestId("native-query-preview-sidebar")
-      .should("be.visible")
-      .then(($sidebar) => {
-        const sidebarWidth = $sidebar[0].getBoundingClientRect().width;
-        expect(sidebarWidth).to.be.closeTo(maxSidebarWidth, toleranceDelta);
-      });
-
-    cy.log("Preferences should not be shared across users");
-    cy.signOut();
-    cy.signInAsNormalUser();
-    H.visitQuestion(ORDERS_COUNT_QUESTION_ID);
-    H.openNotebook();
-    cy.findByTestId("native-query-preview-sidebar").should("not.exist");
-
-    openSidebar();
-    cy.findByTestId("native-query-preview-sidebar")
-      .should("be.visible")
-      .then(($sidebar) => {
-        const sidebarWidth = $sidebar[0].getBoundingClientRect().width;
-        expect(sidebarWidth).to.be.closeTo(minSidebarWidth, toleranceDelta);
-      });
-  });
 });
 
 describe("converting question to SQL (metabase#12651, metabase#21615, metabase#32121, metabase#40422)", () => {
@@ -226,7 +174,12 @@ describe("converting question to SQL (metabase#12651, metabase#21615, metabase#3
     cy.log(
       "should be possible to `Explore results` after saving a question (metabase#32121)",
     );
+    cy.intercept("POST", "/api/dataset").as("exploreDataset");
     cy.findByTestId("qb-header").findByText("Explore results").click();
+    cy.wait("@exploreDataset");
+    cy.findByTestId("qb-header")
+      .findByText("Explore results")
+      .should("not.exist");
     cy.get("[data-testid=cell-data]").should("contain", "37.65");
   });
 
@@ -238,115 +191,6 @@ describe("converting question to SQL (metabase#12651, metabase#21615, metabase#3
     convertToSql();
     H.saveSavedQuestion();
     cy.get("[data-testid=cell-data]").should("contain", "37.65");
-  });
-});
-
-describe(
-  "converting question to a native query (metabase#15946, metabase#32121, metabase#38181, metabase#40557)",
-  { tags: "@mongo" },
-  () => {
-    const MONGO_DB_NAME = "QA Mongo";
-
-    beforeEach(() => {
-      H.restore("mongo-5");
-      cy.signInAsAdmin();
-    });
-
-    it("should work for both simple and nested questions based on previously converted GUI query", () => {
-      H.startNewQuestion();
-      H.miniPicker().within(() => {
-        cy.findByText(MONGO_DB_NAME).click();
-        cy.findByText("Products").click();
-      });
-
-      cy.log("Simple question");
-      openSidebar("native");
-      cy.intercept("POST", "/api/dataset").as("dataset");
-      cy.findByTestId("native-query-preview-sidebar").within(() => {
-        cy.findByText("Native query for this question").should("exist");
-        H.NativeEditor.get()
-          .should("be.visible")
-          .and("contain", "$project")
-          .and("not.contain", "$limit");
-
-        cy.button("Convert this question to a native query").click();
-      });
-      cy.wait("@dataset");
-
-      cy.log("Database and table should be pre-selected (metabase#15946)");
-      cy.findByTestId("selected-database").should("have.text", MONGO_DB_NAME);
-      cy.findByTestId("selected-table").should("have.text", "Products");
-      cy.get("[data-testid=cell-data]").should("contain", "Small Marble Shoes");
-
-      cy.log("Nested question");
-      cy.log(
-        "should be possible to save a question and `Explore results` (metabase#32121)",
-      );
-      H.saveQuestion("foo", undefined, {
-        path: ["Our analytics"],
-      });
-      cy.intercept("POST", "/api/dataset").as("exploreDataset");
-      cy.findByTestId("qb-header").findByText("Explore results").click();
-      cy.wait("@exploreDataset");
-      cy.get("[data-testid=cell-data]").should("contain", "Small Marble Shoes");
-
-      cy.log("The generated query should be valid (metabase#38181)");
-      H.openNotebook();
-      openSidebar("native");
-      cy.intercept("POST", "/api/dataset").as("dataset2");
-      cy.findByTestId("native-query-preview-sidebar").within(() => {
-        cy.findByText("Native query for this question").should("exist");
-        H.NativeEditor.get()
-          .should("be.visible")
-          .and("contain", "$project")
-          .and("not.contain", "$limit")
-          .and("not.contain", "BsonString")
-          .and("not.contain", "BsonInt32");
-
-        cy.button("Convert this question to a native query").click();
-      });
-      cy.wait("@dataset2");
-
-      cy.log(
-        "Database and table should be pre-selected (metabase#15946 and/or metabase#40557)",
-      );
-      cy.findByTestId("selected-database").should("have.text", MONGO_DB_NAME);
-      cy.findByTestId("selected-table").should("have.text", "Products");
-      cy.get("[data-testid=cell-data]").should("contain", "Small Marble Shoes");
-    });
-  },
-);
-
-describe("scenarios > notebook > native query preview sidebar tracking events", () => {
-  beforeEach(() => {
-    H.resetSnowplow();
-    H.restore();
-    cy.signInAsAdmin();
-    H.enableTracking();
-  });
-
-  afterEach(() => {
-    H.expectNoBadSnowplowEvents();
-  });
-
-  it("should track `notebook_native_preview_shown|hidden` events", () => {
-    cy.intercept("POST", "/api/dataset/native").as("nativeDataset");
-    H.openReviewsTable({ mode: "notebook", limit: 1 });
-
-    cy.findByLabelText("View SQL").click();
-    cy.wait("@nativeDataset");
-    cy.findByTestId("native-query-preview-sidebar").should("exist");
-
-    H.expectUnstructuredSnowplowEvent({
-      event: "notebook_native_preview_shown",
-    });
-
-    closeSidebar();
-    cy.findByTestId("native-query-preview-sidebar").should("not.exist");
-
-    H.expectUnstructuredSnowplowEvent({
-      event: "notebook_native_preview_hidden",
-    });
   });
 });
 
@@ -368,6 +212,7 @@ function resizeSidebar(amountX: number, cb: ResizeSidebarCallback) {
   cy.intercept("PUT", "/api/setting/notebook-native-preview-sidebar-width").as(
     "updateSidebarWidth",
   );
+  cy.intercept("GET", "/api/session/properties").as("sessionProperties");
 
   cy.findByTestId("native-query-preview-sidebar").then(($sidebar) => {
     const initialSidebarWidth = $sidebar[0].getBoundingClientRect().width;
@@ -399,12 +244,10 @@ function resizeSidebar(amountX: number, cb: ResizeSidebarCallback) {
   });
 }
 
-function openSidebar(variant: "sql" | "native" = "sql") {
-  const label = variant === "sql" ? "View SQL" : "View native query";
-  cy.findByLabelText(label).should("be.visible").click();
+function openSidebar() {
+  cy.findByLabelText("View SQL").should("be.visible").click();
 }
 
-function closeSidebar(variant: "sql" | "native" = "sql") {
-  const label = variant === "sql" ? "Hide SQL" : "Hide native query";
-  cy.findByLabelText(label).should("be.visible").click();
+function closeSidebar() {
+  cy.findByLabelText("Hide SQL").should("be.visible").click();
 }

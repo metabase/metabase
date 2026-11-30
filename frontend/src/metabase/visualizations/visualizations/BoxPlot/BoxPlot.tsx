@@ -1,19 +1,24 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import type { EChartsType } from "echarts/core";
 import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
-import { useSet } from "react-use";
 
 import { isReducedMotionPreferred } from "metabase/utils/dom";
 import { assignLazily } from "metabase/utils/merge-lazily";
 import { ChartRenderingErrorBoundary } from "metabase/visualizations/components/ChartRenderingErrorBoundary";
 import { DataPointsVisiblePopover } from "metabase/visualizations/components/DataPointsVisiblePopover/DataPointsVisiblePopover";
 import { ResponsiveEChartsRenderer } from "metabase/visualizations/components/EChartsRenderer";
+import { GoalResolvingState } from "metabase/visualizations/components/GoalResolvingState";
 import { LegendCaption } from "metabase/visualizations/components/legend/LegendCaption";
+import type { LegendChart } from "metabase/visualizations/components/legend/plots";
 import { useBrowserRenderingContext } from "metabase/visualizations/hooks/use-browser-rendering-context";
+import { useLegendHiddenSeries } from "metabase/visualizations/hooks/use-legend-hidden-series";
+import { useReportGoalWarning } from "metabase/visualizations/hooks/use-report-goal-warning";
+import { useResolvedGoalSettings } from "metabase/visualizations/hooks/use-resolved-goal-settings";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import {
   CartesianChartLegendLayout,
   CartesianChartRoot,
-} from "metabase/visualizations/visualizations/CartesianChart/CartesianChart.styled";
+} from "metabase/visualizations/visualizations/CartesianChart/CartesianChartLayout";
 import { useTooltipMouseLeave } from "metabase/visualizations/visualizations/CartesianChart/use-tooltip-mouse-leave";
 import {
   extractRemappings,
@@ -22,8 +27,8 @@ import {
   getBoxPlotOption,
   getBoxPlotTooltipOption,
   getChartLayout,
-  getDashboardAdjustedSettings,
   getLegendItems,
+  getSizeAdjustedSettings,
   useClickedStateTooltipSync,
   useCloseTooltipOnScroll,
 } from "metabase/viz-core";
@@ -34,16 +39,17 @@ import { useBoxPlotEvents } from "./events";
 function BoxPlotInner({
   rawSeries,
   settings: originalSettings,
-  autoAdjustSettings,
+  isVisualizer,
   fontFamily,
   card,
   width,
   height,
   isDashboard,
-  isVisualizer,
   isEditing,
   isQueryBuilder,
   isFullscreen,
+  isMobile,
+  gridSize,
   hovered,
   clicked,
   showTitle,
@@ -56,32 +62,46 @@ function BoxPlotInner({
   visualizationIsClickable,
   onChangeCardAndRun,
   onRender,
+  onUpdateGoalWarning,
   titleMenuItems,
 }: VisualizationProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<EChartsType>();
+  const chartRef = useRef<EChartsType>(undefined);
   const [chartInstance, setChartInstance] = useState<EChartsType>();
   const [chartSize, setChartSize] = useState({ width: 0, height: 0 });
-  const [hiddenSeries, { toggle: toggleSeriesVisibility }] = useSet<string>();
 
   const rawSeriesWithRemappings = useMemo(
     () => extractRemappings(rawSeries),
     [rawSeries],
   );
 
-  const settings = useMemo(
+  const adjustedSettings = useMemo(
     () =>
-      autoAdjustSettings
-        ? getDashboardAdjustedSettings({
-            settings: originalSettings,
-            height,
-            width,
-          })
-        : originalSettings,
-    [originalSettings, height, width, autoAdjustSettings],
+      getSizeAdjustedSettings({
+        settings: originalSettings,
+        height,
+        width,
+        gridSize: isMobile ? undefined : gridSize, // mobile doesn't use the grid layout
+      }),
+    [originalSettings, height, width, isMobile, gridSize],
   );
 
-  const renderingContext = useBrowserRenderingContext({ fontFamily });
+  const {
+    status: goalStatus,
+    settings,
+    errors: goalErrors,
+  } = useResolvedGoalSettings(card, rawSeries[0].data, adjustedSettings);
+  useReportGoalWarning(goalErrors.length > 0, onUpdateGoalWarning);
+
+  const [hiddenSeries, toggleSeriesVisibility] = useLegendHiddenSeries<string>(
+    settings["legend.position"],
+  );
+
+  const renderingContext = useBrowserRenderingContext({
+    fontFamily,
+    isDashboard,
+    containerSize: { width, height },
+  });
 
   const showWarning = useCallback(
     (warning: string) => onRender?.({ warnings: [warning] }),
@@ -95,8 +115,15 @@ function BoxPlotInner({
         settings,
         Array.from(hiddenSeries),
         showWarning,
+        renderingContext.cartesianSize,
       ),
-    [rawSeriesWithRemappings, settings, hiddenSeries, showWarning],
+    [
+      rawSeriesWithRemappings,
+      settings,
+      hiddenSeries,
+      showWarning,
+      renderingContext.cartesianSize,
+    ],
   );
 
   const description = settings["card.description"];
@@ -122,17 +149,38 @@ function BoxPlotInner({
     [chartModel, hiddenSeries, toggleSeriesVisibility],
   );
 
+  const layoutInput = useMemo(
+    () => ({ ...chartModel, dataset: chartModel.boxDataset }),
+    [chartModel],
+  );
+
   const cartesianLayout = useMemo(
     () =>
       getChartLayout(
-        { ...chartModel, dataset: chartModel.boxDataset },
+        layoutInput,
         settings,
         false,
         chartSize.width,
         chartSize.height,
         renderingContext,
       ),
-    [chartModel, settings, chartSize.width, chartSize.height, renderingContext],
+    [
+      layoutInput,
+      settings,
+      chartSize.width,
+      chartSize.height,
+      renderingContext,
+    ],
+  );
+
+  const legendChart: LegendChart = useMemo(
+    () => ({
+      layoutInput,
+      settings,
+      hasTimelineEvents: false,
+      renderingContext,
+    }),
+    [layoutInput, settings, renderingContext],
   );
 
   const layoutModel = useMemo(
@@ -214,34 +262,43 @@ function BoxPlotInner({
           titleMenuItems={titleMenuItems}
         />
       )}
-      <CartesianChartLegendLayout
-        isReversed={settings["legend.is_reversed"]}
-        hasLegend={hasLegend}
-        items={legendItems}
-        actionButtons={!showTitle ? actionButtons : undefined}
-        hovered={hovered}
-        isFullscreen={isFullscreen}
-        isQueryBuilder={isQueryBuilder}
-        onToggleSeriesVisibility={handleToggleSeriesVisibility}
-        onHoverChange={onHoverChange}
-        width={width}
-        height={height}
-      >
-        <ResponsiveEChartsRenderer
-          key={hasValidOption ? "chart" : "measuring"}
-          ref={containerRef}
-          option={option ?? {}}
-          eventHandlers={hasValidOption ? eventHandlers : undefined}
-          onInit={handleInit}
-          onResize={handleResize}
+      {goalStatus === "resolving" ? (
+        <GoalResolvingState />
+      ) : (
+        <CartesianChartLegendLayout
+          isReversed={settings["legend.is_reversed"]}
+          hasLegend={hasLegend}
+          legendPosition={settings["legend.position"]}
+          alwaysVisible={isVisualizer}
+          items={legendItems}
+          actionButtons={!showTitle ? actionButtons : undefined}
+          hovered={hovered}
+          isFullscreen={isFullscreen}
+          isQueryBuilder={isQueryBuilder}
+          fontFamily={renderingContext.fontFamily}
+          measureText={renderingContext.measureText}
+          onToggleSeriesVisibility={handleToggleSeriesVisibility}
+          onHoverChange={onHoverChange}
+          width={width}
+          height={height}
+          chart={legendChart}
         >
-          <DataPointsVisiblePopover
-            isDashboard={isDashboard}
-            isVisualizer={isVisualizer}
-            chartInstance={chartInstance}
-          />
-        </ResponsiveEChartsRenderer>
-      </CartesianChartLegendLayout>
+          <ResponsiveEChartsRenderer
+            key={hasValidOption ? "chart" : "measuring"}
+            ref={containerRef}
+            option={option ?? {}}
+            eventHandlers={hasValidOption ? eventHandlers : undefined}
+            onInit={handleInit}
+            onResize={handleResize}
+          >
+            <DataPointsVisiblePopover
+              isDashboard={isDashboard}
+              isVisualizer={isVisualizer}
+              chartInstance={chartInstance}
+            />
+          </ResponsiveEChartsRenderer>
+        </CartesianChartLegendLayout>
+      )}
     </CartesianChartRoot>
   );
 }

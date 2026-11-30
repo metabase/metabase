@@ -1,56 +1,44 @@
+import { useMemo } from "react";
 import { match } from "ts-pattern";
 
-import type { Dayjs } from "metabase/dayjs";
-import type { QueryModalType } from "metabase/querying/constants";
 import type Question from "metabase-lib/v1/Question";
-import type { Timeline, TimelineEvent } from "metabase-types/api";
 
 import { QuestionInfoSidebar } from "../../sidebars/QuestionInfoSidebar";
 import { QuestionSettingsSidebar } from "../../sidebars/QuestionSettingsSidebar";
-import { SummarizeSidebar } from "../../sidebars/SummarizeSidebar";
+import {
+  SummarySidebar,
+  canPivotSummary,
+  getPivotColumnSplit,
+  getSummaryQuestion,
+  getSummaryStageIndex,
+} from "../../sidebars/SummarySidebar";
 import { TimelineSidebar } from "../../sidebars/TimelineSidebar";
 
 interface StructuredQueryRightSidebarProps {
-  deselectTimelineEvents: () => void;
-  hideTimelineEvents: (timelineEvents: TimelineEvent[]) => void;
   isShowingQuestionInfoSidebar: boolean;
   isShowingQuestionSettingsSidebar: boolean;
   isShowingSummarySidebar: boolean;
   isShowingTimelineSidebar: boolean;
-  onCloseSummary: () => void;
-  onCloseTimelines: () => void;
-  onOpenModal: (modal: QueryModalType, modalContext?: unknown) => void;
   onSave: (question: Question) => Promise<void>;
   question: Question;
-  selectTimelineEvents: (timelineEvents: TimelineEvent[]) => void;
-  selectedTimelineEventIds: number[];
-  showTimelineEvents: (timelineEvents: TimelineEvent[]) => void;
-  timelines: Timeline[];
   updateQuestion: (question: Question, opts?: { run?: boolean }) => void;
-  visibleTimelineEventIds: number[];
-  xDomain?: [Dayjs, Dayjs];
 }
 
 export const StructuredQueryRightSidebar = ({
-  deselectTimelineEvents,
-  hideTimelineEvents,
   isShowingQuestionInfoSidebar,
   isShowingQuestionSettingsSidebar,
   isShowingSummarySidebar,
   isShowingTimelineSidebar,
-  onCloseSummary,
-  onCloseTimelines,
-  onOpenModal,
   onSave,
   question,
-  selectTimelineEvents,
-  selectedTimelineEventIds,
-  showTimelineEvents,
-  timelines,
   updateQuestion,
-  visibleTimelineEventIds,
-  xDomain,
 }: StructuredQueryRightSidebarProps) => {
+  const query = question.query();
+  const summaryStageIndex = getSummaryStageIndex(query);
+  const pivotColumnSplit = useMemo(
+    () => (isShowingSummarySidebar ? getPivotColumnSplit(question) : undefined),
+    [question, isShowingSummarySidebar],
+  );
   return match({
     isSaved: question.isSaved(),
     isShowingSummarySidebar,
@@ -58,39 +46,20 @@ export const StructuredQueryRightSidebar = ({
     isShowingQuestionInfoSidebar,
     isShowingQuestionSettingsSidebar,
   })
-    .with(
-      {
-        isShowingSummarySidebar: true,
-      },
-      () => (
-        <SummarizeSidebar
-          query={question.query()}
-          onQueryChange={(nextQuery) => {
-            const nextQuestion = question.setQuery(nextQuery);
-            updateQuestion(nextQuestion.setDefaultDisplay(), {
-              run: true,
-            });
-          }}
-          onClose={onCloseSummary}
-          stageIndex={-1}
-        />
-      ),
-    )
-    .with({ isShowingTimelineSidebar: true }, () => (
-      <TimelineSidebar
-        collectionId={question.collectionId()}
-        timelines={timelines}
-        visibleTimelineEventIds={visibleTimelineEventIds}
-        selectedTimelineEventIds={selectedTimelineEventIds}
-        xDomain={xDomain}
-        onShowTimelineEvents={showTimelineEvents}
-        onHideTimelineEvents={hideTimelineEvents}
-        onSelectTimelineEvents={selectTimelineEvents}
-        onDeselectTimelineEvents={deselectTimelineEvents}
-        onOpenModal={onOpenModal}
-        onClose={onCloseTimelines}
+    .with({ isShowingSummarySidebar: true }, () => (
+      <SummarySidebar
+        query={query}
+        canPivot={canPivotSummary(question, summaryStageIndex)}
+        pivotColumnSplit={pivotColumnSplit}
+        onQueryChange={(nextQuery, pivotChange) =>
+          updateQuestion(getSummaryQuestion(question, nextQuery, pivotChange), {
+            run: true,
+          })
+        }
+        stageIndex={summaryStageIndex}
       />
     ))
+    .with({ isShowingTimelineSidebar: true }, () => <TimelineSidebar />)
     .with(
       {
         isSaved: true,

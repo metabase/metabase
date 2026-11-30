@@ -1,5 +1,6 @@
 (ns metabase.metabot.skills-test
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.metabot.agent.prompts :as prompts]
@@ -60,7 +61,7 @@
       (is (= "construct-notebook-query-core" (name (:id s))))
       (is (string? (:title s)))
       (is (str/includes? (:description s) "construct_notebook_query"))
-      (is (= ["construct_notebook_query"] (:tools s)))
+      (is (= ["construct_notebook_query" "document_construct_model_chart"] (:tools s)))
       (is (str/includes? (:body s) "Universal clause shape"))
       ;; the YAML frontmatter delimiter must not leak into the body
       (is (not (str/starts-with? (:body s) "---"))))))
@@ -203,6 +204,22 @@
     ;; the FE sends the driver name (`postgres`), not the dialect file's name (`postgresql`)
     (let [parts (skills/dialect-preload-parts "postgres")]
       (is (= ["sql-dialect-postgresql"] (get-in (first parts) [:arguments :ids])))))
+  (testing "the result opens with a note that names the dialect and the engine as given, then the dialect body"
+    (let [output (get-in (skills/dialect-preload-parts "postgres") [1 :result :output])
+          body   (:body (skills/dialect-skill "postgres"))]
+      (is (str/starts-with? output "SQL rules for the **postgresql** SQL dialect, which the **postgres** engine uses."))
+      (is (str/includes? output "a database whose engine uses this dialect"))
+      (is (str/ends-with? output body))
+      (testing "the note does not say where the user is: later turns replay it wherever the user is then"
+        (is (not (str/includes? output "is in the SQL editor"))))))
+  (testing "an engine that shares another engine's dialect file gets a note that names both"
+    ;; `:sparksql` resolves to databricks.md (modules/drivers/sparksql/src/metabase/driver/sparksql.clj). The
+    ;; sparksql driver is not on the test classpath, so stub its resolution.
+    (mt/with-dynamic-fn-redefs [skills/engine->dialect (fn [engine] (get {"sparksql" "databricks"} engine))]
+      (let [[input output] (skills/dialect-preload-parts "sparksql")]
+        (is (= ["sql-dialect-databricks"] (get-in input [:arguments :ids])))
+        (is (str/starts-with? (get-in output [:result :output])
+                              "SQL rules for the **databricks** SQL dialect, which the **sparksql** engine uses.")))))
   (testing "a bare dialect name resolves from the registry without touching the driver system"
     (mt/with-dynamic-fn-redefs [skills/engine->dialect
                                 (fn [engine]
@@ -213,3 +230,28 @@
     (is (= [] (skills/dialect-preload-parts nil))))
   (testing "returns empty when the dialect has no registered skill"
     (is (= [] (skills/dialect-preload-parts "nonexistent-engine")))))
+
+(defn- section-between
+  "Return the text of `s` from the first occurrence of `start` up to but excluding `end`."
+  [s start end]
+  (let [from (str/index-of s start)
+        to   (some->> from (str/index-of s end))]
+    (when (and from to)
+      (subs s from to))))
+
+(deftest ^:parallel construct-notebook-query-filter-guidance-in-sync-test
+  (testing (str "the `construct_notebook_query` tool prompt and construct-notebook-query skills\n"
+                "give identical filter guidance")
+    (let [tool-prompt (slurp (io/resource "metabot/prompts/tools/construct_notebook_query.md"))
+          core        (:body (skills/get-skill :construct-notebook-query-core))
+          operators   (:body (skills/get-skill :construct-notebook-query-operators))]
+      (doseq [[start end] [["Use one entry per filter condition." "Aggregation (on a field, plus `count`):"]
+                           ["Editing an existing query" "Anti-hallucination:"]]
+              :let [section (section-between tool-prompt start end)]]
+        (testing start
+          (is (some? section))
+          (is (= section (section-between core start end)))))
+      (testing "`and` operator entry"
+        (let [line (first (filter #(str/starts-with? % "- `[\"and\"") (str/split-lines tool-prompt)))]
+          (is (some? line))
+          (is (str/includes? operators line)))))))

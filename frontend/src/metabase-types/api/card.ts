@@ -8,15 +8,22 @@ import type {
   Dashboard,
   DashboardCardSize,
   DashboardId,
+  DashboardParameterMapping,
   DashboardTabId,
 } from "./dashboard";
 import type { Database, DatabaseId } from "./database";
-import type { RowValue } from "./dataset";
+import type { DatasetColumn, RowValue } from "./dataset";
 import type { Document, DocumentId } from "./document";
 import type { EmbeddingParameters, EmbeddingType } from "./embed";
 import type { BaseEntityId } from "./entity-id";
 import type { Field } from "./field";
-import type { CurrencyStyle, TimeOnlyOptions } from "./formatting";
+import type {
+  CurrencyPosition,
+  CurrencyStyle,
+  DurationStyle,
+  DurationUnit,
+  TimeOnlyOptions,
+} from "./formatting";
 import type { ModerationReview } from "./moderation";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type {
@@ -32,13 +39,18 @@ import type { TimelineEventId, TimelineId } from "./timeline";
 import type { UserInfo } from "./user";
 import type { CardDisplayType, VisualizationDisplay } from "./visualization";
 import type {
+  GoalSegment,
+  GoalValue,
   PieRow,
+  ScalarSegment,
   SmartScalarComparison,
   TreemapRow,
 } from "./visualization-settings";
 
 export const CARD_TYPES = ["model", "question", "metric"] as const;
 export type CardType = (typeof CARD_TYPES)[number];
+
+export type CardQueryType = "query" | "native";
 
 export type CardCreationType =
   | "simple_question"
@@ -47,6 +59,13 @@ export type CardCreationType =
 
 export type CardDashboardInfo = Pick<Dashboard, "id" | "name">;
 export type CardDocumentInfo = Pick<Document, "id" | "name">;
+
+export type CardParameterMapping = Omit<
+  DashboardParameterMapping,
+  "card_id"
+> & {
+  card_id?: CardId | null;
+};
 
 export interface Card<
   Q extends DatasetQuery = DatasetQuery,
@@ -58,6 +77,7 @@ export interface Card<
   name: string;
   description: string | null;
   type: CardType;
+  query_type?: CardQueryType;
   public_uuid: string | null;
 
   /* Indicates whether static embedding for this card has been published */
@@ -74,7 +94,8 @@ export interface Card<
   collection?: Collection | null;
   collection_id: CollectionId | null;
   collection_position: number | null;
-  dashboard: CardDashboardInfo | null;
+  /** Hydrated by the card endpoints only; a dashcard's card has no such key */
+  dashboard?: CardDashboardInfo | null;
   dashboard_id: DashboardId | null;
   document_id?: DocumentId | null;
   document?: CardDocumentInfo | null;
@@ -82,8 +103,9 @@ export interface Card<
   metabot_chart_id?: string | null;
   dashboard_count: number | null;
   parameter_usage_count?: number | null;
+  parameter_mappings?: CardParameterMapping[] | null;
 
-  result_metadata: Field[] | null;
+  result_metadata: DatasetColumn[] | null;
   param_fields?: Record<ParameterId, Field[]>;
   moderation_reviews?: ModerationReview[];
   persisted?: boolean;
@@ -136,6 +158,8 @@ export interface UnsavedCard<Q extends DatasetQuery = DatasetQuery> {
 
 export type LineSize = "S" | "M" | "L";
 
+export type LineStyle = "solid" | "dashed" | "dotted";
+
 export type SeriesSettings = {
   title?: string;
   color?: string;
@@ -145,11 +169,13 @@ export type SeriesSettings = {
   display?: VisualizationDisplay;
   axis?: string;
   "line.size"?: LineSize;
-  "line.style"?: "solid" | "dashed" | "dotted";
+  "line.style"?: LineStyle;
   "line.interpolate"?: string;
   "line.marker_enabled"?: boolean;
   "line.missing"?: string;
   show_series_trendline?: boolean;
+  "trendline.color"?: string;
+  "trendline.style"?: LineStyle;
 };
 
 export type SeriesOrderSetting = {
@@ -246,6 +272,16 @@ export type StackType = "stacked" | "normalized" | null;
 export type StackValuesDisplay = "total" | "all" | "series";
 export type StackValueFormat = "value" | "percentage";
 
+export const LEGEND_POSITIONS = [
+  "auto",
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "off",
+] as const;
+export type LegendPosition = (typeof LEGEND_POSITIONS)[number];
+
 export const numericScale = ["linear", "pow", "log"] as const;
 export type NumericScale = (typeof numericScale)[number];
 
@@ -272,11 +308,15 @@ export type ColumnSettings = TimeOnlyOptions & {
   compact?: boolean;
   currency?: string;
   currency_style?: CurrencyStyle;
+  currency_position?: CurrencyPosition;
   date_abbreviate?: boolean;
   date_format?: string;
   date_separator?: string;
   date_style?: string | null;
   decimals?: number;
+  duration_precision?: DurationUnit;
+  duration_style?: DurationStyle;
+  duration_unit?: DurationUnit;
   isExclude?: boolean;
   jsx?: boolean;
   link_text?: string;
@@ -339,11 +379,20 @@ export type VisualizationSettings = {
   /** Visible table columns and order, as `{ name, enabled }` entries. */
   "table.columns"?: TableColumnOrderSetting[];
 
+  /** Whether a table of two breakouts and one aggregation pivots; `false` keeps a row per group. */
+  "table.pivot"?: boolean;
+
+  /** Show a `#` column numbering rows 1, 2, 3… in display order. Defaults to `false`. */
+  "table.row_index"?: boolean;
+
   /**
    * Per-column titles, number or currency formatting, and click behavior.
    * Keys can be modern (`getColumnKey`) or legacy (`getLegacyColumnKey`).
    */
   column_settings?: Record<string, ColumnSettings>;
+
+  /** Show the x-axis title. `"auto"` hides it on short cards. */
+  "graph.x_axis.labels_enabled"?: boolean | "auto";
 
   /** Override the x-axis label. */
   "graph.x_axis.title_text"?: string;
@@ -362,8 +411,21 @@ export type VisualizationSettings = {
   /** Let Metabase choose the y-axis bounds automatically. */
   "graph.y_axis.auto_range"?: boolean;
 
-  /** Override the y-axis label. */
+  /**
+   * Fit the y-axis to the data instead of always including 0. Only for unstacked
+   * line and scatter charts with `graph.y_axis.auto_range` on; ignored otherwise.
+   * Defaults to `true` for scatter, `false` for the rest.
+   */
+  "graph.y_axis.unpin_from_zero"?: boolean;
+
+  /** Show the y-axis title. `"auto"` hides it on narrow cards. */
+  "graph.y_axis.labels_enabled"?: boolean | "auto";
+
+  /** Override the y-axis label. On a split chart this labels the left axis. */
   "graph.y_axis.title_text"?: string;
+
+  /** Override the right y-axis label on a split chart. Falls back to `graph.y_axis.title_text`. */
+  "graph.y_axis.right.title_text"?: string;
 
   /** Y-axis numeric scale, such as linear, pow, or log. */
   "graph.y_axis.scale"?: YAxisScale;
@@ -377,8 +439,8 @@ export type VisualizationSettings = {
   /** Fixed y-axis maximum when auto range is disabled. */
   "graph.y_axis.max"?: number;
 
-  /** Numeric value for the goal line. */
-  "graph.goal_value"?: number;
+  /** Goal line value: a static number or a column reference, see `GoalValue`. */
+  "graph.goal_value"?: GoalValue | null;
 
   /** Draw a goal line on supported cartesian charts. */
   "graph.show_goal"?: boolean;
@@ -391,6 +453,14 @@ export type VisualizationSettings = {
 
   /** Render compatible series in separate panels instead of one chart. */
   "graph.split_panels"?: boolean;
+
+  /**
+   * Where the legend sits on charts that have one: cartesian, row, scatter,
+   * and box plot charts with several series or a breakout, pies, bar-type
+   * funnels, and region maps. "auto" lets the chart pick a side that fits;
+   * "off" hides the legend.
+   */
+  "legend.position"?: LegendPosition;
 
   /**
    * Result column names used for the x-axis, category, or grouping dimension.
@@ -407,8 +477,19 @@ export type VisualizationSettings = {
   /** Per-series labels, colors, and display tweaks. Keys are data-dependent. */
   series_settings?: Record<string, SeriesSettings | undefined>;
 
-  /** Explicit order, labels, colors, and enabled state for breakout series. */
+  /**
+   * Order of a chart's breakout series; `enabled: false` hides one. Ignored
+   * unless `graph.series_order_dimension` is set and every entry has `key`,
+   * `name` and `color` (`name` and `color` aren't drawn). On a stacked chart,
+   * the first entry is the top (on a row chart, the left end).
+   */
   "graph.series_order"?: SeriesOrderSetting[];
+
+  /**
+   * The breakout column `graph.series_order` applies to: the second
+   * `graph.dimensions` entry. Unless it matches, `graph.series_order` is ignored.
+   */
+  "graph.series_order_dimension"?: string;
 
   // Timeline events settings
   "timeline.selected_timeline_ids"?: TimelineId[];
@@ -459,6 +540,15 @@ export type VisualizationSettings = {
   /** Segment configuration for scalar visualizations. */
   "scalar.segments"?: ScalarSegment[];
 
+  /** Colored ranges of the gauge; bounds may reference another column or entity. */
+  "gauge.segments"?: GoalSegment[];
+
+  /** Result column name the progress bar measures. */
+  "progress.value"?: string;
+
+  /** Progress bar goal: a static number or a column reference, see `GoalValue`. */
+  "progress.goal"?: GoalValue | null;
+
   /** Result column name, or names, used as pie slice dimensions. */
   "pie.dimension"?: string | string[];
 
@@ -477,7 +567,7 @@ export type VisualizationSettings = {
   /** Sort pie slices by metric value. */
   "pie.sort_rows"?: boolean;
 
-  /** Show the pie legend. */
+  /** @deprecated Use `legend.position`. Read only as the pie's fallback. */
   "pie.show_legend"?: boolean;
 
   /** Show the total value in the center of the pie. */
@@ -563,6 +653,9 @@ export type VisualizationSettings = {
   /** Color used for the list entity icon. */
   "list.entity_icon_color"?: string;
 
+  /** Draw timeline events on time series charts. */
+  "timeline_events.enabled"?: boolean;
+
   [key: string]: any;
 } & EmbedVisualizationSettings;
 
@@ -593,6 +686,7 @@ export type CardQueryMetadata = {
   databases: Database[];
   tables: Table[];
   fields: Field[];
+  cards: Card[];
 };
 
 export type ListCardsRequest = {
@@ -602,8 +696,6 @@ export type ListCardsRequest = {
 
 export interface GetCardRequest {
   id: CardId | EntityToken;
-  context?: "collection";
-  ignore_view?: boolean;
   ignore_error?: boolean;
 }
 
@@ -614,16 +706,17 @@ export interface CreateCardRequest {
   visualization_settings: VisualizationSettings;
   type?: CardType;
   parameters?: Parameter[];
-  parameter_mappings?: unknown;
+  parameter_mappings?: CardParameterMapping[] | null;
   description?: string | null;
   collection_id?: CollectionId | null;
   dashboard_id?: DashboardId | null;
   document_id?: DocumentId | null;
   dashboard_tab_id?: DashboardTabId;
   collection_position?: number | null;
-  result_metadata?: Field[] | null;
+  result_metadata?: DatasetColumn[] | null;
   cache_ttl?: number | null;
   size?: DashboardCardSize;
+  source_card_id?: CardId;
 }
 
 export interface CreateCardFromCsvRequest {
@@ -648,9 +741,8 @@ export interface UpdateCardRequest {
   dashboard_id?: DashboardId | null;
   document_id?: DocumentId | null;
   collection_position?: number | null;
-  result_metadata?: Field[] | null;
+  result_metadata?: DatasetColumn[] | null;
   cache_ttl?: number;
-  collection_preview?: boolean;
   delete_old_dashcards?: boolean;
 }
 
@@ -676,7 +768,6 @@ export type InvalidCard = Pick<
   | "creator"
 > & {
   collection: CollectionEssentials;
-  collection_preview: boolean;
   entity_id: string;
   errors: CardError[];
   display: CardDisplayType;
@@ -701,7 +792,6 @@ export type StoredResultSort =
 export type CardQueryRequest = {
   cardId: CardId;
   dashboardId?: DashboardId;
-  collection_preview?: boolean;
   ignore_cache?: boolean;
   parameters?: unknown[];
   stored_result_id?: number;
@@ -723,11 +813,4 @@ export type ListViewColumns = {
   left: string[];
   right: string[];
   image?: string;
-};
-
-export type ScalarSegment = {
-  min: number | null;
-  max: number | null;
-  color: string;
-  label?: string;
 };

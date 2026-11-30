@@ -36,15 +36,17 @@ import {
 } from "embedding-sdk-bundle/store/selectors";
 import type { NavigateToNewCardParams } from "embedding-sdk-bundle/types";
 import type { MetabasePluginsConfig } from "embedding-sdk-bundle/types/plugins";
-import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
 import { transformSdkQuestion } from "metabase/embedding-sdk/lib/transform-question";
 import type { MetabasePluginsConfig as InternalMetabasePluginsConfig } from "metabase/embedding-sdk/types/plugins";
+import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
 import {
   type OnCreateOptions,
   useCreateQuestion,
+  useSaveQuestion,
 } from "metabase/query_builder";
-import { useSaveQuestion } from "metabase/query_builder";
+import { getQuestionGoalSourcesScope } from "metabase/querying/goal-source-results";
 import { EmbeddingDataPickerContextProvider } from "metabase/querying/notebook/components/NotebookDataPicker/EmbeddingDataPicker/context";
+import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
@@ -91,6 +93,7 @@ export const SdkQuestionProvider = ({
   clickActionMode: userClickActionMode,
   navigateToNewCard: userNavigateToNewCard,
   onDrillThrough,
+  navigatedEntity,
   onVisualizationChange,
   initialVisualization,
 }: SdkQuestionProviderProps) => {
@@ -144,6 +147,11 @@ export const SdkQuestionProvider = ({
   });
 
   useSetupContentTranslations({ token });
+
+  const goalSourcesScope = useMemo(
+    () => getQuestionGoalSourcesScope({ token }),
+    [token],
+  );
 
   const isNewQuestion = questionId === "new" || questionId === "new-native";
 
@@ -225,6 +233,7 @@ export const SdkQuestionProvider = ({
   useSdkControlledSqlParameters({
     sqlParameters,
     onSqlParametersChange,
+    navigatedEntity,
     question,
     parameterValues: parameterValues ?? {},
     updateParameterValues,
@@ -397,15 +406,17 @@ export const SdkQuestionProvider = ({
   return (
     <SdkQuestionContext.Provider value={questionContext}>
       <EmbeddingEntityContextProvider uuid={null} token={token}>
-        <QuestionAlertModalProvider>
-          <EmbeddingDataPickerContextProvider
-            dataPicker={dataPicker}
-            entityTypes={entityTypes}
-          >
-            {children}
-          </EmbeddingDataPickerContextProvider>
-          <SdkQuestionAlertListModal />
-        </QuestionAlertModalProvider>
+        <GoalSourcesScopeProvider scope={goalSourcesScope}>
+          <QuestionAlertModalProvider>
+            <EmbeddingDataPickerContextProvider
+              dataPicker={dataPicker}
+              entityTypes={entityTypes}
+            >
+              {children}
+            </EmbeddingDataPickerContextProvider>
+            <SdkQuestionAlertListModal />
+          </QuestionAlertModalProvider>
+        </GoalSourcesScopeProvider>
       </EmbeddingEntityContextProvider>
     </SdkQuestionContext.Provider>
   );

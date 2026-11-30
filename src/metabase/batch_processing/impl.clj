@@ -87,7 +87,10 @@
    [:metabase_version            {:optional true} [:maybe :string]]
    [:embedding_client_identifier {:optional true} [:maybe :string]]
    [:start_time_millis           {:optional true} [:maybe :int]]
-   [:json_query                  {:optional true} [:maybe query-like]]])
+   [:json_query                  {:optional true} [:maybe query-like]]
+   ;; the entry shape is enforced where it is built ([[metabase.lib.schema/sandboxing.details.entry]]) and on the way
+   ;; into the app DB ([[metabase.queries.schema/query-execution.update]]); this row schema only passes it through
+   [:sandbox_details             {:optional true} [:maybe [:sequential :map]]]])
 
 (def ^:private id+timestamp
   [:map {:closed true}
@@ -106,6 +109,11 @@
     [:id :int]]
    sdk-tracked-row
    id+timestamp
+   [:map {:closed true}
+    [:dependency-jobs [:= true]]]
+   [:map {:closed true}
+    [:host      :string]
+    [:timestamp (ms/InstanceOfClass java.time.temporal.Temporal)]]
    [:map {:closed true}
     [:user-id      ms/PositiveInt]
     [:dashboard-id ms/PositiveInt]
@@ -126,8 +134,9 @@
                      (ms/InstanceOfClass java.util.concurrent.ExecutorService)]]]
   ;; this wrapper is so we can use Vars which Grouper normally doesn't allow.
   (let [f*      (fn [items]
-                  (when-let [items (not-empty (remove #{flush-sentinel} items))]
-                    (f items)))
+                  (doseq [[scope scoped-items] (group-by ::scope (remove #{flush-sentinel} items))]
+                    (mdb/with-worktree-scope scope
+                      (f (mapv ::object scoped-items)))))
         grouper (apply grouper/start! f* options)]
     {:f f, :grouper grouper}))
 
@@ -162,5 +171,18 @@
     (if synchronous?
       (let [f (:f grouper-wrapper)]
         (f [object]))
-      (apply grouper/submit! (:grouper grouper-wrapper) object options))
+      (apply grouper/submit! (:grouper grouper-wrapper)
+             {::scope (mdb/worktree-scope), ::object object}
+             options))
     nil))
+
+(mu/defn submit-all! :- :nil
+  "Submit each of `objects` as [[submit!]] does, processing them in one batch when it would process them on this
+  thread."
+  [grouper-wrapper :- ::grouper-wrapper
+   objects         :- [:sequential submit-object]]
+  (if (or (batch-processing.settings/synchronous-batch-updates) (mdb/in-transaction?))
+    (when (seq objects)
+      ((:f grouper-wrapper) (vec objects)))
+    (run! #(submit! grouper-wrapper %) objects))
+  nil)

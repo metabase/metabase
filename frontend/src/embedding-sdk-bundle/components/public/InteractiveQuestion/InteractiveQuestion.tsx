@@ -21,6 +21,7 @@ import {
   QuestionSettings,
   QuestionSettingsDropdown,
   QuestionVisualization,
+  RefreshButton,
   SaveButton,
   SdkSaveQuestionForm,
   SqlParametersList,
@@ -38,6 +39,7 @@ import type {
   SdkQuestionEntityInternalProps,
   SdkQuestionEntityPublicProps,
 } from "embedding-sdk-bundle/types/question";
+import { useQuestionFromCard } from "metabase/metadata-store";
 
 import { QuestionAlertsButton } from "../notifications/QuestionAlertsButton";
 
@@ -50,6 +52,7 @@ export type InteractiveQuestionBaseProps = Omit<
   | "clickActionMode"
   | "navigateToNewCard"
   | "backToDashboard"
+  | "navigatedEntity"
 >;
 
 /**
@@ -78,6 +81,7 @@ export type InteractiveQuestionComponents = {
   Filter: typeof Filter;
   FilterDropdown: typeof FilterDropdown;
   ResetButton: typeof QuestionResetButton;
+  RefreshButton: typeof RefreshButton;
   Title: typeof Title;
   Summarize: typeof Summarize;
   SummarizeDropdown: typeof SummarizeDropdown;
@@ -124,12 +128,9 @@ function InteractiveQuestionInner(props: InteractiveQuestionInternalProps) {
   // When rendered via the `query` prop (Metabot `navigate_to`), no questionId is
   // passed. Derive it from the card so a native query opens the SQL editor,
   // matching SdkAdHocQuestion / MetabotQuestion. See EMB-2042.
+  const deserializedQuestion = useQuestionFromCard(deserializedCard);
   const resolvedQuestionId = query
-    ? resolveQuestionId(
-        undefined,
-        // Unjustified type cast. FIXME
-        deserializedCard as { dataset_query?: { type?: string } } | undefined,
-      )
+    ? resolveQuestionId(undefined, deserializedQuestion)
     : questionId;
 
   const isNewQuestion =
@@ -179,6 +180,7 @@ const subComponents: InteractiveQuestionComponents = {
   Filter: Filter,
   FilterDropdown: FilterDropdown,
   ResetButton: QuestionResetButton,
+  RefreshButton: RefreshButton,
   Title: Title,
   Summarize: Summarize,
   SummarizeDropdown: SummarizeDropdown,
@@ -204,7 +206,7 @@ const subComponents: InteractiveQuestionComponents = {
 
 const _InteractiveQuestionWrapped = withPublicComponentWrapper(
   _InteractiveQuestion,
-  { supportsGuestEmbed: false },
+  { supportsGuestEmbed: false, sdkComponentName: "InteractiveQuestion" },
 );
 
 export const InteractiveQuestion = Object.assign(
