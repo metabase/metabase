@@ -29,10 +29,12 @@
    [metabase.query-processor.test :as qp]
    [metabase.request.core :as request]
    [metabase.secrets.core :as secrets]
+   [metabase.session.test-util :as session.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.sql :as sql.tx]
+   [metabase.test.http-client :as client]
    [metabase.util :as u]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]
@@ -381,6 +383,40 @@
                    java.lang.Exception
                    (mt/run-mbql-query venues
                      {:aggregation [[:count]]}))))))))))
+
+(deftest a-previews-query-runs-under-the-persons-impersonation-role-test
+  (testing "a preview's query runs with the role of the person previewed, though an admin started it"
+    (mt/test-driver :postgres
+      (mt/with-premium-features #{:advanced-permissions}
+        (let [venues-table (sql.tx/qualify-and-quote driver/*driver* "test-data" "venues")
+              role-a       (u/lower-case-en (mt/random-name))]
+          (tx/with-temp-roles! driver/*driver*
+            (impersonation-granting-details driver/*driver* (mt/db))
+            {role-a {venues-table {}}}
+            (impersonation-default-user driver/*driver*)
+            (impersonation-default-role driver/*driver*)
+            (with-impersonation-db!
+              (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
+                                                             :attributes     {"impersonation_attr" role-a}}
+                (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
+                      {:keys [token]} (client/client admin-session :post 200 "ee/permission_debug/preview/session"
+                                                     {:user_id (mt/user->id :rasta)})
+                      as-preview    (fn [status query]
+                                      (client/client :post status "dataset"
+                                                     {:request-options {:headers {"x-metabase-preview-token" token}}}
+                                                     query))
+                      as-admin      #(client/client admin-session :post 202 "dataset" %)
+                      count-of      (fn [table]
+                                      {:database (mt/id)
+                                       :type     :query
+                                       :query    {:source-table (mt/id table), :aggregation [[:count]]}})]
+                  (testing "guard: the admin, who is never impersonated, reads the table the role can't"
+                    (is (= [[1000]] (-> (as-admin (count-of :checkins)) :data :rows))))
+                  (testing "the preview reads the table the role can"
+                    (is (= [[100]] (-> (as-preview 202 (count-of :venues)) :data :rows))))
+                  (testing "the preview is refused the table the role can't"
+                    (is (=? {:status "failed", :error "ERROR: permission denied for table checkins"}
+                            (as-preview 400 (count-of :checkins))))))))))))))
 
 (deftest pooled-connections-get-impersonation-role-test
   (testing "a connection taken straight from the pool, without do-with-connection-with-options, has the current user's role"
