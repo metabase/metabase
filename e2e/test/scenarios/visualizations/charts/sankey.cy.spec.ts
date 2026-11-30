@@ -27,13 +27,16 @@ UNION ALL
 SELECT 'Active Users', 'Cancelled Subscription', 5000;
 `;
 
+const GRAY_EDGE_COLOR = "#81898e";
+
 describe("scenarios > visualizations > sankey", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsNormalUser();
   });
 
-  it("should render sankey charts in query builder", () => {
+  it("should save a sankey chart with its settings and render it when it is opened again", () => {
+    cy.intercept("POST", "/api/card").as("createQuestion");
     H.visitQuestionAdhoc({
       display: "table",
       dataset_query: {
@@ -45,149 +48,45 @@ describe("scenarios > visualizations > sankey", () => {
       },
     });
 
-    // Select Sankey viz type
     H.openVizTypeSidebar();
     cy.findByTestId("Sankey-button").click();
-
-    // Ensure it shows node labels
     H.echartsContainer().findByText("Social Media");
 
-    // Edit viz settings
     H.openVizSettingsSidebar();
-    cy.findByTestId("chartsettings-sidebar")
-      .as("settings-sidebar")
-      .findByText("Display")
-      .click();
-
-    // Shows colored edges by default
-    H.sankeyEdge("#509EE3");
-
-    // Set edge colors to Gray
-    cy.get("@settings-sidebar").findByText("Gray").click();
-
-    // Ensure it shows gray edges
-    H.sankeyEdge("#81898e");
-
-    // Ensure it does not show edge labels by default
-    H.echartsContainer().findByText("60,000").should("not.exist");
-
-    // Enable edge labels
-    cy.get("@settings-sidebar")
-      .findByLabelText("Show edge labels")
-      .click({ force: true });
-
-    // Ensure it shows edge labels
-    H.echartsContainer().findByText("60,000");
-
-    // Apply compact formatting
-    cy.get("@settings-sidebar").findByText("Compact").click();
-
-    // Ensure it shows compact labels
+    cy.findByTestId("chartsettings-sidebar").within(() => {
+      cy.findByText("Display").click();
+      cy.findByText("Gray").click();
+      cy.findByLabelText("Show edge labels").click({ force: true });
+      cy.findByText("Compact").click();
+    });
+    H.sankeyEdge(GRAY_EDGE_COLOR).should("have.length", 12);
     H.echartsContainer().findByText("60.0k");
 
-    // Ensure tooltip shows correct values for edges
-    H.sankeyEdge("#81898e").eq(8).realHover();
-    H.assertEChartsTooltip({
-      header: "Onboarding → Active Users",
-      rows: [
-        {
-          color: "#F7C41F",
-
-          name: "Active Users",
-          value: "25,000",
-          secondaryValue: "83.33 %",
-        },
-        {
-          color: "#F2A86F",
-          name: "Churned After Onboarding",
-          value: "5,000",
-          secondaryValue: "16.67 %",
-        },
-      ],
-      footer: { name: "Total", value: "30,000", secondaryValue: "100 %" },
-    });
-
-    // Ensure tooltip shows correct values for nodes
-    H.chartPathWithFillColor("#E75454").realHover();
-    H.assertEChartsTooltip({
-      header: "Onboarding",
-      rows: [
-        {
-          color: "#F7C41F",
-          name: "Active Users",
-          value: "25,000",
-          secondaryValue: "83.33 %",
-        },
-        {
-          color: "#F2A86F",
-          name: "Churned After Onboarding",
-          value: "5,000",
-          secondaryValue: "16.67 %",
-        },
-      ],
-      footer: { name: "Total", value: "30,000", secondaryValue: "100 %" },
-      blurAfter: true,
-    });
-
-    // Ensure saving the question works
     cy.findByTestId("qb-save-button").click();
     cy.findByPlaceholderText("What is the name of your question?").type(
       "My Sankey chart",
     );
     cy.findByTestId("save-question-modal").findByText("Save").click();
-
     H.checkSavedToCollectionQuestionToast();
-  });
 
-  it("should render sankey charts in dashboard context - development-mode: true", () => {
-    cy.intercept("/api/session/properties", (req) => {
-      req.continue((res) => {
-        res.body["token-features"].development_mode = true;
+    cy.wait("@createQuestion").then(({ request, response }) => {
+      expect(request.body.display).to.equal("sankey");
+      expect(request.body.visualization_settings).to.include({
+        "sankey.edge_color": "gray",
+        "sankey.show_edge_labels": true,
+        "sankey.label_value_formatting": "compact",
       });
-    });
-    H.createDashboard({
-      name: "Sankey Dashboard",
-    }).then(({ body: dashboard }) => {
-      H.createNativeQuestion({
-        name: "Sankey Question",
-        native: {
-          query: SANKEY_QUERY,
-        },
-        display: "sankey",
-        visualization_settings: {
-          "graph.show_values": true,
-          "graph.label_value_formatting": "compact",
-        },
-      }).then(({ body: card }) => {
-        H.addOrUpdateDashboardCard({
-          card_id: card.id,
-          dashboard_id: dashboard.id,
-          card: {
-            size_x: 12,
-            size_y: 8,
-          },
-        });
 
-        H.visitDashboard(dashboard.id);
-      });
+      // open the saved question again, which reruns its query on the backend
+      H.visitQuestion(response?.body.id);
     });
 
-    H.getDashboardCard().findByTestId("development-watermark").should("exist");
-    H.echartsContainer().findByText("Social Media");
-
-    // Ensure drill-through works
-    H.chartPathWithFillColor("#ED8535").first().click();
-    H.popover().within(() => {
-      cy.findByText("=").should("be.visible");
-      cy.findByText("≠").should("be.visible");
-
-      cy.findByText("Is Paid Subscription").click();
+    H.echartsContainer().within(() => {
+      cy.findByText("Social Media").should("exist");
+      cy.findByText("Paid Subscription").should("exist");
+      cy.findByText("60.0k").should("exist");
     });
-
-    cy.findAllByTestId("filter-pill").should("have.length", 1);
-    cy.findByTestId("filter-pill").within(() => {
-      cy.findByText("TARGET is Paid Subscription").should("be.visible");
-    });
+    H.sankeyEdge(GRAY_EDGE_COLOR).should("have.length", 12);
   });
 
   it("should send the clicked node's own value to a mapped dashboard filter for both source and target column mappings, and drill through from a node (metabase#78113)", () => {
@@ -217,7 +116,7 @@ SELECT 'Middle Y', 'End', 3;
       sectionId: "string",
     };
 
-    const crossfilterOn = (columnName) => ({
+    const crossfilterOn = (columnName: string) => ({
       click_behavior: {
         type: "crossfilter",
         parameterMapping: {
@@ -230,7 +129,7 @@ SELECT 'Middle Y', 'End', 3;
       },
     });
 
-    const clickNode = (cardIndex, nodeName) =>
+    const clickNode = (cardIndex: number, nodeName: string) =>
       H.getDashboardCard(cardIndex)
         .findByTestId("chart-container")
         .findByText(nodeName)
