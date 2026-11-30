@@ -15,7 +15,8 @@
   version-less changeset needs the snapshot to carry its version rows instead.
 
   The test classpath holds the version metadata and SHA256SUMS. CI publishes the SQL in S3.
-  [[snapshot-file!]] fetches the pinned SQL on first use and reuses the local copy.
+  [[snapshot-file]] fetches the pinned SQL on first use into a per-user cache that every worktree shares.
+  Without network, tests that would load a snapshot migrate from scratch instead.
 
   There is one file per [[flavor]], which is a dialect rather than a driver: MariaDB has two because the schema its
   migrations produce depends on a server setting.
@@ -105,16 +106,34 @@
   (let [pins (.getCanonicalFile (io/file (io/resource "app_db_snapshots/SHA256SUMS")))]
     (io/file (-> pins .getParentFile .getParentFile .getParentFile) "bin/app-db-snapshots/fetch")))
 
-(def ^{:arglists '([version flavor])} snapshot-file!
-  "Return the verified local copy of the pinned SQL for `version` and `flavor`.
-  It fetches and checks each file once per JVM."
-  (memoize
-   (fn [version flavor]
-     (let [path                   (sql-path version flavor)
-           {:keys [exit out err]} (shell/sh (str (fetch-script)) path)]
-       (when-not (zero? exit)
-         (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err)) {:path path})))
-       (io/file (str/trim out))))))
+(defonce ^:private fetched (atom {}))
+
+(defonce ^:private offline? (atom false))
+
+(defn- run-fetch-script [path]
+  (let [env (cond-> (into {} (System/getenv))
+              @offline? (assoc "MB_APP_DB_SNAPSHOT_OFFLINE" "true"))]
+    (shell/sh (str (fetch-script)) path :env env)))
+
+(defn snapshot-file
+  "Return the verified local copy of the pinned SQL for `version` and `flavor`, or nil when it is not cached and the
+  CDN cannot be reached. After the first such failure, this JVM uses only the cache.
+  Throws for other failures, such as a checksum mismatch or a CDN error response."
+  ^java.io.File [version flavor]
+  (let [path (sql-path version flavor)]
+    (or (@fetched path)
+        (locking fetched
+          (or (@fetched path)
+              (let [{:keys [exit out err]} (run-fetch-script path)]
+                (case (int exit)
+                  0 ((swap! fetched assoc path (io/file (str/trim out))) path)
+                  2 (do (when-not @offline?
+                          (reset! offline? true)
+                          (log/warnf "Could not download app DB snapshots, so tests migrate from scratch: %s"
+                                     (str/trim err)))
+                        nil)
+                  (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err))
+                                  {:path path, :exit exit})))))))))
 
 (defn through-changeset-id
   "ID of the last changeset baked into the snapshot for `version`."
@@ -161,12 +180,15 @@
     db-type))
 
 (defn loadable?
-  "Whether the snapshot set supports `version` and the SQL dialect of this connection."
+  "Whether a published snapshot of `version` (default [[snapshot-version]]) exists for the SQL dialect of this
+  connection and its file is cached or can be downloaded. It is false without network when the file is not cached."
   ([conn db-type]
    (loadable? conn db-type snapshot-version))
   ([^java.sql.Connection conn db-type version]
-   (boolean (and (some #{version} snapshot-versions)
-                 (flavors (flavor conn db-type))))))
+   (let [flavor (flavor conn db-type)]
+     (boolean (and (some #{version} snapshot-versions)
+                   (flavors flavor)
+                   (snapshot-file version flavor))))))
 
 (defn- comments-only?
   "Whether every line of `chunk` is blank or a `--` comment."
@@ -256,12 +278,14 @@
 (defn load-snapshot!
   "Load the pinned snapshot of `version` (default [[snapshot-version]]) into the empty DB behind `conn`, picking
   the dialect from [[flavor]], and commit.
-  Throws if the snapshot cannot be fetched or a statement fails, rolling back what it can."
+  Throws if the snapshot is not available (see [[loadable?]]) or a statement fails, rolling back what it can."
   ([conn db-type]
    (load-snapshot! conn db-type snapshot-version))
   ([^java.sql.Connection conn db-type version]
    (let [flavor           (flavor conn db-type)
-         stmts            (statements (slurp (snapshot-file! version flavor)))
+         file             (or (snapshot-file version flavor)
+                              (throw (ex-info "App DB snapshot is not available" {:version version, :flavor flavor})))
+         stmts            (statements (slurp file))
          [before after]   (session-guards flavor)
          [guarded views]  (load-order flavor stmts)]
      (log/debugf "Loading %s app db snapshot %s (%d statements)..." flavor version (count stmts))
@@ -344,14 +368,14 @@
   It is nil when `start-id` is at or before every boundary, since those changesets still need to run, or when
   [[matches-environment?]] does not hold."
   [^java.sql.Connection conn db-type start-id]
-  (when (matches-environment?)
+  (when (and (matches-environment?)
+             (flavors (flavor conn db-type)))
     (let [idx (changeset-index conn)]
       (when-let [start (idx start-id)]
         (->> snapshot-versions
              (keep (fn [version]
                      (when-let [through (idx (through-changeset-id version))]
-                       (when (and (< through start)
-                                  (loadable? conn db-type version))
+                       (when (< through start)
                          [through version]))))
              (sort-by first)
              last

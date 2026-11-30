@@ -148,7 +148,9 @@ MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/gl
 
 Test app DBs load the newest snapshot. Migration tests load the newest snapshot with a boundary before their start.
 Tests fetch the SQL from S3 through the translation CDN. They verify the SQL against
-`test_resources/app_db_snapshots/SHA256SUMS` and reuse it from `target/app-db-snapshots/cache/`.
+`test_resources/app_db_snapshots/SHA256SUMS` and reuse it from `~/.cache/metabase/app-db-snapshots/`, which every
+worktree shares. `MB_APP_DB_SNAPSHOT_CACHE` moves it. Without network, a download stops after 10 seconds, the test
+JVM stops trying, and tests migrate from scratch. A checksum mismatch or an error response from the CDN is an error.
 
 A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
 installation can apply it late. Fix the changeset, not the snapshot.
@@ -160,15 +162,17 @@ To add a version, choose the last changeset to include. It must have a `vNN.` id
 {:through-changeset-id "v67.2027-01-15T00:00:00"}
 ```
 
-Merge it to `master`. A push to `master` that adds a `meta.edn` starts the Publish App DB Snapshots workflow. It
+Merge it to `master`. A push to `master` that changes a `meta.edn` starts the Publish App DB Snapshots workflow. It
 generates all five database variants of each version whose `meta.edn` has no `:executed-at`, and publishes the SQL
 to `s3://metabase-ci-infra/app-db-snapshots/`. It writes `:executed-at` and the new `SHA256SUMS`, and opens a PR that
 merges automatically when CI passes. Tests ignore a version until it has an `:executed-at`, and the newest version
 with one is the one test app DBs load.
 
-To move a boundary, change `:through-changeset-id` and remove `:executed-at` in the same PR, so tests ignore that
-version until it is regenerated. After the merge, run the workflow by hand with
-`gh workflow run publish-app-db-snapshots.yml`. A manual run regenerates every version.
+To move a boundary, change `:through-changeset-id` and remove `:executed-at` in the same PR. Tests ignore that
+version until the workflow regenerates it after the merge.
+
+To retry a failed run, rerun it: it reuses the branch and PR an earlier attempt pushed. To regenerate every version,
+run `gh workflow run publish-app-db-snapshots.yml -f all=true`.
 
 ## Running and rolling back in development
 

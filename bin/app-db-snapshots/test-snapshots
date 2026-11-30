@@ -6,6 +6,7 @@ trap 'rm -rf "$temp"' EXIT
 root="$temp/test project"
 export remote="$temp/s3"
 export requests="$temp/requests"
+export MB_APP_DB_SNAPSHOT_CACHE="$temp/cache"
 mkdir -p "$root/bin/app-db-snapshots" "$root/test_resources/app_db_snapshots" "$remote" "$temp/stubs"
 cp "$scripts"/{common.sh,fetch,publish} "$root/bin/app-db-snapshots/"
 
@@ -39,8 +40,14 @@ cat > "$temp/stubs/curl" <<'STUB'
 set -euo pipefail
 echo curl >> "$requests"
 url=${!#}
-[[ $url == https://d3rmfk6uwjyg5s.cloudfront.net/* && ${fail_cdn:-0} == 0 ]] || exit 22
-cat "$remote/${url#https://d3rmfk6uwjyg5s.cloudfront.net/}"
+out=
+while (( $# )); do
+  [[ $1 == -o ]] && out=$2
+  shift
+done
+[[ ${unreachable:-0} == 0 ]] || { echo 'curl: (7) Failed to connect' >&2; exit 7; }
+[[ $url == https://d3rmfk6uwjyg5s.cloudfront.net/* && ${fail_cdn:-0} == 0 ]] || { echo 'curl: (22) 404' >&2; exit 22; }
+cat "$remote/${url#https://d3rmfk6uwjyg5s.cloudfront.net/}" > "$out"
 STUB
 chmod +x "$temp/stubs/"*
 export PATH="$temp/stubs:$PATH"
@@ -50,14 +57,16 @@ fetch=bin/app-db-snapshots/fetch
 publish=bin/app-db-snapshots/publish
 generated=target/app-db-snapshots/generated
 manifest=test_resources/app_db_snapshots/SHA256SUMS
-mkdir -p "$generated/v55"
-printf 'SELECT 1;\n' > "$generated/v55/h2.sql"
-printf 'SELECT 2;\n' > "$generated/v55/mysql.sql"
 old_pin="$(printf '%064d' 0)  v50/h2.sql"
 replaced_pin="$(printf '%064d' 1)  v55/h2.sql"
 printf '%s\n%s\n' "$replaced_pin" "$old_pin" > "$manifest"
 cp "$manifest" "$temp/before"
 
+if "$publish" 2> "$temp/err"; then exit 1; fi
+grep -q 'No generated snapshots in' "$temp/err"
+mkdir -p "$generated/v55"
+printf 'SELECT 1;\n' > "$generated/v55/h2.sql"
+printf 'SELECT 2;\n' > "$generated/v55/mysql.sql"
 if fail_upload=mysql.sql.gz "$publish"; then exit 1; fi
 cmp "$manifest" "$temp/before"
 "$publish"
@@ -71,21 +80,44 @@ grep -v ' v50/' "$temp/first" > "$manifest"
 echo 'PASS: publication, merged pins, partial failure, and retry'
 
 read -r digest name < "$manifest"
-cached="$root/target/app-db-snapshots/cache/$digest/$name"
-if fail_cdn=1 "$fetch" "$name"; then exit 1; fi
+cached="$MB_APP_DB_SNAPSHOT_CACHE/$digest/$name"
+expect_exit() {
+  local want=$1 got=0
+  shift
+  "$@" > /dev/null 2> "$temp/err" || got=$?
+  [ "$got" -eq "$want" ] || { echo "Expected exit $want, got $got: $*" >&2; cat "$temp/err" >&2; exit 1; }
+}
+expect_exit 1 env fail_cdn=1 "$fetch" "$name"
+grep -q 'The CDN refused' "$temp/err"
+expect_exit 2 env unreachable=1 "$fetch" "$name"
+grep -q 'Could not download' "$temp/err"
+: > "$requests"
+expect_exit 2 env MB_APP_DB_SNAPSHOT_OFFLINE=true "$fetch" "$name"
+grep -q 'downloads are off' "$temp/err"
+[ ! -s "$requests" ]
 [ ! -e "$cached" ]
 [ "$("$fetch" "$name")" = "$cached" ]
 cmp "$cached" "$generated/$name"
 printf 'damaged cache' > "$cached"
 "$fetch" "$name" > /dev/null
 cmp "$cached" "$generated/$name"
-echo 'PASS: cold fetch, failed download, and cache repair'
+object=$remote/$(source bin/app-db-snapshots/common.sh && object_key "$name" "$digest")
+mv "$object" "$temp/good.gz"
+printf 'wrong' | gzip -c > "$object"
+rm "$cached"
+expect_exit 1 "$fetch" "$name"
+grep -q "Checksum mismatch for $name" "$temp/err"
+mv "$temp/good.gz" "$object"
+echo 'PASS: cold fetch, refused, unreachable and offline download, checksum mismatch, and cache repair'
 
 "$fetch" > "$temp/paths"
 [ "$(wc -l < "$temp/paths")" -eq 2 ]
 : > "$requests"
-fail_cdn=1 "$fetch" > "$temp/offline"
+unreachable=1 "$fetch" > "$temp/offline"
+cmp "$temp/paths" "$temp/offline"
+MB_APP_DB_SNAPSHOT_OFFLINE=true "$fetch" > "$temp/offline"
 cmp "$temp/paths" "$temp/offline"
 [ ! -s "$requests" ]
-if "$fetch" v55/missing.sql; then exit 1; fi
+expect_exit 1 "$fetch" v55/missing.sql
+grep -q 'No snapshot pin for v55/missing.sql' "$temp/err"
 echo 'PASS: offline reuse and missing pins'

@@ -3,6 +3,10 @@ snapshot_root() {
   cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd
 }
 
+cache_dir() {
+  printf '%s\n' "${MB_APP_DB_SNAPSHOT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/metabase/app-db-snapshots}"
+}
+
 die() {
   echo "$*" >&2
   exit 1

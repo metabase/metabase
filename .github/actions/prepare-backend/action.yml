@@ -75,22 +75,9 @@ runs:
         restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
 
     - name: Restore app DB snapshots
-      id: app-db-snapshots
       if: inputs.restore-app-db-snapshots == 'true'
       uses: actions/cache/restore@v5
       with:
-        path: target/app-db-snapshots/cache
+        path: ~/.cache/metabase/app-db-snapshots
         key: app-db-snapshots-${{ hashFiles('test_resources/app_db_snapshots/SHA256SUMS') }}
-
-    - name: Fetch app DB snapshots
-      if: inputs.restore-app-db-snapshots == 'true' && steps.app-db-snapshots.outputs.cache-hit != 'true'
-      shell: bash
-      run: bin/app-db-snapshots/fetch > /dev/null
-
-    - name: Save app DB snapshots
-      if: inputs.restore-app-db-snapshots == 'true' && steps.app-db-snapshots.outputs.cache-hit != 'true'
-      continue-on-error: true
-      uses: actions/cache/save@v5
-      with:
-        path: target/app-db-snapshots/cache
-        key: ${{ steps.app-db-snapshots.outputs.cache-primary-key }}
+        restore-keys: app-db-snapshots-

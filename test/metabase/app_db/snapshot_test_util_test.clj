@@ -43,10 +43,16 @@
       (is (= [stmts []]
              (#'snapshot/load-order :postgres stmts))))))
 
+(defn- one-statement-file []
+  (doto (java.io.File/createTempFile "snapshot" ".sql")
+    (.deleteOnExit)
+    (spit "SELECT 1")))
+
 (deftest load-snapshot-restores-session-guards-test
   (testing "a failing guard still runs the statements that undo the guards, so the connection is not left relaxed"
     (impl/with-temp-empty-app-db [conn :h2]
-      (mt/with-dynamic-fn-redefs [snapshot/session-guards (fn [_flavor]
+      (mt/with-dynamic-fn-redefs [snapshot/snapshot-file   (constantly (one-statement-file))
+                                  snapshot/session-guards (fn [_flavor]
                                                             [["SET @MB_RELAXED = 1" "NOT VALID SQL"]
                                                              ["SET @MB_RESTORED = 1"]])]
         (is (thrown? Exception (snapshot/load-snapshot! conn :h2))))
@@ -56,7 +62,8 @@
 (deftest load-snapshot-keeps-the-first-failure-test
   (testing "when restoring the guards fails too, the error that stopped the load is the one thrown"
     (impl/with-temp-empty-app-db [conn :h2]
-      (mt/with-dynamic-fn-redefs [snapshot/session-guards (fn [_flavor]
+      (mt/with-dynamic-fn-redefs [snapshot/snapshot-file   (constantly (one-statement-file))
+                                  snapshot/session-guards (fn [_flavor]
                                                             [["NOT VALID SQL"]
                                                              ["ALSO NOT VALID"]])]
         (let [e (try
@@ -72,7 +79,8 @@
 (deftest load-snapshot-keeps-the-first-failure-on-a-dead-connection-test
   (testing "when the connection dies before autocommit is restored, the error that stopped the load is the one thrown"
     (impl/with-temp-empty-app-db [conn :h2]
-      (mt/with-dynamic-fn-redefs [snapshot/session-guards (fn [_flavor]
+      (mt/with-dynamic-fn-redefs [snapshot/snapshot-file   (constantly (one-statement-file))
+                                  snapshot/session-guards (fn [_flavor]
                                                             [["NOT VALID SQL"]
                                                              ["SHUTDOWN IMMEDIATELY"]])]
         (let [e (try

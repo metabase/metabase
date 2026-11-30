@@ -132,11 +132,11 @@
       (doseq [version snapshot/snapshot-versions
               flavor  (sort snapshot/flavors)]
         (testing (str version " " (name flavor))
-          (let [pinned            (slurp (snapshot/snapshot-file! version flavor))
-                {:keys [content]} (generate/dump-snapshot! flavor version)]
-            (is (nil? (first-difference (comparable-statements pinned flavor)
-                                        (comparable-statements content flavor)))
-                (format "Regenerating the %s %s snapshot would change it." version (name flavor)))))))))
+          (when-let [pinned (snapshot/snapshot-file version flavor)]
+            (let [{:keys [content]} (generate/dump-snapshot! flavor version)]
+              (is (nil? (first-difference (comparable-statements (slurp pinned) flavor)
+                                          (comparable-statements content flavor)))
+                  (format "Regenerating the %s %s snapshot would change it." version (name flavor))))))))))
 
 (deftest single-row-inserts-test
   (are [statement expected] (= expected (single-row-inserts statement))

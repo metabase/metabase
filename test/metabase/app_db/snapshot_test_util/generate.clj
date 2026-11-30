@@ -9,12 +9,12 @@
 
     {:through-changeset-id \"v67.2027-01-15T00:00:00\"}
 
-  A push to master that adds a `meta.edn` starts the Publish App DB Snapshots workflow. It runs
+  A push to master that changes a `meta.edn` starts the Publish App DB Snapshots workflow. It runs
   [[generate-snapshots!]] for each version whose `meta.edn` has no `:executed-at`, publishes the files, writes
   `:executed-at` and the new `SHA256SUMS`, and opens a PR that merges when CI passes. Tests ignore a version until it
   has an `:executed-at`.
-  To move a boundary, change `:through-changeset-id` and remove `:executed-at` in the same PR, so tests ignore that
-  version until it is regenerated. After the merge, run the workflow by hand. A manual run regenerates every version.
+  To move a boundary, change `:through-changeset-id` and remove `:executed-at` in the same PR. Tests ignore that
+  version until the workflow regenerates it after the merge. A manual run with `all` regenerates every version.
 
   To try one file locally, start a REPL with `:dev` and `:test` and Docker running, and call [[generate!]].
   The check in [[metabase.app-db.snapshot-regeneration-test]] shows whether regenerating would change a file.

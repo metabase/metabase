@@ -46,8 +46,9 @@ jobs:
         id: snapshots
         uses: actions/cache@v5
         with:
-          path: target/app-db-snapshots/cache
+          path: ~/.cache/metabase/app-db-snapshots
           key: app-db-snapshots-${{ hashFiles('test_resources/app_db_snapshots/SHA256SUMS') }}
+          restore-keys: app-db-snapshots-
       - name: Fetch the pinned snapshots
         if: steps.snapshots.outputs.cache-hit != 'true'
         run: bin/app-db-snapshots/fetch

@@ -16,11 +16,15 @@ upload() {
 
 root=$(snapshot_root)
 manifest="$root/test_resources/app_db_snapshots/SHA256SUMS"
-cd "$root/target/app-db-snapshots/generated"
+generated="$root/target/app-db-snapshots/generated"
+cd "$generated" 2> /dev/null || die "No generated snapshots in $generated"
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-for name in v*/*.sql; do
-  [[ -s $name ]] || die "Missing or empty generated snapshot: $name"
+shopt -s nullglob
+names=(v*/*.sql)
+(( ${#names[@]} )) || die "No v*/*.sql files in $generated"
+for name in "${names[@]}"; do
+  [[ -s $name ]] || die "Empty generated snapshot: $generated/$name"
   gzip -nc "$name" > "$temp/snapshot.gz"
   digest=$(checksum < "$name")
   upload "$(object_key "$name" "$digest")"
