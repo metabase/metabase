@@ -94,7 +94,12 @@
                                     " map(tuple(1, 'x'), 3))"))]
         (is (= [{"a" 1} {"1.2.3.4" 2} {[1 "x"] 3}]
                value
-               (nippy/thaw (nippy/freeze value))))))
+               (nippy/thaw (nippy/freeze value)))))
+      (testing "in a Variant"
+        (let [value (tuple-value "CAST(map(toIPv4('1.2.3.4'), 1), 'Variant(Map(IPv4, UInt8), String)')")]
+          (is (= {"1.2.3.4" 1}
+                 value
+                 (nippy/thaw (nippy/freeze value)))))))
     (testing "the results cache can serialize an Enum in a Variant or in JSON"
       (let [value (tuple-value "CAST('cat', 'Variant(Enum8(''cat'' = 1), UInt64)')")]
         (is (= "cat"
