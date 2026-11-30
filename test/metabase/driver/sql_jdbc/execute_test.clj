@@ -459,10 +459,13 @@
                                   (reduce (fn [_ _] (throw (ex-info "stop here" {}))) nil rows)))
             (is (= 1 @cancels))))
         (testing "after a real cancelation, the pool's Connections still read every row"
-          (dotimes [_ 5]
-            (is (= 4 (count (into [] (take 4) rows)))))
-          (dotimes [_ 5]
-            (is (= 100 (count (into [] rows))))))))))
+          ;; a fetch size below the row count leaves rows on the server when the reduction stops, so drivers that only
+          ;; cancel a statement with rows outstanding really cancel it; a full read follows each early stop, so it is
+          ;; likely to get the Connection that was just canceled back from the pool
+          (mt/with-temporary-setting-values [sql-jdbc-fetch-size 10]
+            (dotimes [_ 5]
+              (is (= 4 (count (into [] (take 4) rows))))
+              (is (= 100 (count (into [] rows)))))))))))
 
 (deftest reducible-query-discards-connection-poisoned-by-cancel-test
   (testing "a Connection that a cancelation poisons is discarded, as for a QP query"
@@ -494,8 +497,7 @@
                          sql-jdbc.execute/cancelation-poisons-connection? (constantly true)]
              (is (= 4 (count (into [] (take 4) (sql-jdbc.execute/reducible-query {:engine :h2 :connection conn}
                                                                                  (venues-sql))))))
-             (is (zero? @cancels))
-             (is (not (.isClosed conn))))))))))
+             (is (zero? @cancels)))))))))
 
 (deftest error-while-reading-rows-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})

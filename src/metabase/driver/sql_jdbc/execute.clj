@@ -859,7 +859,7 @@
     (boolean (download-contexts context))))
 
 (def ^:private drivers-exempt-from-cancelation
-  "Drivers whose statements [[execute-reducible-query]] never cancels.
+  "Drivers whose statements [[execute-reducible-query]] and [[reducible-query]] never cancel.
   TODO: vertica is here only to find out whether it flakes because of cancelations. It should be removed afterwards!"
   #{:vertica})
 
@@ -1026,26 +1026,27 @@
                                                               :sql    (str/split-lines (driver/prettify-native-form driver sql))
                                                               :params params}
                                                              e))))]
-                 (let [stopped?   (volatile! false)
-                       exhausted? (volatile! false)]
+                 ;; the reduction used up the ResultSet only when it returned without `reduced` and without an exception
+                 (let [exhausted? (volatile! true)]
                    (try
                      ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
-                     (let [result (reduce (fn [acc row]
-                                            (let [acc (rf acc row)]
-                                              (when (reduced? acc)
-                                                (vreset! stopped? true))
-                                              acc))
-                                          init
-                                          (jdbc/reducible-result-set rs {}))]
-                       (vreset! exhausted? (not @stopped?))
-                       result)
+                     (reduce (fn [acc row]
+                               (let [acc (rf acc row)]
+                                 (when (reduced? acc)
+                                   (vreset! exhausted? false))
+                                 acc))
+                             init
+                             (jdbc/reducible-result-set rs {}))
+                     (catch Throwable e
+                       (vreset! exhausted? false)
+                       (throw e))
                      (finally
                        (when-not (or @exhausted?
                                      (drivers-exempt-from-cancelation driver)
                                      (and caller-connection? poisons?))
                          (vreset! canceled? (cancel-statement! driver stmt)))))))
                (finally
-                 (when (and @canceled? poisons? (not caller-connection?))
+                 (when (and @canceled? poisons?)
                    (sql-jdbc.conn/discard-pooled-connection! conn)))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
