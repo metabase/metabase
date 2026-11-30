@@ -12,7 +12,6 @@ import type {
 import { changeDimensionBucket } from "../utils";
 
 import { DimensionBucketMenu } from "./DimensionBucketMenu";
-import { FormulaEditButton } from "./FormulaEditButton";
 import { FormulaLabel } from "./FormulaLabel";
 import { useWellFieldRef } from "./SummaryWell";
 import { WellChip, type WellChipRename } from "./WellChip";
@@ -88,6 +87,10 @@ export function DimensionChip({
     </Ellipsified>
   );
   const { expression } = item;
+  const handleEditFormula =
+    expression && formulaInput
+      ? () => formulaInput.edit(expression, wellFieldRef?.current ?? null)
+      : undefined;
 
   return (
     <WellChip
@@ -96,22 +99,10 @@ export function DimensionChip({
         expression && !isEditing ? getFormulaRename(expression) : undefined
       }
       isSelected={isEditing}
+      onEditFormula={handleEditFormula}
       onRemove={onRemove}
     >
-      {expression && formulaInput ? (
-        <FormulaEditButton
-          label={item.label}
-          isEditing={isEditing}
-          onEdit={() =>
-            formulaInput.edit(expression, wellFieldRef?.current ?? null)
-          }
-          onCancelEdit={() => formulaInput.cancelEdit(expression)}
-        >
-          {label}
-        </FormulaEditButton>
-      ) : (
-        label
-      )}
+      {label}
       {hasBucketMenu && (
         <DimensionBucketMenu item={item} onSelect={handleBucketSelect}>
           {bucketLabel?.bucket}

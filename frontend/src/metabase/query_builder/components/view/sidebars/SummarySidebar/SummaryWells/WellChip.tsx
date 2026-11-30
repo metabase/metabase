@@ -10,6 +10,7 @@ import type { SummaryDragItem } from "../types";
 
 import { ChipNameInput } from "./ChipNameInput";
 import { useWellFieldRef } from "./SummaryWell";
+import { useFormulaChipClick } from "./use-formula-chip-click";
 
 export type WellChipRename = {
   name: string;
@@ -23,6 +24,8 @@ type WellChipProps = {
   rename?: WellChipRename;
   /** True while the chip's formula is open in the formula bar. */
   isSelected?: boolean;
+  /** When set, a click or Space opens the chip's formula, and the chip is a tab stop. */
+  onEditFormula?: () => void;
   onRemove: () => void;
 };
 
@@ -31,6 +34,7 @@ export function WellChip({
   children,
   rename,
   isSelected = false,
+  onEditFormula,
   onRemove,
 }: WellChipProps) {
   const { label, key } = drag.item;
@@ -41,11 +45,16 @@ export function WellChip({
     id: `chip:${drag.kind}:${key}`,
     data: drag,
   });
+  const handleFormulaClick = useFormulaChipClick(onEditFormula);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "F2") {
+    const isChipFocused = event.target === event.currentTarget;
+    if (rename && event.key === "F2") {
       event.preventDefault();
       setIsRenaming(true);
+    } else if (onEditFormula && isChipFocused && event.key === " ") {
+      event.preventDefault();
+      onEditFormula();
     }
   };
 
@@ -65,9 +74,19 @@ export function WellChip({
       })}
       data-testid="summary-well-item"
       {...listeners}
+      role={onEditFormula ? "group" : undefined}
+      aria-label={onEditFormula ? label : undefined}
+      aria-description={
+        onEditFormula
+          ? t`Press Space to open the formula in the formula bar`
+          : undefined
+      }
+      aria-current={onEditFormula && isSelected ? "true" : undefined}
+      tabIndex={onEditFormula ? 0 : undefined}
       aria-keyshortcuts={renameShortcut}
+      onClick={handleFormulaClick}
       onDoubleClick={rename ? () => setIsRenaming(true) : undefined}
-      onKeyDown={rename ? handleKeyDown : undefined}
+      onKeyDown={rename || onEditFormula ? handleKeyDown : undefined}
     >
       {rename && isRenaming ? (
         <ChipNameInput

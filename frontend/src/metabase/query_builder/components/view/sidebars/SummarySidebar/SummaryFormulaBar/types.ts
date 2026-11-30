@@ -60,6 +60,4 @@ export type SummaryFormulaInput = {
   isPending: () => boolean;
   update: (source: string) => void;
   edit: (clause: SummaryFormulaClause, input: HTMLInputElement | null) => void;
-  /** Closes the bar when it holds this formula. */
-  cancelEdit: (clause: SummaryFormulaClause) => void;
 };

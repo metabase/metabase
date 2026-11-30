@@ -152,11 +152,6 @@ export function useSummaryFormulaBar({
       isPending: () => editorSource.isNewPending(wellId),
       update: (source) => editorSource.updateNew(wellId, source),
       edit: (clause, input) => editFormula(wellId, clause, input),
-      cancelEdit: (clause) => {
-        if (openFormula && Lib.isSameClause(openFormula.clause, clause)) {
-          close();
-        }
-      },
     };
   };
 
