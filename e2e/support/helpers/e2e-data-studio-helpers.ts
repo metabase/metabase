@@ -4,7 +4,7 @@ import type { SegmentId, TableId, TransformId } from "metabase-types/api";
 
 import { codeMirrorHelpers } from "./e2e-codemirror-helpers";
 import { MetricPage } from "./e2e-metric-page-helpers";
-import { popover } from "./e2e-ui-elements-helpers";
+import { modal, popover } from "./e2e-ui-elements-helpers";
 
 const { H } = cy;
 
@@ -144,6 +144,29 @@ export const DataStudio = {
       cy.visit("/data-studio/actions");
       libraryPage().should("be.visible");
     },
+  },
+  Worktrees: {
+    navItem: () => DataStudio.nav().findByRole("link", { name: "Worktrees" }),
+    list: () => cy.findByTestId("worktree-list"),
+    visit: () => {
+      cy.visit("/data-studio/worktrees");
+      DataStudio.Worktrees.list().should("be.visible");
+    },
+    createWorktreeButton: () =>
+      DataStudio.Worktrees.list().button("Create a worktree"),
+    createModal: () => modal(),
+    branchInput: () =>
+      DataStudio.Worktrees.createModal().findByLabelText("Branch"),
+    newBranchOption: (branch: string) =>
+      popover().findByRole("option", {
+        name: `Create new branch ${branch}`,
+      }),
+    submitCreateButton: () =>
+      DataStudio.Worktrees.createModal().button("Create worktree"),
+    mainBranchCheckoutButton: () =>
+      DataStudio.Worktrees.list().button("Check out"),
+    worktreeRow: (branch: string) =>
+      DataStudio.Worktrees.list().findByText(branch).closest('[role="row"]'),
   },
   Library: {
     visit: () => {
