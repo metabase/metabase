@@ -678,6 +678,10 @@ describe("QueryBuilder > pie chart", () => {
     mockGetBoundingClientRect({ width: 1000, height: 800 });
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it("should render a pie chart and mute the other legend items on hover (metabase#12506, metabase#29224)", async () => {
     await setupAdhocQuestion({
       stage: COUNT_BY_CATEGORY_STAGE,

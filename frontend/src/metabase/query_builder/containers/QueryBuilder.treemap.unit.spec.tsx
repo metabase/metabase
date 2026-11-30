@@ -166,6 +166,10 @@ describe("QueryBuilder > treemap", () => {
     mockGetBoundingClientRect({ width: 1000, height: 800 });
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it("should render, configure and drill into a treemap", async () => {
     await setupTreemapQuestion();
     await switchToTreemap();
