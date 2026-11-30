@@ -21,6 +21,7 @@ const SETTINGS: HabitSettings = {
   date_range: "past90days",
   counting: "person",
   granularity: "week",
+  drill: null,
   "habit.active": null,
   "habit.values": "count",
 };
@@ -187,6 +188,40 @@ describe("getAnalysisState", () => {
     ).toBe(true);
     expect(
       Lib.areQueriesEqual(buildQuery("count"), buildQuery("percent")),
+    ).toBe(false);
+  });
+
+  it("builds a query that depends on the drill", () => {
+    const getDrill = (periods: number): Lib.AnalysisDrill => ({
+      type: "actors",
+      dimensions: [
+        {
+          column_ref: ["field", "periods", { "base-type": "type/Integer" }],
+          value: periods,
+        },
+      ],
+    });
+    const buildQuery = (drill: Lib.AnalysisDrill | null) =>
+      Lib.toJsQuery(
+        Lib.buildProductAnalyticsQuery(
+          setup({ settings: { ...SETTINGS, drill } }),
+        ),
+      );
+
+    expect(
+      Lib.areLegacyQueriesEqual(
+        buildQuery(getDrill(6)),
+        buildQuery(getDrill(6)),
+      ),
+    ).toBe(true);
+    expect(
+      Lib.areLegacyQueriesEqual(buildQuery(getDrill(6)), buildQuery(null)),
+    ).toBe(false);
+    expect(
+      Lib.areLegacyQueriesEqual(
+        buildQuery(getDrill(6)),
+        buildQuery(getDrill(7)),
+      ),
     ).toBe(false);
   });
 

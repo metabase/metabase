@@ -3,6 +3,7 @@ import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery, readBaseQuery } from "../base-query";
 import { parseDateRange } from "../date-range";
+import { isAnalysisDrill } from "../drills/drill";
 
 import type {
   AnalysisSettingDefinitions,
@@ -12,11 +13,14 @@ import type {
 
 const DEFAULT_DATE_RANGE = "past90days";
 
-/** The settings every analysis has, with the options its kind allows. */
-export const getCommonSettings = ({
-  grains,
-  granularities,
-}: CommonSettingsOptions): AnalysisSettingDefinitions<CommonSettings> => ({
+/**
+ * The settings every analysis has, with the options its kind allows and the
+ * drills it can describe.
+ */
+export const getCommonSettings = (
+  { grains, granularities }: CommonSettingsOptions,
+  isDrillValid: (drill: Lib.AnalysisDrill) => boolean,
+): AnalysisSettingDefinitions<CommonSettings> => ({
   base_query: {
     getDefault: ({ table, metadataProvider }) =>
       Lib.toJsQuery(getTableQuery(metadataProvider, table.id)),
@@ -36,5 +40,11 @@ export const getCommonSettings = ({
     getDefault: () => granularities[0],
     isValid: (_context, settings) =>
       isOneOf(granularities, settings.granularity),
+  },
+  drill: {
+    getDefault: () => null,
+    isValid: (_context, settings) =>
+      settings.drill === null ||
+      (isAnalysisDrill(settings.drill) && isDrillValid(settings.drill)),
   },
 });

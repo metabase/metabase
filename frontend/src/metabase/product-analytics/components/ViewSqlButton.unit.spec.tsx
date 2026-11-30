@@ -33,7 +33,9 @@ const setup = ({ nativePermissions = "write" }: SetupOpts = {}) => {
     throw new Error("No ORDERS table");
   }
   const query = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
-  renderWithProviders(<ViewSqlButton query={query} />);
+  renderWithProviders(
+    <ViewSqlButton query={query} display="bar" vizSettings={{}} />,
+  );
 };
 
 describe("ViewSqlButton", () => {
@@ -51,6 +53,9 @@ describe("ViewSqlButton", () => {
       await screen.findByRole("dialog", { name: "SQL for this analysis" }),
     ).toBeInTheDocument();
     expect(await screen.findByText(/SELECT 'habit'/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open as a SQL question" }),
+    ).toBeEnabled();
   });
 
   it("shows why the SQL couldn't be compiled", async () => {

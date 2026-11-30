@@ -2,7 +2,12 @@ import { t } from "ttag";
 
 import { Button, Group, Icon } from "metabase/ui";
 import type * as Lib from "metabase-lib";
-import type { Table, TableId } from "metabase-types/api";
+import type {
+  CardDisplayType,
+  Table,
+  TableId,
+  VisualizationSettings,
+} from "metabase-types/api";
 
 import type { CommonSettings, CommonSettingsOptions } from "../analyses/types";
 
@@ -17,12 +22,11 @@ type AnalysisToolbarProps = {
   table: Table | undefined;
   isTableLoading: boolean;
   isTablePickerInitiallyOpened: boolean;
-  /** Undefined until the analysis's settings are computed. */
   settings: CommonSettings | undefined;
   options: CommonSettingsOptions;
-  /** Undefined until the analysis's query is built. */
+  display: CardDisplayType | undefined;
+  vizSettings: VisualizationSettings | undefined;
   query: Lib.Query | undefined;
-  /** The query the analysis's filters are on. Undefined until it's known. */
   baseQuery: Lib.Query | undefined;
   areFiltersExpanded: boolean;
   isSetupOpen: boolean;
@@ -40,6 +44,8 @@ export const AnalysisToolbar = ({
   isTablePickerInitiallyOpened,
   settings,
   options,
+  display,
+  vizSettings,
   query,
   baseQuery,
   areFiltersExpanded,
@@ -91,7 +97,15 @@ export const AnalysisToolbar = ({
           />
         </>
       )}
-      {query !== undefined && <ViewSqlButton query={query} />}
+      {query !== undefined &&
+        display !== undefined &&
+        vizSettings !== undefined && (
+          <ViewSqlButton
+            query={query}
+            display={display}
+            vizSettings={vizSettings}
+          />
+        )}
     </Group>
   </Group>
 );

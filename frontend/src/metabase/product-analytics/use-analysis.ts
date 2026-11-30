@@ -17,28 +17,43 @@ import type { AnalysisSettingsByKind } from "./analyses/types";
 import { getAnalysisState } from "./analysis-state";
 import { useStableQuery } from "./use-stable-value";
 
-type Analysis = {
-  title: string;
-  display: CardDisplayType;
-  vizSettings: VisualizationSettings;
-};
+export type DrillBuild =
+  | { query: Lib.Query; error?: never }
+  | { query?: never; error: unknown };
 
 type AnalysisBuild<K extends ProductAnalyticsKind> =
   | {
       settings: AnalysisSettingsByKind[K];
       baseQuery: Lib.Query;
-      analysis: Analysis;
+      title: string;
+      display: CardDisplayType;
+      vizSettings: VisualizationSettings;
       query: Lib.Query;
+      drill: DrillBuild | undefined;
       error?: never;
     }
   | {
       /** Missing when the settings can't be computed. */
       settings?: AnalysisSettingsByKind[K];
       baseQuery?: Lib.Query;
-      analysis?: never;
+      title?: never;
+      display?: never;
+      vizSettings?: never;
       query?: never;
+      drill?: never;
       error: unknown;
     };
+
+function buildDrill(analysisState: Lib.AnalysisState): DrillBuild | undefined {
+  if (analysisState.drill === null) {
+    return undefined;
+  }
+  try {
+    return { query: Lib.buildProductAnalyticsQuery(analysisState) };
+  } catch (error) {
+    return { error };
+  }
+}
 
 function buildAnalysis<K extends ProductAnalyticsKind>(
   kind: K,
@@ -69,12 +84,11 @@ function buildAnalysis<K extends ProductAnalyticsKind>(
     return {
       settings,
       baseQuery,
-      analysis: {
-        title: config.getTitle(settings),
-        display: config.getDisplay(settings),
-        vizSettings: config.getVizSettings(settings),
-      },
-      query: Lib.buildProductAnalyticsQuery(analysisState),
+      title: config.getTitle(settings),
+      display: config.getDisplay(settings),
+      vizSettings: config.getVizSettings(settings),
+      query: Lib.buildProductAnalyticsQuery({ ...analysisState, drill: null }),
+      drill: buildDrill(analysisState),
     };
   } catch (error) {
     return { settings, baseQuery, error };
@@ -94,10 +108,17 @@ type UseAnalysisResult<K extends ProductAnalyticsKind> = {
   settings: AnalysisSettingsByKind[K] | undefined;
   /** The `base_query` setting as a query. Undefined along with `settings`. */
   baseQuery: Lib.Query | undefined;
-  /** Undefined without a table, and when the query can't be built. */
-  analysis: Analysis | undefined;
-  /** The query that runs. It keeps its identity while it's unchanged. */
+  /** The title, display and viz settings are undefined along with `query`. */
+  title: string | undefined;
+  display: CardDisplayType | undefined;
+  vizSettings: VisualizationSettings | undefined;
+  /**
+   * The query that runs. Undefined without a table, and when it can't be
+   * built. It keeps its identity while it's unchanged.
+   */
   query: Lib.Query | undefined;
+  /** The `drill` setting's query. Undefined without a drill. */
+  drill: DrillBuild | undefined;
   rawSeries: RawSeries | null;
   isRunning: boolean;
   /** Why the query couldn't be built, or why its run failed. */
@@ -118,8 +139,8 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
         : undefined,
     [kind, table, storedSettings, metadataProvider],
   );
-  const analysis = build?.analysis;
   const query = useStableQuery(build?.query);
+  const drillQuery = useStableQuery(build?.drill?.query);
   const datasetQuery = useMemo(
     () => (query !== undefined ? Lib.toJsQuery(query) : undefined),
     [query],
@@ -133,23 +154,23 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
 
   const rawSeries = useMemo(
     (): RawSeries | null =>
-      analysis !== undefined &&
+      build?.query !== undefined &&
       datasetQuery !== undefined &&
       dataset?.data !== undefined &&
       dataset.error === undefined
         ? [
             {
               card: {
-                name: analysis.title,
-                display: analysis.display,
-                visualization_settings: analysis.vizSettings,
+                name: build.title,
+                display: build.display,
+                visualization_settings: build.vizSettings,
                 dataset_query: datasetQuery,
               },
               data: dataset.data,
             },
           ]
         : null,
-    [analysis, datasetQuery, dataset],
+    [build, datasetQuery, dataset],
   );
 
   // A query that fails still answers 202, with its error in the body.
@@ -157,8 +178,11 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
   return {
     settings: build?.settings,
     baseQuery: build?.baseQuery,
-    analysis,
+    title: build?.title,
+    display: build?.display,
+    vizSettings: build?.vizSettings,
     query,
+    drill: drillQuery !== undefined ? { query: drillQuery } : build?.drill,
     rawSeries,
     isRunning: isFetching,
     error: error !== undefined ? getErrorMessage(error) : undefined,

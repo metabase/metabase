@@ -52,8 +52,14 @@ const setup = ({
 }: SetupOpts) => {
   setupAdhocQueryEndpoint(dataset);
   return renderHookWithProviders(
-    () => useAnalysis({ kind: "habit", table, storedSettings }),
+    (props: { storedSettings: Record<string, unknown> }) =>
+      useAnalysis({
+        kind: "habit",
+        table,
+        storedSettings: props.storedSettings,
+      }),
     {
+      initialProps: { storedSettings },
       storeInitialState: createMockState({
         entities: createMockEntitiesState({
           databases: [createSampleDatabase()],
@@ -61,6 +67,16 @@ const setup = ({
       }),
     },
   );
+};
+
+const DRILL: Lib.AnalysisDrill = {
+  type: "actors",
+  dimensions: [
+    {
+      column_ref: ["field", "periods", { "base-type": "type/Integer" }],
+      value: 6,
+    },
+  ],
 };
 
 const getRunRequests = () => fetchMock.callHistory.calls("path:/api/dataset");
@@ -92,6 +108,7 @@ describe("useAnalysis", () => {
       date_range: "past90days",
       counting: "person",
       granularity: "week",
+      drill: null,
       "habit.active": null,
       "habit.values": "count",
     });
@@ -151,6 +168,27 @@ describe("useAnalysis", () => {
     });
   });
 
+  it("keeps the analysis's query for a drill, and gives the drill's own", async () => {
+    const { result, rerender } = setup({});
+    await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
+    const query = result.current.query;
+
+    rerender({ storedSettings: { drill: DRILL } });
+
+    expect(result.current.query).toBe(query);
+    const drillQuery = result.current.drill?.query;
+    expect(drillQuery).toBeDefined();
+    expect(
+      drillQuery !== undefined &&
+        query !== undefined &&
+        Lib.areLegacyQueriesEqual(
+          Lib.toJsQuery(drillQuery),
+          Lib.toJsQuery(query),
+        ),
+    ).toBe(false);
+    expect(getRunRequests()).toHaveLength(1);
+  });
+
   it("gives the error a run failed with", async () => {
     const { result } = setup({
       dataset: createMockDataset({
@@ -178,12 +216,14 @@ describe("useAnalysis", () => {
     });
     const { result } = setup({ table });
 
-    expect(result.current.analysis).toBeUndefined();
+    expect(result.current.query).toBeUndefined();
+    expect(result.current.title).toBeUndefined();
     expect(result.current.settings).toEqual({
       base_query: expect.anything(),
       date_range: "past90days",
       counting: "person",
       granularity: "day",
+      drill: null,
       "habit.active": null,
       "habit.values": "count",
     });

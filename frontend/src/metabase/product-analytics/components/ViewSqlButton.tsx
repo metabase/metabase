@@ -14,23 +14,40 @@ import {
   Alert,
   Box,
   Center,
+  Group,
   Icon,
   Loader,
   Modal,
   Tooltip,
 } from "metabase/ui";
 import * as Lib from "metabase-lib";
+import type {
+  CardDisplayType,
+  VisualizationSettings,
+} from "metabase-types/api";
+
+import { canWriteNativeQuery } from "../native-question";
+
+import { OpenNativeQuestionButton } from "./OpenNativeQuestionButton";
+import S from "./ViewSqlButton.module.css";
 
 type ViewSqlButtonProps = {
   query: Lib.Query;
+  display: CardDisplayType;
+  vizSettings: VisualizationSettings;
 };
 
-/** Shows the native query an analysis runs, to anyone who can write one. */
-export const ViewSqlButton = ({ query }: ViewSqlButtonProps) => {
+/**
+ * Shows the native query an analysis runs, to anyone who can write one, and
+ * opens it as a question.
+ */
+export const ViewSqlButton = ({
+  query,
+  display,
+  vizSettings,
+}: ViewSqlButtonProps) => {
   const [isOpened, { open, close }] = useDisclosure(false);
-  const canViewSql =
-    Lib.databaseDisplayInfo(query)?.nativePermissions === "write";
-  if (!canViewSql) {
+  if (!canWriteNativeQuery(query)) {
     return null;
   }
   const label = t`View the SQL`;
@@ -41,17 +58,26 @@ export const ViewSqlButton = ({ query }: ViewSqlButtonProps) => {
           <Icon name="sql" />
         </ActionIcon>
       </Tooltip>
-      {isOpened && <SqlModal query={query} onClose={close} />}
+      {isOpened && (
+        <SqlModal
+          query={query}
+          display={display}
+          vizSettings={vizSettings}
+          onClose={close}
+        />
+      )}
     </>
   );
 };
 
 type SqlModalProps = {
   query: Lib.Query;
+  display: CardDisplayType;
+  vizSettings: VisualizationSettings;
   onClose: () => void;
 };
 
-const SqlModal = ({ query, onClose }: SqlModalProps) => {
+const SqlModal = ({ query, display, vizSettings, onClose }: SqlModalProps) => {
   const engine = Lib.databaseDisplayInfo(query)?.engine ?? undefined;
   const { data, error, isFetching } = useGetNativeDatasetQuery(
     Lib.toJsQuery(query),
@@ -61,28 +87,38 @@ const SqlModal = ({ query, onClose }: SqlModalProps) => {
 
   return (
     <Modal title={t`SQL for this analysis`} size="xl" opened onClose={onClose}>
-      {isFetching && (
-        <Center>
-          <Loader />
-        </Center>
-      )}
-      {!isFetching && error !== undefined && (
-        <Alert color="error" icon={<Icon name="warning" />}>
-          {getErrorMessage(error)}
-        </Alert>
-      )}
-      {!isFetching && nativeQuery !== undefined && (
-        <Box pos="relative">
-          <CodeEditor
-            value={nativeQuery}
-            language={getEngineNativeType(engine)}
-            readOnly
-          />
-          <Box p="sm" pos="absolute" right={0} top={0}>
-            <CopyButton value={nativeQuery} />
+      {/* A fixed height, so the modal doesn't grow when the SQL loads. */}
+      <Box h="60vh" className={S.content}>
+        {isFetching && (
+          <Center h="100%">
+            <Loader />
+          </Center>
+        )}
+        {!isFetching && error !== undefined && (
+          <Alert color="error" icon={<Icon name="warning" />}>
+            {getErrorMessage(error)}
+          </Alert>
+        )}
+        {!isFetching && nativeQuery !== undefined && (
+          <Box pos="relative">
+            <CodeEditor
+              value={nativeQuery}
+              language={getEngineNativeType(engine)}
+              readOnly
+            />
+            <Box p="sm" pos="absolute" right={0} top={0}>
+              <CopyButton value={nativeQuery} />
+            </Box>
           </Box>
-        </Box>
-      )}
+        )}
+      </Box>
+      <Group justify="flex-end" mt="lg">
+        <OpenNativeQuestionButton
+          query={query}
+          display={display}
+          vizSettings={vizSettings}
+        />
+      </Group>
     </Modal>
   );
 };

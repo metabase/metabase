@@ -37,6 +37,7 @@ export type CommonSettings = {
   date_range: string;
   counting: Grain;
   granularity: Granularity;
+  drill: Lib.AnalysisDrill | null;
 };
 
 /** What a kind of analysis can count and bucket by. The first of each is the default. */
@@ -71,4 +72,14 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   getVizSettings: (
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
+  /** Whether the analysis can describe a drill. */
+  isDrillValid: (drill: Lib.AnalysisDrill) => boolean;
+  /**
+   * What a valid drill's actors have in common, e.g. "People active on 6 days".
+   * Throws for a drill that isn't valid.
+   */
+  describeDrill: (
+    settings: AnalysisSettingsByKind[K],
+    drill: Lib.AnalysisDrill,
+  ) => string;
 };

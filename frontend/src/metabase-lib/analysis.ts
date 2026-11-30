@@ -1,7 +1,9 @@
 import * as ML from "cljs/metabase.lib.js";
 import type {
   DateTimeAbsoluteUnit,
+  DimensionReference,
   ProductAnalyticsKind,
+  RowValue,
 } from "metabase-types/api";
 
 import type { FilterClause, Query } from "./query/types";
@@ -16,8 +18,22 @@ export type AnalysisState = {
   /** The `columnUniqueKey` of the query's column with each event's time. */
   "columns.timestamp": string;
   granularity: DateTimeAbsoluteUnit;
+  drill: AnalysisDrill | null;
   "habit.active": AnalysisEvent | null;
   "habit.values": "count" | "percent";
+};
+
+export type AnalysisDrill = {
+  type: "actors";
+  dimensions: AnalysisDrillDimension[];
+};
+
+export type AnalysisDrillDimension = {
+  /**
+   * The clicked column's `field_ref` from the result dataset.
+   */
+  column_ref: DimensionReference;
+  value: RowValue;
 };
 
 /**
