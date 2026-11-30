@@ -2,12 +2,10 @@
   "`:model/ActionTest`: a saved test of one action."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
-   [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
-   [metabase-enterprise.data-testing.subject.action :as data-testing.subject.action]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.api.common :as api]
@@ -50,66 +48,37 @@
 
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
-;; Who may save and who may run an action test is not what the shared saved-test methods say, so `:can_write`,
-;; `:can_query`, `mi/can-create?` and `mi/can-update?` are defined here.
+;; Who may save an action test is not what the shared saved-test methods say, so `:can_write`, `mi/can-create?` and
+;; `mi/can-update?` are defined here.
 
-(defn- action-allows?
-  "Whether `action-check` holds for the Action `action-id`, hydrated with `k`, `query-check` holds for the action, and
-  the current user may write the native SQL of a test against the Database of the action's query."
-  [action-check k action-id query-check]
-  (boolean
-   (when-let [action (some-> (data-testing.db/action action-id) (t2/hydrate k))]
-     (and (action-check action)
-          (query-check action)
-          (or (mi/superuser?)
-              (some-> (:database_id action) data-testing.models/can-run-native-query?))))))
+(defn- assoc-can-save
+  "Each of `rows`, nil ones left nil, with under `k` whether the current user may save or delete a test of the Action
+  that its `:action_id` names, all answered at once: they may edit the action, and write the native SQL of a test
+  against the Database of its query."
+  [rows k]
+  (let [actions    (data-testing.db/actions-by-ids (into [] (comp (remove nil?) (keep :action_id) (distinct)) rows))
+        superuser? (mi/superuser?)
+        native     (if superuser?
+                     #{}
+                     (query-perms/native-query-database-ids (into [] (comp (keep :database_id) (distinct)) actions)))]
+    (vec (data-testing.models/assoc-subject-answers
+          rows k
+          {:subject-key   :action_id
+           :subjects      actions
+           :subject-k     :can_write
+           :subject-check #(and (mi/can-write? %)
+                                (or superuser? (contains? native (:database_id %))))}))))
 
 (mu/defn- can-save-test? :- :boolean
-  "Whether the current user may save or delete a test of the Action `action-id`: they may edit the action, and write
-  the native SQL of a test against the Database of its query."
+  "Whether the current user may save or delete a test of the Action `action-id`."
   [action-id :- ::lib.schema.id/action]
-  (action-allows? mi/can-write? :can_write action-id (constantly true)))
-
-(defn- can-run-query-with-values?
-  "Whether the current user may run the query of `action` with the test's `parameters`. A non-query action, or
-  `parameters` that do not fit the action, have no query to check: a run refuses them before the query compiles."
-  [action parameters]
-  (or (not= :query (keyword (:type action)))
-      (let [query (try
-                    (data-testing.subject.action/filled-query action parameters)
-                    (catch clojure.lang.ExceptionInfo e
-                      (if (= ::data-testing.errors/invalid-parameters (:error-type (ex-data e)))
-                        ::unfit
-                        (throw e))))]
-        (or (= ::unfit query)
-            (first (query-perms/query-run-answers [query]))))))
-
-(mu/defn can-run? :- :boolean
-  "Whether the current user may run the saved `action-test`: they may read its action, run the action's query with the
-  test's parameter values, and write the native SQL of a test against the Database of the action's query."
-  [action-test :- ::data-testing.schema/action-test]
-  ;; Input SQL can read any table of the Database, and the test validator does not check it, so reading the action is
-  ;; not enough.
-  ;; A run compiles the action's query with the cards and snippets it includes, and a refusal can quote their SQL, so
-  ;; the user must be allowed to run that query. It is checked with the test's values: a query missing a required value
-  ;; cannot be preprocessed, and its required permissions would fall back to access to the Database.
-  (action-allows? mi/can-read? :can_read (:action_id action-test)
-                  #(can-run-query-with-values? % (:parameters action-test))))
+  (boolean (::can-save (first (assoc-can-save [{:action_id action-id}] ::can-save)))))
 
 (methodical/defmethod t2/batched-hydrate [:model/ActionTest :can_write]
-  "Add whether the current user may edit each action test, checking each action once."
+  "Add whether the current user may edit each action test: they may edit its action, and write the native SQL of a
+  test against the Database of the action's query, loading the actions at once."
   [_model k action-tests]
-  (let [writable? (memoize (fn [action-id] (boolean (some-> action-id can-save-test?))))]
-    (vec (for [action-test action-tests]
-           (when action-test
-             (assoc action-test k (writable? (:action_id action-test))))))))
-
-(methodical/defmethod t2/batched-hydrate [:model/ActionTest :can_query]
-  "Add whether the current user may run each action test: they read it and [[can-run?]] holds."
-  [_model k action-tests]
-  (vec (for [action-test (t2/hydrate action-tests :can_read)]
-         (when action-test
-           (assoc action-test k (boolean (and (mi/can-read? action-test) (can-run? action-test))))))))
+  (assoc-can-save action-tests k))
 
 (defmethod mi/can-create? :model/ActionTest
   [_model instance]

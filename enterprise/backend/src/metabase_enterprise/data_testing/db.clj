@@ -372,10 +372,10 @@
   (actions/select-action :id action-id))
 
 (mu/defn actions-by-ids :- [:sequential ::actions.schema/action]
-  "The Actions with `action-ids`."
+  "The Actions with `action-ids`, each with the columns of its type."
   [action-ids :- [:sequential ::lib.schema.id/action]]
   (if (seq action-ids)
-    (t2/select :model/Action :id [:in action-ids])
+    (vec (actions/select-actions-for-ids action-ids))
     []))
 
 (mu/defn action-test :- [:maybe ::data-testing.schema/action-test]
