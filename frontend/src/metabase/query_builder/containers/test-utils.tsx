@@ -1,5 +1,6 @@
 /* eslint-disable i18next/no-literal-string */
 import userEvent from "@testing-library/user-event";
+import { getInstanceByDom } from "echarts/core";
 import fetchMock from "fetch-mock";
 import type { ComponentPropsWithoutRef } from "react";
 
@@ -29,6 +30,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  fireEvent,
   renderWithProviders,
   screen,
   waitFor,
@@ -421,6 +423,29 @@ export const setup = async ({
 };
 
 /**
+ * True when `actual` has every key of `expected`, recursively. Arrays must have
+ * the same length, so an extra clause in the request does not match.
+ */
+export function matchesShape(actual: unknown, expected: unknown): boolean {
+  if (Array.isArray(expected)) {
+    return (
+      Array.isArray(actual) &&
+      actual.length === expected.length &&
+      expected.every((item, index) => matchesShape(actual[index], item))
+    );
+  }
+  if (typeof expected === "object" && expected !== null) {
+    if (typeof actual !== "object" || actual === null) {
+      return false;
+    }
+    return Object.entries(expected).every(([key, value]) =>
+      matchesShape(Object.getOwnPropertyDescriptor(actual, key)?.value, value),
+    );
+  }
+  return actual === expected;
+}
+
+/**
  * QueryBuilder starts running a question from a timer, after its loader is gone.
  * The timer fires here inside act(), so the start of the run cannot update the
  * page after the test.
@@ -549,3 +574,163 @@ export const waitForFaviconReady = async (container: HTMLElement) => {
     expect(faviconLink).toHaveAttribute("href", LOAD_COMPLETE_FAVICON);
   });
 };
+
+export type ChartPoint = { x: number; y: number };
+export type ChartInstance = NonNullable<ReturnType<typeof getInstanceByDom>>;
+export type ChartElement = { type: string; style?: { fill?: unknown } };
+
+export async function getChartInstance() {
+  const chart = await screen.findByTestId("chart-container");
+  await waitFor(() => expect(getInstanceByDom(chart)).toBeDefined());
+  return checkNotNull(getInstanceByDom(chart));
+}
+
+export function getSeriesColor(instance: ChartInstance, seriesIndex: number) {
+  const { series } = instance.getOption();
+  const seriesOption = Array.isArray(series) ? series[seriesIndex] : undefined;
+  return checkNotNull(seriesOption?.itemStyle?.color);
+}
+
+/**
+ * The coordinates of a point that hits a chart element. zrender finds the
+ * hovered element by geometry rather than by DOM target. Matching elements are
+ * ordered from left to right.
+ */
+export function getChartElementPoint(
+  instance: ChartInstance,
+  isTarget: (element: ChartElement) => boolean,
+  index: number,
+): ChartPoint {
+  const zr = instance.getZr();
+  const elements = zr.storage
+    .getDisplayList()
+    .filter((element) => isTarget(element))
+    .map((element) => {
+      const rect = element.getBoundingRect().clone();
+      rect.applyTransform(element.getComputedTransform());
+      return { element, rect };
+    })
+    .filter(({ rect }) => rect.width > 0 && rect.height > 0)
+    .sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
+  const { element, rect } = checkNotNull(elements.at(index));
+  const STEPS = 20;
+  for (let i = 1; i < STEPS; i++) {
+    for (let j = 1; j < STEPS; j++) {
+      const x = rect.x + (rect.width * i) / STEPS;
+      const y = rect.y + (rect.height * j) / STEPS;
+      if (zr.handler.findHover(x, y).target === element) {
+        return { x, y };
+      }
+    }
+  }
+  throw new Error(`No point hits the chart element at ${index}`);
+}
+
+export function moveChartPointer(
+  instance: ChartInstance,
+  { x, y }: ChartPoint,
+  { click }: { click: boolean },
+) {
+  const root = instance.getZr().painter.getViewportRoot();
+  fireEvent.mouseMove(root, { clientX: x, clientY: y });
+  if (click) {
+    fireEvent.mouseDown(root, { clientX: x, clientY: y });
+    fireEvent.mouseUp(root, { clientX: x, clientY: y });
+    fireEvent.click(root, { clientX: x, clientY: y });
+  }
+}
+
+export function assertTooltipRow(
+  tooltip: HTMLElement,
+  { name, value, color }: TooltipRow,
+) {
+  // a tooltip row is a table row with no accessible name
+  const row = checkNotNull(within(tooltip).getByText(name).closest("tr"));
+  expect(within(row).getByText(value)).toBeInTheDocument();
+  if (color) {
+    // the series color is a styled marker with no role or label
+    expect(row.querySelector("td span")).toHaveClass(
+      `marker-${color.replace("#", "")}`,
+    );
+  }
+}
+
+export interface TooltipRow {
+  name: string;
+  value: string;
+  color?: string;
+}
+
+/** ECharts redraws its tooltip as it updates, so each try queries it again */
+export async function assertTooltip({
+  header,
+  rows,
+}: {
+  header: string;
+  rows: TooltipRow[];
+}) {
+  await waitFor(() => {
+    const tooltip = screen.getByTestId("echarts-tooltip");
+    expect(
+      within(tooltip).getByTestId("echarts-tooltip-header"),
+    ).toHaveTextContent(header);
+    rows.forEach((row) => assertTooltipRow(tooltip, row));
+  });
+}
+
+/** Closes the open drill popover, as a user does before the next click */
+export async function closeDrillPopover() {
+  if (screen.queryByTestId("click-actions-view")) {
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("click-actions-view"),
+      ).not.toBeInTheDocument(),
+    );
+  }
+}
+
+/**
+ * Clicks the cell with the text. With `rowId` and `column`, clicks the cell of
+ * that column, by header name, in the row whose first cell is `rowId`.
+ */
+export async function clickCell(
+  text: string,
+  { rowId, column }: { rowId?: string; column?: string } = {},
+) {
+  await closeDrillPopover();
+  await screen.findAllByTestId("cell-data");
+  const rows = screen
+    .getAllByRole("row")
+    .map((row) => within(row).queryAllByRole("gridcell"))
+    .filter((cells) => cells.length > 0);
+  // the row index column has a header but no grid cells
+  const headers = screen
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent)
+    .filter((name) => name !== "");
+  const cell =
+    rowId !== undefined && column !== undefined
+      ? rows.find((cells) => cells[0].textContent === rowId)?.[
+          headers.indexOf(column)
+        ]
+      : rows.flat().find((cell) => cell.textContent === text);
+  expect(cell).toBeDefined();
+  expect(cell?.textContent).toBe(text);
+  await userEvent.click(checkNotNull(cell));
+  return screen.findByTestId("click-actions-view");
+}
+
+export function expectTexts(container: HTMLElement, texts: string[]) {
+  texts.forEach((text) => {
+    expect(within(container).getByText(text)).toBeInTheDocument();
+  });
+}
+
+export function expectHeaderIcons(container: HTMLElement) {
+  ["arrow_down", "arrow_up", "gear"].forEach((icon) => {
+    expect(
+      within(container).getByLabelText(`${icon} icon`),
+    ).toBeInTheDocument();
+  });
+}

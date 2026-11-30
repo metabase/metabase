@@ -1,10 +1,8 @@
 import userEvent from "@testing-library/user-event";
-import { getInstanceByDom } from "echarts/core";
 import fetchMock, { type CallLog } from "fetch-mock";
 
-import { fireEvent, screen, waitFor, within } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
-import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -24,7 +22,20 @@ import {
   createMockUnsavedCard,
 } from "metabase-types/api/mocks";
 
-import { setup } from "./test-utils";
+import {
+  type ChartInstance,
+  type ChartPoint,
+  assertTooltip,
+  clickCell,
+  closeDrillPopover,
+  expectHeaderIcons,
+  expectTexts,
+  getChartElementPoint,
+  getChartInstance,
+  matchesShape,
+  moveChartPointer,
+  setup,
+} from "./test-utils";
 
 type SetupOpts = Parameters<typeof setup>[0];
 
@@ -169,28 +180,58 @@ const CATEGORY_DATASET = createDataset(CATEGORY_COLS, [
   [35.39, "Gadget", "2027-09-08T00:00:00"],
 ]);
 
-/**
- * True when `actual` has every key of `expected`, recursively. Arrays must have
- * the same length, so an extra clause in the request does not match.
- */
-function matchesShape(actual: unknown, expected: unknown): boolean {
-  if (Array.isArray(expected)) {
-    return (
-      Array.isArray(actual) &&
-      actual.length === expected.length &&
-      expected.every((item, index) => matchesShape(actual[index], item))
-    );
-  }
-  if (typeof expected === "object" && expected !== null) {
-    if (typeof actual !== "object" || actual === null) {
-      return false;
-    }
-    return Object.entries(expected).every(([key, value]) =>
-      matchesShape(Object.getOwnPropertyDescriptor(actual, key)?.value, value),
-    );
-  }
-  return actual === expected;
-}
+const NUMBER_FILTERS = [">", "<", "=", "≠"];
+const DATE_FILTERS = ["Before", "After", "On", "Not on"];
+
+// The backend gives a native column the semantic type its name suggests,
+// see src/metabase/analyze/classifiers/name.clj
+const REVIEWS_COLS = [
+  createNativeColumn("ID", "type/BigInteger", { semantic_type: "type/PK" }),
+  createNativeColumn("PRODUCT_ID", "type/Integer"),
+  createNativeColumn("REVIEWER", "type/Text"),
+  createNativeColumn("RATING", "type/Integer", { semantic_type: "type/Score" }),
+  createNativeColumn("BODY", "type/Text"),
+  createNativeColumn("CREATED_AT", "type/DateTime", {
+    semantic_type: "type/CreationTimestamp",
+  }),
+];
+
+const LONG_BODY =
+  "Ad perspiciatis quis et consectetur. Laboriosam fuga voluptas ut et.";
+
+const REVIEWS_CARD = createNativeCard({
+  id: 71,
+  query: "select * from reviews limit 3",
+  cols: REVIEWS_COLS,
+});
+
+// The clicked cells are in the second row, so a drill of the first row
+// cannot pass
+const REVIEWS_DATASET = createDataset(REVIEWS_COLS, [
+  [11, 7, "xavier", 4, "Reprehenderit sed ut iure.", "2026-02-01T10:00:00"],
+  [12, 3, "christ", 5, LONG_BODY, "2026-05-15T20:25:48"],
+  [13, 7, "cameron", 2, "Et sit ut et non.", "2027-07-21T08:00:00"],
+]);
+
+const REVIEWERS_COLS = [
+  createNativeColumn("REVIEWER", "type/Text"),
+  createNativeColumn("COUNT", "type/BigInteger", {
+    semantic_type: "type/Quantity",
+  }),
+];
+
+const REVIEWERS_CARD = createNativeCard({
+  id: 72,
+  query:
+    "SELECT REVIEWER, COUNT(*) AS count FROM REVIEWS GROUP BY REVIEWER LIMIT 10",
+  cols: REVIEWERS_COLS,
+});
+
+const REVIEWERS_DATASET = createDataset(REVIEWERS_COLS, [
+  ["abbey", 3],
+  ["abbey-heidenreich", 1],
+  ["xavier", 2],
+]);
 
 function nativeField(name: string, options: object = {}) {
   return ["field", options, name];
@@ -224,6 +265,7 @@ function setupDrillRun(card: Card, stage: object, dataset: Dataset) {
 }
 
 async function clickColumnHeader(name: string) {
+  await closeDrillPopover();
   const headerCell = await screen.findByRole("columnheader", { name });
   await userEvent.click(within(headerCell).getByText(name));
   return screen.findByTestId("click-actions-view");
@@ -247,23 +289,27 @@ function getRowValues() {
 }
 
 /**
- * Clicks a point of the rendered line chart. jsdom has no layout, so the
- * point's position comes from the chart itself.
+ * The position of a point of the first series of a line chart. jsdom has no
+ * layout, so the position comes from the chart itself.
  */
-async function clickChartPoint(point: [string, number]) {
-  const chart = await screen.findByTestId("chart-container");
-  await waitFor(() => expect(getInstanceByDom(chart)).toBeDefined());
-  const instance = checkNotNull(getInstanceByDom(chart));
+function getPointPosition(
+  instance: ChartInstance,
+  point: [string, number],
+): ChartPoint {
   const position = instance.convertToPixel({ seriesIndex: 0 }, point);
   if (!Array.isArray(position)) {
     throw new Error("The chart did not return the position of the point");
   }
-  const [clientX, clientY] = position;
-  const root = instance.getZr().painter.getViewportRoot();
-  fireEvent.mouseMove(root, { clientX, clientY });
-  fireEvent.mouseDown(root, { clientX, clientY });
-  fireEvent.mouseUp(root, { clientX, clientY });
-  fireEvent.click(root, { clientX, clientY });
+  const [x, y] = position;
+  return { x, y };
+}
+
+/** Clicks a point of the rendered line chart */
+async function clickChartPoint(point: [string, number]) {
+  const instance = await getChartInstance();
+  moveChartPointer(instance, getPointPosition(instance, point), {
+    click: true,
+  });
 }
 
 describe("QueryBuilder > native query drills", () => {
@@ -731,6 +777,169 @@ describe("QueryBuilder > native query drills", () => {
       expect(
         within(popover).getByText(/this question to drill-through/),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("table cell drills", () => {
+    it("should display proper drills on cell click for unaggregated query", async () => {
+      await setupNativeDrills({ card: REVIEWS_CARD, dataset: REVIEWS_DATASET });
+
+      // Numeric cell drills
+      let popover = await clickCell("3");
+      expectTexts(popover, ["Filter by this value"]);
+
+      // Short text cell drills
+      popover = await clickCell("christ");
+      expectTexts(popover, ["Is christ", "Is not christ"]);
+
+      // Number cell drills
+      popover = await clickCell("5");
+      expectTexts(popover, NUMBER_FILTERS);
+
+      popover = await clickCell(LONG_BODY);
+      expectTexts(popover, ["Is this", "Is not this"]);
+
+      popover = await clickCell("May 15, 2026, 8:25 PM");
+      expectTexts(popover, DATE_FILTERS);
+
+      popover = await clickColumnHeader("ID");
+      expectHeaderIcons(popover);
+      expectTexts(popover, ["Filter by this column", "Distinct values"]);
+
+      popover = await clickColumnHeader("REVIEWER");
+      expectHeaderIcons(popover);
+      expectTexts(popover, [
+        "Filter by this column",
+        "Distribution",
+        "Distinct values",
+      ]);
+
+      popover = await clickColumnHeader("RATING");
+      expectHeaderIcons(popover);
+      expectTexts(popover, [
+        "Filter by this column",
+        "Sum over time",
+        "Distribution",
+        "Sum",
+        "Avg",
+        "Distinct values",
+      ]);
+    });
+
+    it("should display proper drills on cell click for query aggregated by category", async () => {
+      await setupNativeDrills({
+        card: REVIEWERS_CARD,
+        dataset: REVIEWERS_DATASET,
+      });
+
+      let popover = await clickCell("abbey-heidenreich");
+      expectTexts(popover, [
+        "Is abbey-heidenreich",
+        "Is not abbey-heidenreich",
+      ]);
+
+      popover = await clickCell("1");
+      expectTexts(popover, NUMBER_FILTERS);
+
+      popover = await clickColumnHeader("REVIEWER");
+      expectHeaderIcons(popover);
+      expectTexts(popover, ["Filter by this column"]);
+
+      popover = await clickColumnHeader("COUNT");
+      expectHeaderIcons(popover);
+      expectTexts(popover, ["Filter by this column"]);
+    });
+  });
+
+  describe("tooltips", () => {
+    it("should display correct value in a tooltip for unaggregated data (metabase#11907)", async () => {
+      const cols = [
+        createNativeColumn("d", "type/DateTime"),
+        createNativeColumn("c", "type/Integer"),
+      ];
+      await setupNativeDrills({
+        card: createNativeCard({
+          id: 73,
+          query: "SELECT d, c FROM t",
+          cols,
+          display: "line",
+        }),
+        dataset: createDataset(cols, [
+          ["2026-01-01T00:00:00", 5],
+          ["2026-01-01T00:00:00", 2],
+          ["2026-01-01T00:00:00", 3],
+          ["2026-01-02T00:00:00", 1],
+          ["2026-01-02T00:00:00", 4],
+        ]),
+      });
+      const instance = await getChartInstance();
+
+      moveChartPointer(
+        instance,
+        getPointPosition(instance, ["2026-01-01", 10]),
+        {
+          click: false,
+        },
+      );
+      await assertTooltip({
+        header: "January 1, 2026",
+        rows: [{ color: "#EF8C8C", name: "c", value: "10" }],
+      });
+
+      moveChartPointer(
+        instance,
+        getPointPosition(instance, ["2026-01-02", 5]),
+        {
+          click: false,
+        },
+      );
+      await assertTooltip({
+        header: "January 2, 2026",
+        rows: [{ color: "#EF8C8C", name: "c", value: "5" }],
+      });
+    });
+
+    it("should display correct value in a tooltip for unaggregated data with breakouts (metabase#15785)", async () => {
+      const cols = [
+        createNativeColumn("AXIS", "type/Integer"),
+        createNativeColumn("VALUE", "type/Integer"),
+        createNativeColumn("BREAKOUT", "type/Integer"),
+      ];
+      await setupNativeDrills({
+        card: createNativeCard({
+          id: 74,
+          query: "select 1 as axis, 5 as value, 9 as breakout",
+          cols,
+          display: "bar",
+          visualizationSettings: {
+            "graph.dimensions": ["AXIS", "BREAKOUT"],
+            "graph.metrics": ["VALUE"],
+          },
+        }),
+        dataset: createDataset(cols, [
+          [1, 5, 9],
+          [2, 6, 10],
+          [2, 6, 10],
+        ]),
+      });
+      const instance = await getChartInstance();
+
+      moveChartPointer(
+        instance,
+        getChartElementPoint(
+          instance,
+          (element) => element.style?.fill === "#7172AD",
+          0,
+        ),
+        { click: false },
+      );
+      await assertTooltip({
+        header: "2",
+        rows: [
+          { color: "#88BF4D", name: "9", value: "(empty)" },
+          { color: "#7172AD", name: "10", value: "12" },
+        ],
+      });
     });
   });
 });
