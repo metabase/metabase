@@ -59,6 +59,10 @@ const configs = [
     ...entry,
     ...(entry.rules && { rules: aliasRules(entry.rules) }),
   })),
+  {
+    files: ["frontend/src/metabase/ui/**/*.{tsx,jsx}"],
+    rules: { "metabase/no-fixed-legacy-icon": "error" },
+  },
   // Oxlint runs type-aware rules through oxlint-tsgolint. This config has no type information.
   // With those rules off, every disable comment for them looks unused here, so editors would
   // flag (and could auto-remove) them. Oxlint reports unused directives in CI instead.

@@ -8,9 +8,8 @@ import { Select as MantineSelect, defaultOptionsFilter } from "@mantine/core";
 import { mergeRefs } from "@mantine/hooks";
 import { type Ref, forwardRef, useCallback, useMemo, useRef } from "react";
 
+import type { IconComponent } from "metabase/ui/icons";
 import type { IconName } from "metabase-types/api/icon";
-
-import type { IconComponent } from "../../icons/Icon/StaticIcon";
 
 export type { DataAttributes, InputDescriptionProps } from "@mantine/core";
 export * from "./SelectItem";
