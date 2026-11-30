@@ -341,11 +341,12 @@ Same shape as the interactive [`renderingContext`](#renderingcontext) above; `co
 
 ### GraalJS limitations
 
-Static components run inside a **GraalJS (GraalVM) server-side JavaScript engine**. The following are unavailable:
+Static components run inside a **GraalJS (GraalVM) server-side JavaScript engine**, with no browser behind it:
 
-- Browser globals: `window`, `document`, `navigator`, `localStorage`
-- Network: `fetch`, `XMLHttpRequest`
-- Timers: `setTimeout`, `setInterval`
+- Browser globals: `window`, `document`, `navigator`, and `localStorage` exist only as inert stubs so
+  libraries load. There is no real DOM to query or measure.
+- Network: `fetch` and `XMLHttpRequest` are unavailable.
+- Timers: `setTimeout` and `setInterval` never run their callbacks.
 - Dynamic imports: `import()`
 - React hooks (`useState`, `useMemo`, `useId`, …): the component is called once, with no state or
   effects, and any hook call fails the render. Libraries built on hooks, like Recharts or visx's
@@ -357,4 +358,4 @@ Static components run inside a **GraalJS (GraalVM) server-side JavaScript engine
   cell in a PDF export), and fall back to fixed dimensions when they are undefined (email/Slack).
 - Avoid external dependencies that rely on browser APIs.
 - Inline images as base64 `data:` URLs or inline `<svg>` (see [Using Images](#using-images) above).
-- `StaticVisualization` should be a pure component.
+- `StaticVisualizationComponent` should be a pure component.
