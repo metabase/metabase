@@ -44,8 +44,9 @@
           calls  (atom 0)
           gate   (promise)]
       (global-system.tu/with-root handle nil
-        (mt/with-dynamic-fn-redefs [health-checks/background-checks?     (constantly true)
-                                    health-checks/refresh-and-run-checks (fn [_] (swap! calls inc) @gate [])]
+        ;; global: the recheck runs on the executor's thread
+        (with-redefs [health-checks/background-checks?     (constantly true)
+                      health-checks/refresh-and-run-checks (fn [_] (swap! calls inc) @gate [])]
           (try
             (is (nil? @handle))
             (is (true? (run-health-checks/start-recheck!)))
