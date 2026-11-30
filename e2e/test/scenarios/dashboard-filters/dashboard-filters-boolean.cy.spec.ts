@@ -177,6 +177,8 @@ describe("scenarios > dashboard > filters > boolean", () => {
       H.getDashboardCard().findByText("2").click();
       H.assertTableRowsCount(1);
       H.filterWidget().findByText("False").should("be.visible");
+      H.tableInteractiveBody().findByText("false").should("be.visible");
+      H.tableInteractiveBody().findByText("true").should("not.exist");
 
       cy.go("back");
       H.dashboardHeader().findByText(DASHBOARD_NAME).should("be.visible");
