@@ -199,6 +199,32 @@
        (filter #(str/starts-with? % (str directive " ")))
        first))
 
+(def ^:private permission-preview-uri "/embed/permission-preview-content/question/12")
+
+(defn- csp-sources
+  "The sources of the `directive` of the Content-Security-Policy of the signed-in request to `uri`, in order."
+  [uri directive]
+  (vec (rest (str/split (csp-directive-for uri directive) #" "))))
+
+(deftest permission-preview-content-framing-test
+  (testing "the content document is framed by the main origin only"
+    (is (= "frame-ancestors 'self'" (frame-ancestors-for permission-preview-uri)))
+    (is (= "SAMEORIGIN" (get (headers-for-uri permission-preview-uri) "X-Frame-Options"))))
+  (testing "guard: other embed pages keep their open framing"
+    (is (= "frame-ancestors *" (frame-ancestors-for "/embed/dashboard/abc")))
+    (is (nil? (get (headers-for-uri "/embed/dashboard/abc") "X-Frame-Options")))))
+
+(deftest permission-preview-content-frame-src-test
+  (testing "frame-src is master's list without `'self'`, with the isolated-origin entry master adds kept"
+    (mt/with-dynamic-fn-redefs [server.settings/isolated-origin (constantly "https://apps.example.com")]
+      (mt/with-temporary-setting-values [allowed-iframe-hosts "https://www.youtube.com"]
+        (is (= (remove #{"'self'"} (csp-sources "/embed/dashboard/abc" "frame-src"))
+               (csp-sources permission-preview-uri "frame-src")))
+        (is (= ["https://youtube.com" "https://*.youtube.com" "https://www.youtube.com" "https://apps.example.com"]
+               (take-last 4 (csp-sources permission-preview-uri "frame-src")))))))
+  (testing "guard: another page's frame-src keeps `'self'`"
+    (is (some #{"'self'"} (csp-sources "/somepage" "frame-src")))))
+
 (deftest data-app-cross-origin-csp-test
   (testing "when MB_ISOLATED_ORIGIN is set, data apps are served from a separate origin"
     (mt/with-dynamic-fn-redefs [server.settings/isolated-origin (constantly "https://apps.example.com")]

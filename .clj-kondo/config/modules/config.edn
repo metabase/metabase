@@ -2991,7 +2991,7 @@
            util
            util.config}
    :model-exports #{:model/Session}
-   :model-imports #{:model/AuthIdentity :model/User}}
+   :model-imports #{:model/AuthIdentity :model/PermissionsGroupMembership :model/User}}
 
   session.login-history
   {:team "Security"
@@ -4689,12 +4689,14 @@
    :api #{metabase-enterprise.permission-debug.api}
    :uses #{api
            app-db
+           events
            lib
            lib.schema
            models
            permissions
            query-processor
            request
+           session
            util}
    :model-imports #{:model/Card
                     :model/Database
