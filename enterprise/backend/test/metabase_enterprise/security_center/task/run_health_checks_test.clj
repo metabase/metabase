@@ -3,6 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.security-center.health-checks :as health-checks]
    [metabase-enterprise.security-center.task.run-health-checks :as run-health-checks]
+   [metabase.global-system.system :as system]
+   [metabase.global-system.test-util :as global-system.tu]
    [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]))
 
@@ -34,3 +36,22 @@
                                                    :metabase-security-center/health-checks-last-run-timestamp-seconds)))
               (is (= 1.0 (mt/metric-value system :metabase-security-center/health-checks
                                           {:check_id "supported-version", :severity "high", :status "fail"}))))))))))
+
+(deftest recheck-starts-through-the-global-system-test
+  (testing "the first recheck starts its thread through the global system, and stopping the component stops the thread"
+    (let [handle @#'run-health-checks/recheck-component
+          ran    (promise)]
+      (global-system.tu/with-root handle nil
+        (mt/with-dynamic-fn-redefs [health-checks/background-checks?     (constantly true)
+                                    health-checks/refresh-and-run-checks (fn [_] (deliver ran true) [])]
+          (try
+            (is (nil? @handle))
+            (run-health-checks/start-recheck!)
+            (is (true? (deref ran 5000 false)))
+            (let [{:keys [^java.util.concurrent.ExecutorService executor]} @handle]
+              (is (some? executor))
+              (is (true? (system/stop! handle)))
+              (is (.isShutdown executor))
+              (is (nil? @handle)))
+            (finally
+              (system/stop! handle))))))))
