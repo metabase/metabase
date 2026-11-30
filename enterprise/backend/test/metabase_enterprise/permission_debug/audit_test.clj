@@ -4,8 +4,10 @@
    [clojure.test :refer :all]
    [metabase-enterprise.test :as met]
    [metabase.api.common :as api]
+   [metabase.cache.models.cache-config :as cache-config]
    [metabase.events.core :as events]
    [metabase.permissions.core :as perms]
+   [metabase.query-processor.middleware.cache-test :as cache-test]
    [metabase.session.test-util :as session.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -142,6 +144,29 @@
       (is (< 0 person-venues all-venues))
       (is (= person-venues
              (count-of (mt/user-http-request :rasta :post 202 "dataset" (venues-count-query))))))))
+
+(deftest a-previews-query-never-reads-the-admins-cached-result-test
+  (met/with-gtaps! {:gtaps      {:venues {:remappings {:category [:dimension
+                                                                  [:field (mt/id :venues :category_id) nil]]}}}
+                    :attributes {"category" "50"}}
+    (mt/with-model-cleanup [:model/CacheConfig]
+      (cache-config/save-cache-config! {:model    "root"
+                                        :model_id 0
+                                        :strategy {:type :ttl, :multiplier 60, :min_duration_ms 0}})
+      (cache-test/with-mock-cache! [save-chan]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-count-query)}]
+          (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})
+                run-as-admin    #(mt/user-http-request :crowberto :post 202 (str "card/" card-id "/query"))
+                admin-first     (run-as-admin)
+                _               (mt/wait-for-result save-chan)
+                admin-second    (run-as-admin)
+                preview         (as-preview token :post 202 (str "card/" card-id "/query"))]
+            (testing "guard: the admin's own second run is served from the cache"
+              (is (nil? (:cached admin-first)))
+              (is (some? (:cached admin-second))))
+            (testing "the preview is not served from the cache, and returns only the person's rows"
+              (is (nil? (:cached preview)))
+              (is (< 0 (-> preview :data :rows ffirst) (-> admin-second :data :rows ffirst))))))))))
 
 (defn- do-with-readable-items!
   "Call `f` with the ids of a collection that all users can read, a question, a metric whose dimensions were never
