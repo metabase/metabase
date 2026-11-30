@@ -4,7 +4,16 @@ const CONTENT_PATH = "/embed/permission-preview-content/";
 const QUESTION_PATH_TYPES = ["question", "model", "metric"];
 const ITEM_SLUG_PATTERN = /^(\d+)(?:-.*)?$/;
 
-type PreviewItem = { type: "question"; id: number };
+/** What the frame shows for an item that names nothing it can open. */
+export const NOT_FOUND_ITEM = "not-found";
+
+/** The frame's start: every collection the person can reach. */
+export const ALL_COLLECTIONS_ITEM = "collection/all";
+
+type PreviewItem =
+  | { type: "collection"; id: number | "root" | "all" }
+  | { type: "dashboard"; id: number }
+  | { type: "question"; id: number };
 
 /** The path of the frame's page for an item (`question/12`), under the instance's subpath. */
 export function getContentUrl(item: string) {
@@ -37,7 +46,7 @@ export function getItemFromLink(input: string) {
 
 /** The address box's text for an item: the path a person sees in Metabase. */
 export function getLinkText(item: string) {
-  return `/${item}`;
+  return item === ALL_COLLECTIONS_ITEM ? "/" : `/${item}`;
 }
 
 function getPath(text: string) {
@@ -48,11 +57,18 @@ function getPath(text: string) {
   }
 }
 
-/** The question an item names, or `null` for anything else. */
+/** What an item names, or `null` for anything the frame can't open. */
 export function parseItem(item: string): PreviewItem | null {
   const [type, id] = item.split("/");
 
-  if (type === "question" && id && /^\d+$/.test(id)) {
+  if (type === "collection" && (id === "root" || id === "all")) {
+    return { type, id };
+  }
+  if (
+    id &&
+    /^\d+$/.test(id) &&
+    (type === "collection" || type === "dashboard" || type === "question")
+  ) {
     return { type, id: Number(id) };
   }
   return null;

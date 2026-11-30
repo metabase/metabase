@@ -43,15 +43,7 @@ const USERS = [
   }),
 ];
 
-interface SetupOpts {
-  initialItem?: string | null;
-  holdStart?: boolean;
-}
-
-function setup({
-  initialItem = "question/12",
-  holdStart = false,
-}: SetupOpts = {}) {
+function setup({ holdStart = false }: { holdStart?: boolean } = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
 
@@ -70,15 +62,12 @@ function setup({
   });
   fetchMock.delete(END_URL, 204);
 
-  const { unmount } = renderWithProviders(
-    <PreviewAccessPage initialItem={initialItem} />,
-    {
-      storeInitialState: createMockState({
-        settings: mockSettings({ "use-tenants": false }),
-        currentUser: createMockUser({ is_superuser: true }),
-      }),
-    },
-  );
+  const { unmount } = renderWithProviders(<PreviewAccessPage />, {
+    storeInitialState: createMockState({
+      settings: mockSettings({ "use-tenants": false }),
+      currentUser: createMockUser({ is_superuser: true }),
+    }),
+  });
 
   return { unmount, releaseStart: () => startHeld.resolve() };
 }
@@ -139,7 +128,7 @@ describe("PreviewAccessPage", () => {
 
     expect(await getFrame("Sandy Sales")).toHaveAttribute(
       "src",
-      "/embed/permission-preview-content/question/12",
+      "/embed/permission-preview-content/collection/all",
     );
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
     expect(
@@ -148,10 +137,11 @@ describe("PreviewAccessPage", () => {
   });
 
   it("opens the question whose numeric ID is typed in the box", async () => {
-    setup({ initialItem: null });
+    setup();
     await userEvent.click(await screen.findByText("Sandy Sales"));
 
-    await userEvent.type(await screen.findByLabelText("Address"), "42{Enter}");
+    await userEvent.clear(await screen.findByLabelText("Address"));
+    await userEvent.type(screen.getByLabelText("Address"), "42{Enter}");
 
     expect(await getFrame("Sandy Sales")).toHaveAttribute(
       "src",
@@ -186,7 +176,7 @@ describe("PreviewAccessPage", () => {
   });
 
   describe("picking someone else", () => {
-    it("ends the preview it replaces and opens the question the frame moved to as the new person", async () => {
+    it("ends the preview it replaces and opens what the frame moved to as the new person", async () => {
       setup();
       await userEvent.click(await screen.findByText("Sandy Sales"));
       const frame = await getFrame("Sandy Sales");
