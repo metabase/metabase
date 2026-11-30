@@ -125,7 +125,7 @@
       (sync-and-analyze-database*! database-id))))
 
 (task/defjob SyncAndAnalyzeDatabase
-  "Sync and analyze the database, in the default remote sync worktree."
+  "Sync and analyze the database"
   {:saved-class    "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
    :concurrent?    false
    :worktree-scope :main}
@@ -149,7 +149,7 @@
             (log/infof "Skipping update, automatic Field value updates are disabled for Database %d." database-id)))))))
 
 (task/defjob UpdateFieldValues
-  "Update field values, in the default remote sync worktree."
+  "Update field values"
   {:saved-class    "metabase.sync.task.sync_databases.UpdateFieldValues"
    :concurrent?    false
    :worktree-scope :main}

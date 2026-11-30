@@ -11,7 +11,7 @@
    [metabase.analyze.fingerprint.fingerprinters :as fingerprinters]
    [metabase.models.interface :as mi]
    [metabase.sync.analyze :as analyze]
-   [metabase.sync.interface :as i]
+   [metabase.sync.interface :as sync.interface]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.test :as mt]
    [metabase.test.data :as data]
@@ -63,7 +63,7 @@
 
 (deftest mark-fields-as-analyzed-test
   (testing "Make sure that only the correct Fields get marked as recently analyzed"
-    (with-redefs [i/*latest-fingerprint-version* Short/MAX_VALUE]
+    (with-redefs [sync.interface/*latest-fingerprint-version* Short/MAX_VALUE]
       (mt/with-temp [:model/Table table {}
                      :model/Field _ {:table_id            (u/the-id table)
                                      :name                "Current fingerprint, not analyzed"
