@@ -207,7 +207,8 @@ function getDashboardSearchAndHash(
   dashboard: Dashboard,
   { search, hash }: SearchAndHash,
 ): SearchAndHash | undefined {
-  const tabEntityId = new URLSearchParams(search).get("tab");
+  const searchParams = new URLSearchParams(search);
+  const tabEntityId = searchParams.get("tab");
   const hashOptions = parseHashOptions(hash);
   const { scrollTo: dashcardEntityId } = hashOptions;
   let nextSearch = search;
@@ -220,7 +221,8 @@ function getDashboardSearchAndHash(
     if (!tab) {
       return undefined;
     }
-    nextSearch = search.replace(tabEntityId, String(tab.id));
+    searchParams.set("tab", String(tab.id));
+    nextSearch = `?${searchParams.toString()}`;
   }
 
   if (isBaseEntityID(dashcardEntityId)) {
@@ -404,6 +406,8 @@ export function getEntityIdRoutes(): RouteObject[] {
             ? Urls.editEventInCollection(event, timeline)
             : Urls.timelineInCollection(timeline);
         },
+        // A sub-path would open another page of the timeline, such as its delete dialog.
+        keepsSubPath: () => false,
       }),
     },
     {

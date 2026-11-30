@@ -650,6 +650,29 @@ describe("dashboard entity-id deep links", () => {
     expect(router?.location.search).toBe(`?tab=${TAB_ID}`);
   });
 
+  it("swaps only the tab parameter when another parameter holds the same entity_id", async () => {
+    const { router } = setup({
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}?note=${TAB_EID}&tab=${TAB_EID}`,
+    });
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+    );
+    expect(router?.location.search).toBe(`?note=${TAB_EID}&tab=${TAB_ID}`);
+  });
+
+  it("swaps a tab entity_id that is percent-encoded in the address", async () => {
+    const encodedTabEid = TAB_EID.replace("-", "%2D");
+    const { router } = setup({
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}?tab=${encodedTabEid}`,
+    });
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+    );
+    expect(router?.location.search).toBe(`?tab=${TAB_ID}`);
+  });
+
   it("drops a scrollTo entity_id that doesn't exist and keeps the rest of the hash", async () => {
     const { router } = setup({
       initialRoute: `/dashboard/entity/${DASHBOARD_EID}#scrollTo=${UNKNOWN_DASHCARD_EID}&fullscreen`,
@@ -1040,6 +1063,46 @@ describe("entity ID routes", () => {
           "/collection/5-marketing/timelines/7",
         ),
       );
+    },
+  );
+
+  it.each([
+    {
+      name: "an event that opens in its edit form",
+      isArchived: false,
+      expectedPathname: "/collection/5-marketing/timelines/7/events/9/edit",
+    },
+    {
+      name: "an event that opens in its timeline",
+      isArchived: true,
+      expectedPathname: "/collection/5-marketing/timelines/7",
+    },
+  ])(
+    "leaves out the sub-path of $name",
+    async ({ isArchived, expectedPathname }) => {
+      const entityId = createMockEntityId("iqD6mVK_mGnL8t2b-Jgd_");
+      const event = createMockTimelineEvent({
+        id: 9,
+        timeline_id: 7,
+        name: "Black Friday sale",
+        archived: isArchived,
+      });
+      const timeline = createMockTimeline({
+        id: 7,
+        name: "Marketing campaigns",
+        collection_id: 5,
+        collection: createMockCollection({ id: 5, name: "Marketing" }),
+      });
+      setupTimelineEventByEntityIdEndpoint(entityId, event);
+      setupTimelineEndpoint(timeline);
+      const { router } = setup({
+        initialRoute: `/timeline-event/entity/${entityId}/move?source=email`,
+      });
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(expectedPathname),
+      );
+      expect(router?.location.search).toBe("?source=email");
     },
   );
 
