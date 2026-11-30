@@ -1,4 +1,6 @@
 import { useCallback, useMemo } from "react";
+import { t } from "ttag";
+import _ from "underscore";
 
 import { useDispatch, useSelector } from "metabase/redux";
 import { Stack } from "metabase/ui";
@@ -86,12 +88,81 @@ export function useSettingsSections(hasSeriesTab: boolean) {
   return { getSectionWidgets, sectionNames: orderedSectionNames };
 }
 
+export type SettingsTab = {
+  value: string;
+  label: string;
+  /** The settings section the widgets belong to. */
+  section: string;
+  widgets: Widget[];
+};
+
+export const X_AXIS_TAB = "x-axis";
+export const Y_AXIS_TAB = "y-axis";
+
+const isVisibleWidget = (widget: Widget) =>
+  widget.widget != null && !widget.hidden;
+
+/**
+ * PROTOTYPE: the tabs of the settings panel, one for each settings section.
+ * With `hasAxisTabs`, the "Axes" section becomes two tabs, "X-axis" and
+ * "Y-axis".
+ */
+export function useSettingsTabs(
+  hasSeriesTab: boolean,
+  hasAxisTabs: boolean,
+): SettingsTab[] {
+  const { getSectionWidgets, sectionNames } = useSettingsSections(hasSeriesTab);
+
+  return useMemo(() => {
+    const axesSection = t`Axes`;
+    const displaySection = t`Display`;
+    // In the new design the "Display" tab holds the title and the chart type,
+    // so every chart has it.
+    const allSectionNames =
+      hasAxisTabs && !sectionNames.includes(displaySection)
+        ? [displaySection, ...sectionNames]
+        : sectionNames;
+    return allSectionNames.flatMap((section): SettingsTab[] => {
+      const widgets = getSectionWidgets(section);
+      if (!hasAxisTabs || section !== axesSection) {
+        return [{ value: section, label: section, section, widgets }];
+      }
+      // The settings list puts an "X-axis" or "Y-axis" heading above the
+      // widgets with a `group`. The tab already says it.
+      const [xAxisWidgets, yAxisWidgets] = _.partition(
+        widgets.map((widget): Widget => _.omit(widget, "group")),
+        (widget) => widget.id.includes(".x_axis."),
+      );
+      return [
+        {
+          value: X_AXIS_TAB,
+          label: t`X-axis`,
+          section,
+          widgets: xAxisWidgets,
+        },
+        {
+          value: Y_AXIS_TAB,
+          label: t`Y-axis`,
+          section,
+          widgets: yAxisWidgets,
+        },
+      ].filter((tab) => tab.widgets.some(isVisibleWidget));
+    });
+  }, [getSectionWidgets, sectionNames, hasAxisTabs]);
+}
+
 export function SettingsSection({
+  tab,
   widgets,
   section,
+  fitContent = false,
 }: {
+  /** Two tabs can show the same section; a different `tab` resets the list. */
+  tab?: string;
   widgets: Widget[];
   section: string;
+  /** PROTOTYPE: as tall as its settings, for a list inside a scrolling tab. */
+  fitContent?: boolean;
 }) {
   const dispatch = useDispatch();
   const series = useSelector(getVisualizerRawSeries);
@@ -108,13 +179,14 @@ export function SettingsSection({
   return (
     <BaseChartSettings
       // BaseChartSettings keeps the selected section in its state.
-      key={section}
+      key={tab ?? section}
       initial={{ section }}
       series={series}
       transformedSeries={transformedSeries}
       chartSettings={settings}
       widgets={widgets}
       onChange={handleChangeSettings}
+      h={fitContent ? "auto" : undefined}
     />
   );
 }
