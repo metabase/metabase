@@ -1,6 +1,6 @@
 import { setupEnterprisePlugins } from "__support__/enterprise";
-import { getStore, mainReducers } from "__support__/entities-store";
-import { createMockSettingsState } from "__support__/state";
+import { createMockSettingsState, createMockState } from "__support__/state";
+import { getTestStoreAndWrapper } from "__support__/ui";
 import * as plugins from "metabase/plugins";
 import { PLUGIN_IS_EE_BUILD, reinitialize } from "metabase/plugins";
 import type { RouteObject } from "metabase/router";
@@ -10,48 +10,35 @@ import type { TokenFeatures } from "metabase-types/api";
 import { createMockTokenFeatures } from "metabase-types/api/mocks";
 
 /**
- * The route tree must not depend on configuration: every route mounts on every
- * instance, and what a route renders is decided when it is navigated to. The
- * preload manifest, the router and the tests can then all treat one tree as
- * the truth.
- *
- * The guarantee is one tree per edition, not one tree overall. An OSS bundle
- * has no enterprise plugins, so its slots keep their fallbacks and a URL can
- * match a different route than it does on an enterprise bundle. Both specs
- * here build the enterprise tree, and anything that derives from the tree,
- * such as the preload manifest, describes the bundle it was built from.
- *
- * To make a route's page depend on a feature, gate it at render time instead of
- * mounting it conditionally: `featureGatedRoute` for a lazy route,
- * `featureGatedComponent` for an eager element, or a guard component that
- * renders an `Outlet` or `NotFound` for a runtime setting.
+ * Within one edition the route tree must not depend on configuration, so a
+ * route's page depends on a feature through a gate at render time, never a
+ * conditional mount. These specs build the enterprise tree; an OSS bundle keeps
+ * its slot fallbacks, so its tree is its own.
  */
 
-const featuresWith = (enabled: boolean): TokenFeatures => {
-  const pairs = Object.keys(createMockTokenFeatures()).map((feature) => [
-    feature,
-    enabled,
-  ]);
+const featuresWith = (enabled: boolean): TokenFeatures =>
+  createMockTokenFeatures(
+    Object.fromEntries(
+      Object.keys(createMockTokenFeatures()).map((feature) => [
+        feature,
+        enabled,
+      ]),
+    ),
+  );
 
-  // `fromEntries` widens the keys back to `string`, and every key here comes
-  // from the shape of the mock itself.
-  return Object.fromEntries(pairs) as TokenFeatures;
-};
-
-const storeFor = (tokenFeatures: TokenFeatures) => {
-  const store = getStore(mainReducers, {
-    settings: createMockSettingsState({ "token-features": tokenFeatures }),
-  });
-
-  // The test store satisfies `getRoutes` at runtime but not on paper.
-  return store as unknown as Parameters<typeof getRoutes>[0];
-};
+const storeFor = (tokenFeatures: TokenFeatures) =>
+  getTestStoreAndWrapper({
+    initialRoute: "/",
+    storeInitialState: createMockState({
+      settings: createMockSettingsState({ "token-features": tokenFeatures }),
+    }),
+  }).store;
 
 /**
  * `reinitialize` resets the slot to its OSS default, and the assignment that
  * marks an EE build runs at module scope, so requiring the already-cached
- * module does not put it back. Without this, the routes an EE build alone
- * mounts stay absent from both trees and compare equal.
+ * module does not put it back. Without this, the plugins that register only on
+ * an EE build, such as support, would not run for either tree.
  */
 const setupPlugins = () => {
   reinitialize();
@@ -102,14 +89,13 @@ const spyOnPluginFlags = (reads: string[]) => {
       !name.startsWith("PLUGIN_") ||
       typeof slot !== "object" ||
       slot === null ||
+      !("isEnabled" in slot) ||
       !Object.hasOwn(slot, "isEnabled")
     ) {
       continue;
     }
 
-    // The slot shapes differ, and the loop has just established that this one
-    // carries `isEnabled`.
-    const value = (slot as { isEnabled: unknown }).isEnabled;
+    const value = slot.isEnabled;
 
     Object.defineProperty(slot, "isEnabled", {
       configurable: true,
@@ -133,7 +119,7 @@ const spyOnPluginFlags = (reads: string[]) => {
   return () => undos.forEach((undo) => undo());
 };
 
-describe("the route tree is the same on every instance", () => {
+describe("the route tree is the same on every instance of an edition", () => {
   it("reads no configuration while it is built", () => {
     const tokenFeatures = featuresWith(false);
     MetabaseSettings.set("token-features", tokenFeatures);
