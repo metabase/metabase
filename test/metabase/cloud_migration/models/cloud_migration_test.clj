@@ -3,6 +3,7 @@
    [clj-http.fake :as http-fake]
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [clojurewerkz.quartzite.scheduler :as qs]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
    [metabase.cloud-migration.models.cloud-migration :as cloud-migration]
@@ -112,6 +113,38 @@
           (task/stop-scheduler!)))
       (is (< (:progress (t2/select-one :model/CloudMigration :id (:id migration))) 100))
       (is (not (cloud-migration.settings/read-only-mode))))))
+
+(defn- scheduler-started? []
+  (boolean (some-> (task/scheduler) qs/started?)))
+
+(deftest migrate!-restarts-scheduler-when-interrupted-test
+  (let [orig-set-progress (mt/original-fn #'cloud-migration/set-cloud-migration-progress!)]
+    (testing "a migration cancelled after the scheduler stopped restarts it"
+      (let [migration (start-migration!)]
+        (mt/with-dynamic-fn-redefs [cloud-migration/cluster?                     (constantly false)
+                                    cloud-migration/set-cloud-migration-progress! (fn [id state n]
+                                                                                    (when (= state :dump)
+                                                                                      (cloud-migration/cancel-cloud-migrations!))
+                                                                                    (orig-set-progress id state n))]
+          (task/start-scheduler!)
+          (try
+            (#'cloud-migration/migrate! migration)
+            (is (= :cancelled (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+            (is (scheduler-started?))
+            (finally
+              (task/stop-scheduler!))))))
+    (testing "a failed migration restarts the scheduler"
+      (let [migration (start-migration!)]
+        (mt/with-dynamic-fn-redefs [cloud-migration/cluster? (constantly false)]
+          (http-fake/with-fake-routes-in-isolation {(:upload_url migration) (constantly {:status 500})}
+            (task/start-scheduler!)
+            (try
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error performing migration"
+                                    (#'cloud-migration/migrate! migration)))
+              (is (= :error (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+              (is (scheduler-started?))
+              (finally
+                (task/stop-scheduler!)))))))))
 
 (deftest read-only-login-test
   (let [identity-id (t2/select-one-pk :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "password")
