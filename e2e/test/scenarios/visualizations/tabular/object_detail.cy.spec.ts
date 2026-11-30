@@ -148,12 +148,15 @@ describe("scenarios > question > object details", { tags: "@slow" }, () => {
 
   it("handles browsing records by PKs", () => {
     H.createQuestion(TEST_QUESTION, { visitQuestion: true });
+    cy.log("the open row is highlighted (jsdom has no CSS for this)");
+    getRow(0).should("have.css", "background-color", TRANSPARENT);
     drillPK({ id: FIRST_ORDER_ID });
 
     assertOrderDetailView({
       id: FIRST_ORDER_ID,
       heading: String(FIRST_ORDER_ID),
     });
+    getRow(0).should("not.have.css", "background-color", TRANSPARENT);
     getPreviousObjectDetailButton().should("have.attr", "disabled", "disabled");
 
     getNextObjectDetailButton().click();
@@ -161,6 +164,8 @@ describe("scenarios > question > object details", { tags: "@slow" }, () => {
       id: SECOND_ORDER_ID,
       heading: String(SECOND_ORDER_ID),
     });
+    getRow(1).should("not.have.css", "background-color", TRANSPARENT);
+    getRow(0).should("have.css", "background-color", TRANSPARENT);
 
     getNextObjectDetailButton().click();
     assertOrderDetailView({
@@ -467,6 +472,12 @@ describe("scenarios > question > object details", { tags: "@slow" }, () => {
     });
   });
 });
+
+const TRANSPARENT = "rgba(0, 0, 0, 0)";
+
+function getRow(rowIndex: number) {
+  return cy.get(`[data-index=${rowIndex}]`);
+}
 
 function drillPK({ id }: { id: number }) {
   cy.get(".test-Table-ID").contains(id).first().click();
