@@ -1865,15 +1865,15 @@
                                              1 [{:type :text :text "See [Orders](metabase://model/1)."}
                                                 {:type      :tool-input
                                                  :id        "call-1"
-                                                 :function  "search"
-                                                 :arguments {:keyword_queries ["orders"]}}]
+                                                 :function  (keyword-search-tool-name)
+                                                 :arguments {:query "orders"}}]
                                              2 [{:type :text :text "See [Ops](metabase://dashboard/2)."}
                                                 {:type      :tool-input
                                                  :id        "call-2"
-                                                 :function  "search"
-                                                 :arguments {:keyword_queries ["people"]}}]
+                                                 :function  (keyword-search-tool-name)
+                                                 :arguments {:query "people"}}]
                                              [{:type :text :text "Found them."}])))
-                                        metabot-search/search (constantly [])]
+                                        metabot-search/search-by-query (constantly [])]
               (run-agent-loop! {:messages   [{:role :user :content "Show me orders and people"}]
                                 :state      {}
                                 :profile-id :internal
@@ -1885,17 +1885,17 @@
                 (is (= input-1 (take (count input-1) input-2)))
                 (is (= input-2 (take (count input-2) input-3)))
                 (is (=? [{:type :text :text "See [Orders](metabase://model/1)."}
-                         {:type :tool-input :id "call-1" :function "search" :arguments {:keyword_queries ["orders"]}}
+                         {:type :tool-input :id "call-1" :function (keyword-search-tool-name) :arguments {:query "orders"}}
                          {:type     :tool-output
                           :id       "call-1"
-                          :function "search"
+                          :function (keyword-search-tool-name)
                           :result   {:structured-output {:result-type :search}}}]
                         (drop (count input-1) input-2)))
                 (is (=? [{:type :text :text "See [Ops](metabase://dashboard/2)."}
-                         {:type :tool-input :id "call-2" :function "search" :arguments {:keyword_queries ["people"]}}
+                         {:type :tool-input :id "call-2" :function (keyword-search-tool-name) :arguments {:query "people"}}
                          {:type     :tool-output
                           :id       "call-2"
-                          :function "search"
+                          :function (keyword-search-tool-name)
                           :result   {:structured-output {:result-type :search}}}]
                         (drop (count input-2) input-3)))))))))))
 

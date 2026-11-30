@@ -180,7 +180,7 @@
 (defn- readable-collection-ids
   "The ids of the Collection `rows` the current user can read."
   [rows]
-  (into #{} (comp (filter mi/can-read?) (map :id)) rows))
+  (into #{} (map :id) (mi/readable rows)))
 
 (defn- without-unreadable-collection
   "`result` without its nested `:collection` when the current user can't read that collection.
@@ -385,10 +385,10 @@
                                   distinct)
         table-id->collection (when (seq table-ids)
                                (into {}
-                                     (keep (fn [{:keys [id collection_id is_published] :as table}]
-                                             (when (and is_published collection_id (mi/can-read? table))
+                                     (keep (fn [{:keys [id collection_id is_published]}]
+                                             (when (and is_published collection_id)
                                                [id {:id collection_id}])))
-                                     (metabot.db/table-schema-rows table-ids)))]
+                                     (mi/readable (metabot.db/table-summaries-with-publication table-ids))))]
     (mapv (fn [{:keys [type database_name base_table_id base_table_schema base_table_name] :as r}]
             (if (#{"measure" "segment"} type)
               (cond-> r

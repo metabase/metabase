@@ -7,7 +7,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.search.impl :as search.impl]
    [metabase.search.query-expr :as query-expr]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
@@ -97,7 +96,7 @@
 
 (defn- matches? [text expr]
   (:m (t2/query-one {:select [[[:ts_match_vq
-                                [:to_tsvector (h2x/literal "simple") text]
+                                [:to_tsvector [:literal "simple"] text]
                                 (query-expr/->tsquery expr "simple")]
                                :m]]})))
 
