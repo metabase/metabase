@@ -876,11 +876,13 @@
                      calls!         (fn [prefix n]
                                       (let [chart-ids    (mapv #(str prefix "-" %) (range n))
                                             dashboard-id (new-dashboard!)]
-                                        (binding [shared/*memory-atom* (charts-memory convo chart-ids)]
-                                          (t2/with-call-count [call-count]
-                                            (lib-be/with-metadata-provider-cache
-                                              (call {:dashboard_id dashboard-id, :ops (add-chart-ops chart-ids 100)}))
-                                            (call-count)))))
+                                        ;; A chat turn shares one metadata provider cache across its tool calls, so
+                                        ;; the charts a turn built carry the provider this call reads.
+                                        (lib-be/with-metadata-provider-cache
+                                          (binding [shared/*memory-atom* (charts-memory convo chart-ids)]
+                                            (t2/with-call-count [call-count]
+                                              (call {:dashboard_id dashboard-id, :ops (add-chart-ops chart-ids 100)})
+                                              (call-count))))))
                      reference!     (fn [n]
                                       (let [dashboard-id (new-dashboard!)
                                             rows         (mapv #(queries.card/new-card-row
