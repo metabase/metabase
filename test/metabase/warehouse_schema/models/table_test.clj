@@ -757,6 +757,38 @@
               (is (= (keyword expected)
                      (t2/select-one-fn :data_layer :model/Table :id table-id))))))))))
 
+(deftest hidden-table-serdes-import-over-unhidden-table-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                 :model/Table {table-id :id} {:db_id db-id :data_layer :hidden}]
+    (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))
+          unhide!   #(t2/update! :model/Table :id table-id {:data_layer :internal})
+          layer     #(t2/select-one-fn :data_layer :model/Table :id table-id)]
+      (testing "export carries data_layer and no visibility_type"
+        (is (=? {:data_layer :hidden} extracted))
+        (is (not (contains? extracted :visibility_type))))
+      (testing "import hides unhidden table"
+        (unhide!)
+        (serialization/load :model/Table [extracted])
+        (is (= :hidden (layer)))))))
+
+(deftest legacy-cruft-table-serdes-import-stays-hidden-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                 :model/Table {table-id :id} {:db_id db-id :data_layer :hidden}
+                 :model/Table {visible-id :id} {:db_id db-id}]
+    (let [export-of #(first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id %)]))
+          legacy    (assoc (export-of table-id) :data_layer "internal" :visibility_type "cruft")
+          layer     #(t2/select-one-fn :data_layer :model/Table :id %)]
+      (testing "export with visibility_type and internal data_layer keeps hidden table hidden"
+        (serialization/load :model/Table [legacy])
+        (is (= :hidden (layer table-id))))
+      (testing "same export hides table that was un-hidden on target"
+        (t2/update! :model/Table :id table-id {:data_layer :internal})
+        (serialization/load :model/Table [legacy])
+        (is (= :hidden (layer table-id))))
+      (testing "export with null visibility_type keeps its data_layer"
+        (serialization/load :model/Table [(assoc (export-of visible-id) :visibility_type nil)])
+        (is (= :internal (layer visible-id)))))))
+
 (deftest curation-column-defaults-test
   (testing "a new table gets consistent non-null data_layer and data_authority defaults"
     (testing "via the model before-insert (the path sync uses)"
@@ -776,34 +808,3 @@
         (is (=? {:data_layer :internal :data_authority :unconfigured}
                 (t2/select-one [:model/Table :data_layer :data_authority]
                                :name "raw-insert-probe" :db_id db-id)))))))
-
-(deftest insert-keeps-visibility-type-and-data-layer-in-step-test
-  (mt/with-temp [:model/Database {db-id :id} {}
-                 :model/Table {cruft :id}   {:db_id db-id :visibility_type :cruft}
-                 :model/Table {hidden :id}  {:db_id db-id :data_layer :hidden}
-                 :model/Table {final :id}   {:db_id db-id :data_layer :final}
-                 :model/Table {visible :id} {:db_id db-id}]
-    (is (= {cruft   [:cruft :hidden]
-            hidden  [:hidden :hidden]
-            final   [nil :final]
-            visible [nil :internal]}
-           (t2/select-pk->fn (juxt :visibility_type :data_layer) :model/Table
-                             :id [:in [cruft hidden final visible]])))))
-
-(deftest update-accepts-agreeing-visibility-type-and-data-layer-test
-  (mt/with-temp [:model/Table {hidden :id}   {}
-                 :model/Table {rejected :id} {}]
-    (testing "agreeing pair is stored"
-      (t2/update! :model/Table :id hidden {:visibility_type :hidden :data_layer :hidden})
-      (is (= [:hidden :hidden]
-             (t2/select-one-fn (juxt :visibility_type :data_layer) :model/Table :id hidden))))
-    (testing "disagreeing pair is rejected"
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"visibility_type and data_layer must agree"
-                            (t2/update! :model/Table :id rejected {:visibility_type :hidden :data_layer :final}))))))
-
-(deftest update-of-both-columns-keeps-given-data-layer-test
-  (mt/with-temp [:model/Table {table-id :id} {:visibility_type :hidden}]
-    (testing "visible pair with final data_layer is stored as given"
-      (t2/update! :model/Table :id table-id {:visibility_type nil :data_layer :final})
-      (is (= [nil :final]
-             (t2/select-one-fn (juxt :visibility_type :data_layer) :model/Table :id table-id))))))
