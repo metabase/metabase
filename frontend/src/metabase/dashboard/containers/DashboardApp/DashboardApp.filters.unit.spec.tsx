@@ -944,6 +944,7 @@ describe("DashboardApp > filters", () => {
             },
           ],
         });
+        await expectDashcardTotal(UNFILTERED_TOTAL);
 
         const dropdown = await openFilterWidget("Date Filter");
         await userEvent.click(
