@@ -735,7 +735,9 @@
         array-type                    (first (type-args "Array"))
         [map-key-type map-value-type] (type-args "Map")
         named-elements                (clickhouse-introspection/tuple-elements database-type)
-        tuple-elem-types              (if named-elements (map second named-elements) (type-args "Tuple"))
+        tuple-elem-types              (if named-elements
+                                        (map second named-elements)
+                                        (type-args "Tuple"))
         convert
         (cond
           nullable-type
