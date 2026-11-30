@@ -9,7 +9,8 @@
    [clojure.java.io :as io]
    [clojure.test :refer :all]
    [metabase.channel.render.js.graal :as js.graal]
-   [metabase.channel.render.js.svg :as js.svg])
+   [metabase.channel.render.js.svg :as js.svg]
+   [metabase.test :as mt])
   (:import
    (java.awt Color)
    (java.awt.image BufferedImage)
@@ -56,6 +57,16 @@
     (is (.hasAttribute line "fill-opacity"))
     (is (= "0.0"
            (.getAttribute line "fill-opacity")))))
+
+(deftest ^:parallel clear-style-node-test
+  (testing "a <style> is emptied whatever prefix binds it to the svg namespace"
+    (doseq [svg ["<svg xmlns=\"http://www.w3.org/2000/svg\"><style>rect{fill:red}</style></svg>"
+                 (str "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:svg=\"http://www.w3.org/2000/svg\">"
+                      "<svg:style>rect{fill:red}</svg:style></svg>")]]
+      (let [^SVGOMDocument document (parse-svg svg)
+            ^Element style          (.. document (getDocumentElement) (getFirstChild))]
+        (#'js.svg/clear-style-node style)
+        (is (= "" (.getTextContent style)) svg)))))
 
 (deftest ^:parallel icon-svg-string-escapes-color-test
   (testing "a color full of xml metacharacters cannot inject markup into the icon svg (SEC-722)"
@@ -178,6 +189,38 @@
                           "<rect width=\"10\" height=\"10\" fill=\"url(#lg)\" style=\"stroke: url( #lg )\"/></svg>"))))))
     (testing "a small embedded image within the budget still renders"
       (is (bytes? (js.svg/svg-string->bytes (data-uri-svg (png-data-uri 64) "xlink:href")))))))
+
+(def ^:private nested-svg-data-uri
+  "A nested svg whose pattern `#p` paints lime only by expanding its DOCTYPE entity."
+  (str "data:image/svg+xml;base64,"
+       (.encodeToString (Base64/getEncoder)
+                        (.getBytes (str "<!DOCTYPE svg [<!ENTITY c \"lime\">]>"
+                                        "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                                        "<pattern id=\"p\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\">"
+                                        "<rect width=\"10\" height=\"10\" fill=\"&c;\"/></pattern></svg>")
+                                   "UTF-8"))))
+
+(deftest svg-string->bytes-refuses-nested-svg-documents-test
+  (testing "a stylesheet bound to the svg namespace by a prefix cannot pull in a nested svg"
+    (is (not= [0 255 0]
+              (render-center-pixel
+               (str "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:svg=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">"
+                    "<svg:style>rect{fill:url(" nested-svg-data-uri "#p)}</svg:style>"
+                    "<rect width=\"10\" height=\"10\"/></svg>")))))
+  (testing "Batik itself refuses to load anything but an embedded raster, even where the markup checks miss a reference"
+    (mt/with-dynamic-fn-redefs [js.svg/check-embedded-resources! (constantly nil)]
+      (is (= ::blocked
+             (render-center-pixel
+              (str "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">"
+                   "<rect width=\"10\" height=\"10\" fill=\"url(" nested-svg-data-uri "#p)\"/></svg>"))))
+      (is (= ::blocked (render-center-pixel (image-svg "data:image/png;charset=x;base64,AAAA")))
+          "the media type must match exactly")
+      (doseq [^String media-type ["png" "jpeg"]]
+        (with-open [os (ByteArrayOutputStream.)]
+          (ImageIO/write (BufferedImage. 2 2 BufferedImage/TYPE_INT_RGB) media-type os)
+          (is (vector? (render-center-pixel (image-svg (str "data:image/" media-type ";base64,"
+                                                            (.encodeToString (Base64/getEncoder) (.toByteArray os))))))
+              (str media-type " still renders")))))))
 
 (deftest svg-string->bytes-clamps-aspect-ratio-height-test
   (testing "when the raster height follows the svg's aspect ratio (email/Slack: no explicit chart size), it is

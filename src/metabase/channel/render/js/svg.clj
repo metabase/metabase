@@ -13,16 +13,18 @@
    [metabase.channel.render.style :as style]
    [metabase.lib-be.core :as lib-be]
    [metabase.premium-features.core :as premium-features]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n])
   (:import
    (java.io ByteArrayInputStream ByteArrayOutputStream)
+   (java.lang.reflect Field)
    (java.nio.charset StandardCharsets)
    (java.util Base64)
    (javax.imageio ImageIO ImageReader)
    (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
-   (org.apache.batik.transcoder TranscoderInput TranscoderOutput)
+   (org.apache.batik.transcoder SVGAbstractTranscoder SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent TranscoderInput TranscoderOutput)
    (org.apache.batik.transcoder.image PNGTranscoder)
-   (org.apache.batik.util HaltingThread)
+   (org.apache.batik.util HaltingThread ParsedURL SVGConstants)
    (org.w3c.dom Element Node NodeList)))
 
 (set! *warn-on-reflection* true)
@@ -62,8 +64,10 @@
   meaning or effect in the static-viz context anyway."
   [^Node node]
   (letfn [(element? [x] (instance? Element x))]
+    ;; matched by namespace, not node name, which is "svg:style" for a prefixed tag that Batik still applies
     (if (and (element? node)
-             (= "style" (.getNodeName ^Element node)))
+             (= SVGConstants/SVG_NAMESPACE_URI (.getNamespaceURI node))
+             (= "style" (.getLocalName node)))
       (doto ^Element node
         (.setTextContent ""))
       node)))
@@ -154,6 +158,30 @@
       (let [img (image-buffer/acquire w h)]
         (reset! acquired img)
         img))))
+
+(def ^:private loadable-media-types
+  "The only resources Batik may load: raster images embedded as `data:` URIs, in a format it can decode. Files, URLs,
+  and nested svg documents, whose DOCTYPE would skip [[refuse-doctype!]], are refused however they are referenced."
+  #{"image/png" "image/jpeg"})
+
+(defn- loadable-resource? [^ParsedURL url]
+  (and (= "data" (.getProtocol url))
+       (contains? loadable-media-types (some-> (.getContentType url) u/lower-case-en))))
+
+(def ^:private ^Field user-agent-field
+  (doto (.getDeclaredField SVGAbstractTranscoder "userAgent")
+    (.setAccessible true)))
+
+(defn- restrict-resource-loads!
+  "Give `transcoder` a user agent that refuses to load anything but [[loadable-resource?]]. Every load Batik makes
+  (`href`, CSS `url()` and `@import`, fonts, color profiles) asks the user agent first, so this holds for references
+  the markup checks miss. The constructor creates the user agent, too early for a proxy override, so it is replaced."
+  [^SVGAbstractTranscoder transcoder]
+  (.set user-agent-field transcoder
+        (proxy [SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent] [transcoder]
+          (checkLoadExternalResource [^ParsedURL resource-url _document-url]
+            (when-not (loadable-resource? resource-url)
+              (throw (SecurityException. (str "Refused to load " (.getProtocol resource-url) " resource"))))))))
 
 (def ^:private max-embedded-image-pixels
   "Budget for the decoded size of the raster images an svg embeds as `data:` URIs, summed across the document."
@@ -304,7 +332,7 @@
           in                           (TranscoderInput. fixed-svg-doc)
           out                          (TranscoderOutput. os)
           acquired                     (atom nil)
-          transcoder                   (reusing-buffers-transcoder acquired)
+          transcoder                   (doto (reusing-buffers-transcoder acquired) restrict-resource-loads!)
           ;; `:scale` (default 1) supersamples the raster only -- the SVG is laid out at the
           ;; logical :width/:height but rasterized to scale-times more pixels.
           scale                        (:scale *chart-size* 1)
