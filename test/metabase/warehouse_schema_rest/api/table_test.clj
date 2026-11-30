@@ -638,6 +638,21 @@
             (set-many-vis! [id-1 id-2] nil) ;; both are made unhidden so both synced
             (is (= @unhidden-ids #{id-1 id-2}))))))))
 
+(deftest unhide-through-data-layer-syncs-table-test
+  (let [unhidden-ids (atom #{})]
+    (mt/with-temp [:model/Table {id-1 :id} {}
+                   :model/Table {id-2 :id} {:data_layer :hidden}
+                   :model/Table {id-3 :id} {:data_layer :hidden}]
+      (mt/with-dynamic-fn-redefs [sync/sync-tables-in-background! (fn [unhidden] (reset! unhidden-ids (set (map :id unhidden))))]
+        (testing "PUT /api/table/:id with non-hidden data_layer syncs hidden table"
+          (mt/user-http-request :crowberto :put 200 (format "table/%d" id-2) {:data_layer "internal"})
+          (is (nil? (t2/select-one-fn :visibility_type :model/Table :id id-2)))
+          (is (= #{id-2} @unhidden-ids)))
+        (testing "PUT /api/table/ with non-hidden data_layer syncs only hidden tables"
+          (reset! unhidden-ids #{})
+          (mt/user-http-request :crowberto :put 200 "table/" {:ids [id-1 id-3] :data_layer "internal"})
+          (is (= #{id-3} @unhidden-ids)))))))
+
 (deftest ^:parallel get-fks-test
   (testing "GET /api/table/:id/fks"
     (testing "We expect a single FK from CHECKINS.USER_ID -> USERS.ID"
