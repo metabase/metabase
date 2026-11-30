@@ -471,6 +471,25 @@
   (warehouse-schema.db/field-values-last-used-at-by-field
    (into [] (comp (remove (comp used-recently? :last_used_at)) (map :field_id)) field-values)))
 
+(mu/defn fields-latest-use :- [:map-of ::lib.schema.id/field ms/TemporalInstant]
+  "The latest `last_used_at` of any FieldValues of the Field of each of `field-values`, by Field id. A superset of
+  [[fields-last-used-at]], so it can take its place, with one read for [[used-since-last-scan]] as well."
+  [field-values :- [:sequential [:map [:field_id ::lib.schema.id/field]]]]
+  (warehouse-schema.db/field-values-last-used-at-by-field (mapv :field_id field-values)))
+
+(mu/defn used-since-last-scan :- [:set ::lib.schema.id/field]
+  "The ids of the Fields of `field-values`, their full FieldValues, that have any FieldValues used after the last scan
+  of the full one, or whose full one has no recorded scan. `latest-use` is [[fields-latest-use]] of them. Any
+  FieldValues of the Field counts, as for [[inactive?]]."
+  [field-values :- [:sequential [:map [:field_id ::lib.schema.id/field]]]
+   latest-use   :- [:map-of ::lib.schema.id/field ms/TemporalInstant]]
+  (into #{}
+        (comp (filter (fn [{:keys [field_id last_scanned_at]}]
+                        (or (nil? last_scanned_at)
+                            (boolean (some-> (get latest-use field_id) (t/after? last_scanned_at))))))
+              (map :field_id))
+        field-values))
+
 (defn field-values-change
   "What persisting `raw-values`, the raw distinct values of one Field from the warehouse, changes against
   `existing-fv`, its full FieldValues or nil: `{:result r}` with `r` one of `::fv-skipped`, `::fv-updated`,
