@@ -1021,11 +1021,8 @@ describe("QueryBuilder > pie chart", () => {
     });
     const chart = await getChart();
     // percentages are positive
-    await waitFor(() =>
-      expect(
-        within(getLegend()).getByTestId("legend-item-foo"),
-      ).toHaveTextContent(/16\.7%$/),
-    );
+    const fooItem = await within(getLegend()).findByTestId("legend-item-foo");
+    expect(await within(fooItem).findByText("16.7%")).toBeInTheDocument();
     // the total is negative
     expect(within(chart).getByText("-600")).toBeInTheDocument();
 
