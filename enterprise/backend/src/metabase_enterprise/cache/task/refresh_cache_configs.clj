@@ -44,10 +44,10 @@
   true)
 
 (defn- submit-refresh-task-async!
-  "Submits a job to the thread pool to run a sequence of queries for a single card or dashboard being refreshed.
-  This is best-effort; we try each query once and discard failures."
+  "Submits a job to the thread pool to run a sequence of queries for a single card or dashboard being refreshed, in the
+  remote sync worktree of the caller. This is best-effort; we try each query once and discard failures."
   [refresh-task-fn]
-  (.submit ^ExecutorService @pool ^Callable refresh-task-fn))
+  (.submit ^ExecutorService @pool ^Callable (bound-fn* refresh-task-fn)))
 
 (defn discarding-rff
   "Returns a reducing function that discards result rows"
