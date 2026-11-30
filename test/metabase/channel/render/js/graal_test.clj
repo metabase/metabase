@@ -208,7 +208,7 @@
           (testing "a runaway render is cancelled at the deadline instead of holding the render lock"
             (let [timer (u/start-timer)
                   ex    (try (render "while (true) {}") nil (catch PolyglotException e e))]
-              (is (and ex (.isCancelled ^PolyglotException ex)))
+              (is (true? (some-> ^PolyglotException ex .isCancelled)))
               (is (< (u/since-ms timer) 10000))))
           (finally
             (.shutdown pool)))))))

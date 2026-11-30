@@ -1254,9 +1254,11 @@ describe("admin > custom visualizations", () => {
       H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ);
       setupDashboardWithSubscription(subscriptionQuestionDetails);
 
-      cy.findByLabelText("Attach a PDF of the dashboard")
-        .should("not.be.checked")
-        .click({ force: true }); // Input is placed behind the label
+      cy.findByLabelText("Attach a PDF of the dashboard").should(
+        "not.be.checked",
+      );
+      H.sidebar().findByText("Attach a PDF of the dashboard").click();
+      cy.findByLabelText("Attach a PDF of the dashboard").should("be.checked");
 
       H.sendEmailAndAssert((email: MaildevEmail) => {
         const { html } = email;
