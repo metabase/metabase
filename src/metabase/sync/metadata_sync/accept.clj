@@ -165,7 +165,7 @@
       false)))
 
 (def ^:private table-column-groups
-  "The columns of a Table entry that are left out together when this Metabase does not take one of them."
+  "The columns of a Table entry, each left out alone when this Metabase does not take it."
   (into []
         (map vector)
         (remove #{:schema :name} tables/table-columns)))

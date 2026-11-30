@@ -36,7 +36,7 @@
                                :data_layer "internal"})
         (is (= :internal (user-table-fn :data_layer table-1-id)))
         (is (= :internal (user-table-fn :data_layer table-2-id))))
-      (testing "updating data_layer to hidden hides the table"
+      (testing "updating data_layer to hidden hides table"
         (mt/user-http-request :crowberto :post 200 "data-studio/table/edit"
                               {:table_ids  [table-1-id]
                                :data_layer "hidden"})

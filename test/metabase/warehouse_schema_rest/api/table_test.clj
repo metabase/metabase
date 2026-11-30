@@ -1224,11 +1224,11 @@
 (deftest ^:parallel update-table-data-layer-test
   (testing "PUT /api/table/:id data_layer"
     (mt/with-temp [:model/Table table {}]
-      (testing "updating data_layer to hidden hides the table"
+      (testing "updating data_layer to hidden hides table"
         (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
                               {:data_layer "hidden"})
         (is (= :hidden (user-table-fn :data_layer (u/the-id table)))))
-      (testing "updating data_layer to internal unhides the table"
+      (testing "updating data_layer to internal unhides table"
         (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
                               {:data_layer "internal"})
         (is (= :internal (user-table-fn :data_layer (u/the-id table))))))))

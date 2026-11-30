@@ -54,7 +54,7 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
-(defn- complete-pairs
+(defn- complete-pair
   "Fill in the other half of the two-column choice in `settings`: `is_published`/`collection_id`, kept from `row`, the
   settings as stored, if any."
   [settings row]
@@ -104,7 +104,7 @@
   "`explicit`, the columns a write sets, with its two-column pair completed from `stored`, the settings as stored, if
   any, and the flags of what it sets."
   [explicit stored]
-  (let [completed (complete-pairs explicit stored)]
+  (let [completed (complete-pair explicit stored)]
     (with-set-flags completed completed explicit)))
 
 (defn- changed-columns

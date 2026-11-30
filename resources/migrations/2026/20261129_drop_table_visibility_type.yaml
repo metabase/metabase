@@ -49,15 +49,16 @@ databaseChangeLog:
   - changeSet:
       id: y3m7qp
       author: ranquild
-      comment: Mark data_layer as set by the user for every Table whose user set only visibility_type
+      comment: Mark data_layer as set by the user for every Table that the user hid, or made visible without setting data_layer
       changes:
         - sql:
             sql: >-
               UPDATE metabase_table_user_settings
               SET data_layer_set = TRUE,
-                  data_layer = CASE WHEN visibility_type IS NOT NULL THEN 'hidden' ELSE COALESCE(data_layer, 'internal') END
+                  data_layer = CASE WHEN visibility_type IS NOT NULL THEN 'hidden'
+                               ELSE (SELECT t.data_layer FROM metabase_table t WHERE t.id = metabase_table_user_settings.table_id) END
               WHERE visibility_type_set = TRUE
-                AND data_layer_set = FALSE
+                AND (visibility_type IS NOT NULL OR data_layer_set = FALSE)
       rollback:
 
   - changeSet:

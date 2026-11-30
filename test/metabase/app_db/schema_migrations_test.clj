@@ -5730,3 +5730,59 @@
         (is (= {hidden ["hidden" true], user-only ["hidden" true]}
                (t2/select-fn->fn :table_id (juxt :visibility_type :visibility_type_set) :metabase_table_user_settings
                                  :table_id [:in [hidden user-only]])))))))
+
+(deftest drop-table-visibility-type-keeps-hidden-table-whose-user-set-both-columns-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                :engine     "h2"
+                                                                :created_at :%now
+                                                                :updated_at :%now
+                                                                :details    "{}"})
+          table-id (t2/insert-returning-pk! :metabase_table {:active          true
+                                                             :db_id           db-id
+                                                             :name            (mt/random-name)
+                                                             :visibility_type "hidden"
+                                                             :data_layer      "hidden"
+                                                             :created_at      :%now
+                                                             :updated_at      :%now})]
+      (t2/insert! :metabase_table_user_settings {:table_id            table-id
+                                                 :visibility_type     "hidden"
+                                                 :visibility_type_set true
+                                                 :data_layer          "final"
+                                                 :data_layer_set      true
+                                                 :created_at          :%now
+                                                 :updated_at          :%now})
+      (migrate!)
+      (testing "user setting of hidden visibility_type wins over user-set data_layer"
+        (is (= ["hidden" true]
+               (t2/select-one-fn (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id table-id))))
+      (testing "worktree view shows table as hidden"
+        (is (= "hidden"
+               (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest drop-table-visibility-type-keeps-table-data-layer-when-user-forced-visible-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                :engine     "h2"
+                                                                :created_at :%now
+                                                                :updated_at :%now
+                                                                :details    "{}"})
+          table-id (t2/insert-returning-pk! :metabase_table {:active     true
+                                                             :db_id      db-id
+                                                             :name       (mt/random-name)
+                                                             :data_layer "final"
+                                                             :created_at :%now
+                                                             :updated_at :%now})]
+      (t2/insert! :metabase_table_user_settings {:table_id            table-id
+                                                 :visibility_type_set true
+                                                 :created_at          :%now
+                                                 :updated_at          :%now})
+      (migrate!)
+      (testing "user setting of visible records data_layer of table"
+        (is (= ["final" true]
+               (t2/select-one-fn (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id table-id))))
+      (testing "worktree view shows data_layer of table"
+        (is (= "final"
+               (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
