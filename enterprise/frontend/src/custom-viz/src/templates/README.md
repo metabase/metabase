@@ -347,8 +347,9 @@ Static components run inside a **GraalJS (GraalVM) server-side JavaScript engine
 - Network: `fetch`, `XMLHttpRequest`
 - Timers: `setTimeout`, `setInterval`
 - Dynamic imports: `import()`
-- CSS layout in non-SVG output: HTML markup is rasterized with a limited renderer for Slack and PDF
-  (no flexbox or grid, limited fonts).
+- React hooks (`useState`, `useMemo`, `useId`, …): the component is called once, with no state or
+  effects, and any hook call fails the render. Libraries built on hooks, like Recharts or visx's
+  React components, don't work either. Compute values in plain functions and render SVG elements.
 
 **Guidelines:**
 
