@@ -1,7 +1,6 @@
 import { getMetabaseRootPath } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
 
 const CONTENT_PATH = "/embed/permission-preview-content/";
-const QUESTION_PATH_TYPES = ["question", "model", "metric"];
 const ITEM_SLUG_PATTERN = /^(\d+)(?:-.*)?$/;
 
 /** What the frame shows for an item that names nothing it can open. */
@@ -29,19 +28,37 @@ export function getItemFromContentPath(pathname: string) {
 }
 
 /**
- * The item a pasted link or path names (`question/12`), or `null` when it
- * names no question. Models and metrics open as questions.
+ * The item a pasted link or path names (`dashboard/12`), or `NOT_FOUND_ITEM`
+ * when it names none. The root path is All collections; models and metrics
+ * open as questions.
  */
 export function getItemFromLink(input: string) {
-  const path = getPath(input.trim());
+  const text = input.trim();
+  const path = text === "" ? null : getPath(text);
+  if (path == null) {
+    return NOT_FOUND_ITEM;
+  }
+
   const rootPath = getMetabaseRootPath();
-  const pathInInstance = path?.startsWith(`${rootPath}/`)
+  const pathInInstance = path.startsWith(`${rootPath}/`)
     ? path.slice(rootPath.length)
     : path;
-  const [type, slug] = pathInInstance?.split("/").filter(Boolean) ?? [];
-  const id = slug?.match(ITEM_SLUG_PATTERN)?.[1];
+  const [type, slug] = pathInInstance.split("/").filter(Boolean);
+  if (type === undefined) {
+    return ALL_COLLECTIONS_ITEM;
+  }
 
-  return id && QUESTION_PATH_TYPES.includes(type) ? `question/${id}` : null;
+  const id = slug?.match(ITEM_SLUG_PATTERN)?.[1];
+  if (type === "collection" && (slug === "root" || slug === "all")) {
+    return `collection/${slug}`;
+  }
+  if (id && (type === "collection" || type === "dashboard")) {
+    return `${type}/${id}`;
+  }
+  if (id && (type === "question" || type === "model" || type === "metric")) {
+    return `question/${id}`;
+  }
+  return NOT_FOUND_ITEM;
 }
 
 /** The address box's text for an item: the path a person sees in Metabase. */

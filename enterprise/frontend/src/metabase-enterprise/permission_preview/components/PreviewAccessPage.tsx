@@ -6,6 +6,7 @@ import { PermissionsPageLayout } from "metabase/admin/permissions/components/Per
 import { getErrorMessage } from "metabase/api/utils";
 import {
   ALL_COLLECTIONS_ITEM,
+  NOT_FOUND_ITEM,
   getLinkText,
 } from "metabase/embedding/permission-preview/item";
 import { Box, Flex, Loader, Text } from "metabase/ui";
@@ -51,6 +52,7 @@ function Preview({ user }: { user: User }) {
   const [restartCount, setRestartCount] = useState(0);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [item, setItem] = useState(ALL_COLLECTIONS_ITEM);
+  const [linkText, setLinkText] = useState(getLinkText(ALL_COLLECTIONS_ITEM));
   const [openCount, setOpenCount] = useState(0);
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
 
@@ -116,14 +118,18 @@ function Preview({ user }: { user: User }) {
     return () => window.removeEventListener("pagehide", handlePageHide);
   }, [session]);
 
-  const handleLocationChange = useCallback(
-    (openItem: string) => setItem(openItem),
-    [],
-  );
-
-  // The frame loads again for each question the address box opens.
-  function handleOpenQuestion(openItem: string) {
+  const handleLocationChange = useCallback((openItem: string) => {
     setItem(openItem);
+    // The box keeps what was typed when it led nowhere.
+    if (openItem !== NOT_FOUND_ITEM) {
+      setLinkText(getLinkText(openItem));
+    }
+  }, []);
+
+  // The frame loads again for each item the band opens.
+  function handleOpen(openItem: string, openLinkText: string) {
+    setItem(openItem);
+    setLinkText(openLinkText);
     setOpenCount((count) => count + 1);
   }
 
@@ -142,9 +148,12 @@ function Preview({ user }: { user: User }) {
         <PreviewBand
           user={user}
           isStarted={session != null}
-          linkText={getLinkText(item)}
+          linkText={linkText}
           frameKey={frameKey}
-          onOpenQuestion={handleOpenQuestion}
+          onOpen={handleOpen}
+          onGoHome={() =>
+            handleOpen(ALL_COLLECTIONS_ITEM, getLinkText(ALL_COLLECTIONS_ITEM))
+          }
         />
       )}
       <Box
