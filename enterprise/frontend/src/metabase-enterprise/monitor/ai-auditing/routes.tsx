@@ -138,14 +138,21 @@ function registerDataAppsAnalyticsPagePrefetch() {
   registerPagePrefetch(Urls.monitorAiAuditingDataApps(), dataAppsAnalyticsPage);
 }
 
+/**
+ * The MCP and CLI pages follow `audit_app` themselves, not only through the
+ * section wrapper: the router resolves the `lazy` of every matched route, so
+ * an ungated page would download under the not-found page.
+ */
+const gatedOnAuditApp = featureGate("audit_app");
+
 function getMcpAnalyticsRoutes() {
   return (
     <Route element={<McpAnalyticsAvailabilityLayout />}>
       <Route path="mcp">
         <Route index element={redirect("usage")} />
-        <Route lazy={mcpAnalyticsSectionLayout}>
-          <Route path="usage" lazy={mcpUsagePage} />
-          <Route path="events" lazy={mcpEventsPage} />
+        <Route lazy={gatedOnAuditApp(mcpAnalyticsSectionLayout)}>
+          <Route path="usage" lazy={gatedOnAuditApp(mcpUsagePage)} />
+          <Route path="events" lazy={gatedOnAuditApp(mcpEventsPage)} />
         </Route>
       </Route>
     </Route>
@@ -156,9 +163,9 @@ function getCliAnalyticsRoutes() {
   return (
     <Route path="cli">
       <Route index element={redirect("usage")} />
-      <Route lazy={cliAnalyticsSectionLayout}>
-        <Route path="usage" lazy={cliUsagePage} />
-        <Route path="calls" lazy={cliCallsPage} />
+      <Route lazy={gatedOnAuditApp(cliAnalyticsSectionLayout)}>
+        <Route path="usage" lazy={gatedOnAuditApp(cliUsagePage)} />
+        <Route path="calls" lazy={gatedOnAuditApp(cliCallsPage)} />
       </Route>
     </Route>
   );

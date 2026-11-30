@@ -31,7 +31,7 @@ const FACTORIES: [string, ReactNode, number][] = [
   ["table editing", getTableEditingRoutes(), 2],
   ["python transforms", getPythonTransformsRoutes(), 6],
   ["model replacement", getTransformToolsRoutes(), 2],
-  ["data studio dependencies", getDataStudioDependencyRoutes(), 3],
+  ["data studio dependencies", getDataStudioDependencyRoutes(), 4],
   ["data apps", getDataAppRoutes(), 6],
   ["transform tests", getTransformTestRoutes(), 6],
 ];

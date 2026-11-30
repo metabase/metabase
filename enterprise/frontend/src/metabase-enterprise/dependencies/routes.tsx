@@ -13,8 +13,9 @@ const dependencyGraphPage = () =>
   }));
 
 /**
- * The section layout holds the whole subtree: without the feature it renders the
- * upsell page, which has no `Outlet`, so the graph below it never shows.
+ * Without the feature the section layout renders the upsell page, which has no
+ * `Outlet`, so the graph below it never shows. The graph is gated too, so its
+ * chunk does not download under the upsell.
  */
 export function getDataStudioDependencyRoutes() {
   return (
@@ -26,7 +27,10 @@ export function getDataStudioDependencyRoutes() {
         dependenciesUpsellPage,
       )}
     >
-      <Route index lazy={dependencyGraphPage} />
+      <Route
+        index
+        lazy={featureGatedRoute("dependencies", dependencyGraphPage)}
+      />
     </Route>
   );
 }
