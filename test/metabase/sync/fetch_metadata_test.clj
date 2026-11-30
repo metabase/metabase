@@ -5,7 +5,11 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.fetch-metadata :as fetch-metadata]
-   [metabase.test :as mt])
+   [metabase.sync.sync-metadata :as sync-metadata]
+   [metabase.sync.sync-metadata.fks :as sync-fks]
+   [metabase.test :as mt]
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
+   [toucan2.core :as t2])
   (:import
    (com.mchange.v2.resourcepool CannotAcquireResourceException)
    (java.sql SQLException)))
@@ -19,7 +23,7 @@
   (let [attempted (atom 0)
         ;; outside the redef: the first `mt/db` creates and syncs the test DB, which must not see the failures
         db        (lib.metadata/database (mt/metadata-provider))]
-    (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [_database _table]
+    (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [_database _table _remap-table]
                                                                        (swap! attempted inc)
                                                                        (throw e))]
       (let [threw? (try
@@ -76,9 +80,26 @@
                                                                   #{nested})]
         (testing "no JSON column: no search, and the fields are returned as they are"
           (is (= #{id-field}
-                 (fetch-metadata/include-nested-fields-for-table #{id-field} db table)))
+                 (fetch-metadata/include-nested-fields-for-table #{id-field} db table (constantly nil))))
           (is (zero? @searched)))
         (testing "a JSON column: the search runs and its fields are added"
           (is (= #{id-field doc nested}
-                 (fetch-metadata/include-nested-fields-for-table #{id-field doc} db table)))
+                 (fetch-metadata/include-nested-fields-for-table #{id-field doc} db table (constantly nil))))
           (is (= 1 @searched)))))))
+
+(deftest table-remapper-defers-failed-read-test
+  (let [database (mt/db)
+        venues   (t2/select-one :model/Table :id (mt/id :venues))]
+    (mt/with-dynamic-fn-redefs [ws.table-remapping/workspace-table-remapper (fn [_db-id] (throw (ex-info "no remappings" {})))]
+      (testing "table-remapper returns a function that throws what the read threw"
+        (let [remap-table (fetch-metadata/table-remapper database)]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no remappings"
+                                (remap-table {:schema "PUBLIC" :name "VENUES"})))))
+      (testing "sync-table-metadata! still reaches its foreign key step"
+        (let [fk-syncs (atom 0)
+              original (mt/original-fn #'sync-fks/sync-fks-for-table!)]
+          (mt/with-dynamic-fn-redefs [sync-fks/sync-fks-for-table! (fn [& args]
+                                                                     (swap! fk-syncs inc)
+                                                                     (apply original args))]
+            (sync-metadata/sync-table-metadata! venues)
+            (is (= 1 @fk-syncs))))))))
