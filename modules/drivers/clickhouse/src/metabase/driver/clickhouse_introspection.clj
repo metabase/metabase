@@ -275,8 +275,12 @@
   `LowCardinality` or `Nullable`, e.g. `String` for `Map(String, LowCardinality(Nullable(String)))`."
   [database-type]
   (when-let [[key-type value-type] (type-arguments "Map" database-type)]
-    (let [unwrap     #(or (first (type-arguments %2 %1)) %1)
-          value-type (-> value-type (unwrap "LowCardinality") (unwrap "Nullable"))]
+    (let [unwrap     (fn [type-name database-type]
+                       (or (first (type-arguments type-name database-type))
+                           database-type))
+          value-type (->> value-type
+                          (unwrap "LowCardinality")
+                          (unwrap "Nullable"))]
       (when (and (#{"String" "LowCardinality(String)"} key-type)
                  (not (re-find #"^(?:Array|Map|Tuple|Nested|JSON|Variant|Dynamic|Object|LowCardinality|Nullable|\w*AggregateFunction)\b"
                                value-type)))
