@@ -17,8 +17,11 @@ import {
   isVirtualDashCard,
 } from "metabase/utils/dashboard";
 import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
-import { isVisualizerSupportedVisualization } from "metabase/visualizer/utils";
-import { getVisualizationRaw, isCartesianChart } from "metabase/viz-core";
+import {
+  canEditorAddSeries,
+  isVisualizationEditorSupported,
+} from "metabase/visualizer/utils";
+import { getVisualizationRaw } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type {
   DashCardId,
@@ -185,11 +188,10 @@ function DashCardActionsPanelInner({
 
     if (
       (isVisualizerDashboardCard(dashcard) ||
-        isVisualizerSupportedVisualization(dashcard?.card.display)) &&
+        isVisualizationEditorSupported(dashcard?.card.display)) &&
       onEditVisualization
     ) {
-      const hasSeries =
-        visualizationDisplay != null && isCartesianChart(visualizationDisplay);
+      const hasSeries = canEditorAddSeries(visualizationDisplay);
       buttons.push(
         <DashCardActionButton
           key="visualization-editor-button"
@@ -207,7 +209,7 @@ function DashCardActionsPanelInner({
     if (
       !disableSettingsConfig &&
       !isVisualizerDashboardCard(dashcard) &&
-      !isVisualizerSupportedVisualization(dashcard?.card.display)
+      !isVisualizationEditorSupported(dashcard?.card.display)
     ) {
       buttons.push(
         <ChartSettingsButton

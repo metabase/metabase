@@ -22,6 +22,10 @@ import {
   getVisualizerRawSeries,
 } from "metabase/visualizer/selectors";
 import {
+  canEditorAddSeries,
+  isVisualizerSupportedVisualization,
+} from "metabase/visualizer/utils";
+import {
   initializeVisualizer,
   resetVisualizer,
   setDisplay,
@@ -197,8 +201,8 @@ export function VisualizationEditorModal({
       {layout === "floating" && (
         <FloatingEditor
           dashcardId={dashcardId}
-          title={title ?? mainSourceName}
-          chart={<EditorChart />}
+          // The chart shows its title as on the dashboard.
+          chart={<EditorChart showTitle />}
           renderHeader={(animateOut) => (
             <EditorHeader
               subView={subView}
@@ -232,13 +236,13 @@ export function VisualizationEditorModal({
         <DirectEditor
           dashcardId={dashcardId}
           anchor={anchor}
-          title={title ?? mainSourceName}
-          chart={<EditorChart />}
+          // The chart shows its title as on the dashboard.
+          chart={<EditorChart showTitle />}
           onDismiss={handleDismissPopover}
           onShowAllOptions={() => setDirectSidebarMode("appearance")}
           // only the charts with an x-axis have a Data tab
           onEditData={
-            display != null && isCartesianChart(display)
+            canEditorAddSeries(display)
               ? () => setDirectSidebarMode("series")
               : undefined
           }
@@ -295,10 +299,15 @@ export function VisualizationEditorModal({
   );
 }
 
-function EditorChart() {
+function EditorChart({ showTitle = false }: { showTitle?: boolean }) {
   const rawSeries = useSelector(getVisualizerRawSeries);
   return rawSeries.length > 0 ? (
-    <Visualization rawSeries={rawSeries} isDashboard isVisualizer />
+    <Visualization
+      rawSeries={rawSeries}
+      isDashboard
+      isVisualizer
+      showTitle={showTitle}
+    />
   ) : (
     <Center h="100%">
       <Loader />
@@ -320,7 +329,9 @@ function ChartTypePicker() {
     [dispatch],
   );
 
-  return display ? (
+  // The picker offers only the chart types of the visualizer. A card with
+  // another chart type keeps its type.
+  return display && isVisualizerSupportedVisualization(display) ? (
     <VisualizationPicker
       value={display}
       onChange={handleChangeDisplay}
@@ -347,7 +358,7 @@ function EditorPanel({
   onChangeDataView: (view: DataTabView) => void;
 }) {
   const display = useSelector(getVisualizationType);
-  const hasSeriesTab = display != null && isCartesianChart(display);
+  const hasSeriesTab = canEditorAddSeries(display);
   const settingsTabs = useSettingsTabs(hasSeriesTab, hasNewStyle);
   const [selectedTab, setSelectedTab] = useState<string | null>(
     mode === "series" ? SERIES_TAB : null,

@@ -34,6 +34,7 @@ import {
   MIN_ROW_HEIGHT,
 } from "metabase/utils/dashboard_grid";
 import LegendS from "metabase/visualizations/components/Legend.module.css";
+import type { DirectEditorAnchor } from "metabase/visualizer/components/VisualizationEditor/DirectEditor";
 import {
   VisualizationEditorModal,
   type VisualizationEditorMode,
@@ -99,7 +100,7 @@ interface DashboardGridInnerState {
     state: VisualizerVizDefinition;
     mode: VisualizationEditorMode;
     /** PROTOTYPE: where the card was clicked */
-    anchor?: { x: number; y: number };
+    anchor?: DirectEditorAnchor;
   };
 }
 
@@ -463,7 +464,7 @@ class DashboardGridInner extends Component<
     dashcard: BaseDashboardCard,
     initialState: VisualizerVizDefinition,
     mode: VisualizationEditorMode,
-    anchor?: { x: number; y: number },
+    anchor?: DirectEditorAnchor,
   ) => {
     this.setState({
       visualizerModalStatus: {

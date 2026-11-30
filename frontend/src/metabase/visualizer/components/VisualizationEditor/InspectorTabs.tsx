@@ -16,6 +16,7 @@ import {
   getVisualizationType,
   getVisualizerComputedSettings,
 } from "metabase/visualizer/selectors";
+import { isVisualizerSupportedVisualization } from "metabase/visualizer/utils";
 import {
   setDisplay,
   setTitle,
@@ -181,13 +182,21 @@ function ChartTypeControl() {
     [dataSourceCount],
   );
 
+  // The picker offers only the chart types of the visualizer. A card with
+  // another chart type keeps its type.
+  if (!display || !isVisualizerSupportedVisualization(display)) {
+    return null;
+  }
+
   return (
-    <InspectorSegmentedControl
-      label={t`Chart type`}
-      value={display}
-      options={options}
-      onChange={(nextDisplay) => dispatch(setDisplay(nextDisplay))}
-    />
+    <InspectorGroup label={t`Chart type`}>
+      <InspectorSegmentedControl
+        label={t`Chart type`}
+        value={display}
+        options={options}
+        onChange={(nextDisplay) => dispatch(setDisplay(nextDisplay))}
+      />
+    </InspectorGroup>
   );
 }
 
@@ -248,9 +257,7 @@ export function DisplayTab({ tab, section, widgets }: TabProps) {
       </InspectorSection>
 
       <InspectorSection flush>
-        <InspectorGroup label={t`Chart type`}>
-          <ChartTypeControl />
-        </InspectorGroup>
+        <ChartTypeControl />
         {has("stackable.stack_type") && (
           <>
             <Switch
