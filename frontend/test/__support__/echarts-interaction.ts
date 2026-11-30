@@ -109,38 +109,57 @@ export async function waitForChartIdle(chartRoot: HTMLElement) {
   );
 }
 
+/**
+ * Whether the chart and every element around it take pointer events. A user
+ * cannot hover a chart under an element with `pointer-events: none`, such as a
+ * frame that is still resizing.
+ */
+function acceptsPointerEvents(chartRoot: HTMLElement) {
+  for (
+    let element: HTMLElement | null = chartRoot;
+    element != null;
+    element = element.parentElement
+  ) {
+    if (getComputedStyle(element).pointerEvents === "none") {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function waitForPointerEvents(chartRoot: HTMLElement) {
+  await waitFor(() => expect(acceptsPointerEvents(chartRoot)).toBe(true));
+}
+
 /** Moves the mouse away from every chart element, which hides the tooltip */
 export async function blurChart(chartRoot: HTMLElement) {
   fireEvent.mouseMove(getChartSurface(chartRoot), { clientX: 0, clientY: 0 });
+  await waitFor(() => expect(queryShownTooltips()).toHaveLength(0));
   await waitForChartIdle(chartRoot);
 }
 
 /**
- * Moves the mouse over a chart element. ECharts draws a hovered element in
- * another style, so this finds the element once nothing is hovered.
+ * Moves the mouse over a chart element, as a user does, and waits for the
+ * tooltip. ECharts draws a hovered element in another style, so this finds the
+ * element once nothing is hovered. A move can miss when ECharts throttles the
+ * tooltip or the chart lays itself out again, so the move is repeated until a
+ * tooltip shows.
  */
 export async function hoverChartElement(
   chartRoot: HTMLElement,
   target: ChartElementTarget,
 ) {
+  await waitForPointerEvents(chartRoot);
   await blurChart(chartRoot);
-  const { x, y } = getChartElementPoint(chartRoot, target);
-  fireEvent.mouseMove(getChartSurface(chartRoot), { clientX: x, clientY: y });
-}
-
-/** Clicks a chart element as a mouse does: move, press, release, click */
-export async function clickChartElement(
-  chartRoot: HTMLElement,
-  target: ChartElementTarget,
-) {
-  await blurChart(chartRoot);
-  const { x, y } = getChartElementPoint(chartRoot, target);
-  const surface = getChartSurface(chartRoot);
-  const coords = { clientX: x, clientY: y };
-  fireEvent.mouseMove(surface, coords);
-  fireEvent.mouseDown(surface, coords);
-  fireEvent.mouseUp(surface, coords);
-  fireEvent.click(surface, coords);
+  await waitFor(() => {
+    // the chart can lay itself out again, so find the element on each try
+    const { x, y } = getChartElementPoint(chartRoot, target);
+    fireEvent.mouseMove(getChartSurface(chartRoot), {
+      clientX: x,
+      clientY: y,
+    });
+    expect(queryShownTooltips()).toHaveLength(1);
+  });
 }
 
 function isTooltipShown(tooltip: HTMLElement) {
