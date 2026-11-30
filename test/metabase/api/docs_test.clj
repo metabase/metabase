@@ -8,6 +8,8 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]))
 
+(set! *warn-on-reflection* true)
+
 (use-fixtures :once (fixtures/initialize :web-server))
 
 (defn- run-requests
