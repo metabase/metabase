@@ -1,15 +1,10 @@
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { t } from "ttag";
 
-import { entityIdApi } from "metabase/api/entity-id";
 import { getItemFromLink } from "metabase/embedding/permission-preview/item";
-import { useDispatch, useSelector } from "metabase/redux";
+import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
-import { Icon, Loader, TextInput } from "metabase/ui";
-import {
-  type BaseEntityId,
-  isBaseEntityID,
-} from "metabase-types/api/entity-id";
+import { Icon, TextInput } from "metabase/ui";
 
 const NUMERIC_ID_PATTERN = /^\d+$/;
 
@@ -24,30 +19,26 @@ interface AddressBoxProps {
 
 /**
  * Shows the path of what the frame shows, and opens the question that is typed
- * in it: a Metabase link or path, an entity ID, or a numeric ID.
+ * in it: a Metabase link or path, or a numeric ID.
  */
 export function AddressBox({ linkText, frameKey, onOpen }: AddressBoxProps) {
-  const dispatch = useDispatch();
   const applicationName = useSelector(getApplicationName);
   const [draft, setDraft] = useState(linkText);
   const [error, setError] = useState<string | null>(null);
-  const [isResolving, setIsResolving] = useState(false);
 
   useEffect(() => {
     setDraft(linkText);
     setError(null);
   }, [linkText, frameKey]);
 
-  const notALinkError = t`Paste a ${applicationName} link, an entity ID, or a numeric ID.`;
+  const notALinkError = t`Paste a ${applicationName} link or a numeric ID.`;
 
-  async function open() {
+  function open() {
     const text = draft.trim();
     setError(null);
 
     if (NUMERIC_ID_PATTERN.test(text)) {
       onOpen(`question/${text}`);
-    } else if (isBaseEntityID(text)) {
-      await openEntityId(text);
     } else {
       const item = getItemFromLink(text);
       if (item) {
@@ -55,25 +46,6 @@ export function AddressBox({ linkText, frameKey, onOpen }: AddressBoxProps) {
       } else {
         setError(notALinkError);
       }
-    }
-  }
-
-  async function openEntityId(entityId: BaseEntityId) {
-    setIsResolving(true);
-    const { data } = await dispatch(
-      entityIdApi.endpoints.translateEntityId.initiate(
-        { card: [entityId] },
-        { subscribe: false },
-      ),
-    );
-    setIsResolving(false);
-
-    const found = data?.[entityId];
-
-    if (found?.status === "ok") {
-      onOpen(`question/${found.id}`);
-    } else {
-      setError(t`No question has this entity ID.`);
     }
   }
 
@@ -96,15 +68,9 @@ export function AddressBox({ linkText, frameKey, onOpen }: AddressBoxProps) {
         },
       }}
       aria-label={t`Address`}
-      placeholder={t`Paste a link, entity ID, or ID`}
+      placeholder={t`Paste a link or ID`}
       leftSection={<Icon name="link" />}
-      rightSection={
-        isResolving ? (
-          <Loader size="xs" />
-        ) : (
-          <Icon name="enter_or_return" c="text-secondary" />
-        )
-      }
+      rightSection={<Icon name="enter_or_return" c="text-secondary" />}
       error={error}
       value={draft}
       onChange={(event) => {
