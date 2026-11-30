@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { Box, Text } from "metabase/ui";
+import { Box } from "metabase/ui";
 import type { DashCardId } from "metabase-types/api";
 
 import S from "./FloatingEditor.module.css";
@@ -62,13 +62,11 @@ function getLayout(
  */
 export function FloatingEditor({
   dashcardId,
-  title,
   chart,
   panel,
   renderHeader,
 }: {
   dashcardId: DashCardId;
-  title: string | undefined;
   chart: ReactNode;
   panel: ReactNode;
   renderHeader: (animateOut: (done: () => void) => void) => ReactNode;
@@ -123,11 +121,6 @@ export function FloatingEditor({
   return createPortal(
     <Box className={S.Overlay} data-phase={phase}>
       <Box className={S.ChartCard} style={chartRect}>
-        {title && (
-          <Text className={S.ChartTitle} fw="bold" truncate>
-            {title}
-          </Text>
-        )}
         <Box className={S.ChartBody}>{chart}</Box>
       </Box>
       <Box className={S.PanelCard} style={layout.panel}>

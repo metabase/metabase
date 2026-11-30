@@ -177,8 +177,8 @@ export function VisualizationEditorModal({
       {layout === "floating" && (
         <FloatingEditor
           dashcardId={dashcardId}
-          title={title ?? mainSourceName}
-          chart={<EditorChart />}
+          // The chart shows its title as on the dashboard.
+          chart={<EditorChart showTitle />}
           renderHeader={(animateOut) => (
             <Header
               {...headerProps}
@@ -275,10 +275,15 @@ export function VisualizationEditorModal({
   );
 }
 
-function EditorChart() {
+function EditorChart({ showTitle = false }: { showTitle?: boolean }) {
   const rawSeries = useSelector(getVisualizerRawSeries);
   return rawSeries.length > 0 ? (
-    <Visualization rawSeries={rawSeries} isDashboard isVisualizer />
+    <Visualization
+      rawSeries={rawSeries}
+      isDashboard
+      isVisualizer
+      showTitle={showTitle}
+    />
   ) : (
     <Center h="100%">
       <Loader />
