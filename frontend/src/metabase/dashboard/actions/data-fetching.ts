@@ -1,5 +1,5 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { createAction } from "@reduxjs/toolkit";
-import { getIn } from "icepick";
 import { denormalize, normalize, schema } from "normalizr";
 import { t } from "ttag";
 import _ from "underscore";
@@ -33,6 +33,7 @@ import {
   fetchDataOrError,
   getAllDashboardCards,
   getCurrentTabDashboardCards,
+  getDashcardGoalSourcesScope,
 } from "metabase/dashboard/utils";
 import {
   paramFieldsFetched,
@@ -41,6 +42,7 @@ import {
 import { getSavedDashboardUiParameters } from "metabase/parameters/utils/dashboards";
 import { getParameterValuesByIdFromQueryParams } from "metabase/parameters/utils/parameter-parsing";
 import { makePivotAwareQueryRunner } from "metabase/querying/api/query-endpoints";
+import { fetchGoalSourceResults } from "metabase/querying/goal-source-results";
 import { runAdhocDatasetQuery } from "metabase/querying/run-query";
 import type {
   DashboardLinkTargets,
@@ -56,6 +58,8 @@ import {
 import { PERFORMANCE_MARKS, markOnce } from "metabase/utils/performance-marks";
 import { throwIfSignalAborted } from "metabase/utils/retry";
 import { uuid } from "metabase/utils/uuid";
+import { DEFAULT_VISUALIZER_DISPLAY } from "metabase/visualizer/constants";
+import type { GoalCard } from "metabase/viz-core";
 import { getParameterValuesBySlug } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
   Card,
@@ -278,7 +282,7 @@ export const fetchCardDataAction = createAsyncThunk<
       dashcard?.parameter_mappings ?? undefined,
     );
 
-    const lastResult = getIn(dashcardData, [dashcard.id, card.id]);
+    const lastResult = dashcardData?.[dashcard.id]?.[card.id];
     if (!reload) {
       // if reload not set, check to see if the last result has the same query dict and return that
       if (
@@ -311,6 +315,16 @@ export const fetchCardDataAction = createAsyncThunk<
     }
 
     cancelFetchCardData(card.id, dashcard.id);
+
+    const goalCard = getDashcardGoalCard(card, dashcard);
+    if (goalCard != null) {
+      fetchGoalSourceResults(
+        dispatch,
+        getDashcardGoalSourcesScope(dashcard),
+        goalCard,
+        { ignoreCache },
+      );
+    }
 
     // When dashcard parameters change, we need to clean previous (stale)
     // state so that the loader spinner shows as expected (#33767)
@@ -662,6 +676,45 @@ export const clearCardData = createAction(
   (cardId, dashcardId) => ({ payload: { cardId, dashcardId } }),
 );
 
+// keep in sync with `goal-scope` in dynamic_goals.clj, which picks the goals anonymous goal routes run
+function getDashcardGoalCard(
+  card: Card,
+  dashcard: DashboardCard,
+): GoalCard | null {
+  if (dashcard.card_id != null && card.id !== dashcard.card_id) {
+    return null;
+  }
+
+  if (!isVisualizerDashboardCard(dashcard)) {
+    // adding multiple series to a scalar makes it not a scalar anymore, so resolving a goal does not make sense
+    const isMultiSeriesScalar =
+      card.display === "scalar" &&
+      "series" in dashcard &&
+      (dashcard.series?.length ?? 0) > 0;
+
+    if (isMultiSeriesScalar) {
+      return null;
+    }
+
+    return {
+      display: card.display,
+      visualization_settings: {
+        ...card.visualization_settings,
+        ...dashcard.visualization_settings,
+      },
+    };
+  }
+
+  const { display, settings } = dashcard.visualization_settings.visualization;
+  return {
+    display: display ?? DEFAULT_VISUALIZER_DISPLAY,
+    visualization_settings: {
+      ...settings,
+      ..._.omit(dashcard.visualization_settings, "visualization"),
+    },
+  };
+}
+
 function getDatasetQueryParams(datasetQuery?: JsonQuery) {
   const parameters = datasetQuery?.parameters ?? [];
   return parameters
@@ -778,7 +831,7 @@ export const fetchDashboard = createAsyncThunk(
     try {
       let entities;
       let linkTargets: DashboardLinkTargets = EMPTY_LINK_TARGETS;
-      let result;
+      let result: Dashboard;
       const dashboardLoadId = uuid();
 
       const dashboardType = getDashboardType(dashId);

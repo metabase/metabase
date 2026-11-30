@@ -1,10 +1,10 @@
 (ns metabase-enterprise.data-apps.api
-  "Data-app endpoints, mounted at `/api/ee/apps`: list data apps, enable or disable them, manage the groups that can read
-  their collections, serve their bundles, and generate the files of their repository."
+  "Data-app endpoints, mounted at `/api/ee/apps`: manage data apps and the groups that can read their collections, serve
+  their bundles, and generate the files of their repository."
   (:require
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [metabase-enterprise.data-apps.apps :as data-apps.apps]
+   [metabase-enterprise.data-apps.checks :as data-apps.checks]
    [metabase-enterprise.data-apps.config :as data-app.config]
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-apps.generate.actions :as generate.actions]
@@ -12,6 +12,7 @@
    [metabase-enterprise.data-apps.generate.schema :as generate.schema]
    [metabase-enterprise.data-apps.generate.util :as generate.util]
    [metabase-enterprise.data-apps.group-access :as data-app.group-access]
+   [metabase-enterprise.data-apps.models.data-app :as data-app]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -21,7 +22,8 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
-   [metabase.util.malli.schema :as ms])
+   [metabase.util.malli.schema :as ms]
+   [metabase.util.match :as match])
   (:import
    (java.io ByteArrayInputStream)))
 
@@ -61,8 +63,8 @@
 (def ^:private DataAppResponse
   [:map
    [:id              ms/PositiveInt]
+   [:slug            ms/NonBlankString]
    [:name            ms/NonBlankString]
-   [:display_name    ms/NonBlankString]
    [:description     [:maybe :string]]
    [:version         ms/PositiveInt]
    [:outdated        :boolean]
@@ -81,8 +83,8 @@
 (def ^:private PublicDataAppResponse
   [:map {:closed true}
    [:id           ms/PositiveInt]
+   [:slug         ms/NonBlankString]
    [:name         ms/NonBlankString]
-   [:display_name ms/NonBlankString]
    [:enabled      :boolean]
    [:outdated     :boolean]])
 
@@ -99,7 +101,7 @@
 (defn- kebab-case-keys
   "`x` with the keys of every map in it kebab-cased, as the SDK's camelCase keys are in Lib's test query spec."
   [x]
-  (walk/postwalk #(cond-> % (map? %) (update-keys (comp keyword u/->kebab-case-en name))) x))
+  (match/replace-all x #'map? (update-keys &match (comp keyword u/->kebab-case-en name))))
 
 (defn- definitions-schema
   "Request schema for definitions by export name."
@@ -152,7 +154,7 @@
    navigational fields to other users."
   [app]
   (cond-> (assoc app :outdated (data-app.config/outdated? app))
-    (not api/*is-superuser?*) (select-keys [:id :name :display_name :enabled :outdated])))
+    (not api/*is-superuser?*) (select-keys [:id :slug :name :enabled :outdated])))
 
 (defn- check-not-outdated
   "Refuse an app built for an older contract than this Metabase serves with a 409 carrying
@@ -178,22 +180,26 @@
 ;; NOTE on the `slug-regex` constraint: the default path-param matcher allows slashes inside a segment, so `/:slug`
 ;; would otherwise swallow `/x/bundle`. The regex also excludes the literal `repo-status` and `generate` routes.
 (api.macros/defendpoint :put ["/:slug" :slug slug-regex] :- DataAppResponse
-  "Enable or disable a data app. A disabled app is served to superusers only. Superusers only; anything else about an
-  app changes only through a repository import."
+  "Enable or disable a data app, which is served to superusers only while disabled and otherwise changes only through
+  a repository import."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
    _query-params
    {:keys [enabled]} :- UpdateDataAppRequest]
-  (api/check-superuser)
-  (let [app (api/check-404 (data-apps.db/data-app-by-slug slug))]
-    (data-apps.db/update-data-app! (:id app) {:enabled enabled})
-    (data-app-response (data-apps.db/data-app (:id app)))))
+  (let [{:keys [id] :as app} (api/check-404 (data-apps.db/data-app-by-slug slug))]
+    (api/update-check app {:enabled enabled})
+    (data-app/update-data-apps! [{:id id :enabled enabled}])
+    (data-app-response (data-apps.db/data-app id))))
 
 (api.macros/defendpoint :get "/generate/schema" :- GeneratedFiles
   "The `src/metabase.schema.ts` file of a data app: the Library's published tables, with their fields, segments and
-  measures, and its metrics. Superusers only."
-  []
+  measures, and its metrics, narrowed to the ones with `table-ids` and `metric-ids` when given. Superusers only."
+  [_route-params
+   {:keys [table-ids metric-ids]} :- [:map {:closed true}
+                                      [:table-ids  {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
+                                      [:metric-ids {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]]]
   (api/check-superuser)
-  (generate.schema/generate))
+  (generate.schema/generate {:table-ids  (some-> table-ids set)
+                             :metric-ids (some-> metric-ids set)}))
 
 (api.macros/defendpoint :post "/generate/queries" :- GeneratedFiles
   "The YAML files of the questions a data app defines, one per `defineQuery` export in `queries`, in its collection with
@@ -270,7 +276,7 @@
 (api.macros/defendpoint :get ["/:slug" :slug slug-regex] :- [:or DataAppResponse PublicDataAppResponse]
   "Fetch metadata for a single data app by its slug, disabled ones to superusers only."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
-  (let [app (api/read-check (data-apps.db/data-app-by-slug slug))]
+  (let [app (data-apps.checks/live-app-by-slug slug)]
     (data-app-response (cond-> app (not api/*is-superuser?*) check-not-outdated))))
 
 (api.macros/defendpoint :get ["/:slug/bundle" :slug slug-regex] :- :any
@@ -284,14 +290,15 @@
    respond
    raise]
   (try
-    (let [row  (check-not-outdated (api/read-check (data-apps.db/data-app-by-slug slug)))
+    (let [row  (check-not-outdated (data-apps.checks/live-app-by-slug slug))
           hash (:bundle_hash row)
           etag (some->> hash (format "\"%s\""))]
       (cond
         (and hash (contains? (if-none-match-hashes (get-in request [:headers "if-none-match"])) hash))
         ;; 304 carries only the cacheable headers (Cache-Control) + ETag — never
-        ;; Content-Type or a body, per RFC 9110 §15.4.5.
-        (respond {:status 304, :headers {"Cache-Control" "no-cache", "ETag" etag}})
+        ;; Content-Type or a body, per RFC 9110 §15.4.5. `:body` must be present, even nil:
+        ;; without it the endpoint wrapper sends this map as the JSON body of a 200.
+        (respond {:status 304, :headers {"Cache-Control" "no-cache", "ETag" etag}, :body nil})
 
         :else
         (let [^bytes bundle (data-apps.db/data-app-bundle (:id row))]

@@ -22,17 +22,21 @@ import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { QueryTransformSource, TransformTest } from "metabase-types/api";
 import {
   createMockCollection,
+  createMockDataTestEmptyExpectation,
+  createMockDataTestEqualsExpectation,
+  createMockDataTestRowsData,
   createMockDataTestRun,
+  createMockDataTestSqlData,
   createMockDatabase,
   createMockTransform,
   createMockTransformTest,
-  createMockTransformTestEmptyExpectation,
-  createMockTransformTestEqualsExpectation,
-  createMockTransformTestRowsData,
-  createMockTransformTestSqlData,
 } from "metabase-types/api/mocks";
 
 import { TransformTestOverviewPage } from "./TransformTestOverviewPage";
+
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
 
 const QUERY_SOURCE: QueryTransformSource = {
   type: "query",
@@ -94,6 +98,10 @@ function setup({
 }
 
 describe("TransformTestOverviewPage", () => {
+  afterEach(() => {
+    trackSimpleEvent.mockClear();
+  });
+
   it("shows the test name with a breadcrumb back to the transform tests", async () => {
     setup();
 
@@ -139,7 +147,7 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await screen.findByRole("link", { name: "See all runs" }),
     ).toHaveAttribute("href", Urls.transformTestRuns(1, 2));
-    expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
       Urls.transformTestRuns(1, 2),
     );
@@ -157,12 +165,18 @@ describe("TransformTestOverviewPage", () => {
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
   });
 
-  it("runs the test and reloads it", async () => {
+  it("runs the test from the Run this test section and reloads it", async () => {
     setup();
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Run now/ }),
-    );
+    expect(
+      await screen.findByRole("heading", { name: "Run this test" }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /Run now/ }));
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "transform_test_trigger_manual_run",
+      target_id: 2,
+      triggered_from: "test_overview",
+    });
 
     await waitFor(() => {
       expect(
@@ -194,7 +208,7 @@ describe("TransformTestOverviewPage", () => {
         inputs: [
           {
             table: { schema: "raw", name: "customers" },
-            ...createMockTransformTestRowsData({
+            ...createMockDataTestRowsData({
               columns: [
                 { name: "id", cast_type: "int" },
                 { name: "country", cast_type: "text" },
@@ -207,7 +221,7 @@ describe("TransformTestOverviewPage", () => {
           },
           {
             table: { schema: "raw", name: "orders" },
-            ...createMockTransformTestSqlData({
+            ...createMockDataTestSqlData({
               sql: "SELECT 10 AS id, 'paid' AS status",
             }),
           },
@@ -237,12 +251,12 @@ describe("TransformTestOverviewPage", () => {
         id: 2,
         transform_id: 1,
         expectations: [
-          createMockTransformTestEqualsExpectation({
+          createMockDataTestEqualsExpectation({
             name: "revenue per customer",
             columns: [{ name: "revenue", cast_type: "numeric" }],
             rows: [{ revenue: 120 }],
           }),
-          createMockTransformTestEmptyExpectation({
+          createMockDataTestEmptyExpectation({
             name: "no negative revenue",
             sql: "SELECT * FROM analytics.customer_revenue WHERE revenue < 0",
           }),

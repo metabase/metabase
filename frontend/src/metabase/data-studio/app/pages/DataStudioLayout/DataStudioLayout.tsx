@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useState } from "react";
 import { t } from "ttag";
 
@@ -190,6 +191,10 @@ export function DataStudioLayout() {
           <PLUGIN_REMOTE_SYNC.SetupMenuItem
             isNavbarOpened={isNavbarOpened}
             onClick={() => setIsRemoteSyncSettingsOpen(true)}
+          />
+          <PLUGIN_REMOTE_SYNC.WorktreesNavItem
+            isNavbarOpened={isNavbarOpened}
+            isSelected={currentTab === "worktrees"}
           />
           <PLUGIN_REMOTE_SYNC.SettingsModal
             opened={isRemoteSyncSettingsOpen}

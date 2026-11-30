@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { callMockEvent } from "__support__/events";
 import {
   setupActionsEndpoints,
+  setupAuditInfoEndpoint,
   setupBookmarksEndpoints,
   setupCardsEndpoints,
   setupCollectionItemsEndpoint,
@@ -11,36 +12,68 @@ import {
   setupDashboardEndpoints,
   setupDashboardQueryMetadataEndpoint,
   setupDatabasesEndpoints,
+  setupRevisionsEndpoints,
   setupSearchEndpoints,
   setupTableEndpoints,
+  setupUserEndpoints,
+  setupUsersEndpoints,
 } from "__support__/server-mocks";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
+import {
+  setupNotificationChannelsEndpoints,
+  setupSubscriptionsEndpoint,
+} from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
   act,
+  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   waitForDashboardToLoad,
+  within,
 } from "__support__/ui";
 import { getBeforeUnloadUnsavedMessage } from "metabase/common/hooks/use-before-unload";
+import { setSidebar } from "metabase/dashboard/actions";
+import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import { DashboardApp } from "metabase/dashboard/containers/DashboardApp/DashboardApp";
+import { dashboardSaved } from "metabase/metabot/state";
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
-import type { Dashboard } from "metabase-types/api";
+import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type {
+  Dashboard,
+  DashboardId,
+  Revision,
+  User,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
   createMockCollectionItem,
+  createMockColumn,
   createMockDashboard,
+  createMockDashboardCard,
   createMockDashboardQueryMetadata,
+  createMockDashboardTab,
   createMockDatabase,
+  createMockDataset,
   createMockHeadingDashboardCard,
+  createMockParameter,
+  createMockParameterMapping,
   createMockTable,
   createMockTextDashboardCard,
+  createMockUser,
+  createMockUserPermissions,
 } from "metabase-types/api/mocks";
+import { createMockRevision } from "metabase-types/api/mocks/revision";
+import { isObject } from "metabase-types/guards";
+
+registerVisualizations();
 
 const TEST_COLLECTION = createMockCollection();
 
@@ -59,9 +92,32 @@ const TEST_TABLE = createMockTable();
 
 const TestHome = () => <div />;
 
+// Like the real API, a GET after a PUT returns the updated dashboard
+function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
+  let persistedDashboard = dashboard;
+  fetchMock.get(
+    `path:/api/dashboard/${dashboard.id}`,
+    () => persistedDashboard,
+  );
+  fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+    const body: unknown = JSON.parse(String(call.options.body));
+    if (!isObject(body) || Array.isArray(body)) {
+      throw new Error("Expected a dashboard update object");
+    }
+    persistedDashboard = {
+      ...persistedDashboard,
+      ...body,
+    };
+    return persistedDashboard;
+  });
+}
+
 interface Options {
   dashboard?: Partial<Dashboard>;
   slug?: string;
+  currentUser?: User;
+  /** Holds the dashboard response until `resolveDashboard` is called. */
+  deferDashboard?: boolean;
   /** Holds the query metadata response until `resolveQueryMetadata` is called. */
   deferQueryMetadata?: boolean;
 }
@@ -70,6 +126,8 @@ function renderDashboardApp({
   dashboard,
   slug,
   deferQueryMetadata = false,
+  currentUser = createMockUser(),
+  deferDashboard = false,
 }: Options = {}) {
   const mockDashboard = createMockDashboard(dashboard);
   const dashboardId = mockDashboard.id;
@@ -77,11 +135,18 @@ function renderDashboardApp({
     databases: [TEST_DATABASE_WITH_ACTIONS],
   });
   const queryMetadataRequest = defer();
+  const dashboardRequest = defer();
 
   setupNotificationChannelsEndpoints({});
 
   setupDatabasesEndpoints([TEST_DATABASE_WITH_ACTIONS]);
-  setupDashboardEndpoints(mockDashboard);
+  if (deferDashboard) {
+    fetchMock.get(`path:/api/dashboard/${dashboardId}`, () =>
+      dashboardRequest.promise.then(() => mockDashboard),
+    );
+  } else {
+    setupPersistedDashboardEndpoints(mockDashboard);
+  }
   if (deferQueryMetadata) {
     fetchMock.get(`path:/api/dashboard/${dashboardId}/query_metadata`, () =>
       queryMetadataRequest.promise.then(() => queryMetadata),
@@ -121,6 +186,7 @@ function renderDashboardApp({
       initialRoute: `/dashboard/${slug ?? dashboardId}`,
       withRouter: true,
       storeInitialState: {
+        currentUser,
         dashboard: createMockDashboardState(),
         entities: createMockEntitiesState({
           databases: [TEST_DATABASE_WITH_ACTIONS],
@@ -136,6 +202,7 @@ function renderDashboardApp({
     store,
     mockEventListener,
     resolveQueryMetadata: () => queryMetadataRequest.resolve(),
+    resolveDashboard: () => dashboardRequest.resolve(),
   };
 }
 
@@ -268,6 +335,193 @@ describe("DashboardApp", () => {
         screen.queryByRole("button", { name: "Add a chart" }),
       ).not.toBeInTheDocument();
     });
+
+    describe("in editing mode", () => {
+      const NO_CREATE_PROMPT =
+        "Browse your collections to find and add existing questions.";
+      const CREATE_PROMPT =
+        "Create a new question or browse your collections for an existing one.";
+
+      const userWithPermissions = (canCreateQueries: boolean) =>
+        createMockUser({
+          permissions: createMockUserPermissions({
+            can_create_queries: canCreateQueries,
+            can_create_native_queries: false,
+          }),
+        });
+
+      it("should suggest creating a question to a user who can create queries", async () => {
+        await setup({ currentUser: userWithPermissions(true) });
+
+        await userEvent.click(screen.getByLabelText("Edit dashboard"));
+
+        expect(screen.getByText(CREATE_PROMPT)).toBeInTheDocument();
+        expect(screen.queryByText(NO_CREATE_PROMPT)).not.toBeInTheDocument();
+      });
+
+      it("should not suggest creating a question to a user who cannot create queries on an empty dashboard (metabase#44937)", async () => {
+        await setup({ currentUser: userWithPermissions(false) });
+
+        await userEvent.click(screen.getByLabelText("Edit dashboard"));
+
+        expect(screen.getByText(NO_CREATE_PROMPT)).toBeInTheDocument();
+        expect(screen.queryByText(CREATE_PROMPT)).not.toBeInTheDocument();
+      });
+
+      it("should not suggest creating a question to a user who cannot create queries on an empty tab (metabase#44937)", async () => {
+        await setup({
+          currentUser: userWithPermissions(false),
+          dashboard: {
+            tabs: [
+              createMockDashboardTab({ id: 1, name: "Tab 1" }),
+              createMockDashboardTab({ id: 2, name: "Tab 2" }),
+            ],
+            dashcards: [
+              createMockTextDashboardCard({
+                id: 1,
+                dashboard_tab_id: 1,
+                text: "Card on the first tab",
+              }),
+            ],
+          },
+        });
+
+        await userEvent.click(screen.getByLabelText("Edit dashboard"));
+        expect(screen.queryByText(NO_CREATE_PROMPT)).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole("tab", { name: "Tab 2" }));
+
+        expect(await screen.findByText(NO_CREATE_PROMPT)).toBeInTheDocument();
+        expect(screen.queryByText(CREATE_PROMPT)).not.toBeInTheDocument();
+      });
+    });
+  });
+
+  it("should let the values of a filter be edited once the filter linked to it is removed (metabase#49556)", async () => {
+    const targetParameter = createMockParameter({
+      id: "target",
+      name: "Target",
+      slug: "target",
+      type: "category",
+      filteringParameters: ["source"],
+    });
+    const sourceParameter = createMockParameter({
+      id: "source",
+      name: "Source",
+      slug: "source",
+      type: "category",
+    });
+    setupSubscriptionsEndpoint([]);
+    await setup({
+      dashboard: { parameters: [targetParameter, sourceParameter] },
+    });
+
+    await userEvent.click(screen.getByLabelText("Edit dashboard"));
+    const filters = screen.getByTestId("fixed-width-filters");
+
+    await userEvent.click(within(filters).getByText("Target"));
+    const sidebar = await screen.findByTestId("dashboard-parameter-sidebar");
+    expect(
+      within(sidebar).getByRole("button", { name: "Edit" }),
+    ).toBeDisabled();
+
+    await userEvent.click(within(filters).getByText("Source"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove" }),
+    );
+    await waitFor(() =>
+      expect(within(filters).queryByText("Source")).not.toBeInTheDocument(),
+    );
+
+    await userEvent.click(within(filters).getByText("Target"));
+    expect(
+      within(
+        await screen.findByTestId("dashboard-parameter-sidebar"),
+      ).getByRole("button", { name: "Edit" }),
+    ).toBeEnabled();
+  });
+
+  it("should not show an error when the fetch of a dashboard is cancelled by opening another one (metabase#47170)", async () => {
+    const otherDashboard = createMockDashboard({
+      id: 2,
+      name: "Dashboard A",
+    });
+    setupDashboardEndpoints(otherDashboard);
+    setupDashboardQueryMetadataEndpoint(
+      otherDashboard,
+      createMockDashboardQueryMetadata(),
+    );
+
+    const { router, store, resolveDashboard } = renderDashboardApp({
+      deferDashboard: true,
+    });
+
+    try {
+      expect(
+        await screen.findByTestId("dashboard-header-skeleton"),
+      ).toBeInTheDocument();
+
+      act(() => {
+        router.navigate(`/dashboard/${otherDashboard.id}`);
+      });
+
+      await waitForDashboardToLoad();
+      expect(
+        await screen.findByDisplayValue(otherDashboard.name),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Something’s gone wrong"),
+      ).not.toBeInTheDocument();
+      expect(store.getState().app.errorPage).toBeNull();
+    } finally {
+      resolveDashboard();
+    }
+  });
+
+  describe("archived dashboard", () => {
+    const getDashboardHeader = () => screen.getByTestId("dashboard-header");
+
+    it("shows the editing actions of a dashboard that is not archived", async () => {
+      await setup({ dashboard: { archived: false } });
+
+      expect(screen.queryByTestId("archive-banner")).not.toBeInTheDocument();
+      const header = getDashboardHeader();
+      expect(within(header).getByLabelText("pencil icon")).toBeInTheDocument();
+      expect(
+        within(header).getByTestId("sharing-menu-button"),
+      ).toBeInTheDocument();
+      expect(
+        within(header).getByLabelText("bookmark icon"),
+      ).toBeInTheDocument();
+      expect(
+        within(header).getByLabelText("ellipsis icon"),
+      ).toBeInTheDocument();
+    });
+
+    it("shows the archive banner and hides the editing actions of an archived dashboard", async () => {
+      await setup({ dashboard: { archived: true } });
+
+      expect(screen.getByTestId("archive-banner")).toBeInTheDocument();
+      expect(
+        screen.getByText("This dashboard is in the trash."),
+      ).toBeInTheDocument();
+      const header = getDashboardHeader();
+      expect(
+        within(header).queryByLabelText("pencil icon"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(header).queryByTestId("sharing-menu-button"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(header).queryByLabelText("clock icon"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(header).queryByLabelText("bookmark icon"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(header).queryByLabelText("ellipsis icon"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   /**
@@ -355,6 +609,199 @@ describe("DashboardApp", () => {
     });
   });
 
+  describe("title and description", () => {
+    const ORIGINAL_NAME = "Amazing Dashboard";
+    const NEW_NAME = "Renamed";
+    const NEW_DESCRIPTION = "Foo Bar";
+
+    const getUpdateCalls = (dashboardId: DashboardId) =>
+      fetchMock.callHistory.calls(`path:/api/dashboard/${dashboardId}`, {
+        method: "PUT",
+      });
+
+    // Waits a while to make sure that no other update request is sent later
+    const expectNoMoreUpdates = async (
+      dashboardId: DashboardId,
+      count: number,
+    ) => {
+      await expect(
+        waitFor(
+          () =>
+            expect(getUpdateCalls(dashboardId).length).toBeGreaterThan(count),
+          { timeout: 1000 },
+        ),
+      ).rejects.toThrow();
+      expect(getUpdateCalls(dashboardId)).toHaveLength(count);
+    };
+
+    const getUpdateBody = async (
+      dashboardId: DashboardId,
+      index: number,
+    ): Promise<unknown> => {
+      const body: unknown = JSON.parse(
+        String(getUpdateCalls(dashboardId)[index].options.body),
+      );
+      return body;
+    };
+
+    const getTitleInput = () => screen.getByTestId("dashboard-name-heading");
+
+    async function renameTitle(name: string) {
+      await userEvent.clear(getTitleInput());
+      await userEvent.type(getTitleInput(), name);
+      await userEvent.tab();
+    }
+
+    async function typeDescription(text: string) {
+      const sidesheet = await screen.findByTestId("sidesheet");
+      await userEvent.click(within(sidesheet).getByTestId("editable-text"));
+      await userEvent.type(
+        within(sidesheet).getByPlaceholderText("Add description"),
+        text,
+      );
+    }
+
+    beforeEach(() => {
+      setupRevisionsEndpoints([]);
+      setupUsersEndpoints([createMockUser()]);
+      setupAuditInfoEndpoint();
+    });
+
+    it("should update the name and the description without entering the edit mode (metabase#31721)", async () => {
+      const { dashboardId } = await setup({
+        dashboard: { name: ORIGINAL_NAME },
+      });
+
+      await renameTitle(NEW_NAME);
+      await waitFor(() => expect(getUpdateCalls(dashboardId)).toHaveLength(1));
+      expect(await getUpdateBody(dashboardId, 0)).toEqual({ name: NEW_NAME });
+      expect(getTitleInput()).toHaveValue(NEW_NAME);
+      expect(screen.queryByTestId("edit-bar")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByLabelText("More info"));
+      await typeDescription(NEW_DESCRIPTION);
+      await userEvent.tab();
+      await waitFor(() => expect(getUpdateCalls(dashboardId)).toHaveLength(2));
+      expect(await getUpdateBody(dashboardId, 1)).toEqual({
+        description: NEW_DESCRIPTION,
+      });
+      expect(
+        within(screen.getByTestId("sidesheet")).getByText(NEW_DESCRIPTION),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        within(screen.getByTestId("sidesheet")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+      await expectNoMoreUpdates(dashboardId, 2);
+    });
+
+    it("should revert the title and the description changes on Escape", async () => {
+      const { dashboardId } = await setup({
+        dashboard: { name: ORIGINAL_NAME, description: NEW_DESCRIPTION },
+      });
+
+      await userEvent.type(getTitleInput(), "Whatever{Escape}");
+      expect(getTitleInput()).toHaveValue(ORIGINAL_NAME);
+
+      await userEvent.click(screen.getByLabelText("More info"));
+      await typeDescription("Baz{Escape}");
+      expect(
+        within(screen.getByTestId("sidesheet")).getByText(NEW_DESCRIPTION),
+      ).toBeInTheDocument();
+
+      expect(getUpdateCalls(dashboardId)).toHaveLength(0);
+    });
+
+    it("should revert the title change when editing is cancelled", async () => {
+      const { dashboardId } = await setup({
+        dashboard: { name: ORIGINAL_NAME },
+      });
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      await renameTitle(NEW_NAME);
+      await userEvent.click(
+        within(screen.getByTestId("edit-bar")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      await userEvent.click(
+        within(await screen.findByTestId("leave-confirmation")).getByRole(
+          "button",
+          { name: "Discard changes" },
+        ),
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByTestId("edit-bar")).not.toBeInTheDocument(),
+      );
+      // Cancel hides the edit bar before the refetch restores the title
+      await waitFor(() => expect(getTitleInput()).toHaveValue(ORIGINAL_NAME));
+      expect(getUpdateCalls(dashboardId)).toHaveLength(0);
+    });
+
+    it("should keep the edit mode when the title is changed and save it with the dashboard", async () => {
+      const { dashboardId } = await setup({
+        dashboard: { name: ORIGINAL_NAME },
+      });
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      await renameTitle(NEW_NAME);
+      expect(screen.getByTestId("edit-bar")).toBeInTheDocument();
+      expect(getUpdateCalls(dashboardId)).toHaveLength(0);
+
+      await userEvent.click(
+        within(screen.getByTestId("edit-bar")).getByRole("button", {
+          name: "Save",
+        }),
+      );
+      await waitFor(() => expect(getUpdateCalls(dashboardId)).toHaveLength(1));
+      expect(await getUpdateBody(dashboardId, 0)).toMatchObject({
+        name: NEW_NAME,
+      });
+    });
+
+    it("should save the description right away in the edit mode", async () => {
+      const { dashboardId } = await setup({
+        dashboard: {
+          "last-edit-info": {
+            id: 1,
+            email: "user@metabase.test",
+            first_name: "Testy",
+            last_name: "Tableton",
+            timestamp: "2024-01-01T00:00:00Z",
+          },
+        },
+      });
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      // The only way to open the info sidebar in the edit mode
+      await userEvent.click(
+        within(screen.getByTestId("dashboard-header")).getByText(/^Edited/),
+      );
+      await typeDescription(NEW_DESCRIPTION);
+      await userEvent.tab();
+      await waitFor(() => expect(getUpdateCalls(dashboardId)).toHaveLength(1));
+      expect(await getUpdateBody(dashboardId, 0)).toEqual({
+        description: NEW_DESCRIPTION,
+      });
+      expect(screen.getByTestId("edit-bar")).toBeInTheDocument();
+
+      await userEvent.click(
+        within(screen.getByTestId("sidesheet")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+      await userEvent.click(
+        within(screen.getByTestId("edit-bar")).getByRole("button", {
+          name: "Save",
+        }),
+      );
+      await waitFor(() => expect(getUpdateCalls(dashboardId)).toHaveLength(2));
+    });
+  });
+
   it("should not allow to enter a dashboard name longer than 254 characters", async () => {
     await setup();
 
@@ -363,5 +810,558 @@ describe("DashboardApp", () => {
     await userEvent.paste("A".repeat(256));
 
     expect(input).toHaveValue("A".repeat(254));
+  });
+
+  describe("Metabot saves", () => {
+    const dashboardFetches = (dashboardId: DashboardId) =>
+      fetchMock.callHistory.calls(`path:/api/dashboard/${dashboardId}`).length;
+
+    const metabotSaves = (dashboardId: DashboardId) =>
+      dashboardSaved({ dashboardId, saveId: "call-1" });
+
+    it("reloads the dashboard when Metabot saves it", async () => {
+      const { dashboardId, store } = await setup();
+      const fetchesBefore = dashboardFetches(dashboardId);
+
+      act(() => {
+        store.dispatch(metabotSaves(dashboardId));
+      });
+
+      await waitFor(() =>
+        expect(dashboardFetches(dashboardId)).toBeGreaterThan(fetchesBefore),
+      );
+    });
+
+    it("keeps the open sidebar when it reloads", async () => {
+      const { dashboardId, store } = await setup();
+      // the info sidebar loads the dashboard's history and its last editor
+      setupRevisionsEndpoints([]);
+      setupUserEndpoints(createMockUser({ id: 1 }));
+      act(() => {
+        store.dispatch(setSidebar({ name: SIDEBAR_NAME.info }));
+      });
+      const fetchesBefore = dashboardFetches(dashboardId);
+
+      act(() => {
+        store.dispatch(metabotSaves(dashboardId));
+      });
+
+      await waitFor(() =>
+        expect(dashboardFetches(dashboardId)).toBeGreaterThan(fetchesBefore),
+      );
+      expect(store.getState().dashboard.sidebar.name).toBe(SIDEBAR_NAME.info);
+    });
+
+    it("doesn't reload a dashboard being edited", async () => {
+      const { dashboardId, store } = await setup();
+      await userEvent.click(await screen.findByLabelText("Edit dashboard"));
+      const fetchesBefore = dashboardFetches(dashboardId);
+
+      act(() => {
+        store.dispatch(metabotSaves(dashboardId));
+      });
+
+      expect(dashboardFetches(dashboardId)).toBe(fetchesBefore);
+      expect(
+        screen.getByText(/You're editing this dashboard/),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("last edit info", () => {
+    const DASHBOARD_ID = 11;
+    const CURRENT_USER_INFO = {
+      id: 1,
+      first_name: "Testy",
+      last_name: "McTestface",
+      email: "testy@metabase.test",
+    };
+    const CURRENT_USER = createMockUser(CURRENT_USER_INFO);
+    const OTHER_EDITOR_INFO = {
+      id: 2,
+      first_name: "Robert",
+      last_name: "Tableton",
+      email: "robert@metabase.test",
+    };
+
+    // Mirrors the backend: the last editor and edit time change only when the
+    // PUT for this dashboard renames it.
+    function setupLastEditInfo() {
+      let currentDashboard = createMockDashboard({
+        id: DASHBOARD_ID,
+        name: "Orders in a dashboard",
+        "last-edit-info": {
+          ...OTHER_EDITOR_INFO,
+          timestamp: "2023-05-17T13:33:30.198622-07:00",
+        },
+      });
+      // Registered before `setup` so this route wins over its static mock.
+      fetchMock.get(
+        `path:/api/dashboard/${DASHBOARD_ID}`,
+        () => currentDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${DASHBOARD_ID}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          typeof body !== "object" ||
+          body === null ||
+          !("name" in body) ||
+          typeof body.name !== "string"
+        ) {
+          return { status: 400, body: {} };
+        }
+        currentDashboard = {
+          ...currentDashboard,
+          name: body.name,
+          "last-edit-info": {
+            ...CURRENT_USER_INFO,
+            timestamp: new Date().toISOString(),
+          },
+        };
+        return currentDashboard;
+      });
+
+      return setup({
+        dashboard: { id: DASHBOARD_ID, name: "Orders in a dashboard" },
+        currentUser: CURRENT_USER,
+      });
+    }
+
+    const getLastEditInfo = () =>
+      within(screen.getByTestId("dashboard-header")).getByTestId(
+        "revision-history-button",
+      );
+
+    it("shows the last editor's name, and the edit moment and 'you' after the current user renames the dashboard", async () => {
+      await setupLastEditInfo();
+
+      expect(getLastEditInfo()).toHaveTextContent(
+        /^Edited \d+ years ago by Robert Tableton$/,
+      );
+
+      const heading = screen.getByTestId("dashboard-name-heading");
+      expect(heading).toHaveValue("Orders in a dashboard");
+      await userEvent.clear(heading);
+      await userEvent.type(heading, "Dash");
+      await userEvent.tab();
+
+      await waitFor(() =>
+        expect(getLastEditInfo()).toHaveTextContent(
+          "Edited a few seconds ago by you",
+        ),
+      );
+      const putCalls = fetchMock.callHistory.calls(
+        `path:/api/dashboard/${DASHBOARD_ID}`,
+        { method: "PUT" },
+      );
+      expect(putCalls).toHaveLength(1);
+      const body: unknown = JSON.parse(String(putCalls[0].options.body));
+      expect(body).toEqual({ name: "Dash" });
+    });
+  });
+
+  describe("revision history", () => {
+    const DASHBOARD_ID = 10;
+    const CREATION_REVISION = createMockRevision({
+      id: 1,
+      description: "created this",
+      is_creation: true,
+    });
+    const RENAME_REVISION = createMockRevision({
+      id: 2,
+      description: "renamed this Dashboard",
+      is_creation: false,
+      timestamp: "2023-05-17T13:33:30.198622-07:00",
+      user: {
+        id: 2,
+        first_name: "Robert",
+        last_name: "Tableton",
+        common_name: "Robert Tableton",
+      },
+    });
+
+    interface RevisionHistorySetupOpts {
+      canWrite?: boolean;
+      revisions: Revision[];
+    }
+
+    // Mirrors the backend: only a PUT that reaches the server records a revision.
+    async function setupRevisionHistory({
+      canWrite = true,
+      revisions,
+    }: RevisionHistorySetupOpts) {
+      let currentRevisions = revisions;
+      fetchMock.get("path:/api/revision", () => currentRevisions, {
+        query: { entity: "dashboard", id: String(DASHBOARD_ID) },
+      });
+      fetchMock.put(`path:/api/dashboard/${DASHBOARD_ID}`, async (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        currentRevisions = [RENAME_REVISION, ...currentRevisions];
+        return createMockDashboard({
+          ...(typeof body === "object" ? body : {}),
+          id: DASHBOARD_ID,
+        });
+      });
+      setupUserEndpoints(createMockUser({ id: 1 }));
+
+      return setup({ dashboard: { id: DASHBOARD_ID, can_write: canWrite } });
+    }
+
+    const dashboardPutCalls = () =>
+      fetchMock.callHistory.calls(`path:/api/dashboard/${DASHBOARD_ID}`, {
+        method: "PUT",
+      });
+
+    const openRevisionHistory = async () => {
+      await userEvent.click(
+        within(screen.getByTestId("dashboard-header")).getByLabelText(
+          "More info",
+        ),
+      );
+      return screen.findByTestId("dashboard-history-list");
+    };
+
+    const saveWithoutChanges = async () => {
+      await userEvent.click(await screen.findByLabelText("Edit dashboard"));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByLabelText("Edit dashboard"),
+      ).toBeInTheDocument();
+    };
+
+    it("should not save or add a revision when the dashboard is saved without changes (metabase#1926)", async () => {
+      await setupRevisionHistory({ revisions: [CREATION_REVISION] });
+
+      await saveWithoutChanges();
+      await saveWithoutChanges();
+
+      expect(dashboardPutCalls()).toHaveLength(0);
+      const history = await openRevisionHistory();
+      const events = await within(history).findAllByTestId(
+        "revision-history-event",
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0]).toHaveTextContent("You created this");
+      expect(
+        within(history).queryByTestId("question-revert-button"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should save and add a revision when the dashboard has changes", async () => {
+      await setupRevisionHistory({ revisions: [CREATION_REVISION] });
+
+      await userEvent.click(await screen.findByLabelText("Edit dashboard"));
+      const heading = screen.getByTestId("dashboard-name-heading");
+      await userEvent.clear(heading);
+      await userEvent.type(heading, "Renamed dashboard");
+      await userEvent.tab();
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByLabelText("Edit dashboard");
+
+      expect(dashboardPutCalls()).toHaveLength(1);
+      const body: unknown = JSON.parse(
+        String(dashboardPutCalls()[0].options.body),
+      );
+      expect(body).toMatchObject({ name: "Renamed dashboard" });
+      const history = await openRevisionHistory();
+      expect(
+        await within(history).findAllByTestId("revision-history-event"),
+      ).toHaveLength(2);
+    });
+
+    it("should not show revert buttons to a user who cannot write to the dashboard (metabase#13229)", async () => {
+      await setupRevisionHistory({
+        canWrite: false,
+        revisions: [RENAME_REVISION, CREATION_REVISION],
+      });
+
+      const history = await openRevisionHistory();
+
+      expect(
+        await within(history).findAllByTestId("revision-history-event"),
+      ).toHaveLength(2);
+      expect(
+        within(history).getByText("Robert Tableton renamed this Dashboard"),
+      ).toBeInTheDocument();
+      expect(
+        within(history).queryByTestId("question-revert-button"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should show revert buttons for earlier versions to a user who can write to the dashboard", async () => {
+      await setupRevisionHistory({
+        revisions: [RENAME_REVISION, CREATION_REVISION],
+      });
+
+      const history = await openRevisionHistory();
+
+      expect(
+        await within(history).findAllByTestId("revision-history-event"),
+      ).toHaveLength(2);
+      expect(
+        within(history).getAllByTestId("question-revert-button"),
+      ).toHaveLength(1);
+      expect(
+        within(history).getByRole("button", {
+          name: "revert to You created this",
+        }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("filters mapped to SQL question variables", () => {
+    const RATING_PARAMETER = createMockParameter({
+      id: "10c0d4ba",
+      name: "Rating",
+      slug: "rating",
+      type: "number/=",
+      sectionId: "number",
+    });
+    const NUMBER_PARAMETER = createMockParameter({
+      id: "f8ec7c71",
+      name: "Number",
+      slug: "number",
+      type: "number/=",
+      sectionId: "number",
+    });
+    const SQL_CARD = createMockCard({
+      id: 2,
+      name: "Question 1",
+      display: "table",
+      query_type: "native",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+          query:
+            "SELECT * from products where true [[ and price > {{price}}]] [[ and rating > {{rating}} ]] limit 5;",
+          templateTags: {
+            price: {
+              type: "number",
+              name: "price",
+              id: "b22a5ce2-fe1d-44e3-8df4-f8951f7921bc",
+              "display-name": "Price",
+            },
+            rating: {
+              type: "number",
+              name: "rating",
+              id: "68821a54-f0f3-4f09-8c32-6f7c0e5e5399",
+              "display-name": "Rating",
+            },
+          },
+        }),
+      ),
+    });
+    const RATING_MAPPING = createMockParameterMapping({
+      parameter_id: RATING_PARAMETER.id,
+      card_id: SQL_CARD.id,
+      target: ["variable", ["template-tag", "rating"]],
+    });
+    const PRICE_MAPPING = createMockParameterMapping({
+      parameter_id: NUMBER_PARAMETER.id,
+      card_id: SQL_CARD.id,
+      target: ["variable", ["template-tag", "price"]],
+    });
+    const SQL_DASHCARD = createMockDashboardCard({
+      id: 3,
+      dashboard_id: 1,
+      card_id: SQL_CARD.id,
+      card: SQL_CARD,
+      size_x: 16,
+      size_y: 8,
+      parameter_mappings: [RATING_MAPPING, PRICE_MAPPING],
+    });
+    const DASHCARD_QUERY_URL = `path:/api/dashboard/1/dashcard/${SQL_DASHCARD.id}/card/${SQL_CARD.id}/query`;
+
+    const isEqual = (a: unknown, b: unknown) =>
+      JSON.stringify(a) === JSON.stringify(b);
+
+    // Like the backend, only rows matching both variables come back
+    function setupSqlDashcardQueryEndpoint() {
+      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        const parameters: unknown[] =
+          isObject(body) && Array.isArray(body.parameters)
+            ? body.parameters
+            : [];
+        const valueOf = (id: string, tag: string) =>
+          parameters
+            .filter(isObject)
+            .find(
+              (parameter) =>
+                parameter.id === id &&
+                isEqual(parameter.target, ["variable", ["template-tag", tag]]),
+            )?.value;
+        const isFiltered =
+          isEqual(valueOf(NUMBER_PARAMETER.id, "price"), ["95"]) &&
+          isEqual(valueOf(RATING_PARAMETER.id, "rating"), ["3.8"]);
+
+        return createMockDataset({
+          data: {
+            cols: [
+              createMockColumn({ name: "PRICE", display_name: "Price" }),
+              createMockColumn({ name: "RATING", display_name: "Rating" }),
+            ],
+            rows: isFiltered
+              ? [
+                  [98.82, 4.3],
+                  [95.93, 4.4],
+                ]
+              : [],
+          },
+        });
+      });
+    }
+
+    function getFilterInput(name: string) {
+      return within(screen.getByLabelText(name)).getByRole("textbox");
+    }
+
+    // Like the backend, a saved dashboard comes back with full dashcards
+    function setupSqlDashboardEndpoints(dashboard: Dashboard) {
+      let persistedDashboard = dashboard;
+      fetchMock.get(
+        `path:/api/dashboard/${dashboard.id}`,
+        () => persistedDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (!isObject(body) || !Array.isArray(body.dashcards)) {
+          throw new Error("Expected a dashboard update with dashcards");
+        }
+        persistedDashboard = {
+          ...persistedDashboard,
+          dashcards: body.dashcards.map((dashcard: unknown) => ({
+            ...SQL_DASHCARD,
+            ...(isObject(dashcard) ? dashcard : {}),
+            card: SQL_CARD,
+          })),
+        };
+        return persistedDashboard;
+      });
+    }
+
+    function getDashcard() {
+      return screen.getByTestId("dashcard");
+    }
+
+    async function setupSqlDashboard() {
+      setupSqlDashcardQueryEndpoint();
+      setupSubscriptionsEndpoint([]);
+      const dashboard = createMockDashboard({
+        id: 1,
+        parameters: [RATING_PARAMETER, NUMBER_PARAMETER],
+        dashcards: [SQL_DASHCARD],
+      });
+      setupSqlDashboardEndpoints(dashboard);
+      await setup({ dashboard });
+    }
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should keep a number filter value on blur (metabase#31975)", async () => {
+      // the table virtualizes its rows, so it needs a size to render them
+      mockGetBoundingClientRect({ width: 800, height: 400 });
+      await setupSqlDashboard();
+
+      await userEvent.type(getFilterInput("Number"), "95");
+      await userEvent.tab();
+      await userEvent.type(getFilterInput("Rating"), "3.8");
+      await userEvent.tab();
+
+      expect(getFilterInput("Number")).toHaveValue("95");
+      expect(getFilterInput("Rating")).toHaveValue("3.8");
+      expect(
+        await within(getDashcard()).findByText("98.82"),
+      ).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("4.3")).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("95.93")).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("4.4")).toBeInTheDocument();
+
+      const body: unknown = JSON.parse(
+        String(
+          fetchMock.callHistory.lastCall(DASHCARD_QUERY_URL)?.options.body,
+        ),
+      );
+      expect(body).toHaveProperty(
+        "parameters",
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: NUMBER_PARAMETER.id,
+            type: "number/=",
+            value: ["95"],
+            target: PRICE_MAPPING.target,
+          }),
+          expect.objectContaining({
+            id: RATING_PARAMETER.id,
+            type: "number/=",
+            value: ["3.8"],
+            target: RATING_MAPPING.target,
+          }),
+        ]),
+      );
+    });
+
+    it("should reset the mapping to a number variable when the operator changes from 'Equal to' to another operator", async () => {
+      await setupSqlDashboard();
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      await userEvent.click(
+        within(
+          screen.getByTestId("edit-dashboard-parameters-widget-container"),
+        ).getByText("Number"),
+      );
+      const sidebar = await screen.findByTestId("dashboard-parameter-sidebar");
+      expect(
+        await within(getDashcard()).findByRole("button", { name: /Price/ }),
+      ).toBeInTheDocument();
+      expect(within(sidebar).getByText("Filter operator")).toBeInTheDocument();
+
+      await userEvent.click(within(sidebar).getByDisplayValue("Equal to"));
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Between" }),
+      );
+      expect(
+        await within(getDashcard()).findByText(
+          "A number variable in this card can only be connected to a number filter with Equal to operator.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(getDashcard()).queryByText("Column to filter on"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(within(sidebar).getByDisplayValue("Between"));
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Equal to" }),
+      );
+      expect(
+        await within(getDashcard()).findByText("Column to filter on"),
+      ).toBeInTheDocument();
+      const mappingButton = within(getDashcard()).getByRole("button", {
+        name: /Select…/,
+      });
+      expect(mappingButton).not.toHaveTextContent("Price");
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByLabelText("Edit dashboard");
+
+      const putCall = fetchMock.callHistory.lastCall("path:/api/dashboard/1", {
+        method: "PUT",
+      });
+      const body: unknown = JSON.parse(String(putCall?.options.body));
+      expect(body).toHaveProperty("dashcards", [
+        expect.objectContaining({
+          id: SQL_DASHCARD.id,
+          parameter_mappings: [RATING_MAPPING],
+        }),
+      ]);
+      const filters = screen.getByTestId(
+        "dashboard-parameters-widget-container",
+      );
+      expect(within(filters).getByLabelText("Rating")).toBeInTheDocument();
+      expect(
+        within(filters).queryByLabelText("Number"),
+      ).not.toBeInTheDocument();
+    });
   });
 });

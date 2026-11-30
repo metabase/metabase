@@ -87,14 +87,31 @@
   (io/make-parents dir)
   (call-remote (-> (Git/cloneRepository) (.setDirectory dir) (.setURI url) (.setBare true)) url token))
 
+(defn- open-clone
+  "The repository cloned into `dir`, or nil when `dir` isn't a clone with an `origin` remote, as when a clone stopped
+  part way."
+  ^Git [^File dir]
+  (try
+    (let [git (Git/open dir)]
+      (if (str/blank? (.getString (.getConfig (.getRepository git)) "remote" "origin" "url"))
+        (do (.close git) nil)
+        git))
+    (catch Exception e
+      (log/warnf "Couldn't open the clone in %s: %s" dir (ex-message e))
+      nil)))
+
 (defn- open
-  "The repository of the remote at `url`, cloned into a directory of its own."
+  "The repository of the remote at `url`, cloned into a directory of its own, cloned again when that directory isn't
+  a clone with an `origin` remote."
   ^Git [url token]
   (let [dir (io/file (System/getProperty "java.io.tmpdir") "metabase-git-2"
                      (codecs/bytes->hex (buddy-hash/sha1 (str url ":" token))))]
-    (if (.exists dir)
-      (Git/open dir)
-      (clone! dir url token))))
+    (or (when (.exists dir)
+          (or (open-clone dir)
+              (do (log/warn "Cloning the repository again, since its clone is damaged" {:url url})
+                  (run! io/delete-file (reverse (file-seq dir)))
+                  nil)))
+        (clone! dir url token))))
 
 (defn- object-id
   "The id of the commit `version`, or nil when the repository lacks it."
@@ -129,6 +146,26 @@
                       {:statuses refused})))))
 
 (defrecord GitRepository [^Git git url token]
+  protocol/Source
+  (has-version? [_ version]
+    (some? (object-id (.getRepository git) version)))
+
+  (list-files [_ version]
+    (let [repo (.getRepository git)]
+      (with-open [walk      (RevWalk. repo)
+                  tree-walk (TreeWalk. repo)]
+        (.addTree tree-walk (.getTree (.parseCommit walk (object-id repo version))))
+        (.setRecursive tree-walk true)
+        (loop [paths []]
+          (if (.next tree-walk)
+            (recur (conj paths (.getPathString tree-walk)))
+            paths)))))
+
+  (read-file [_ version path]
+    (let [repo (.getRepository git)]
+      (when-let [id (.resolve repo (str version ":" path))]
+        (String. (.getBytes (.open repo id)) "UTF-8"))))
+
   protocol/Repository
   (fetch! [_]
     (call-remote (-> (.fetch git) (.setRemoveDeletedRefs true) (.setRefSpecs ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. "+refs/heads/*:refs/heads/*")])))
@@ -149,25 +186,6 @@
 
   (version [_ branch]
     (some-> (object-id (.getRepository git) (branch-ref branch)) .name))
-
-  (has-version? [_ version]
-    (some? (object-id (.getRepository git) version)))
-
-  (list-files [_ version]
-    (let [repo (.getRepository git)]
-      (with-open [walk      (RevWalk. repo)
-                  tree-walk (TreeWalk. repo)]
-        (.addTree tree-walk (.getTree (.parseCommit walk (object-id repo version))))
-        (.setRecursive tree-walk true)
-        (loop [paths []]
-          (if (.next tree-walk)
-            (recur (conj paths (.getPathString tree-walk)))
-            paths)))))
-
-  (read-file [_ version path]
-    (let [repo (.getRepository git)]
-      (when-let [id (.resolve repo (str version ":" path))]
-        (String. (.getBytes (.open repo id)) "UTF-8"))))
 
   (commit! [_ branch parent changes message]
     (let [repo (.getRepository git)]

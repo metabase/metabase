@@ -1,15 +1,16 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import type {
   NavigatedEntityParameters,
   SqlParameterValues,
 } from "embedding-sdk-bundle/types";
-import { MetabaseError, SSO_NOT_ALLOWED } from "embedding-sdk-shared/errors";
-import * as MetabaseErrors from "embedding-sdk-shared/errors";
 import {
   getDataAppEmbedUrl,
-  getEmbeddedAppNameFromPath,
+  getEmbeddedAppSlugFromPath,
   normalizeDataAppPath,
   validateDataAppPath,
-} from "embedding-sdk-shared/lib/embedded-data-app-path";
+} from "embedding-sdk-shared/data-apps/embedded-data-app-path";
+import { MetabaseError, SSO_NOT_ALLOWED } from "embedding-sdk-shared/errors";
+import * as MetabaseErrors from "embedding-sdk-shared/errors";
 import type { ParameterValues } from "metabase/embedding-sdk/types/dashboard";
 import { PLUGIN_EMBED_JS_EE } from "metabase/embedding/embedding-iframe-sdk/plugin";
 import type {
@@ -516,13 +517,14 @@ export abstract class MetabaseEmbedElement<T extends string[] = string[]>
     if (settings.componentName === "metabase-data-app") {
       validateDataAppPath(settings.path);
 
-      if (
-        settings.isGuest ||
-        settings.guestEmbedProviderUri ||
-        settings.useExistingUserSession ||
-        settings.apiKey
-      ) {
-        raiseError("Data apps require SSO authentication.");
+      if (settings.isGuest || settings.guestEmbedProviderUri) {
+        raiseError("Guest embeds are not supported for data apps.");
+      }
+
+      if (settings.useExistingUserSession) {
+        raiseError(
+          "Existing browser sessions are not supported for data apps.",
+        );
       }
     }
 
@@ -834,11 +836,11 @@ export abstract class MetabaseEmbedElement<T extends string[] = string[]>
 
     this._validateEmbedSettings(nextValues);
 
-    // Do not remount when the app name remains the same.
+    // Do not remount when the app slug remains the same.
     // `useDataAppPathNavigation` hook will do client-side routing.
     if (
-      getEmbeddedAppNameFromPath(nextValues.path) ===
-      getEmbeddedAppNameFromPath(this._dataAppPath ?? "")
+      getEmbeddedAppSlugFromPath(nextValues.path) ===
+      getEmbeddedAppSlugFromPath(this._dataAppPath ?? "")
     ) {
       return false;
     }

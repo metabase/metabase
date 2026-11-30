@@ -104,9 +104,6 @@ function createStaticVizConfig({
                     syntax: "typescript",
                     tsx: true,
                   },
-                  experimental: {
-                    plugins: [["@swc/plugin-emotion", { sourceMap: devMode }]],
-                  },
                 },
 
                 sourceMaps: false,

@@ -4,20 +4,16 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
 (use-fixtures :each (fn [thunk] (mt/with-premium-features #{:remote-sync} (thunk))))
-
-(defn- card-path!
-  "The path of the YAML file of `card` at the tip of `branch` of the repository of `url`, or nil."
-  [url branch card]
-  (some #(when (str/includes? (remote-sync.tu/read-file! url branch %) (str "entity_id: " (:entity_id card))) %)
-        (remote-sync.tu/files! url branch)))
 
 (defn- push!
   "Pushes the synced content to `main` through the API, returning the ended task."
@@ -30,7 +26,7 @@
   "Renames `card` to `new-name` in its YAML file at the tip of `main` of the repository of `url`, as another instance
   would."
   [url card new-name]
-  (let [path (card-path! url "main" card)]
+  (let [path (remote-sync.tu/entity-path! url "main" card)]
     (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                           (str "name: " (:name card))
                                                           (str "name: " new-name))})))
@@ -41,7 +37,20 @@
     (testing path
       (mt/user-http-request :rasta :get 403 path)))
   (testing "ee/remote-sync/export-preflight"
-    (mt/user-http-request :rasta :get 403 "ee/remote-sync/export-preflight" :branch "main")))
+    (mt/user-http-request :rasta :get 403 "ee/remote-sync/export-preflight" :branch "main"))
+  (mt/with-temporary-setting-values [remote-sync-url nil]
+    (let [task-count (t2/count :model/RemoteSyncTask)]
+      (doseq [[method path body] [[:post "ee/remote-sync/import" {}]
+                                  [:post "ee/remote-sync/export" {:branch "main"}]
+                                  [:post "ee/remote-sync/stash" {:new_branch "stashed" :message "Stash"}]
+                                  [:put "ee/remote-sync/settings" {:remote-sync-url "https://example.com/repo.git"}]
+                                  [:post "ee/remote-sync/current-task/cancel" {}]
+                                  [:post "ee/remote-sync/test-connection" {:remote-sync-url "https://example.com/repo.git"}]]]
+        (testing path
+          (mt/user-http-request :rasta method 403 path body)))
+      (testing "a refused request changes nothing"
+        (is (= task-count (t2/count :model/RemoteSyncTask)))
+        (is (nil? (t2/select-one-fn :value :model/Setting :key "remote-sync-url")))))))
 
 (deftest settings-test
   (remote-sync.tu/with-repository [url]
@@ -58,8 +67,8 @@
                                         :collections      {(:id collection) true}})))
           (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/remote-sync-branch")))
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection)))))
-        (testing "a repository URL that is not HTTPS is refused"
-          (is (re-find #"Use an HTTPS repository URL"
+        (testing "a repository URL with a scheme other than http, https or file is refused"
+          (is (re-find #"Use an HTTP or HTTPS repository URL"
                        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
                                              {:remote-sync-url "ftp://example.com/repo.git"}))))
         (testing "a branch the repository lacks is refused"
@@ -89,7 +98,7 @@
           (testing "the synced content not pushed yet is dirty"
             (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
             (is (=? {:dirty [{:id (:id card) :name "Synced card" :model "card" :sync_status "create"
-                              :collection {:id (:id synced) :name "Synced" :effective_ancestors []}}]}
+                              :data {:collection {:id (:id synced) :name "Synced"}}}]}
                     (update (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")
                             :dirty #(filterv (comp #{"card"} :model) %)))))
           (testing "a push commits it, after which nothing is dirty and the remote has no changes"
@@ -97,11 +106,11 @@
                                                           {:branch "main" :message "Push synced content"})]
               (is (=? {:id task_id :status "successful" :outcome {:kind "pushed"}}
                       (remote-sync.tu/wait-for-task! task_id))))
-            (is (some? (card-path! url "main" card)))
+            (is (some? (remote-sync.tu/entity-path! url "main" card)))
             (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
             (is (=? {:has_changes false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-remote-changes"))))
           (testing "a pull loads the changes of the remote"
-            (let [path (card-path! url "main" card)]
+            (let [path (remote-sync.tu/entity-path! url "main" card)]
               (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                                     "name: Synced card" "name: Renamed remotely")}))
             (is (=? {:has_changes true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-remote-changes")))
@@ -114,31 +123,123 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-temp [:model/Collection        synced  {:name "Synced" :is_remote_synced true :location "/"}
-                     :model/Table             table   {:db_id (mt/id) :name "synced_table"}
+                     :model/Table             table   {:db_id         (mt/id)
+                                                       :name          "synced_table"}
                      :model/Field             field   {:table_id (:id table) :name "id" :base_type :type/Integer}
                      :model/TableUserSettings _       {:table_id (:id table) :is_published true :collection_id (:id synced)}
-                     :model/FieldUserSettings _       {:field_id (:id field) :description "Synced"}
-                     :model/Segment           segment {:table_id   (:id table)
-                                                       :name       "Synced segment"
+                     :model/FieldUserSettings fs      {:field_id (:id field) :description "Synced"}
+                     :model/Segment           segment {:name       "Synced segment"
                                                        :definition (let [mp (mt/metadata-provider)]
                                                                      (-> (lib/query mp (lib.metadata/table mp (:id table)))
                                                                          (lib/filter (lib/= (lib.metadata/field mp (:id field)) 1))))}]
-        (testing "the changes of a table's segments and fields carry the table as their parent"
-          (is (=? [{:model "fieldusersettings" :id (:id field) :parent {:model "tableusersettings" :id (:id table) :name "synced_table"}}
-                   {:model "segment" :id (:id segment) :parent {:model "tableusersettings" :id (:id table) :name "synced_table"}}]
+        (testing "the changes of a table's segments and fields carry their table and its collection in their data"
+          (is (=? [{:model "fieldusersettings"
+                    :id    (:id fs)
+                    :data  {:field {:table {:id (:id table) :name "synced_table" :collection {:id (:id synced)}}}}}
+                   {:model "segment"
+                    :id    (:id segment)
+                    :data  {:table {:id (:id table) :name "synced_table" :collection {:id (:id synced)}}}}]
                   (->> (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))
-                       (filter (comp #{(:id field) (:id segment)} :id))
+                       (filter (comp #{["fieldusersettings" (:id fs)] ["segment" (:id segment)]} (juxt :model :id)))
                        (filter (comp #{"fieldusersettings" "segment"} :model))
                        (sort-by :model)))))))))
+
+(deftest dimension-push-and-pull-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temp [:model/Collection        synced    {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Table             table     {:db_id         (mt/id)
+                                                           :name          "synced_table"}
+                       :model/Field             field     {:table_id (:id table) :name "user_id" :base_type :type/Integer}
+                       :model/Field             target    {:table_id (:id table) :name "user_name" :base_type :type/Text}
+                       :model/TableUserSettings _         {:table_id (:id table) :is_published true :collection_id (:id synced)}
+                       :model/Dimension         dimension {:field_id                (:id field)
+                                                           :name                    "User"
+                                                           :type                    :external
+                                                           :human_readable_field_id (:id target)}]
+          (testing "a remapping of a synced table's field is dirty, with its field, table and collection in its data"
+            (is (=? [{:model       "dimension"
+                      :id          (:id dimension)
+                      :name        "User"
+                      :sync_status "create"
+                      :data        {:field {:id    (:id field)
+                                            :table {:id (:id table) :collection {:id (:id synced)}}}}}]
+                    (filter (comp #{"dimension"} :model)
+                            (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))))
+          (testing "a push commits the remapping with its human-readable field by name, after which nothing is dirty"
+            (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
+            (let [yaml (remote-sync.tu/read-file! url "main" (remote-sync.tu/entity-path! url "main" dimension))]
+              (is (re-find #"(?s)human_readable_field_id:.*synced_table.*user_name" yaml))
+              (is (not (re-find (re-pattern (str "human_readable_field_id: " (:id target) "\\b")) yaml))))
+            (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))
+          (testing "a pull loads the remapping changed remotely, with its human-readable field by its local id"
+            (rename-remotely! url dimension "Renamed remotely")
+            (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {:branch "main"})]
+              (is (=? {:status "successful" :outcome {:kind "pulled"}}
+                      (remote-sync.tu/wait-for-task! task_id))))
+            (is (=? {:name "Renamed remotely" :type :external :human_readable_field_id (:id target)}
+                    (t2/select-one :model/Dimension :id (:id dimension)))))
+          (testing "a remapping removed locally is dirty, and a push removes its file"
+            (let [path (remote-sync.tu/entity-path! url "main" dimension)]
+              (t2/delete! :model/Dimension :id (:id dimension))
+              (is (=? [{:model "dimension" :sync_status "delete"}]
+                      (filter (comp #{"dimension"} :model)
+                              (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))))
+              (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
+              (is (not (contains? (set (remote-sync.tu/files! url "main")) path))))))))))
+
+(deftest dimension-removed-remotely-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temp [:model/Collection        synced    {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Table             table     {:db_id         (mt/id)
+                                                           :name          "synced_table"}
+                       :model/Field             field     {:table_id (:id table) :name "id" :base_type :type/Integer}
+                       :model/TableUserSettings _         {:table_id (:id table) :is_published true :collection_id (:id synced)}
+                       :model/Dimension         dimension {:field_id (:id field) :name "Remapped id" :type :internal}]
+          (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
+          (testing "a remapping whose file is removed remotely is deleted by a pull"
+            (remote-sync.tu/commit! url "main" {(remote-sync.tu/entity-path! url "main" dimension) nil})
+            (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {:branch "main"})]
+              (is (=? {:status "successful" :outcome {:kind "pulled"}}
+                      (remote-sync.tu/wait-for-task! task_id))))
+            (is (not (t2/exists? :model/Dimension :id (:id dimension))))))))))
+
+(deftest dimension-of-unsynced-table-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection        _synced     {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Collection        unsynced    {:name "Unsynced" :location "/"}
+                     :model/Table             unpublished {:db_id (mt/id) :name "unpublished_table"}
+                     :model/Table             elsewhere   {:db_id         (mt/id)
+                                                           :name          "elsewhere_table"}
+                     :model/Field             field-1     {:table_id (:id unpublished) :name "id" :base_type :type/Integer}
+                     :model/Field             field-2     {:table_id (:id elsewhere) :name "id" :base_type :type/Integer}
+                     :model/TableUserSettings _           {:table_id      (:id unpublished)
+                                                           :is_published  false}
+                     :model/TableUserSettings _           {:table_id      (:id elsewhere)
+                                                           :is_published  true
+                                                           :collection_id (:id unsynced)}
+                     :model/Dimension         _           {:field_id (:id field-1) :name "Unpublished" :type :internal}
+                     :model/Dimension         _           {:field_id (:id field-2) :name "Elsewhere" :type :internal}]
+        (testing "remappings of unpublished tables and of tables published in unsynced collections are not dirty"
+          (is (empty? (filter (comp #{"dimension"} :model)
+                              (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))))))))
 
 (deftest data-app-bundle-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-additional-premium-features #{:data-apps}
         (mt/with-model-cleanup [:model/RemoteSyncTask]
-          (mt/with-temp [:model/DataApp _ {:name        "bundled-app"
+          (mt/with-temp [:model/DataApp _ {:slug        "bundled-app"
                                            :bundle_path "dist/index.js"
                                            :bundle      (.getBytes "console.log(1);" "UTF-8")}]
+            (testing "a changed data app is named by its slug, which its Data Studio URL takes"
+              (is (=? [{:model "dataapp" :name "bundled-app"}]
+                      (filter (comp #{"dataapp"} :model)
+                              (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))))
             (testing "a push writes the bundle of a data app, after which the app isn't changed"
               (push!)
               (is (= "console.log(1);"
@@ -172,8 +273,8 @@
             (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/stash"
                                                           {:new_branch "stashed" :message "Stash"})]
               (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
-            (is (some? (card-path! url "stashed" card)))
-            (is (nil? (card-path! url "main" card)))
+            (is (some? (remote-sync.tu/entity-path! url "stashed" card)))
+            (is (nil? (remote-sync.tu/entity-path! url "main" card)))
             (is (= "stashed" (mt/user-http-request :crowberto :get 200 "setting/remote-sync-branch")))))))))
 
 (deftest cancel-without-task-test
@@ -181,6 +282,32 @@
     (mt/with-model-cleanup [:model/RemoteSyncTask]
       (t2/delete! :model/RemoteSyncTask)
       (mt/user-http-request :crowberto :post 400 "ee/remote-sync/current-task/cancel"))))
+
+(deftest dirty-statement-count-test
+  (testing "GET /api/ee/remote-sync/dirty costs as many statements for 10 cards as for 40, each in its own synced collection"
+    (let [statements (fn [n]
+                       (remote-sync.tu/with-repository [url]
+                         (remote-sync.tu/with-remote-sync [url :read-write]
+                           (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}]
+                             (mt/with-model-cleanup [:model/Card :model/Collection]
+                               (let [mp             (mt/metadata-provider)
+                                     collection-ids (t2/insert-returning-pks! :model/Collection
+                                                                              (for [i (range n)]
+                                                                                {:name             (str "Synced " i)
+                                                                                 :is_remote_synced true
+                                                                                 :location         (str "/" (:id synced) "/")}))]
+                                 (t2/insert! :model/Card (map-indexed (fn [i collection-id]
+                                                                        (assoc (mt/with-temp-defaults :model/Card)
+                                                                               :name          (str "Synced card " i)
+                                                                               :collection_id collection-id
+                                                                               :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+                                                                      collection-ids))
+                                 (is (= n (count (filter (comp #{"card"} :model)
+                                                         (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))))
+                                 (t2/with-call-count [call-count]
+                                   (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")
+                                   (call-count))))))))]
+      (is (= (statements 10) (statements 40))))))
 
 (deftest dirty-with-unknown-base-version-test
   (remote-sync.tu/with-repository [url]
@@ -207,6 +334,40 @@
           (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:collections {(:id parent) true}})
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id parent)))))))))
 
+(deftest settings-collections-statement-count-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/Collection]
+        (let [top-level  (fn [n prefix]
+                           (let [ids (t2/insert-returning-pks! :model/Collection
+                                                               (for [i (range n)] {:name (str prefix " " i) :location "/"}))]
+                             {:ids      ids
+                              :children (t2/insert-returning-pks! :model/Collection
+                                                                  (for [id ids] {:name     (str prefix " child " id)
+                                                                                 :location (str "/" id "/")}))}))
+              synced     (fn [{:keys [ids children]}]
+                           (t2/select-pks-set :model/Collection :id [:in (concat ids children)] :is_remote_synced true))
+              statements (fn [n synced?]
+                           (let [{:keys [ids] :as collections} (top-level n (str "Settings " n " " synced?))]
+                             (when-not synced?
+                               (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                     {:collections (zipmap ids (repeat true))}))
+                             (t2/with-call-count [call-count]
+                               (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                     {:collections (zipmap ids (repeat synced?))})
+                               (u/prog1 (call-count)
+                                 (is (= (if synced? (* 2 n) 0) (count (synced collections))))))))]
+          (statements 2 true)
+          (testing "PUT /api/ee/remote-sync/settings costs as many statements for 10 top-level collections as for 40"
+            (is (= (statements 10 true) (statements 40 true))))
+          (testing "and as many to stop syncing them"
+            (is (= (statements 10 false) (statements 40 false))))
+          (testing "a request naming one nested collection among top-level ones is refused and syncs none of them"
+            (let [{:keys [ids children] :as collections} (top-level 3 "Refused")]
+              (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                    {:collections (assoc (zipmap ids (repeat true)) (first children) true)})
+              (is (empty? (synced collections))))))))))
+
 (deftest settings-refuse-unsyncing-library-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -230,11 +391,13 @@
                         (update response :unsynced_dependencies #(filterv (comp #{(:id card)} :id) %)))]
           (testing "syncing a collection whose content uses content that isn't synced is refused, naming it"
             (is (=? {:error-code            "unsynced-dependencies"
-                     :unsynced_dependencies [{:id         (:id card)
-                                              :name       "Card in Unsynced"
-                                              :model      "card"
-                                              :collection {:id (:id unsynced) :name "Unsynced" :effective_ancestors []}
-                                              :used_by    [{:id (:id dashboard) :name "Dashboard in Synced" :model "dashboard"}]}]}
+                     :unsynced_dependencies [{:id      (:id card)
+                                              :model   "card"
+                                              :data    {:name       "Card in Unsynced"
+                                                        :collection {:id (:id unsynced) :name "Unsynced"}}
+                                              :used_by [{:id    (:id dashboard)
+                                                         :model "dashboard"
+                                                         :data  {:name "Dashboard in Synced"}}]}]}
                     (listed (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
                                                   {:collections {(:id synced) true}}))))
             (is (false? (synced? synced))))
@@ -288,3 +451,83 @@
             (testing "a branch other than the synced one is refused"
               (is (=? {:branch_mismatch true :current_branch "main"}
                       (mt/user-http-request :crowberto :get 409 "ee/remote-sync/export-preflight" :branch "other"))))))))))
+
+(defn- checked-out-worktree-id
+  "The id of the worktree the user `user` checked out, as the `:worktree` hydration of the user reads it, or nil."
+  [user]
+  (:id (:worktree (t2/hydrate (t2/select-one :model/User :id (mt/user->id user)) :worktree))))
+
+(deftest worktree-endpoints-require-superuser-test
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (doseq [[method path body] [[:get "ee/remote-sync/worktree" nil]
+                                [:get (str "ee/remote-sync/worktree/" worktree-id) nil]
+                                [:post "ee/remote-sync/worktree" {:branch "main"}]
+                                [:delete (str "ee/remote-sync/worktree/" worktree-id) nil]
+                                [:put "ee/remote-sync/checkout" {:worktree_id worktree-id}]]]
+      (testing (str method " " path)
+        (apply mt/user-http-request :rasta method 403 path (when body [body]))))
+    (testing "refused requests change nothing"
+      (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+      (is (nil? (checked-out-worktree-id :rasta))))))
+
+(deftest worktree-list-and-get-test
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (testing "list has worktree and not default worktree"
+      (let [worktrees (mt/user-http-request :crowberto :get 200 "ee/remote-sync/worktree")]
+        (is (=? [{:id worktree-id :branch "test-branch"}] (filter (comp #{worktree-id} :id) worktrees)))
+        (is (not-any? (comp #{mdb/default-worktree-id} :id) worktrees))))
+    (testing "worktree is read by id"
+      (is (=? {:id worktree-id :branch "test-branch" :users []}
+              (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
+    (testing "unknown worktree is not found"
+      (mt/user-http-request :crowberto :get 404 (str "ee/remote-sync/worktree/" (+ worktree-id 1000))))))
+
+(deftest create-worktree-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (testing "branch repository lacks is refused"
+          (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "missing"}))
+        (let [worktree (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"})]
+          (testing "created worktree checks out branch"
+            (is (=? {:branch "main" :creator {:id (mt/user->id :crowberto)} :users []} worktree)))
+          (testing "created worktree has built-in rows"
+            (mdb/with-worktree-scope {:type :worktree :worktree-id (:id worktree)}
+              (is (t2/exists? :model/Collection :entity_id "trashtrashtrashtrasht"))
+              (is (= (mdb/with-worktree-scope mdb/default-worktree-scope
+                       (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))
+                     (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
+
+(deftest checkout-worktree-test
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (testing "checkout makes user work in worktree"
+      (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+      (is (= worktree-id (checked-out-worktree-id :crowberto)))
+      (is (=? {:users [{:id (mt/user->id :crowberto)}]}
+              (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
+    (testing "checkout of nothing moves user to default worktree"
+      (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil})
+      (is (nil? (checked-out-worktree-id :crowberto))))
+    (testing "default worktree and unknown worktree cannot be checked out"
+      (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout" {:worktree_id mdb/default-worktree-id})
+      (mt/user-http-request :crowberto :put 404 "ee/remote-sync/checkout" {:worktree_id (+ worktree-id 1000)})
+      (is (nil? (checked-out-worktree-id :crowberto))))))
+
+(deftest delete-worktree-test
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
+                 :model/Collection         {main-collection-id :id} {}
+                 :model/Card               {main-card-id :id}       {:collection_id main-collection-id}]
+    (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card       {card-id :id}       {:collection_id collection-id}]
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
+        (mdb/with-worktree-scope {:type :all}
+          (testing "deleted worktree is gone with its content and checkouts"
+            (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
+            (is (not (t2/exists? :model/Card :id card-id)))
+            (is (not (t2/exists? :model/Collection :id collection-id)))
+            (is (nil? (checked-out-worktree-id :crowberto))))
+          (testing "default worktree content is untouched"
+            (is (t2/exists? :model/Card :id main-card-id))
+            (is (t2/exists? :model/Collection :id main-collection-id))))))))

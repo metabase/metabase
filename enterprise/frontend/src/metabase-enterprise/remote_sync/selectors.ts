@@ -1,13 +1,41 @@
-import { getUserIsAdmin } from "metabase/current-user";
+import { getUser, getUserIsAdmin } from "metabase/current-user";
 import type { State } from "metabase/redux/store";
 import { getSetting } from "metabase/settings";
+import type {
+  RemoteSyncWorktree,
+  RemoteSyncWorktreeId,
+} from "metabase-types/api";
 
-export const getIsRemoteSyncReadOnly = (state: State): boolean =>
-  Boolean(getSetting(state, "remote-sync-enabled")) &&
-  getSetting(state, "remote-sync-type") === "read-only";
+export function getCurrentWorktree(state: State): RemoteSyncWorktree | null {
+  return getUser(state)?.worktree ?? null;
+}
 
-export const getIsRemoteSyncVisible = (state: State): boolean =>
-  getUserIsAdmin(state) &&
-  Boolean(getSetting(state, "remote-sync-enabled")) &&
-  Boolean(getSetting(state, "remote-sync-branch")) &&
-  getSetting(state, "remote-sync-type") === "read-write";
+export function getCurrentWorktreeId(
+  state: State,
+): RemoteSyncWorktreeId | null {
+  return getCurrentWorktree(state)?.id ?? null;
+}
+
+export function getIsRemoteSyncReadOnly(state: State): boolean {
+  return (
+    Boolean(getSetting(state, "remote-sync-enabled")) &&
+    getSetting(state, "remote-sync-type") === "read-only" &&
+    getCurrentWorktreeId(state) == null
+  );
+}
+
+function getIsRemoteSyncConfigured(state: State): boolean {
+  return (
+    getUserIsAdmin(state) &&
+    Boolean(getSetting(state, "remote-sync-enabled")) &&
+    Boolean(getSetting(state, "remote-sync-branch"))
+  );
+}
+
+export function getIsRemoteSyncVisible(state: State): boolean {
+  return getIsRemoteSyncConfigured(state) && !getIsRemoteSyncReadOnly(state);
+}
+
+export function getIsWorktreesVisible(state: State): boolean {
+  return getIsRemoteSyncConfigured(state);
+}
