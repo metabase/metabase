@@ -32,12 +32,9 @@
 
 ;;; ------------------------------------------------ "Crufty" Tables -------------------------------------------------
 
-;; Crufty tables are ones we know are from frameworks like Rails or Django and thus automatically mark as `:cruft`
-
 (def ^:private crufty-table-patterns
-  "Regular expressions that match Tables that should automatically be hidden.
-   This means they are automatically hidden to users (but can be unhidden in the admin panel).
-   These `Tables` are known to not contain useful data, such as migration or web framework internal tables."
+  "Regular expressions that match Tables that sync hides, such as migration or web framework internal tables, which
+  hold no useful data."
   #{;; Django
     #"^auth_group$"
     #"^auth_group_permissions$"
@@ -286,7 +283,7 @@
 
 (mu/defn- table-metadata-changes
   "The changes to make to the table metadata if it has changed, as a pair of `metabase-table` and its changes, or nil
-  when nothing changes, without writing them."
+  when nothing changes, without writing them; it writes `data_layer` only to hide a Table."
   [table-metadata :- i/DatabaseMetadataTable
    metabase-table :- (ms/InstanceOf :model/Table)
    metabase-database :- i/DatabaseInstance]
@@ -303,7 +300,6 @@
                                   (some? (:description old-table))
                                   (dissoc changes :description)
 
-                                  ;; sync only ever hides a Table, and never changes the layer of one it does not hide
                                   (not= :hidden (:data_layer new-table))
                                   (dissoc :data_layer)
 

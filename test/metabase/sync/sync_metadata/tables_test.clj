@@ -134,7 +134,7 @@
         (testing "tables are unchanged after sync"
           (is (= #{["employees" :internal] ["transactions" :hidden]} (->tables-info))))))))
 
-(deftest auto-cruft-no-tables-hidden-test
+(deftest empty-auto-cruft-keeps-hidden-tables-test
   (testing "Make sure a db's settings.auto-cruft-tables do not unhide hidden tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables []}}]
