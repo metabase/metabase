@@ -19,8 +19,7 @@ import type { ReactNode } from "react";
 import { useMemo } from "react";
 import { t } from "ttag";
 
-import { StaticIcon } from "../../icons/Icon/StaticIcon";
-import InfoIcon from "../../icons/Icon/icons/info.svg?component";
+import { InfoIcon, StaticIcon } from "metabase/ui/icons";
 
 import S from "./MultiAutocomplete.module.css";
 import { useMultiAutocomplete } from "./use-multi-autocomplete";

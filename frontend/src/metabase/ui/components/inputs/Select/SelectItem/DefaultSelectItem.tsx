@@ -2,9 +2,8 @@ import { Text } from "@mantine/core";
 import { type ReactNode, type Ref, forwardRef } from "react";
 
 import { Icon } from "metabase/ui";
+import { type IconComponent, StaticIcon } from "metabase/ui/icons";
 import type { IconName } from "metabase-types/api/icon";
-
-import { type IconComponent, StaticIcon } from "../../../icons/Icon/StaticIcon";
 
 import { SelectItem, type SelectItemProps } from "./SelectItem";
 
