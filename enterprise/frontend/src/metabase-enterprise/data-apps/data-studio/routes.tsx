@@ -9,11 +9,6 @@ const sectionLayout = () =>
     /* webpackChunkName: "data-studio-data-apps" */ "./pages/DataAppsSectionLayout"
   ).then(({ DataAppsSectionLayout }) => ({ Component: DataAppsSectionLayout }));
 
-const appLayout = () =>
-  import(
-    /* webpackChunkName: "data-studio-data-apps" */ "./pages/DataAppLayout"
-  ).then(({ DataAppLayout }) => ({ Component: DataAppLayout }));
-
 const listPage = () =>
   import(
     /* webpackChunkName: "data-studio-data-apps" */ "./pages/DataAppListPage"
@@ -79,41 +74,39 @@ export function getDataStudioDataAppRoutes(IsAdmin: ComponentType) {
     <Route path={Urls.DATA_APP_URL_SEGMENT} element={<IsAdmin />}>
       <Route lazy={sectionLayout}>
         <Route index lazy={listPage} />
-        <Route path=":slug" lazy={appLayout}>
-          <Route index lazy={overviewPage} />
-          <Route path="questions" lazy={questionsPage} />
-          <Route path="actions" lazy={actionsPage} />
-          <Route path="permissions" lazy={permissionsPage} />
-          <Route path="questions/:cardId" lazy={questionPage} />
-          {PLUGIN_DEPENDENCIES.isEnabled && (
-            <Route
-              path="questions/:cardId/dependencies"
-              lazy={questionDependenciesPage}
-            >
-              <Route
-                index
-                element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />}
-              />
-            </Route>
-          )}
-          <Route path="actions/:actionId" lazy={actionDefinitionPage} />
-          <Route path="actions/:actionId/fields" lazy={actionFieldsPage} />
+        <Route path=":slug" lazy={overviewPage} />
+        <Route path=":slug/questions" lazy={questionsPage} />
+        <Route path=":slug/actions" lazy={actionsPage} />
+        <Route path=":slug/permissions" lazy={permissionsPage} />
+        <Route path=":slug/questions/:cardId" lazy={questionPage} />
+        {PLUGIN_DEPENDENCIES.isEnabled && (
           <Route
-            path="actions/:actionId/fields/:fieldId"
-            lazy={actionFieldsPage}
-          />
-          {PLUGIN_DEPENDENCIES.isEnabled && (
+            path=":slug/questions/:cardId/dependencies"
+            lazy={questionDependenciesPage}
+          >
             <Route
-              path="actions/:actionId/dependencies"
-              lazy={actionDependenciesPage}
-            >
-              <Route
-                index
-                element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />}
-              />
-            </Route>
-          )}
-        </Route>
+              index
+              element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />}
+            />
+          </Route>
+        )}
+        <Route path=":slug/actions/:actionId" lazy={actionDefinitionPage} />
+        <Route path=":slug/actions/:actionId/fields" lazy={actionFieldsPage} />
+        <Route
+          path=":slug/actions/:actionId/fields/:fieldId"
+          lazy={actionFieldsPage}
+        />
+        {PLUGIN_DEPENDENCIES.isEnabled && (
+          <Route
+            path=":slug/actions/:actionId/dependencies"
+            lazy={actionDependenciesPage}
+          >
+            <Route
+              index
+              element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />}
+            />
+          </Route>
+        )}
       </Route>
     </Route>
   );
