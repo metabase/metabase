@@ -387,6 +387,31 @@
                                                         (ex-info "Denied" {:status-code 403}))))]
             (is (nil? (shared.content-store/query-for-export query false)))))))))
 
+(deftest card-source-over-an-inactive-table-is-refused-test
+  (testing "a query on a saved question over an inactive table is refused, not rendered unchecked: the query
+            processor rejects the inactive table before it checks any permission"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (let [query {:database (mt/id)
+                   :type     :query
+                   :query    {:source-table (str "card__" card-id)
+                              :filter       [:= [:field "NAME" {:base-type :type/Text}] "a filter value"]}}]
+        (mt/with-no-data-perms-for-all-users!
+          (mt/with-test-user :rasta
+            (is (nil? (shared.content-store/query-for-export query false))
+                "precondition: with the table active, a user with no data access is refused"))
+          (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
+            (testing "for a user with no data access"
+              (mt/with-test-user :rasta
+                (doseq [audited? [true false]]
+                  (is (nil? (shared.content-store/query-for-export query audited?))))))
+            (testing "and for a user with view-data access too, since no check clears the card's sources"
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (mt/with-test-user :rasta
+                (doseq [audited? [true false]]
+                  (is (nil? (shared.content-store/query-for-export query audited?))))))))))))
+
 ;;; ============================================================
 ;;; default-store integration shape
 ;;; ============================================================
