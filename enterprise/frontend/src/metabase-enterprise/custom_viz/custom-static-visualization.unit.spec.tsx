@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins/oss/custom-viz";
 import { CustomStaticVisualization } from "metabase/static-viz/components/StaticVisualization/CustomStaticVisualization";
+import { StaticVisualization } from "metabase/static-viz/components/StaticVisualization/StaticVisualization";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
 import type { StaticVisualizationProps } from "metabase/viz-core";
 import type {
@@ -115,5 +116,18 @@ describe("CustomStaticVisualization", () => {
     expect(() => setup({ rawSeries: makeRawSeries("not-a-number") })).toThrow(
       "Value and threshold need to be numbers",
     );
+  });
+});
+
+describe("StaticVisualization", () => {
+  it("renders nothing for a custom display whose plugin bundle wasn't loaded, so the backend falls back to a table", () => {
+    expect(
+      renderToStaticMarkup(
+        <StaticVisualization
+          rawSeries={makeRawSeries(5, "custom:unregistered")}
+          renderingContext={createStaticRenderingContext()}
+        />,
+      ),
+    ).toBe("");
   });
 });
