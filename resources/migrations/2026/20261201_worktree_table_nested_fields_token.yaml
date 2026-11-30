@@ -1,0 +1,19 @@
+## v_worktree_table gives every column of metabase_table, so it gets nested_fields_token and nested_fields_searched_at
+## too. They are state of sync, which no worktree sets in its metabase_table_user_settings, so the view gives the
+## stored values. This file sorts after 20261130_worktree_table_value_scan_token.yaml, whose view it extends.
+
+databaseChangeLog:
+  - changeSet:
+      id: z3c7st
+      author: nvoxland
+      comment: Recreate v_worktree_table with metabase_table.nested_fields_token and nested_fields_searched_at as its last columns
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/20261201_nested_fields_token/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/20261130_value_scan_token/worktree_table.sql
+            relativeToChangelogFile: true
