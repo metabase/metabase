@@ -1224,7 +1224,7 @@
         (is (= :internal (user-table-fn :data_layer (u/the-id table))))
         (is (= nil (user-table-fn :visibility_type (u/the-id table)))))
       (testing "cannot update visibility_type and data_layer to values that disagree"
-        (is (= "visibility_type and data_layer must agree: data_layer is hidden exactly when visibility_type is set"
+        (is (= "visibility_type and data_layer must agree: data_layer is hidden exactly when visibility_type is not null"
                (mt/user-http-request :crowberto :put 400 (format "table/%d" (u/the-id table))
                                      {:visibility_type "hidden"
                                       :data_layer      "final"}))))
