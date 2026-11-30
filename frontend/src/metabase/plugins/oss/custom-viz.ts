@@ -1,5 +1,6 @@
 import type {
   CreateCustomVisualization,
+  CustomStaticVisualizationProps,
   CustomVisualization,
 } from "custom-viz";
 import type { ComponentType } from "react";
@@ -13,12 +14,33 @@ import type {
   CustomVizDisplayType,
   CustomVizPluginId,
   CustomVizPluginRuntime,
+  Series,
   VisualizationDisplay,
+  VisualizationSettings,
   WidgetMount,
 } from "metabase-types/api";
 import { isCustomVizDisplay } from "metabase-types/guards";
 
 import { definePluginSlot } from "../slot";
+
+/**
+ * What `CustomStaticVisualization` passes a registered static component: the
+ * host's series and computed (namespaced) settings, not the plugin's view.
+ */
+export type CustomVizHostStaticProps = Omit<
+  CustomStaticVisualizationProps<Record<string, unknown>>,
+  "series" | "settings"
+> & {
+  series: Series;
+  settings: VisualizationSettings;
+};
+
+export type CustomVizStaticDefinition = Omit<
+  CustomVisualization<Record<string, unknown>>,
+  "StaticVisualizationComponent"
+> & {
+  StaticVisualizationComponent?: ComponentType<CustomVizHostStaticProps>;
+};
 
 export type LoadCustomVizPluginForDisplayResult =
   | { status: "loaded"; display: VisualizationDisplay }
@@ -102,10 +124,7 @@ const getDefaultPluginCustomViz = () => ({
   }>,
 
   // Static viz rendering (GraalJS context)
-  customVizRegistry: new Map<
-    CustomVizDisplayType,
-    CustomVisualization<Record<string, unknown>>
-  >(),
+  customVizRegistry: new Map<CustomVizDisplayType, CustomVizStaticDefinition>(),
   registerCustomVizPlugin: (
     _factory: CreateCustomVisualization<Record<string, unknown>>,
     _identifier: string,

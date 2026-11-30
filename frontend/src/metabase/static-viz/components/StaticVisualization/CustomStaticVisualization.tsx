@@ -1,7 +1,4 @@
-import type {
-  CustomStaticVisualizationProps,
-  RenderingContext as CustomVizRenderingContext,
-} from "custom-viz";
+import type { RenderingContext as CustomVizRenderingContext } from "custom-viz";
 
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins/oss/custom-viz";
 import {
@@ -10,10 +7,6 @@ import {
   getVisualizationTransformed,
 } from "metabase/viz-core";
 import { isCustomVizDisplay } from "metabase-types/guards";
-
-type PluginStaticProps = CustomStaticVisualizationProps<
-  Record<string, unknown>
->;
 
 export const CustomStaticVisualization = ({
   rawSeries,
@@ -63,10 +56,7 @@ export const CustomStaticVisualization = ({
     <StaticVisualizationComponent
       series={rawSeries}
       renderingContext={customVizRenderingContext}
-      // The runtime value is the host's computed settings; the types clash
-      // only on the `column` function, whose plugin-facing parameter type is
-      // a looser public mirror of the host column type (contravariance).
-      settings={settings as unknown as PluginStaticProps["settings"]}
+      settings={settings}
       width={width}
       height={height}
     />

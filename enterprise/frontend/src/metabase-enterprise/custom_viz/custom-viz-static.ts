@@ -2,9 +2,13 @@ import type {
   CreateCustomVisualization,
   CustomVisualization,
 } from "custom-viz";
-import { type ComponentProps, createElement } from "react";
+import { createElement } from "react";
 
-import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins/oss/custom-viz";
+import {
+  type CustomVizHostStaticProps,
+  type CustomVizStaticDefinition,
+  PLUGIN_CUSTOM_VIZ,
+} from "metabase/plugins/oss/custom-viz";
 import MetabaseSettings from "metabase/utils/settings";
 import { formatValue as internalFormatValue } from "metabase/value-formatting";
 import {
@@ -18,8 +22,6 @@ import type {
   CustomVizDisplayType,
   CustomVizPluginId,
   CustomVizPluginRuntime,
-  Series,
-  VisualizationSettings,
 } from "metabase-types/api";
 
 import { customVizColumnTypes } from "./custom-viz-column-types";
@@ -29,26 +31,9 @@ import { toPluginSeries, toPluginSettings } from "./plugin-view";
 
 type GenericVizDefinition = CustomVisualization<Record<string, unknown>>;
 
-type StaticComponent = NonNullable<
-  GenericVizDefinition["StaticVisualizationComponent"]
->;
-
-/**
- * What `CustomStaticVisualization` passes to the registry's static component:
- * the host's series and computed (namespaced) settings, which the wrapper
- * below turns into the plugin's own view.
- */
-type HostStaticProps = Omit<
-  ComponentProps<StaticComponent>,
-  "series" | "settings"
-> & {
-  series: Series;
-  settings: VisualizationSettings;
-};
-
 export const customVizRegistry: Map<
   CustomVizDisplayType,
-  GenericVizDefinition
+  CustomVizStaticDefinition
 > = new Map();
 
 // Mirrors custom-viz-utils' formatValue without importing that module.
@@ -80,26 +65,23 @@ function toStaticPluginRuntime(
 function toHostStaticComponent(
   vizDef: GenericVizDefinition,
   prefix: string,
-): GenericVizDefinition["StaticVisualizationComponent"] {
+): CustomVizStaticDefinition["StaticVisualizationComponent"] {
   const { StaticVisualizationComponent } = vizDef;
   if (!StaticVisualizationComponent) {
     return undefined;
   }
 
-  const HostStaticVisualization = ({
+  return function HostStaticVisualization({
     series,
     settings,
     ...props
-  }: HostStaticProps) =>
-    createElement(StaticVisualizationComponent, {
+  }: CustomVizHostStaticProps) {
+    return createElement(StaticVisualizationComponent, {
       ...props,
       series: toPluginSeries(series, prefix),
       settings: toPluginSettings(settings, prefix),
     });
-
-  // The registry is typed with the plugin-facing props; the host hands the
-  // component its own series and settings instead (see HostStaticProps).
-  return HostStaticVisualization as unknown as StaticComponent;
+  };
 }
 
 export function registerCustomVizPlugin(
