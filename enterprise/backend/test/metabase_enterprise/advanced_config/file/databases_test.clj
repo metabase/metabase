@@ -294,8 +294,8 @@
 (deftest sync-cruft-tables-test
   (testing "tables marked crufty should be marked as such in the database"
     (test-cruft-tables! []           {nil 8}          "No tables marked crufty")
-    (test-cruft-tables! ["^venues$"] {:cruft 1 nil 7} "VENUES table is marked crufty")
-    (test-cruft-tables! ["."]        {:cruft 8}       "All tables marked crufty")))
+    (test-cruft-tables! ["^venues$"] {:hidden 1 nil 7} "VENUES table is marked crufty")
+    (test-cruft-tables! ["."]        {:hidden 8}       "All tables marked crufty")))
 
 (deftest cruft-hidden-tables-test
   (mt/with-temporary-setting-values [config-from-file-sync-databases nil]
