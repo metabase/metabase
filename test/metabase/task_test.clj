@@ -20,6 +20,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
    [metabase.util :as u]
+   [metabase.util.deserialization-allowlist :as dal]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2])
   (:import
@@ -774,24 +775,24 @@
 
 (deftest unreadable-trigger-data?-test
   (testing "refusals and corrupt bytes count as unreadable; classpath and connection failures do not"
-    (let [wrapped   (fn [cause] (org.quartz.JobPersistenceException. "Couldn't retrieve trigger" cause))
-          dropped   (doto (java.sql.SQLException. "An I/O error occurred while sending to the backend.")
-                      (.initCause (java.io.EOFException.)))
-          readable? (comp not #'task.impl/unreadable-trigger-data? wrapped)]
-      (is (= {:refused        false
-              :truncated      false
-              :bad-header     false
-              :missing-class  true
-              :serial-version true
-              :dropped-conn   true
-              :eof-over-sql   true}
-             {:refused        (readable? (java.io.InvalidClassException. "x.Y" "not in the deserialization allow-list"))
-              :truncated      (readable? (java.io.EOFException.))
-              :bad-header     (readable? (java.io.StreamCorruptedException. "invalid stream header"))
-              :missing-class  (readable? (ClassNotFoundException. "clojure.lang.Nope"))
-              :serial-version (readable? (java.io.InvalidClassException. "x.Y" "local class incompatible"))
-              :dropped-conn   (readable? dropped)
-              :eof-over-sql   (readable? (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))})))))
+    (let [wrapped     (fn [cause] (org.quartz.JobPersistenceException. "Couldn't retrieve trigger" cause))
+          dropped     (doto (java.sql.SQLException. "An I/O error occurred while sending to the backend.")
+                        (.initCause (java.io.EOFException.)))
+          unreadable? (comp #'task.impl/unreadable-trigger-data? wrapped)]
+      (is (= {:refused        true
+              :truncated      true
+              :bad-header     true
+              :missing-class  false
+              :serial-version false
+              :dropped-conn   false
+              :eof-over-sql   false}
+             {:refused        (unreadable? (#'dal/refusal "x.Y" (Exception.)))
+              :truncated      (unreadable? (java.io.EOFException.))
+              :bad-header     (unreadable? (java.io.StreamCorruptedException. "invalid stream header"))
+              :missing-class  (unreadable? (ClassNotFoundException. "clojure.lang.Nope"))
+              :serial-version (unreadable? (java.io.InvalidClassException. "x.Y" "local class incompatible"))
+              :dropped-conn   (unreadable? dropped)
+              :eof-over-sql   (unreadable? (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))})))))
 
 (deftest startup-pass-continues-past-a-failed-state-write-test
   (testing "a failed ERROR write for one trigger is logged, and the pass still handles the rest"
@@ -800,9 +801,8 @@
           quartz   (reify Scheduler
                      (getTriggerKeys [_ _] (set keys))
                      (getTrigger [_ _]
-                       (throw (org.quartz.JobPersistenceException.
-                               "Couldn't retrieve trigger"
-                               (java.io.InvalidClassException. "x.Y" "not in the deserialization allow-list"))))
+                       (throw (org.quartz.JobPersistenceException. "Couldn't retrieve trigger"
+                                                                   (#'dal/refusal "x.Y" (Exception.)))))
                      (getSchedulerName [_] "test"))]
       (mt/with-dynamic-fn-redefs [metabase.app-db.quartz/set-trigger-error-state!
                                   (fn [_sched-name trigger-name _group]
@@ -810,3 +810,25 @@
                                     (throw (ex-info "lock timeout" {})))]
         (#'task.impl/set-unreadable-triggers-to-error! quartz)
         (is (= #{"a" "b"} (set @attempts)))))))
+
+(deftest startup-cleanup-keeps-a-job-whose-job-data-names-an-absent-unlisted-class-test
+  (testing "job data naming an unlisted class this JVM lacks is refused and kept, not deleted as a missing job class"
+    (with-jdbc-scheduler!
+      (try
+        (.addJob ^Scheduler (#'task/scheduler)
+                 (jobs/build (jobs/of-type TestJob)
+                             (jobs/with-identity (jobs/key "metabase.task-test.job"))
+                             (jobs/store-durably))
+                 true)
+        (t2/update! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job"
+                    {(capitalize-if-mysql :job_data) (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
+                                                         (rename-class "java.awt.Point" "java.awt.Poinx"))})
+        (mt/with-log-messages-for-level [messages [metabase.task.impl :error]]
+          (#'task.impl/delete-jobs-with-no-class!)
+          (is (=? {:kept?  true
+                   :logged [#"Quartz job .*metabase\.task-test\.job has job data that cannot be read.*"]}
+                  {:kept?  (t2/exists? (capitalize-if-mysql :qrtz_job_details)
+                                       (capitalize-if-mysql :job_name) "metabase.task-test.job")
+                   :logged (mapv :message (messages))})))
+        (finally
+          (delete-test-rows!))))))

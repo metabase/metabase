@@ -66,26 +66,31 @@
   "The reason in the `InvalidClassException` that [[read-object]] throws for a class outside the allow-list."
   "not in the deserialization allow-list")
 
+(def ^:private ^String refusal-suffix
+  "How the message of a refusal ends: `InvalidClassException` puts the class name, then a semicolon and a space, then
+  the reason."
+  (str "; " refusal-reason))
+
 (defn- refusal
   "The `InvalidClassException` that [[read-object]] throws for `class-name`, outside the allow-list, caused by `cause`."
   ^InvalidClassException [^String class-name ^Throwable cause]
   (doto (InvalidClassException. class-name refusal-reason)
     (.initCause cause)))
 
+(defn refused-class-name
+  "The name of the class that `e` refused, when `e` is the exception [[read-object]] throws for a class outside the
+  allow-list, or nil otherwise."
+  [e]
+  (when (instance? InvalidClassException e)
+    (let [message (ex-message e)]
+      (when (and message (.endsWith ^String message refusal-suffix))
+        (subs message 0 (- (count message) (count refusal-suffix)))))))
+
 (defn refusal?
   "Whether `e` is the exception [[read-object]] throws for a class outside the allow-list, and not another
   `InvalidClassException` such as a `serialVersionUID` mismatch or a JVM-wide filter's refusal."
   [e]
-  (and (instance? InvalidClassException e)
-       (some? (ex-message e))
-       (.endsWith ^String (ex-message e) (str "; " refusal-reason))))
-
-(defn refused-class-name
-  "The name of the class that `e`, a [[refusal?]], refused, or nil when `e` is not one."
-  [e]
-  (when (refusal? e)
-    (let [message ^String (ex-message e)]
-      (subs message 0 (- (count message) (count (str "; " refusal-reason)))))))
+  (some? (refused-class-name e)))
 
 (defn read-object
   "Read one object from `in` through an [[allow-list-filter]] of `allowed-prefixes`, closing the stream.

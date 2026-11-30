@@ -106,8 +106,8 @@
   (take-while some? (iterate ex-cause e)))
 
 (defn- refused-job-data?
-  "Whether `e` failed because stored job data holds a class the BLOB allow-list refuses
-  (see [[metabase.task.secure-delegate.core]])."
+  "Whether `e` failed because stored job data holds a class the BLOB allow-list refuses, as
+  [[deserialization-allowlist/refusal?]] recognizes it."
   [^Throwable e]
   (boolean (some deserialization-allowlist/refusal? (causes e))))
 
