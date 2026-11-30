@@ -16,7 +16,7 @@
   [f]
   (let [^Engine engine (#'graal/new-untrusted-engine)]
     (try
-      (let [^Context context (graal/untrusted-context engine)]
+      (let [^Context context (#'graal/untrusted-context engine)]
         (try
           (#'graal/install-guard! context)
           (f context)
@@ -29,27 +29,27 @@
   (testing "can evaluate javascript in the UNTRUSTED isolate"
     (do-with-untrusted-context!
      (fn [^Context context]
-       (graal/load-js-string context "function plus (x, y) { return x + y }" "plus test")
-       (is (= 3 (.asLong (graal/execute-fn-name context "plus" 1 2)))))))
+       (#'graal/load-js-string context "function plus (x, y) { return x + y }" "plus test")
+       (is (= 3 (.asLong ^Value (#'graal/execute-fn-name context "plus" 1 2)))))))
   (testing "can invoke closures returned from that javascript"
     (do-with-untrusted-context!
      (fn [^Context context]
-       (graal/load-js-string context "function curry_plus (x) { return function (y) { return x + y}}"
-                             "curried function test")
-       (let [curried (graal/execute-fn-name context "curry_plus" 1)]
-         (is (= 3 (.asLong (graal/execute-fn curried 2)))))))))
+       (#'graal/load-js-string context "function curry_plus (x) { return function (y) { return x + y}}"
+                               "curried function test")
+       (let [curried (#'graal/execute-fn-name context "curry_plus" 1)]
+         (is (= 3 (.asLong ^Value (#'graal/execute-fn curried 2)))))))))
 
 (deftest untrusted-context-denies-host-access-test
   (testing "the SandboxPolicy/UNTRUSTED isolate runs untrusted plugin JS with no host interop"
     (do-with-untrusted-context!
      (fn [^Context context]
        (testing "ordinary JS still evaluates, so the sandbox isn't just broken"
-         (is (= "3" (.asString ^Value (graal/load-js-string context "'' + (1 + 2)" "ok.js")))))
+         (is (= "3" (.asString ^Value (#'graal/load-js-string context "'' + (1 + 2)" "ok.js")))))
        (testing "the `Java` host-interop global is absent"
-         (is (= "undefined" (.asString ^Value (graal/load-js-string context "typeof Java" "typeof.js")))))
+         (is (= "undefined" (.asString ^Value (#'graal/load-js-string context "typeof Java" "typeof.js")))))
        (testing "untrusted guest code cannot reach host classes (no sandbox escape)"
          (is (thrown? PolyglotException
-                      (graal/load-js-string context "Java.type('java.lang.System')" "escape.js"))))))))
+                      (#'graal/load-js-string context "Java.type('java.lang.System')" "escape.js"))))))))
 
 (deftest untrusted-context-load-resource-test
   (testing "load-resource evals into the UNTRUSTED isolate (regression: a URL-backed Source fails to marshal
@@ -60,7 +60,7 @@
        ;; a tiny JS resource on the test classpath; the point is that load-resource (not load-js-string)
        ;; succeeds against the isolate, which is what breaks when the Source is URL-backed.
        (graal/load-resource context "metabase/channel/render/js/engine_test_resource.js")
-       (is (= 3 (.asLong (graal/execute-fn-name context "engine_test_plus" 1 2))))))))
+       (is (= 3 (.asLong ^Value (#'graal/execute-fn-name context "engine_test_plus" 1 2))))))))
 
 (defn- thread-allocated-bytes []
   (let [^com.sun.management.ThreadMXBean mx (java.lang.management.ManagementFactory/getThreadMXBean)]
@@ -87,15 +87,15 @@
 (deftest guard-bounds-transfers-test
   (do-with-untrusted-context!
    (fn [^Context context]
-     (graal/load-js-string context
-                           (str "globalThis.MetabaseStaticViz = {"
-                                "  big(n) { return 'x'.repeat(n) },"
-                                "  rope(k) { let s = 'x'; for (let i = 0; i < k; i++) s = s + s; return s },"
-                                "  obj() { return {length: 1} },"
-                                "  huge: 'x'.repeat(17 * 1024 * 1024),"
-                                "  boom() { throw new Error('e'.repeat(17 * 1024 * 1024)) }"
-                                "}")
-                           "fns.js")
+     (#'graal/load-js-string context
+                             (str "globalThis.MetabaseStaticViz = {"
+                                  "  big(n) { return 'x'.repeat(n) },"
+                                  "  rope(k) { let s = 'x'; for (let i = 0; i < k; i++) s = s + s; return s },"
+                                  "  obj() { return {length: 1} },"
+                                  "  huge: 'x'.repeat(17 * 1024 * 1024),"
+                                  "  boom() { throw new Error('e'.repeat(17 * 1024 * 1024)) }"
+                                  "}")
+                             "fns.js")
      (testing "a string result within the cap passes through"
        (is (= (* 1024 1024) (count (#'graal/call-string context "big" (* 1024 1024))))))
      (testing "an oversized result is refused in the guest, before it is copied to the host"
@@ -116,7 +116,7 @@
    (fn [^Context context]
      (testing "the script runs for its side effects, with top-level declarations global as for a classic script"
        (is (nil? (#'graal/eval-untrusted! context "var fromPlugin = 41; globalThis.plus1 = (x) => x + 1" "plugin.js")))
-       (is (= 42 (.asLong (graal/execute-fn-name context "plus1" (.asLong (.eval context "js" "fromPlugin")))))))
+       (is (= 42 (.asLong ^Value (#'graal/execute-fn-name context "plus1" (.asLong (.eval context "js" "fromPlugin")))))))
      (testing "the completion value never crosses to the host"
        (is (nil? (bounded "completion" #(#'graal/eval-untrusted! context "'x'.repeat(17 * 1024 * 1024)" "big.js")))))
      (testing "a top-level throw is reported as a code; its message never crosses"
@@ -129,19 +129,19 @@
             unbounded string past the guard"
     (do-with-untrusted-context!
      (fn [^Context context]
-       (graal/load-js-string context
-                             (str "const huge = 'x'.repeat(17 * 1024 * 1024);"
-                                  "String.prototype.slice = function () { return this + '' };"
-                                  "globalThis.String = () => huge;"
-                                  "globalThis.Error = function () { return {message: huge} };"
-                                  "Error.prototype.name = huge;"
-                                  "Object.defineProperty(Error.prototype, 'message', {get() { return huge }});"
-                                  "globalThis.eval = () => huge;"
-                                  "Array.prototype[Symbol.iterator] = function* () { throw huge };"
-                                  "globalThis.MetabaseStaticViz = { get render() { throw huge }, ok() { return 'fine' } };"
-                                  "try { delete globalThis." @#'graal/guard-global "; } catch (_) {}"
-                                  "try { globalThis." @#'graal/guard-global " = {call: () => huge, evalScript: () => huge}; } catch (_) {}")
-                             "tamper.js")
+       (#'graal/load-js-string context
+                               (str "const huge = 'x'.repeat(17 * 1024 * 1024);"
+                                    "String.prototype.slice = function () { return this + '' };"
+                                    "globalThis.String = () => huge;"
+                                    "globalThis.Error = function () { return {message: huge} };"
+                                    "Error.prototype.name = huge;"
+                                    "Object.defineProperty(Error.prototype, 'message', {get() { return huge }});"
+                                    "globalThis.eval = () => huge;"
+                                    "Array.prototype[Symbol.iterator] = function* () { throw huge };"
+                                    "globalThis.MetabaseStaticViz = { get render() { throw huge }, ok() { return 'fine' } };"
+                                    "try { delete globalThis." @#'graal/guard-global "; } catch (_) {}"
+                                    "try { globalThis." @#'graal/guard-global " = {call: () => huge, evalScript: () => huge}; } catch (_) {}")
+                               "tamper.js")
        (is (= :guest-threw (bounded "getter"   #(#'graal/call-string context "render"))))
        (is (= :guest-threw (bounded "void"     #(#'graal/call-void context "render"))))
        (is (= :guest-threw (bounded "script"   #(#'graal/eval-untrusted! context "throw huge" "boom.js"))))
@@ -158,7 +158,7 @@
        ;; sustained retention cannot. This stays within the isolate's own heap, so the host JVM
        ;; isn't the one running out of memory.
        (let [ex (try
-                  (graal/load-js-string
+                  (#'graal/load-js-string
                    context
                    "var a = []; for (var i = 0; i < 1e7; i++) { a.push(new Array(50000).fill(i)); } a.length"
                    "oom.js")

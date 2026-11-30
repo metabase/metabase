@@ -37,7 +37,7 @@
 
 ;;; ------------------------------------------ evaluation helpers -----------------------------------------
 
-(defn load-js-string
+(defn- load-js-string
   "Load a string literal source into the js context. The script's completion value (and a thrown value) cross to
   the host unchecked, so untrusted plugin bundles go through [[eval-untrusted!]] instead; this is for trusted js."
   [^Context context ^String string-src ^String src-name]
@@ -52,7 +52,7 @@
     (throw (ex-info (trs "Javascript resource not found: {0}" source-path)
                     {:source source-path}))))
 
-(defn execute-fn-name
+(defn- execute-fn-name
   "Execute the global js function named `js-fn-name` in `context` with `args`. Not thread-safe on its own
   — a context is held exclusively per render by the pool (see [[call-js]]). Both the lookup and the result cross to
   the host unchecked, so renders go through [[call-string]] / [[call-void]] instead; this is for trusted js."
@@ -165,7 +165,7 @@
                 src-name)
   nil)
 
-(defn execute-fn
+(defn- execute-fn
   "fn-ref should be an executable org.graalvm.polyglot.Value returned from a js engine. Invoke it with args."
   ^Value [^Value fn-ref & args]
   (assert (.canExecute fn-ref) "cannot execute function reference")
@@ -251,7 +251,7 @@
   tracks wall time. Also bounds a context's cold bundle parse."
   "30s")
 
-(defn untrusted-context
+(defn- untrusted-context
   "Create a `SandboxPolicy/UNTRUSTED` GraalVM isolate `Context` on `engine` (which must itself declare
   `SandboxPolicy/UNTRUSTED` — see [[new-untrusted-engine]]). The guest runs in a separate isolate heap
   with VM-enforced CPU/heap/AST limits, no host access, and no IO, so data must cross the boundary as
