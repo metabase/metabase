@@ -2274,15 +2274,19 @@
         (let [run    #(t2/select-one [:model/TransformRun :status :is_active :message] :id run-id)
               cancel (fn [user status & params]
                        (apply mt/user-http-request user :post status (format "transform/%s/cancel" id) params))]
-          (with-transform-db-perms!
-            (mt/with-data-analyst-role! (mt/user->id :lucky)
-              (testing "a cancel is only a request, which no process acts on, so the run stays active"
-                (cancel :lucky 204)
-                (is (true? (:is_active (run))))
-                (is (some? (transforms.core/running-run-for-transform-id id))))
-              (testing "a user who may cancel a run may not force it unless they are a superuser"
-                (cancel :lucky 403 :force true)
-                (is (true? (:is_active (run)))))))
+          (testing "a cancel is only a request, which no process acts on, so the run stays active"
+            (cancel :crowberto 204)
+            (is (true? (:is_active (run))))
+            (is (some? (transforms.core/running-run-for-transform-id id))))
+          ;; Only EE has a user who may cancel a run and is not a superuser: a data analyst reaches the transforms
+          ;; API with `advanced-permissions`, which no OSS build can have.
+          (mt/when-ee-evailable
+           (with-transform-db-perms!
+             (mt/with-data-analyst-role! (mt/user->id :lucky)
+               (testing "a user who may cancel a run may not force it unless they are a superuser"
+                 (cancel :lucky 204)
+                 (cancel :lucky 403 :force true)
+                 (is (true? (:is_active (run))))))))
           (testing "a forced cancel finishes the run, so the transform can run again"
             (cancel :crowberto 204 :force true)
             (is (= {:status :canceled, :is_active nil, :message "Canceled by force"}
