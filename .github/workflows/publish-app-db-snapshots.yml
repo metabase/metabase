@@ -57,7 +57,7 @@ jobs:
         env:
           ALL: ${{ steps.scope.outputs.all }}
         run: |
-          clojure -X:dev:ci:ee:ee-dev:test metabase.app-db.snapshot-test-util.generate/generate-snapshots! :all "$ALL"
+          clojure -X:dev:ci:test:ee:ee-dev metabase.app-db.snapshot-test-util.generate/generate-snapshots! :all "$ALL"
           if [[ -d target/app-db-snapshots/generated ]]; then
             echo "generated=true" >> "$GITHUB_OUTPUT"
           else
