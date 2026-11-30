@@ -72,7 +72,7 @@ jobs:
       uses: ./.github/actions/prepare-backend
 
     - name: Test app DB snapshot scripts
-      run: python3 -B -m unittest discover -s bin/app-db-snapshots
+      run: bin/app-db-snapshots/test-snapshots
     - name: Test translation snapshot scripts
       run: ./bin/i18n/test-translations
     - name: Run build and release script tests

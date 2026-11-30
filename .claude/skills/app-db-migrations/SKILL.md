@@ -151,11 +151,27 @@ Tests fetch the SQL from S3 through the translation CDN, or use the AWS CLI if t
 the SQL against `test_resources/app_db_snapshots/SHA256SUMS` and reuse it from `target/app-db-snapshots/cache/`.
 
 A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
-installation can apply it late. To replace a snapshot or move a boundary, update the version metadata in
-`test_resources/app_db_snapshots/` and the version list in `metabase.app-db.snapshot-test-util` as needed.
-Run **Publish App DB Snapshots** on that revision. Download the `app-db-snapshot-pins` artifact
-and put its `SHA256SUMS` in `test_resources/app_db_snapshots/`. The app DB tests check the new pins for drift.
-The workflow keeps old objects in `s3://metabase-ci-infra/app-db-snapshots/` so older revisions can use them.
+installation can apply it late.
+
+To add a version, choose the last changeset to include. For example, the v55 boundary in
+`resources/migrations/001_update_migrations.yaml` is `v55.2026-03-30T00:00:05`.
+
+1. Create `test_resources/app_db_snapshots/v55/meta.edn` with the following values.
+
+   ```edn
+   {:through-changeset-id "v55.2026-03-30T00:00:05"
+    :executed-at          "2026-03-30T00:00:00Z"}
+   ```
+
+2. Add `"v55"` before `"v57"` in `snapshot-versions` in `test/metabase/app_db/snapshot_test_util.clj`.
+   Keep `snapshot-version` at `"v65"` for normal test startup.
+3. Push those changes to a branch in `metabase/metabase`. Once the workflow is on `master`, run
+   `gh workflow run publish-app-db-snapshots.yml --ref BRANCH` with your branch name.
+   CI generates all five database variants for every listed version and publishes the SQL to
+   `s3://metabase-ci-infra/app-db-snapshots/`.
+4. When the workflow passes, download its `app-db-snapshot-pins` artifact. Copy its `SHA256SUMS`
+   to `test_resources/app_db_snapshots/SHA256SUMS` and commit it on the same branch. The app DB
+   tests check the new pins for drift.
 
 ## Running and rolling back in development
 

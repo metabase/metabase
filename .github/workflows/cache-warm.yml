@@ -50,7 +50,7 @@ jobs:
           key: app-db-snapshots-${{ hashFiles('test_resources/app_db_snapshots/SHA256SUMS') }}
       - name: Fetch the pinned snapshots
         if: steps.snapshots.outputs.cache-hit != 'true'
-        run: python3 bin/app-db-snapshots/snapshots.py fetch
+        run: bin/app-db-snapshots/fetch
 
   warm:
     # Forks read the upstream default branch's caches and cannot usefully write their own, so warming

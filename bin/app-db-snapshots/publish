@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+export LC_ALL=C
+
+upload() {
+  local key=$1 digest=$2 existing
+  if aws s3api put-object --bucket "$bucket" --key "$key" --body "$temp/snapshot.gz" \
+      --content-type application/gzip --if-none-match '*' > /dev/null 2> "$temp/aws-error"; then
+    return
+  fi
+  if ! grep -Fq '(PreconditionFailed)' "$temp/aws-error"; then
+    cat "$temp/aws-error" >&2
+    die "Could not publish $key"
+  fi
+  existing=$(read_from_s3 "$key" | gzip -dc | checksum)
+  [[ $existing == "$digest" ]] || die "Existing S3 object has the wrong checksum: $key"
+}
+
+root=$(snapshot_root)
+cd "$root/target/app-db-snapshots/generated"
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+for name in v*/*.sql; do
+  [[ -s $name ]] || die "Missing or empty generated snapshot: $name"
+  gzip -nc "$name" > "$temp/snapshot.gz"
+  digest=$(gzip -dc "$temp/snapshot.gz" | checksum)
+  key=$(object_key "$name" "$digest")
+  upload "$key" "$digest"
+  printf '%s  %s\n' "$digest" "$name" >> "$temp/SHA256SUMS"
+done
+cat "$temp/SHA256SUMS"

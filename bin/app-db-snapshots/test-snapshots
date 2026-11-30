@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+root="$temp/test project"
+export remote="$temp/s3"
+export requests="$temp/requests"
+mkdir -p "$root/bin/app-db-snapshots" "$root/test_resources/app_db_snapshots" "$remote" "$temp/stubs"
+cp "$scripts"/{common.sh,fetch,publish} "$root/bin/app-db-snapshots/"
+
+cat > "$temp/stubs/aws" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "$1 $2" >> "$requests"
+case "$1 $2" in
+  "s3api put-object")
+    shift 2
+    while (( $# )); do
+      case $1 in
+        --bucket) [ "$2" = metabase-ci-infra ] ;;
+        --key) key=$2 ;;
+        --body) body=$2 ;;
+        --if-none-match) condition=$2 ;;
+        --content-type) [ "$2" = application/gzip ] ;;
+        *) exit 1 ;;
+      esac
+      shift 2
+    done
+    [ "$condition" = '*' ]
+    path="$remote/$key"
+    if [[ -e $path ]]; then
+      echo 'An error occurred (PreconditionFailed)' >&2
+      exit 1
+    fi
+    [ "${key##*/}" != "${fail_upload:-no-such-file}" ]
+    mkdir -p "${path%/*}"
+    cp "$body" "$path"
+    ;;
+  "s3 cp")
+    [[ $3 == s3://metabase-ci-infra/* && $4 == - ]] || exit 1
+    cat "$remote/${3#s3://metabase-ci-infra/}"
+    ;;
+  *) exit 1 ;;
+esac
+STUB
+cat > "$temp/stubs/curl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+echo curl >> "$requests"
+url=${!#}
+[[ $url == https://d3rmfk6uwjyg5s.cloudfront.net/* ]] || exit 1
+if [[ ${fail_cdn:-0} == 1 ]]; then
+  printf 'partial download'
+  exit 22
+fi
+cat "$remote/${url#https://d3rmfk6uwjyg5s.cloudfront.net/}"
+STUB
+chmod +x "$temp/stubs/"*
+export PATH="$temp/stubs:$PATH"
+
+cd "$root"
+fetch=bin/app-db-snapshots/fetch
+publish=bin/app-db-snapshots/publish
+generated=target/app-db-snapshots/generated
+manifest=test_resources/app_db_snapshots/SHA256SUMS
+mkdir -p "$generated/v55"
+printf 'SELECT 1;\n' > "$generated/v55/h2.sql"
+printf 'SELECT 2;\n' > "$generated/v55/mysql.sql"
+
+if fail_upload=mysql.sql.gz "$publish" > "$manifest"; then exit 1; fi
+[ ! -s "$manifest" ]
+"$publish" > "$manifest"
+(cd "$generated" && shasum -a 256 -c "$root/$manifest")
+"$publish" > "$temp/retry"
+cmp "$manifest" "$temp/retry"
+echo 'PASS: publication, partial failure, and retry'
+
+read -r digest name < "$manifest"
+[ "$name" = v55/h2.sql ]
+object="$remote/app-db-snapshots/v55/$digest/h2.sql.gz"
+printf 'wrong SQL' | gzip -c > "$object"
+if "$publish" > "$temp/retry"; then exit 1; fi
+[ ! -s "$temp/retry" ]
+if "$fetch" "$name"; then exit 1; fi
+cached="$root/target/app-db-snapshots/cache/$digest/$name"
+[ ! -e "$cached" ]
+gzip -nc "$generated/$name" > "$object"
+[ "$("$fetch" "$name")" = "$cached" ]
+cmp "$cached" "$generated/$name"
+echo 'PASS: reject corrupt objects and retry a cold fetch'
+
+printf 'damaged cache' > "$cached"
+: > "$requests"
+fail_cdn=1 "$fetch" "$name" > /dev/null
+printf 'curl\ns3 cp\n' > "$temp/expected-requests"
+cmp "$requests" "$temp/expected-requests"
+cmp "$cached" "$generated/$name"
+"$fetch" > "$temp/paths"
+[ "$(wc -l < "$temp/paths")" -eq 2 ]
+: > "$requests"
+"$fetch" > "$temp/offline"
+cmp "$temp/paths" "$temp/offline"
+[ ! -s "$requests" ]
+if "$fetch" v55/missing.sql; then exit 1; fi
+echo 'PASS: repair, signed S3 fallback, and offline reuse'

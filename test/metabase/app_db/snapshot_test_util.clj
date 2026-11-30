@@ -80,7 +80,7 @@
   "Return the verified local copy of the pinned SQL for `version` and `flavor`."
   [version flavor]
   (let [path                   (sql-path version flavor)
-        {:keys [exit out err]} (shell/sh "python3" "bin/app-db-snapshots/snapshots.py" "fetch" path)]
+        {:keys [exit out err]} (shell/sh "bin/app-db-snapshots/fetch" path)]
     (when-not (zero? exit)
       (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err)) {:path path})))
     (io/file (str/trim out))))
