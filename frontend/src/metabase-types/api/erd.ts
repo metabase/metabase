@@ -3,8 +3,8 @@ import type {
   FieldId,
   SchemaName,
   Table,
-  TableId,
   TableDataLayer,
+  TableId,
 } from "./";
 
 export type ErdRelationship = "one-to-one" | "many-to-one";
