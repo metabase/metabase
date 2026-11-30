@@ -706,6 +706,13 @@
   (when-let [^Inet6Address inet-address (.getObject rs i Inet6Address)]
     (.getHostAddress inet-address)))
 
+(defn- ordered-update-vals
+  "The map `m` as an ordered map with `f` applied to each value. With `key-f`, also apply `key-f` to each key."
+  ([f m]
+   (ordered-update-vals identity f m))
+  ([key-f f m]
+   (into (ordered-map/ordered-map) (map (fn [[k v]] [(key-f k) (f v)])) m)))
+
 (defn- value->clojure
   "Convert a value of a type with no tuples in it, e.g. `Map`, `JSON` or `Variant`. JDBC gives Java maps, lists and
   arrays, which the results cache cannot read. A map keeps the order of its keys."
@@ -715,7 +722,7 @@
     nil
 
     (instance? Map value)
-    (into (ordered-map/ordered-map) (map (fn [[k v]] [k (value->clojure v)])) value)
+    (ordered-update-vals value->clojure value)
 
     (or (instance? List value) (.isArray (class value)))
     (mapv value->clojure value)
@@ -751,8 +758,7 @@
           map-value-type
           (let [convert-key   (value-converter map-key-type)
                 convert-value (value-converter map-value-type)]
-            (fn [value]
-              (into (ordered-map/ordered-map) (map (fn [[k v]] [(convert-key k) (convert-value v)])) value)))
+            (partial ordered-update-vals convert-key convert-value))
 
           tuple-elem-types
           (let [converters (mapv value-converter tuple-elem-types)
