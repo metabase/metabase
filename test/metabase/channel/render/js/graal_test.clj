@@ -165,7 +165,7 @@
                   nil
                   (catch PolyglotException e e))]
          (is (some? ex) "expected the runaway allocation to be terminated, not to complete")
-         (is (and ex (.isResourceExhausted ^PolyglotException ex))
+         (is (true? (some-> ^PolyglotException ex .isResourceExhausted))
              "termination should be resource exhaustion (heap limit), not some other error"))))))
 
 (deftest untrusted-engine-ref-counted-lifecycle-test

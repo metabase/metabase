@@ -21,14 +21,14 @@
 
 (deftest custom-viz-display?-test
   (testing "recognizes custom: prefixed display types"
-    (is (render.util/custom-viz-display? :custom:heatmap))
-    (is (render.util/custom-viz-display? "custom:heatmap")))
+    (is (true? (render.util/custom-viz-display? :custom:heatmap)))
+    (is (true? (render.util/custom-viz-display? "custom:heatmap"))))
   (testing "rejects non-custom display types"
-    (is (not (render.util/custom-viz-display? :table)))
-    (is (not (render.util/custom-viz-display? :bar)))
-    (is (not (render.util/custom-viz-display? "line"))))
+    (is (false? (render.util/custom-viz-display? :table)))
+    (is (false? (render.util/custom-viz-display? :bar)))
+    (is (false? (render.util/custom-viz-display? "line"))))
   (testing "handles nil"
-    (is (not (render.util/custom-viz-display? nil)))))
+    (is (false? (render.util/custom-viz-display? nil)))))
 
 (deftest custom-viz-identifier-test
   (testing "returns nil when feature is not enabled"
