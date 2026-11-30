@@ -63,6 +63,15 @@ export function PluginPlaceholderModal() {
 }
 
 /**
+ * An entity tab slot's off state: leave for the entity page the tab sits on.
+ * `..` is relative to the path, because a tab route names several segments at
+ * once (`:cardId/dependencies`) and one route up would leave the entity.
+ */
+export function PluginPlaceholderTab() {
+  return <Navigate to=".." replace relative="path" />;
+}
+
+/**
  * An index route's on state when it only forwards to a sibling.
  */
 export const redirectRoute =

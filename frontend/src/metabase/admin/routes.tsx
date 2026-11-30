@@ -7,6 +7,7 @@ import { UserPasswordResetModal } from "metabase/admin/people/containers/UserPas
 import { UserSuccessModal } from "metabase/admin/people/containers/UserSuccessModal";
 import { getRoutes as getAdminPermissionsRoutes } from "metabase/admin/permissions/routes";
 import { modalRoute } from "metabase/common/components/ModalRoute";
+import { useHasTokenFeature } from "metabase/common/hooks";
 import {
   PLUGIN_ADMIN_USER_MENU_ROUTES,
   PLUGIN_AI_CONTROLS,
@@ -124,24 +125,36 @@ const modelPersistence = () =>
     Component: ModelPersistenceConfiguration,
   }));
 
+type MetabotLayoutProps = ComponentProps<typeof MetabotAdminLayout>;
+
 // `route.lazy` supplies a component and no props, so the four routes that
-// share this layout bind theirs here. A getter rather than the props
-// themselves, so props that follow a feature are read when the route resolves
-// and not while the tree is built.
+// share this layout bind theirs here. A hook rather than the props themselves,
+// so props that follow a feature are read when the layout renders and change
+// with it.
 const metabotLayout =
-  (getProps: () => ComponentProps<typeof MetabotAdminLayout> = () => ({})) =>
+  (useLayoutProps: () => MetabotLayoutProps = () => ({})) =>
   () =>
     import(/* webpackChunkName: "admin" */ "./ai/MetabotAdminLayout").then(
-      ({ MetabotAdminLayout }) => {
-        const props = getProps();
-
-        return {
-          Component: function MetabotAdminLayoutRoute() {
-            return <MetabotAdminLayout {...props} />;
-          },
-        };
-      },
+      ({ MetabotAdminLayout }) => ({
+        Component: function MetabotAdminLayoutRoute() {
+          return <MetabotAdminLayout {...useLayoutProps()} />;
+        },
+      }),
     );
+
+const fullWidthLayoutProps = (): MetabotLayoutProps => ({
+  fullWidth: true,
+  innerContentProps: { fullWidth: true, fullHeight: true },
+});
+
+/** The AI controls pages take the full width only for their upsell pages. */
+function useAiControlsLayoutProps(): MetabotLayoutProps {
+  const fullWidth = !useHasTokenFeature("ai_controls");
+  return {
+    fullWidth,
+    innerContentProps: { fullWidth, fullHeight: fullWidth },
+  };
+}
 
 const aiSettings = () =>
   import(/* webpackChunkName: "admin" */ "./ai/AISettingsPage").then(
@@ -383,32 +396,17 @@ export const getRoutes = (
           </Route>
           <Route
             key="mcp-authorizations-layout"
-            lazy={metabotLayout(() => ({
-              fullWidth: true,
-              innerContentProps: { fullWidth: true, fullHeight: true },
-            }))}
+            lazy={metabotLayout(fullWidthLayoutProps)}
           >
             <Route path="mcp/authorizations" lazy={oauthAuthorizations} />
           </Route>
           <Route
             key="mcp-tools-access-layout"
-            lazy={metabotLayout(() => ({
-              fullWidth: true,
-              innerContentProps: { fullWidth: true, fullHeight: true },
-            }))}
+            lazy={metabotLayout(fullWidthLayoutProps)}
           >
             {PLUGIN_AI_CONTROLS.getMcpToolsAccessRoutes()}
           </Route>
-          <Route
-            key="layout"
-            lazy={metabotLayout(() => ({
-              fullWidth: !PLUGIN_AI_CONTROLS.isEnabled,
-              innerContentProps: {
-                fullWidth: !PLUGIN_AI_CONTROLS.isEnabled,
-                fullHeight: !PLUGIN_AI_CONTROLS.isEnabled,
-              },
-            }))}
-          >
+          <Route key="layout" lazy={metabotLayout(useAiControlsLayoutProps)}>
             {PLUGIN_AI_CONTROLS.getAiControlsRoutes()}
           </Route>
         </Route>
