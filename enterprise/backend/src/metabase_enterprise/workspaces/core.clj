@@ -467,7 +467,8 @@
         now  (t/offset-date-time)]
     (assert-workspace-not-busy workspace-id)
     (u/reduce! (fn [marked wsd]
-                 (when-not (pos? (workspace-database/transition-workspace-database-at! (:id wsd) (:status wsd) :deprovisioning now))
+                 (when-not (pos? (workspace-database/transition-workspace-database-at!
+                                  (:id wsd) (:status wsd) :deprovisioning now))
                    (run! restore-workspace-database-status! marked)
                    (throw (workspace-busy-exception workspace-id)))
                  (conj marked wsd))
