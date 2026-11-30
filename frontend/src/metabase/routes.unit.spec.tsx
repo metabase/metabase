@@ -23,6 +23,7 @@ import {
   setupTableQueryMetadataEndpointError,
   setupTimelineByEntityIdEndpoint,
   setupTimelineEndpoint,
+  setupTimelineEndpointError,
   setupTimelineEventByEntityIdEndpoint,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -48,7 +49,13 @@ import { PLUGIN_AUDIT, reinitialize } from "metabase/plugins";
 import type * as Redux from "metabase/redux";
 import { Route, useParams } from "metabase/router";
 import { defer } from "metabase/utils/promise";
-import type { Document, User } from "metabase-types/api";
+import type {
+  CardType,
+  Document,
+  Table,
+  Timeline,
+  User,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -403,13 +410,21 @@ describe("dashboard entity-id deep links", () => {
   const DASHCARD_EID = createMockEntityId("19JbScZRjz5mSQ7chtjuY");
   const UNKNOWN_DASHCARD_EID = "unknownDashcardEid___";
   const DASHBOARD_ID = 1;
+  const FIRST_TAB_ID = 1;
   const TAB_ID = 2;
   const DASHCARD_ID = 25;
+  // The tab and the dashcard that the addresses name are not the first ones.
   const DASHBOARD = createMockDashboard({
     id: DASHBOARD_ID,
     name: "E-commerce insights",
     entity_id: DASHBOARD_EID,
     tabs: [
+      createMockDashboardTab({
+        id: FIRST_TAB_ID,
+        dashboard_id: DASHBOARD_ID,
+        name: "Overview",
+        entity_id: createMockEntityId("pT4vK9sWq2LmXc7RbN0yZ"),
+      }),
       createMockDashboardTab({
         id: TAB_ID,
         dashboard_id: DASHBOARD_ID,
@@ -419,6 +434,12 @@ describe("dashboard entity-id deep links", () => {
     ],
     dashcards: [
       createMockDashboardCard({
+        id: 24,
+        dashboard_id: DASHBOARD_ID,
+        dashboard_tab_id: FIRST_TAB_ID,
+        entity_id: createMockEntityId("Hg5dQ1rUe8JwSa3MnB6kC"),
+      }),
+      createMockDashboardCard({
         id: DASHCARD_ID,
         dashboard_id: DASHBOARD_ID,
         dashboard_tab_id: TAB_ID,
@@ -426,6 +447,7 @@ describe("dashboard entity-id deep links", () => {
       }),
     ],
   });
+  const UNKNOWN_TAB_EID = "12".padEnd(21, "x");
 
   type SetupOpts = {
     initialRoute: string;
@@ -470,6 +492,71 @@ describe("dashboard entity-id deep links", () => {
 
     expect(
       await screen.findByText(`handed over: ${DASHBOARD.name}`),
+    ).toBeInTheDocument();
+  });
+
+  it("hands over what the server returns when the same address is opened again", async () => {
+    const { router } = setup({
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}`,
+    });
+    expect(
+      await screen.findByText(`handed over: ${DASHBOARD.name}`),
+    ).toBeInTheDocument();
+    fetchMock.removeRoutes();
+    setupDashboardByEntityIdEndpoint({
+      ...DASHBOARD,
+      name: "Online store insights",
+    });
+
+    act(() => {
+      router?.navigate(`/dashboard/entity/${DASHBOARD_EID}`);
+    });
+
+    expect(
+      await screen.findByText("handed over: Online store insights"),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls(`path:/api/dashboard/${DASHBOARD_EID}`),
+    ).toHaveLength(2);
+  });
+
+  it("does not hand the dashboard over from an address that stays on the not found page", async () => {
+    const { router } = setup({
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}?tab=${UNKNOWN_TAB_EID}`,
+    });
+    expect(
+      await screen.findByText("We're a little lost..."),
+    ).toBeInTheDocument();
+
+    act(() => {
+      router?.navigate(`/dashboard/${DASHBOARD_ID}`);
+    });
+
+    expect(await screen.findByText("dashboard app")).toBeInTheDocument();
+    expect(
+      screen.queryByText(`handed over: ${DASHBOARD.name}`),
+    ).not.toBeInTheDocument();
+  });
+
+  it("requests the dashboard again for another address of the same dashboard", async () => {
+    const { router } = setup({
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}?tab=${UNKNOWN_TAB_EID}`,
+    });
+    expect(
+      await screen.findByText("We're a little lost..."),
+    ).toBeInTheDocument();
+    fetchMock.removeRoutes();
+    setupDashboardByEntityIdEndpoint({
+      ...DASHBOARD,
+      name: "Online store insights",
+    });
+
+    act(() => {
+      router?.navigate(`/dashboard/entity/${DASHBOARD_EID}?tab=${TAB_EID}`);
+    });
+
+    expect(
+      await screen.findByText("handed over: Online store insights"),
     ).toBeInTheDocument();
   });
 
@@ -525,6 +612,17 @@ describe("dashboard entity-id deep links", () => {
     expect(router?.location.hash).toBe(`#scrollTo=${DASHCARD_ID}`);
   });
 
+  it("keeps a numeric tab id as it is", async () => {
+    const { router } = setup({
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}?tab=${TAB_ID}`,
+    });
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+    );
+    expect(router?.location.search).toBe(`?tab=${TAB_ID}`);
+  });
+
   it("drops a scrollTo entity_id that doesn't exist and keeps the rest of the hash", async () => {
     const { router } = setup({
       initialRoute: `/dashboard/entity/${DASHBOARD_EID}#scrollTo=${UNKNOWN_DASHCARD_EID}&fullscreen`,
@@ -548,7 +646,7 @@ describe("dashboard entity-id deep links", () => {
 
   it("shows a 404 for a tab entity_id that doesn't exist, even when it starts with a number", async () => {
     setup({
-      initialRoute: `/dashboard/entity/${DASHBOARD_EID}?tab=${"12".padEnd(21, "x")}`,
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}?tab=${UNKNOWN_TAB_EID}`,
     });
 
     expect(
@@ -918,6 +1016,57 @@ describe("entity ID routes", () => {
     },
   );
 
+  it("does not report an earlier failure of a timeline while it loads again for another event", async () => {
+    const saleEntityId = createMockEntityId("iqD6mVK_mGnL8t2b-Jgd_");
+    const launchEntityId = createMockEntityId("Zr1cXo8nPq5-TfU3wVbKe");
+    const sale = createMockTimelineEvent({
+      id: 9,
+      timeline_id: 7,
+      name: "Black Friday sale",
+    });
+    const launch = createMockTimelineEvent({
+      id: 10,
+      timeline_id: 7,
+      name: "Spring collection launch",
+    });
+    const timeline = createMockTimeline({
+      id: 7,
+      name: "Marketing campaigns",
+      collection_id: 5,
+      collection: createMockCollection({ id: 5, name: "Marketing" }),
+      events: [sale, launch],
+    });
+    setupTimelineEventByEntityIdEndpoint(saleEntityId, sale);
+    setupTimelineEndpointError(timeline.id);
+    const { router, store } = setup({
+      initialRoute: `/timeline-event/entity/${saleEntityId}`,
+    });
+    await waitFor(() =>
+      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
+    );
+    const retry = defer<Timeline>();
+    fetchMock.removeRoutes();
+    setupTimelineEventByEntityIdEndpoint(launchEntityId, launch);
+    setupTimelineEndpoint(timeline, retry.promise);
+
+    act(() => {
+      router?.navigate(`/timeline-event/entity/${launchEntityId}`);
+    });
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(`path:/api/timeline/${timeline.id}`),
+      ).toHaveLength(2),
+    );
+
+    expect(store.getState().app.errorPage).toBeNull();
+    retry.resolve(timeline);
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(
+        "/collection/5-marketing/timelines/7/events/10/edit",
+      ),
+    );
+  });
+
   it("opens an action by its entity ID and caches it under its numeric ID", async () => {
     const action = createMockQueryAction({
       id: 7,
@@ -979,6 +1128,86 @@ describe("entity ID routes", () => {
       expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
     );
     expect(router?.location.pathname).toBe(initialRoute);
+  });
+
+  it("reports a failed request for the table again when the address is opened a second time", async () => {
+    const entityId = createMockEntityId("0FOcxxBpOwgzlF7888IJn");
+    const segment = createMockSegment({
+      id: 7,
+      name: "Large orders",
+      table_id: 9,
+    });
+    setupSegmentByEntityIdEndpoint(entityId, segment);
+    setupTableQueryMetadataEndpointError(segment.table_id);
+    const initialRoute = `/segment/entity/${entityId}`;
+    const { router, store } = setup({ initialRoute });
+    await waitFor(() =>
+      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
+    );
+
+    act(() => {
+      router?.navigate("/start");
+    });
+    expect(store.getState().app.errorPage).toBeNull();
+    act(() => {
+      router?.navigate(initialRoute);
+    });
+
+    await waitFor(() =>
+      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
+    );
+    expect(
+      fetchMock.callHistory.calls(
+        `path:/api/table/${segment.table_id}/query_metadata`,
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("does not report an earlier failure of a table while it loads again for another segment", async () => {
+    const largeOrdersEntityId = createMockEntityId("0FOcxxBpOwgzlF7888IJn");
+    const recentOrdersEntityId = createMockEntityId("Wm4sYh2QdE9-LkJ6vNx0R");
+    const table = createMockTable({ id: 9, db_id: 3, schema: "public" });
+    const largeOrders = createMockSegment({
+      id: 7,
+      name: "Large orders",
+      table_id: table.id,
+    });
+    const recentOrders = createMockSegment({
+      id: 8,
+      name: "Recent orders",
+      table_id: table.id,
+    });
+    setupSegmentByEntityIdEndpoint(largeOrdersEntityId, largeOrders);
+    setupTableQueryMetadataEndpointError(table.id);
+    const { router, store } = setup({
+      initialRoute: `/segment/entity/${largeOrdersEntityId}`,
+    });
+    await waitFor(() =>
+      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
+    );
+    const retry = defer<Table>();
+    fetchMock.removeRoutes();
+    setupSegmentByEntityIdEndpoint(recentOrdersEntityId, recentOrders);
+    setupTableQueryMetadataEndpoint(table, retry.promise);
+
+    act(() => {
+      router?.navigate(`/segment/entity/${recentOrdersEntityId}`);
+    });
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(
+          `path:/api/table/${table.id}/query_metadata`,
+        ),
+      ).toHaveLength(2),
+    );
+
+    expect(store.getState().app.errorPage).toBeNull();
+    retry.resolve(table);
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(
+        "/data-studio/data/database/3/schema/3:public/table/9/segments/8",
+      ),
+    );
   });
 
   describe("moving from one entity address to another", () => {
@@ -1090,6 +1319,27 @@ describe("entity ID routes", () => {
     ).toHaveLength(0);
   });
 
+  it.each([
+    "/question/ENTITY/BQAQ6YNiUIMfmAPLpSKQW/notebook",
+    "/question/entity/%42QAQ6YNiUIMfmAPLpSKQW/notebook",
+  ])(
+    "opens the question and keeps the sub-path for %s",
+    async (initialRoute) => {
+      const question = createMockCard({
+        id: 7,
+        name: "Aerodynamic Copper Knife trend",
+        type: "question",
+        entity_id: createMockEntityId("BQAQ6YNiUIMfmAPLpSKQW"),
+      });
+      setupCardByEntityIdEndpoints(question);
+      const { router } = setup({ initialRoute });
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe("/question/7/notebook"),
+      );
+    },
+  );
+
   it("opens a collection by its entity ID and caches it under its numeric ID", async () => {
     const entityId = createMockEntityId("HyB3nRtqb7pBPhFG26evI");
     const collection = createMockCollection({
@@ -1172,4 +1422,59 @@ describe("entity ID routes", () => {
       ),
     );
   });
+
+  it("keeps the sub-path of a card that opens on the page for the type of the route", async () => {
+    const model = createMockCard({
+      id: 7,
+      name: "Orders + People",
+      type: "model",
+      entity_id: createMockEntityId("_GiVL6zYmsnBb1oqLCp4u"),
+    });
+    setupCardByEntityIdEndpoints(model);
+    const { router } = setup({
+      initialRoute: `/model/entity/${model.entity_id}/columns`,
+    });
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/model/7-orders-people/columns"),
+    );
+  });
+
+  it.each<{
+    name: string;
+    cardType: CardType;
+    route: string;
+    expectedPathname: string;
+  }>([
+    {
+      name: "a question opened through the model route",
+      cardType: "question",
+      route: "model",
+      expectedPathname: "/question/7-orders-people",
+    },
+    {
+      name: "a model opened through the metric route",
+      cardType: "model",
+      route: "metric",
+      expectedPathname: "/model/7-orders-people",
+    },
+  ])(
+    "leaves out the sub-path of $name",
+    async ({ cardType, route, expectedPathname }) => {
+      const card = createMockCard({
+        id: 7,
+        name: "Orders + People",
+        type: cardType,
+        entity_id: createMockEntityId("_GiVL6zYmsnBb1oqLCp4u"),
+      });
+      setupCardByEntityIdEndpoints(card);
+      const { router } = setup({
+        initialRoute: `/${route}/entity/${card.entity_id}/columns`,
+      });
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(expectedPathname),
+      );
+    },
+  );
 });

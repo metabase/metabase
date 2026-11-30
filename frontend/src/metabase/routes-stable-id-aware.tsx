@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
+import type { UnknownAction } from "@reduxjs/toolkit";
+import { useEffect, useMemo, useState } from "react";
 import _ from "underscore";
 
 import {
@@ -6,18 +7,18 @@ import {
   useGetActionQuery,
   useGetCardQuery,
   useGetCollectionQuery,
-  useGetDashboardQuery,
   useGetDocumentQuery,
   useGetMeasureQuery,
   useGetSegmentQuery,
   useGetSnippetQuery,
+  useGetTableQueryMetadataQuery,
   useGetTimelineEventQuery,
   useGetTimelineQuery,
   useGetTransformQuery,
+  useLazyGetDashboardQuery,
 } from "metabase/api";
 import { NotFound } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
 import { setPrefetchedDashboard } from "metabase/dashboard/actions/core";
 import { PLUGIN_DATA_TESTING } from "metabase/plugins";
 import { useDispatch } from "metabase/redux";
@@ -31,6 +32,7 @@ import {
 import * as Urls from "metabase/urls";
 import { parseHashOptions, stringifyHashOptions } from "metabase/utils/browser";
 import type {
+  CardType,
   Dashboard,
   Table,
   TableId,
@@ -59,6 +61,11 @@ type EntityRedirectProps<Entity> = {
   /** Returns the entity's regular path, without a query string or a hash. */
   getUrl: (entity: Entity) => string;
   /**
+   * Tells whether the entity's page has the sub-path that follows the entity ID in the address.
+   * The sub-path is kept when this is omitted.
+   */
+  keepsSubPath?: (entity: Entity) => boolean;
+  /**
    * Returns the query string and the hash to open the entity's URL with.
    * Returns undefined when they name something the entity does not have, which shows the not found page.
    * The ones in the address are kept when this is omitted.
@@ -67,6 +74,11 @@ type EntityRedirectProps<Entity> = {
     entity: Entity,
     searchAndHash: SearchAndHash,
   ) => SearchAndHash | undefined;
+  /**
+   * Makes the action that leaves the entity for the page the redirect opens, so that the page does not load it again.
+   * With null it makes the action that takes the entity back.
+   */
+  getHandOverAction?: (entity: Entity | null) => UnknownAction;
 };
 
 type LoadAndRedirectProps<Entity> = EntityRedirectProps<Entity> & {
@@ -75,18 +87,40 @@ type LoadAndRedirectProps<Entity> = EntityRedirectProps<Entity> & {
   subPath: string;
 };
 
+/**
+ * Returns the error of a query, without one that the cache kept from an earlier visit.
+ * Such an error shows up before the request is sent again, so an error counts only after a request.
+ */
+function useErrorAfterRequest(error: unknown, isFetching: boolean): unknown {
+  const [hasRequested, setHasRequested] = useState(false);
+
+  useEffect(() => {
+    if (isFetching) {
+      setHasRequested(true);
+    }
+  }, [isFetching]);
+
+  return hasRequested && !isFetching ? error : undefined;
+}
+
 function LoadAndRedirect<Entity>({
   entityId,
   subPath,
   useEntityQuery,
   getUrl,
+  keepsSubPath,
   getSearchAndHash,
+  getHandOverAction,
 }: LoadAndRedirectProps<Entity>) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { search, hash } = useLocation();
-  const { data: entity, error, isFetching } = useEntityQuery(entityId);
-  const hasRequestedRef = useRef(false);
+  const {
+    data: entity,
+    error: queryError,
+    isFetching,
+  } = useEntityQuery(entityId);
+  const error = useErrorAfterRequest(queryError, isFetching);
   const searchAndHash = useMemo(() => {
     if (entity === undefined || getSearchAndHash === undefined) {
       return { search, hash };
@@ -95,21 +129,39 @@ function LoadAndRedirect<Entity>({
   }, [entity, getSearchAndHash, hash, search]);
 
   useEffect(() => {
-    if (entity !== undefined && searchAndHash !== undefined) {
-      const entityUrl = getUrl(entity);
-      const pathname = `${entityUrl}${subPath}`;
-      navigate({ pathname, ...searchAndHash }, { replace: true });
+    if (entity === undefined || searchAndHash === undefined) {
+      return;
     }
-  }, [entity, getUrl, navigate, searchAndHash, subPath]);
+    const entityUrl = getUrl(entity);
+    const hasSubPath = keepsSubPath?.(entity) ?? true;
+    const pathname = hasSubPath ? `${entityUrl}${subPath}` : entityUrl;
+    if (getHandOverAction) {
+      dispatch(getHandOverAction(entity));
+    }
+    navigate({ pathname, ...searchAndHash }, { replace: true });
 
-  // An error kept from an earlier visit shows up before the request is sent again, so only an error that follows a request counts.
+    // What is handed over is only for the page this redirect opens.
+    return () => {
+      if (getHandOverAction) {
+        dispatch(getHandOverAction(null));
+      }
+    };
+  }, [
+    dispatch,
+    entity,
+    getHandOverAction,
+    getUrl,
+    keepsSubPath,
+    navigate,
+    searchAndHash,
+    subPath,
+  ]);
+
   useEffect(() => {
-    if (isFetching) {
-      hasRequestedRef.current = true;
-    } else if (error && hasRequestedRef.current) {
+    if (error) {
       dispatch(setErrorPage(error));
     }
-  }, [dispatch, error, isFetching]);
+  }, [dispatch, error]);
 
   if (searchAndHash === undefined) {
     return <NotFound />;
@@ -118,24 +170,26 @@ function LoadAndRedirect<Entity>({
   return <LoadingAndErrorWrapper loading />;
 }
 
+/** Captures what follows the entity ID in the path of an entity ID route. */
+const SUB_PATH_REGEX = /\/entity\/[^/]+(.*)$/i;
+
 function EntityRedirect<Entity>(props: EntityRedirectProps<Entity>) {
   const { entityId } = useParams();
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  // The route parameter for the rest of the path is decoded, so the rest is cut from the address itself.
+  // The address can spell the route in another letter case or encode the entity ID, so the entity ID is not searched for.
+  const subPathMatch = pathname.match(SUB_PATH_REGEX);
 
-  if (!isBaseEntityID(entityId)) {
+  if (!isBaseEntityID(entityId) || !subPathMatch) {
     return <NotFound />;
   }
-
-  // The route parameter for the rest of the path is decoded, so the rest is cut from the address itself.
-  const entityPath = `/entity/${entityId}`;
-  const subPathStart = pathname.indexOf(entityPath) + entityPath.length;
-  const subPath = pathname.slice(subPathStart);
+  const [, subPath] = subPathMatch;
 
   // Every entity route renders this component, and the key gives each address a loader of its own.
   return (
     <LoadAndRedirect
       {...props}
-      key={pathname}
+      key={`${pathname}${search}${hash}`}
       entityId={entityId}
       subPath={subPath}
     />
@@ -202,10 +256,17 @@ function useWithTable<Entity extends { table_id: TableId }>({
   isFetching,
 }: EntityQueryResult<Entity>): EntityQueryResult<WithTable<Entity>> {
   const {
-    table,
+    data: table,
     error: tableError,
-    isLoading: isTableLoading,
-  } = useLoadTableWithMetadata(entity?.table_id);
+    isFetching: isTableFetching,
+  } = useGetTableQueryMetadataQuery(
+    entity ? { id: entity.table_id } : skipToken,
+  );
+  // The entity's request has been made by now, so an error that the cache kept for the table would count without this.
+  const tableErrorAfterRequest = useErrorAfterRequest(
+    tableError,
+    isTableFetching,
+  );
   const data = useMemo(
     () => (entity && table ? { entity, table } : undefined),
     [entity, table],
@@ -213,8 +274,8 @@ function useWithTable<Entity extends { table_id: TableId }>({
 
   return {
     data,
-    error: error ?? tableError,
-    isFetching: isFetching || isTableLoading,
+    error: error ?? tableErrorAfterRequest,
+    isFetching: isFetching || isTableFetching,
   };
 }
 
@@ -239,6 +300,11 @@ function useTimelineEventWithTimeline(
   } = useGetTimelineQuery(
     event ? { id: event.timeline_id, include: "events" } : skipToken,
   );
+  // The event's request has been made by now, so an error that the cache kept for the timeline would count without this.
+  const timelineErrorAfterRequest = useErrorAfterRequest(
+    timelineError,
+    isTimelineFetching,
+  );
   const data = useMemo(
     () => (event && timeline ? { event, timeline } : undefined),
     [event, timeline],
@@ -246,43 +312,40 @@ function useTimelineEventWithTimeline(
 
   return {
     data,
-    error: eventError ?? timelineError,
+    error: eventError ?? timelineErrorAfterRequest,
     isFetching: isEventFetching || isTimelineFetching,
   };
 }
 
-/** Loads a dashboard by its entity ID and leaves it for the dashboard page, which loads its dashboard itself. */
-function useHandedOverDashboard(
+/**
+ * Loads a dashboard by its entity ID with a request of its own.
+ * The dashboard page starts from this dashboard instead of requesting it, so a copy that the cache kept from an earlier visit will not do.
+ */
+function useRequestedDashboard(
   entityId: BaseEntityId,
 ): EntityQueryResult<Dashboard> {
-  const dispatch = useDispatch();
-  const {
-    data: dashboard,
-    error,
-    isFetching,
-  } = useGetDashboardQuery({ id: entityId });
+  const [requestDashboard, { data: dashboard, error, isFetching }] =
+    useLazyGetDashboardQuery();
 
   useEffect(() => {
-    if (dashboard) {
-      dispatch(setPrefetchedDashboard(dashboard));
-      // It is there only for the page this redirect opens.
-      return () => {
-        dispatch(setPrefetchedDashboard(null));
-      };
-    }
-  }, [dashboard, dispatch]);
+    requestDashboard({ id: entityId });
+  }, [entityId, requestDashboard]);
 
-  return { data: dashboard, error, isFetching };
+  // Until the request is answered, the data is the copy that the cache kept.
+  return { data: isFetching ? undefined : dashboard, error, isFetching };
 }
 
 /** The app's `/<type>/entity/<entityId>` routes, one per kind of entity. */
 export function getEntityIdRoutes(): RouteObject[] {
   // A card opens on the page for its own type, whichever of the two routes was used.
-  const cardEntityRedirect = createEntityRedirect({
-    useEntityQuery: (entityId) => useGetCardQuery({ id: entityId }),
-    getUrl: (card) =>
-      card.type === "metric" ? Urls.metric(card) : Urls.card(card),
-  });
+  // The sub-path belongs to the page for the route's type, so only a card of that type keeps it.
+  const createCardEntityRedirect = (routeCardType: CardType) =>
+    createEntityRedirect({
+      useEntityQuery: (entityId) => useGetCardQuery({ id: entityId }),
+      getUrl: (card) =>
+        card.type === "metric" ? Urls.metric(card) : Urls.card(card),
+      keepsSubPath: (card) => card.type === routeCardType,
+    });
 
   return [
     {
@@ -293,14 +356,21 @@ export function getEntityIdRoutes(): RouteObject[] {
         getUrl: (card) => `/question/${card.id}`,
       }),
     },
-    { path: "model/entity/:entityId/*", element: cardEntityRedirect },
-    { path: "metric/entity/:entityId/*", element: cardEntityRedirect },
+    {
+      path: "model/entity/:entityId/*",
+      element: createCardEntityRedirect("model"),
+    },
+    {
+      path: "metric/entity/:entityId/*",
+      element: createCardEntityRedirect("metric"),
+    },
     {
       path: "dashboard/entity/:entityId/*",
       element: createEntityRedirect({
-        useEntityQuery: useHandedOverDashboard,
+        useEntityQuery: useRequestedDashboard,
         getUrl: (dashboard) => `/dashboard/${dashboard.id}`,
         getSearchAndHash: getDashboardSearchAndHash,
+        getHandOverAction: setPrefetchedDashboard,
       }),
     },
     {
