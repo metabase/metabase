@@ -33,15 +33,17 @@ import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
 import type { CardSlownessStatus } from "metabase/visualizations/types";
 import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
 import {
+  canEditorAddSeries,
   getInitialStateForCardDataSource,
+  getInitialStateForCardWithOwnDisplay,
   getInitialStateForMultipleSeries,
   getInitialStateForVisualizerCard,
+  isVisualizationEditorSupported,
   isVisualizerSupportedVisualization,
 } from "metabase/visualizer/utils";
 import {
   extendCardWithDashcardSettings,
   getVisualizationRaw,
-  isCartesianChart,
 } from "metabase/viz-core";
 import type {
   Card,
@@ -344,7 +346,10 @@ function DashCardInner({
     } else if (series.length > 1) {
       return getInitialStateForMultipleSeries(series);
     } else {
-      return getInitialStateForCardDataSource(series[0].card, series[0]);
+      const { card } = series[0];
+      return isVisualizerSupportedVisualization(card.display)
+        ? getInitialStateForCardDataSource(card, series[0])
+        : getInitialStateForCardWithOwnDisplay(card, series[0]);
     }
   }, [dashcard, datasets, series]);
 
@@ -375,7 +380,7 @@ function DashCardInner({
     !isLoading &&
     !hasError &&
     (isVisualizerDashboardCard(dashcard) ||
-      isVisualizerSupportedVisualization(dashcard.card.display));
+      isVisualizationEditorSupported(dashcard.card.display));
 
   const handleCardMouseDown = (event: MouseEvent) => {
     pressPointRef.current = { x: event.clientX, y: event.clientY };
@@ -388,8 +393,7 @@ function DashCardInner({
       Math.hypot(event.clientX - pressPoint.x, event.clientY - pressPoint.y) <
         CLICK_MAX_DISTANCE_PX;
     if (isClick && canEditVisualization && handleEditVisualization) {
-      const hasSeries =
-        visualizationDisplay != null && isCartesianChart(visualizationDisplay);
+      const hasSeries = canEditorAddSeries(visualizationDisplay);
       handleEditVisualization(hasSeries ? "series" : "appearance", {
         x: event.clientX,
         y: event.clientY,

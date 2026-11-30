@@ -21,6 +21,10 @@ import {
   getVisualizerRawSeries,
 } from "metabase/visualizer/selectors";
 import {
+  canEditorAddSeries,
+  isVisualizerSupportedVisualization,
+} from "metabase/visualizer/utils";
+import {
   initializeVisualizer,
   resetVisualizer,
   setDisplay,
@@ -214,7 +218,7 @@ export function VisualizationEditorModal({
           onShowAllOptions={() => setDirectSidebarMode("appearance")}
           // only the charts with an x-axis have a Series tab
           onEditData={
-            display != null && isCartesianChart(display)
+            canEditorAddSeries(display)
               ? () => setDirectSidebarMode("series")
               : undefined
           }
@@ -296,7 +300,9 @@ function ChartTypePicker() {
     [dispatch],
   );
 
-  return display ? (
+  // The picker offers only the chart types of the visualizer. A card with
+  // another chart type keeps its type.
+  return display && isVisualizerSupportedVisualization(display) ? (
     <VisualizationPicker
       value={display}
       onChange={handleChangeDisplay}
@@ -317,7 +323,7 @@ function EditorPanel({
   withChartTypePicker: boolean;
 }) {
   const display = useSelector(getVisualizationType);
-  const hasSeriesTab = display != null && isCartesianChart(display);
+  const hasSeriesTab = canEditorAddSeries(display);
   const { getSectionWidgets, sectionNames } = useSettingsSections(hasSeriesTab);
   const [selectedTab, setSelectedTab] = useState<string | null>(
     mode === "series" ? SERIES_TAB : null,
