@@ -1,7 +1,7 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import { t } from "ttag";
 import _ from "underscore";
 
-import { isNative } from "metabase/common/utils/card";
 import { dayjs } from "metabase/dayjs";
 import { selectQuestionFromCard } from "metabase/metadata-store";
 import type { State } from "metabase/redux/store";
@@ -44,6 +44,7 @@ import {
   dimensionIsTimeseries,
   formatValueForTooltip,
   getMarkerColorClass,
+  getNumericGoalValue,
   getOtherSeriesAggregationLabel,
   getPercent,
   getTotalValue,
@@ -345,7 +346,8 @@ export const canBrush = (
   return (
     !!onChangeCardAndRun &&
     !hasCombinedCards &&
-    (!isNative(series[0].card) || isSavedCard(series[0].card)) &&
+    (!series[0].data.cols.some((col) => col.source === "native") ||
+      isSavedCard(series[0].card)) &&
     !isRemappedToString(series) &&
     !hasClickBehavior(series)
   );
@@ -956,6 +958,16 @@ export const getOtherSeriesTooltipModel = (
   };
 };
 
+export function getGoalFormatter({
+  leftAxisModel,
+  rightAxisModel,
+}: {
+  leftAxisModel: { formatGoal: AxisFormatter } | null;
+  rightAxisModel: { formatGoal: AxisFormatter } | null;
+}) {
+  return (leftAxisModel ?? rightAxisModel)?.formatGoal;
+}
+
 export const getGoalLineHoverData = (
   settings: ComputedVisualizationSettings,
   element: EventTarget | null,
@@ -965,7 +977,7 @@ export const getGoalLineHoverData = (
     return null;
   }
 
-  const goalValue = settings["graph.goal_value"] ?? "";
+  const goalValue = getNumericGoalValue(settings) ?? "";
 
   return {
     element,

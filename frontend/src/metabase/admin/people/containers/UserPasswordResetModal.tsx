@@ -9,21 +9,18 @@ import {
   useUpdatePasswordMutation,
 } from "metabase/api";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
-import { CopyButton } from "metabase/common/components/CopyButton";
+import { CopyTextInput } from "metabase/common/components/CopyTextInput";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PasswordReveal } from "metabase/common/components/PasswordReveal";
 import { useToast } from "metabase/common/hooks/use-toast";
 import { useDispatch, useSelector } from "metabase/redux";
-import { Button, Modal, Text, TextInput } from "metabase/ui";
+import { Button, Modal, Text } from "metabase/ui";
 import { generatePassword } from "metabase/utils/password";
 import MetabaseSettings from "metabase/utils/settings";
 import type { User } from "metabase-types/api";
 
 import { clearTemporaryPassword, storeTemporaryPassword } from "../people";
-import {
-  getIsUserSsoSourceEnabled,
-  getUserTemporaryPassword,
-} from "../selectors";
+import { getIsSsoOnlyUser, getUserTemporaryPassword } from "../selectors";
 
 interface UserPasswordResetModalInnerProps {
   clearTemporaryPassword: () => void;
@@ -88,12 +85,7 @@ const UserPasswordResetModalInner = ({
         message={
           <>
             <Text pb="xl">{t`Share this link with the user. It will expire in 48 hours.`}</Text>
-            <TextInput
-              value={resetUrl}
-              readOnly
-              rightSection={<CopyButton value={resetUrl} />}
-              onClick={(e) => e.currentTarget.select()}
-            />
+            <CopyTextInput value={resetUrl} />
           </>
         }
       />
@@ -127,7 +119,7 @@ const UserPasswordResetModalInner = ({
       onClose={onClose}
       size="lg"
     >
-      <Text>{t`Are you sure you want to do this?`}</Text>
+      <Text c="text-secondary">{t`Are you sure you want to do this?`}</Text>
       <Modal.Footer>
         <Button onClick={onClose}>{t`Cancel`}</Button>
         <Button
@@ -180,16 +172,16 @@ export const UserPasswordResetModal = (props: UserPasswordResetModalProps) => {
   const temporaryPassword = useSelector((state) =>
     getUserTemporaryPassword(state, { userId }),
   );
-  const isUserSsoSourceEnabled = useSelector(
-    (state) => user != null && getIsUserSsoSourceEnabled(state, user),
+  const isSsoOnlyUser = useSelector(
+    (state) => user != null && getIsSsoOnlyUser(state, user),
   );
 
   return (
     <LoadingAndErrorWrapper loading={isLoading} error={error}>
-      {user && isUserSsoSourceEnabled && (
+      {user && isSsoOnlyUser && (
         <SsoUserPasswordResetModal user={user} onClose={props.onClose} />
       )}
-      {user && !isUserSsoSourceEnabled && (
+      {user && !isSsoOnlyUser && (
         <UserPasswordResetModalInner
           {...props}
           clearTemporaryPassword={() =>

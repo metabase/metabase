@@ -1,13 +1,17 @@
 import fetchMock, { type RouteResponse } from "fetch-mock";
 
 import type {
+  CollectionId,
   DagTransform,
   Dataset,
+  InspectorDiscoveryResponse,
+  InspectorLens,
   InspectorLensId,
   ListTransformGraphRunsResponse,
   ListTransformJobRunsResponse,
   ListTransformRunsResponse,
   RunTransformDagResponse,
+  RunTransformResponse,
   Transform,
   TransformDagRunId,
   TransformId,
@@ -52,6 +56,13 @@ export function setupUpdateTransformEndpoint(
 
 export function setupDeleteTransformEndpoint(transformId: TransformId) {
   fetchMock.delete(`path:/api/transform/${transformId}`, 204);
+}
+
+export function setupDeleteTransformsFolderEndpoint(
+  collectionId: CollectionId,
+  response: RouteResponse = 204,
+) {
+  fetchMock.delete(`path:/api/transform/collection/${collectionId}`, response);
 }
 
 export function setupListTransformTagsEndpoint(tags: TransformTag[]) {
@@ -170,13 +181,40 @@ export function setupDeleteTransformJobEndpointWithError(
   fetchMock.delete(`path:/api/transform-job/${jobId}`, 500);
 }
 
+export function setupRunTransformEndpoint(
+  transformId: TransformId,
+  response: MockResponse<RunTransformResponse>,
+) {
+  fetchMock.post(`path:/api/transform/${transformId}/run`, response);
+}
+
+export function setupInspectorDiscoveryEndpoint(
+  transformId: TransformId,
+  response: MockResponse<InspectorDiscoveryResponse>,
+) {
+  fetchMock.get(`path:/api/ee/transforms/${transformId}/inspect`, response);
+}
+
+export function setupInspectorLensEndpoint(
+  transformId: TransformId,
+  lensId: InspectorLensId,
+  response: MockResponse<InspectorLens>,
+) {
+  fetchMock.get(
+    `path:/api/ee/transforms/${transformId}/inspect/${lensId}`,
+    response,
+  );
+}
+
 export function setupRunInspectorQueryEndpoint(
   transformId: TransformId,
   lensId: InspectorLensId,
-  response: Dataset,
+  response: MockResponse<Dataset>,
+  { delayMs }: { delayMs?: number } = {},
 ) {
   fetchMock.post(
     `path:/api/ee/transforms/${transformId}/inspect/${lensId}/query`,
     response,
+    { delay: delayMs },
   );
 }

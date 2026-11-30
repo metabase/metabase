@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
 import type { ComponentType, ForwardedRef } from "react";
 import { Component, forwardRef } from "react";
@@ -634,7 +635,6 @@ class DashboardGridInner extends Component<
           [DashboardS.DashEditing]: this.isEditingLayout,
           [SelectionS.root]: this.props.isClickToEdit && this.isEditingLayout,
           [DashboardS.Mobile]: width < GRID_BREAKPOINTS.mobile,
-          [DashboardS.DashDragging]: this.state.isDragging,
           // we use this class to hide a dashcard actions
           // panel during dragging
           [DashCardS.DashboardCardRootDragging]: this.state.isDragging,

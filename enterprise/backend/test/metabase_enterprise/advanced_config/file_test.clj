@@ -2,11 +2,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [clojure.walk :as walk]
+   [environ.core]
    [metabase-enterprise.advanced-config.file :as advanced-config.file]
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.match :as match]
    [metabase.util.yaml :as yaml]))
 
 (set! *warn-on-reflection* true)
@@ -127,6 +128,24 @@
         (is (= (mock-config-with-setting "Parrot Hilton")
                (#'advanced-config.file/config (mock-config-with-setting "{{env config-file-bird-name}}") {:expand-templates? true})))))))
 
+(deftest ^:parallel keywordize-matches-environ-test
+  (testing "our copy of keywordize normalizes names exactly like environ"
+    (doseq [s ["FOO" "foo" "MY_PG2_PASSWORD" "MY_PG_2_PASSWORD" "my-pg2-password" "user.dir" "MyVar" "MB_DB_HOST"]]
+      (is (= (@#'environ.core/keywordize s)
+             (#'advanced-config.file/keywordize s))
+          s))))
+
+(deftest ^:parallel expand-template-env-var-with-digits-test
+  (testing "env var names with a digit next to a letter resolve to the key environ stores them under"
+    (binding [advanced-config.file/*env* (assoc @#'advanced-config.file/*env*
+                                                :my-pg2-password  "digit in word"
+                                                :my-pg-2-password "digit as segment")]
+      (are [template expected] (= (mock-config-with-setting expected)
+                                  (#'advanced-config.file/config (mock-config-with-setting template) {:expand-templates? true}))
+        "{{env MY_PG2_PASSWORD}}"  "digit in word"
+        "{{env my-pg2-password}}"  "digit in word"
+        "{{env MY_PG_2_PASSWORD}}" "digit as segment"))))
+
 (deftest ^:parallel expand-template-env-var-values-validation-test
   (testing "(config) should walk the config map and expand {{template}} forms"
     (testing "env var values"
@@ -192,15 +211,8 @@
           (#'advanced-config.file/config bad-config {:expand-templates? true})
           (catch Throwable e
             (letfn [(contains-password? [form]
-                      (let [seen-password? (atom false)]
-                        (walk/postwalk
-                         (fn [form]
-                           (when (and (string? form)
-                                      (str/includes? form "~~~SeCrEt123~~~"))
-                             (reset! seen-password? true))
-                           form)
-                         form)
-                        @seen-password?))]
+                      (match/match-one form
+                        (s :guard (and (string? s) (str/includes? s "~~~SeCrEt123~~~"))) true))]
               (is (not (contains-password? (ex-message e))))
               (is (not (contains-password? (ex-data e)))))))))))
 

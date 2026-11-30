@@ -371,7 +371,6 @@ export type DashboardCardQueryRequest = {
   dashcardId: DashCardId;
   cardId: CardId;
   dimension_override?: VisualizerDimensionOverride;
-  collection_preview?: boolean;
   ignore_cache?: boolean;
   parameters?: unknown[];
   // Sent in the request body (in addition to the path params above) when

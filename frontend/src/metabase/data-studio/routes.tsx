@@ -5,6 +5,7 @@ import {
   PLUGIN_DATA_APPS,
   PLUGIN_DEPENDENCIES,
   PLUGIN_LIBRARY,
+  PLUGIN_REMOTE_SYNC,
   PLUGIN_SCHEMA_VIEWER,
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
@@ -133,11 +134,6 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           ) : (
             <Route path="library" lazy={libraryUpsellPage} />
           )}
-          {PLUGIN_LIBRARY.isEnabled ? (
-            PLUGIN_LIBRARY.getDataStudioDashboardRoutes()
-          ) : (
-            <Route path="dashboards" lazy={libraryUpsellPage} />
-          )}
           {PLUGIN_DEPENDENCIES.isEnabled ? (
             <Route path="dependencies" lazy={dependenciesSectionLayout}>
               {PLUGIN_DEPENDENCIES.getDataStudioDependencyRoutes()}
@@ -153,6 +149,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
             <Route path="schema-viewer" lazy={schemaViewerUpsellPage} />
           )}
           <Route path="git-sync" lazy={gitSyncSectionLayout} />
+          {PLUGIN_REMOTE_SYNC.getDataStudioRoutes()}
 
           <Route path="*" element={<NotFound />} />
         </Route>

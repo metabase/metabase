@@ -54,7 +54,9 @@ describe("scenarios > visualizations > scalar", () => {
       });
 
     cy.findByTestId("scalar-value").realHover();
-    H.tooltip().should("contain.text", "≤ 1000").and("contain.text", "≥ 1000");
+    H.tooltip()
+      .should("contain.text", "≤ 1,000")
+      .and("contain.text", "≥ 1,000");
   });
 
   it("should render human readable numbers on every screen size (metabase#12629)", () => {
@@ -136,7 +138,7 @@ describe("scenarios > visualizations > scalar", () => {
               required: true,
               // @ts-expect-error the `TemplateTag` type allows only a single string default
               default: ["Doohickey", "Gizmo"],
-              dimension: ["field", PRODUCTS.CATEGORY, null],
+              "field-id": PRODUCTS.CATEGORY,
               "widget-type": "string/=",
             },
           },

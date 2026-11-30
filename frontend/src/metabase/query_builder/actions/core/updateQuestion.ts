@@ -1,5 +1,7 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import _ from "underscore";
 
+import { getVariableTemplateTags } from "metabase/querying/native";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
@@ -10,7 +12,6 @@ import type {
 } from "metabase/redux/store";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
 
 import { UPDATE_QUESTION, onCloseQuestionInfo } from "../../store/actions";
 import {
@@ -18,7 +19,9 @@ import {
   getQueryBuilderMode,
   getQuestion,
   getRawSeries,
+  getSummaryGeneratedExpressions,
 } from "../../store/selectors";
+import { reconcileSummaryFormulas } from "../../utils/summary-formulas";
 import { getAdHocQuestionWithVizSettings } from "../../utils/viz-settings";
 import { runQuestionQuery } from "../querying";
 import { setQueryBuilderMode } from "../ui";
@@ -49,14 +52,10 @@ function shouldTemplateTagEditorBeVisible({
   ).isNative;
 
   const previousTags = isCurrentQuestionNative
-    ? // Unjustified type cast. FIXME
-      (
-        currentQuestion.legacyNativeQuery() as NativeQuery
-      ).variableTemplateTags()
+    ? getVariableTemplateTags(currentQuestion.query())
     : [];
   const nextTags = isNewQuestionNative
-    ? // Unjustified type cast. FIXME
-      (newQuestion.legacyNativeQuery() as NativeQuery).variableTemplateTags()
+    ? getVariableTemplateTags(newQuestion.query())
     : [];
   if (nextTags.length > previousTags.length) {
     return true;
@@ -110,7 +109,9 @@ export const updateQuestion = (
     newQuestion = computedPivotQuestion.question;
 
     if (computedPivotQuestion.shouldRun !== null) {
-      run = computedPivotQuestion.shouldRun;
+      run =
+        computedPivotQuestion.shouldRun ||
+        (run && computedPivotQuestion.hasStaleResults);
     }
 
     const isNewQuestionNative = Lib.queryDisplayInfo(
@@ -127,6 +128,17 @@ export const updateQuestion = (
     }
 
     newQuestion = newQuestion.applyTemplateTagParameters();
+
+    const generatedExpressions = getSummaryGeneratedExpressions(getState());
+    const reconciledExpressions = reconcileSummaryFormulas(
+      newQuestion.query(),
+      generatedExpressions,
+    );
+    if (reconciledExpressions.length !== generatedExpressions.length) {
+      dispatch(
+        setUIControls({ summaryGeneratedExpressions: reconciledExpressions }),
+      );
+    }
 
     await dispatch({
       type: UPDATE_QUESTION,

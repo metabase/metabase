@@ -12,6 +12,8 @@
    [java-time.api :as t]
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
    [metabase.embedding-rest.api.common :as api.embed.common]
+   [metabase.embedding-rest.api.embed :as api.embed]
+   [metabase.embedding.util :as embedding.util]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.chain-filter-test :as chain-filer-test]
@@ -29,6 +31,7 @@
    [metabase.tiles.api-test :as tiles.api-test]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [metabase.util.random :as u.random]
    [toucan2.core :as t2])
   (:import
@@ -536,7 +539,7 @@
                                       :id           "_date_"
                                       :type         "dimension"
                                       :default      "Q1-2014"
-                                      :dimension    [:field (mt/id :checkins :date) nil]
+                                      :field-id     (mt/id :checkins :date)
                                       :widget-type  "date/quarter-year"}}}}})
 
 (deftest default-value-card-query-test
@@ -587,7 +590,7 @@
                                                         :display-name "Date"
                                                         :id           "_date_"
                                                         :type         "dimension"
-                                                        :dimension    [:field (mt/id :checkins :date) nil]
+                                                        :field-id     (mt/id :checkins :date)
                                                         :widget-type  "date/quarter-year"}}}}
    :enable_embedding true
    :embedding_params {:date :enabled}})
@@ -719,7 +722,7 @@
                                                                     :name         "category"
                                                                     :display-name "Category"
                                                                     :type         :dimension
-                                                                    :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))
+                                                                    :field-id     (mt/id :venues :category_id)
                                                                     :widget-type  :id}}))}]
           (is (= {:_CATEGORY_ [{:id                 (mt/id :venues :category_id)
                                 :table_id           (mt/id :venues)
@@ -772,25 +775,25 @@
                                                                     :name         "category"
                                                                     :display-name "Category"
                                                                     :type         :dimension
-                                                                    :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))
+                                                                    :field-id     (mt/id :venues :category_id)
                                                                     :widget-type  :id}
                                                         "id"       {:id           "_ID_"
                                                                     :name         "id"
                                                                     :display-name "ID"
                                                                     :type         :dimension
-                                                                    :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :id)))
+                                                                    :field-id     (mt/id :venues :id)
                                                                     :widget-type  :id}
                                                         "name"     {:id           "_NAME_"
                                                                     :name         "name"
                                                                     :display-name "Name"
                                                                     :type         :dimension
-                                                                    :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :name)))
+                                                                    :field-id     (mt/id :venues :name)
                                                                     :widget-type  :id}
                                                         "price"    {:id           "_PRICE_"
                                                                     :name         "price"
                                                                     :display-name "Price"
                                                                     :type         :dimension
-                                                                    :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :price)))
+                                                                    :field-id     (mt/id :venues :price)
                                                                     :widget-type  :id}}))}]
           (is (= {:_CATEGORY_ [{:id                 (mt/id :venues :category_id)
                                 :table_id           (mt/id :venues)
@@ -849,7 +852,7 @@
                                                          :name         "category"
                                                          :display-name "Category"
                                                          :type         :dimension
-                                                         :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))
+                                                         :field-id     (mt/id :venues :category_id)
                                                          :widget-type  :id}}))}
             dash-with (fn [status]
                         {:enable_embedding true
@@ -988,6 +991,42 @@
         ;; embed tests still assert via the deprecated helper; not yet migrated
         #_{:clj-kondo/ignore [:deprecated-var]}
         (test-query-results (client/client :get 202 (dashcard-url dashcard {} (dashcard->dash-eid dashcard))))))))
+
+(deftest embed-card-goal-values-measure-test
+  (testing "GET /api/embed/card/:token/goal-values resolves a measure goal source in the card's viz settings"
+    (with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Measure {measure-id :id} {:name       "Venue count"
+                                                      :table_id   (mt/id :venues)
+                                                      :definition (let [mp (mt/metadata-provider)]
+                                                                    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                        (lib/aggregate (lib/count))))}]
+        (with-temp-card [card {:enable_embedding       true
+                               :display                :scalar
+                               :visualization_settings
+                               {:scalar.segments [{:min   {:id measure-id :type "measure" :column "count"}
+                                                   :max   nil
+                                                   :color "red"}]}}]
+          (testing "the chart response carries no goal values"
+            (is (not (contains? (:data (client/client :get 202 (card-query-url card ""))) :referenced_entities))))
+          (is (=? {:status "completed" :data {:rows [[100]]}}
+                  (-> (client/client :get 202 (str (card-url card) "/goal-values"))
+                      (get-in [:measure measure-id])))))))))
+
+(deftest embed-dashcard-goal-values-test
+  (testing "GET /api/embed/dashboard/:token/dashcard/:id/card/:id/goal-values resolves the dynamic goal in the card's viz settings"
+    (with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+        (with-temp-dashcard [dashcard {:dash {:enable_embedding true}
+                                       :card {:display                :scalar
+                                              :visualization_settings
+                                              {:scalar.segments [{:min   {:id goal-id :type "card" :column "count"}
+                                                                  :max   nil
+                                                                  :color "red"}]}}}]
+          (testing "the chart response carries no goal values"
+            (is (not (contains? (:data (client/client :get 202 (dashcard-url dashcard))) :referenced_entities))))
+          (is (= [[1000]]
+                 (-> (client/client :get 202 (str (dashcard-url dashcard) "/goal-values"))
+                     (get-in [:card goal-id :data :rows])))))))))
 
 (deftest running-card-as-logged-in-user-does-not-set-last-used-param-values
   (testing "running the card does not set last used param values"
@@ -1211,7 +1250,7 @@
 (deftest remove-embedding-params
   (testing "parameters that are not in the `embedding-params` map at all should get removed by `enabled-params`"
     (is (= []
-           (#'api.embed.common/enabled-params [{:id "_FOO_", :type :category, :slug "foo"}] {})))))
+           (embedding.util/enabled-params [{:id "_FOO_", :type :category, :slug "foo"}] {})))))
 
 (deftest make-sure-that-multiline-series-word-as-expected---4768-
   (testing "make sure that multiline series word as expected (#4768)"
@@ -1254,6 +1293,27 @@
                        "/card/" (:card_id dashcard))]
           (is (some? (client/client-full-response :get url)))
           (is (<= 400 (:status (client/client-full-response :get url)) 499)))))))
+
+(deftest non-map-token-params-throw-400-without-schema-validation-test
+  (testing "with input schema validation off, as in prod, a non-map signed :params throws a 400 with a message"
+    (with-embedding-enabled-and-new-secret-key!
+      (with-temp-dashcard [dashcard {:dash {:enable_embedding true}}]
+        (t2/update! :model/Card :id (:card_id dashcard) {:enable_embedding true})
+        (letfn [(thrown [thunk]
+                  (try
+                    (mu/disable-enforcement (thunk))
+                    nil
+                    (catch clojure.lang.ExceptionInfo e
+                      {:message (ex-message e), :status-code (:status-code (ex-data e))})))]
+          (testing "dashcard routes"
+            (is (= {:message "Token params must be a map.", :status-code 400}
+                   (thrown #(#'api.embed/resolve-dashcard-context
+                             (sign {:resource {:dashboard (:dashboard_id dashcard)} :params []})
+                             (u/the-id dashcard) (:card_id dashcard) {})))))
+          (testing "card routes"
+            (is (= {:message "Token params must be a map.", :status-code 400}
+                   (thrown #(#'api.embed/resolve-card-context
+                             (card-token (:card_id dashcard) {:params []}) {}))))))))))
 
 ;;; ------------------------------- GET /api/embed/card/:token/params/:param/values --------------------------------
 
@@ -1348,19 +1408,19 @@
                                                :display-name "Price"
                                                :type         :dimension
                                                :widget-type  :number/=
-                                               :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :price)))}
+                                               :field-id     (mt/id :venues :price)}
                                       "cat"   {:id           "c1"
                                                :name         "cat"
                                                :display-name "Cat"
                                                :type         :dimension
                                                :widget-type  :number/=
-                                               :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))}
+                                               :field-id     (mt/id :venues :category_id)}
                                       "name"  {:id           "n1"
                                                :name         "name"
                                                :display-name "Name"
                                                :type         :dimension
                                                :widget-type  :string/=
-                                               :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :name)))}}))
+                                               :field-id     (mt/id :venues :name)}}))
                                :parameters [{:id "p1" :type :number/= :slug "price" :name "Price"
                                              :target [:dimension [:template-tag "price"]]}
                                             {:id "c1" :type :number/= :slug "cat" :name "Cat"
@@ -1399,13 +1459,13 @@
                                                :display-name "Price"
                                                :type         :dimension
                                                :widget-type  :number/=
-                                               :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :price)))}
+                                               :field-id     (mt/id :venues :price)}
                                       "cat"   {:id           "c1"
                                                :name         "cat"
                                                :display-name "Cat"
                                                :type         :dimension
                                                :widget-type  :number/=
-                                               :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))}}))
+                                               :field-id     (mt/id :venues :category_id)}}))
                                :parameters [{:id "p1" :type :number/= :slug "price_v2" :name "Price"
                                              :target [:dimension [:template-tag "price"]]}
                                             {:id "c1" :type :number/= :slug "cat" :name "Cat"
@@ -1433,13 +1493,13 @@
                                                                 :display-name "Total"
                                                                 :type         :dimension
                                                                 :widget-type  :number/>=
-                                                                :dimension    [:field (mt/id :orders :total) nil]}
+                                                                :field-id     (mt/id :orders :total)}
                                                        "state" {:id           "s1"
                                                                 :name         "state"
                                                                 :display-name "State"
                                                                 :type         :dimension
                                                                 :widget-type  :string/=
-                                                                :dimension    [:field (mt/id :people :state) nil]}}}}}]
+                                                                :field-id     (mt/id :people :state)}}}}}]
         (let [token (card-token card {:params {:total []}})]
           (is (seq (:values (client/client :get 200 (format "embed/card/%s/params/s1/values" token))))))))))
 
@@ -1891,7 +1951,7 @@
                                                                                                  :name         "NAME"
                                                                                                  :display-name "Name"
                                                                                                  :type         :dimension
-                                                                                                 :dimension    [:field (mt/id :people :name) nil]
+                                                                                                 :field-id     (mt/id :people :name)
                                                                                                  :widget-type  :string/=
                                                                                                  :default      nil}}})
                                                             :enable_embedding true
@@ -2205,13 +2265,13 @@
                                                                             :name         "NAME"
                                                                             :display_name "Name"
                                                                             :type         :dimension
-                                                                            :dimension    [:field (mt/id :venues :name) nil]
+                                                                            :field-id     (mt/id :venues :name)
                                                                             :required     true}
                                                                     "PRICE" {:id           param-not-enabled
                                                                              :name         "PRICE"
                                                                              :display_name "Price"
                                                                              :type         :dimension
-                                                                             :dimension    [:field (mt/id :venues :price) nil]
+                                                                             :field-id     (mt/id :venues :price)
                                                                              :required     true}}}}
                                         :name       "native card with field filter"
                                         :parameters [{:id     param-field-values
@@ -2235,7 +2295,7 @@
                                                                          :name         "ID"
                                                                          :display_name "Id"
                                                                          :type         :dimension
-                                                                         :dimension    [:field (mt/id :people :id) nil]
+                                                                         :field-id     (mt/id :people :id)
                                                                          :required     true}}}}
                                        :name       "native card with named field filter"
                                        :parameters [{:id     param-labeled-field-values

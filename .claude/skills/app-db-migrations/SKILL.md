@@ -120,8 +120,8 @@ Custom migrations are append-only, must be idempotent and resumable, and must ba
 lock on a large table for the whole run. They run inside a transaction and must use table names, never `:model/*` or
 other application code: that code changes after the migration ships and breaks it (some older migrations use
 `:model/*`; don't copy them). Decrypt encrypted columns such as `metabase_database.details` and `setting.value`
-before reading them. The `metabase.app-db.*` module, custom migrations included, is exempt from the `<module>.db`
-rule.
+before reading them. Custom migrations are exempt from the `<module>.db` rule; the rest of the `app-db` module
+runs its queries in `metabase.app-db.db`.
 
 ## Testing a migration
 
@@ -143,6 +143,15 @@ change touches DDL or JSON columns. On H2, in a fresh JVM:
 ```sh
 MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
 ```
+
+## The app DB snapshot
+
+Test app DBs, and migration tests that start after the snapshot boundary, load a checked-in dump of a migrated app DB
+from `test_resources/app_db_snapshots/` instead of replaying the whole changelog. A new changeset needs no extra step,
+since it runs after the snapshot loads wherever it sits in the changelog, before the boundary included. Editing a
+changeset, or the code of a custom migration, that the snapshot already records changes what the snapshot should
+hold, and the drift test in `metabase.app-db.snapshot-test` then fails. Regenerating and moving the boundary are
+described in the namespace docstring of `metabase.app-db.snapshot-test-util.generate`.
 
 ## Running and rolling back in development
 
