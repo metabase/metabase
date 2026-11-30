@@ -578,3 +578,19 @@
               (notification/notify-advisory! advisory))
             (is (= [:channel/email] @sent)))))
       (is (some? (:last_notified_at (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))
+
+(deftest email-addresses-test
+  (testing "resolves users, group members and raw addresses to email addresses"
+    (mt/with-temp [:model/User {inactive-id :id} {:email "gone@example.com", :is_active false}]
+      (mt/with-dynamic-fn-redefs [settings/security-center-email-recipients
+                                  (constantly [{:type :notification-recipient/user, :user_id (mt/user->id :rasta)}
+                                               {:type :notification-recipient/user, :user_id inactive-id}
+                                               {:type :notification-recipient/raw-value, :details {:value "sec@example.com"}}
+                                               {:type :notification-recipient/raw-value, :details {:value "not an email"}}
+                                               (admin-group-recipient)])]
+        (let [addresses (notification/email-addresses)]
+          (is (contains? addresses "rasta@metabase.com"))
+          (is (contains? addresses "sec@example.com"))
+          (is (contains? addresses "crowberto@metabase.com"))
+          (is (not (contains? addresses "gone@example.com")))
+          (is (not (contains? addresses "not an email"))))))))

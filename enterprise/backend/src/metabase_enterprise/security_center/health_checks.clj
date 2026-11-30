@@ -10,6 +10,7 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.security-center.db :as security-center.db]
+   [metabase-enterprise.security-center.notification-channels :as notification-channels]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.config.core :as config]
@@ -328,6 +329,19 @@
    :applicable?       (constantly true)
    :run               supported-version-items})
 
+(def ^:private notification-channels
+  {:id                :notification-channels
+   :severity          :high
+   :title             (deferred-tru "Security Center notifications should be delivered")
+   :description       (deferred-tru "If no email or Slack notification gets through, nobody hears about new advisories.")
+   :remediation       (deferred-tru "Set up email or Slack for Security Center notifications, and fix the settings of any channel that fails.")
+   :docs-page         "installation-and-operation/security-center"
+   :docs-anchor       "get-notified-about-security-issues"
+   :requires-restart? false
+   :applicable?       (constantly true)
+   :refresh           #(notification-channels/refresh (stored-result :notification-channels))
+   :run               #(notification-channels/items (stored-result :notification-channels))})
+
 ;;; The registry
 
 (def ^:private checks
@@ -343,6 +357,7 @@
     :scim-provisioning         scim-provisioning
     :mfa-required              mfa-required
     :all-users-permissions     all-users-permissions
+    :notification-channels     notification-channels
     :supported-version         supported-version}))
 
 (defn all-checks

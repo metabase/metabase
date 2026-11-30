@@ -69,6 +69,22 @@
                               :details {:value admin-email}})
       configured)))
 
+(defn email-addresses
+  "The email addresses that advisory notifications go to with the saved settings, as the email channel resolves them."
+  []
+  (into #{}
+        (comp (mapcat (fn [{:keys [type user permissions_group details]}]
+                        (case type
+                          :notification-recipient/user      (when (not= :api-key (:type user))
+                                                              [(:email user)])
+                          :notification-recipient/group     (->> (:members permissions_group)
+                                                                 (remove #(= :api-key (:type %)))
+                                                                 (map :email))
+                          :notification-recipient/raw-value [(:value details)]
+                          nil)))
+              (filter u/email?))
+        (compute-email-recipients (settings/security-center-email-recipients))))
+
 (defn- compute-slack-recipients
   "Resolve Slack recipient from the given channel name.
    Returns a vector with a single raw-value recipient, or nil if Slack is not configured."
