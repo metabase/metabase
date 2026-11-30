@@ -770,9 +770,9 @@
         (unhide!)
         (serialization/load :model/Table [extracted])
         (is (= :hidden (layer))))
-      (testing "import of older export with visibility_type hides unhidden table"
+      (testing "import ignores visibility_type of export"
         (unhide!)
-        (serialization/load :model/Table [(assoc extracted :visibility_type "hidden")])
+        (serialization/load :model/Table [(assoc extracted :visibility_type "cruft")])
         (is (= :hidden (layer)))))))
 
 (deftest curation-column-defaults-test
