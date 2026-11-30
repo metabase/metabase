@@ -48,7 +48,7 @@ import { setup, waitForQueryToFinish } from "./test-utils";
 // jsdom gets no class names from CSS modules. Every class name here is its key,
 // so a test can see the row the data grid marks as the open one.
 jest.mock(
-  "metabase/data-grid/components/DataGridRow/DataGridRow.module.css",
+  "metabase/data-grid/components/DataGrid/DataGrid.module.css",
   () =>
     new Proxy(
       {},
