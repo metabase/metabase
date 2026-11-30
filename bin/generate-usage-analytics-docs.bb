@@ -53,10 +53,12 @@
 (def ^:private default-topic-prefixes
   "For each audited model whose spec has no `:topics` (and no `:parent`), the prefix of the
    `:event/<prefix>-create|update|delete` lifecycle events its write functions publish. Without
-   `:topics`, the audit log stores each write under the name of its event. Hardcoded because the
-   event name is not derivable from the model name; see [[default-spec-topics]], which throws when
-   a model is missing here or its events no longer appear in code, and [[audit-spec-topics]],
-   which throws when an entry is no longer used."
+   `:topics`, the audit log stores each write under the name of its event. A value is the prefix,
+   for a model that publishes all three events, or `{:prefix \"x\" :ops #{\"create\" \"update\"}}`
+   for a model that publishes only some. Hardcoded because the event name is not derivable from
+   the model name; see [[default-spec-topics]], which throws when a model is missing here or its
+   events no longer appear in code, [[audit-spec-topics]], which throws when an entry is no longer
+   used, and [[check-prefixed-events!]], which throws on other events with the same prefix."
   {:model/CardTest        "card-test"
    :model/CustomVizPlugin "custom-viz-plugin"
    :model/Database        "database"
@@ -67,6 +69,15 @@
    :model/SegmentTest     "segment-test"
    :model/TestSuite       "test-suite"
    :model/TransformTest   "transform-test"})
+
+(def ^:private unaudited-events
+  "Events whose names start with a prefix in [[default-topic-prefixes]] but that the audit log
+   does not record: no `derive!` in the audit-log event file and no audit spec names them. Listed
+   so that [[check-prefixed-events!]] can throw on any other such event, which can carry rows of
+   the model under a topic that this generator does not know."
+  #{"database-router-create" "database-router-delete" "database-router-update"
+    ;; The :topics of PermissionsGroupMembership leave out :update, so an update records nothing.
+    "group-membership-update"})
 
 (def ^:private content-card-types
   "Values from report_card.type yielded by the `type AS entity_type` UNION
@@ -230,10 +241,14 @@
         libspecs (for [clause (rest ns-form)
                        :when  (and (seq? clause) (= :require (first clause)))
                        spec   (rest clause)
-                       :when  (vector? spec)
-                       :let   [[ns-sym & opts] spec]]
+                       :let   [[ns-sym & opts] (if (symbol? spec) [spec] spec)]
+                       ;; Skip prefix lists such as `[metabase.foo bar [baz :as b]]`.
+                       :when  (and (symbol? ns-sym)
+                                   (even? (count opts))
+                                   (every? keyword? (take-nth 2 opts)))]
                    [ns-sym (apply hash-map opts)])]
     {:ns      (second ns-form)
+     :required (set (map first libspecs))
      :aliases (into {} (for [[ns-sym opts] libspecs
                              alias         (keep opts [:as :as-alias])]
                          [alias ns-sym]))
@@ -245,10 +260,10 @@
 (defn- resolve-ns
   "The namespace that `sym`, as written in a file with `ctx` (see [[ns-context]]), belongs to, or
    nil when its alias is unknown."
-  [{:keys [ns aliases refers]} sym]
+  [{:keys [ns aliases refers required]} sym]
   (if-let [qualifier (some-> (namespace sym) symbol)]
     (or (get aliases qualifier)
-        (when (some #{qualifier} (vals aliases)) qualifier))
+        (when (or (contains? required qualifier) (= qualifier ns)) qualifier))
     (get refers sym ns)))
 
 (defn- ns-file
@@ -266,8 +281,8 @@
    fn that changes shape fails loudly instead of dropping topics."
   [form]
   (cond
-    (keyword? form) #{form}
-    (nil? form)     #{}
+    (keyword? form)       #{form}
+    (or (nil? form) (false? form)) #{}
     (and (seq? form) ('#{if if-not if-let if-some} (first form)))
     (into (tail-topics (nth form 2 nil)) (tail-topics (nth form 3 nil)))
 
@@ -276,6 +291,21 @@
 
     (and (seq? form) (= 'cond (first form)))
     (into #{} (mapcat tail-topics) (take-nth 2 (drop 2 form)))
+
+    (and (seq? form) (= 'or (first form)))
+    (into #{} (mapcat tail-topics) (rest form))
+
+    ;; (case expr test result ... default?): the results, then the default.
+    (and (seq? form) (= 'case (first form)))
+    (let [clauses (drop 2 form)]
+      (into #{} (mapcat tail-topics) (concat (take-nth 2 (rest clauses))
+                                             (when (odd? (count clauses)) [(last clauses)]))))
+
+    ;; (condp pred expr test result ... default?); `:>>` passes the test result to a fn.
+    (and (seq? form) (= 'condp (first form)) (not (some #{:>>} form)))
+    (let [clauses (drop 3 form)]
+      (into #{} (mapcat tail-topics) (concat (take-nth 2 (rest clauses))
+                                             (when (odd? (count clauses)) [(last clauses)]))))
 
     :else
     (throw (ex-info (str "Cannot tell which topics this form returns: " (pr-str form))
@@ -305,13 +335,23 @@
        (str/join " ")))
 
 (def ^:private spec-defmethod-re
-  "Matches the head of a `(defmethod <ns>/spec :model/X` form. Group 1 is the model name."
-  #"\(defmethod\s+(?:[a-zA-Z0-9.-]+/)?spec\s+:model/([A-Za-z0-9.-]+)")
+  "Matches the head of a `(defmethod <ns>/spec :model/X` form. Group 1 is the namespace or alias,
+   if any, and group 2 is the model name."
+  #"\(defmethod\s+(?:([a-zA-Z0-9.-]+)/)?spec\s+:model/([A-Za-z0-9.-]+)")
+
+(defn- audit-spec-sym?
+  "True when the `spec` symbol `sym`, as written in a file with `ctx`, can be the audit spec
+   multimethod: it resolves to [[audit-spec-namespaces]], or it does not resolve. The second case
+   keeps a spec with an unknown alias in the checks of [[file-spec-forms]], which then throw."
+  [ctx sym]
+  (let [ns-sym (resolve-ns ctx sym)]
+    (or (nil? ns-sym) (contains? audit-spec-namespaces ns-sym))))
 
 (defn- file-spec-forms
   "The audit specs in the file `path`, as `{:model :spec :path :ctx}`. Throws when a `spec`
    defmethod on a model has a namespace that cannot be resolved, or when [[spec-defmethod-re]]
-   finds a model that parsing does not, so that no spec drops out quietly."
+   finds an audit spec that parsing does not, so that no spec drops out quietly. Specs of other
+   multimethods, such as `serialization/spec`, are left out before the checks."
   [path text]
   (let [forms     (parse-forms path)
         ctx       (ns-context forms)
@@ -321,9 +361,12 @@
                                     (symbol? (second form))
                                     (= "spec" (name (second form)))
                                     (keyword? (nth form 2 nil))
-                                    (= "model" (namespace (nth form 2))))]
+                                    (= "model" (namespace (nth form 2)))
+                                    (audit-spec-sym? ctx (second form)))]
                      form)
-        grepped   (set (map #(keyword "model" (second %)) (re-seq spec-defmethod-re (code-only text))))
+        grepped   (set (for [[_ qualifier model] (re-seq spec-defmethod-re (code-only text))
+                             :when (audit-spec-sym? ctx (symbol qualifier "spec"))]
+                         (keyword "model" model)))
         parsed    (set (map #(nth % 2) defmethods))]
     (when (not= grepped parsed)
       (throw (ex-info (str "Text and parsed `spec` defmethods differ in " path)
@@ -357,27 +400,58 @@
    assumes that the model's rows come only through `:event/<prefix>-create|update|delete`. A row
    that another event carries is stored under that event's name, which this list does not have."
   [all-source model]
-  (let [prefix (or (get default-topic-prefixes model)
-                   (throw (ex-info (str "Audit spec of " model " has no :topics. Add the prefix of its"
-                                        " lifecycle events to default-topic-prefixes.")
-                                   {:model model})))]
-    (for [op ["create" "update" "delete"]
+  (let [entry            (or (get default-topic-prefixes model)
+                             (throw (ex-info (str "Audit spec of " model " has no :topics. Add the prefix of its"
+                                                  " lifecycle events to default-topic-prefixes.")
+                                             {:model model})))
+        {:keys [prefix ops]} (if (string? entry) {:prefix entry} entry)]
+    (for [op (sort (or ops #{"create" "update" "delete"}))
           :let [topic (str prefix "-" op)]]
       (if (re-find (re-pattern (str ":event/" topic "(?![A-Za-z0-9*+!?<>=_/-])")) all-source)
         (keyword topic)
-        (throw (ex-info (str "No :event/" topic " in source for " model
-                             "; update default-topic-prefixes.")
+        (throw (ex-info (str "No :event/" topic " in source for " model ". If " model " no longer"
+                             " publishes it, give its entry in default-topic-prefixes as"
+                             " {:prefix \"" prefix "\" :ops #{...}} without \"" op "\".")
                         {:model model :topic topic}))))))
+
+(defn- prefix-of
+  "The event prefix of an entry in [[default-topic-prefixes]]."
+  [entry]
+  (if (string? entry) entry (:prefix entry)))
+
+(defn- check-prefixed-events!
+  "Throws when the code in `all-source` has an `:event/<prefix>-...` keyword, for a prefix in
+   [[default-topic-prefixes]], that is not in `topics` (every topic found before renames and
+   exclusions) or [[unaudited-events]]. Such an event can carry rows of a model without `:topics`
+   to the audit log under a topic that [[default-spec-topics]] does not give."
+  [all-source topics]
+  (let [known   (into (set topics) unaudited-events)
+        unknown (sort (distinct (for [entry (vals default-topic-prefixes)
+                                      [_ topic] (re-seq (re-pattern (str ":event/(" (prefix-of entry)
+                                                                         "-[a-z0-9-]*[a-z0-9])"))
+                                                        all-source)
+                                      :when (not (contains? known topic))]
+                                  topic)))]
+    (when (seq unknown)
+      (throw (ex-info (str "Events with the prefix of a model without :topics, not known to the audit"
+                           " log topics: " (str/join ", " unknown) ". If the audit log records one,"
+                           " add it to default-topic-prefixes (as an op) or derive it; if not, add"
+                           " it to unaudited-events.")
+                      {:events (vec unknown)})))))
+
+(defn- event-source
+  "The code, without strings and comments, of every file under `source-dirs` that names an event."
+  [source-dirs]
+  (str/join "\n" (for [dir source-dirs, p (fs/glob dir "**.{clj,cljc}")
+                       :let [text (slurp (str p))]
+                       :when (str/includes? text ":event/")]
+                   (code-only text))))
 
 (defn- audit-spec-topics
   "The topics that the audit specs of models record: their `:topics` (keywords, or the keywords
    their topic fns return), their `:moments`, or the default lifecycle-event names."
-  [source-dirs]
+  [source-dirs all-source]
   (let [specs      (spec-forms source-dirs)
-        all-source (delay (str/join "\n" (for [dir source-dirs, p (fs/glob dir "**.{clj,cljc}")
-                                               :let [text (slurp (str p))]
-                                               :when (str/includes? text ":event/")]
-                                           (code-only text))))
         ;; An entry is used only by a spec that has neither `:topics` nor `:parent`.
         used       (set (for [{:keys [model spec]} specs
                               :when (not (or (contains? spec :topics) (:parent spec)))]
@@ -408,7 +482,7 @@
                                 (vals (:topics spec)))
 
                         :else
-                        (default-spec-topics @all-source model))
+                        (default-spec-topics all-source model))
                       (map :topic (:moments spec)))]
            (if (keyword? topic)
              (name topic)
@@ -420,11 +494,14 @@
    specs of models, then apply the v_audit_log SQL view's rename and exclusion rules so the list
    matches what users see in the analytics model."
   [{:keys [audit-log-events source-dirs]}]
-  (->> (concat (derived-event-topics audit-log-events)
-               (audit-spec-topics source-dirs))
-       (remove audit-topic-exclusions)
-       (map #(get audit-topic-renames % %))
-       (sorted-values "audit log topics")))
+  (let [all-source (event-source source-dirs)
+        topics     (concat (derived-event-topics audit-log-events)
+                           (audit-spec-topics source-dirs all-source))]
+    (check-prefixed-events! all-source topics)
+    (->> topics
+         (remove audit-topic-exclusions)
+         (map #(get audit-topic-renames % %))
+         (sorted-values "audit log topics"))))
 
 (defn- content-entity-types
   "Pull `'X' AS entity_type` literals from the latest mysql-content.sql view,
