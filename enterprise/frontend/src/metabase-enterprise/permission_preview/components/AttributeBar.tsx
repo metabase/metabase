@@ -2,6 +2,7 @@ import { useState } from "react";
 import { t } from "ttag";
 
 import {
+  skipToken,
   useGetGroupPermissionsGraphQuery,
   useListDatabasesQuery,
   useListGroupTableAccessPoliciesQuery,
@@ -17,38 +18,52 @@ import {
   UnstyledButton,
 } from "metabase/ui";
 import { useListImpersonationsQuery } from "metabase-enterprise/api";
-import type { GroupId, GroupPermissions } from "metabase-types/api";
+import type { GroupInfo, GroupPermissions } from "metabase-types/api";
 
 import {
   type GroupAttribute,
   getGroupAttributes,
   getUseDescription,
 } from "../utils/group-attributes";
+import { useMagicGroup } from "../utils/use-magic-group";
 
 import S from "./AttributeBar.module.css";
 
 interface AttributeBarProps {
-  groupId: GroupId;
+  group: GroupInfo;
   values: Record<string, string>;
   /** Called with an empty `value` for "No value" */
   onApply: (name: string, value: string) => void;
 }
 
-/** The user attributes a group's rules read, each with the value the preview uses. */
-export function AttributeBar({ groupId, values, onApply }: AttributeBarProps) {
+/**
+ * The user attributes read by the rules of the groups a group's stand-in is in,
+ * each with the value the preview uses.
+ */
+export function AttributeBar({ group, values, onApply }: AttributeBarProps) {
+  const magicGroup = useMagicGroup(group);
+  // the endpoint lists every group's policies even when asked for one group
   const { data: policies = [] } = useListGroupTableAccessPoliciesQuery({
-    group_id: groupId,
+    group_id: group.id,
   });
   const { data: impersonations = [] } = useListImpersonationsQuery();
   const { data: databases } = useListDatabasesQuery({ include: "tables" });
-  const { data: graph } = useGetGroupPermissionsGraphQuery(groupId);
+  const { data: graph } = useGetGroupPermissionsGraphQuery(group.id);
+  const { data: magicGraph } = useGetGroupPermissionsGraphQuery(
+    magicGroup?.id ?? skipToken,
+  );
 
   const attributes = getGroupAttributes({
-    groupId,
+    groupIds: new Set([group.id, magicGroup?.id ?? group.id]),
     policies,
     impersonations,
     databases: databases?.data ?? [],
-    viewableDatabaseIds: getViewableDatabaseIds(graph?.groups[groupId]),
+    viewableDatabaseIds: new Set([
+      ...getViewableDatabaseIds(graph?.groups[group.id]),
+      ...(magicGroup
+        ? getViewableDatabaseIds(magicGraph?.groups[magicGroup.id])
+        : []),
+    ]),
   });
 
   if (attributes.length === 0) {
