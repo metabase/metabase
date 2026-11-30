@@ -14,16 +14,23 @@
   That backfill only works while every changeset up to the boundary has a `vNN.` id, so a boundary past the first
   version-less changeset needs the snapshot to carry its version rows instead.
 
-  The test classpath holds the version metadata and SHA256SUMS. CI publishes the SQL in S3.
+  The test classpath holds SHA256SUMS and a `meta.edn` for each version, under `app_db_snapshots/<version>/`:
+
+    :through-changeset-id  the boundary, set by a person
+    :executed-at           the date of the boundary changeset, set by a person
+    :generated-at          when CI generated the SQL, set by the Publish App DB Snapshots workflow
+
+  CI publishes the SQL in S3. Tests use only versions with a `:generated-at`.
   [[snapshot-file]] fetches the pinned SQL on first use into a per-user cache that every worktree shares.
-  Without network, tests that would load a snapshot migrate from scratch instead.
+  When a fetch fails, it logs why, and tests that would load that snapshot migrate from scratch instead.
 
   There is one file per [[flavor]], which is a dialect rather than a driver: MariaDB has two because the schema its
   migrations produce depends on a server setting.
 
   Each `.sql` file is a list of statements separated by lines containing exactly [[statement-separator]].
   Nothing else about the file is parsed, so [[load-snapshot!]] cannot be broken by semicolons inside string literals.
-  The files are written by [[metabase.app-db.snapshot-test-util.generate/generate!]].
+  The files are written by [[metabase.app-db.snapshot-test-util.generate/generate!]]. See that namespace for how to
+  add a snapshot or move its boundary.
 
   Changesets keep arriving before the boundary after a snapshot is cut: backports to older majors, per-feature files
   dated before it, and ids that move.

@@ -4,7 +4,7 @@
   A snapshot stands in for every changeset up to its boundary, so it is only safe while loading it and migrating the
   rest produces the same DB as migrating the whole changelog from scratch.
   That is what these tests check, and it is what breaks if someone edits a changeset at or below the boundary without
-  regenerating the snapshot.
+  regenerating the snapshot (see [[metabase.app-db.snapshot-test-util.generate]]).
 
   The comparison always runs on H2, where a full replay takes seconds, so drift Liquibase cannot see, such as an edit
   to a custom migration's code, is caught on every backend run.

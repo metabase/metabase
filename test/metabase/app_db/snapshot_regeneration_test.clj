@@ -136,7 +136,9 @@
             (let [{:keys [content]} (generate/dump-snapshot! flavor version)]
               (is (nil? (first-difference (comparable-statements (slurp pinned) flavor)
                                           (comparable-statements content flavor)))
-                  (format "Regenerating the %s %s snapshot would change it." version (name flavor))))))))))
+                  (format (str "Regenerating the %s %s snapshot would change it. To publish the new file, remove "
+                               ":generated-at from its meta.edn, or run the Publish App DB Snapshots workflow with all.")
+                          version (name flavor))))))))))
 
 (deftest single-row-inserts-test
   (are [statement expected] (= expected (single-row-inserts statement))
