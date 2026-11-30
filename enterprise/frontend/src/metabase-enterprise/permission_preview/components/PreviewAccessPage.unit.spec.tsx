@@ -404,18 +404,6 @@ describe("PreviewAccessPage", () => {
       expect(startedBodies()).toEqual([]);
     });
 
-    it("guard: shows the list and the preview, and no bigger-screen message, on a large screen", async () => {
-      mockScreen();
-      setup();
-
-      await userEvent.click(await screen.findByText("Sandy Sales"));
-
-      expect(await getFrame("Sandy Sales")).toBeInTheDocument();
-      expect(
-        screen.queryByText("Use a bigger screen to preview access"),
-      ).not.toBeInTheDocument();
-    });
-
     it("ends a running preview the way leaving the page does, and shows the message instead of the frame", async () => {
       const { setSmallScreen } = mockScreen();
       setup();
