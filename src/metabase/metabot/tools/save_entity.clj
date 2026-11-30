@@ -13,7 +13,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
    [metabase.metabot.agent.streaming :as streaming]
@@ -25,7 +24,6 @@
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]
-   [metabase.metabot.tools.sql.common :as sql.common]
    [metabase.queries.models.card :as queries.card]
    [metabase.query-permissions.core :as query-perms]
    [metabase.util.i18n :refer [tru]]
@@ -166,13 +164,6 @@
   "Require permission to run `dataset-query`, an MBQL 5 query.
   A permission refusal ends the turn; invalid query content can be corrected by the agent."
   [dataset-query]
-  ;; SQL whose variable has no value cannot be preprocessed, and the check below then asks for no more than
-  ;; query-builder access. So SQL needs its own check.
-  (when (and (lib/any-native-stage? dataset-query)
-             (not (sql.common/native-query-access? (:database dataset-query))))
-    (tools/unrecoverable!
-     ::no-query-permission
-     {:user-message (tru "You can''t save this chart because you don''t have permission to run its query.")}))
   (try
     (query-perms/check-run-permissions-for-queries [dataset-query])
     (catch clojure.lang.ExceptionInfo e
