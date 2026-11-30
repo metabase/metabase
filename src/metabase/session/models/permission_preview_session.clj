@@ -82,17 +82,28 @@
                       (session.db/tenant-active? tenant-id))
                  400 (tru "This user''s tenant can''t sign in, so they can''t be previewed.")))))
 
+(defn- check-stand-in
+  "Throw a 404 when there is no User with `user-id`, and a 400 unless it is the stand-in user of a group preview."
+  [user-id]
+  (api/check (= :permission-preview (:type (api/check-404 (session.db/previewable-user user-id))))
+             400 (tru "Only a stand-in user can be previewed this way.")))
+
 (mu/defn start-preview! :- [:map {:closed true}
                             [:id         ms/PositiveInt]
                             [:token      :string]
                             [:expires_at ms/TemporalInstant]]
   "Start a preview as the User `user-id` for the admin `admin-user-id`, whose live Session has the hashed key
-  `admin-session-key-hash`, publish the audit event, and return it with its token, which is shown only here."
-  [{:keys [user-id admin-user-id admin-session-key-hash]} :- [:map {:closed true}
-                                                              [:user-id                ::lib.schema.id/user]
-                                                              [:admin-user-id          ::lib.schema.id/user]
-                                                              [:admin-session-key-hash :string]]]
-  (check-previewable-user user-id)
+  `admin-session-key-hash`, publish the audit event, and return it with its token, which is shown only here. With
+  `group-id` the User must be the stand-in user of that group's preview, and the event names the group; without it the
+  User must be a person."
+  [{:keys [user-id group-id admin-user-id admin-session-key-hash]} :- [:map {:closed true}
+                                                                       [:user-id                ::lib.schema.id/user]
+                                                                       [:group-id               {:optional true} ms/PositiveInt]
+                                                                       [:admin-user-id          ::lib.schema.id/user]
+                                                                       [:admin-session-key-hash :string]]]
+  (if group-id
+    (check-stand-in user-id)
+    (check-previewable-user user-id))
   (let [admin-session-id (api/check-404 (session.db/live-session-id admin-session-key-hash
                                                                     (session.query/liveness-params)))
         token            (generate-token)
@@ -103,7 +114,9 @@
                                                                 :admin_session_id admin-session-id
                                                                 :expires_at       expires-at}])]
     (events/publish-event! :event/permission-preview-start
-                           {:user-id admin-user-id, :model :model/User, :model-id user-id})
+                           {:user-id  admin-user-id
+                            :model    (if group-id :model/PermissionsGroup :model/User)
+                            :model-id (or group-id user-id)})
     {:id id, :token token, :expires_at expires-at}))
 
 (mu/defn end-preview! :- ms/IntGreaterThanOrEqualToZero
