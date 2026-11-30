@@ -215,3 +215,68 @@
   "The id, active flag, last login, and tenant id of the User with `user-id`, or nil."
   [user-id :- ::lib.schema.id/user]
   (t2/select-one [:model/User :id :is_active :last_login :tenant_id] :id user-id))
+
+;;; ------------------------------------------------- Permission previews --------------------------------------------
+
+(mu/defn live-session-id :- [:maybe :string]
+  "The id of the live Session with `key-hashed`, or nil."
+  [key-hashed :- :string
+   liveness   :- ::session.schema/liveness-params]
+  (:id (t2/query-one (merge (session.query/session-from-and-joins)
+                            {:select [:session.id]
+                             :where  (into [:and [:= :session.key_hashed key-hashed]]
+                                           (session.query/live-session-conditions liveness))
+                             :limit  [:inline 1]}))))
+
+(mu/defn previewable-user
+  "The facts about the User with `user-id` that decide whether an admin may preview as them, or nil."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-one [:model/User :id :is_active :is_superuser :type :tenant_id] :id user-id))
+
+(mu/defn tenant-active? :- :boolean
+  "Whether the Tenant with `tenant-id` is active."
+  [tenant-id :- ms/PositiveInt]
+  (boolean (t2/select-one-fn :is_active :tenant :id tenant-id)))
+
+(mu/defn admin-permission-preview-session-ids :- [:sequential ms/PositiveInt]
+  "The ids among `ids` of the previews that the admin with `admin-user-id` started."
+  [ids           :- [:sequential ms/PositiveInt]
+   admin-user-id :- ::lib.schema.id/user]
+  (mdb/select-batched #(t2/select-pks-vec :model/PermissionPreviewSession
+                                          :id [:in %]
+                                          :admin_user_id admin-user-id)
+                      ids))
+
+(mu/defn permission-preview-user-info
+  "The person and the admin of the preview with `token-hash`, or nil when there is none, it has expired, its person is
+  no longer an active user who isn't an admin (or a tenant user who can sign in), its admin's Session is no longer
+  live, or its admin is no longer an admin. The person's fields are the ones a Session's lookup returns, and
+  `:previewing-admin-id` is the admin."
+  [token-hash :- :string
+   liveness   :- ::session.schema/liveness-params]
+  (let [now [:current-timestamp]]
+    (t2/query-one
+     {:select    [[:person.id :metabase-user-id]
+                  [:person.is_superuser :is-superuser?]
+                  [:person.is_data_analyst :is-data-analyst?]
+                  [:person.locale :user-locale]
+                  [:preview.admin_user_id :previewing-admin-id]
+                  [:pgm.is_group_manager :is-group-manager?]]
+      :from      [[(t2/table-name :model/Session) :session]]
+      :join      [[:permission_preview_session :preview] [:= :preview.admin_session_id :session.id]]
+      :left-join (into (session.query/session-left-joins)
+                       [[(t2/table-name :model/User) :person]  [:= :person.id :preview.user_id]
+                        [:tenant :person_tenant]               [:= :person_tenant.id :person.tenant_id]
+                        [(t2/table-name :model/PermissionsGroupMembership) :pgm]
+                        [:and [:= :pgm.user_id :person.id] [:is :pgm.is_group_manager true]]])
+      :where     (into [:and
+                        [:= :preview.token_hash token-hash]
+                        [:> :preview.expires_at now]
+                        [:= :person.is_active true]
+                        [:= :person.is_superuser false]
+                        (if (:enable-tenants? liveness)
+                          [:or [:= :person_tenant.id nil] :person_tenant.is_active]
+                          [:= :person_tenant.id nil])
+                        [:= :user.is_superuser true]]
+                       (session.query/live-session-conditions liveness))
+      :limit     [:inline 1]})))

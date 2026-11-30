@@ -127,6 +127,7 @@
     :model/OAuthClientEvent
     :model/OAuthRefreshToken
     :model/OsiAiContext
+    :model/PermissionPreviewSession
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
     :model/PermissionsRevision
