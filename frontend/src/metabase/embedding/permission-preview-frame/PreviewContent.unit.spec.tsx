@@ -100,4 +100,13 @@ describe("PreviewContent", () => {
       await screen.findByLabelText("Download results"),
     ).toBeInTheDocument();
   });
+
+  it("should keep the chart type selector", async () => {
+    setup();
+    await waitForLoaderToBeRemoved();
+
+    expect(
+      await screen.findByTestId("chart-type-selector-button"),
+    ).toBeInTheDocument();
+  });
 });
