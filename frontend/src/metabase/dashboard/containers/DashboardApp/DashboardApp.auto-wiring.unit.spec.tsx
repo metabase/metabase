@@ -218,7 +218,11 @@ function setupDashboardSaveEndpoints(dashboard: Dashboard) {
       const card = checkNotNull(
         ALL_CARDS.find(({ id }) => id === dashcard.card_id),
       );
-      return createDashcard({ id: 100 + index, card, col: index * 5 });
+      const id =
+        typeof dashcard.id === "number" && dashcard.id > 0
+          ? dashcard.id
+          : 200 + index;
+      return createDashcard({ id, card, col: index * 5 });
     });
     return { ...dashboard, dashcards };
   });
@@ -315,6 +319,22 @@ function getDashcard(cardName: string) {
   );
 }
 
+function getDashcardById(dashcardId: number) {
+  return checkNotNull(
+    screen
+      .getAllByTestId("dashcard")
+      .find(
+        (dashcard) =>
+          dashcard.getAttribute("data-dashcard-key") === String(dashcardId),
+      ),
+  );
+}
+
+// an added card renders only after its card request responds
+function findDashcard(cardName: string) {
+  return waitFor(() => getDashcard(cardName));
+}
+
 async function startEditing() {
   await userEvent.click(screen.getByLabelText("Edit dashboard"));
 }
@@ -328,7 +348,11 @@ async function goToFilterMapping(filterName: string) {
 }
 
 function getMappingButton(cardName: string) {
-  return within(getDashcard(cardName)).getByRole("button", {
+  return getMappingButtonIn(getDashcard(cardName));
+}
+
+function getMappingButtonIn(dashcard: HTMLElement) {
+  return within(dashcard).getByRole("button", {
     name: /Select…|\./,
   });
 }
@@ -404,8 +428,8 @@ describe("DashboardApp > filter auto-wiring", () => {
         dashboard: {
           parameters: [TEXT_FILTER],
           dashcards: [
-            createDashcard({ id: 1, card: ORDERS_CARD_1, sizeY: 4 }),
-            createDashcard({ id: 2, card: ORDERS_CARD_2, col: 5 }),
+            createDashcard({ id: 101, card: ORDERS_CARD_1, sizeY: 4 }),
+            createDashcard({ id: 102, card: ORDERS_CARD_2, col: 5 }),
           ],
         },
       });
@@ -475,14 +499,18 @@ describe("DashboardApp > filter auto-wiring", () => {
       );
 
       // the auto-connected hint is shown while the undo toast is open
-      expect(
-        await within(getDashcard(ORDERS_CARD_2.name)).findByText(
-          "Auto-connected",
-        ),
-      ).toBeInTheDocument();
-      expect(
-        within(getDashcard(ORDERS_CARD_2.name)).getByLabelText("sparkles icon"),
-      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          within(getDashcard(ORDERS_CARD_2.name)).getByText("Auto-connected"),
+        ).toBeVisible();
+      });
+      await waitFor(() => {
+        expect(
+          within(getDashcard(ORDERS_CARD_2.name)).getByLabelText(
+            "sparkles icon",
+          ),
+        ).toBeVisible();
+      });
       expect(
         within(getDashcard(ORDERS_CARD_1.name)).queryByText("Auto-connected"),
       ).not.toBeInTheDocument();
@@ -528,13 +556,91 @@ describe("DashboardApp > filter auto-wiring", () => {
       );
     });
 
+    it("should auto-connect another placement of the same question", async () => {
+      const firstDashcard = createDashcard({
+        id: 101,
+        card: ORDERS_CARD_1,
+        sizeY: 4,
+      });
+      const secondDashcard = createDashcard({
+        id: 102,
+        card: ORDERS_CARD_1,
+        col: 5,
+      });
+      await setup({
+        dashboard: {
+          parameters: [TEXT_FILTER],
+          dashcards: [firstDashcard, secondDashcard],
+        },
+      });
+
+      await startEditing();
+      await goToFilterMapping("Text");
+      await userEvent.click(
+        getMappingButtonIn(getDashcardById(secondDashcard.id)),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByText("Name"),
+      );
+      expect(
+        getMappingButtonIn(getDashcardById(secondDashcard.id)),
+      ).toHaveTextContent("User.Name");
+      expect(
+        getMappingButtonIn(getDashcardById(firstDashcard.id)),
+      ).toHaveTextContent("Select…");
+
+      await clickToastButton(
+        "Auto-connect this filter to all questions containing “User.Name”?",
+        "Auto-connect",
+      );
+      expect(
+        getMappingButtonIn(getDashcardById(firstDashcard.id)),
+      ).toHaveTextContent("User.Name");
+      expect(
+        getMappingButtonIn(getDashcardById(secondDashcard.id)),
+      ).toHaveTextContent("User.Name");
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      const putCall = await waitFor(() =>
+        checkNotNull(
+          fetchMock.callHistory.lastCall(
+            `path:/api/dashboard/${DASHBOARD_ID}`,
+            { method: "PUT" },
+          ),
+        ),
+      );
+      const body: unknown = JSON.parse(String(putCall.options.body));
+      const nameMapping = expect.objectContaining({
+        parameter_id: TEXT_FILTER.id,
+        card_id: ORDERS_CARD_1.id,
+        target: expect.arrayContaining([
+          "dimension",
+          expect.arrayContaining([
+            "field",
+            PEOPLE.NAME,
+            expect.objectContaining({ "source-field": ORDERS.USER_ID }),
+          ]),
+        ]),
+      });
+      expect(body).toHaveProperty("dashcards", [
+        expect.objectContaining({
+          id: firstDashcard.id,
+          parameter_mappings: [nameMapping],
+        }),
+        expect.objectContaining({
+          id: secondDashcard.id,
+          parameter_mappings: [nameMapping],
+        }),
+      ]);
+    });
+
     it("should not suggest to wire parameters to cards that don't have a matching field", async () => {
       await setup({
         dashboard: {
           parameters: [TEXT_FILTER],
           dashcards: [
-            createDashcard({ id: 1, card: ORDERS_CARD_1 }),
-            createDashcard({ id: 2, card: PRODUCTS_CARD, col: 5 }),
+            createDashcard({ id: 101, card: ORDERS_CARD_1 }),
+            createDashcard({ id: 102, card: PRODUCTS_CARD, col: 5 }),
           ],
         },
       });
@@ -555,9 +661,9 @@ describe("DashboardApp > filter auto-wiring", () => {
         dashboard: {
           parameters: [TEXT_FILTER],
           dashcards: [
-            createDashcard({ id: 1, card: ORDERS_CARD_1 }),
-            createDashcard({ id: 2, card: ORDERS_CARD_2, col: 5 }),
-            createDashcard({ id: 3, card: ORDERS_CARD_3, col: 10 }),
+            createDashcard({ id: 101, card: ORDERS_CARD_1 }),
+            createDashcard({ id: 102, card: ORDERS_CARD_2, col: 5 }),
+            createDashcard({ id: 103, card: ORDERS_CARD_3, col: 10 }),
           ],
         },
       });
@@ -636,14 +742,14 @@ describe("DashboardApp > filter auto-wiring", () => {
             parameters: [TEXT_FILTER],
             tabs: [TAB_1, TAB_2],
             dashcards: [
-              createDashcard({ id: 1, card: ORDERS_CARD_1, tabId: TAB_1.id }),
+              createDashcard({ id: 101, card: ORDERS_CARD_1, tabId: TAB_1.id }),
               createDashcard({
-                id: 2,
+                id: 102,
                 card: ORDERS_CARD_2,
                 col: 5,
                 tabId: TAB_1.id,
               }),
-              createDashcard({ id: 3, card: ORDERS_MODEL, tabId: TAB_2.id }),
+              createDashcard({ id: 103, card: ORDERS_MODEL, tabId: TAB_2.id }),
             ],
           },
         });
@@ -682,8 +788,8 @@ describe("DashboardApp > filter auto-wiring", () => {
         dashboard: {
           parameters: [TEXT_FILTER],
           dashcards: [
-            createDashcard({ id: 1, card: ORDERS_CARD_1 }),
-            createDashcard({ id: 2, card: ORDERS_CARD_2, col: 5 }),
+            createDashcard({ id: 101, card: ORDERS_CARD_1 }),
+            createDashcard({ id: 102, card: ORDERS_CARD_2, col: 5 }),
           ],
         },
       });
@@ -734,8 +840,8 @@ describe("DashboardApp > filter auto-wiring", () => {
           dashboard: {
             parameters: [NUMBER_FILTER, TEXT_FILTER],
             dashcards: [
-              createDashcard({ id: 1, card: ORDERS_CARD_1 }),
-              createDashcard({ id: 2, card: ORDERS_CARD_2, col: 5 }),
+              createDashcard({ id: 101, card: ORDERS_CARD_1 }),
+              createDashcard({ id: 102, card: ORDERS_CARD_2, col: 5 }),
             ],
           },
         });
@@ -756,11 +862,7 @@ describe("DashboardApp > filter auto-wiring", () => {
 
         await userEvent.click(screen.getByLabelText("Create new tab"));
         await addCardFromSidebar(ORDERS_MODEL.name);
-        expect(
-          await within(getDashcard(ORDERS_MODEL.name)).findByText(
-            ORDERS_MODEL.name,
-          ),
-        ).toBeInTheDocument();
+        expect(await findDashcard(ORDERS_MODEL.name)).toBeInTheDocument();
         await goToFilterMapping("Text");
         expect(getMappingButton(ORDERS_MODEL.name)).toHaveTextContent(
           "Select…",
@@ -796,8 +898,8 @@ describe("DashboardApp > filter auto-wiring", () => {
         dashboard: {
           parameters: [TEXT_FILTER],
           dashcards: [
-            createDashcard({ id: 1, card: ORDERS_CARD_1 }),
-            createDashcard({ id: 2, card: ORDERS_CARD_2, col: 5 }),
+            createDashcard({ id: 101, card: ORDERS_CARD_1 }),
+            createDashcard({ id: 102, card: ORDERS_CARD_2, col: 5 }),
           ],
         },
       });
@@ -879,7 +981,7 @@ describe("DashboardApp > filter auto-wiring", () => {
         parameters: [sourceFilter, categoryFilter],
         dashcards: [
           createDashcard({
-            id: 1,
+            id: 101,
             card: ORDERS_CARD_1,
             parameterMappings: [
               {
