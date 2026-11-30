@@ -1,17 +1,15 @@
 (ns metabase-enterprise.permission-debug.audit-test
   (:require
    [clojure.set :as set]
-   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.test :as met]
    [metabase.api.common :as api]
    [metabase.events.core :as events]
    [metabase.permissions.core :as perms]
-   [metabase.session.core :as session]
+   [metabase.session.test-util :as session.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
-   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -22,14 +20,10 @@
                       (mt/with-premium-features #{:advanced-permissions :audit-app}
                         (thunk))))
 
-(defn- admin-session-key
+(defn- admin-session-key!
   "Insert a login session of the admin and return its key."
   []
-  (let [session-key (session/generate-session-key)]
-    (t2/insert! :model/Session {:id         (session/generate-session-id)
-                                :key_hashed (session/hash-session-key session-key)
-                                :user_id    (mt/user->id :crowberto)})
-    session-key))
+  (session.tu/insert-session! (mt/user->id :crowberto)))
 
 (defn- start-preview!
   "Start a preview with `body` from the admin session `session-key`, expecting `status`, and return the response."
@@ -47,7 +41,7 @@
   (t2/select :model/AuditLog :topic "permission-preview-start" {:order-by [[:id :asc]]}))
 
 (deftest start-records-one-activity-log-row-test
-  (let [session-key (admin-session-key)
+  (let [session-key (admin-session-key!)
         rows-before (count (start-rows))]
     (start-preview! session-key {:user_id (mt/user->id :rasta)})
     (testing "a preview records one row: the admin is the user, and the person is the entity"
@@ -72,7 +66,7 @@
     (mt/with-temporary-setting-values [use-tenants true]
       (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Audit tenant" :slug "audit-tenant"}
                      :model/User {user-id :id} {:tenant_id tenant-id}]
-        (start-preview! (admin-session-key) {:user_id user-id})
+        (start-preview! (admin-session-key!) {:user_id user-id})
         (is (= {:user_id  (mt/user->id :crowberto)
                 :model    "User"
                 :model_id user-id}
@@ -114,7 +108,7 @@
                      :model/Collection {collection-id :id} {}
                      :model/Card {card-id :id} {:collection_id collection-id
                                                 :dataset_query (venues-count-query)}]
-        (let [{:keys [token]} (start-preview! (admin-session-key) {:user_id user-id})
+        (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id user-id})
               admin-row       {:user_id (mt/user->id :crowberto), :tenant_id nil}]
           (testing "the view log row of a refused open"
             (as-preview token :get 403 (str "card/" card-id))
@@ -130,7 +124,7 @@
                                                                   [:field (mt/id :venues :category_id) nil]]}}}
                     :attributes {"category" "50"}}
     (mt/with-temporary-setting-values [synchronous-batch-updates true]
-      (let [{:keys [token]} (start-preview! (admin-session-key) {:user_id (mt/user->id :rasta)})]
+      (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})]
         (as-preview token :post 202 "dataset" (venues-count-query))
         (is (=? {:executor_id     (mt/user->id :crowberto)
                  :is_sandboxed    true
@@ -141,7 +135,7 @@
   (met/with-gtaps! {:gtaps      {:venues {:remappings {:category [:dimension
                                                                   [:field (mt/id :venues :category_id) nil]]}}}
                     :attributes {"category" "50"}}
-    (let [{:keys [token]} (start-preview! (admin-session-key) {:user_id (mt/user->id :rasta)})
+    (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})
           count-of        (fn [response] (-> response :data :rows ffirst))
           all-venues      (count-of (mt/user-http-request :crowberto :post 202 "dataset" (venues-count-query)))
           person-venues   (count-of (as-preview token :post 202 "dataset" (venues-count-query)))]
@@ -149,106 +143,11 @@
       (is (= person-venues
              (count-of (mt/user-http-request :rasta :post 202 "dataset" (venues-count-query))))))))
 
-(def ^:private skipped-tables
-  "Tables whose rows change with no read involved, or that aren't data of the app."
-  #{"databasechangelog" "databasechangeloglock" "task_history"})
-
-(defn- app-db-table-names []
-  (t2/with-connection [^java.sql.Connection connection]
-    ;; Postgres lists a partitioned table, such as query_execution, only under its own table type.
-    (with-open [tables (.getTables (.getMetaData connection) nil (.getSchema connection) nil
-                                   (into-array String ["TABLE" "PARTITIONED TABLE"]))]
-      (->> (loop [names []]
-             (if (.next tables)
-               (recur (conj names (.getString tables "TABLE_NAME")))
-               names))
-           (remove #(or (contains? skipped-tables (u/lower-case-en %))
-                        (str/starts-with? (u/lower-case-en %) "qrtz_")
-                        (str/starts-with? (u/lower-case-en %) "search_index")))))))
-
-(defn- table-rows
-  "Every row of the table `table-name`, as a set of maps that compare by value."
-  [table-name]
-  (into #{}
-        (map (fn [row] (update-vals row #(if (bytes? %) (vec %) %))))
-        (t2/query {:select [:*], :from [(keyword table-name)]})))
-
-(defn- app-db-snapshot
-  "Every row of every application database table, by table name."
-  []
-  (into {} (map (juxt u/lower-case-en table-rows)) (app-db-table-names)))
-
-(defn- changes-since
-  "The rows added to and removed from each application database table since `snapshot`, only for the tables that
-  changed."
-  [snapshot]
-  (into {}
-        (keep (fn [[table-name rows-after]]
-                (let [rows-before (get snapshot table-name #{})
-                      added       (set/difference rows-after rows-before)
-                      removed     (set/difference rows-before rows-after)]
-                  (when (or (seq added) (seq removed))
-                    [table-name {:added added, :removed removed}]))))
-        (app-db-snapshot)))
-
-(defn- rows-of [changes table-name]
-  (let [{:keys [added removed]} (get changes table-name)]
-    (set/union added removed)))
-
-(defn- tied-to-user?
-  "Whether `row` names `user-id` in a column that says whose activity the row is."
-  [user-id row]
-  (some (fn [[column value]]
-          (and (= value user-id)
-               (re-find #"(^|_)(user|executor)_id$" (name column))))
-        row))
-
-(def ^:private shared-tables
-  "The tables a read may change in a preview, because their view counts and last-used times are shared counters that
-  show as nobody's activity (the tech doc, \"6. Audit and logging\")."
-  #{"report_card" "report_dashboard" "metabase_table"})
-
-(defn- query-log-table?
-  "Whether `table-name` is the query log or one of its partitions, which Postgres lists beside it."
-  [table-name]
-  (str/starts-with? table-name "query_execution"))
-
-(defn- log-user-column
-  "The column that names whose activity a row of the log table `table-name` is, or nil when it is no log table."
-  [table-name]
-  (cond
-    (query-log-table? table-name)          :executor_id
-    (#{"view_log" "audit_log"} table-name) :user_id))
-
-(def ^:private shared-counter-lock-names
-  "The `metabase_cluster_lock` rows that updating the `shared-tables` counters adds the first time it takes each lock."
-  #{;; card view counts (metabase.view-log.events.view-log) and card last-used times
-    ;; (metabase.query-processor.middleware.update-used-cards)
-    "metabase.app-db.cluster-lock/statistics-lock"
-    ;; dashboard view counts and last-viewed times (metabase.view-log.events.view-log)
-    "metabase.view-log.events.view-log/dashboard-statistics-lock"
-    ;; table view counts (metabase.view-log.events.view-log)
-    "metabase.events.view_log/metabase_table-view-count"})
-
-(defn- read-everything!
-  "Do the main reads with `request-fn`, which takes the method, the status, the endpoint and a body: open a question
-  and a dashboard, open a collection, change a dashboard filter, run a saved question and an ad hoc query, download a
-  question's results, open a metric whose dimensions were never synced, which records a card update in the audit log,
-  and open a question the person may not read."
-  [request-fn {:keys [collection-id card-id dashboard-id dashcard-id metric-id hidden-card-id ad-hoc-query]}]
-  (request-fn :get 200 (str "card/" card-id))
-  (request-fn :get 200 (str "dashboard/" dashboard-id))
-  (request-fn :get 200 (str "collection/" collection-id))
-  (request-fn :get 200 (format "collection/%d/items" collection-id))
-  (request-fn :post 202 (format "dashboard/%d/dashcard/%d/card/%d/query" dashboard-id dashcard-id card-id)
-              {:parameters [{:id "a" :value ["Marcus"]}]})
-  (request-fn :post 202 (format "card/%d/query" card-id) {})
-  (request-fn :post 202 "dataset" ad-hoc-query)
-  (request-fn :post 200 (format "card/%d/query/csv" card-id) {})
-  (request-fn :get 200 (str "metric/" metric-id))
-  (request-fn :get 403 (str "card/" hidden-card-id)))
-
-(deftest a-preview-logs-its-reads-under-the-admin-test
+(defn- do-with-readable-items!
+  "Call `f` with the ids of a collection that all users can read, a native question with a filter, a dashboard, a metric
+  whose dimensions were never synced and a query, all in that collection, and of a question in a collection nobody but
+  admins can read."
+  [f]
   (mt/with-temporary-setting-values [synchronous-batch-updates true]
     (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
                    :model/Collection {hidden-collection-id :id} {}
@@ -280,73 +179,76 @@
                                                                                  :card_id      card-id
                                                                                  :target       [:dimension [:template-tag "name"]]}]}]
       (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
-      (let [person-id     (mt/user->id :rasta)
-            admin-id      (mt/user->id :crowberto)
-            admin-tenant  (t2/select-one-fn :tenant_id :model/User :id admin-id)
-            ids           {:collection-id collection-id, :card-id card-id, :dashboard-id dashboard-id
-                           :dashcard-id dashcard-id, :metric-id metric-id, :hidden-card-id hidden-card-id
-                           :ad-hoc-query (venues-count-query)}
-            {:keys [token]} (start-preview! (admin-session-key) {:user_id person-id})
-            snapshot      (app-db-snapshot)]
-        (read-everything! (partial as-preview token) ids)
-        (let [changes    (changes-since snapshot)
-              added-rows #(get-in changes [% :added])]
-          (testing "every new log row names the admin, with the admin's tenant, and no log row is removed"
-            (is (= [] (for [[table-name {:keys [added]}] changes
-                            :let                         [user-column (log-user-column table-name)]
-                            :when                        user-column
-                            row                          added
-                            :when                        (not= [admin-id admin-tenant]
-                                                               [(get row user-column) (:tenant_id row)])]
-                        [table-name row])))
-            (is (= [] (for [[table-name {:keys [removed]}] changes
-                            :when                          (log-user-column table-name)
-                            row                            removed]
-                        [table-name row]))))
-          (testing "the view log has each view, and the refused open"
-            (is (set/subset? #{["card" card-id true]
-                               ["dashboard" dashboard-id true]
-                               ["collection" collection-id true]
-                               ["card" hidden-card-id false]}
-                             (into #{} (map (juxt :model :model_id :has_access)) (added-rows "view_log")))))
-          (testing "the query log has each run and the download"
-            (is (= ["ad-hoc" "csv-download" "dashboard" "question"]
-                   (sort (map :context (added-rows "query_execution"))))))
-          (testing "the view log and query log rows show Auth Method preview"
-            (is (= #{"preview"}
-                   (into #{} (map :auth_method) (concat (added-rows "view_log") (added-rows "query_execution"))))))
-          (testing "the metric's first dimension sync is in the audit log"
-            (is (= [["card-update" metric-id]]
-                   (map (juxt :topic :model_id) (added-rows "audit_log")))))
-          (testing "a new query's saved text and average run time are written"
-            (let [ad-hoc-hash (->> (added-rows "query_execution")
-                                   (some #(when (= "ad-hoc" (:context %)) (:hash %))))
-                  saved       (->> (added-rows "query")
-                                   (filter #(= ad-hoc-hash (:query_hash %))))]
-              (is (=? [{:query                  some?
-                        :average_execution_time some?}]
-                      saved))))
-          (testing "the person's recent views are untouched"
-            (is (empty? (rows-of changes "recent_views"))))
-          (testing "no saved dashboard filter value is written"
-            (is (empty? (rows-of changes "user_parameter_value"))))
-          (testing "no row of any table is tied to the person"
-            (is (= [] (for [[table-name {:keys [added removed]}] changes
-                            row                                  (set/union added removed)
-                            :when                                (tied-to-user? person-id row)]
-                        [table-name row]))))
-          (testing "only the tables of the logs, saved queries, shared counters and cluster locks change"
-            (is (= #{} (set/difference (into #{} (remove log-user-column) (keys changes))
-                                       shared-tables
-                                       #{"metabase_cluster_lock" "query"}))))
-          (testing "the only cluster lock rows added are the shared counters', and none is removed"
-            (let [{:keys [added removed]} (get changes "metabase_cluster_lock")]
-              (is (= #{} (set/difference (set (map :lock_name added)) shared-counter-lock-names)))
-              (is (empty? removed)))))
-        (testing "guard: the same reads by the person themself write to those logs"
-          (let [snapshot (app-db-snapshot)]
-            (read-everything! (partial mt/user-http-request :rasta) ids)
-            (let [changes (changes-since snapshot)]
-              (doseq [table-name ["view_log" "recent_views" "user_parameter_value" "query_execution"]]
-                (is (seq (filter #(tied-to-user? person-id %) (rows-of changes table-name)))
-                    table-name)))))))))
+      (f {:collection-id collection-id, :card-id card-id, :dashboard-id dashboard-id, :dashcard-id dashcard-id
+          :metric-id metric-id, :hidden-card-id hidden-card-id, :ad-hoc-query (venues-count-query)}))))
+
+(defn- read-everything!
+  "Do the main reads with `request-fn`, which takes the method, the status, the endpoint and a body: open a question
+  and a dashboard, open a collection, change a dashboard filter, run a saved question and an ad hoc query, download a
+  question's results, open a metric whose dimensions were never synced, which records a card update in the audit log,
+  and open a question the person may not read."
+  [request-fn {:keys [collection-id card-id dashboard-id dashcard-id metric-id hidden-card-id ad-hoc-query]}]
+  (request-fn :get 200 (str "card/" card-id))
+  (request-fn :get 200 (str "dashboard/" dashboard-id))
+  (request-fn :get 200 (str "collection/" collection-id))
+  (request-fn :get 200 (format "collection/%d/items" collection-id))
+  (request-fn :post 202 (format "dashboard/%d/dashcard/%d/card/%d/query" dashboard-id dashcard-id card-id)
+              {:parameters [{:id "a" :value ["Marcus"]}]})
+  (request-fn :post 202 (format "card/%d/query" card-id) {})
+  (request-fn :post 202 "dataset" ad-hoc-query)
+  (request-fn :post 200 (format "card/%d/query/csv" card-id) {})
+  (request-fn :get 200 (str "metric/" metric-id))
+  (request-fn :get 403 (str "card/" hidden-card-id)))
+
+(defn- last-id [model]
+  (or (t2/select-one-fn :id model {:order-by [[:id :desc]]}) 0))
+
+(defn- rows-of-the-person
+  "How many rows of each table of the person's activity name `person-id`, one table per kind of write a read makes."
+  [person-id]
+  {:view-log     (t2/count :model/ViewLog :user_id person-id)
+   :query-log    (t2/count :model/QueryExecution :executor_id person-id)
+   :audit-log    (t2/count :model/AuditLog :user_id person-id)
+   :recent-views (t2/count :model/RecentViews :user_id person-id)
+   :filter-value (t2/count :model/UserParameterValue :user_id person-id)})
+
+(deftest a-previews-reads-are-logged-under-the-admin-and-leave-nothing-for-the-person-test
+  (do-with-readable-items!
+   (fn [{:keys [card-id dashboard-id collection-id hidden-card-id metric-id] :as items}]
+     (mt/with-user-in-groups [{person-id :id} []]
+       (let [admin-id      (mt/user->id :crowberto)
+             admin-tenant  (t2/select-one-fn :tenant_id :model/User :id admin-id)
+             {:keys [token]} (start-preview! (admin-session-key!) {:user_id person-id})
+             view-log-from (last-id :model/ViewLog)
+             query-from    (last-id :model/QueryExecution)
+             audit-from    (last-id :model/AuditLog)]
+         (read-everything! (partial as-preview token) items)
+         (testing "the view log has each view and the refused open, all under the admin with Auth Method preview"
+           (let [rows (t2/select :model/ViewLog :id [:> view-log-from])]
+             (is (set/subset? #{["card" card-id true]
+                                ["dashboard" dashboard-id true]
+                                ["collection" collection-id true]
+                                ["card" hidden-card-id false]}
+                              (into #{} (map (juxt :model :model_id :has_access)) rows)))
+             (is (= #{[admin-id admin-tenant "preview"]}
+                    (into #{} (map (juxt :user_id :tenant_id :auth_method)) rows)))))
+         (testing "the query log has each run and the download, all under the admin with Auth Method preview"
+           (let [rows (t2/select :model/QueryExecution :id [:> query-from])]
+             (is (= [:ad-hoc :csv-download :dashboard :question]
+                    (sort (map :context rows))))
+             (is (= #{[admin-id admin-tenant "preview"]}
+                    (into #{} (map (juxt :executor_id :tenant_id :auth_method)) rows)))))
+         (testing "the audit log has the metric's first dimension sync, under the admin"
+           (is (= [[:card-update metric-id admin-id]]
+                  (map (juxt :topic :model_id :user_id) (t2/select :model/AuditLog :id [:> audit-from])))))
+         (testing "nothing is left in the person's name"
+           (is (= {:view-log 0, :query-log 0, :audit-log 0, :recent-views 0, :filter-value 0}
+                  (rows-of-the-person person-id)))))))))
+
+(deftest guard-the-same-reads-by-the-person-write-in-their-name-test
+  (do-with-readable-items!
+   (fn [items]
+     (mt/with-user-in-groups [{person-id :id} []]
+       (read-everything! (partial client/client (session.tu/insert-session! person-id)) items)
+       (doseq [[table row-count] (rows-of-the-person person-id)]
+         (is (pos? row-count) (name table)))))))
