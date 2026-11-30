@@ -1,17 +1,10 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupEntityIdEndpoint } from "__support__/server-mocks/entity-id";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
+import { renderWithProviders, screen } from "__support__/ui";
 
 import { AddressBox } from "./AddressBox";
 
-const QUESTION_ENTITY_ID = createMockEntityId("abcdefghijklmnopqrstu");
-const UNKNOWN_ENTITY_ID = createMockEntityId("zzzzzzzzzzzzzzzzzzzzz");
-
-const NOT_A_LINK_ERROR =
-  "Paste a Metabase link, an entity ID, or a numeric ID.";
-const UNKNOWN_ENTITY_ID_ERROR = "No question has this entity ID.";
+const NOT_A_LINK_ERROR = "Paste a Metabase link or a numeric ID.";
 
 interface SetupOpts {
   linkText?: string;
@@ -19,9 +12,6 @@ interface SetupOpts {
 }
 
 function setup({ linkText = "/question/3", frameKey = "1:0" }: SetupOpts = {}) {
-  setupEntityIdEndpoint({
-    card: { [QUESTION_ENTITY_ID]: 15 },
-  });
   const onOpen = jest.fn();
   const view = renderWithProviders(
     <AddressBox linkText={linkText} frameKey={frameKey} onOpen={onOpen} />,
@@ -51,26 +41,6 @@ describe("AddressBox", () => {
       <AddressBox linkText="/question/9" frameKey="1:1" onOpen={onOpen} />,
     );
     expect(box).toHaveValue("/question/9");
-  });
-
-  it("opens the question that has a pasted entity ID", async () => {
-    const { box, onOpen } = setup();
-
-    await typeAndEnter(box, QUESTION_ENTITY_ID);
-
-    await waitFor(() => expect(onOpen).toHaveBeenCalledWith("question/15"));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("says that no question has an unknown entity ID, and keeps the text", async () => {
-    const { box, onOpen } = setup();
-
-    await typeAndEnter(box, UNKNOWN_ENTITY_ID);
-
-    expect(await screen.findByText(UNKNOWN_ENTITY_ID_ERROR)).toBeVisible();
-    expect(box).toHaveValue(UNKNOWN_ENTITY_ID);
-    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("says what to paste for text that is no link, keeps the text, and clears the error once the text changes", async () => {
