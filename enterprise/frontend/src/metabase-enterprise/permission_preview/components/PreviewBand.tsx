@@ -5,7 +5,6 @@ import type { User } from "metabase-types/api";
 
 import { AddressBox } from "./AddressBox";
 import S from "./PreviewBand.module.css";
-import { PreviewedUserName } from "./PreviewedUserName";
 
 interface PreviewBandProps {
   user: User;
@@ -30,7 +29,7 @@ export function PreviewBand({
           <Icon name="eye" c="text-primary" />
           <Text fw="bold" c="text-primary">
             {isStarted
-              ? jt`Previewing as ${<PreviewedUserName key="name" user={user} />}`
+              ? jt`Previewing as ${<strong key="name">{user.common_name}</strong>}`
               : t`Starting the preview…`}
           </Text>
         </Flex>
