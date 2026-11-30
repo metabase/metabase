@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupDatabasesEndpoints,
   setupGroupsEndpoint,
   setupTenantEntpoints,
   setupUsersEndpoints,
@@ -62,6 +63,21 @@ function setup({ holdStart = false, refusal }: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
   setupGroupsEndpoint(GROUPS);
+  setupDatabasesEndpoints([]);
+  fetchMock.get("path:/api/mt/gtap", [
+    {
+      id: 1,
+      group_id: 4,
+      table_id: 10,
+      card_id: null,
+      attribute_remappings: { region: ["dimension", ["field", 1, null]] },
+    },
+  ]);
+  fetchMock.get("path:/api/ee/advanced-permissions/impersonation", []);
+  fetchMock.get("express:/api/permissions/graph/group/:id", {
+    revision: 1,
+    groups: {},
+  });
 
   const startHeld: Deferred<void> = defer<void>();
   let previewCount = 0;
@@ -213,6 +229,48 @@ describe("PreviewAccessPage", () => {
     expect(endedPreviews()).toEqual([
       "/api/ee/permission_debug/preview/session/1",
     ]);
+  });
+
+  it("restarts a group's preview with a picked attribute value on the open item, and drops the value when another row is picked", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(await screen.findByText("Sales"));
+    const frame = await getFrame("Sales");
+    sendMessage(createLocationMessage("question/13"), frame.contentWindow);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "region No value" }),
+    );
+    await userEvent.type(
+      await screen.findByLabelText("region"),
+      "north{Enter}",
+    );
+
+    await waitFor(() =>
+      expect(startedBodies()).toEqual([
+        JSON.stringify({ group_id: 4 }),
+        JSON.stringify({ group_id: 4, attributes: { region: "north" } }),
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.getByTitle("What Sales sees")).toHaveAttribute(
+        "src",
+        "/embed/permission-preview-content/question/13",
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: "region north" }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("All Users"));
+    await userEvent.click(screen.getByText("Sales"));
+
+    expect(
+      await screen.findByRole("button", { name: "region No value" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(startedBodies().at(-1)).toBe(JSON.stringify({ group_id: 4 })),
+    );
   });
 
   it("keeps what was typed when it leads nowhere, and leaves the error to the frame", async () => {

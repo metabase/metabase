@@ -19,6 +19,7 @@ import {
 } from "metabase-enterprise/api";
 import type { PermissionPreviewSession } from "metabase-types/api";
 
+import { AttributeBar } from "./AttributeBar";
 import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
 import { PreviewTargetSidebar } from "./PreviewTargetSidebar";
@@ -27,7 +28,21 @@ import type { PreviewTarget } from "./types";
 
 export function PreviewAccessPage() {
   const [target, setTarget] = useState<PreviewTarget | null>(null);
+  const [attributes, setAttributes] = useState<Record<string, string>>({});
   const isSmallScreen = useIsSmallScreen();
+
+  // Values picked for a group don't follow to another row.
+  function handleSelect(picked: PreviewTarget) {
+    if (!target || !isSameTarget(picked, target)) {
+      setAttributes({});
+    }
+    setTarget(picked);
+  }
+
+  function handleApplyAttribute(name: string, value: string) {
+    const { [name]: _replaced, ...others } = attributes;
+    setAttributes(value ? { ...others, [name]: value } : others);
+  }
 
   return (
     <PermissionsPageLayout tab="preview-access">
@@ -38,10 +53,14 @@ export function PreviewAccessPage() {
         />
       ) : (
         <>
-          <PreviewTargetSidebar target={target} onSelect={setTarget} />
+          <PreviewTargetSidebar target={target} onSelect={handleSelect} />
           <Flex flex={1} miw={0} mih={0} h="100%">
             {target ? (
-              <Preview target={target} />
+              <Preview
+                target={target}
+                attributes={attributes}
+                onApplyAttribute={handleApplyAttribute}
+              />
             ) : (
               <PermissionsEditorEmptyState
                 icon="eye"
@@ -55,8 +74,37 @@ export function PreviewAccessPage() {
   );
 }
 
+function isSameTarget(first: PreviewTarget, second: PreviewTarget) {
+  return (
+    first.kind === second.kind && getTargetId(first) === getTargetId(second)
+  );
+}
+
+function getTargetId(target: PreviewTarget) {
+  return target.kind === "user" ? target.user.id : target.group.id;
+}
+
+function getStartRequest(
+  kind: PreviewTarget["kind"],
+  id: number,
+  attributes: Record<string, string>,
+) {
+  if (kind === "user") {
+    return { user_id: id };
+  }
+  return Object.keys(attributes).length > 0
+    ? { group_id: id, attributes }
+    : { group_id: id };
+}
+
+interface PreviewProps {
+  target: PreviewTarget;
+  attributes: Record<string, string>;
+  onApplyAttribute: (name: string, value: string) => void;
+}
+
 // One component for every user or group picked, so the open item stays when the pick changes.
-function Preview({ target }: { target: PreviewTarget }) {
+function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
   const [startPreview] = useStartPermissionPreviewMutation();
   const [endPreview] = useEndPermissionPreviewMutation();
   const [session, setSession] = useState<PermissionPreviewSession | null>(null);
@@ -68,7 +116,7 @@ function Preview({ target }: { target: PreviewTarget }) {
   const [openCount, setOpenCount] = useState(0);
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
   const targetKind = target.kind;
-  const targetId = target.kind === "user" ? target.user.id : target.group.id;
+  const targetId = getTargetId(target);
 
   useEffect(() => {
     let isCurrent = true;
@@ -77,9 +125,7 @@ function Preview({ target }: { target: PreviewTarget }) {
     setRefusal(null);
     setIsEnded(false);
 
-    startPreview(
-      targetKind === "user" ? { user_id: targetId } : { group_id: targetId },
-    )
+    startPreview(getStartRequest(targetKind, targetId, attributes))
       .unwrap()
       .then((started) => {
         if (isCurrent) {
@@ -104,7 +150,14 @@ function Preview({ target }: { target: PreviewTarget }) {
         endPreview(startedSession.id);
       }
     };
-  }, [targetKind, targetId, restartCount, startPreview, endPreview]);
+  }, [
+    targetKind,
+    targetId,
+    attributes,
+    restartCount,
+    startPreview,
+    endPreview,
+  ]);
 
   useEffect(() => {
     if (!session) {
@@ -171,6 +224,13 @@ function Preview({ target }: { target: PreviewTarget }) {
           onGoHome={() =>
             handleOpen(ALL_COLLECTIONS_ITEM, getLinkText(ALL_COLLECTIONS_ITEM))
           }
+        />
+      )}
+      {target.kind === "group" && !refusal && (
+        <AttributeBar
+          groupId={target.group.id}
+          values={attributes}
+          onApply={onApplyAttribute}
         />
       )}
       <Box
