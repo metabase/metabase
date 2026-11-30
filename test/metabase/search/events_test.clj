@@ -361,6 +361,29 @@
           (delete-cards-by-hand! [id])
           (is (= 0 (indexed-count "card" id))))))))
 
+(deftest api-delete-purges-card-from-index-test
+  (testing "DELETE /api/card/:id removes the card from the appdb search index (#66775)"
+    (search.tu/with-appdb-search-if-available-without-fallback
+      (mt/with-model-cleanup [:model/Card]
+        (let [[{id :id}] (queries.card/create-cards! [{:creator_id            (mt/user->id :rasta)
+                                                       :database_id           (mt/id)
+                                                       :display               :table
+                                                       :visualization_settings {}
+                                                       :dataset_query         (lib/native-query (mt/metadata-provider) "SELECT 1")
+                                                       :name                  "Api Delete Purge Card"}])]
+          (is (= 1 (indexed-count "card" id)))
+          (mt/user-http-request :crowberto :delete 204 (str "card/" id))
+          (is (= 0 (indexed-count "card" id))))))))
+
+(deftest api-delete-purges-dashboard-from-index-test
+  (testing "DELETE /api/dashboard/:id removes the dashboard from the appdb search index (#66775)"
+    (search.tu/with-appdb-search-if-available-without-fallback
+      (mt/with-model-cleanup [:model/Dashboard]
+        (let [id (:id (mt/user-http-request :rasta :post 200 "dashboard" {:name "Api Delete Purge Dashboard"}))]
+          (is (= 1 (indexed-count "dashboard" id)))
+          (mt/user-http-request :crowberto :delete 204 (str "dashboard/" id))
+          (is (= 0 (indexed-count "dashboard" id))))))))
+
 (deftest purge-bulk-on-delete-test
   (testing "bulk deletion purges every affected row (cards first, then their now-empty collection)"
     (search.tu/with-appdb-search-if-available-without-fallback
