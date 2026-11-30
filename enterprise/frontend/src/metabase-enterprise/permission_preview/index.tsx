@@ -14,7 +14,11 @@ import { PreviewAccessPage } from "./components/PreviewAccessPage";
 export function initializePlugin() {
   if (hasPremiumFeature("advanced_permissions")) {
     PLUGIN_APPLICATION_PERMISSIONS.tabs = [
-      ...PLUGIN_APPLICATION_PERMISSIONS.tabs,
+      // The OSS plugin types `tabs` as `any`, so spreading it needs its real type.
+      ...(PLUGIN_APPLICATION_PERMISSIONS.tabs as {
+        name: string;
+        value: string;
+      }[]),
       { name: t`Preview access`, value: "preview-access" },
     ];
 
