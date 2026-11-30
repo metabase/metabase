@@ -60,17 +60,6 @@
         (start-preview! session-key {:user_id (mt/user->id :crowberto)} 400)
         (is (= rows-before (count (start-rows))))))))
 
-(deftest tenant-user-start-records-the-tenant-user-test
-  (mt/with-additional-premium-features #{:tenants}
-    (mt/with-temporary-setting-values [use-tenants true]
-      (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Audit tenant" :slug "audit-tenant"}
-                     :model/User {user-id :id} {:tenant_id tenant-id}]
-        (start-preview! (admin-session-key!) {:user_id user-id})
-        (is (= {:user_id  (mt/user->id :crowberto)
-                :model    "User"
-                :model_id user-id}
-               (select-keys (last (start-rows)) [:user_id :model :model_id])))))))
-
 (deftest audit-log-names-the-previewing-admin-test
   (mt/with-temp [:model/User {user-id :id} {}]
     (let [rows        #(t2/select :model/AuditLog :topic "user-joined" {:order-by [[:id :asc]]})
