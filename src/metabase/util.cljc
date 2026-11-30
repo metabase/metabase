@@ -1329,6 +1329,15 @@
     (run! (fn [item] (vswap! cnt inc) (proc item)) reducible)
     @cnt))
 
+(defn reduce!
+  "Reduce `coll` with `f` from `init` for the side effects of `f`, each step getting the value the step before returned,
+  and return nil, as `run!` does. Use it in place of `run!` when a step needs state from the steps before it, and in
+  place of `reduce` when the final value is not wanted."
+  [f init coll]
+  ;; bound rather than dropped: Eastwood's `unused-ret-vals` flags a `reduce` whose value is discarded
+  (let [_ (reduce f init coll)]
+    nil))
+
 (defn generate-nano-id
   "Generates a random NanoID string. Usually these are used for the entity_id field of various models.
 
