@@ -26,6 +26,8 @@ import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
+  mockGetBoundingClientRect,
+  mockOffsetHeightAndWidth,
   renderWithProviders,
   screen,
   waitFor,
@@ -42,11 +44,15 @@ import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type {
+  Card,
   Dashboard,
+  DatasetColumn,
   Field,
   Parameter,
   ParameterTarget,
   ParameterValues,
+  RowValue,
+  VisualizationSettings,
 } from "metabase-types/api";
 import {
   createMockCard,
@@ -63,6 +69,7 @@ import {
   ORDERS_ID,
   PEOPLE,
   PRODUCTS,
+  PRODUCTS_ID,
   createOrdersIdField,
   createOrdersUserIdField,
   createPeopleCityField,
@@ -92,6 +99,12 @@ const ORDERS_CARD = createMockCard({
 
 const UNFILTERED_TOTAL = "39.72";
 
+const TOTAL_COLUMN = createMockColumn({
+  name: "TOTAL",
+  display_name: "Total",
+  base_type: "type/Text",
+});
+
 const DASHCARD_QUERY_URL = `path:/api/dashboard/${DASHBOARD_ID}/dashcard/${DASHCARD_ID}/card/${ORDERS_CARD.id}/query`;
 
 type SentParameter = {
@@ -107,7 +120,7 @@ type ResultRule = {
   /** Defaults to the type of the fixture parameter with `parameterId` */
   type?: string;
   value: unknown;
-  total: string;
+  total: RowValue;
 };
 
 function isSentParameter(value: unknown): value is SentParameter {
@@ -130,7 +143,13 @@ function isSameValue(a: unknown, b: unknown) {
 // Like the real backend, the card returns the filtered row only when exactly
 // the expected parameter has the expected value, and the unfiltered row when
 // no parameter has a value.
-function setupFilteredDashcardQueryEndpoint(rules: ResultRule[]) {
+function setupFilteredDashcardQueryEndpoint(
+  rules: ResultRule[],
+  {
+    column = TOTAL_COLUMN,
+    unfilteredTotal = UNFILTERED_TOTAL,
+  }: { column?: DatasetColumn; unfilteredTotal?: RowValue } = {},
+) {
   fetchMock.post(DASHCARD_QUERY_URL, (call) => {
     const sent = getSentParameters(call.options.body).filter(
       ({ value }) => value != null,
@@ -143,18 +162,9 @@ function setupFilteredDashcardQueryEndpoint(rules: ResultRule[]) {
         isSameValue(sent[0].value, value),
     );
     const total =
-      rule?.total ?? (sent.length === 0 ? UNFILTERED_TOTAL : "No match");
+      rule?.total ?? (sent.length === 0 ? unfilteredTotal : "No match");
     return createMockDataset({
-      data: {
-        rows: [[total]],
-        cols: [
-          createMockColumn({
-            name: "TOTAL",
-            display_name: "Total",
-            base_type: "type/Text",
-          }),
-        ],
-      },
+      data: { rows: [[total]], cols: [column] },
     });
   });
 }
@@ -249,6 +259,11 @@ interface SetupOpts {
   paramFields?: Record<string, Field[]>;
   rules?: ResultRule[];
   initialSearch?: string;
+  /** A card with the id of `ORDERS_CARD`, so that it answers `DASHCARD_QUERY_URL` */
+  card?: Card;
+  resultColumn?: DatasetColumn;
+  unfilteredTotal?: RowValue;
+  dashcardSettings?: VisualizationSettings;
 }
 
 async function setup({
@@ -257,6 +272,10 @@ async function setup({
   paramFields = {},
   rules = [],
   initialSearch = "",
+  card = ORDERS_CARD,
+  resultColumn,
+  unfilteredTotal,
+  dashcardSettings = {},
 }: SetupOpts) {
   const database = createSampleDatabase();
   const dashboard: Dashboard = createMockDashboard({
@@ -267,14 +286,15 @@ async function setup({
       createMockDashboardCard({
         id: DASHCARD_ID,
         dashboard_id: DASHBOARD_ID,
-        card_id: ORDERS_CARD.id,
-        card: ORDERS_CARD,
+        card_id: card.id,
+        card,
         size_x: 24,
         size_y: 8,
+        visualization_settings: dashcardSettings,
         parameter_mappings: parameters.map((parameter) =>
           createMockParameterMapping({
             parameter_id: parameter.id,
-            card_id: ORDERS_CARD.id,
+            card_id: card.id,
             target: targets[parameter.id],
           }),
         ),
@@ -300,10 +320,11 @@ async function setup({
         rule.type ??
         checkNotNull(parameters.find(({ id }) => id === rule.parameterId)).type,
     })),
+    { column: resultColumn, unfilteredTotal },
   );
   setupCollectionsEndpoints({ collections: [] });
   setupSearchEndpoints([]);
-  setupCardsEndpoints([ORDERS_CARD]);
+  setupCardsEndpoints([card]);
   setupBookmarksEndpoints([]);
   setupActionsEndpoints([]);
 
@@ -2109,6 +2130,210 @@ describe("DashboardApp > filters", () => {
           (filter) => Lib.displayInfo(query, -1, filter).longDisplayName,
         ),
       ).toEqual(["User → Source contains 2 selections"]);
+    });
+  });
+
+  describe("boolean", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    // Like the "Test question" of the e2e spec: a `Boolean` custom column that
+    // is true for one product only
+    const BOOLEAN_CARD = createMockCard({
+      id: ORDERS_CARD.id,
+      name: "Test question",
+      display: "scalar",
+      dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: PRODUCTS_ID },
+            expressions: [
+              {
+                name: "Boolean",
+                value: {
+                  type: "operator",
+                  operator: "=",
+                  args: [
+                    { type: "column", name: "ID" },
+                    { type: "literal", value: 1 },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    const BOOLEAN_TARGET: ParameterTarget = [
+      "dimension",
+      ["expression", "Boolean", { "base-type": "type/Boolean" }],
+      { "stage-number": 0 },
+    ];
+    const BOOLEAN_PARAMETER = createMockParameter({
+      id: "boolean",
+      name: "Boolean parameter",
+      slug: "boolean_parameter",
+      type: "boolean/=",
+      sectionId: "boolean",
+    });
+
+    function expectSentBooleanValue(value: boolean) {
+      expect(getLastSentValues()).toEqual({ [BOOLEAN_PARAMETER.id]: [value] });
+      expect(getLastSentParameters()).toEqual([
+        expect.objectContaining({
+          id: BOOLEAN_PARAMETER.id,
+          type: "boolean/=",
+          value: [value],
+          target: BOOLEAN_TARGET,
+        }),
+      ]);
+    }
+
+    it("should filter the card by True by default, then by False, update it back to True, and clear it", async () => {
+      await setup({
+        card: BOOLEAN_CARD,
+        parameters: [BOOLEAN_PARAMETER],
+        targets: { [BOOLEAN_PARAMETER.id]: BOOLEAN_TARGET },
+        rules: [
+          { parameterId: BOOLEAN_PARAMETER.id, value: [true], total: "1 row" },
+          {
+            parameterId: BOOLEAN_PARAMETER.id,
+            value: [false],
+            total: "199 rows",
+          },
+        ],
+      });
+      await expectDashcardTotal(UNFILTERED_TOTAL);
+
+      let dropdown = await openFilterWidget(BOOLEAN_PARAMETER.name);
+      expect(
+        within(dropdown).getByRole("radio", { name: "True" }),
+      ).toBeChecked();
+      await userEvent.click(
+        within(dropdown).getByRole("button", { name: "Add filter" }),
+      );
+      await expectDashcardTotal("1 row");
+      expectSentBooleanValue(true);
+      expect(getFilterWidget(BOOLEAN_PARAMETER.name)).toHaveTextContent("True");
+
+      await clearFilterWidget(BOOLEAN_PARAMETER.name);
+      await expectDashcardTotal(UNFILTERED_TOTAL);
+      expect(getLastSentValues()).toEqual({});
+      expect(getFilterWidget(BOOLEAN_PARAMETER.name)).not.toHaveTextContent(
+        "True",
+      );
+
+      dropdown = await openFilterWidget(BOOLEAN_PARAMETER.name);
+      await userEvent.click(
+        within(dropdown).getByRole("radio", { name: "False" }),
+      );
+      await userEvent.click(
+        within(dropdown).getByRole("button", { name: "Add filter" }),
+      );
+      await expectDashcardTotal("199 rows");
+      expectSentBooleanValue(false);
+      expect(getFilterWidget(BOOLEAN_PARAMETER.name)).toHaveTextContent(
+        "False",
+      );
+
+      dropdown = await openFilterWidget(BOOLEAN_PARAMETER.name);
+      expect(
+        within(dropdown).getByRole("radio", { name: "False" }),
+      ).toBeChecked();
+      await userEvent.click(
+        within(dropdown).getByRole("radio", { name: "True" }),
+      );
+      await userEvent.click(
+        within(dropdown).getByRole("button", { name: "Update filter" }),
+      );
+      await expectDashcardTotal("1 row");
+      expectSentBooleanValue(true);
+      expect(getFilterWidget(BOOLEAN_PARAMETER.name)).toHaveTextContent("True");
+
+      await clearFilterWidget(BOOLEAN_PARAMETER.name);
+      await expectDashcardTotal(UNFILTERED_TOTAL);
+      expect(getLastSentValues()).toEqual({});
+    });
+
+    it("should set the filter to the clicked boolean value with an 'Update a dashboard filter' click behavior, and unset it on a second click", async () => {
+      const booleanColumn = createMockColumn({
+        name: "Boolean",
+        display_name: "Boolean",
+        base_type: "type/Boolean",
+        effective_type: "type/Boolean",
+        source: "fields",
+        field_ref: ["expression", "Boolean", { "base-type": "type/Boolean" }],
+      });
+      // the table renders its cells only when it has a size
+      mockOffsetHeightAndWidth(1200);
+      mockGetBoundingClientRect({ width: 1200, height: 800 });
+      await setup({
+        // a column click behavior applies to a table card only
+        card: { ...BOOLEAN_CARD, display: "table" },
+        parameters: [BOOLEAN_PARAMETER],
+        targets: { [BOOLEAN_PARAMETER.id]: BOOLEAN_TARGET },
+        resultColumn: booleanColumn,
+        // the first product is the only one with a true `Boolean`
+        unfilteredTotal: true,
+        rules: [
+          { parameterId: BOOLEAN_PARAMETER.id, value: [true], total: true },
+        ],
+        dashcardSettings: {
+          column_settings: {
+            [JSON.stringify(["name", booleanColumn.name])]: {
+              click_behavior: {
+                type: "crossfilter",
+                parameterMapping: {
+                  [BOOLEAN_PARAMETER.id]: {
+                    id: BOOLEAN_PARAMETER.id,
+                    source: {
+                      type: "column",
+                      id: booleanColumn.name,
+                      name: booleanColumn.display_name,
+                    },
+                    target: { type: "parameter", id: BOOLEAN_PARAMETER.id },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      const getQueryCount = () =>
+        fetchMock.callHistory.calls(DASHCARD_QUERY_URL).length;
+      const clickBooleanValue = () =>
+        userEvent.click(
+          within(screen.getByTestId("dashcard")).getByText("true"),
+        );
+      expect(
+        await within(screen.getByTestId("dashcard")).findByText("true"),
+      ).toBeInTheDocument();
+      expect(getQueryCount()).toBe(1);
+      expect(getLastSentValues()).toEqual({});
+
+      await clickBooleanValue();
+      await waitFor(() =>
+        expect(getFilterWidget(BOOLEAN_PARAMETER.name)).toHaveTextContent(
+          "True",
+        ),
+      );
+      await waitFor(() => expect(getQueryCount()).toBe(2));
+      expectSentBooleanValue(true);
+
+      await clickBooleanValue();
+      await waitFor(() =>
+        expect(getFilterWidget(BOOLEAN_PARAMETER.name)).not.toHaveTextContent(
+          "True",
+        ),
+      );
+      expect(
+        within(getFilterWidget(BOOLEAN_PARAMETER.name)).queryByRole("button", {
+          name: "Clear",
+        }),
+      ).not.toBeInTheDocument();
+      await waitFor(() => expect(getQueryCount()).toBe(3));
+      expect(getLastSentValues()).toEqual({});
     });
   });
 });
