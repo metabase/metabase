@@ -11,6 +11,7 @@
    [metabase.sync.db :as sync.db]
    [metabase.sync.interface :as i]
    [metabase.sync.util :as sync-util]
+   [metabase.tracing.core :as tracing]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.fn :as mu.fn]
@@ -71,8 +72,13 @@
   [database :- i/DatabaseInstance]
   (log-if-error "db-metadata"
     (let [driver (driver.u/database->driver database)]
-      (sync-util/with-call-time :catalog-call-ms
+      (tracing/with-span :sync "sync.catalog.describe-database" {:db/id (:id database)}
         (driver/describe-database driver database)))))
+
+(defn searches-nested-fields?
+  "Whether [[include-nested-fields-for-table]] searches the tables of `database` for nested field columns."
+  [database]
+  (driver.u/supports? (driver.u/database->driver database) :nested-field-columns database))
 
 (defn include-nested-fields-for-table
   "`fields` with the nested field columns of `table`, read from the warehouse location that `remap-table` gives."
@@ -83,11 +89,9 @@
      (fn [{effective-schema :schema effective-name :name}]
        (let [effective-table (assoc table :schema effective-schema :name effective-name)]
          (cond-> fields
-           (driver.u/supports? driver :nested-field-columns database)
-           (set/union (do
-                        (sync-util/add-call-stats! {:nested-field-tables 1})
-                        (sync-util/with-call-time :nested-field-call-ms
-                          (sql-jdbc.sync/describe-nested-field-columns driver database effective-table))))))))))
+           (searches-nested-fields? database)
+           (set/union (tracing/with-span :sync "sync.catalog.nested-field-columns" {:sync/table (:name table)}
+                        (sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
 
 (mu/defn table-fields-metadata :- [:set i/TableMetadataField]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the
@@ -101,7 +105,7 @@
        database remap-table table
        (fn [{effective-schema :schema effective-name :name}]
          (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-           (sync-util/with-call-time :catalog-call-ms
+           (tracing/with-span :sync "sync.catalog.describe-table-fields" {:sync/table effective-name}
              (if (driver.u/supports? driver :describe-fields database)
                (set (driver/describe-fields driver
                                             database
@@ -148,14 +152,9 @@
     (let [driver             (driver.u/database->driver database)
           describe-fields-fn (if (driver.u/supports? driver :describe-fields database)
                                (do (log/debug "Using `describe-fields` (fast sync) to fetch fields metadata.")
-                                   (fn [driver database args]
-                                     (sync-util/timed-reducible
-                                      :catalog-call-ms
-                                      (sync-util/with-call-time :catalog-call-ms
-                                        (driver/describe-fields driver database args)))))
+                                   driver/describe-fields)
                                ;; In a future version we may remove [[driver/describe-table]]
-                               ;; and we'll just use [[driver/describe-fields]] here. Its catalog reads are timed
-                               ;; in [[table-fields-metadata]], one Table at a time.
+                               ;; and we'll just use [[driver/describe-fields]] here
                                (do (log/debug "Using `describe-table` (legacy sync) to fetch fields metadata.")
                                    describe-fields-using-describe-table))]
       (cond->> (describe-fields-fn driver database args)
@@ -197,10 +196,7 @@
       (when (driver.u/supports? driver :metadata/key-constraints database)
         (cond->> (if (ws.table-remapping/table-remappings-exist? (:id database))
                    (workspace-fk-metadata driver database args)
-                   (sync-util/timed-reducible
-                    :catalog-call-ms
-                    (sync-util/with-call-time :catalog-call-ms
-                      (driver/describe-fks driver database args))))
+                   (driver/describe-fks driver database args))
           ;; This is a workaround for the fact that [[mu/defn]] can't check reducible collections yet
           (mu.fn/instrument-ns? *ns*)
           (eduction (map #(mu.fn/validate-output {} i/FKMetadataEntry %))))))))
@@ -216,5 +212,5 @@
      database remap-table table
      (fn [{effective-schema :schema effective-name :name}]
        (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-         (sync-util/with-call-time :catalog-call-ms
+         (tracing/with-span :sync "sync.catalog.describe-table-indexes" {:sync/table effective-name}
            (driver/describe-table-indexes (driver.u/database->driver database) database effective-table)))))))

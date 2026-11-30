@@ -7,9 +7,10 @@
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fks :as sync-fks]
-   [metabase.sync.util :as sync-util]
    [metabase.sync.util-test :as sync.util-test]
    [metabase.test :as mt]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.workspaces.table-remapping :as ws.table-remapping]
    [toucan2.core :as t2])
   (:import
@@ -65,32 +66,30 @@
                  (is (thrown? Throwable (fetch-metadata/log-if-error "test" (throw e))))
                  (mapv :level (messages)))))))))
 
-(deftest sync-fields-records-catalog-time-test
-  (testing "the field sync step records the time of its catalog reads"
-    (is (=? {:catalog-call-ms nat-int?}
-            (:step-info (sync.util-test/sync-database! "sync-fields" (mt/db)))))))
+(deftest catalog-reads-are-traced-test
+  (testing "the catalog reads of sync are spans of their own, so a trace shows their time"
+    (tracing.tu/with-span-exporter [exporter]
+      (try
+        (tracing/init-enabled-groups! "sync" "INFO")
+        (let [database (driver.u/lib-database (mt/id))
+              table    (t2/select-one :model/Table :id (mt/id :venues))]
+          (fetch-metadata/db-metadata database)
+          (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+          (is (=? #{"sync.catalog.describe-database" "sync.catalog.describe-table-fields"}
+                  (into #{} (map :name) (tracing.tu/finished-spans exporter)))))
+        (finally
+          (tracing/shutdown-groups!))))))
 
-(deftest nested-field-columns-sample-is-counted-test
-  (testing "the read of sample rows for nested field columns is counted for the sync step that runs it"
-    (let [step-name (mt/random-name)
-          database  (driver.u/lib-database (mt/id))
-          table     (t2/select-one :model/Table :id (mt/id :venues))]
+(deftest nested-field-search-is-counted-test
+  (testing "the field sync step says in how many tables it searched for nested field columns"
+    (let [supports? driver.u/supports?]
       ;; `with-redefs` and not `mt/with-dynamic-fn-redefs`: `describe-nested-field-columns` is a multimethod
-      (with-redefs [driver.u/supports?                           (fn [_driver feature _database]
-                                                                   (= feature :nested-field-columns))
-                    sql-jdbc.sync/describe-nested-field-columns (fn [_driver _database _table]
-                                                                  (Thread/sleep 20)
-                                                                  #{})]
-        (let [results (sync-util/run-sync-operation
-                       (mt/random-name)
-                       database
-                       [(sync-util/create-sync-step step-name
-                                                    (fn [_]
-                                                      (fetch-metadata/include-nested-fields-for-table #{} database table)
-                                                      {:total-tables 1}))])]
-          (is (=? {:nested-field-tables 1
-                   :nested-field-call-ms     #(<= 15 % 500)}
-                  (get (into {} (:steps results)) step-name))))))))
+      (with-redefs [driver.u/supports?                          (fn [driver feature database]
+                                                                  (or (= feature :nested-field-columns)
+                                                                      (supports? driver feature database)))
+                    sql-jdbc.sync/describe-nested-field-columns (fn [_driver _database _table] #{})]
+        (is (=? {:nested-field-tables (t2/count :model/Table :db_id (mt/id) :active true)}
+                (:step-info (sync.util-test/sync-database! "sync-fields" (mt/db)))))))))
 
 (deftest table-remapper-defers-failed-read-test
   (let [database (mt/db)

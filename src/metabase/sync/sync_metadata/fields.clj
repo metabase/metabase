@@ -225,18 +225,22 @@
                         (boolean (or (some :nested-fields db-metadata)
                                      (contains? had-nested (u/the-id table)))))
         {nested true flat false} (group-by nested-entry? entries)]
-    {:total-fields   (transduce (map count) + 0 chunk)
-     :updated-fields (+ (sync-tables-one-at-a-time! database nested)
-                        (if (empty? flat)
-                          0
-                          (try
-                            (sync-tables-together! database flat)
-                            (catch Exception e
-                              (when (sync-util/transient-exception? e)
-                                (throw e))
-                              (log/warnf "Error syncing the Fields of %d Tables together, syncing them one at a time: %s"
-                                         (count flat) (ex-message e))
-                              (sync-tables-one-at-a-time! database flat)))))}))
+    (cond->
+     {:total-fields   (transduce (map count) + 0 chunk)
+      :updated-fields (+ (sync-tables-one-at-a-time! database nested)
+                         (if (empty? flat)
+                           0
+                           (try
+                             (sync-tables-together! database flat)
+                             (catch Exception e
+                               (when (sync-util/transient-exception? e)
+                                 (throw e))
+                               (log/warnf "Error syncing the Fields of %d Tables together, syncing them one at a time: %s"
+                                          (count flat) (ex-message e))
+                               (sync-tables-one-at-a-time! database flat)))))}
+      ;; only when the search ran, so a database without nested field columns keeps the keys it had
+      (and (fetch-metadata/searches-nested-fields? database) (seq entries))
+      (assoc :nested-field-tables (count entries)))))
 
 (mu/defn sync-fields! :- [:or
                           [:map
