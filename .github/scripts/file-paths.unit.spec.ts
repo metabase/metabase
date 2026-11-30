@@ -80,14 +80,30 @@ describe("file-paths.yaml", () => {
     "frontend/ui-package/package.json",
     "frontend/fonts/Lato/lato-v16-latin-regular.woff2",
     "LICENSE-AGPL.txt",
-    "frontend/src/metabase/ui/icons/example.svg",
+    "frontend/src/metabase/ui/components/icons/Icon/icons/close.svg",
   ])(
-    "selects the UI package check without other frontend jobs for %s",
+    "selects the UI package check without other jobs in frontend.yml for %s",
     (file) => {
       expect(matches("ui_package", file)).toBe(true);
-      expect(matches("frontend_all", file)).toBe(false);
+      for (const filter of [
+        "frontend_all",
+        "e2e_all",
+        "custom_viz_all",
+        "ci_scripts",
+      ]) {
+        expect({ filter, matches: matches(filter, file) }).toEqual({
+          filter,
+          matches: false,
+        });
+      }
     },
   );
+
+  it("checks the package when only the Mantine core patch changes", () => {
+    const file = "patches/@mantine+core+8.3.18.patch";
+    expect(matches("ui_package", file)).toBe(true);
+    expect(matches("frontend_all", file)).toBe(false);
+  });
 
   it("checks the package when an included app stylesheet changes", () => {
     expect(

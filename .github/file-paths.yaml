@@ -80,6 +80,7 @@ ui_package:
   - "LICENSE-AGPL.txt"
   - "frontend/src/metabase/ui/**"
   - "frontend/ui-package/**"
+  - "patches/@mantine+core+*.patch"
 
 frontend_all: &frontend_all
   - *frontend_ci
