@@ -562,24 +562,23 @@
 
 (mu/defn orphaned-stored-result-ids
   "Up to `limit` `:id` rows of the StoredResults created before `created-before` that no ExplorationQueryResult or
-  Card embed of any remote sync worktree reaches, in ID order."
+  Card embed reaches, in ID order."
   [created-before :- ms/TemporalInstant
    limit          :- ms/PositiveInt]
-  (mdb/with-worktree-scope {:type :all}
-    (t2/query {:select   [:sr.id]
-               :from     [[(t2/table-name :model/StoredResult) :sr]]
-               :where    [:and
-                          [:not [:exists ^:allow-subquery {:select [1]
-                                                           :from   [[(t2/table-name :model/ExplorationQueryResult) :eqr]]
-                                                           :where  [:= :eqr.stored_result_id :sr.id]}]]
-                          [:not [:exists ^:allow-subquery {:select [1]
-                                                           :from   [[(t2/table-name :model/StoredResultUse) :sru]]
-                                                           :where  [:and
-                                                                    [:= :sru.stored_result_id :sr.id]
-                                                                    [:not= :sru.card_id nil]]}]]
-                          [:< :sr.created_at created-before]]
-               :order-by [[:sr.id :asc]]
-               :limit    limit})))
+  (t2/query {:select   [:sr.id]
+             :from     [[(t2/table-name :model/StoredResult) :sr]]
+             :where    [:and
+                        [:not [:exists ^:allow-subquery {:select [1]
+                                                         :from   [[(t2/table-name :model/ExplorationQueryResult) :eqr]]
+                                                         :where  [:= :eqr.stored_result_id :sr.id]}]]
+                        [:not [:exists ^:allow-subquery {:select [1]
+                                                         :from   [[(t2/table-name :model/StoredResultUse) :sru]]
+                                                         :where  [:and
+                                                                  [:= :sru.stored_result_id :sr.id]
+                                                                  [:not= :sru.card_id nil]]}]]
+                        [:< :sr.created_at created-before]]
+             :order-by [[:sr.id :asc]]
+             :limit    limit}))
 
 ;;; ------------------------------------------------ Timelines ------------------------------------------------
 

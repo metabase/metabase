@@ -56,6 +56,7 @@
     :model/ResultMetadataStatus
     ;; They are usage metadata and source replacement records keyed by entity ids.
     :model/ReplacementRun
+    :model/StoredResult
     :model/SourceDimensionDaily
     :model/SourceDimensionProfileDaily
     :model/SourceMetricDaily
@@ -137,7 +138,6 @@
     :model/Setting
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
-    :model/StoredResult
     :model/SupportAccessGrantLog
     :model/TableRemapping
     :model/TransformJob
