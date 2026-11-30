@@ -15,6 +15,8 @@ interface PreviewToolbarProps {
   frameKey: string | null;
   onOpen: (item: string, linkText: string) => void;
   onGoHome: () => void;
+  isExplainOpen: boolean;
+  onToggleExplain: () => void;
 }
 
 /** Says whose view the frame shows and that it is read-only, above the address box. */
@@ -25,6 +27,8 @@ export function PreviewToolbar({
   frameKey,
   onOpen,
   onGoHome,
+  isExplainOpen,
+  onToggleExplain,
 }: PreviewToolbarProps) {
   return (
     <Flex
@@ -65,6 +69,14 @@ export function PreviewToolbar({
           />
         </Tooltip>
         <AddressBox linkText={linkText} frameKey={frameKey} onOpen={onOpen} />
+        <Button
+          // The toolbar's own white would hide the light variant of an open panel
+          className={isExplainOpen ? undefined : S.toolbarButton}
+          variant={isExplainOpen ? "light" : "default"}
+          aria-pressed={isExplainOpen}
+          disabled={!isStarted}
+          onClick={onToggleExplain}
+        >{t`Explain access`}</Button>
       </Flex>
     </Flex>
   );

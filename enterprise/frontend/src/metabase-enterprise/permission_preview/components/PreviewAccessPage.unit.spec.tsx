@@ -211,6 +211,10 @@ describe("PreviewAccessPage", () => {
     ).toHaveTextContent("Starting the preview…");
     expect(screen.getByText("Loading…")).toBeVisible();
     expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
+    const explainButton = screen.getByRole("button", {
+      name: "Explain access",
+    });
+    expect(explainButton).toBeDisabled();
 
     releaseStart();
 
@@ -222,6 +226,14 @@ describe("PreviewAccessPage", () => {
     expect(
       screen.getByRole("status", { name: "Previewing as" }),
     ).toHaveTextContent("Previewing as Sandy Sales");
+
+    await userEvent.click(explainButton);
+
+    expect(
+      await screen.findByText(
+        "Open a question to see why they can or can't open it.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("previews a picked group as its stand-in member, and keeps that preview until another row is picked", async () => {

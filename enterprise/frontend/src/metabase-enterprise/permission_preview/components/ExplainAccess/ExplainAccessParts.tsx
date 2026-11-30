@@ -1,0 +1,266 @@
+import { type ReactNode, useState } from "react";
+import { t } from "ttag";
+
+import { SidesheetCard } from "metabase/common/components/Sidesheet";
+import {
+  Alert,
+  Box,
+  Ellipsified,
+  Flex,
+  Icon,
+  Text,
+  type TextProps,
+  Tooltip,
+  UnstyledButton,
+} from "metabase/ui";
+import type { IconName } from "metabase-types/api";
+
+import S from "./ExplainAccess.module.css";
+import type { Verdict } from "./explain";
+import type { ValueStatus } from "./labels";
+
+type SheetTextProps = TextProps & { children?: ReactNode };
+
+/** 14px on a 20px line, the panel's text */
+export function BodyText(props: SheetTextProps) {
+  return <Text lh="1.25rem" c="text-primary" {...props} />;
+}
+
+/** 12px on a 16px line, the second line of a row */
+export function SmallText(props: SheetTextProps) {
+  return <Text fz="sm" lh="1rem" c="text-secondary" {...props} />;
+}
+
+interface SheetCardProps {
+  title?: string;
+  /** The ⓘ beside the title: what the card's permission means */
+  info?: { label: string; text: string };
+  children: ReactNode;
+}
+
+export function SheetCard({ title, info, children }: SheetCardProps) {
+  return (
+    <SidesheetCard
+      title={
+        title && (
+          <Flex component="span" align="center" gap="xs">
+            {title}
+            {info && (
+              <Tooltip multiline w="20rem" label={info.text}>
+                <UnstyledButton
+                  display="flex"
+                  c="text-secondary"
+                  aria-label={info.label}
+                >
+                  <Icon name="info" />
+                </UnstyledButton>
+              </Tooltip>
+            )}
+          </Flex>
+        )
+      }
+    >
+      <Box my="-sm">{children}</Box>
+    </SidesheetCard>
+  );
+}
+
+interface RowProps {
+  /** A grey word before the name, like "Collection" */
+  label?: string;
+  name: string;
+  /** The database after a table's name, dimmed; it is cut before the name */
+  database?: string;
+  /** The second line: where the value comes from */
+  detail?: string | null;
+  /** Lines under the row, such as how the table's database connects */
+  note?: ReactNode;
+  /** A 16px slot, so rows line up under rows that open */
+  hasChevronSlot?: boolean;
+  children?: ReactNode;
+}
+
+/** A row of a card: the name on the left, the status on the right */
+export function Row({
+  label,
+  name,
+  database,
+  detail,
+  note,
+  hasChevronSlot,
+  children,
+}: RowProps) {
+  return (
+    <Box py="sm">
+      <Flex gap="sm" align="flex-start" wrap="nowrap">
+        {hasChevronSlot && <Box w="1rem" flex="none" />}
+        <Box flex={1} miw={0}>
+          <Flex gap="sm" align="baseline" wrap="nowrap">
+            {label && <BodyText c="text-secondary">{label}</BodyText>}
+            <RowName name={name} database={database} />
+          </Flex>
+          {detail && (
+            <Ellipsified fz="sm" lh="1rem" c="text-secondary">
+              {detail}
+            </Ellipsified>
+          )}
+        </Box>
+        {children}
+      </Flex>
+      {note}
+    </Box>
+  );
+}
+
+type RowNameProps = Pick<RowProps, "name" | "database">;
+
+/** A row's name, and a table's database. Whichever is cut off shows both in a tooltip. */
+function RowName({ name, database }: RowNameProps) {
+  const tooltip = database ? `${name} · ${database}` : name;
+
+  return (
+    <>
+      <Ellipsified
+        flex="0 1 auto"
+        miw={0}
+        fz="md"
+        lh="1.25rem"
+        c="text-primary"
+        tooltip={tooltip}
+      >
+        {name}
+      </Ellipsified>
+      {database && (
+        <Ellipsified
+          // Takes only the room the name leaves: shrinking both cuts the name too
+          flex="1 1 0"
+          miw={0}
+          fz="sm"
+          lh="1rem"
+          c="text-secondary"
+          tooltip={tooltip}
+        >
+          {`· ${database}`}
+        </Ellipsified>
+      )}
+    </>
+  );
+}
+
+export function Status({ status }: { status: ValueStatus }) {
+  return (
+    <Flex align="center" gap="xs" wrap="nowrap" flex="none">
+      <Icon name={status.icon} c={status.color} />
+      <BodyText data-testid="status-label">{status.label}</BodyText>
+    </Flex>
+  );
+}
+
+interface ToggleRowProps {
+  name: string;
+  database?: string;
+  /** The status of a row that opens, always shown */
+  status?: ReactNode;
+  /** The value of a fold, shown while it is closed: the rows inside say the rest */
+  summary?: ReactNode;
+  initiallyOpen?: boolean;
+  children: ReactNode;
+}
+
+/** A row that opens its content, 24px in as a tree */
+export function ToggleRow({
+  name,
+  database,
+  status,
+  summary,
+  initiallyOpen = false,
+  children,
+}: ToggleRowProps) {
+  const [isOpen, setIsOpen] = useState(initiallyOpen);
+
+  return (
+    <>
+      <div className={S.toggleRow}>
+        <UnstyledButton
+          className={S.toggleButton}
+          aria-expanded={isOpen}
+          onClick={() => setIsOpen((current) => !current)}
+        >
+          <Icon
+            name={isOpen ? "chevrondown" : "chevronright"}
+            c="text-secondary"
+          />
+          <RowName name={name} database={database} />
+        </UnstyledButton>
+        {status}
+        {!isOpen && summary}
+      </div>
+      {isOpen && <Box pl="xl">{children}</Box>}
+    </>
+  );
+}
+
+const VERDICT_ICONS: Record<
+  Exclude<Verdict["kind"], "error">,
+  { name: IconName; color: ValueStatus["color"] }
+> = {
+  success: { name: "check", color: "feedback-positive" },
+  filtered: { name: "permissions_limited", color: "core-brand" },
+  warning: { name: "warning", color: "feedback-warning" },
+};
+
+export function VerdictView({ verdict }: { verdict: Verdict }) {
+  if (verdict.kind === "error") {
+    return (
+      <Alert color="error" icon={<Icon name="close" />}>
+        <BodyText fw="bold">{verdict.text}</BodyText>
+      </Alert>
+    );
+  }
+  const icon = VERDICT_ICONS[verdict.kind];
+  return (
+    <Flex gap="sm" align="flex-start" wrap="nowrap">
+      <Icon name={icon.name} c={icon.color} mt="xs" flex="none" />
+      <BodyText fw="bold">{verdict.text}</BodyText>
+    </Flex>
+  );
+}
+
+interface ItemLineProps {
+  name: string;
+  userName: string;
+}
+
+/** The question the panel explains: its name wraps, with the person under it */
+export function ItemLine({ name, userName }: ItemLineProps) {
+  return (
+    <Flex gap="sm" align="flex-start" wrap="nowrap">
+      <Icon name="table2" c="text-secondary" mt="xxs" flex="none" />
+      <Box miw={0}>
+        <Text component="div" fz="lg" fw="bold" lh="1.375rem" c="text-primary">
+          <span style={{ overflowWrap: "anywhere" }}>{name}</span>
+        </Text>
+        <SmallText>{t`as ${userName}`}</SmallText>
+      </Box>
+    </Flex>
+  );
+}
+
+interface AttributeTagProps {
+  name: string;
+  value: string | null;
+}
+
+/** One of the person's user attributes and its value */
+export function AttributeTag({ name, value }: AttributeTagProps) {
+  return (
+    <span className={S.attribute}>
+      <Text component="span" fw="bold" c="text-primary">
+        {name}
+      </Text>
+      <Text component="span" c={value ? "text-primary" : "text-secondary"}>
+        {value || t`No value`}
+      </Text>
+    </span>
+  );
+}
