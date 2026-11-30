@@ -53,8 +53,8 @@
   (some-> (worktree-id) (not= default-worktree-id)))
 
 (defn check-default-worktree
-  "Throws a 400 with `message` when this thread works in one worktree other than the default one, for a write of rows
-  that every worktree shares."
+  "Throws a 400 with `message` when this thread works in one worktree other than the default one, for a write that only
+  the default worktree can make."
   [message]
   (when (non-default-worktree?)
     (throw (ex-info message {:status-code 400}))))

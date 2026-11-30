@@ -439,8 +439,9 @@
     (cond
       (not (map? options))
       (throw (error (format (str "its options map is missing. It goes after the optional docstring, and needs"
-                                 " the class name that Quartz stores for the job. For a new job, add:\n\n"
-                                 "  {:saved-class %s}\n")
+                                 " the class name that Quartz stores for the job and its worktree scope. For a new"
+                                 " job, add:\n\n"
+                                 "  {:saved-class %s, :worktree-scope :main}\n")
                             (pr-str default-name))
                     {}))
 

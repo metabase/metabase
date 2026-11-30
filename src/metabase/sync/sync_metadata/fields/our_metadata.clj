@@ -79,7 +79,7 @@
 
 (mu/defn our-metadata :- [:set common/TableMetadataFieldWithID]
   "Return information we have about Fields for a `table` in the application database in (almost) exactly the same
-   `TableMetadataField` format returned by `describe-table`."
+   `::sync.schema/table-metadata-field` format returned by `describe-table`."
   [table :- ::warehouse-schema.schema/table]
   (-> table table->fields fields->our-metadata))
 

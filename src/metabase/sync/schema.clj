@@ -8,8 +8,8 @@
 
 (mr/def ::table-metadata
   "The table map `create-table!`/`create-or-reactivate-table!`/`cruft-dependent-cols` accept: a
-  `DatabaseMetadataTable`-ish shape (`:schema` optional, since callers can build one with just a `:name`), plus the
-  extra keys `create-table!` reads off it before insertion."
+  `::database-metadata-table`-ish shape (`:schema` optional, since callers can build one with just a `:name`), plus
+  the extra keys `create-table!` reads off it before insertion."
   [:map {:closed true}
    [:name                                     ::lib.schema.common/non-blank-string]
    [:schema                   {:optional true} [:maybe ::lib.schema.common/non-blank-string]]

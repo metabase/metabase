@@ -25,7 +25,7 @@
     [:nested-fields {:optional true} [:set [:ref ::TableMetadataFieldWithID]]]]])
 
 (def TableMetadataFieldWithID
-  "Schema for `TableMetadataField` with an included ID of the corresponding Metabase Field object.
+  "Schema for `::sync.schema/table-metadata-field` with an included ID of the corresponding Metabase Field object.
   `our-metadata` is always returned in this format. (The ID is needed in certain places so we know which Fields to
   retire, and the parent ID of any nested-fields.)"
   [:ref ::TableMetadataFieldWithID])
@@ -38,11 +38,12 @@
     [:nested-fields {:optional true} [:set [:ref ::TableMetadataFieldWithOptionalID]]]]])
 
 (def TableMetadataFieldWithOptionalID
-  "Schema for either `::sync.schema/table-metadata-field` (`db-metadata`) or `TableMetadataFieldWithID` (`our-metadata`)."
+  "Schema for either `::sync.schema/table-metadata-field` (`db-metadata`) or `TableMetadataFieldWithID`
+  (`our-metadata`)."
   [:ref ::TableMetadataFieldWithOptionalID])
 
 (mu/defn field-metadata-name-for-logging :- :string
-  "Return a 'name for logging' for a map that conforms to the `TableMetadataField` schema.
+  "Return a 'name for logging' for a map that conforms to the `::sync.schema/table-metadata-field` schema.
 
       (field-metadata-name-for-logging table field-metadata) ; -> \"Table 'venues' Field 'name'\""
   [table :- ::warehouse-schema.schema/table field-metadata :- TableMetadataFieldWithOptionalID]
