@@ -77,7 +77,7 @@ describe(
         .click()
         .type(" Updated{enter}");
       cy.wait("@updateSegment");
-      H.undoToast().should("contain.text", "Segment name updated");
+      H.undoToastList().should("contain.text", "Segment name updated");
 
       cy.log("the stored segment has the new name and the filter");
       cy.reload();
