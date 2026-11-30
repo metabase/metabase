@@ -15,10 +15,18 @@ describe("GlobalStyles", () => {
       storeInitialState: createMockState({
         settings: mockSettings({
           "site-url": "https://example.com/CAPITALS.Analytics",
+          "application-font-files": [
+            {
+              src: "https://example.com/CAPITALS.Analytics/app/fonts/Custom.woff2",
+              fontWeight: 400,
+              fontFormat: "woff2",
+            },
+          ],
         }),
       }),
     });
 
+    expect(getGlobalStyleText()).toContain("/CAPITALS.Analytics/app/fonts/");
     expect(getGlobalStyleText()).not.toContain("capitals.analytics");
   });
 });
