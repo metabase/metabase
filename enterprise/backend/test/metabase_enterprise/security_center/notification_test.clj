@@ -510,8 +510,11 @@
       (mt/with-temporary-setting-values [slack-token-valid? true]
         (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
           (with-send-redef (fn [& _] (throw (delivery-failure :channel/slack)))
-            (is (= {"email" "success" "slack" "failure"}
-                   (tracked-results! #(notification/notify-advisory! advisory))))))
+            (mt/with-log-messages-for-level [messages [metabase-enterprise.security-center.notification :error]]
+              (is (= {"email" "success" "slack" "failure"}
+                     (tracked-results! #(notification/notify-advisory! advisory))))
+              (is (=? [{:level :error, :message "Advisory SC-PARTIAL-001 was not delivered to channel/slack"}]
+                      (messages))))))
         (is (some? (:last_notified_at (t2/select-one :model/SecurityAdvisory :id (:id advisory)))))))))
 
 (deftest notify-advisory-every-channel-failed-test
