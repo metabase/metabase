@@ -11,6 +11,7 @@
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
    [toucan2.core :as t2]))
@@ -424,7 +425,7 @@
                           (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
                 (finally
                   (deliver gate true)))
-              (mt/poll-until 10000 (not (run-health-checks/refreshing?)))
+              (tu/poll-until 10000 (not (run-health-checks/refreshing?)))
               (is (= 1 @calls))
               (testing "GET then returns what the refresh stored"
                 (is (=? {:refreshing false
