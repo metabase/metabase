@@ -6564,16 +6564,16 @@
                                       :granularity "day"}}
                   response))
           (is (=? {:type :product-analysis
-                   :product_analysis {:kind "habit"
+                   :product_analysis {:kind :habit
                                       :columns.person user-id-field
                                       :columns.timestamp created-at-field
-                                      :habit.values "count"
-                                      :granularity "day"}}
+                                      :habit.values :count
+                                      :granularity :day}}
                   (t2/select-one :model/Card :id id)))
           (testing "updating a card"
             (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
-                                  {:product_analysis (assoc analysis :granularity "week")})
-            (is (= "week"
+                                  {:product_analysis (assoc analysis :granularity :week)})
+            (is (= :week
                    (:granularity (t2/select-one-fn :product_analysis :model/Card :id id)))))
           (testing "running a card's query"
             (is (=? {:row_count 35

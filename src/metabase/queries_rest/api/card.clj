@@ -466,15 +466,6 @@
     {:error/fn (constantly (deferred-tru "You cannot save a native query that targets the audit database."))}
     (complement queries/native-audit-db-query?)]])
 
-(def ^:private ProductAnalysis
-  [:map {:closed true}
-   [:kind [:enum "habit"]]
-   [:base_query ::lib.schema/query]
-   [:columns.person string?]
-   [:columns.timestamp string?]
-   [:habit.values {:optional? true} [:enum "count" "percent"]]
-   [:granularity [:enum "day" "week" "month" "quarter" "year"]]])
-
 (def ^:private CardCreateSchema
   "Schema for creating a new card"
   [:map {:closed true}
@@ -497,7 +488,9 @@
    [:size                   {:optional true} [:maybe [:map {:closed true}
                                                       [:size_x ms/PositiveInt]
                                                       [:size_y ms/PositiveInt]]]]
-   [:product_analysis       {:optional true} [:maybe ProductAnalysis]]
+   [:product_analysis       {:optional true} [:maybe {:decode/api
+                                                      #(set/rename-keys % {:base_query :base-query})}
+                                              ::lib.schema/product-analysis]]
    [:source_card_id         {:optional true} [:maybe ms/PositiveInt]]])
 
 (defn- check-parameter-permissions
@@ -523,13 +516,8 @@
 (defn- maybe-update-analysis-query [{card-type :type :as card}]
   (if (= :product-analysis card-type)
     (let [mp (lib-be/application-database-metadata-provider (-> card :product_analysis
-                                                                :base_query :database))
-          analysis (-> (:product_analysis card)
-                       (set/rename-keys {:base_query :base-query})
-                       (update :kind keyword)
-                       (update :granularity keyword)
-                       (u/update-some :habit.values keyword))]
-      (assoc card :dataset_query (lib.analysis/raw->mbql mp analysis)))
+                                                                :base-query :database))]
+      (assoc card :dataset_query (lib.analysis/raw->mbql mp (:product_analysis card))))
     card))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -608,7 +596,8 @@
    [:cache_ttl              {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_id           {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]
-   [:product_analysis {:optional true} [:maybe ProductAnalysis]]])
+   [:product_analysis {:optional true} [:maybe {:decode/api queries.card/decode-product-analysis}
+                                        ::lib.schema/product-analysis]]])
 
 (defn- populate-collection-id
   "`card-updates` with the `collection-id` that [[queries/actual-collection-id]] gives them when they change the
