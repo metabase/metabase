@@ -30,6 +30,11 @@ import { registerDashboardVisualizations } from "metabase/dashboard/visualizatio
 import { initializeInteractiveEmbedding } from "metabase/embedding/interactive-embedding";
 import { MetabotProvider } from "metabase/metabot/context";
 import { PLUGIN_APP_INIT_FUNCTIONS } from "metabase/plugins";
+import {
+  CLICK_TO_EDIT_CARDS,
+  PrototypePanel,
+  VISUALIZATION_EDITOR_LAYOUT,
+} from "metabase/prototype";
 import { MetabaseReduxProvider } from "metabase/redux";
 import {
   LOCATION_CHANGE,
@@ -60,6 +65,10 @@ setBasename(window.MetabaseRoot);
 initializePlugins();
 
 type Store = ReturnType<typeof getStore>;
+
+// PROTOTYPE: the settings the floating panel switches
+const PROTOTYPE_PANEL_SETTINGS = [VISUALIZATION_EDITOR_LAYOUT];
+const PROTOTYPE_PANEL_TOGGLES = [CLICK_TO_EDIT_CARDS];
 
 /**
  * Marks the commit of the app shell. A layout effect runs after React has
@@ -135,6 +144,11 @@ async function _init(
           <OverlayStackProvider>
             <AppThemeProvider>
               <GlobalStyles />
+              {/* PROTOTYPE: version panel */}
+              <PrototypePanel
+                settings={PROTOTYPE_PANEL_SETTINGS}
+                toggles={PROTOTYPE_PANEL_TOGGLES}
+              />
               {createPortal(<PortalContainer />, document.body)}
               <MetabotProvider>
                 <RouterProvider

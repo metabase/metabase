@@ -95,3 +95,14 @@
 :global(body.react-grid-layout-dragging ::-moz-selection) {
   background: transparent;
 }
+
+/*
+ * PROTOTYPE: the place to the right of the cards where the "Sidebar" version of
+ * the visualization editor docks. It is empty, and so takes no room, until the
+ * editor opens.
+ */
+.VisualizationEditorSidebarSlot {
+  display: flex;
+  flex: none;
+  min-height: 0;
+}

@@ -19,6 +19,7 @@ import { ContentViewportContext } from "metabase/common/context/ContentViewportC
 import DashboardS from "metabase/css/dashboard.module.css";
 import { getVisibleCardIds } from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
+import { CLICK_TO_EDIT_CARDS, usePrototypeSetting } from "metabase/prototype";
 import { connect } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { addUndo } from "metabase/redux/undo";
@@ -70,6 +71,7 @@ import { getDashcardDataMap, getDashcards } from "../selectors";
 
 import { DashCard } from "./DashCard/DashCard";
 import DashCardS from "./DashCard/DashCard.module.css";
+import SelectionS from "./DashCardSelection/DashCardSelection.module.css";
 import { FIXED_WIDTH } from "./Dashboard/DashboardComponents";
 import S from "./DashboardGrid.module.css";
 import { GridLayout } from "./grid/GridLayout";
@@ -162,7 +164,10 @@ type DashboardGridForwardedRefProps = Required<DashboardGridProps> &
   } & Pick<FlexProps, "className" | "style" | "p">;
 
 type DashboardGridInnerProps = DashboardGridForwardedRefProps &
-  DashboardGridContext;
+  DashboardGridContext & {
+    /** PROTOTYPE: the "Click a card to edit it" setting is on */
+    isClickToEdit: boolean;
+  };
 
 class DashboardGridInner extends Component<
   DashboardGridInnerProps,
@@ -484,7 +489,7 @@ class DashboardGridInner extends Component<
   ) {
     return (
       <DashCard
-        className={S.Card}
+        className={cx(S.Card, SelectionS.card)}
         dashcard={dashcard}
         gridItemWidth={gridItemWidth}
         totalNumGridCols={totalNumGridCols}
@@ -538,6 +543,10 @@ class DashboardGridInner extends Component<
 
     return (
       <VisualizationEditorModal
+        // PROTOTYPE: in the "Inspector" version the dashboard stays usable, so
+        // the editor can be opened for another card while it is open; the key
+        // starts it again for that card
+        key={`${visualizerModalStatus.dashcardId}-${visualizerModalStatus.mode}`}
         mode={visualizerModalStatus.mode}
         initialState={visualizerModalStatus.state}
         dashboardId={this.props.dashboard.id}
@@ -589,8 +598,12 @@ class DashboardGridInner extends Component<
           EmbedFrameS.DashCard,
           LegendS.DashCard,
           S.DashboardCardContainer,
+          SelectionS.item,
           {
             [DashboardS.BrandColorResizeHandle]: shouldChangeResizeHandle,
+            // PROTOTYPE: the card whose editor is open
+            [SelectionS.isSelected]:
+              this.state.visualizerModalStatus?.dashcardId === dc.id,
           },
         )}
       >
@@ -613,6 +626,7 @@ class DashboardGridInner extends Component<
       <GridLayout<DashboardCard>
         className={cx({
           [DashboardS.DashEditing]: this.isEditingLayout,
+          [SelectionS.root]: this.props.isClickToEdit && this.isEditingLayout,
           [DashboardS.Mobile]: width < GRID_BREAKPOINTS.mobile,
           [DashboardS.DashDragging]: this.state.isDragging,
           // we use this class to hide a dashcard actions
@@ -633,6 +647,7 @@ class DashboardGridInner extends Component<
         // Leaving it removes the empty rows at the bottom, and the scroll bar
         // of the dashboard goes away while the editor is open.
         isEditing={this.isEditingLayout}
+        hasGridBackground={!this.props.isClickToEdit}
         compactType="vertical"
         items={this.getVisibleCards()}
         itemRenderer={this.renderGridItem}
@@ -712,6 +727,7 @@ const DashboardGrid = forwardRef<
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
   } = useDashboardContext();
+  const [isClickToEdit] = usePrototypeSetting(CLICK_TO_EDIT_CARDS);
 
   if (!dashboard) {
     return null;
@@ -741,6 +757,7 @@ const DashboardGrid = forwardRef<
       }
       {...restProps}
       forwardedRef={ref}
+      isClickToEdit={isClickToEdit}
     />
   );
 });

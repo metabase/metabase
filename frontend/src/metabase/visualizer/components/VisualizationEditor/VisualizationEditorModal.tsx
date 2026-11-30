@@ -36,7 +36,9 @@ import { VisualizationPicker } from "../VisualizationPicker";
 import { VisualizerUiProvider } from "../VisualizerUiContext";
 
 import { FloatingEditor } from "./FloatingEditor";
+import { InspectorEditor } from "./InspectorEditor";
 import { SeriesManager } from "./SeriesManager";
+import { SidebarEditor } from "./SidebarEditor";
 import S from "./VisualizationEditor.module.css";
 import { SettingsSection, useSettingsSections } from "./settings";
 
@@ -118,31 +120,71 @@ export function VisualizationEditorModal({
     <EditorPanel
       mode={mode}
       dashboardId={dashboardId}
-      withChartTypePicker={layout === "floating"}
+      // only the modal has room for the chart type picker under the chart
+      withChartTypePicker={layout !== "modal"}
     />
   );
 
+  const headerProps = {
+    className: S.Header,
+    saveLabel: t`Save`,
+    showDataSidebarToggle: false,
+  };
+
   return (
     <VisualizerUiProvider>
-      {layout === "floating" ? (
+      {layout === "floating" && (
         <FloatingEditor
           dashcardId={dashcardId}
           title={title ?? mainSourceName}
           chart={<EditorChart />}
           renderHeader={(animateOut) => (
             <Header
-              className={S.Header}
+              {...headerProps}
               onSave={(visualization) =>
                 animateOut(() => onSave(getVisualizationToSave(visualization)))
               }
               onClose={() => confirmClose(() => animateOut(onClose))}
-              saveLabel={t`Save`}
-              showDataSidebarToggle={false}
             />
           )}
           panel={panel}
         />
-      ) : (
+      )}
+      {layout === "inspector" && (
+        <InspectorEditor
+          dashcardId={dashcardId}
+          title={title ?? mainSourceName}
+          chart={<EditorChart />}
+          header={
+            <Header
+              {...headerProps}
+              onSave={(visualization) =>
+                onSave(getVisualizationToSave(visualization))
+              }
+              onClose={() => confirmClose(onClose)}
+            />
+          }
+          panel={panel}
+        />
+      )}
+      {layout === "sidebar" && (
+        <SidebarEditor
+          dashcardId={dashcardId}
+          title={title ?? mainSourceName}
+          chart={<EditorChart />}
+          header={
+            <Header
+              {...headerProps}
+              onSave={(visualization) =>
+                onSave(getVisualizationToSave(visualization))
+              }
+              onClose={() => confirmClose(onClose)}
+            />
+          }
+          panel={panel}
+        />
+      )}
+      {layout === "modal" && (
         <Modal
           opened
           size="100%"
@@ -153,13 +195,11 @@ export function VisualizationEditorModal({
         >
           <Box className={S.Root}>
             <Header
-              className={S.Header}
+              {...headerProps}
               onSave={(visualization) =>
                 onSave(getVisualizationToSave(visualization))
               }
               onClose={() => confirmClose(onClose)}
-              saveLabel={t`Save`}
-              showDataSidebarToggle={false}
             />
             <Box className={S.EditorLayout}>
               <Box className={S.Chart}>

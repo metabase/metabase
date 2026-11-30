@@ -1,4 +1,5 @@
 import cx from "classnames";
+import type { MouseEvent } from "react";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useMount, useUpdateEffect } from "react-use";
 
@@ -23,6 +24,7 @@ import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
 import { PLUGIN_COLLECTIONS } from "metabase/plugins";
+import { CLICK_TO_EDIT_CARDS, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
@@ -34,10 +36,12 @@ import {
   getInitialStateForCardDataSource,
   getInitialStateForMultipleSeries,
   getInitialStateForVisualizerCard,
+  isVisualizerSupportedVisualization,
 } from "metabase/visualizer/utils";
 import {
   extendCardWithDashcardSettings,
   getVisualizationRaw,
+  isCartesianChart,
 } from "metabase/viz-core";
 import type {
   Card,
@@ -60,6 +64,9 @@ import type {
   DashCardOnChangeCardAndRunHandler,
 } from "./types";
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
+
+/** PROTOTYPE: a press and release closer than this is a click, not a drag */
+const CLICK_MAX_DISTANCE_PX = 4;
 
 function preventDragging(event: React.SyntheticEvent) {
   event.stopPropagation();
@@ -354,6 +361,39 @@ function DashCardInner({
     ? onEditVisualizationClick
     : undefined;
 
+  // PROTOTYPE: "Click a card to edit it". A click on the card opens the
+  // visualization editor, the same way the toolbar's "Edit visualization"
+  // button does. A press that moves the mouse is a drag of the card, not a click.
+  const [isClickToEdit] = usePrototypeSetting(CLICK_TO_EDIT_CARDS);
+  const pressPointRef = useRef<{ x: number; y: number } | null>(null);
+  const visualizationDisplay = isVisualizerDashboardCard(dashcard)
+    ? dashcard.visualization_settings.visualization.display
+    : dashcard.card.display;
+  const canEditVisualization =
+    !isLoading &&
+    !hasError &&
+    (isVisualizerDashboardCard(dashcard) ||
+      isVisualizerSupportedVisualization(dashcard.card.display));
+
+  const handleCardMouseDown = (event: MouseEvent) => {
+    pressPointRef.current = { x: event.clientX, y: event.clientY };
+  };
+
+  const handleCardClick = (event: MouseEvent) => {
+    const pressPoint = pressPointRef.current;
+    const isClick =
+      pressPoint != null &&
+      Math.hypot(event.clientX - pressPoint.x, event.clientY - pressPoint.y) <
+        CLICK_MAX_DISTANCE_PX;
+    if (isClick && canEditVisualization && handleEditVisualization) {
+      const hasSeries =
+        visualizationDisplay != null && isCartesianChart(visualizationDisplay);
+      handleEditVisualization(hasSeries ? "series" : "appearance");
+    }
+  };
+
+  const isClickToEditActive = isClickToEdit && isEditingDashboardLayout;
+
   const question =
     useQuestionFromCard(
       isQuestionCard(dashcard.card) ? dashcard.card : undefined,
@@ -389,8 +429,10 @@ function DashCardInner({
           }
         }}
         ref={cardRootRef}
+        onMouseDown={isClickToEditActive ? handleCardMouseDown : undefined}
+        onClick={isClickToEditActive ? handleCardClick : undefined}
       >
-        {isEditingDashboardLayout && (
+        {isEditingDashboardLayout && !isClickToEdit && (
           <DashCardActionsPanel
             className={S.DashCardActionsPanel}
             onMouseDown={preventDragging}

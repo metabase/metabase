@@ -1,3 +1,7 @@
+// PROTOTYPE: must stay the first import, before anything that imports "leva"
+import "./leva-csp";
+
+export { PrototypePanel } from "./components/PrototypePanel";
 export { PrototypeSettingsMenuItem } from "./components/PrototypeSettingsMenuItem";
 export * from "./settings";
 export type {

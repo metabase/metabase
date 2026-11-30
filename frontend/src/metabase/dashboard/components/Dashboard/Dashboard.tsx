@@ -13,6 +13,7 @@ import { useSelector } from "metabase/redux";
 import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthContainer";
 import { Box, Flex } from "metabase/ui";
 import { DASHBOARD_PDF_EXPORT_ROOT_ID } from "metabase/visualizations/lib/save-dashboard-pdf";
+import { SIDEBAR_SLOT_ID as VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID } from "metabase/visualizer/components/VisualizationEditor/SidebarEditor";
 import type { DashboardCard } from "metabase-types/api";
 
 import { DashboardArchivedEntityBanner } from "../DashboardArchivedEntityBanner";
@@ -139,6 +140,11 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
         </Box>
 
         <DashboardSidebars />
+        {/* PROTOTYPE: where the "Sidebar" version of the visualization editor docks */}
+        <Box
+          id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
+          className={S.VisualizationEditorSidebarSlot}
+        />
       </Flex>
 
       <FilterApplyToast />

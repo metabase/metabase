@@ -1,0 +1,26 @@
+/*
+ * PROTOTYPE: "Click a card to edit it" (dashboard edit mode).
+ * Everything that styles this behaviour lives here. Turn it on and off with
+ * the switch in the floating prototype panel, or in the main menu >
+ * Prototype settings.
+ */
+
+/*
+ * The cursor over a card in edit mode: the default arrow, not the "move" cross.
+ * The classes are doubled only to outrank the app's own `cursor: move` rule.
+ */
+.root.root .item.item {
+  cursor: default;
+}
+
+/*
+ * The card whose editor is open: blue border, same background as before.
+ * The border is 2px in total: the card's own 1px border turns blue, and the
+ * outline adds 1px around it without moving the card's content.
+ * For a 1px border, delete the two outline lines.
+ */
+.root .item.isSelected .card {
+  border-color: var(--mb-color-core-brand);
+  outline: 1px solid var(--mb-color-core-brand);
+  outline-offset: 0;
+}
