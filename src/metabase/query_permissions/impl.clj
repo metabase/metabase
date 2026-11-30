@@ -890,10 +890,11 @@
                    e))
               queries)))))
 
-(mu/defn native-query-database-ids :- [:set ::lib.schema.id/database]
-  "The set of those of `db-ids` against which the current user may run a native query of no Cards, as
-  [[check-data-perms-with]] answers it, read with one statement per permission type and none per Database."
-  [db-ids :- [:sequential ::lib.schema.id/database]]
+(defn- native-perms-database-ids
+  "The set of those of `db-ids` where the current user has, on every Table, what a native query of no Cards requires
+  of each of `perm-types`, and no enforced sandbox, as [[check-data-perms-with]] answers it, read with one statement
+  per permission type and none per Database."
+  [db-ids perm-types]
   (let [db-ids         (vec (distinct db-ids))
         user-info      (perms/user-info api/*current-user-id*)
         required-perms (native-perms nil)
@@ -903,8 +904,20 @@
                                     ids)))
         permitted      (reduce (fn [ids perm-type] (cond-> ids (seq ids) (allowed-ids perm-type)))
                                db-ids
-                               query-perm-types)]
+                               perm-types)]
     (into #{} (remove perms/sandboxed-user-for-db?) permitted)))
+
+(mu/defn native-query-database-ids :- [:set ::lib.schema.id/database]
+  "The set of those of `db-ids` against which the current user may run a native query of no Cards, as
+  [[check-data-perms-with]] answers it, read with one statement per permission type and none per Database."
+  [db-ids :- [:sequential ::lib.schema.id/database]]
+  (native-perms-database-ids db-ids query-perm-types))
+
+(mu/defn native-results-database-ids :- [:set ::lib.schema.id/database]
+  "The set of those of `db-ids` where the current user may see what a native query of no Cards returns that someone
+  else wrote: what [[native-query-database-ids]] asks, less the permission to write such a query."
+  [db-ids :- [:sequential ::lib.schema.id/database]]
+  (native-perms-database-ids db-ids [:perms/view-data]))
 
 (defn assoc-can-query
   "Each of `instances`, nil ones left nil, with `k` set to whether the current user reads it and may run the query

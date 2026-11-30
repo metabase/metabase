@@ -160,15 +160,22 @@
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
 (defn assoc-can-query
-  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user reads the test, as its
-  `:can_read` says, and may run its subject, the one its `subject-key` names among `subjects`, as the subject's
-  `:can_query` says, all answered at once."
-  [tests k subject-key subjects]
-  (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))]
+  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it, all answered at
+  once. A run needs that they read the test, as its `:can_read` says, may run its subject, the one its `subject-key`
+  names among `subjects`, as the subject's `:can_query` says, and may see what native SQL returns on the subject's
+  Database, which `db-id` gives, as the SQL of a test is native SQL there. A subject with no Database needs no more
+  than the first two: a run of its test sends no SQL."
+  [tests k subject-key subjects db-id]
+  (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))
+        viewable    (query-perms/native-results-database-ids (into [] (keep db-id) subjects))]
     (for [saved-test (t2/hydrate tests :can_read)]
       (when saved-test
         (assoc saved-test k (boolean (and (mi/can-read? saved-test)
-                                          (some-> (get id->subject (subject-key saved-test)) mi/can-query?))))))))
+                                          (when-let [subject (get id->subject (subject-key saved-test))]
+                                            (and (mi/can-query? subject)
+                                                 (let [database-id (db-id subject)]
+                                                   (or (nil? database-id)
+                                                       (contains? viewable database-id))))))))))))
 
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
@@ -199,11 +206,12 @@
                             :subject-check #(and (not read-only?) (mi/can-write? %))})))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTest :can_query]
-  "Add whether the current user may run each transform test: they read it and may run its transform, as its
-  `:can_query` says, loading the transforms at once."
+  "Add whether the current user may run each transform test, as [[assoc-can-query]] answers for its transform and the
+  transform's source Database, loading the transforms at once."
   [_model k transform-tests]
   (assoc-can-query transform-tests k :transform_id
-                   (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))))
+                   (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))
+                   transforms-base.i/source-db-id))
 
 (defmethod mi/can-create? :model/TransformTest
   [_model instance]
