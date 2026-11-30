@@ -56,11 +56,6 @@ export type {
   RenderedChart,
 } from "./types";
 
-export {
-  initializeContext,
-  registerCustomVizPlugin,
-} from "metabase/static-viz/lib/entrypoint";
-
 setPlatformAPI({
   measureText: measureTextEChartsAdapter,
 });
