@@ -100,10 +100,12 @@
 (api.macros/defendpoint :post "/preview/session" :- [:map
                                                      [:id         ms/PositiveInt]
                                                      [:token      :string]
-                                                     [:expires_at ms/TemporalInstant]]
+                                                     [:expires_at ms/TemporalInstant]
+                                                     [:user_id    ms/PositiveInt]]
   "Start a read-only preview as the user `user_id`, or as the group `group_id` with the attribute values `attributes`
   that its rules read, through the group's stand-in user: the last preview of a group to start sets the values of
-  every open preview of it. Returns the preview's `id`, its `token` and when it expires. The token is shown only here:
+  every open preview of it. Returns the preview's `id`, its `token`, when it expires and the `user_id` it runs as (the
+  user, or the group's stand-in). The token is shown only here:
   send it as the `X-Metabase-Preview-Token` header, and every request that carries it, except on a path that only a
   bearer token authenticates, runs as that person. A preview
   lasts 10 minutes, is never renewed, and ends with the admin's session. When the Activity log is enabled, it records
@@ -121,7 +123,8 @@
                :admin-session-key-hash (:metabase/authed-session-key-hash request)}]
     (if group_id
       (stand-in/start-group-preview! (assoc admin :group-id group_id :attributes attributes))
-      (session/start-preview! (assoc admin :user-id user_id)))))
+      (assoc (session/start-preview! (assoc admin :user-id user_id))
+             :user_id user_id))))
 
 (api.macros/defendpoint :delete "/preview/session/:id" :- ::api/generic-204-no-content
   "End the preview `id` that the current admin started."

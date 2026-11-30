@@ -44,8 +44,9 @@
         session-count-before                 (t2/count :model/Session)
         {:keys [id token expires_at] :as response} (session.tu/start-preview-through-endpoint!
                                                     admin-session-key (mt/user->id :rasta))]
-    (testing "the response carries only the preview's id, its token and its expiry"
-      (is (= #{:id :token :expires_at} (set (keys response))))
+    (testing "the response carries only the preview's id, its token, its expiry and the person it runs as"
+      (is (= #{:id :token :expires_at :user_id} (set (keys response))))
+      (is (= (mt/user->id :rasta) (:user_id response)))
       (is (pos-int? id))
       (is (re-matches #"mbpv_[0-9a-f-]{36}" token)))
     (testing "the preview is stored by the token's hash, with the person, the admin and the admin's session"

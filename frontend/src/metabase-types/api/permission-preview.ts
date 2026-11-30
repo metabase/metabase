@@ -14,6 +14,8 @@ export type PermissionPreviewSession = {
   id: PermissionPreviewId;
   token: string;
   expires_at: string;
+  /** The person the preview runs as: the picked user, or the group's stand-in */
+  user_id: UserId;
 };
 
 export type PermissionDebugAction =

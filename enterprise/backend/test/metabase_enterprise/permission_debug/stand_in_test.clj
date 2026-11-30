@@ -112,6 +112,15 @@
             first-preview (start-group-preview! session-key group-id {"category" "2"})]
         (testing "the picked value reaches the group's row and column security"
           (is (= (category-venue-count 2) (preview-venue-count (:token first-preview)))))
+        (testing "explaining a question as the returned person reads the picked value, though the stand-in is inactive"
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-count-query nil)}]
+            (is (=? {:outcome "reshaped"
+                     :segment ["sandboxed"]
+                     :reasons {:tables [{:sandboxes [{:filters [{:attribute "category" :value "2"}]}]}]}}
+                    (mt/user-http-request :crowberto :get 200 "ee/permission_debug"
+                                          :user_id (:user_id first-preview)
+                                          :model_id card-id
+                                          :action_type "card/query")))))
         (testing "a second start with another value changes what the first preview sees"
           (is (not= (category-venue-count 2) (category-venue-count 3)))
           (start-group-preview! session-key group-id {"category" "3"})
@@ -128,6 +137,8 @@
           second-start (start-group-preview! session-key group-id nil)
           other-start  (start-group-preview! session-key other-group-id nil)
           stand-in     (stand-in-of (:id first-start))]
+      (testing "the start returns the stand-in as the person the preview runs as"
+        (is (= (:id stand-in) (:user_id first-start))))
       (testing "a group's first preview creates its stand-in, an inactive user of its own type"
         (is (= {:type :permission-preview, :is_active false, :tenant_id nil}
                (select-keys stand-in [:type :is_active :tenant_id]))))
