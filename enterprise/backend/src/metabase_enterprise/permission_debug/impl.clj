@@ -17,8 +17,11 @@
    [clojure.set :as set]
    [metabase-enterprise.permission-debug.db :as permission-debug.db]
    [metabase-enterprise.permission-debug.reasons :as permission-debug.reasons]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
@@ -214,6 +217,21 @@
       {:query (qp.preprocess/preprocess (:dataset_query card))
        :error error})))
 
+(defn- connection-error
+  "What connecting to the Database with `database-id` as the User with `user-id` throws, where connection impersonation
+  applies to them. A warehouse only refuses a role when a connection sets it, which preprocessing never does."
+  [user-id database-id]
+  (request/with-current-user user-id
+    (when (perms/impersonation-enforced-for-db? database-id)
+      (let [database (driver.u/lib-database database-id)
+            driver   (driver.u/database->driver database)]
+        (when (driver.u/supports? driver :connection-impersonation database)
+          (try
+            (sql-jdbc.execute/do-with-connection-with-options driver database-id {} (constantly nil))
+            nil
+            (catch Exception error
+              error)))))))
+
 (defn- native-query?
   [query]
   (boolean (match/match-one query {:native &truthy} true)))
@@ -308,7 +326,8 @@
          blocked-by-group (check-table-permissions user-id tables
                                                    {:perms/view-data :blocked}
                                                    {:perms/view-data :legacy-no-self-service})
-         {:keys [database-id error]}      tables
+         {:keys [database-id]}            tables
+         error            (or (:error tables) (connection-error user-id database-id))
          reasons          (assoc (permission-debug.reasons/table-reasons
                                   user-id (reason-table-ids user-id tables)
                                   {:database-id database-id :error error})
