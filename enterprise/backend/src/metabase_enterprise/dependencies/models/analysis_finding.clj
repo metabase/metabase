@@ -14,6 +14,7 @@
 (methodical/defmethod t2/table-name :model/AnalysisFinding [_model] :analysis_finding)
 
 (derive :model/AnalysisFinding :metabase/model)
+(derive :model/AnalysisFinding :hook/worktree-id)
 
 (t2/deftransforms :model/AnalysisFinding
   {:entity_type mi/transform-keyword})
@@ -65,6 +66,19 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
+(mu/defn upsert-analyses!
+  "Given the `result` and `finding-details` that `id->analysis` maps the ids of entities of `entity-type` to, upsert
+  the AnalysisFindings and replace their errors, for all of them together."
+  [entity-type  :- :keyword
+   id->analysis :- [:map-of ms/PositiveInt [:map {:closed true}
+                                            [:result          :boolean]
+                                            [:finding-details FindingDetails]]]]
+  (t2/with-transaction [_conn]
+    (dependencies.db/upsert-findings! entity-type (update-vals id->analysis :result))
+    (deps.analysis-finding-error/replace-errors-for-entities!
+     entity-type
+     (update-vals id->analysis #(mapv error->finding-error-row (:finding-details %))))))
+
 (mu/defn upsert-analysis!
   "Given the details of an AnalysisFinding row, upsert the data into the actual db.
    Also writes individual errors to the analysis_finding_error table with source information."
@@ -72,12 +86,7 @@
    entity-id       :- ms/PositiveInt
    result          :- :boolean
    finding-details :- FindingDetails]
-  (t2/with-transaction [_conn]
-    (dependencies.db/upsert-finding! entity-type entity-id result)
-    (deps.analysis-finding-error/replace-errors-for-entity!
-     entity-type
-     entity-id
-     (map error->finding-error-row finding-details))))
+  (upsert-analyses! entity-type {entity-id {:result result :finding-details finding-details}}))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

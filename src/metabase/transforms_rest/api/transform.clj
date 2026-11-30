@@ -330,11 +330,17 @@
                                [:delete-tables {:default false} [:maybe ms/BooleanValue]]]]
   (transforms.core/delete-transforms-folder! (api/write-check :model/Collection id) (boolean delete-tables)))
 
+(defn- check-can-execute
+  "Returns `transform` after throwing a 403 unless the current user may run it, as its `:can_execute` says."
+  [transform]
+  (api/check-403 (:can_execute (t2/hydrate transform :can_execute)))
+  transform)
+
 (api.macros/defendpoint :post "/:id/cancel" :- :nil
   "Cancel the current run for a given transform."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (let [transform (api/write-check :model/Transform id)
+  (let [transform (check-can-execute (api/read-check :model/Transform id))
         run       (api/check-404 (transforms.core/running-run-for-transform-id id))]
     (transform-run-cancelation/mark-cancel-started-run! (:id run))
     (when (transforms-base.u/python-transform? transform)
@@ -347,7 +353,7 @@
 (api.macros/defendpoint :post "/:id/reset-checkpoint" :- :nil
   "Reset the stored checkpoint for an incremental transform."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (api/write-check :model/Transform id)
+  (check-can-execute (api/read-check :model/Transform id))
   (transform/update-transforms! [{:id id :last_checkpoint_value nil}])
   nil)
 
@@ -382,7 +388,7 @@
   "Run a transform."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (run-transform! (api/read-check :model/Transform id)))
+  (run-transform! (check-can-execute (api/read-check :model/Transform id))))
 
 (api.macros/defendpoint :post "/:id/run-dag" :- [:map
                                                  [:status [:= 202]]
@@ -401,7 +407,7 @@
    _query-params
    {:keys [direction]} :- [:map {:closed true}
                            [:direction (ms/enum-decode-keyword transforms.dag-run/dag-directions)]]]
-  (check-feature-and-lock! (api/write-check :model/Transform id))
+  (check-feature-and-lock! (check-can-execute (api/read-check :model/Transform id)))
   (transforms-rest.api.u/async-run-response
    (deferred-tru "DAG run started")
    :dag_run_id

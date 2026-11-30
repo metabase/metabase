@@ -4,7 +4,6 @@
    [clojure.test :refer :all]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
-   [metabase.app-db.query :as app-db.query]
    [metabase.app-db.schema-migrations-test.impl :as schema-migrations-test.impl]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.auth-identity.provider :as provider]
@@ -787,7 +786,7 @@
   `MB_ENCRYPTION_SECRET_KEY` is set, never reaching the code under test. What is left after decryption is not JSON, so
   the transform falls back to returning the raw column value (a String) instead of a map."
   [user-id]
-  (t2/query {:update :core_user
+  (t2/query {:update (t2/table-name :model/User)
              :set    {:settings (encryption/maybe-encrypt unparseable-settings-plaintext)}
              :where  [:= :id user-id]}))
 
@@ -979,7 +978,7 @@
           ids   (mapv :id users)]
       (let [read-sizes (atom [])
             read-users (mt/original-fn #'users.db/users-with-all-columns)]
-        (with-redefs [app-db.query/update-partition-size 2]
+        (mt/with-partition-size 2
           (mt/with-dynamic-fn-redefs [users.db/users-with-all-columns (fn [user-ids]
                                                                         (swap! read-sizes conj (count user-ids))
                                                                         (read-users user-ids))]
@@ -996,7 +995,7 @@
 
 (deftest create-users-across-partitions-test
   (mt/with-model-cleanup [:model/User]
-    (with-redefs [app-db.query/create-partition-size 2]
+    (mt/with-partition-size 2
       (let [emails      (vec (for [_ (range 5)] (str (random-uuid) "@example.com")))
             created     (atom nil)
             check-sizes (atom [])
@@ -1073,7 +1072,7 @@
 
 (deftest user-update-event-holds-only-columns-it-may-carry-test
   (mt/with-temp [:model/User {user-id :id} {}]
-    (t2/update! :core_user :id user-id {:password "stored-value" :password_salt "stored-value" :reset_token "stored-value"})
+    (t2/update! (t2/table-name :model/User) :id user-id {:password "stored-value" :password_salt "stored-value" :reset_token "stored-value"})
     (let [events  (events.tu/published-events! #(user/update-users! [{:id user-id :first_name "Test"}]))
           objects (for [[topic event] events
                         :when         (= :event/user-update topic)
@@ -1082,3 +1081,18 @@
                     object)]
       (is (seq objects))
       (is (every? #(empty? (select-keys % [:password :password_salt :reset_token :reset_triggered :settings])) objects)))))
+
+(deftest users-are-not-added-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Users can only be added in the default worktree"
+                              (mt/with-temp [:model/User _ {}])))))))
+
+(deftest demoted-admin-loses-worktree-checkout-test
+  (when config/ee-available?
+    (mt/with-temp [:model/User                   {user-id :id}     {:is_superuser true}
+                   :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                   :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+      (user/update-users! [{:id user-id :is_superuser false}])
+      (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id))))))

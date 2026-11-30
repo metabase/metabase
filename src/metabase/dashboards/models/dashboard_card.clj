@@ -23,6 +23,7 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -35,6 +36,7 @@
 
 (doto :model/DashboardCard
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
@@ -72,6 +74,21 @@
   (-> dashcard
       validate-link-card-entity-id
       validate-click-behavior-target-ids))
+
+(defn check-new-goal-references
+  "Throws what [[card/check-new-goal-references]] throws for the goals that `new-dashcards`, about to be written to a
+  Dashboard whose dashcards are `existing-dashcards`, newly reference. A dashcard written in place is compared with its
+  stored self; a new one with every existing dashcard, whose goals were checked when saved, so that an editor
+  duplicate needs no fresh check."
+  [existing-dashcards new-dashcards]
+  (let [id->existing (u/index-by :id (filter :id existing-dashcards))
+        existing-viz (mapv :visualization_settings existing-dashcards)]
+    (card/check-new-goal-references
+     (mapv (fn [{:keys [id visualization_settings]}]
+             [visualization_settings (if-let [stored (get id->existing id)]
+                                       [(:visualization_settings stored)]
+                                       existing-viz)])
+           new-dashcards))))
 
 (t2/define-before-insert :model/DashboardCard
   [dashcard]
@@ -279,16 +296,22 @@
             ;; {[:table 3] {:name ...}}
             collection-columns
             (dashboards.db/link-card-collection-read-columns (vec (get (into {} model-and-ids) "collection")))
+            rows (dashboards.db/link-card-info-rows model-and-ids)
+            readable?
+            (->> rows
+                 (map (fn [{model :model :as instance}]
+                        (t2/instance (serialization/link-card-model->toucan-model model)
+                                     (cond-> instance
+                                       (= model "collection")
+                                       (merge (get collection-columns (:id instance)))))))
+                 (group-by t2/model)
+                 (mapcat (fn [[_model instances]] (t2/hydrate instances :can_read)))
+                 (into {} (map (fn [instance] [[(:model instance) (:id instance)] (mi/can-read? instance)]))))
             model-and-id->info
-            (-> (m/index-by (juxt :model :id) (dashboards.db/link-card-info-rows model-and-ids))
-                (update-vals (fn [{model :model :as instance}]
-                               (if (mi/can-read? (t2/hydrate (t2/instance (serialization/link-card-model->toucan-model model)
-                                                                          (cond-> instance
-                                                                            (= model "collection")
-                                                                            (merge (get collection-columns (:id instance)))))
-                                                             :can_read))
-                                 instance
-                                 {:restricted true}))))]
+            (into {}
+                  (map (fn [{:keys [model id] :as row}]
+                         [[model id] (if (readable? [model id]) row {:restricted true})]))
+                  rows)]
         (map (fn [card]
                (if-let [model-info (->> (get-in card entity-path)
                                         ((juxt :model :id))

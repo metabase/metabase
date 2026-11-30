@@ -40,6 +40,7 @@
 
 (doto :model/FieldUserSettings
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?))
 
 (defn- with-set-flags
@@ -112,6 +113,20 @@
         (dimension/delete-dimensions! (mapv :id (warehouse-schema.db/dimensions-of-field id :internal))))
       writes)))
 
+(defn- write-fields!
+  "Write each of `field-rows`, the `:id` of a Field and the columns to change, onto its Field, outside a remote sync
+  worktree, which leaves the main app's Fields as they are."
+  [field-rows]
+  (when-not (mdb/non-default-worktree?)
+    (field/update-fields! field-rows)))
+
+(defn- write-custom-positions!
+  "Set the `custom_position` of each Field in `field-id->position`, outside a remote sync worktree, which leaves the
+  main app's Fields as they are."
+  [field-id->position]
+  (when-not (mdb/non-default-worktree?)
+    (field/set-custom-positions! field-id->position)))
+
 (defn- mirror-onto-fields!
   "Write the columns each of the settings `rows` says a user set onto its Field, in one update."
   [rows]
@@ -122,7 +137,7 @@
                                                            (select-keys settings (user-settings/user-set-field-columns settings)))]
                                          (assoc changes :id field_id))))
                                rows))]
-    (field/update-fields! field-rows)))
+    (write-fields! field-rows)))
 
 (mu/defn create-field-user-settings! :- [:sequential ::warehouse-schema.schema/field-user-settings]
   "Insert the FieldUserSettings `rows`, write the columns they say a user set onto their Fields, and return the
@@ -174,8 +189,9 @@
           (throw e))))))
 
 (mu/defn upsert-field-user-settings!
-  "Record the user-settable Field columns present in `settings` as the user values of `field`, in its settings and its
-  row; a nil for a column without a set flag unsets it."
+  "Record the user-settable Field columns present in `settings` as the user values of `field`: in its settings, and in
+  its row outside a remote sync worktree, which reads them through the settings. A nil for a column without a set flag
+  unsets it."
   [{:keys [id] :as field} :- ::warehouse-schema.schema/field
    settings               :- (mut/dissoc ::warehouse-schema.schema/field.update :id)]
   (let [settings (u/select-keys-when settings :present user-settings/user-settable-field-columns)]
@@ -189,12 +205,84 @@
                         (user-settings-writes/add-updated writes writes-spec [stored] (constantly changes))
                         (user-settings-writes/add-created writes [inserted]))
               writes  (user-settings-writes/delete-empty! writes writes-spec [id])]
-          (field/update-fields! [(assoc settings :id id)])
+          (write-fields! [(assoc settings :id id)])
           (user-settings-writes/publish-writes! writes writes-spec)
           1)))))
 
+(defn- remove-remappings-ended-by-all!
+  "[[remove-remappings-ended-by!]] for each `[field settings]` of `field+settings`, with the settings read together
+  and one write call per kind for all of them, returning `writes` with the writes of the settings."
+  [writes field+settings]
+  (let [semantic       (filterv (fn [[_field settings]] (contains? settings :semantic_type)) field+settings)
+        fk-ended       (into [] (keep (fn [[{:keys [id semantic_type]} settings]]
+                                        (when (and (fk-semantic-type? semantic_type)
+                                                   (not (fk-semantic-type? (:semantic_type settings))))
+                                          id)))
+                             semantic)
+        internal-ended (into #{} (keep (fn [[{:keys [id base_type]} settings]]
+                                         (when-not (internal-remapping-allowed? base_type (:semantic_type settings))
+                                           id)))
+                             semantic)
+        stored         (when (seq fk-ended)
+                         (filterv #(some? (:fk_target_field_id %))
+                                  (warehouse-schema.db/field-user-settings-for-fields fk-ended)))
+        dimension-ids  (when-let [field-ids (not-empty (into internal-ended fk-ended))]
+                         (into []
+                               (comp (filter (fn [{:keys [field_id type]}]
+                                               (case (keyword type)
+                                                 :external (contains? (set fk-ended) field_id)
+                                                 :internal (contains? internal-ended field_id)
+                                                 false)))
+                                     (map :id))
+                               (warehouse-schema.db/dimensions-for-fields field-ids)))]
+    (when (seq stored)
+      (warehouse-schema.db/update-field-user-settings-by-ids! (mapv :id stored) fk-target-unset))
+    (when (seq dimension-ids)
+      (dimension/delete-dimensions! dimension-ids))
+    (cond-> writes
+      (seq stored)   (user-settings-writes/add-updated writes-spec stored (constantly fk-target-unset))
+      (seq fk-ended) (user-settings-writes/delete-empty! writes-spec fk-ended))))
+
+(mu/defn upsert-field-user-settings-for-fields! :- [:maybe :int]
+  "[[upsert-field-user-settings!]] for each `[field settings]` of `field+settings`, whose Fields are distinct, with
+  the settings read together and one write call per kind, one update of the Fields per distinct change, and one event
+  of each kind, returning the number of Fields written."
+  [field+settings :- [:sequential [:tuple
+                                   ::warehouse-schema.schema/field
+                                   (mut/dissoc ::warehouse-schema.schema/field.update :id)]]]
+  (let [field+settings (into []
+                             (keep (fn [[field settings]]
+                                     (when-let [settings (not-empty (u/select-keys-when
+                                                                     settings :present user-settings/user-settable-field-columns))]
+                                       [field settings])))
+                             field+settings)]
+    (when (seq field+settings)
+      (t2/with-transaction [_conn]
+        (let [ids          (mapv (comp :id first) field+settings)
+              id->settings (into {} (map (fn [[field settings]] [(:id field) settings])) field+settings)
+              changes-of   (fn [field-id] (let [settings (id->settings field-id)] (with-set-flags settings settings)))
+              writes       (remove-remappings-ended-by-all! {} field+settings)
+              existing     (u/index-by :field_id (warehouse-schema.db/field-user-settings-for-fields ids))
+              stored       (into [] (keep existing) ids)
+              missing      (into [] (remove existing) ids)
+              writes       (cond-> writes
+                             (seq missing)
+                             (user-settings-writes/add-created
+                              (warehouse-schema.db/insert-field-user-settings-returning-instances!
+                               (mapv #(assoc (id->settings %) :field_id %) missing))))]
+          (when (seq stored)
+            (warehouse-schema.db/update-field-user-settings-rows!
+             (mapv #(assoc (changes-of (:field_id %)) :id (:id %)) stored)))
+          (let [writes (-> writes
+                           (user-settings-writes/add-updated writes-spec stored (comp changes-of :field_id))
+                           (user-settings-writes/delete-empty! writes-spec ids))]
+            (write-fields! (mapv (fn [[field settings]] (assoc settings :id (:id field))) field+settings))
+            (user-settings-writes/publish-writes! writes writes-spec)
+            (count field+settings)))))))
+
 (mu/defn set-custom-positions!
-  "Record `field-id->position` as the Fields' user `custom_position`s, in their settings and their rows."
+  "Record `field-id->position` as the Fields' user `custom_position`s: in their settings, and in their rows outside a
+  remote sync worktree, which reads them through the settings."
   [field-id->position :- [:map-of ::lib.schema.id/field :int]]
   (t2/with-transaction [_conn]
     (let [existing (warehouse-schema.db/field-user-settings-for-fields (vec (keys field-id->position)))
@@ -207,7 +295,7 @@
       (when (seq existing)
         (warehouse-schema.db/update-field-user-settings-custom-positions!
          (select-keys field-id->position (map :field_id existing))))
-      (u/prog1 (field/set-custom-positions! field-id->position)
+      (u/prog1 (write-custom-positions! field-id->position)
         (user-settings-writes/publish-writes!
          (user-settings-writes/add-updated writes writes-spec existing #(hash-map :custom_position (field-id->position (:field_id %))))
          writes-spec)))))
@@ -245,8 +333,7 @@
                                        (cond-> [[k nil]]
                                          (user-settings/field-set-flags k) (conj [(user-settings/field-set-flags k) false]))))
                           ks)]
-        (run! #(warehouse-schema.db/update-field-user-settings-by-ids! (mapv :id %) changes)
-              (partition-all mdb/update-partition-size stored))
+        (warehouse-schema.db/update-field-user-settings-by-ids! (mapv :id stored) changes)
         (user-settings-writes/publish-writes! (-> {}
                                                   (user-settings-writes/add-updated writes-spec stored (constantly changes))
                                                   (user-settings-writes/delete-empty! writes-spec (mapv :field_id stored)))
@@ -273,8 +360,7 @@
 (mu/defn ids-of-fields :- [:sequential ms/PositiveInt]
   "The ids of the FieldUserSettings of the Fields with `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (into [] (comp (mapcat #(warehouse-schema.db/field-user-settings-for-fields (vec %))) (map :id))
-        (partition-all mdb/delete-partition-size field-ids)))
+  (mapv :id (warehouse-schema.db/field-user-settings-for-fields field-ids)))
 
 (mu/defn delete-field-user-settings! :- :nil
   "Delete the FieldUserSettings with `ids` in one transaction, publishing their delete event, leaving their Fields as

@@ -75,6 +75,7 @@
          new-database-is-nullable       :database-is-nullable
          new-db-partitioned             :database-partitioned
          new-db-required                :database-required
+         new-json-unfolding             :json-unfolding
          new-nfc-path                   :nfc-path} field-metadata
         new-visibility-type             (compute-new-visibility-type database field-metadata)
         new-database-is-auto-increment  (boolean new-database-is-auto-increment)
@@ -87,6 +88,12 @@
 
         new-base-type?
         (not= old-base-type new-base-type)
+
+        ;; `json_unfolding` is set when a Field is created, so set it also when an existing Field becomes JSON
+        becomes-json?
+        (and (isa? new-base-type :type/JSON)
+             (not (isa? old-base-type :type/JSON))
+             (some? new-json-unfolding))
 
         new-semantic-type?
         (and (nil? old-semantic-type)
@@ -150,6 +157,8 @@
             :fingerprint         nil
             ;; semantic type needs to be set to nil so that the fingerprinter can re-infer it during analysis
             :semantic_type       nil})
+         (when becomes-json?
+           {:json_unfolding new-json-unfolding})
          (when healing-effective-type?
            (log/warnf "Healing %s: effective_type %s ≠ base_type %s with no coercion_strategy. Resetting effective_type to match base_type."
                       (common/field-metadata-name-for-logging table metabase-field)
@@ -275,6 +284,17 @@
                         changes (conj changes))))))
         our-metadata))
 
+(mu/defn- write-field-changes! :- ms/IntGreaterThanOrEqualToZero
+  "Write the [[field-changes]] `collected`, with one drop of the user values that no longer apply per distinct set of
+  them and one bulk update, and return the number of Fields updated."
+  [collected :- [:sequential [:map {:closed true}
+                              [:id      ::lib.schema.id/field]
+                              [:updates :map]
+                              [:unset   {:optional true} [:sequential :keyword]]]]]
+  (doseq [[unset changes] (group-by :unset (filter :unset collected))]
+    (field-user-settings/unset-field-user-settings-for-fields! (mapv :id changes) unset))
+  (sync.updates/update-fields-by-id-unless-user-set! (into {} (map (juxt :id :updates)) collected)))
+
 (mu/defn update-metadata! :- ms/IntGreaterThanOrEqualToZero
   "Make sure things like PK status and base-type are in sync with what has come back from the DB. Recursively updates
   nested Fields. The changes of every Field of the Table are collected first, then written together: one bulk drop of
@@ -284,7 +304,17 @@
    table        :- i/TableInstance
    db-metadata  :- [:set i/TableMetadataField]
    our-metadata :- [:set common/TableMetadataFieldWithID]]
-  (let [collected (collect-field-changes database table db-metadata our-metadata)]
-    (doseq [[unset changes] (group-by :unset (filter :unset collected))]
-      (field-user-settings/unset-field-user-settings-for-fields! (mapv :id changes) unset))
-    (sync.updates/update-fields-by-id-unless-user-set! (into {} (map (juxt :id :updates)) collected))))
+  (write-field-changes! (collect-field-changes database table db-metadata our-metadata)))
+
+(mu/defn update-metadata-of-tables! :- ms/IntGreaterThanOrEqualToZero
+  "[[update-metadata!]] of each of `entries`, a Table with its `:db-metadata` and `:our-metadata`, writing the changes
+  of all their Fields together and returning the number of Fields updated."
+  [database :- i/DatabaseInstance
+   entries  :- [:sequential [:map {:closed true}
+                             [:table        i/TableInstance]
+                             [:db-metadata  [:set i/TableMetadataField]]
+                             [:our-metadata [:set common/TableMetadataFieldWithID]]]]]
+  (write-field-changes! (into []
+                              (mapcat (fn [{:keys [table db-metadata our-metadata]}]
+                                        (collect-field-changes database table db-metadata our-metadata)))
+                              entries)))
