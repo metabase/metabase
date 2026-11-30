@@ -86,9 +86,15 @@ export function lazyModalRouteComponent(
   loadModal: () => Promise<ModalComponent>,
   options: ModalRouteOptions = {},
 ) {
-  return async () => ({
+  const lazy = async () => ({
     Component: createModalRouteComponent(await loadModal(), options),
   });
+
+  // The preload manifest reads chunk names out of loader source, and this
+  // wrapper hides the `import()` inside `loadModal`. Hanging the modal's own
+  // loader off the wrapper lets the manifest see it, so a modal is skipped
+  // because it is a modal rather than because nothing could read it.
+  return Object.assign(lazy, { loadModal });
 }
 
 function createModalRouteComponent(

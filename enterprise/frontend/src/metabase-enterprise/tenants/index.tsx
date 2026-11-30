@@ -29,6 +29,7 @@ import {
 import {
   PluginPlaceholderModal,
   outletRoute,
+  pluginPlaceholderRoute,
 } from "metabase/plugins/components/PluginPlaceholder";
 import { useSelector } from "metabase/redux";
 import { Route, redirect } from "metabase/router";
@@ -146,7 +147,19 @@ const tenantsUpsellPage = () =>
 /** The tenant listings follow the feature their section is gated on. */
 const gated = featureGate("tenants");
 
+/** The collection pages keep the OSS slot's placeholder as their off state. */
+const gatedCollectionPage = featureGate("tenants", pluginPlaceholderRoute);
+
 export function initializePlugin() {
+  PLUGIN_TENANTS.tenantCollectionList =
+    gatedCollectionPage(tenantCollectionList);
+  PLUGIN_TENANTS.canAccessTenantSpecificRoute = gatedCollectionPage(
+    canAccessTenantSpecificRoute,
+  );
+  PLUGIN_TENANTS.tenantUsersList = gatedCollectionPage(tenantUsersList);
+  PLUGIN_TENANTS.tenantUsersPersonalCollectionList = gatedCollectionPage(
+    tenantUsersPersonalCollectionList,
+  );
   PLUGIN_TENANTS.userStrategyRoute = modalRoute(
     "user-strategy",
     featureGatedComponent<ModalComponentProps>(
@@ -268,11 +281,6 @@ export function initializePlugin() {
     PLUGIN_TENANTS.TenantCollectionItemList = TenantCollectionItemList;
     PLUGIN_TENANTS.TenantSpecificCollectionsItemList =
       TenantSpecificCollectionsItemList;
-    PLUGIN_TENANTS.tenantCollectionList = tenantCollectionList;
-    PLUGIN_TENANTS.canAccessTenantSpecificRoute = canAccessTenantSpecificRoute;
-    PLUGIN_TENANTS.tenantUsersList = tenantUsersList;
-    PLUGIN_TENANTS.tenantUsersPersonalCollectionList =
-      tenantUsersPersonalCollectionList;
     PLUGIN_TENANTS.canPlaceEntityInCollection = canPlaceEntityInCollection;
 
     // Category 1: UI Components

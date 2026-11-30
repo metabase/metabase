@@ -435,6 +435,7 @@ const elements = [
     "frontend/src/metabase/routes.tsx",
     "frontend/src/metabase/routes.unit.spec.tsx",
     "frontend/src/metabase/routes.tree.unit.spec.tsx",
+    "frontend/src/metabase/routes.manifest.unit.spec.ts",
     "frontend/src/metabase/routes-embed.tsx",
     "frontend/src/metabase/LoadCurrentUser.tsx",
     "frontend/src/metabase/LoadCurrentUser.unit.spec.tsx",

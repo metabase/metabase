@@ -5,12 +5,7 @@ import {
 import { Route } from "metabase/router";
 import { featureGatedRoute } from "metabase-enterprise/settings/feature-gated-route";
 
-import { loadDependencyGraphPage } from "./lazy";
-
-const dependencyGraphPage = () =>
-  loadDependencyGraphPage().then(({ DependencyGraphPage }) => ({
-    Component: DependencyGraphPage,
-  }));
+import { loadDependencyGraphRoute } from "./lazy";
 
 /**
  * Without the feature the section layout renders the upsell page, which has no
@@ -29,7 +24,7 @@ export function getDataStudioDependencyRoutes() {
     >
       <Route
         index
-        lazy={featureGatedRoute("dependencies", dependencyGraphPage)}
+        lazy={featureGatedRoute("dependencies", loadDependencyGraphRoute)}
       />
     </Route>
   );
