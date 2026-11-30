@@ -18,10 +18,11 @@ const READ_ONLY_REFUSAL = {
 };
 
 function setup() {
-  const onWriteRefused = jest.fn();
-  const uninstall = installPreviewFetch(onWriteRefused);
+  const onWriteRefused = jest.fn<void, []>();
+  const onItemMissing = jest.fn<void, [string]>();
+  const uninstall = installPreviewFetch({ onWriteRefused, onItemMissing });
 
-  return { onWriteRefused, uninstall };
+  return { onWriteRefused, onItemMissing, uninstall };
 }
 
 describe("preview requests", () => {
@@ -49,6 +50,32 @@ describe("preview requests", () => {
     expect(
       fetchMock.callHistory.lastCall("path:/api/tiles/1")?.options.credentials,
     ).toBe("omit");
+    uninstall();
+  });
+
+  it.each([
+    ["/api/card/9", "question/9"],
+    ["/metabase/api/dashboard/9", "dashboard/9"],
+    ["/api/collection/9/items", "collection/9"],
+  ])("reports a 404 from %s as the missing item %s", async (path, item) => {
+    const { onItemMissing, uninstall } = setup();
+    fetchMock.get(`path:${path}`, 404);
+
+    await window.fetch(path);
+
+    expect(onItemMissing).toHaveBeenCalledWith(item);
+    uninstall();
+  });
+
+  it("reports no missing item for a refused item or a 404 under an item", async () => {
+    const { onItemMissing, uninstall } = setup();
+    fetchMock.get("path:/api/dashboard/9", 403);
+    fetchMock.get("path:/api/card/9/params/a/values", 404);
+
+    await window.fetch("/api/dashboard/9");
+    await window.fetch("/api/card/9/params/a/values");
+
+    expect(onItemMissing).not.toHaveBeenCalled();
     uninstall();
   });
 

@@ -19,6 +19,7 @@ const TOAST_DURATION_MS = 4000;
 export function PermissionPreviewFrame() {
   const [hasToken, setHasToken] = useState(false);
   const [isToastOpen, setIsToastOpen] = useState(false);
+  const [missingItem, setMissingItem] = useState<string | null>(null);
   const isOpenedDirectly = window.parent === window;
 
   useEffect(() => {
@@ -43,7 +44,14 @@ export function PermissionPreviewFrame() {
     return () => window.removeEventListener("message", handleMessage);
   }, [isOpenedDirectly]);
 
-  useEffect(() => installPreviewFetch(() => setIsToastOpen(true)), []);
+  useEffect(
+    () =>
+      installPreviewFetch({
+        onWriteRefused: () => setIsToastOpen(true),
+        onItemMissing: setMissingItem,
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!isToastOpen) {
@@ -77,6 +85,7 @@ export function PermissionPreviewFrame() {
     >
       <PreviewContent
         initialItem={getItemFromContentPath(window.location.pathname)}
+        missingItem={missingItem}
         onNavigate={handleNavigate}
       />
       {isToastOpen && <ReadOnlyToast />}
