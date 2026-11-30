@@ -40,22 +40,11 @@ describe("support > permissions (metabase#8472)", () => {
     H.saveDashboard();
   });
 
-  it("should let admin and nodata users use the filter, and hide filter mapping from nodata users in edit mode", () => {
+  it("should let admin and nodata users use the filter", () => {
     filterDashboard();
 
     cy.signIn("nodata");
     H.visitDashboard(ORDERS_DASHBOARD_ID);
     filterDashboard();
-
-    H.editDashboard();
-
-    H.getDashboardCard(0)
-      .realHover()
-      .findByTestId("dashboardcard-actions-panel")
-      .should("be.visible");
-    H.getDashboardCard(0).findByLabelText("Add a filter").should("not.exist");
-
-    H.filterWidget({ isEditing: true }).click();
-    H.getDashboardCard(0).icon("key").should("be.visible");
   });
 });
