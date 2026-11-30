@@ -242,14 +242,15 @@
     (api/check-403 (every? mi/can-query? (t2/hydrate tables :can_query)))))
 
 (defn- update-tables!
-  [ids {:keys [collection_id visibility_type] :as body}]
+  [ids {:keys [collection_id visibility_type data_layer] :as body}]
   (let [existing-tables (warehouse-schema-rest.db/tables-by-ids ids)]
     (api/check-404 (= (count existing-tables) (count ids)))
     (run! api/write-check (t2/hydrate existing-tables :can_write))
     (when collection_id
       (check-can-publish-tables-to-collection! existing-tables collection_id))
     (let [updated-tables (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
-          newly-unhidden (when (and (contains? body :visibility_type) (nil? visibility_type))
+          newly-unhidden (when (or (and (contains? body :visibility_type) (nil? visibility_type))
+                                   (and (contains? body :data_layer) (not= :hidden (keyword data_layer))))
                            (into [] (filter (comp some? :visibility_type)) existing-tables))]
       (sync/sync-tables-in-background! newly-unhidden)
       updated-tables)))
