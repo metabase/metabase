@@ -679,6 +679,51 @@
     (is (= (field-values-write-call-counts! 2)
            (field-values-write-call-counts! 6)))))
 
+(deftest record-scans!-test
+  (testing "record-scans! stamps the time on the full FieldValues of the Fields, and nothing else"
+    (mt/with-temp [:model/Database    {db-id :id}    {}
+                   :model/Table       {table-id :id} {:db_id db-id}
+                   :model/Field       {f1 :id}       {:table_id table-id}
+                   :model/Field       {f2 :id}       {:table_id table-id}
+                   :model/FieldValues {full-1 :id}   {:field_id f1 :type :full :values ["a"]}
+                   :model/FieldValues {sandbox-1 :id} {:field_id f1 :type :sandbox :hash_key "h" :values ["a"]}
+                   :model/FieldValues {full-2 :id}   {:field_id f2 :type :full :values ["a"]}]
+      (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))
+            stamp      #(t2/select-one-fn :last_scanned_at :model/FieldValues :id %)
+            updated-at (t2/select-one-fn :updated_at :model/FieldValues :id full-1)]
+        (field-values/record-scans! [f1] scanned-at)
+        (is (= (t/instant scanned-at) (t/instant (stamp full-1))))
+        (is (nil? (stamp sandbox-1)))
+        (is (nil? (stamp full-2)))
+        (testing "it does not change `updated_at`"
+          (is (= updated-at (t2/select-one-fn :updated_at :model/FieldValues :id full-1))))
+        (testing "nothing to record runs no statement"
+          (is (zero? (t2/with-call-count [call-count]
+                       (field-values/record-scans! [] scanned-at)
+                       (call-count)))))))))
+
+(defn- record-scans-call-count!
+  "The number of app-DB calls [[field-values/record-scans!]] takes for `n` Fields with full FieldValues."
+  [n]
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table    {table-id :id} {:db_id db-id}]
+    (let [field-ids (vec (for [i (range n)]
+                           (t2/insert-returning-pk! :model/Field {:table_id      table-id
+                                                                  :name          (str "F" i)
+                                                                  :base_type     :type/Text
+                                                                  :database_type "TEXT"})))]
+      (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"]) field-ids))
+      (let [scanned-at (field-values/scan-time)]
+        (t2/with-call-count [call-count]
+          (field-values/record-scans! field-ids scanned-at)
+          (call-count))))))
+
+(deftest record-scans!-call-count-test
+  (testing "recording scans takes the same number of statements for 2 and 6 Fields"
+    (record-scans-call-count! 1)
+    (is (= (record-scans-call-count! 2)
+           (record-scans-call-count! 6)))))
+
 (deftest select-coherence-test
   (testing "We cannot perform queries with invalid mixes of type and hash_key, which would return nothing"
     (let [field-id (mt/id :venues :id)]
