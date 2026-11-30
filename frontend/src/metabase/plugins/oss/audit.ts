@@ -35,8 +35,6 @@ type AuditPlugin = {
   InsightsMenuItem: ComponentType<InsightsMenuItemProps>;
   AnalyticsExportStatus: ComponentType;
   CollectionExportAnalytics: ComponentType;
-  // Optional, not a no-op default: an OSS build has no plugin to fill it, and
-  // the mount reads the absence to put the not-found routes in its place.
   getAiAuditingRoutes?: () => ReactNode;
 };
 

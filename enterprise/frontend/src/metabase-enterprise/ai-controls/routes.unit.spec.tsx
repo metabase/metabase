@@ -26,8 +26,9 @@ function setup({ initialRoute }: SetupOpts) {
       withRouter: true,
       initialRoute,
       storeInitialState: {
-        // The routes pick their page by the feature when they resolve, and
-        // read it from the settings rather than the store.
+        // `mockSettings` puts the feature in both places a gate reads it: the
+        // settings the loader picks the first page from, and the store the
+        // page follows afterwards.
         settings: mockSettings({
           "llm-metabot-configured?": true,
           "token-features": createMockTokenFeatures({ ai_controls: true }),

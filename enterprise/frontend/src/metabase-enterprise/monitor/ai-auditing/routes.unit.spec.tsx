@@ -99,8 +99,8 @@ function setup({
           "ai-features-enabled?": aiFeaturesEnabled,
           "llm-metabot-configured?": isConfigured,
           "mcp-enabled?": mcpEnabled,
-          // One tree serves both worlds; the features decide what each leaf
-          // renders, read through MetabaseSettings when a route resolves.
+          // One tree serves both feature states; each leaf follows these
+          // features when it renders.
           "token-features": createMockTokenFeatures({
             audit_app: hasAuditApp,
             ai_controls: !upsell,

@@ -8,8 +8,6 @@ import { definePluginSlot } from "../slot";
 export type DataAppsPlugin = {
   isEnabled: boolean;
   getRoutes: () => ReactNode | null;
-  // Optional, not a no-op default: an OSS build has no plugin to fill this, and
-  // the mount reads the absence to put its upsell page in its place.
   getDataStudioRoutes?: (IsAdmin: ComponentType) => ReactNode | null;
   EmbedDataAppPicker: ComponentType<{
     value: string | null;

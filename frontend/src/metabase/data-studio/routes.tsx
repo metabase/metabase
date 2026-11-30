@@ -94,7 +94,7 @@ export const schemaViewerUpsellPage = () =>
     Component: SchemaViewerUpsellPage,
   }));
 
-const getDataStudioLibraryUpsellRoutes = (_IsAdmin: unknown) => (
+const getDataStudioLibraryUpsellRoutes = () => (
   <Route path="library" lazy={libraryUpsellPage} />
 );
 

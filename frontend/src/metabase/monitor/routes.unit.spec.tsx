@@ -256,10 +256,8 @@ describe("monitor routes", () => {
     hasPremiumFeature.mockReturnValue(true);
   });
 
-  // Route factories name their page in an `import()`, so nothing type-checks the
-  // path or the export. Resolving every lazy loader is the cheap guard against a
-  // typo that would otherwise surface as a blank page. Runs against default (OSS)
-  // plugin state, so every section is on its fallback routes.
+  // Runs against the default (OSS) plugin state, so every section is on its
+  // fallback routes.
   it("resolves every lazy page", async () => {
     const loaders = lazyLoaders(getMonitorRoutes());
 

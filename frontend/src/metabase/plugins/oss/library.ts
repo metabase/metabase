@@ -75,8 +75,6 @@ export type GetEntityPickerSyntheticLibraryItemFunction = {
 
 type LibraryPlugin = {
   isEnabled: boolean;
-  // Optional, not a no-op default: an OSS build has no plugin to fill this, and
-  // the mount reads the absence to put its upsell page in its place.
   getDataStudioLibraryRoutes?: (IsAdmin: ComponentType) => ReactNode;
   useGetLibraryCollection: (params?: { skip?: boolean }) => {
     data: undefined | LibraryCollection;
