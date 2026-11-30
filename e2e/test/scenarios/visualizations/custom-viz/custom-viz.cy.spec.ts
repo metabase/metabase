@@ -1264,11 +1264,15 @@ describe("admin > custom visualizations", () => {
         expect(html).not.to.include(
           "An error occurred while displaying this card.",
         );
-        // The plugin's static SVG rasterizes to a PNG <img>; the table
-        // fallback (asserted present in the next test) would instead print
-        // the aggregated value as text.
-        expect(html).to.include("<img");
+        // The plugin's static SVG rasterizes to a PNG; the table fallback
+        // (asserted present in the next test) would instead print the
+        // aggregated value as text.
         expect(html).not.to.include(AGGREGATED_VALUE_FORMATTED);
+        // The template's icon plus the card
+        const imageAttachments = (email.attachments ?? []).filter(
+          (attachment) => attachment.contentType === "image/png",
+        );
+        expect(imageAttachments).to.have.length(2);
 
         const pdfAttachment = email.attachments?.find(
           (attachment) => attachment.contentType === "application/pdf",
@@ -1330,15 +1334,19 @@ describe("admin > custom visualizations", () => {
         `${admin.first_name} ${admin.last_name}`,
       ]);
 
-      H.sendEmailAndAssert(({ html }: MaildevEmail) => {
+      H.sendEmailAndAssert((email: MaildevEmail) => {
+        const { html } = email;
         // Throwing card produces an error
         expect(html).to.include(
           "An error occurred while displaying this card.",
         );
         expect(html).to.include("Custom Viz Throwing Question");
-        // The healthy card still rasterizes to a PNG <img>.
         expect(html).to.include("Custom Viz Subscription Question");
-        expect(html).to.include("<img");
+        // The template's icon plus the healthy card; the throwing card adds none
+        const imageAttachments = (email.attachments ?? []).filter(
+          (attachment) => attachment.contentType === "image/png",
+        );
+        expect(imageAttachments).to.have.length(2);
       });
     });
 
