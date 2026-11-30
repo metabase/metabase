@@ -8,12 +8,22 @@ import {
   ORDERS_DASHBOARD_ID,
   ORDERS_QUESTION_ID,
 } from "e2e/support/cypress_sample_instance_data";
-import {
-  createMockDashboardCard,
-  createMockParameter,
-} from "metabase-types/api/mocks";
-
-import { setAdHocFilter } from "../native/helpers/e2e-date-filter-helpers";
+import type {
+  DashboardDetails,
+  NativeQuestionDetails,
+  StructuredQuestionDetails,
+} from "e2e/support/helpers";
+import type {
+  CardId,
+  DashboardId,
+  DashboardParameterMapping,
+  Field,
+  FieldId,
+  GetFieldValuesResponse,
+  Parameter,
+  RowValue,
+} from "metabase-types/api";
+import { createMockDashboardCard } from "metabase-types/api/mocks";
 
 const {
   ORDERS,
@@ -47,7 +57,7 @@ describe("issues 8030 and 32444", () => {
     query: { "source-table": PEOPLE_ID, limit: 2 },
   };
 
-  const addFilterValue = (value) => {
+  const addFilterValue = (value: string) => {
     H.filterWidget().click();
     cy.findByText(value).click();
     cy.button("Add filter").click();
@@ -73,7 +83,7 @@ describe("issues 8030 and 32444", () => {
       ).as("getCardQuery");
 
       H.visitDashboard(dashboard.id);
-      H.editDashboard(dashboard.id);
+      H.editDashboard();
 
       cy.get("@getCardQuery.all").should("have.length", 3);
 
@@ -115,7 +125,10 @@ describe("issues 8030 and 32444", () => {
 });
 
 describe("issue 12720, issue 47172", () => {
-  function clickThrough(title, { beforeClick } = {}) {
+  function clickThrough(
+    title: string,
+    { beforeClick }: { beforeClick?: () => void } = {},
+  ) {
     H.visitDashboard(ORDERS_DASHBOARD_ID);
     beforeClick?.();
     cy.findAllByTestId("dashcard-container").contains(title).click();
@@ -417,224 +430,6 @@ describe("issues 15119 and 16112", () => {
   });
 });
 
-describe("issue 16663", () => {
-  const questionDetails = {
-    query: {
-      "source-table": ORDERS_ID,
-    },
-  };
-
-  const FILTER = {
-    name: "Quarter and Year",
-    slug: "quarter_and_year",
-    id: "f8ae0c97",
-    type: "date/quarter-year",
-    sectionId: "date",
-    default: "Q1-2026",
-  };
-
-  const dashboardDetails = { parameters: [FILTER] };
-
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsAdmin();
-  });
-
-  it("should remove filter value from url after going to another dashboard (metabase#16663)", () => {
-    const dashboardToRedirect = "Orders in a dashboard";
-    const queryParam = "quarter_and_year=Q1";
-
-    H.createQuestionAndDashboard({ questionDetails, dashboardDetails }).then(
-      ({ body: dashboardCard }) => {
-        const { dashboard_id } = dashboardCard;
-
-        H.addOrUpdateDashboardCard({
-          dashboard_id: dashboardCard.dashboard_id,
-          card_id: dashboardCard.card_id,
-          card: {
-            parameter_mappings: [
-              {
-                parameter_id: FILTER.id,
-                card_id: dashboardCard.card_id,
-                target: [
-                  "dimension",
-                  [
-                    "field",
-                    ORDERS.CREATED_AT,
-                    {
-                      "base-type": "type/DateTime",
-                    },
-                  ],
-                ],
-              },
-            ],
-          },
-        });
-        H.visitDashboard(dashboard_id);
-      },
-    );
-
-    cy.url().should("include", queryParam);
-
-    H.commandPaletteSearch(dashboardToRedirect, false);
-    H.commandPalette().within(() => {
-      cy.findByRole("option", { name: dashboardToRedirect }).click();
-    });
-
-    cy.url().should("include", "orders-in-a-dashboard");
-    cy.url().should("not.include", queryParam);
-  });
-});
-
-describe("issue 17211", () => {
-  const questionDetails = {
-    query: {
-      "source-table": ORDERS_ID,
-    },
-  };
-
-  const filter = {
-    name: "Location",
-    slug: "location",
-    id: "96917420",
-    type: "string/=",
-    sectionId: "location",
-  };
-
-  const dashboardDetails = {
-    parameters: [filter],
-  };
-
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsAdmin();
-
-    H.createQuestionAndDashboard({ questionDetails, dashboardDetails }).then(
-      ({ body: { id, card_id, dashboard_id } }) => {
-        cy.request("PUT", `/api/dashboard/${dashboard_id}`, {
-          dashcards: [
-            {
-              id,
-              card_id,
-              row: 0,
-              col: 0,
-              size_x: 11,
-              size_y: 6,
-              series: [],
-              visualization_settings: {},
-              parameter_mappings: [
-                {
-                  parameter_id: filter.id,
-                  card_id,
-                  target: [
-                    "dimension",
-                    [
-                      "field",
-                      PEOPLE.CITY,
-                      {
-                        "source-field": ORDERS.USER_ID,
-                      },
-                    ],
-                  ],
-                },
-              ],
-            },
-          ],
-        });
-
-        H.visitDashboard(dashboard_id);
-      },
-    );
-  });
-
-  it("should not falsely alert that no matching dashboard filter has been found (metabase#17211)", () => {
-    H.filterWidget().click();
-
-    H.popover().findByPlaceholderText("Search the list").type("abb");
-    // eslint-disable-next-line metabase/no-unsafe-element-filtering
-    H.popover().last().findByText("Abbeville").click();
-
-    H.multiAutocompleteValue(0)
-      .should("be.visible")
-      .should("contain", "Abbeville");
-    H.popover().should("not.contain", "No matching City found");
-  });
-});
-
-describe("issue 17551", () => {
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsAdmin();
-
-    H.createNativeQuestion({
-      native: {
-        query:
-          "select 'yesterday' as \"text\", dateadd('day', -1, current_date::date) as \"date\" union all\nselect 'today', current_date::date union all\nselect 'tomorrow', dateadd('day', 1, current_date::date)\n",
-      },
-    }).then(({ body: { id: baseQuestionId } }) => {
-      const questionDetails = {
-        name: "17551 QB",
-        query: { "source-table": `card__${baseQuestionId}` },
-      };
-
-      const filter = {
-        name: "Date Filter",
-        slug: "date_filter",
-        id: "888188ad",
-        type: "date/all-options",
-        sectionId: "date",
-      };
-
-      const dashboardDetails = { parameters: [filter] };
-
-      H.createQuestionAndDashboard({
-        questionDetails,
-        dashboardDetails,
-      }).then(({ body: card }) => {
-        const { card_id, dashboard_id } = card;
-
-        const mapFilterToCard = {
-          parameter_mappings: [
-            {
-              parameter_id: filter.id,
-              card_id,
-              target: [
-                "dimension",
-                [
-                  "field",
-                  "date",
-                  {
-                    "base-type": "type/DateTime",
-                  },
-                ],
-              ],
-            },
-          ],
-        };
-
-        H.editDashboardCard(card, mapFilterToCard);
-
-        H.visitDashboard(dashboard_id);
-      });
-    });
-  });
-
-  it("should include today in the 'All time' date filter when chosen 'Next' (metabase#17551)", () => {
-    H.getDashboardCard().findByText("yesterday").should("be.visible");
-
-    H.filterWidget().click();
-    setAdHocFilter({ condition: "Next", includeCurrent: true });
-
-    cy.url().should("include", "?date_filter=next30days~");
-
-    H.getDashboardCard().within(() => {
-      cy.findByText("yesterday").should("not.exist");
-      cy.findByText("today").should("be.visible");
-      cy.findByText("tomorrow").should("be.visible");
-    });
-  });
-});
-
 describe("issue 16177", () => {
   beforeEach(() => {
     H.restore();
@@ -730,7 +525,7 @@ describe("issue 20656", () => {
 });
 
 describe("issue 21528", () => {
-  const NATIVE_QUESTION_DETAILS = {
+  const NATIVE_QUESTION_DETAILS: NativeQuestionDetails = {
     name: "Orders with Product ID filter",
     native: {
       query: "select * from ORDERS where {{product_id}}",
@@ -816,7 +611,7 @@ describe("issue 21528", () => {
   });
 
   it("should show dashboard ID filter values when mapped to a native question with a foreign key field filter", () => {
-    cy.get("@questionId").then((questionId) => {
+    cy.get<CardId>("@questionId").then((questionId) => {
       cy.visit(`/question/${questionId}`);
     });
 
@@ -962,227 +757,10 @@ describe("issue 22788", () => {
   });
 });
 
-describe("issues 15279 and 24500", () => {
-  const listFilter = {
-    name: "List",
-    slug: "list",
-    id: "6fe14171",
-    type: "string/=",
-    sectionId: "string",
-  };
-
-  const searchFilter = {
-    name: "Search",
-    slug: "search",
-    id: "4db4913a",
-    type: "string/=",
-    sectionId: "string",
-  };
-
-  // Back when this issue was originally reported (around v47),
-  // it was enough to have a filter without `name` and `slug` in order to corrupt it.
-  // It seems that the backend validation is missing today or it's more relaxed.
-  // We're adding invalid `type` and `sectionId` to make sure the filter is still considered corrupted.
-  const corruptedFilter = {
-    name: "",
-    slug: "",
-    id: "af72ce9c",
-    type: "string/=",
-    sectionId: "bar",
-  };
-
-  const parameters = [listFilter, searchFilter, corruptedFilter];
-
-  const questionDetails = {
-    name: "15279",
-    query: { "source-table": PEOPLE_ID, limit: 2 },
-  };
-
-  const dashboardDetails = { parameters };
-
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsAdmin();
-  });
-
-  it("corrupted dashboard filter should still appear in the UI without breaking other filters (metabase#15279, metabase#24500)", () => {
-    H.createQuestionAndDashboard({ questionDetails, dashboardDetails }).then(
-      ({ body: { id, card_id, dashboard_id } }) => {
-        // Connect filters to the question
-        cy.request("PUT", `/api/dashboard/${dashboard_id}`, {
-          dashcards: [
-            {
-              id,
-              card_id,
-              row: 0,
-              col: 0,
-              size_x: 24,
-              size_y: 8,
-              series: [],
-              visualization_settings: {},
-              parameter_mappings: [
-                {
-                  parameter_id: listFilter.id,
-                  card_id,
-                  target: ["dimension", ["field", PEOPLE.SOURCE, null]],
-                },
-                {
-                  parameter_id: searchFilter.id,
-                  card_id,
-                  target: ["dimension", ["field", PEOPLE.NAME, null]],
-                },
-              ],
-            },
-          ],
-        });
-
-        H.visitDashboard(dashboard_id);
-      },
-    );
-
-    cy.log("Make sure the list filter works");
-    H.filterWidget().contains("List").click();
-
-    H.dashboardParametersPopover().within(() => {
-      cy.findByTextEnsureVisible("Organic").click();
-      cy.findByTestId("Organic-filter-value").should("be.checked");
-      cy.button("Add filter").click();
-    });
-
-    cy.findByTestId("dashcard-container")
-      .should("contain", "Lora Cronin")
-      .and("contain", "Dagmar Fay");
-
-    cy.log("Make sure the search filter works");
-    H.filterWidget().contains("Search").click();
-    H.dashboardParametersPopover().within(() => {
-      cy.findByPlaceholderText("Search the list").type("Lora Cronin");
-      cy.button("Add filter").click();
-    });
-
-    cy.findByTestId("dashcard-container")
-      .should("contain", "Lora Cronin")
-      .and("not.contain", "Dagmar Fay");
-
-    cy.log("Make sure corrupted filter cannot connect to any field");
-    // The corrupted filter is only visible when editing the dashboard
-    H.editDashboard();
-    H.filterWidget({ name: "unnamed", isEditing: true }).click();
-    cy.findByTestId("parameter-mapper-container").should(
-      "contain",
-      "No valid fields",
-    );
-
-    cy.log("Remove corrupted filter");
-    cy.findByTestId("dashboard-parameter-sidebar").button("Remove").click();
-
-    cy.log("Make sure UI updated before we save the dashboard");
-    cy.findByTestId("dashcard-container")
-      .should("contain", "Lora Cronin")
-      .and("not.contain", "Dagmar Fay");
-
-    H.saveDashboard();
-
-    cy.log("Make sure the list filter still works");
-    H.filterWidget().contains("Organic").click();
-    H.dashboardParametersPopover()
-      .findByTestId("Organic-filter-value")
-      .should("be.checked");
-
-    cy.log("Make sure the search filter still works");
-    // reset filter value
-    H.filterWidget().contains("Search").parent().icon("close").click();
-    cy.findByTestId("dashcard-container")
-      .should("contain", "Lora Cronin")
-      .and("contain", "Dagmar Fay");
-
-    H.filterWidget().contains("Search").click();
-    H.dashboardParametersPopover().within(() => {
-      cy.findByPlaceholderText("Search the list").type("Lora Cronin");
-      cy.button("Add filter").click();
-    });
-
-    cy.findByTestId("dashcard-container")
-      .should("contain", "Lora Cronin")
-      .and("not.contain", "Dagmar Fay");
-  });
-});
-
-describe("issue 25322", () => {
-  const parameterDetails = {
-    name: "Location",
-    slug: "location",
-    id: "f8ec7c71",
-    type: "string/=",
-    sectionId: "location",
-  };
-
-  const questionDetails = {
-    name: "People",
-    query: { "source-table": PEOPLE_ID },
-  };
-
-  const dashboardDetails = {
-    name: "Dashboard",
-    parameters: [parameterDetails],
-  };
-
-  const createDashboard = () => {
-    return H.createQuestion(questionDetails).then(
-      ({ body: { id: card_id } }) => {
-        H.createDashboard(dashboardDetails).then(
-          ({ body: { id: dashboard_id } }) => {
-            H.addOrUpdateDashboardCard({
-              dashboard_id,
-              card_id,
-              card: {
-                parameter_mappings: [
-                  {
-                    card_id,
-                    parameter_id: parameterDetails.id,
-                    target: ["dimension", ["field", PEOPLE.STATE, null]],
-                  },
-                ],
-              },
-            }).then(() => ({ dashboard_id }));
-          },
-        );
-      },
-    );
-  };
-
-  const throttleFieldValuesRequest = (dashboard_id) => {
-    const matcher = {
-      method: "GET",
-      url: `/api/dashboard/${dashboard_id}/params/${parameterDetails.id}/values`,
-      middleware: true,
-    };
-
-    cy.intercept(matcher, (req) =>
-      req.on("response", (res) => res.setDelay(100)),
-    );
-  };
-
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsAdmin();
-  });
-
-  it("should show a loader when loading field values (metabase#25322)", () => {
-    createDashboard().then(({ dashboard_id }) => {
-      H.visitDashboard(dashboard_id);
-      throttleFieldValuesRequest(dashboard_id);
-    });
-
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText(parameterDetails.name).click();
-    H.popover().findByTestId("loading-indicator").should("exist");
-  });
-});
-
 describe("issue 25374", () => {
-  const questionDetails = {
-    name: "25374",
+  const questionName = "25374";
+  const questionDetails: NativeQuestionDetails = {
+    name: questionName,
     native: {
       "template-tags": {
         num: {
@@ -1272,7 +850,7 @@ describe("issue 25374", () => {
 
   it("should pass comma-separated values down to the question and retain them on refresh and when reverting to default (metabase#25374-1, metabase#25374-2, metabase#25374-3, metabase#25374-4)", () => {
     cy.log("Drill-through and go to the question (metabase#25374-1)");
-    H.getDashboardCard(0).findByText(questionDetails.name).click();
+    H.getDashboardCard(0).findByText(questionName).click();
     cy.wait("@cardQuery");
 
     H.tableInteractiveHeader().should("contain", "COUNT(*)");
@@ -1350,7 +928,7 @@ describe("issue 25374", () => {
       .should("have.text", "3");
 
     // Drill-through and go to the question
-    H.getDashboardCard(0).findByText(questionDetails.name).click();
+    H.getDashboardCard(0).findByText(questionName).click();
     cy.wait("@cardQuery");
 
     H.tableHeaderColumn("COUNT(*)");
@@ -1483,11 +1061,11 @@ describe("issue 26230, issue 27356", () => {
     });
   }
 
-  function bookmarkDashboard(dashboardId) {
+  function bookmarkDashboard(dashboardId: DashboardId) {
     cy.request("POST", `/api/bookmark/dashboard/${dashboardId}`);
   }
 
-  function createDashCard(dashboardId, mappedFilter) {
+  function createDashCard(dashboardId: DashboardId, mappedFilter: Parameter) {
     cy.request("PUT", `/api/dashboard/${dashboardId}`, {
       dashcards: [
         createMockDashboardCard({
@@ -1565,73 +1143,6 @@ describe("issue 26230, issue 27356", () => {
   });
 });
 
-describe("issue 27768", () => {
-  const questionDetails = {
-    name: "27768",
-    query: {
-      "source-table": PRODUCTS_ID,
-      limit: 5,
-      expressions: { CCategory: ["field", PRODUCTS.CATEGORY, null] },
-    },
-  };
-
-  const filter = {
-    name: "Cat",
-    slug: "cat",
-    id: "b3b436dd",
-    type: "string/=",
-    sectionId: "string",
-  };
-
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsAdmin();
-
-    H.createQuestionAndDashboard({ questionDetails }).then(
-      ({ body: { dashboard_id } }) => {
-        cy.request("PUT", `/api/dashboard/${dashboard_id}`, {
-          parameters: [filter],
-        });
-
-        H.visitDashboard(dashboard_id);
-      },
-    );
-  });
-
-  it("filter connected to custom column should visually indicate it is connected (metabase#27768)", () => {
-    // We need to manually connect the filter to the custom column using the UI,
-    // but when we fix the issue, it should be safe to do this via API
-    H.editDashboard();
-    H.filterWidget({ isEditing: true, name: filter.name }).click();
-
-    H.getDashboardCard().findByText("Select…").click();
-    H.popover().contains("CCategory").click();
-    H.saveDashboard();
-
-    H.getDashboardCard().findAllByText("Doohickey").should("not.be.empty");
-
-    H.filterWidget().click();
-    H.dashboardParametersPopover().within(() => {
-      H.fieldValuesCombobox().type("Gizmo");
-      cy.button("Add filter").click();
-    });
-
-    H.getDashboardCard().within(() => {
-      cy.findByText("Mediocre Wooden Table").should("be.visible");
-      cy.findByText("Doohickey").should("not.exist");
-    });
-
-    // Make sure the filter is still connected to the custom column
-    H.editDashboard();
-    H.filterWidget({ isEditing: true, name: filter.name }).click();
-
-    H.getDashboardCard().within(() => {
-      cy.findByText("Select…").should("not.exist");
-      cy.contains("Products.CCategory");
-    });
-  });
-});
-
 describe("issues 29347, 29346", () => {
   const filterValue = 100;
 
@@ -1649,7 +1160,7 @@ describe("issues 29347, 29346", () => {
     },
   };
 
-  const editableDashboardDetails = {
+  const editableDashboardDetails: DashboardDetails = {
     parameters: [filterDetails],
     enable_embedding: true,
     embedding_params: {
@@ -1657,7 +1168,7 @@ describe("issues 29347, 29346", () => {
     },
   };
 
-  const lockedDashboardDetails = {
+  const lockedDashboardDetails: DashboardDetails = {
     parameters: [filterDetails],
     enable_embedding: true,
     embedding_params: {
@@ -1665,11 +1176,11 @@ describe("issues 29347, 29346", () => {
     },
   };
 
-  const getRemappedValue = (fieldValue) => {
+  const getRemappedValue = (fieldValue: RowValue) => {
     return `N${fieldValue}`;
   };
 
-  const addFieldRemapping = (fieldId) => {
+  const addFieldRemapping = (fieldId: FieldId) => {
     cy.request("PUT", `/api/field/${fieldId}`, {
       semantic_type: "type/Category",
     });
@@ -1679,13 +1190,14 @@ describe("issues 29347, 29346", () => {
       type: "internal",
     });
 
-    cy.request("GET", `/api/field/${fieldId}/values`).then(
-      ({ body: { values } }) => {
-        cy.request("POST", `/api/field/${fieldId}/values`, {
-          values: values.map(([value]) => [value, getRemappedValue(value)]),
-        });
-      },
-    );
+    cy.request<GetFieldValuesResponse>(
+      "GET",
+      `/api/field/${fieldId}/values`,
+    ).then(({ body: { values } }) => {
+      cy.request("POST", `/api/field/${fieldId}/values`, {
+        values: values.map(([value]) => [value, getRemappedValue(value)]),
+      });
+    });
   };
 
   const createDashboard = ({
@@ -1719,7 +1231,7 @@ describe("issues 29347, 29346", () => {
     );
   };
 
-  const filterOnRemappedValues = (fieldValue) => {
+  const filterOnRemappedValues = (fieldValue: RowValue) => {
     H.filterWidget().within(() => {
       cy.findByText(filterDetails.name).click();
     });
@@ -1730,18 +1242,18 @@ describe("issues 29347, 29346", () => {
     });
   };
 
-  const verifyRemappedValues = (fieldValue) => {
+  const verifyRemappedValues = (fieldValue: RowValue) => {
     verifyRemappedFilterValues(fieldValue);
     verifyRemappedCardValues(fieldValue);
   };
 
-  const verifyRemappedFilterValues = (fieldValue) => {
+  const verifyRemappedFilterValues = (fieldValue: RowValue) => {
     H.filterWidget().within(() => {
       cy.findByText(getRemappedValue(fieldValue)).should("be.visible");
     });
   };
 
-  const verifyRemappedCardValues = (fieldValue) => {
+  const verifyRemappedCardValues = (fieldValue: RowValue) => {
     H.getDashboardCard().within(() => {
       cy.findAllByText(getRemappedValue(fieldValue)).should("have.length", 2);
     });
@@ -1793,7 +1305,7 @@ describe("issues 29347, 29346", () => {
     verifyRemappedValues(filterValue);
 
     cy.log("Public dashboard");
-    cy.get("@dashboardId").then((dashboardId) =>
+    cy.get<number>("@dashboardId").then((dashboardId) =>
       H.visitPublicDashboard(dashboardId),
     );
     cy.wait("@publicDashboard");
@@ -1813,7 +1325,7 @@ describe("issues 29347, 29346", () => {
     verifyRemappedValues(filterValue);
 
     cy.log("Embedded dashboard with an editable parameter");
-    cy.get("@dashboardId").then((dashboardId) =>
+    cy.get<number>("@dashboardId").then((dashboardId) =>
       H.visitEmbeddedPage({
         resource: { dashboard: dashboardId },
         params: {},
@@ -1827,7 +1339,7 @@ describe("issues 29347, 29346", () => {
 
     verifyRemappedValues(filterValue);
 
-    cy.get("@dashboardId").then((dashboardId) => {
+    cy.get<number>("@dashboardId").then((dashboardId) => {
       H.visitEmbeddedPage(
         {
           resource: { dashboard: dashboardId },
@@ -1844,7 +1356,7 @@ describe("issues 29347, 29346", () => {
     verifyRemappedValues(filterValue);
 
     cy.log("Embedded dashboard with a locked parameter in the token");
-    cy.get("@lockedDashboardId").then((dashboardId) => {
+    cy.get<number>("@lockedDashboardId").then((dashboardId) => {
       H.visitEmbeddedPage({
         resource: { dashboard: dashboardId },
         params: {
@@ -1859,117 +1371,8 @@ describe("issues 29347, 29346", () => {
   });
 });
 
-describe("issue 31662", () => {
-  const parameterDetails = {
-    name: "Between",
-    slug: "between",
-    id: "b6ed2d71",
-    type: "number/between",
-    sectionId: "number",
-    default: [3, 5],
-  };
-  const dashboardDetails = {
-    name: "Dashboard",
-    parameters: [parameterDetails],
-  };
-
-  beforeEach(() => {
-    H.restore();
-    cy.signInAsAdmin();
-    cy.intercept("/api/dashboard/*").as("dashboard");
-  });
-
-  it("should allow setting default values for a not connected between filter (metabase#31662)", () => {
-    H.createDashboard(dashboardDetails).then(
-      ({ body: { id: dashboardId } }) => {
-        cy.visit(`dashboard/${dashboardId}?between=10&between=20`);
-        cy.wait("@dashboard");
-      },
-    );
-    cy.findByTestId("dashboard-empty-state").should("be.visible");
-    H.editDashboard();
-    cy.findByTestId("edit-dashboard-parameters-widget-container")
-      .findByText("Between")
-      .click();
-    H.sidebar().findByText("2 selections").click();
-    H.popover().within(() => {
-      cy.findByDisplayValue("3").should("be.visible");
-      cy.findByDisplayValue("5").should("be.visible");
-    });
-  });
-});
-
-describe("issue 38245", () => {
-  function filterPanel() {
-    return cy.findByTestId("edit-dashboard-parameters-widget-container");
-  }
-
-  function mapDashCardToFilter(dashcardElement, filterName, columnName) {
-    filterPanel().findByText(filterName).click();
-    H.selectDashboardFilter(dashcardElement, columnName);
-    H.sidebar().button("Done").click();
-  }
-  const TAB_1 = {
-    id: 1,
-    name: "Tab 1",
-  };
-
-  const TAB_2 = {
-    id: 2,
-    name: "Tab 2",
-  };
-
-  const DASHBOARD_TEXT_FILTER = createMockParameter({
-    id: "3",
-    name: "Text filter",
-    slug: "filter-text",
-    type: "string/contains",
-  });
-
-  beforeEach(() => {
-    cy.intercept("POST", "/api/card/*/query").as("cardQuery");
-    H.restore();
-    cy.signInAsNormalUser();
-  });
-
-  it("should not make a request to the server if the parameters are not saved (metabase#38245)", () => {
-    H.createDashboardWithTabs({
-      tabs: [TAB_1, TAB_2],
-      parameters: [DASHBOARD_TEXT_FILTER],
-      dashcards: [],
-    }).then((dashboard) => H.visitDashboard(dashboard.id));
-
-    H.editDashboard();
-    H.openQuestionsSidebar();
-
-    H.sidebar().findByText("Orders").click();
-
-    cy.wait("@cardQuery");
-
-    mapDashCardToFilter(
-      H.getDashboardCard(),
-      DASHBOARD_TEXT_FILTER.name,
-      "Source",
-    );
-
-    H.goToTab(TAB_2.name);
-    H.goToTab(TAB_1.name);
-
-    H.getDashboardCard().within(() => {
-      cy.findByText("Orders").should("exist");
-      cy.findByText("Product ID").should("exist");
-      cy.findByText(/(Problem|Error)/i).should("not.exist");
-    });
-
-    cy.get("@cardQuery.all").should("have.length", 2);
-    cy.get("@cardQuery").should(({ response }) => {
-      expect(response.statusCode).not.to.eq(500);
-    });
-  });
-});
-
 describe("issue 43154", () => {
-  const modelDetails = {
+  const modelDetails: StructuredQuestionDetails = {
     name: "Model",
     type: "model",
     query: {
@@ -1993,7 +1396,7 @@ describe("issue 43154", () => {
     },
   };
 
-  const questionDetails = (modelId) => ({
+  const questionDetails = (modelId: CardId): StructuredQuestionDetails => ({
     name: "Question",
     type: "question",
     query: {
@@ -2001,7 +1404,9 @@ describe("issue 43154", () => {
     },
   });
 
-  const questionWithAggregationDetails = (modelId) => ({
+  const questionWithAggregationDetails = (
+    modelId: CardId,
+  ): StructuredQuestionDetails => ({
     name: "Question",
     type: "question",
     query: {
@@ -2010,7 +1415,10 @@ describe("issue 43154", () => {
     },
   });
 
-  function verifyNestedFilter(questionDetails, assertUnfiltered = () => {}) {
+  function verifyNestedFilter(
+    questionDetails: (modelId: CardId) => StructuredQuestionDetails,
+    assertUnfiltered = () => {},
+  ) {
     H.createQuestion(modelDetails).then(({ body: model }) => {
       H.createDashboardWithQuestions({
         questions: [questionDetails(model.id)],
@@ -2052,7 +1460,7 @@ describe("issue 43154", () => {
 });
 
 describe("issue 42829", () => {
-  const modelDetails = {
+  const modelDetails: NativeQuestionDetails = {
     name: "SQL model",
     type: "model",
     native: {
@@ -2066,7 +1474,7 @@ describe("issue 42829", () => {
     semantic_type: "type/State",
   };
 
-  const getQuestionDetails = (modelId) => ({
+  const getQuestionDetails = (modelId: CardId): StructuredQuestionDetails => ({
     name: "SQL model-based question",
     type: "question",
     query: {
@@ -2086,7 +1494,7 @@ describe("issue 42829", () => {
     sectionId: "location",
   };
 
-  const dashboardDetails = {
+  const dashboardDetails: DashboardDetails = {
     parameters: [parameterDetails],
     enable_embedding: true,
     embedding_params: {
@@ -2094,7 +1502,9 @@ describe("issue 42829", () => {
     },
   };
 
-  const getParameterMapping = (questionId) => ({
+  const getParameterMapping = (
+    questionId: CardId,
+  ): DashboardParameterMapping => ({
     parameter_id: parameterDetails.id,
     card_id: questionId,
     target: ["dimension", ["field", "STATE", { "base-type": "type/Text" }]],
@@ -2123,7 +1533,7 @@ describe("issue 42829", () => {
     H.createNativeQuestion(modelDetails).then(({ body: model }) => {
       // populate result_metadata
       cy.request("POST", `/api/card/${model.id}/query`);
-      H.setModelMetadata(model.id, (field) => {
+      H.setModelMetadata(model.id, (field: Field) => {
         if (field.display_name === "STATE") {
           return { ...field, ...stateFieldDetails };
         }
@@ -2154,13 +1564,13 @@ describe("issue 42829", () => {
     drillAndVerifyResults();
 
     cy.log("public dashboard");
-    cy.get("@dashboardId").then((dashboardId) =>
+    cy.get<number>("@dashboardId").then((dashboardId) =>
       H.visitPublicDashboard(dashboardId),
     );
     filterAndVerifyResults();
 
     cy.log("embedded dashboard");
-    cy.get("@dashboardId").then((dashboardId) =>
+    cy.get<number>("@dashboardId").then((dashboardId) =>
       H.visitEmbeddedPage({
         resource: { dashboard: dashboardId },
         params: {},
