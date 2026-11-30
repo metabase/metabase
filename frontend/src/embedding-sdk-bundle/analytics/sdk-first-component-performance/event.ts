@@ -26,11 +26,11 @@ type SdkPageMarkName =
   /** SDK init starts (login, `/user/current` and `/session/properties`) */
   | "init_start"
   /** SDK init ends */
-  | "init_end"
-  /** The `ComponentProvider` of the first SDK component renders, once the bundle is loaded */
-  | "first_component_provider_render";
+  | "init_end";
 
 type SdkComponentMarkName =
+  /** The `ComponentProvider` of the component renders, once the bundle is loaded */
+  | "first_component_provider_render"
   /** The component from the bundle renders (not the package one), after init and plugin setup */
   | "first_component_render"
   /** The card or the dashboard is loaded */
