@@ -248,14 +248,17 @@
     true))
 
 (mr/def ::scan-options
-  "`:rescan?` is a scan a user asked for, not the scheduled one."
+  "`:rescan?` is a scan a user asked for, not the scheduled one. `:only-used?` is the scheduled scan of a Database,
+  which reads only the lists used since their last scan when the Database has that setting."
   [:map {:closed true}
-   [:rescan? :boolean]])
+   [:rescan?    :boolean]
+   [:only-used? {:optional true} :boolean]])
 
 (mu/defn- update-field-values-for-tables!
   "Update the FieldValues of the Fields of `tables` that need it, reading their Fields and FieldValues together, with
   one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere, with the ::scan-options
-  `opts`."
+  `opts`. With `:only-used?`, for a Database with the setting [[sync.settings/scan-only-used-field-values]], it reads
+  only the lists used since their last scan. A manual rescan (`:rescan?`) reads every list."
   [database :- i/DatabaseInstance
    tables   :- [:sequential i/TableInstance]
    opts     :- ::scan-options]
@@ -273,8 +276,22 @@
                                     (mapcat val table-id->fields))
         clear-counts      (clear-field-values! to-clear)
         fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
-        last-used-at      (field-values/fields-last-used-at (vec (vals fvs-map)))
-        table-id->to-sync (group-by :table_id (filter #(syncable? last-used-at % (get fvs-map (u/the-id %))) to-sync))]
+        only-used?        (and (:only-used? opts)
+                               (not (:rescan? opts))
+                               (sync.settings/scan-only-used-lists? database))
+        last-used-at      (if only-used?
+                            (field-values/fields-latest-use (vec (vals fvs-map)))
+                            (field-values/fields-last-used-at (vec (vals fvs-map))))
+        used              (when only-used?
+                            (field-values/used-since-last-scan (vec (vals fvs-map)) last-used-at))
+        due?              (fn [field]
+                            (let [fv (get fvs-map (u/the-id field))]
+                              (and (syncable? last-used-at field fv)
+                                   (or (:rescan? opts)
+                                       (nil? used)
+                                       (nil? fv)
+                                       (contains? used (u/the-id field))))))
+        table-id->to-sync (group-by :table_id (filter due? to-sync))]
     (merge-with + clear-counts (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts))))
 
 (mu/defn update-field-values-for-table!
@@ -376,7 +393,7 @@
   "Update the advanced FieldValues (distinct values for categories and certain other fields that are shown
    in widgets like filters) for the Tables in the Database with `database-id` (as needed)."
   [database-id :- ::lib.schema.id/database]
-  (scan-field-values! database-id {:rescan? false}))
+  (scan-field-values! database-id {:rescan? false :only-used? true}))
 
 (mu/defn rescan-field-values!
   "[[update-field-values!]] for a rescan a user asked for."
