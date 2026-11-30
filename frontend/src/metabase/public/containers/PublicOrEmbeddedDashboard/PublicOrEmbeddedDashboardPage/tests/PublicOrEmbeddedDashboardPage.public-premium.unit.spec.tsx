@@ -15,7 +15,13 @@ import {
 
 import { MOCK_UUID, type SetupOpts, setup } from "./setup";
 
-// the dashcards render with the interactive visualizations, as on a real public dashboard
+// The public route registers request interceptors for the whole module and the
+// enterprise plugins stay installed once set up, so the public link with a
+// premium token gets its own spec file.
+
+// `setup` registers the static visualizations, and `registerVisualizations`
+// throws when they are already registered. The dashcards must render with the
+// interactive visualizations, as on a real public dashboard.
 jest.mock("metabase/static-viz/register", () => ({
   registerStaticVisualizations: jest.fn(),
 }));
@@ -23,9 +29,6 @@ registerVisualizations();
 
 const DASHBOARD_TITLE = "Test Dashboard";
 
-// The public route registers request interceptors for the whole module and the
-// enterprise plugins stay installed once set up, so the public link with a
-// premium token gets its own spec file.
 const ROW_COUNT = 200;
 
 /** A scalar dashcard, so the test can tell when its results have rendered. */

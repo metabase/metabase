@@ -193,7 +193,8 @@ export async function setup(
   const view = renderWithProviders(
     withPublicApp ? <Route element={<PublicApp />}>{routes}</Route> : routes,
     {
-      storeInitialState: createMockState({ settings }),
+      // Public links and static embeds have no signed-in user.
+      storeInitialState: createMockState({ settings, currentUser: null }),
       withRouter: true,
       initialRoute: href,
     },
