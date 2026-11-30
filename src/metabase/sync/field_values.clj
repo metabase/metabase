@@ -249,6 +249,25 @@
     :else
     true))
 
+(def ^:private too-large-scan-period
+  "How long the scheduled scan waits to read again a list that was too large at its last scan. Which values the
+  warehouse returns for such a list is arbitrary, and the scan does not store them again while it stays too large, so a
+  daily scan only finds out sooner that a list fell under the limit."
+  (t/days 7))
+
+(def ^:private scan-time-margin
+  "A scan stamps its lists while it runs, so the scan one period later finds them a little less than one period old.
+  The period is counted with this margin, so that scan reads them, not the one after it."
+  (t/hours 6))
+
+(defn- too-large-scanned-recently?
+  "Whether `fv` was too large at its last scan, and that scan was within [[too-large-scan-period]], less
+  [[scan-time-margin]]."
+  [fv]
+  (and (:has_more_values fv)
+       (some-> (:last_scanned_at fv)
+               (t/after? (t/plus (t/minus (t/offset-date-time) too-large-scan-period) scan-time-margin)))))
+
 (mr/def ::scan-options
   "`:rescan?` is a scan a user asked for, not the scheduled one."
   [:map {:closed true}
@@ -257,7 +276,8 @@
 (mu/defn- update-field-values-for-tables!
   "Update the FieldValues of the Fields of `tables` that need it, reading their Fields and FieldValues together, with
   one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere, with the ::scan-options
-  `opts`. A manual rescan (`:rescan?`) also stores again the lists that are still too large."
+  `opts`. The scheduled scan reads a list that was too large at its last scan only once in [[too-large-scan-period]].
+  A manual rescan (`:rescan?`) reads every list, and also stores again the lists that are still too large."
   [database :- i/DatabaseInstance
    tables   :- [:sequential i/TableInstance]
    opts     :- ::scan-options]
@@ -276,7 +296,11 @@
         clear-counts      (clear-field-values! to-clear)
         fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
         last-used-at      (field-values/fields-last-used-at (vec (vals fvs-map)))
-        table-id->to-sync (group-by :table_id (filter #(syncable? last-used-at % (get fvs-map (u/the-id %))) to-sync))]
+        due?              (fn [field]
+                            (let [fv (get fvs-map (u/the-id field))]
+                              (and (syncable? last-used-at field fv)
+                                   (or (:rescan? opts) (not (too-large-scanned-recently? fv))))))
+        table-id->to-sync (group-by :table_id (filter due? to-sync))]
     (merge-with + clear-counts (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts))))
 
 (mu/defn update-field-values-for-table!
