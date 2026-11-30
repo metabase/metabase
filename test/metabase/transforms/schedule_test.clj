@@ -2,7 +2,10 @@
   (:require
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.conversion :as qc]
+   [metabase.app-db.core :as mdb]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.transforms.jobs :as transforms.jobs]
    [metabase.transforms.schedule :as transforms.schedule]
@@ -67,3 +70,12 @@
           (is (some? (transforms.schedule/existing-trigger active-id)))
           (finally
             (run! transforms.schedule/delete-job! [active-id inactive-id])))))))
+
+(deftest run-transforms-runs-in-default-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-temp [:model/TransformJob {job-id :id} {:active true :schedule "0 0 * * * ?"}]
+        (let [scopes (atom [])]
+          (mt/with-dynamic-fn-redefs [transforms.jobs/run-job! (fn [& _] (swap! scopes conj (mdb/worktree-scope)))]
+            (task.tu/execute-job! (RunTransforms.) (merge {"job-id" job-id} (task.tu/worktree-job-data worktree-id))))
+          (is (= [mdb/default-worktree-scope] @scopes)))))))

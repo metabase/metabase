@@ -657,3 +657,17 @@
           (is (= 1 (count (filter #{(mdb/worktree-id->scope worktree-id)} scopes))))
           (is (= 1 (count (filter #{(mdb/worktree-id->scope other-worktree-id)} scopes))))
           (is (= (count scopes) (count (distinct scopes)))))))))
+
+(def ^:private main-scope-job-scopes (atom []))
+
+(task/defjob MainScopeJob
+  {:saved-class    "metabase.task_test.MainScopeJob"
+   :worktree-scope :main}
+  [_]
+  (swap! main-scope-job-scopes conj (mdb/worktree-scope)))
+
+(deftest main-worktree-job-runs-in-default-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (reset! main-scope-job-scopes [])
+    (task.tu/execute-job! (MainScopeJob.) (task.tu/worktree-job-data worktree-id))
+    (is (= [mdb/default-worktree-scope] @main-scope-job-scopes))))

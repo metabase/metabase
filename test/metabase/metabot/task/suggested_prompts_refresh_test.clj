@@ -1,11 +1,16 @@
 (ns metabase.metabot.task.suggested-prompts-refresh-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.metabot.suggested-prompts :as metabot.suggested-prompts]
    [metabase.metabot.task.suggested-prompts-refresh :as metabot.suggested-prompts-refresh]
    [metabase.metabot.usage :as metabot.usage]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase.metabot.task.suggested_prompts_refresh SuggestedPromptsRefresh)))
 
 (set! *warn-on-reflection* true)
 
@@ -61,3 +66,11 @@
           (regenerate! metabot-id)
           (is (= #{prompt-id} (t2/select-pks-set :model/MetabotPrompt :metabot_id metabot-id))
               (str "prompts preserved when generation returns " status)))))))
+
+(deftest refresh-job-runs-in-default-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mt/with-temp [:model/Metabot {metabot-id :id} {:name "mb"}]
+      (let [scopes (atom [])]
+        (mt/with-dynamic-fn-redefs [metabot.usage/managed-free-limit-reached? (fn [] (swap! scopes conj (mdb/worktree-scope)) true)]
+          (task.tu/execute-job! (SuggestedPromptsRefresh.) (merge {"metabot-id" metabot-id} (task.tu/worktree-job-data worktree-id))))
+        (is (= [mdb/default-worktree-scope] @scopes))))))

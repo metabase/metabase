@@ -475,8 +475,8 @@
       (not (string? saved-class))
       (throw (error "its `:saved-class` must be a string literal." {:saved-class saved-class}))
 
-      (not (contains? #{nil :each} (:worktree-scope options)))
-      (throw (error "its `:worktree-scope` must be `:each`." {:worktree-scope (:worktree-scope options)}))
+      (not (contains? #{nil :each :main} (:worktree-scope options)))
+      (throw (error "its `:worktree-scope` must be `:each` or `:main`." {:worktree-scope (:worktree-scope options)}))
 
       (not (re-matches #"[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+" saved-class))
       (throw (error (format (str "its `:saved-class` %s is not a fully qualified Java class name, such as %s."
@@ -575,12 +575,15 @@
 
 (defn- job-body-form
   "The `body` of a [[defjob]] with the `job-context` binding, inside its log context, its tracing span and the remote
-  sync worktree that scheduled its trigger, or each worktree in turn with `worktree-scope` `:each`."
+  sync worktree that scheduled its trigger, each worktree in turn with `worktree-scope` `:each`, or the default
+  worktree with `:main`."
   [type-name job-context worktree-scope body]
   `(log/with-context {:quartz-job-type (quote ~type-name)}
      (tracing/with-span :tasks (str "task." (quote ~type-name)) {:task/name (str (quote ~type-name))}
-       ~(if (= :each worktree-scope)
-          `(run-in-each-worktree (fn [] ~@body))
+       ~(case worktree-scope
+          :each `(run-in-each-worktree (fn [] ~@body))
+          :main `(mdb/with-worktree-scope mdb/default-worktree-scope
+                   ~@body)
           `(mdb/with-worktree-scope (job-worktree-scope ~job-context)
              ~@body)))))
 
@@ -607,7 +610,9 @@
   - `:persist-data?` (default `false`): `true` saves the job's data map again after each execution, as
     `org.quartz.PersistJobDataAfterExecution` does.
   - `:worktree-scope`: `:each` runs the job once in each remote sync worktree, for a sweep of rows that every
-    worktree keeps for itself; without it, the job runs in the worktree whose thread scheduled its trigger.
+    worktree keeps for itself; `:main` runs it in the default worktree, for work on instance-wide rows or that only
+    the default worktree allows, whatever worktree scheduled its trigger; without it, the job runs in the worktree
+    whose thread scheduled its trigger.
 
   For a job that implements more than `org.quartz.Job`, see [[defjob-type]]."
   {:arglists '([type-name docstring? options args & body])}
