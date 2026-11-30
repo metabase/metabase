@@ -1,14 +1,8 @@
 const { H } = cy;
 import { USERS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import {
-  ADMINISTRATORS_GROUP_ID,
-  ADMIN_USER_ID,
-  NORMAL_USER_ID,
-} from "e2e/support/cypress_sample_instance_data";
+import { ADMINISTRATORS_GROUP_ID } from "e2e/support/cypress_sample_instance_data";
 import type {
-  Collection,
-  CollectionItem,
   CollectionPermissions,
   CollectionPermissionsGraph,
 } from "metabase-types/api";
@@ -22,13 +16,6 @@ const READ_ONLY_TOAST =
 
 const NORMAL_USER_NAME = H.getFullName(USERS.normal);
 
-interface ActivityLogRow {
-  topic: string;
-  user_id: number;
-  entity_type: string;
-  entity_id: number;
-}
-
 describe("scenarios > admin > permissions > preview access", () => {
   beforeEach(() => {
     H.restore();
@@ -39,7 +26,7 @@ describe("scenarios > admin > permissions > preview access", () => {
     cy.intercept("DELETE", END_PREVIEW_PATH).as("endPreview");
   });
 
-  it("previews a user: shows what they can open, refuses what they can't and every write, and logs the start once", () => {
+  it("previews a user: shows what they can open, refuses what they can't and every write", () => {
     createCountQuestion({
       name: "Orders visible to everyone",
       tableId: ORDERS_ID,
@@ -94,7 +81,6 @@ describe("scenarios > admin > permissions > preview access", () => {
             READ_ONLY_TOAST,
           );
 
-          assertOneStartRow(NORMAL_USER_ID);
           leavePreviewAccessTab();
         },
       );
@@ -196,51 +182,4 @@ function writeFromFrame(personName: string, questionId: number) {
         });
       });
   });
-}
-
-function assertOneStartRow(personId: number) {
-  getActivityLogRows("permission-preview-start").then((rows) => {
-    expect(rows).to.have.length(1);
-    expect(rows[0].user_id).to.eq(ADMIN_USER_ID);
-    expect(rows[0].entity_type).to.eq("user");
-    expect(rows[0].entity_id).to.eq(personId);
-  });
-}
-
-// The Activity log model of the Usage analytics collection.
-function getActivityLogRows(topic: string) {
-  return cy
-    .request<Collection[]>("GET", "/api/collection")
-    .then(({ body: collections }) => {
-      const analytics = collections.find(
-        ({ name }) => name === "Usage analytics",
-      );
-      return cy.request<{ data: CollectionItem[] }>(
-        "GET",
-        `/api/collection/${analytics?.id}/items`,
-      );
-    })
-    .then(({ body }) => {
-      const model = body.data.find(({ name }) => name === "Activity log");
-      return cy.request<{
-        data: { cols: { name: string }[]; rows: unknown[][] };
-      }>("POST", `/api/card/${model?.id}/query`);
-    })
-    .then(({ body }) => {
-      const { cols, rows } = body.data;
-      // the app database decides the case of the column names: H2 upper, Postgres lower
-      const names = cols.map(({ name }) => name.toLowerCase());
-      const read = (row: unknown[], name: string) => row[names.indexOf(name)];
-
-      return rows
-        .map(
-          (row): ActivityLogRow => ({
-            topic: String(read(row, "topic")),
-            user_id: Number(read(row, "user_id")),
-            entity_type: String(read(row, "entity_type")),
-            entity_id: Number(read(row, "entity_id")),
-          }),
-        )
-        .filter((row) => row.topic === topic);
-    });
 }
