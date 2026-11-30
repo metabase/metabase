@@ -1,2 +1,2 @@
 export * from "./Icon";
-export * from "./icons";
+export * from "metabase/ui/icons/legacy-icon-registry";

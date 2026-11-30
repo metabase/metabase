@@ -1,6 +1,5 @@
 import { Box, Icon } from "metabase/ui";
-
-import { iconNames } from "./icons";
+import { iconNames } from "metabase/ui/icons/legacy-icon-registry";
 
 const args = {
   name: "star",
