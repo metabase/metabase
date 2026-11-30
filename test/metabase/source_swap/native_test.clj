@@ -6,7 +6,8 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
-   [metabase.source-swap.native :as source-swap.native]))
+   [metabase.source-swap.native :as source-swap.native]
+   [metabase.sql-tools.settings :as sql-tools.settings]))
 
 (defn- field-id-ref
   [mp field-id]
@@ -476,3 +477,15 @@
       ;; Should be unchanged since no matching field
       (is (=? [{:name "filter", :dimension dimension}]
               result)))))
+
+(deftest replace-table-renames-column-qualifiers-test
+  (testing "columns qualified with replaced table name follow rename"
+    (binding [sql-tools.settings/*parser-backend-override* :sqlglot]
+      (let [result (#'source-swap.native/replace-table-in-native-sql
+                    :postgres
+                    "SELECT DISTINCT users.* FROM users JOIN states ON users.state_id = states.id WHERE users.created_at >= '01-01-2023' [[ and users.cohort = {{cohort}} ]]"
+                    {:table "users" :schema "public"}
+                    {:table "users_with_extras" :schema "public"})]
+        (is (not (re-find #"(?<![_.\w])users\." result)))
+        (is (str/includes? result "users_with_extras.state_id"))
+        (is (str/includes? result "users_with_extras.cohort"))))))
