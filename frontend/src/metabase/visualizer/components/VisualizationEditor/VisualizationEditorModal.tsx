@@ -212,8 +212,8 @@ export function VisualizationEditorModal({
         <DirectEditor
           dashcardId={dashcardId}
           anchor={anchor}
-          title={title ?? mainSourceName}
-          chart={<EditorChart />}
+          // The chart shows its title as on the dashboard.
+          chart={<EditorChart showTitle />}
           onDismiss={handleDismissPopover}
           onShowAllOptions={() => setDirectSidebarMode("appearance")}
           // only the charts with an x-axis have a Series tab

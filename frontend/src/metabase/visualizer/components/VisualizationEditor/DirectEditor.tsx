@@ -75,7 +75,6 @@ function getPopoverPosition(
 export function DirectEditor({
   dashcardId,
   anchor,
-  title,
   chart,
   onDismiss,
   onShowAllOptions,
@@ -83,7 +82,6 @@ export function DirectEditor({
 }: {
   dashcardId: DashCardId;
   anchor: DirectEditorAnchor | undefined;
-  title: string | undefined;
   chart: ReactNode;
   onDismiss: () => void;
   onShowAllOptions: () => void;
@@ -97,11 +95,6 @@ export function DirectEditor({
       {card &&
         createPortal(
           <Box className={S.Preview} data-testid="direct-editor-preview">
-            {title && (
-              <Text className={S.PreviewTitle} fw="bold" truncate>
-                {title}
-              </Text>
-            )}
             <Box className={S.PreviewBody}>{chart}</Box>
           </Box>,
           card,
