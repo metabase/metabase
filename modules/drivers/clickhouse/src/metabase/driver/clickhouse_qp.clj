@@ -707,15 +707,18 @@
     (.getHostAddress inet-address)))
 
 (defn- value->clojure
-  "Convert a non-nil value of a type with no tuples in it, e.g. `Map`, `JSON` or `Variant`. JDBC gives Java maps, lists
-  and arrays, which the results cache cannot read. A map keeps the order of its keys."
+  "Convert a value of a type with no tuples in it, e.g. `Map`, `JSON` or `Variant`. JDBC gives Java maps, lists and
+  arrays, which the results cache cannot read. A map keeps the order of its keys."
   [value]
   (cond
+    (nil? value)
+    nil
+
     (instance? Map value)
-    (into (ordered-map/ordered-map) (map (fn [[k v]] [k (some-> v value->clojure)])) value)
+    (into (ordered-map/ordered-map) (map (fn [[k v]] [k (value->clojure v)])) value)
 
     (or (instance? List value) (.isArray (class value)))
-    (mapv #(some-> % value->clojure) value)
+    (mapv value->clojure value)
 
     (instance? InetAddress value)
     (.getHostAddress ^InetAddress value)
@@ -724,46 +727,49 @@
     value))
 
 (defn- value-converter
-  "Return a function that converts a non-nil value of `database-type`, which is a `Tuple` or a type inside one. A tuple
-  with named elements becomes a map, and a tuple with elements that have no names becomes a vector."
+  "Return a function that converts a value of `database-type`, which is a `Tuple` or a type inside one. A tuple with
+  named elements becomes a map, and a tuple with elements that have no names becomes a vector. NULL stays nil."
   [database-type]
   (let [type-args                     #(clickhouse-introspection/type-arguments % database-type)
         nullable-type                 (first (type-args "Nullable"))
         array-type                    (first (type-args "Array"))
         [map-key-type map-value-type] (type-args "Map")
         named-elements                (clickhouse-introspection/tuple-elements database-type)
-        tuple-elem-types              (if named-elements (map second named-elements) (type-args "Tuple"))]
-    (cond
-      nullable-type
-      (value-converter nullable-type)
+        tuple-elem-types              (if named-elements (map second named-elements) (type-args "Tuple"))
+        convert
+        (cond
+          nullable-type
+          (value-converter nullable-type)
 
-      array-type
-      (let [convert (value-converter array-type)]
-        (fn [value]
-          (mapv #(some-> % convert) value)))
-
-      map-value-type
-      (let [convert-key   (value-converter map-key-type)
-            convert-value (value-converter map-value-type)]
-        (fn [value]
-          (into (ordered-map/ordered-map) (map (fn [[k v]] [(convert-key k) (some-> v convert-value)])) value)))
-
-      tuple-elem-types
-      (let [converters (mapv value-converter tuple-elem-types)
-            convert    (fn [value]
-                         (map (fn [convert v] (some-> v convert)) converters value))]
-        (if named-elements
-          (let [names (map first named-elements)]
+          array-type
+          (let [convert (value-converter array-type)]
             (fn [value]
-              (into (ordered-map/ordered-map) (map vector names (convert value)))))
-          (comp vec convert)))
+              (mapv convert value)))
 
-      ;; JDBC reads these as an internal class, which the results cache cannot read
-      (str/starts-with? database-type "Enum")
-      str
+          map-value-type
+          (let [convert-key   (value-converter map-key-type)
+                convert-value (value-converter map-value-type)]
+            (fn [value]
+              (into (ordered-map/ordered-map) (map (fn [[k v]] [(convert-key k) (convert-value v)])) value)))
 
-      :else
-      value->clojure)))
+          tuple-elem-types
+          (let [converters (mapv value-converter tuple-elem-types)
+                convert    (fn [value]
+                             (map (fn [convert v] (convert v)) converters value))]
+            (if named-elements
+              (let [names (map first named-elements)]
+                (fn [value]
+                  (into (ordered-map/ordered-map) (map vector names (convert value)))))
+              (comp vec convert)))
+
+          ;; JDBC reads these as an internal class, which the results cache cannot read
+          (str/starts-with? database-type "Enum")
+          str
+
+          :else
+          value->clojure)]
+    (fn [value]
+      (some-> value convert))))
 
 (defmethod sql-jdbc.execute/read-column-thunk [:clickhouse Types/OTHER]
   [_ ^ResultSet rs ^ResultSetMetaData rsmeta ^Integer i]
@@ -780,11 +786,11 @@
       (or (str/starts-with? normalized-db-type "tuple")
           (str/starts-with? normalized-db-type "map("))
       (let [convert (value-converter db-type)]
-        (fn [] (some-> (.getObject rs i) convert)))
+        (fn [] (convert (.getObject rs i))))
 
       ;; e.g. JSON and Variant
       :else
-      (fn [] (some-> (.getObject rs i) value->clojure)))))
+      (fn [] (value->clojure (.getObject rs i))))))
 
 (defmethod sql-jdbc.execute/read-column-thunk [:clickhouse Types/VARCHAR]
   [_ ^ResultSet rs ^ResultSetMetaData rsmeta ^Integer i]
