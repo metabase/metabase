@@ -32,11 +32,11 @@
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent Semaphore)))
-
-(set! *warn-on-reflection* true)
 
 (set! *warn-on-reflection* true)
 
@@ -744,11 +744,12 @@
       (search.tu/with-temp-index-table
         (let [admins-coll-id (t2/select-one-pk :model/Collection :personal_owner_id api/*current-user-id*)
               others-coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
-          (mt/with-temp [:model/Collection {public-coll-id :id} {}
-                         :model/Dashboard  {dash-id-1 :id}      {:name "Our Dashboard",  :collection_id public-coll-id}
-                         :model/Dashboard  {dash-id-2 :id}      {:name "My Dashboard",   :collection_id admins-coll-id}
-                         :model/Dashboard  {dash-id-3 :id}      {:name "Your Dashboard", :collection_id others-coll-id}]
-            (let [test-dashboard-ids #{dash-id-1 dash-id-2 dash-id-3}]
+          (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+            (let [[{public-coll-id :id}] (collection/create-collections! [{:name (mt/random-name)}])
+                  [{dash-id-1 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Our Dashboard",  :collection_id public-coll-id})])
+                  [{dash-id-2 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "My Dashboard",   :collection_id admins-coll-id})])
+                  [{dash-id-3 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Your Dashboard", :collection_id others-coll-id})])
+                  test-dashboard-ids #{dash-id-1 dash-id-2 dash-id-3}]
               (is (= #{"Our Dashboard" "My Dashboard"}
                      (->> (search/search-by-query {:query "Dashboard"})
                           (filter (fn [{:keys [id type]}] (and (= "dashboard" type) (contains? test-dashboard-ids id))))
@@ -763,14 +764,21 @@
     (binding [search.ingestion/*force-sync* true]
       (mt/with-test-user :crowberto
         (search.tu/with-temp-index-table
-          (mt/with-temp [:model/Collection {off-id :id} {:name            "Zx9OfficialColl"
-                                                         :authority_level "official"}
-                         :model/Collection {plain-id :id} {:name "Zx9PlainColl"}
-                         :model/Card      {card-id :id}  {:name "Zx9Card" :collection_id off-id}
-                         :model/Document  {doc-id :id}   {:name "Zx9Doc"  :collection_id off-id}]
-            ;; keyed by [type id]: ids are only unique per table, so a collection and a card can
-            ;; collide and silently overwrite each other here
-            (let [by-ref (->> (search/search-by-query {:query        "Zx9"
+          (mt/with-model-cleanup [:model/Document :model/Card :model/Collection]
+            (let [[{off-id :id}]   (collection/create-collections! [{:name            "Zx9OfficialColl"
+                                                                     :authority_level "official"}])
+                  [{plain-id :id}] (collection/create-collections! [{:name "Zx9PlainColl"}])
+                  [{card-id :id}]  (card/create-cards! [{:name                   "Zx9Card"
+                                                         :collection_id          off-id
+                                                         :creator_id             (mt/user->id :rasta)
+                                                         :database_id            (mt/id)
+                                                         :display                :table
+                                                         :visualization_settings {}
+                                                         :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}])
+                  [{doc-id :id}]   (document/create-documents! [(merge (dissoc (mt/with-temp-defaults :model/Document) :created_at :updated_at) {:name "Zx9Doc" :collection_id off-id})])
+                  ;; keyed by [type id]: ids are only unique per table, so a collection and a card can
+                  ;; collide and silently overwrite each other here
+                  by-ref (->> (search/search-by-query {:query        "Zx9"
                                                        :entity-types ["collection" "question" "document"]})
                               (map (juxt (juxt :type :id) identity))
                               (into {}))
@@ -795,28 +803,28 @@
         (mt/with-test-user :crowberto
           (search.tu/with-temp-index-table
             (mt/with-temp [:model/Collection {lib-id :id} {:name "Zq7LibColl" :type "library-data"}
-                           :model/Database {db-id :id}   {:name "Zq7DB"}
-                           ;; deliberately *not* on the :final tier, so the only thing that can make
-                           ;; this a library member is the collection it was published into
-                           :model/Table {published-id :id} {:name          "Zq7PublishedTable"
-                                                            :db_id         db-id
-                                                            :is_published  true
-                                                            :collection_id lib-id
-                                                            :data_layer    :internal}
-                           :model/Table {final-id :id}     {:name       "Zq7FinalTable"
-                                                            :db_id      db-id
-                                                            :data_layer :final}]
-              (let [by-id (->> (search/search-by-query {:query "Zq7" :entity-types ["table"]})
-                               (map (juxt :id identity))
-                               (into {}))]
-                (is (=? {:library_member  true
-                         :collection_path "Zq7LibColl"
-                         :collection      {:id lib-id :name "Zq7LibColl"}}
-                        (by-id published-id)))
-                (testing "a :final table in no collection is not a library member"
-                  (is (not (:library_member (by-id final-id))))
-                  (is (nil? (:collection (by-id final-id)))
-                      "an unpublished table carries no collection map"))))))))))
+                           :model/Database {db-id :id}   {:name "Zq7DB"}]
+              (mt/with-model-cleanup [:model/Table]
+                (let [;; deliberately *not* on the :final tier, so the only thing that can make
+                      ;; this a library member is the collection it was published into
+                      [{published-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name       "Zq7PublishedTable"
+                                                                                                                                                :db_id      db-id
+                                                                                                                                                :data_layer :internal})])
+                      [{final-id :id}]     (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name       "Zq7FinalTable"
+                                                                                                                                                :db_id      db-id
+                                                                                                                                                :data_layer :final})])
+                      _                    (table-user-settings/create-table-user-settings! [{:table_id published-id :is_published true :collection_id lib-id}])
+                      by-id                (->> (search/search-by-query {:query "Zq7" :entity-types ["table"]})
+                                                (map (juxt :id identity))
+                                                (into {}))]
+                  (is (=? {:library_member  true
+                           :collection_path "Zq7LibColl"
+                           :collection      {:id lib-id :name "Zq7LibColl"}}
+                          (by-id published-id)))
+                  (testing "a :final table in no collection is not a library member"
+                    (is (not (:library_member (by-id final-id))))
+                    (is (nil? (:collection (by-id final-id)))
+                        "an unpublished table carries no collection map")))))))))))
 
 (deftest unreadable-collection-name-not-leaked-test
   ;; A published table is reachable through *data* permissions, which say nothing about the
@@ -827,25 +835,29 @@
       (mt/with-additional-premium-features #{:library}
         (search.tu/with-temp-index-table
           (mt/with-temp [:model/Collection {secret-id :id} {:name "Pb6SecretLibColl" :type "library-data"}
-                         :model/Database   {db-id :id}     {:name "Pb6DB"}
-                         :model/Table {tbl-id :id} {:name "Pb6PublishedTable" :db_id db-id
-                                                    :is_published true :collection_id secret-id}
-                         :model/Measure {m-id :id} {:name "Pb6Measure" :table_id tbl-id}]
-            (perms/revoke-collection-permissions! (perms-group/all-users) secret-id)
-            (mt/with-test-user :rasta
-              (let [by-ref (->> (search/search-by-query {:query "Pb6" :entity-types ["table" "measure"]})
-                                (map (juxt (juxt :type :id) identity))
-                                (into {}))
-                    tbl    (by-ref ["table" tbl-id])
-                    msr    (by-ref ["measure" m-id])]
-                (is (some? tbl) "the table is still reachable via data perms")
-                (doseq [[label r] [["table" tbl] ["measure" msr]]]
-                  (testing label
-                    (is (nil? (:collection_path r)))
-                    (is (nil? (:collection r)))))
-                (testing "library membership still lands — it discloses the root's type, never a name"
-                  (is (true? (:library_member tbl)))
-                  (is (true? (:library_member msr))))))))))))
+                         :model/Database   {db-id :id}     {:name "Pb6DB"}]
+            (mt/with-model-cleanup [:model/Measure :model/Table]
+              (let [[{tbl-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name "Pb6PublishedTable" :db_id db-id})])
+                    _              (table-user-settings/create-table-user-settings! [{:table_id tbl-id :is_published true :collection_id secret-id}])
+                    [{m-id :id}]   (measure/create-measures! [(merge (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at) {:name       "Pb6Measure"
+                                                                                                                                              :definition (let [mp (lib-be/application-database-metadata-provider db-id)]
+                                                                                                                                                            (-> (lib/query mp (lib.metadata/table mp tbl-id))
+                                                                                                                                                                (lib/aggregate (lib/count))))})])]
+                (perms/revoke-collection-permissions! (perms-group/all-users) secret-id)
+                (mt/with-test-user :rasta
+                  (let [by-ref (->> (search/search-by-query {:query "Pb6" :entity-types ["table" "measure"]})
+                                    (map (juxt (juxt :type :id) identity))
+                                    (into {}))
+                        tbl    (by-ref ["table" tbl-id])
+                        msr    (by-ref ["measure" m-id])]
+                    (is (some? tbl) "the table is still reachable via data perms")
+                    (doseq [[label r] [["table" tbl] ["measure" msr]]]
+                      (testing label
+                        (is (nil? (:collection_path r)))
+                        (is (nil? (:collection r)))))
+                    (testing "library membership still lands — it discloses the root's type, never a name"
+                      (is (true? (:library_member tbl)))
+                      (is (true? (:library_member msr))))))))))))))
 
 (deftest multi-query-search-hides-unreadable-collection-test
   ;; The multi-query `search` behind `/v1/search` and MCP v2 has no collection-path step, so it needs its own
@@ -857,16 +869,17 @@
           (mt/with-temp [:model/Collection {secret-id :id} {:name        "Pb7SecretColl"
                                                             :description "Pb7SecretDescription"
                                                             :type        "library-data"}
-                         :model/Database   {db-id :id}     {:name "Pb7DB"}
-                         :model/Table      {tbl-id :id}    {:name "Pb7PublishedTable" :db_id db-id
-                                                            :is_published true :collection_id secret-id}]
-            (perms/revoke-collection-permissions! (perms-group/all-users) secret-id)
-            (mt/with-test-user :rasta
-              (let [tbl (some #(when (= tbl-id (:id %)) %)
-                              (search/search {:term-queries ["Pb7"] :entity-types ["table"]}))]
-                (is (some? tbl) "the table is still reachable through data permissions")
-                (is (nil? (:collection tbl)))
-                (is (not (str/includes? (pr-str tbl) "Pb7Secret")))))))))))
+                         :model/Database   {db-id :id}     {:name "Pb7DB"}]
+            (mt/with-model-cleanup [:model/Table]
+              (let [[{tbl-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name "Pb7PublishedTable" :db_id db-id})])]
+                (table-user-settings/create-table-user-settings! [{:table_id tbl-id :is_published true :collection_id secret-id}])
+                (perms/revoke-collection-permissions! (perms-group/all-users) secret-id)
+                (mt/with-test-user :rasta
+                  (let [tbl (some #(when (= tbl-id (:id %)) %)
+                                  (search/search {:term-queries ["Pb7"] :entity-types ["table"]}))]
+                    (is (some? tbl) "the table is still reachable through data permissions")
+                    (is (nil? (:collection tbl)))
+                    (is (not (str/includes? (pr-str tbl) "Pb7Secret")))))))))))))
 
 (deftest measure-segment-inherit-library-membership-test
   ;; A measure or segment is only surfaced by `retrieve_library_entities` because its binding table
@@ -877,29 +890,36 @@
         (mt/with-test-user :crowberto
           (search.tu/with-temp-index-table
             (mt/with-temp [:model/Collection {data-id :id}  {:name "Pb5Data" :type "library-data"}
-                           :model/Database   {db-id :id}    {:name "Pb5DB"}
-                           :model/Table {lib-tbl :id}       {:name "Pb5LibTable" :db_id db-id
-                                                             :is_published true :collection_id data-id}
-                           :model/Table {plain-tbl :id}     {:name "Pb5PlainTable" :db_id db-id}
-                           :model/Measure {lib-measure :id} {:name "Pb5LibMeasure" :table_id lib-tbl}
-                           :model/Segment {lib-segment :id} {:name "Pb5LibSegment" :table_id lib-tbl}
-                           :model/Measure {plain-measure :id} {:name "Pb5PlainMeasure" :table_id plain-tbl}]
-              (let [by-ref (->> (search/search-by-query {:query        "Pb5"
-                                                         :entity-types ["table" "measure" "segment"]})
-                                (map (juxt (juxt :type :id) identity))
-                                (into {}))]
-                (is (=? {:library_member true} (by-ref ["measure" lib-measure])))
-                (is (=? {:library_member true} (by-ref ["segment" lib-segment])))
-                (testing "one bound to an unpublished table does not inherit it"
-                  (is (not (:library_member (by-ref ["measure" plain-measure]))))))
-              (testing "and the same holds through the entity-ref path"
-                (let [by-type (->> (search/entity-refs->search-results
-                                    [{:model "measure" :id lib-measure}
-                                     {:model "segment" :id lib-segment}])
-                                   (map (juxt :type identity))
-                                   (into {}))]
-                  (is (=? {:library_member true} (by-type "measure")))
-                  (is (=? {:library_member true} (by-type "segment"))))))))))))
+                           :model/Database   {db-id :id}    {:name "Pb5DB"}]
+              (mt/with-model-cleanup [:model/Measure :model/Segment :model/Table]
+                (let [mp                   (lib-be/application-database-metadata-provider db-id)
+                      count-of             (fn [table-id]
+                                             (-> (lib/query mp (lib.metadata/table mp table-id))
+                                                 (lib/aggregate (lib/count))))
+                      [{lib-tbl :id}]      (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name "Pb5LibTable" :db_id db-id})])
+                      [{plain-tbl :id}]    (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name "Pb5PlainTable" :db_id db-id})])
+                      _                    (table-user-settings/create-table-user-settings! [{:table_id lib-tbl :is_published true :collection_id data-id}])
+                      [{lib-measure :id}]  (measure/create-measures! [(merge (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at) {:name "Pb5LibMeasure" :definition (count-of lib-tbl)})])
+                      [{lib-segment :id}]  (segment/create-segments! [(merge (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at) {:name       "Pb5LibSegment"
+                                                                                                                                                      :definition (-> (lib/query mp (lib.metadata/table mp lib-tbl))
+                                                                                                                                                                      (lib/filter (lib/= 1 1)))})])
+                      [{plain-measure :id}] (measure/create-measures! [(merge (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at) {:name "Pb5PlainMeasure" :definition (count-of plain-tbl)})])]
+                  (let [by-ref (->> (search/search-by-query {:query        "Pb5"
+                                                             :entity-types ["table" "measure" "segment"]})
+                                    (map (juxt (juxt :type :id) identity))
+                                    (into {}))]
+                    (is (=? {:library_member true} (by-ref ["measure" lib-measure])))
+                    (is (=? {:library_member true} (by-ref ["segment" lib-segment])))
+                    (testing "one bound to an unpublished table does not inherit it"
+                      (is (not (:library_member (by-ref ["measure" plain-measure]))))))
+                  (testing "and the same holds through the entity-ref path"
+                    (let [by-type (->> (search/entity-refs->search-results
+                                        [{:model "measure" :id lib-measure}
+                                         {:model "segment" :id lib-segment}])
+                                       (map (juxt :type identity))
+                                       (into {}))]
+                      (is (=? {:library_member true} (by-type "measure")))
+                      (is (=? {:library_member true} (by-type "segment"))))))))))))))
 
 (deftest official-document-under-in-place-test
   ;; `official-flag-end-to-end-test` runs on whichever engine resolves by default (appdb here), so it
@@ -926,32 +946,37 @@
         (mt/with-test-user :crowberto
           (search.tu/with-temp-index-table
             (mt/with-temp [:model/Collection {data-id :id} {:name "Pb2Data" :type "library-data"}
-                           :model/Database   {db-id :id}   {:name "Pb2DB"}
-                           :model/Table {root-id :id}  {:name "Pb2RootPublished" :db_id db-id
-                                                        :is_published true :collection_id nil}
-                           ;; unpublished, but still carrying a collection id it isn't published into
-                           :model/Table {stale-id :id} {:name "Pb2StaleUnpublished" :db_id db-id
-                                                        :is_published false :collection_id data-id
-                                                        :data_layer :internal}]
-              (let [by-id (->> (search/search-by-query {:query "Pb2" :entity-types ["table"]})
-                               (map (juxt :id identity))
-                               (into {}))]
-                (testing "the search completes at all"
-                  (is (= 2 (count by-id))))
-                (testing "a root-published table carries no collection"
-                  (is (nil? (:collection (by-id root-id))))
-                  (is (nil? (:collection_path (by-id root-id)))))
-                (testing "an unpublished table does not claim a stale collection"
-                  (is (nil? (:collection (by-id stale-id))))
-                  (is (not (:library_member (by-id stale-id)))))))))))))
+                           :model/Database   {db-id :id}   {:name "Pb2DB"}]
+              (mt/with-model-cleanup [:model/Table]
+                (let [[{root-id :id}]  (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name "Pb2RootPublished" :db_id db-id})])
+                      [{stale-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name       "Pb2StaleUnpublished"
+                                                                                                                                            :db_id      db-id
+                                                                                                                                            :data_layer :internal})])
+                      _                (table-user-settings/create-table-user-settings! [{:table_id root-id :is_published true :collection_id nil}])
+                      ;; unpublished, but still carrying a collection id it isn't published into. The model refuses
+                      ;; that row now, so write it to the table directly, as data from before that check, and touch
+                      ;; the Table through its write function so the search index picks the row up.
+                      _                (t2/insert! :metabase_table_user_settings {:table_id stale-id :is_published false :collection_id data-id})
+                      _                (table/update-tables! [{:id stale-id :description "Pb2 stale"}])
+                      by-id            (->> (search/search-by-query {:query "Pb2" :entity-types ["table"]})
+                                            (map (juxt :id identity))
+                                            (into {}))]
+                  (testing "the search completes at all"
+                    (is (= 2 (count by-id))))
+                  (testing "a root-published table carries no collection"
+                    (is (nil? (:collection (by-id root-id))))
+                    (is (nil? (:collection_path (by-id root-id)))))
+                  (testing "an unpublished table does not claim a stale collection"
+                    (is (nil? (:collection (by-id stale-id))))
+                    (is (not (:library_member (by-id stale-id))))))))))))))
 
 (deftest document-search-test
   (testing "search can discover documents by name"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Document {document-id :id}
-                       {:name "Quarterly planning sh1b0le#doc"}]
-          (let [result (->> (search/search-by-query {:query        "sh1b0le#doc"
+        (mt/with-model-cleanup [:model/Document]
+          (let [[{document-id :id}] (document/create-documents! [(merge (dissoc (mt/with-temp-defaults :model/Document) :created_at :updated_at) {:name "Quarterly planning sh1b0le#doc"})])
+                result (->> (search/search-by-query {:query        "sh1b0le#doc"
                                                      :entity-types ["document"]})
                             (filter #(= document-id (:id %)))
                             first)]
@@ -1001,33 +1026,34 @@
   (mt/with-premium-features #{:content-verification}
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Collection {finance-coll-id :id} {:name "Finance Team"
-                                                                :description "Finance team collection"}
-                       :model/Collection {analytics-coll-id :id} {:name "Analytics"
-                                                                  :description "Analytics collection"}
-                       :model/Collection {no-desc-coll-id :id} {:name "No Description"}
-                       :model/Dashboard {dash-1-id :id} {:name "Finance Dashboard"
-                                                         :collection_id finance-coll-id}
-                       :model/Dashboard {dash-2-id :id} {:name "Analytics Dashboard"
-                                                         :collection_id analytics-coll-id}
-                       :model/Dashboard {dash-3-id :id} {:name "No Desc Dashboard"
-                                                         :collection_id no-desc-coll-id}]
-          (testing "search results include collection descriptions"
-            (let [results (search/search-by-query {:query "Dashboard"})
-                  test-dashboard-ids #{dash-1-id dash-2-id dash-3-id}
-                  test-results (->> results
-                                    (filter (fn [{:keys [id type]}]
-                                              (and (= "dashboard" type)
-                                                   (contains? test-dashboard-ids id)))))]
-              (testing "includes collection descriptions when present"
-                (let [finance-dash (u/seek #(= dash-1-id (:id %)) test-results)
-                      analytics-dash (u/seek #(= dash-2-id (:id %)) test-results)]
-                  (is (= "Finance team collection" (get-in finance-dash [:collection :description])))
-                  (is (= "Analytics collection" (get-in analytics-dash [:collection :description])))))
-              (testing "handles nil collection descriptions"
-                (let [no-desc-dash (u/seek #(= dash-3-id (:id %)) test-results)]
-                  (is (nil? (get-in no-desc-dash [:collection :description])))
-                  (is (= "No Description" (get-in no-desc-dash [:collection :name]))))))))))))
+        (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+          (let [[{finance-coll-id :id}] (collection/create-collections! [{:name "Finance Team"
+                                                                          :description "Finance team collection"}])
+                [{analytics-coll-id :id}] (collection/create-collections! [{:name "Analytics"
+                                                                            :description "Analytics collection"}])
+                [{no-desc-coll-id :id}] (collection/create-collections! [{:name "No Description"}])
+                [{dash-1-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Finance Dashboard"
+                                                                                                                                                   :collection_id finance-coll-id})])
+                [{dash-2-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Analytics Dashboard"
+                                                                                                                                                   :collection_id analytics-coll-id})])
+                [{dash-3-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "No Desc Dashboard"
+                                                                                                                                                   :collection_id no-desc-coll-id})])]
+            (testing "search results include collection descriptions"
+              (let [results (search/search-by-query {:query "Dashboard"})
+                    test-dashboard-ids #{dash-1-id dash-2-id dash-3-id}
+                    test-results (->> results
+                                      (filter (fn [{:keys [id type]}]
+                                                (and (= "dashboard" type)
+                                                     (contains? test-dashboard-ids id)))))]
+                (testing "includes collection descriptions when present"
+                  (let [finance-dash (u/seek #(= dash-1-id (:id %)) test-results)
+                        analytics-dash (u/seek #(= dash-2-id (:id %)) test-results)]
+                    (is (= "Finance team collection" (get-in finance-dash [:collection :description])))
+                    (is (= "Analytics collection" (get-in analytics-dash [:collection :description])))))
+                (testing "handles nil collection descriptions"
+                  (let [no-desc-dash (u/seek #(= dash-3-id (:id %)) test-results)]
+                    (is (nil? (get-in no-desc-dash [:collection :description])))
+                    (is (= "No Description" (get-in no-desc-dash [:collection :name])))))))))))))
 
 (deftest library-membership-test
   (testing "library_member reflects real curation, gated on the :library feature"
@@ -1079,36 +1105,40 @@
   (testing "saved-question and model search results expose `portable_entity_id` (the card's NanoID)\nso the LLM can use it verbatim as `source-card:` without a follow-up read_resource call"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Card {q-id :id q-eid :entity_id} {:name "PortableEID Sample Question"
-                                                                :type :question
-                                                                :database_id (mt/id)
-                                                                :table_id    (mt/id :orders)
-                                                                :dataset_query {:database (mt/id)
-                                                                                :type     :query
-                                                                                :query    {:source-table (mt/id :orders)
-                                                                                           :aggregation  [[:count]]}}}
-                       :model/Card {m-id :id m-eid :entity_id} {:name "PortableEID Sample Model"
-                                                                :type :model
-                                                                :database_id (mt/id)
-                                                                :table_id    (mt/id :orders)
-                                                                :dataset_query {:database (mt/id)
-                                                                                :type     :query
-                                                                                :query    {:source-table (mt/id :orders)}}}
-                       :model/Dashboard {dash-id :id} {:name "PortableEID Sample Dashboard"}]
-          (let [results      (search/search-by-query {:query "PortableEID Sample"})
-                by-id        (u/index-by (juxt :id :type) results)
-                question-res (get by-id [q-id "question"])
-                model-res    (get by-id [m-id "model"])
-                dash-res     (get by-id [dash-id "dashboard"])]
-            (testing "question results carry :portable_entity_id copied from the card's entity_id"
-              (is (some? question-res) "expected the question to appear in search results")
-              (is (= q-eid (:portable_entity_id question-res))))
-            (testing "model results carry :portable_entity_id too"
-              (is (some? model-res) "expected the model to appear in search results")
-              (is (= m-eid (:portable_entity_id model-res))))
-            (testing "dashboard results do NOT get :portable_entity_id (source-card only accepts cards)"
-              (is (some? dash-res) "expected the dashboard to appear in search results")
-              (is (not (contains? dash-res :portable_entity_id))))))))))
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp (mt/metadata-provider)
+                [{q-id :id q-eid :entity_id} {m-id :id m-eid :entity_id}]
+                (card/create-cards! [{:name                   "PortableEID Sample Question"
+                                      :type                   :question
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                  (lib/aggregate (lib/count)))}
+                                     {:name                   "PortableEID Sample Model"
+                                      :type                   :model
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :orders)))}])]
+            (mt/with-model-cleanup [:model/Dashboard]
+              (let [[{dash-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "PortableEID Sample Dashboard"})])
+                    results      (search/search-by-query {:query "PortableEID Sample"})
+                    by-id        (u/index-by (juxt :id :type) results)
+                    question-res (get by-id [q-id "question"])
+                    model-res    (get by-id [m-id "model"])
+                    dash-res     (get by-id [dash-id "dashboard"])]
+                (testing "question results carry :portable_entity_id copied from the card's entity_id"
+                  (is (some? question-res) "expected the question to appear in search results")
+                  (is (= q-eid (:portable_entity_id question-res))))
+                (testing "model results carry :portable_entity_id too"
+                  (is (some? model-res) "expected the model to appear in search results")
+                  (is (= m-eid (:portable_entity_id model-res))))
+                (testing "dashboard results do NOT get :portable_entity_id (source-card only accepts cards)"
+                  (is (some? dash-res) "expected the dashboard to appear in search results")
+                  (is (not (contains? dash-res :portable_entity_id))))))))))))
 
 (deftest entity-refs->search-results-test
   (testing "hydrates {:model :id} refs (as stored by the semantic layer) into enriched search records"
@@ -1179,16 +1209,17 @@
                 "hallucinated the base table (`[<db>, public, customers]`).")
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Card {metric-id :id} {:name        "BaseTable Sample Metric"
-                                                    :type        :metric
-                                                    :database_id (mt/id)
-                                                    :table_id    (mt/id :orders)
-                                                    :dataset_query
-                                                    {:database (mt/id)
-                                                     :type     :query
-                                                     :query    {:source-table (mt/id :orders)
-                                                                :aggregation  [[:count]]}}}]
-          (let [results   (search/search-by-query {:query "BaseTable Sample Metric"})
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp                (mt/metadata-provider)
+                [{metric-id :id}] (card/create-cards! [{:name                   "BaseTable Sample Metric"
+                                                        :type                   :metric
+                                                        :creator_id             (mt/user->id :rasta)
+                                                        :database_id            (mt/id)
+                                                        :display                :table
+                                                        :visualization_settings {}
+                                                        :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                    (lib/aggregate (lib/count)))}])
+                results   (search/search-by-query {:query "BaseTable Sample Metric"})
                 by-id     (u/index-by (juxt :id :type) results)
                 metric-res (get by-id [metric-id "metric"])
                 db-name   (t2/select-one-fn :name :model/Database :id (mt/id))
@@ -1262,18 +1293,19 @@
   (testing "weights can be overridden on a per-tool-call basis"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Collection {coll-id :id} {}
-                       :model/Dashboard  {id-1 :id}    {:name "Regular Dash (sh1b0le#h)",    :collection_id coll-id}
-                       :model/Dashboard  {id-2 :id}    {:name "Bookmarked Dash (sh1b0le#h)", :collection_id coll-id}
-                       :model/DashboardBookmark _      {:dashboard_id id-2, :user_id api/*current-user-id*}]
-          (let [base-query   {:query "sh1b0le#h", :entity-types ["dashboard"]}
-                test-entity? (comp #{id-1 id-2} :id)
-                query        (fn [& [weights]]
-                               (->> (search/search-by-query (assoc base-query :weights weights))
-                                    (filter test-entity?)
-                                    (map (comp first #(str/split % #"\s") :name))))]
-            (is (= ["Bookmarked" "Regular"] (query)))
-            (is (= ["Regular" "Bookmarked"] (query {:bookmarked -1})))))))))
+        (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+          (let [[{coll-id :id}] (collection/create-collections! [{:name (mt/random-name)}])
+                [{id-1 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Regular Dash (sh1b0le#h)",    :collection_id coll-id})])
+                [{id-2 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Bookmarked Dash (sh1b0le#h)", :collection_id coll-id})])]
+            (mt/with-temp [:model/DashboardBookmark _ {:dashboard_id id-2, :user_id api/*current-user-id*}]
+              (let [base-query   {:query "sh1b0le#h", :entity-types ["dashboard"]}
+                    test-entity? (comp #{id-1 id-2} :id)
+                    query        (fn [& [weights]]
+                                   (->> (search/search-by-query (assoc base-query :weights weights))
+                                        (filter test-entity?)
+                                        (map (comp first #(str/split % #"\s") :name))))]
+                (is (= ["Bookmarked" "Regular"] (query)))
+                (is (= ["Regular" "Bookmarked"] (query {:bookmarked -1})))))))))))
 
 (deftest card-ref-hydration-emits-current-string-type-test
   (testing "a card ref hydrates to the Card's CURRENT type as a string — not the stale ref type, not a keyword"
@@ -1581,26 +1613,27 @@
 (deftest embedded-metabot-search-test
   (mt/with-test-user :crowberto
     (search.tu/with-temp-index-table
-      (mt/with-temp [:model/Collection {collection-id :id} {:name "Embedded sources" :authority_level "official"}
-                     :model/Collection {elsewhere-id :id} {:name "Other sources" :authority_level "official"}
-                     :model/Collection {drafts-id :id} {:name "Embedded drafts"
-                                                        :location (collection/location-path collection-id)}
-                     :model/Dashboard {included-id :id} {:name "Embedded report" :collection_id collection-id}
-                     :model/Dashboard {draft-id :id} {:name "Embedded report draft" :collection_id drafts-id}
-                     :model/Dashboard _ {:name "Embedded report elsewhere" :collection_id elsewhere-id}]
-        (mt/with-temp-vals-in-db :model/Metabot
-                                 (:id (metabot.config/resolve-metabot metabot.config/embedded-metabot-id))
-                                 {:collection_id collection-id :use_verified_content true}
-          (doseq [request-id [metabot.config/embedded-metabot-id "c61bf5f5-1025-47b6-9298-bf1827105bb6"]]
-            (let [metabot (metabot.config/resolve-metabot request-id)
-                  search-args {:term-queries ["Embedded report"]
-                               :entity-types ["dashboard"]
-                               :collection-id elsewhere-id
-                               :metabot metabot}]
-              (is (= #{included-id draft-id}
-                     (into #{} (map :id) (search/search (assoc-in search-args [:metabot :use_verified_content] false)))))
-              (is (= [included-id]
-                     (mapv :id (search/search search-args)))))))))))
+      (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+        (let [[{collection-id :id}] (collection/create-collections! [{:name "Embedded sources" :authority_level "official"}])
+              [{elsewhere-id :id}] (collection/create-collections! [{:name "Other sources" :authority_level "official"}])
+              [{drafts-id :id}] (collection/create-collections! [{:name "Embedded drafts"
+                                                                  :location (collection/location-path collection-id)}])
+              [{included-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Embedded report" :collection_id collection-id})])
+              [{draft-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Embedded report draft" :collection_id drafts-id})])
+              _ (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Embedded report elsewhere" :collection_id elsewhere-id})])]
+          (mt/with-temp-vals-in-db :model/Metabot
+                                   (:id (metabot.config/resolve-metabot metabot.config/embedded-metabot-id))
+                                   {:collection_id collection-id :use_verified_content true}
+            (doseq [request-id [metabot.config/embedded-metabot-id "c61bf5f5-1025-47b6-9298-bf1827105bb6"]]
+              (let [metabot (metabot.config/resolve-metabot request-id)
+                    search-args {:term-queries ["Embedded report"]
+                                 :entity-types ["dashboard"]
+                                 :collection-id elsewhere-id
+                                 :metabot metabot}]
+                (is (= #{included-id draft-id}
+                       (into #{} (map :id) (search/search (assoc-in search-args [:metabot :use_verified_content] false)))))
+                (is (= [included-id]
+                       (mapv :id (search/search search-args))))))))))))
 
 (deftest enrich-with-metric-sources-base-table-test
   (testing (str "Metric search results carry `base_table_*` fields so the LLM can write\n"
@@ -1663,16 +1696,16 @@
   (testing "measure and segment hits carry a portable entity id and their base table's portable FK, as metrics do"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Measure
-                       {measure-id :id measure-eid :entity_id}
-                       {:name     "MeasureSearch Sample Revenue"
-                        :table_id (mt/id :orders)}
-
-                       :model/Segment
-                       {segment-id :id segment-eid :entity_id}
-                       {:name     "MeasureSearch Sample Big Orders"
-                        :table_id (mt/id :orders)}]
-          (let [db-name (t2/select-one-fn :name :model/Database :id (mt/id))
+        (mt/with-model-cleanup [:model/Segment :model/Measure]
+          (let [[{measure-id :id measure-eid :entity_id}] (measure/create-measures! [(merge (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at) {:name       "MeasureSearch Sample Revenue"
+                                                                                                                                                                     :definition (let [mp (mt/metadata-provider)]
+                                                                                                                                                                                   (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                                                                                                                       (lib/aggregate (lib/count))))})])
+                [{segment-id :id segment-eid :entity_id}] (segment/create-segments! [(merge (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at) {:name       "MeasureSearch Sample Big Orders"
+                                                                                                                                                                     :definition (let [mp (mt/metadata-provider)]
+                                                                                                                                                                                   (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                                                                                                                       (lib/filter (lib/= 1 1))))})])
+                db-name (t2/select-one-fn :name :model/Database :id (mt/id))
                 by-key  (into {} (map (juxt (juxt :type :id) identity))
                               (search/search {:term-queries ["MeasureSearch Sample"]}))]
             (is (=? {:type                   "measure"
@@ -2146,10 +2179,17 @@
     (binding [search.ingestion/*force-sync* true]
       (mt/with-test-user :crowberto
         (search.tu/with-temp-index-table
-          (mt/with-temp [:model/Card {revenue-id :id} {:name "Zf8 revenue forecast"}
-                         :model/Card {income-id :id}  {:name "Zf8 income statement"}
-                         :model/Card {margin-id :id}  {:name "Zf8 gross margin"}]
-            (let [found (fn [expr]
+          (mt/with-model-cleanup [:model/Card]
+            (let [card-named (fn [card-name]
+                               {:name                   card-name
+                                :creator_id             (mt/user->id :rasta)
+                                :database_id            (mt/id)
+                                :display                :table
+                                :visualization_settings {}
+                                :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")})
+                  [{revenue-id :id} {income-id :id} {margin-id :id}]
+                  (card/create-cards! (mapv card-named ["Zf8 revenue forecast" "Zf8 income statement" "Zf8 gross margin"]))
+                  found (fn [expr]
                           (->> (search/search-by-query {:search-expr  expr
                                                         :engine       :search.engine/appdb
                                                         :entity-types ["question"]})

@@ -46,6 +46,7 @@
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [oidc-provider.util :as oidc.util]
    [toucan2.core :as t2])
   (:import
@@ -277,16 +278,17 @@
           (mt/with-temp [:model/Collection {secret-id :id} {:name        "AgentSearchSecretColl"
                                                             :description "AgentSearchSecretDescription"
                                                             :type        "library-data"}
-                         :model/Database   {db-id :id}     {:name "AgentSearchPublishedDB"}
-                         :model/Table      {tbl-id :id}    {:name "AgentSearchPublishedTable" :db_id db-id
-                                                            :is_published true :collection_id secret-id}]
-            (perms/revoke-collection-permissions! (perms-group/all-users) secret-id)
-            (let [row (some #(when (= tbl-id (:id %)) %)
-                            (:data (mt/user-http-request :rasta :post 200 "agent/v1/search"
-                                                         {:term_queries ["AgentSearchPublished"]})))]
-              (is (some? row) "the table is still reachable through data permissions")
-              (is (nil? (:collection row)))
-              (is (not (str/includes? (pr-str row) "AgentSearchSecret"))))))))))
+                         :model/Database   {db-id :id}     {:name "AgentSearchPublishedDB"}]
+            (mt/with-model-cleanup [:model/Table]
+              (let [[{tbl-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:name "AgentSearchPublishedTable" :db_id db-id})])]
+                (table-user-settings/create-table-user-settings! [{:table_id tbl-id :is_published true :collection_id secret-id}])
+                (perms/revoke-collection-permissions! (perms-group/all-users) secret-id)
+                (let [row (some #(when (= tbl-id (:id %)) %)
+                                (:data (mt/user-http-request :rasta :post 200 "agent/v1/search"
+                                                             {:term_queries ["AgentSearchPublished"]})))]
+                  (is (some? row) "the table is still reachable through data permissions")
+                  (is (nil? (:collection row)))
+                  (is (not (str/includes? (pr-str row) "AgentSearchSecret"))))))))))))
 
 (deftest coerce-query-list-test
   (let [coerce #'agent-api.api/coerce-query-list]
