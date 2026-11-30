@@ -14,8 +14,8 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent ExecutorService Executors TimeUnit)
-   (java.util.concurrent.atomic AtomicBoolean)
+   (java.util.concurrent ExecutorService RejectedExecutionException SynchronousQueue ThreadPoolExecutor
+                         ThreadPoolExecutor$AbortPolicy TimeUnit)
    (org.apache.commons.lang3.concurrent BasicThreadFactory)))
 
 (set! *warn-on-reflection* true)
@@ -47,49 +47,42 @@
 
 (defn- start-recheck-component
   []
-  {:executor (Executors/newSingleThreadExecutor
-              (.build
-               (doto (BasicThreadFactory/builder)
-                 (.namingPattern "security-center-recheck-%d")
-                 (.daemon true))))
-   ;; set from the submit until the recheck ends, so [[refreshing?]] is true before the refresh takes its lock
-   :pending  (AtomicBoolean. false)})
+  ;; one thread and no queue: a recheck submitted while one runs is rejected
+  (ThreadPoolExecutor. 1 1 0 TimeUnit/MILLISECONDS
+                       (SynchronousQueue.)
+                       (.build
+                        (doto (BasicThreadFactory/builder)
+                          (.namingPattern "security-center-recheck-%d")
+                          (.daemon true)))
+                       (ThreadPoolExecutor$AbortPolicy.)))
 
 (defn- stop-recheck-component
-  [{:keys [^ExecutorService executor]}]
+  [^ExecutorService executor]
   ;; interrupts a running refresh, which counts the databases it has not checked as timed out
   (.shutdownNow executor)
   (when-not (.awaitTermination executor 5 TimeUnit/SECONDS)
     (log/warn "The health check recheck did not stop within 5s")))
 
-(defn refreshing?
-  "Whether a refresh of the background health checks is running or about to run."
+(defn- recheck!
   []
-  (or (some-> ^AtomicBoolean (:pending @recheck-component) .get)
-      (health-checks/refreshing?)))
+  (try
+    (refresh-and-set-gauges! {})
+    (catch Throwable e
+      (log/error e "Health check recheck failed"))))
 
 (defn start-recheck!
   "Starts a refresh of every background health check on a background thread, then runs every health check and sets the
-  gauges, as the scheduled job does. Nonblocking. Returns true while a refresh is running, false when no background
-  check applies."
+  gauges, as the scheduled job does. Nonblocking. Returns true when a recheck started or is already running in this
+  process, false when no background check applies."
   []
-  (when (health-checks/background-checks?)
-    (let [{:keys [^ExecutorService executor ^AtomicBoolean pending]}
-          (global-system/ensure-started! recheck-component start-recheck-component stop-recheck-component)]
-      (when (.compareAndSet pending false true)
-        (try
-          (.submit executor
-                   ^Runnable (fn []
-                               (try
-                                 (refresh-and-set-gauges! {})
-                                 (catch Throwable e
-                                   (log/error e "Health check recheck failed"))
-                                 (finally
-                                   (.set pending false)))))
-          (catch Throwable e
-            (.set pending false)
-            (throw e))))))
-  (refreshing?))
+  (boolean
+   (when (health-checks/background-checks?)
+     (try
+       (.execute ^ExecutorService (global-system/ensure-started! recheck-component start-recheck-component stop-recheck-component)
+                 ^Runnable recheck!)
+       true
+       (catch RejectedExecutionException _
+         true)))))
 
 (task/defjob RunHealthChecks
   "Periodically refresh the background health checks and set the health check gauges."

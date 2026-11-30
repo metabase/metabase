@@ -154,7 +154,7 @@
   []
   (api/check-superuser)
   {:checks     (doto (health-checks/run-checks) metrics/set-health-check-gauges!)
-   :refreshing (run-health-checks/refreshing?)})
+   :refreshing (health-checks/refreshing?)})
 
 (api.macros/defendpoint :post "/health-checks/recheck" :- HealthChecksResponse
   "Start a refresh of every background health check that applies, in the background, and run every health check that
