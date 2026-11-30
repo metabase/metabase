@@ -8,12 +8,13 @@
    [java-time.api :as t]
    [metabase-enterprise.security-center.health-checks :as health-checks]
    [metabase-enterprise.security-center.metrics :as metrics]
+   [metabase.global-system.system :as global-system]
    [metabase.premium-features.core :as premium-features]
    [metabase.task.core :as task]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent ExecutorService Executors)
+   (java.util.concurrent ExecutorService Executors TimeUnit)
    (java.util.concurrent.atomic AtomicBoolean)
    (org.apache.commons.lang3.concurrent BasicThreadFactory)))
 
@@ -40,21 +41,31 @@
     ;; is enough
     (refresh-and-set-gauges! {:skip-if-refreshed-within (t/minutes 5)})))
 
-(defonce ^:private ^ExecutorService recheck-executor
-  (Executors/newSingleThreadExecutor
-   (.build
-    (doto (BasicThreadFactory/builder)
-      (.namingPattern "security-center-recheck-%d")
-      (.daemon true)))))
+(def ^:private recheck-component
+  "The thread that runs rechecks, started on the first one, so halting the system stops it."
+  (global-system/mutable-component-handle ::recheck (constantly nil)))
 
-(defonce ^:private ^AtomicBoolean recheck-pending
-  ;; set from the submit until the recheck ends, so [[refreshing?]] is true before the refresh takes its lock
-  (AtomicBoolean. false))
+(defn- start-recheck-component
+  []
+  {:executor (Executors/newSingleThreadExecutor
+              (.build
+               (doto (BasicThreadFactory/builder)
+                 (.namingPattern "security-center-recheck-%d")
+                 (.daemon true))))
+   ;; set from the submit until the recheck ends, so [[refreshing?]] is true before the refresh takes its lock
+   :pending  (AtomicBoolean. false)})
+
+(defn- stop-recheck-component
+  [{:keys [^ExecutorService executor]}]
+  ;; interrupts a running refresh, which counts the databases it has not checked as timed out
+  (.shutdownNow executor)
+  (when-not (.awaitTermination executor 5 TimeUnit/SECONDS)
+    (log/warn "The health check recheck did not stop within 5s")))
 
 (defn refreshing?
   "Whether a refresh of the background health checks is running or about to run."
   []
-  (or (.get recheck-pending)
+  (or (some-> ^AtomicBoolean (:pending @recheck-component) .get)
       (health-checks/refreshing?)))
 
 (defn start-recheck!
@@ -62,20 +73,22 @@
   gauges, as the scheduled job does. Returns at once: true while a refresh is running, false when no background check
   applies."
   []
-  (when (and (health-checks/background-checks?)
-             (.compareAndSet recheck-pending false true))
-    (try
-      (.submit recheck-executor
-               ^Runnable (fn []
-                           (try
-                             (refresh-and-set-gauges! {})
-                             (catch Throwable e
-                               (log/error e "Health check recheck failed"))
-                             (finally
-                               (.set recheck-pending false)))))
-      (catch Throwable e
-        (.set recheck-pending false)
-        (throw e))))
+  (when (health-checks/background-checks?)
+    (let [{:keys [^ExecutorService executor ^AtomicBoolean pending]}
+          (global-system/ensure-started! recheck-component start-recheck-component stop-recheck-component)]
+      (when (.compareAndSet pending false true)
+        (try
+          (.submit executor
+                   ^Runnable (fn []
+                               (try
+                                 (refresh-and-set-gauges! {})
+                                 (catch Throwable e
+                                   (log/error e "Health check recheck failed"))
+                                 (finally
+                                   (.set pending false)))))
+          (catch Throwable e
+            (.set pending false)
+            (throw e))))))
   (refreshing?))
 
 (task/defjob RunHealthChecks
