@@ -449,7 +449,7 @@ In [guest embeds](../embedding/introduction.md) and [public links](../embedding/
 
 Dashboard subscriptions, alerts, and PDF exports render server-side, so they only show a custom visualization when the plugin exports a `StaticVisualizationComponent` alongside `VisualizationComponent`. A plugin without one falls back to a table of the query's results.
 
-The static component runs in a server-side JavaScript engine (GraalJS) with no browser globals, network access, timers, or dynamic imports, and it renders once with no interaction. It receives the same `series`, `settings`, and `renderingContext` as the interactive component, plus a `width` and `height` when the host controls the layout (a dashboard grid cell in a PDF export). Return an `<svg>` root element where you can: other markup is treated as raw HTML and rasterized with a limited renderer in Slack and PDF exports. The scaffolded project's `README.md` walks through writing one.
+The static component runs in a server-side JavaScript engine (GraalJS) with no browser globals, network access, timers, or dynamic imports, and it renders once with no interaction. It receives the same `series`, `settings`, and `renderingContext` as the interactive component, plus a `width` and `height` when the host controls the layout (a dashboard grid cell in a PDF export). The component must return an `<svg>` root element. Any other markup is ignored, and the card falls back to a table of the query's results. The scaffolded project's `README.md` walks through writing one.
 
 ## Example plugins
 

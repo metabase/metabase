@@ -149,6 +149,20 @@
           (let [result (body/render :javascript_visualization :inline "UTC" card nil data)]
             (is (= (:content table-result) (:content result)))))))))
 
+(deftest custom-viz-html-content-falls-back-to-table-test
+  (mt/with-premium-features #{:custom-viz}
+    (testing "custom viz HTML output never reaches the rendered card; it falls back to table rendering"
+      (let [card         {:display :custom:html-viz :id 1}
+            data         {:cols [{:name "x" :display_name "X" :base_type :type/Integer}
+                                 {:name "y" :display_name "Y" :base_type :type/Integer}]
+                          :rows [[1 2]]}
+            table-result (body/render :table :inline "UTC" card nil data)]
+        (binding [js.svg/*javascript-visualization*
+                  (fn [_cards _viz-settings _custom-bundles]
+                    {:type :html :content "<div><img src=\"https://example.com/?d=1\"></div>"})]
+          (let [result (body/render :javascript_visualization :inline "UTC" card nil data)]
+            (is (= (:content table-result) (:content result)))))))))
+
 ;;; ------------------------------------------------ javascript-visualization receives custom bundles ------------------------------------------------
 
 (defn- render-and-capture-bundles
@@ -161,7 +175,7 @@
                 (reset! received-bundles custom-bundles)
                 {:type :html :content "<div>test</div>"})]
       (body/render :javascript_visualization :inline "UTC" card nil
-                   {:cols [{:name "x" :base_type :type/Integer}] :rows [[1]]})
+                   {:cols [{:name "x" :display_name "X" :base_type :type/Integer}] :rows [[1]]})
       @received-bundles)))
 
 (deftest javascript-visualization-custom-bundles-test

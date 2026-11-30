@@ -832,14 +832,16 @@
   (let [cards-with-data  (series-cards-with-data dashcard card data)
         viz-settings     (or (get dashcard :visualization_settings)
                              (get card :visualization_settings))
-        {:keys [content] :as result} (js.svg/*javascript-visualization* cards-with-data viz-settings
-                                                                        (custom-viz-bundles card))]
-    ;; Blank content means the plugin either never registered or exports no
-    ;; StaticVisualizationComponent — either way there is no static viz to show.
+        {:keys [content type] :as result} (js.svg/*javascript-visualization* cards-with-data viz-settings
+                                                                             (custom-viz-bundles card))]
+    ;; Blank content means the plugin either never registered or exports no StaticVisualizationComponent.
+    ;; Non-SVG output is refused: plugin HTML would reach emails unsanitized and its `<img>`s would be
+    ;; fetched (by the mail client, or by CSSBox when rasterizing), letting the plugin send query data out.
     (if (and (render.util/custom-viz-display? (:display card))
-             (str/blank? content))
+             (or (str/blank? content)
+                 (not= :svg type)))
       (do
-        (log/warnf "Custom viz plugin for card %s (%s) produced no static visualization; falling back to table rendering."
+        (log/warnf "Custom viz plugin for card %s (%s) produced no SVG static visualization; falling back to table rendering."
                    (:id card) (:display card))
         (render :table render-type timezone-id card dashcard data))
       (javascript-visualization->rendered-part render-type result))))

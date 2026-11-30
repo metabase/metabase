@@ -280,7 +280,7 @@ Keep the icon **simple and monochromatic** — avoid gradients and multiple colo
 
 ## Static Visualizations (Email / Slack / PDF)
 
-Provide a `StaticVisualizationComponent` to enable rendering in non-interactive contexts: email attachments, Slack previews, and PDF attachments.
+Provide a `StaticVisualizationComponent` to enable rendering in non-interactive contexts: email attachments, Slack previews, and PDF attachments. It must return an `<svg>` root element; any other markup is ignored and the card falls back to a table.
 
 ```tsx
 import type {

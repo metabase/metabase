@@ -88,7 +88,8 @@ export type CustomVisualization<TSettings extends BaseVisualizationSettings> = {
   VisualizationComponent: ComponentType<CustomVisualizationProps<TSettings>>;
 
   /**
-   * Static visualization renderer (server-side PNG/PDF path).
+   * Static visualization renderer (server-side PNG/PDF path). Must return an `<svg>` root element;
+   * any other markup is ignored and the card falls back to a table.
    */
   StaticVisualizationComponent?: ComponentType<
     CustomStaticVisualizationProps<TSettings>
