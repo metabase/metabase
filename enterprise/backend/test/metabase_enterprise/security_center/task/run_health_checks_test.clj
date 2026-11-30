@@ -6,7 +6,8 @@
    [metabase.global-system.system :as system]
    [metabase.global-system.test-util :as global-system.tu]
    [metabase.premium-features.core :as premium-features]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.test.util :as tu]))
 
 (set! *warn-on-reflection* true)
 
@@ -40,18 +41,30 @@
 (deftest recheck-starts-through-the-global-system-test
   (testing "the first recheck starts its thread through the global system, and stopping the component stops the thread"
     (let [handle @#'run-health-checks/recheck-component
-          ran    (promise)]
+          calls  (atom 0)
+          gate   (promise)]
       (global-system.tu/with-root handle nil
         (mt/with-dynamic-fn-redefs [health-checks/background-checks?     (constantly true)
-                                    health-checks/refresh-and-run-checks (fn [_] (deliver ran true) [])]
+                                    health-checks/refresh-and-run-checks (fn [_] (swap! calls inc) @gate [])]
           (try
             (is (nil? @handle))
-            (run-health-checks/start-recheck!)
-            (is (true? (deref ran 5000 false)))
-            (let [{:keys [^java.util.concurrent.ExecutorService executor]} @handle]
+            (is (true? (run-health-checks/start-recheck!)))
+            (tu/poll-until 5000 (= 1 @calls))
+            (testing "a recheck while one runs is rejected, and still reports a running refresh"
+              (is (true? (run-health-checks/start-recheck!)))
+              (is (= 1 @calls)))
+            (deliver gate true)
+            (let [^java.util.concurrent.ExecutorService executor @handle]
               (is (some? executor))
               (is (true? (system/stop! handle)))
               (is (.isShutdown executor))
               (is (nil? @handle)))
             (finally
-              (system/stop! handle))))))))
+              (deliver gate true)
+              (system/stop! handle)))))))
+  (testing "no background check applies: nothing starts"
+    (let [handle @#'run-health-checks/recheck-component]
+      (global-system.tu/with-root handle nil
+        (mt/with-dynamic-fn-redefs [health-checks/background-checks? (constantly false)]
+          (is (false? (run-health-checks/start-recheck!)))
+          (is (nil? @handle)))))))

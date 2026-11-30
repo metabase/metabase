@@ -6,7 +6,6 @@
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
-   [metabase-enterprise.security-center.task.run-health-checks :as run-health-checks]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
@@ -417,7 +416,8 @@
                   (is (=? {:refreshing true
                            :checks     [{:status "unknown", :items [{:message "Not checked yet"}]}]}
                           (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
-                (testing "GET says the refresh is running"
+                (testing "GET says the refresh is running, once it has started"
+                  (tu/poll-until 10000 (health-checks/refreshing?))
                   (is (=? {:refreshing true}
                           (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))
                 (testing "POST recheck during a refresh does not start another one"
@@ -425,11 +425,10 @@
                           (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
                 (finally
                   (deliver gate true)))
-              (tu/poll-until 10000 (not (run-health-checks/refreshing?)))
+              ;; the gauge is set last, after the refresh has stored its result and cleared its start time
+              (tu/poll-until 10000 (pos? (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds)))
               (is (= 1 @calls))
               (testing "GET then returns what the refresh stored"
                 (is (=? {:refreshing false
                          :checks     [{:status "fail", :items [{:message "The connection user can write"}]}]}
-                        (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))
-              (testing "the recheck sets the last-run gauge"
-                (is (pos? (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds)))))))))))
+                        (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))))))))))
