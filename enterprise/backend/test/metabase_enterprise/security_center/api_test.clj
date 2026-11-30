@@ -6,6 +6,7 @@
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase-enterprise.security-center.task.run-health-checks :as run-health-checks]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
@@ -354,7 +355,8 @@
         (testing "non-superuser gets 403"
           (mt/user-http-request :rasta :get 403 "ee/security-center/health-checks"))
         (testing "returns the checks that apply, with their results"
-          (let [{:keys [checks]} (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")]
+          (let [{:keys [checks refreshing]} (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")]
+            (is (false? refreshing))
             (is (= ["https-redirect" "session-secret-key"] (map :id checks))
                 "the check that does not apply is left out")
             (is (=? passing-health-check (first checks)))
@@ -379,38 +381,54 @@
       (with-redefs [health-checks/checks fake-health-checks]
         (testing "non-superuser gets 403"
           (mt/user-http-request :rasta :post 403 "ee/security-center/health-checks/recheck"))
-        (testing "runs every check that applies again and returns them"
-          (let [{:keys [checks]} (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")]
-            (is (=? [passing-health-check throwing-health-check] checks))))))))
+        (testing "runs every check that applies again and returns them; without a background check, nothing refreshes"
+          (let [{:keys [checks refreshing]} (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")]
+            (is (=? [passing-health-check throwing-health-check] checks))
+            (is (false? refreshing))))))))
 
 (deftest recheck-refreshes-the-background-checks-test
-  (mt/with-premium-features #{:admin-security-center}
-    (mt/with-temporary-setting-values [security-center-health-check-results nil]
-      (let [calls      (atom 0)
-            background (fake-health-check
-                        :id      :supported-version
-                        :refresh (fn []
-                                   (swap! calls inc)
-                                   {:message "The connection user can write"})
-                        :run     #(if-let [{:keys [message]} (health-checks/stored-result :supported-version)]
-                                    [{:status :fail, :message message}]
-                                    [{:status :unknown, :message "Not checked yet"}]))]
-        (with-redefs [health-checks/checks {:supported-version background}]
-          (testing "GET reads the stored result and does not refresh"
-            (is (=? {:checks [{:status "unknown", :items [{:message "Not checked yet"}]}]}
-                    (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
-            (is (zero? @calls)))
-          (testing "POST recheck refreshes, waits for the refresh, and returns the fresh result"
-            (is (=? {:checks [{:status "fail", :items [{:message "The connection user can write"}]}]}
-                    (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")))
-            (is (= 1 @calls)))
-          (testing "GET then returns what the recheck stored"
-            (is (=? {:checks [{:status "fail"}]}
-                    (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
-            (is (= 1 @calls)))
-          (testing "only POST recheck sets the last-run gauge"
+  ;; global: the refresh runs on another thread
+  (mt/test-helpers-set-global-values!
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-temporary-setting-values [security-center-health-check-results nil]
+        (let [calls      (atom 0)
+              gate       (promise)
+              background (fake-health-check
+                          :id      :supported-version
+                          :refresh (fn []
+                                     @gate
+                                     (swap! calls inc)
+                                     {:message "The connection user can write"})
+                          :run     #(if-let [{:keys [message]} (health-checks/stored-result :supported-version)]
+                                      [{:status :fail, :message message}]
+                                      [{:status :unknown, :message "Not checked yet"}]))]
+          (with-redefs [health-checks/checks {:supported-version background}]
             (mt/with-prometheus-system! [_ system]
-              (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")
-              (is (= 0.0 (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds)))
-              (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")
-              (is (pos? (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds))))))))))
+              (try
+                (testing "GET reads the stored result and does not refresh"
+                  (is (=? {:refreshing false
+                           :checks     [{:status "unknown", :items [{:message "Not checked yet"}]}]}
+                          (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
+                  (is (zero? @calls))
+                  (is (= 0.0 (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds))
+                      "GET does not set the last-run gauge"))
+                (testing "POST recheck starts the refresh and returns at once, with the stored result"
+                  (is (=? {:refreshing true
+                           :checks     [{:status "unknown", :items [{:message "Not checked yet"}]}]}
+                          (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
+                (testing "GET says the refresh is running"
+                  (is (=? {:refreshing true}
+                          (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))
+                (testing "POST recheck during a refresh does not start another one"
+                  (is (=? {:refreshing true}
+                          (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck"))))
+                (finally
+                  (deliver gate true)))
+              (mt/poll-until 10000 (not (run-health-checks/refreshing?)))
+              (is (= 1 @calls))
+              (testing "GET then returns what the refresh stored"
+                (is (=? {:refreshing false
+                         :checks     [{:status "fail", :items [{:message "The connection user can write"}]}]}
+                        (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))
+              (testing "the recheck sets the last-run gauge"
+                (is (pos? (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds)))))))))))
