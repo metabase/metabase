@@ -287,6 +287,22 @@
                               (notification/notify-advisory! advisory))))
       (is (nil? (:last_notified_at (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))
 
+(deftest notify-advisory-no-channels-test
+  (testing "with no channel configured, notify-advisory! throws and last_notified_at stays unset"
+    (mt/with-temp [:model/SecurityAdvisory advisory
+                   (advisory-fixture {:advisory_id  "SC-NOCHAN-001"
+                                      :severity     "critical"
+                                      :match_status "active"})]
+      (let [sent? (atom false)]
+        (with-redefs [events/publish-event!               (constantly nil)
+                      channel.settings/email-configured?   (constantly false)
+                      settings/security-center-slack-channel (constantly nil)
+                      notification.send/send-notification! (fn [& _] (reset! sent? true))]
+          (is (thrown-with-msg? Exception #"no notification channels are configured"
+                                (notification/notify-advisory! advisory))))
+        (is (false? @sent?)))
+      (is (nil? (:last_notified_at (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))
+
 ;;; -------------------------------------------- Recipient resolution -------------------------------------------------
 
 (defn- admin-group-recipient []

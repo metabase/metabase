@@ -171,6 +171,11 @@
    ;; Send email + Slack via notification pipeline
    ;; sync, so a failure on every channel doesn't set last_notified_at and the next sync retries
    (let [notif (build-notification advisory (saved-config))]
+     ;; with no handlers the pipeline delivers nothing and returns normally, which would record the advisory as notified
+     (when (empty? (:handlers notif))
+       (throw (ex-info (format "Advisory %s was not delivered: no notification channels are configured"
+                               (:advisory_id advisory))
+                       {:advisory_id (:advisory_id advisory)})))
      (try
        (notification/send-notification! notif :notification/sync? true)
        (track-notification-sent! notif triggered-from "success")
