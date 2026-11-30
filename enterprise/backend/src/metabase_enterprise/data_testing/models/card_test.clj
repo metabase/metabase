@@ -128,12 +128,6 @@
 (def ^:private revision-columns
   [:card_id :name :description :now :inputs :expectations])
 
-(defn- revert-card-test!
-  [id _user-id snapshot]
-  (data-testing.models/check-revert-available)
-  ;; A revision written before tests had `now` has no `:now`; the test then read the real clock.
-  (update-card-test! id (merge {:now nil} (select-keys snapshot revision-columns))))
-
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
 (defmethod events/spec :model/CardTest
@@ -163,7 +157,7 @@
   {:track     revision-columns
    :skip      [:creator_id :entity_id]
    :authorize :snapshot
-   :revert!   revert-card-test!})
+   :revert!   (partial data-testing.models/revert-test! update-card-test! revision-columns)})
 
 (defmethod audit/spec :model/CardTest [_model]
   {:track          [:card_id :name :description :now]

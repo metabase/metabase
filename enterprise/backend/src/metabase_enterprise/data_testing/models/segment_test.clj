@@ -124,12 +124,6 @@
 (def ^:private revision-columns
   [:segment_id :name :description :now :inputs :expectations])
 
-(defn- revert-segment-test!
-  [id _user-id snapshot]
-  (data-testing.models/check-revert-available)
-  ;; A revision written before tests had `now` has no `:now`; the test then read the real clock.
-  (update-segment-test! id (merge {:now nil} (select-keys snapshot revision-columns))))
-
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
 (defmethod events/spec :model/SegmentTest
@@ -159,7 +153,7 @@
   {:track     revision-columns
    :skip      [:creator_id :entity_id]
    :authorize :snapshot
-   :revert!   revert-segment-test!})
+   :revert!   (partial data-testing.models/revert-test! update-segment-test! revision-columns)})
 
 (defmethod audit/spec :model/SegmentTest [_model]
   {:track          [:segment_id :name :description :now]

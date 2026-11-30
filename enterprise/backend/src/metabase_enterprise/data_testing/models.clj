@@ -223,16 +223,14 @@
 (def ^:private revision-columns
   [:transform_id :name :description :now :inputs :expectations])
 
-(defn check-revert-available
-  "Throw a 402 unless the token has the premium feature that a revert of a saved test needs."
-  []
-  (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing")))
-
-(defn- revert-transform-test!
-  [id _user-id snapshot]
-  (check-revert-available)
-  ;; A revision written before tests had `now` has no `:now`; the test then read the real clock.
-  (update-transform-test! id (merge {:now nil} (select-keys snapshot revision-columns))))
+(defn revert-test!
+  "Revert the saved test `id` to the `revision-columns` of its revision `snapshot`, through `update!`, which takes the
+  id and the changes. Throws a 402 unless the token has the premium feature that a revert needs."
+  [update! revision-columns id _user-id snapshot]
+  (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing"))
+  ;; A revision written before its test type had `now` has no `:now`; the test read the real clock when the revision
+  ;; was written.
+  (update! id (merge {:now nil} (select-keys snapshot revision-columns))))
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
@@ -263,7 +261,7 @@
   {:track     revision-columns
    :skip      [:creator_id :entity_id]
    :authorize :snapshot
-   :revert!   revert-transform-test!})
+   :revert!   (partial revert-test! update-transform-test! revision-columns)})
 
 (defmethod audit/spec :model/TransformTest [_model]
   {:track          [:transform_id :name :description :now]
