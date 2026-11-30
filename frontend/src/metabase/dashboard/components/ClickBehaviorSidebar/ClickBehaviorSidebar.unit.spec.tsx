@@ -169,13 +169,11 @@ describe("ClickBehaviorSidebar", () => {
     await userEvent.click(await screen.findByText("UUID"));
     await userEvent.click(screen.getByText("Update a dashboard filter"));
     const filters = await screen.findByTestId("unset-click-mappings");
-    expect(screen.getByText("Available filters")).toBeInTheDocument();
+    expect(screen.getByText("Available filters")).toBeVisible();
     await userEvent.click(within(filters).getByRole("button", { name: "ID" }));
 
     const listbox = await screen.findByRole("listbox");
-    expect(
-      within(listbox).getByRole("option", { name: "UUID" }),
-    ).toBeInTheDocument();
+    expect(within(listbox).getByRole("option", { name: "UUID" })).toBeVisible();
     expect(
       within(listbox).queryByRole("option", { name: "String" }),
     ).not.toBeInTheDocument();

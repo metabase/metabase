@@ -446,7 +446,7 @@ describe("ParameterValueWidget", () => {
         );
         const dropdown = await screen.findByTestId("parameter-value-dropdown");
         for (const label of labels) {
-          expect(await within(dropdown).findByText(label)).toBeInTheDocument();
+          expect(await within(dropdown).findByText(label)).toBeVisible();
         }
         for (const value of hiddenValues) {
           expect(within(dropdown).queryByText(value)).not.toBeInTheDocument();

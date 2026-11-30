@@ -80,9 +80,12 @@ type FilterSetup = {
   remappings?: FieldValue[];
 };
 
-/** The count the dashcard shows when the filter values in the request match */
+/** A filter's operator and value, as sent with the dashcard query */
+type RequestParameter = { type: unknown; value: unknown };
+
+/** The count the dashcard shows when the filters in the request match */
 type QueryResult = {
-  parameterValues: Record<Parameter["id"], unknown>;
+  parameters: Record<Parameter["id"], RequestParameter>;
   count: number;
 };
 
@@ -113,13 +116,18 @@ function parseBody(body: unknown): unknown {
   return JSON.parse(String(body ?? "{}"));
 }
 
-function getRequestParameterValues(body: unknown) {
+function getRequestParameters(
+  body: unknown,
+): Record<Parameter["id"], RequestParameter> {
   const parameters =
     isObject(body) && Array.isArray(body.parameters) ? body.parameters : [];
   return Object.fromEntries(
     parameters
       .filter(isObject)
-      .map((parameter) => [String(parameter.id), parameter.value]),
+      .map((parameter) => [
+        String(parameter.id),
+        { type: parameter.type, value: parameter.value },
+      ]),
   );
 }
 
@@ -127,24 +135,24 @@ function isSameValue(a: unknown, b: unknown) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-// Like the backend, the dashcard count depends on the filter values sent with
-// the query, and every filter without a value is ignored
+// Like the backend, the dashcard count depends on the operator and the value of
+// each filter sent with the query, and every filter without a value is ignored
 function setupDashcardQueryEndpoint({
   queryResults,
   unfilteredCount,
 }: Pick<SetupOpts, "queryResults" | "unfilteredCount">) {
   fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-    const requestValues = getRequestParameterValues(
+    const requestParameters = getRequestParameters(
       parseBody(call.options.body),
     );
-    const activeIds = Object.keys(requestValues).filter(
-      (id) => requestValues[id] != null,
+    const activeIds = Object.keys(requestParameters).filter(
+      (id) => requestParameters[id].value != null,
     );
     const result = queryResults.find(
-      ({ parameterValues }) =>
-        isSameValue(Object.keys(parameterValues).sort(), activeIds.sort()) &&
+      ({ parameters }) =>
+        isSameValue(Object.keys(parameters).sort(), activeIds.sort()) &&
         activeIds.every((id) =>
-          isSameValue(requestValues[id], parameterValues[id]),
+          isSameValue(requestParameters[id], parameters[id]),
         ),
     );
     const count = activeIds.length === 0 ? unfilteredCount : result?.count;
@@ -263,8 +271,8 @@ function getDashcard() {
   return screen.getByTestId("dashcard");
 }
 
-function getLastQueryValues() {
-  return getRequestParameterValues(
+function getLastQueryParameters() {
+  return getRequestParameters(
     parseBody(fetchMock.callHistory.lastCall(DASHCARD_QUERY_URL)?.options.body),
   );
 }
@@ -322,8 +330,18 @@ describe("DashboardApp > filter values", () => {
       ],
     };
     const QUERY_RESULTS: QueryResult[] = [
-      { parameterValues: { [DROPDOWN_FILTER.parameter.id]: ["20"] }, count: 4 },
-      { parameterValues: { [SEARCH_FILTER.parameter.id]: [20] }, count: 4 },
+      {
+        parameters: {
+          [DROPDOWN_FILTER.parameter.id]: { type: "number/=", value: ["20"] },
+        },
+        count: 4,
+      },
+      {
+        parameters: {
+          [SEARCH_FILTER.parameter.id]: { type: "number/=", value: [20] },
+        },
+        count: 4,
+      },
     ];
 
     function setupNumberFilters() {
@@ -338,17 +356,15 @@ describe("DashboardApp > filter values", () => {
     it("should show the labels in a dropdown list and filter by the picked value", async () => {
       setupNumberFilters();
       await waitForDashboardToLoad();
-      expect(
-        await within(getDashcard()).findByText("18,760"),
-      ).toBeInTheDocument();
+      expect(await within(getDashcard()).findByText("18,760")).toBeVisible();
 
       await userEvent.click(getFilterWidget("Number"));
       const popover = await screen.findByTestId("parameter-value-dropdown");
-      expect(await within(popover).findByText("Ten")).toBeInTheDocument();
+      expect(await within(popover).findByText("Ten")).toBeVisible();
       expect(
         within(popover).getByPlaceholderText("Search the list"),
-      ).toBeInTheDocument();
-      expect(within(popover).getByText("30")).toBeInTheDocument();
+      ).toBeVisible();
+      expect(within(popover).getByText("30")).toBeVisible();
       await userEvent.click(within(popover).getByText("Twenty"));
       await userEvent.click(
         within(popover).getByRole("button", { name: "Add filter" }),
@@ -357,9 +373,9 @@ describe("DashboardApp > filter values", () => {
       await waitFor(() =>
         expect(getFilterWidget("Number")).toHaveTextContent("Twenty"),
       );
-      expect(await within(getDashcard()).findByText("4")).toBeInTheDocument();
-      expect(getLastQueryValues()).toMatchObject({
-        [DROPDOWN_FILTER.parameter.id]: ["20"],
+      expect(await within(getDashcard()).findByText("4")).toBeVisible();
+      expect(getLastQueryParameters()).toMatchObject({
+        [DROPDOWN_FILTER.parameter.id]: { type: "number/=", value: ["20"] },
       });
 
       await userEvent.click(
@@ -367,9 +383,7 @@ describe("DashboardApp > filter values", () => {
           name: "Clear",
         }),
       );
-      expect(
-        await within(getDashcard()).findByText("18,760"),
-      ).toBeInTheDocument();
+      expect(await within(getDashcard()).findByText("18,760")).toBeVisible();
     });
 
     it("should show the labels of the search results in a search box and filter by the picked value", async () => {
@@ -392,9 +406,9 @@ describe("DashboardApp > filter values", () => {
       await waitFor(() =>
         expect(getFilterWidget("Number search")).toHaveTextContent("Twenty"),
       );
-      expect(await within(getDashcard()).findByText("4")).toBeInTheDocument();
-      expect(getLastQueryValues()).toMatchObject({
-        [SEARCH_FILTER.parameter.id]: [20],
+      expect(await within(getDashcard()).findByText("4")).toBeVisible();
+      expect(getLastQueryParameters()).toMatchObject({
+        [SEARCH_FILTER.parameter.id]: { type: "number/=", value: [20] },
       });
     });
   });
@@ -529,14 +543,31 @@ describe("DashboardApp > filter values", () => {
       values: { values: ORDER_IDS, has_more_values: true },
     };
     const QUERY_RESULTS: QueryResult[] = [
-      { parameterValues: { [SINGLE_FILTER.parameter.id]: [5] }, count: 1 },
-      { parameterValues: { [SINGLE_FILTER.parameter.id]: [20] }, count: 52 },
       {
-        parameterValues: { [MULTI_FILTER.parameter.id]: [7, 25] },
+        parameters: {
+          [SINGLE_FILTER.parameter.id]: { type: "number/<=", value: [5] },
+        },
+        count: 1,
+      },
+      {
+        parameters: {
+          [SINGLE_FILTER.parameter.id]: { type: "number/<=", value: [20] },
+        },
+        count: 52,
+      },
+      {
+        parameters: {
+          [MULTI_FILTER.parameter.id]: { type: "number/=", value: [7, 25] },
+        },
         count: 932,
       },
       {
-        parameterValues: { [MULTI_FILTER.parameter.id]: [7, 25, 225] },
+        parameters: {
+          [MULTI_FILTER.parameter.id]: {
+            type: "number/=",
+            value: [7, 25, 225],
+          },
+        },
         count: 932,
       },
     ];
@@ -560,16 +591,16 @@ describe("DashboardApp > filter values", () => {
       await userEvent.click(
         within(popover).getByRole("button", { name: "Add filter" }),
       );
-      expect(await within(getDashcard()).findByText("1")).toBeInTheDocument();
-      expect(getLastQueryValues()).toMatchObject({
-        [SINGLE_FILTER.parameter.id]: [5],
+      expect(await within(getDashcard()).findByText("1")).toBeVisible();
+      expect(getLastQueryParameters()).toMatchObject({
+        [SINGLE_FILTER.parameter.id]: { type: "number/<=", value: [5] },
       });
 
       await userEvent.click(getFilterWidget("Less than or equal to"));
       popover = await screen.findByTestId("parameter-value-dropdown");
       expect(
         await within(popover).findByTestId("5-filter-value"),
-      ).toBeInTheDocument();
+      ).toBeVisible();
       await userEvent.type(
         within(popover).getByPlaceholderText("Search the list"),
         "20",
@@ -583,9 +614,9 @@ describe("DashboardApp > filter values", () => {
       await userEvent.click(
         within(popover).getByRole("button", { name: "Update filter" }),
       );
-      expect(await within(getDashcard()).findByText("52")).toBeInTheDocument();
-      expect(getLastQueryValues()).toMatchObject({
-        [SINGLE_FILTER.parameter.id]: [20],
+      expect(await within(getDashcard()).findByText("52")).toBeVisible();
+      expect(getLastQueryParameters()).toMatchObject({
+        [SINGLE_FILTER.parameter.id]: { type: "number/<=", value: [20] },
       });
     });
 
@@ -600,15 +631,17 @@ describe("DashboardApp > filter values", () => {
       await userEvent.click(
         within(popover).getByRole("button", { name: "Add filter" }),
       );
-      expect(await within(getDashcard()).findByText("932")).toBeInTheDocument();
-      expect(getLastQueryValues()).toMatchObject({
-        [MULTI_FILTER.parameter.id]: [7, 25],
+      expect(await within(getDashcard()).findByText("932")).toBeVisible();
+      expect(getLastQueryParameters()).toMatchObject({
+        [MULTI_FILTER.parameter.id]: { type: "number/=", value: [7, 25] },
       });
 
       await userEvent.click(getFilterWidget("Equal to"));
       popover = await screen.findByTestId("parameter-value-dropdown");
       expect(await within(popover).findByLabelText("7")).toBeChecked();
       expect(within(popover).getByLabelText("25")).toBeChecked();
+      expect(within(popover).getByTestId("7-filter-value")).toBeVisible();
+      expect(within(popover).getByTestId("25-filter-value")).toBeVisible();
       await userEvent.type(
         within(popover).getByPlaceholderText("Search the list"),
         "225",
@@ -621,8 +654,11 @@ describe("DashboardApp > filter values", () => {
         within(popover).getByRole("button", { name: "Update filter" }),
       );
       await waitFor(() =>
-        expect(getLastQueryValues()).toMatchObject({
-          [MULTI_FILTER.parameter.id]: [7, 25, 225],
+        expect(getLastQueryParameters()).toMatchObject({
+          [MULTI_FILTER.parameter.id]: {
+            type: "number/=",
+            value: [7, 25, 225],
+          },
         }),
       );
 
@@ -631,6 +667,11 @@ describe("DashboardApp > filter values", () => {
       expect(await within(popover).findByLabelText("7")).toBeChecked();
       expect(within(popover).getByLabelText("25")).toBeChecked();
       expect(within(popover).getByLabelText("225")).toBeChecked();
+      ["7", "25", "225"].forEach((value) =>
+        expect(
+          within(popover).getByTestId(`${value}-filter-value`),
+        ).toBeVisible(),
+      );
     });
   });
 
@@ -684,19 +725,29 @@ describe("DashboardApp > filter values", () => {
         tableId: PRODUCTS_ID,
         filters: [NUMBER_FILTER, ID_FILTER],
         queryResults: [
-          { parameterValues: { [NUMBER_FILTER.parameter.id]: [2] }, count: 0 },
-          { parameterValues: { [ID_FILTER.parameter.id]: [2] }, count: 1 },
+          {
+            parameters: {
+              [NUMBER_FILTER.parameter.id]: { type: "number/=", value: [2] },
+            },
+            count: 0,
+          },
+          {
+            parameters: {
+              [ID_FILTER.parameter.id]: { type: "id", value: [2] },
+            },
+            count: 1,
+          },
         ],
         unfilteredCount: 200,
       });
     }
 
     it.each([
-      { filter: NUMBER_FILTER, count: "0" },
-      { filter: ID_FILTER, count: "1" },
+      { filter: NUMBER_FILTER, type: "number/=", count: "0" },
+      { filter: ID_FILTER, type: "id", count: "1" },
     ])(
       "should show the labels instead of the values for the $filter.parameter.name filter",
-      async ({ filter, count }) => {
+      async ({ filter, type, count }) => {
         setupLabelFilters();
         await waitForDashboardToLoad();
         const { name } = filter.parameter;
@@ -705,7 +756,7 @@ describe("DashboardApp > filter values", () => {
         const popover = await screen.findByTestId("parameter-value-dropdown");
         expect(
           await within(popover).findByText("Rustic Paper Wallet"),
-        ).toBeInTheDocument();
+        ).toBeVisible();
         expect(within(popover).queryByText("1")).not.toBeInTheDocument();
         expect(within(popover).queryByText("2")).not.toBeInTheDocument();
         await userEvent.click(within(popover).getByText("Small Marble Shoes"));
@@ -713,18 +764,14 @@ describe("DashboardApp > filter values", () => {
           within(popover).getByRole("button", { name: "Add filter" }),
         );
 
-        expect(
-          await within(getDashcard()).findByText(count),
-        ).toBeInTheDocument();
-        expect(getLastQueryValues()).toMatchObject({
-          [filter.parameter.id]: [2],
+        expect(await within(getDashcard()).findByText(count)).toBeVisible();
+        expect(getLastQueryParameters()).toMatchObject({
+          [filter.parameter.id]: { type, value: [2] },
         });
         expect(
           await within(getFilterWidget(name)).findByText("Small Marble Shoes"),
-        ).toBeInTheDocument();
-        expect(
-          within(getFilterWidget(name)).getByText("- 2"),
-        ).toBeInTheDocument();
+        ).toBeVisible();
+        expect(within(getFilterWidget(name)).getByText("- 2")).toBeVisible();
       },
     );
   });
@@ -753,7 +800,12 @@ describe("DashboardApp > filter values", () => {
         tableId: PRODUCTS_ID,
         filters: [FILTER],
         queryResults: [
-          { parameterValues: { [FILTER.parameter.id]: ["Gizmo"] }, count: 51 },
+          {
+            parameters: {
+              [FILTER.parameter.id]: { type: "string/=", value: ["Gizmo"] },
+            },
+            count: 51,
+          },
         ],
         unfilteredCount: 200,
       });
@@ -772,17 +824,17 @@ describe("DashboardApp > filter values", () => {
         await within(within(popover).getByTestId("token-field")).findByText(
           "Gizmo Label",
         ),
-      ).toBeInTheDocument();
+      ).toBeVisible();
       await userEvent.click(
         within(popover).getByRole("button", { name: "Add filter" }),
       );
 
       expect(
         await within(getFilterWidget("List search")).findByText("Gizmo Label"),
-      ).toBeInTheDocument();
-      expect(await within(getDashcard()).findByText("51")).toBeInTheDocument();
-      expect(getLastQueryValues()).toMatchObject({
-        [FILTER.parameter.id]: ["Gizmo"],
+      ).toBeVisible();
+      expect(await within(getDashcard()).findByText("51")).toBeVisible();
+      expect(getLastQueryParameters()).toMatchObject({
+        [FILTER.parameter.id]: { type: "string/=", value: ["Gizmo"] },
       });
     });
   });
