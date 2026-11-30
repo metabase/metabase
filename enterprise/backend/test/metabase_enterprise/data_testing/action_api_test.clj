@@ -310,8 +310,9 @@
                  (let [run-path (str "ee/action-test/" test-id "/run")]
                    (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
                    (try
+                     ;; Without native queries: a run needs none, so the refusal is for the card.
                      (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                   :perms/create-queries :query-builder-and-native}
+                                                                                   :perms/create-queries :query-builder}
                        (testing "premise: the user can read the action, and cannot read the card its SQL includes"
                          (is (= action-id (:id (mt/user-http-request :rasta :get 200 (str "action/" action-id)))))
                          (mt/user-http-request :rasta :get 403 (str "card/" hidden-id)))

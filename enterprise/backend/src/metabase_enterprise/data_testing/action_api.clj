@@ -108,9 +108,9 @@
   nil)
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
-  "Run an action test. Needs read access to the test and its action, and unrestricted view-data permission on every
-  table of the action's database, with no row and column security there. A run on a database with actions turned off
-  is refused.
+  "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,
+  and unrestricted view-data permission on every table of the action's database, with no row and column security
+  there. A run on a database with actions turned off is refused.
   The action's SQL runs as written against the test's tables, in a transaction that is rolled back, on the database's
   default connection. A persisted model that the action's SQL includes runs as its query, not from its cache table.
   The run is recorded in the test's run history and in the audit log as an action-test run, not as an execution of the
