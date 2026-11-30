@@ -120,6 +120,11 @@ driver:
       type: integer
       default: 8
       placeholder: 8
+    - name: spillover-queue-timeout
+      display-name: Seconds in a warehouse queue before spillover (optional)
+      helper-text: When a query waits in the queue of a warehouse for this long, Metabase runs it on another warehouse from the list. Leave empty to keep queued queries where they are.
+      type: integer
+      placeholder: 60
     - merge:
         - dbname
         - name: db

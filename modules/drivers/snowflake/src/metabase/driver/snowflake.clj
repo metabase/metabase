@@ -1227,6 +1227,7 @@
            ;; fail on save when the role cannot see a spillover warehouse
            (when-let [whs (spillover/warehouses details)]
              (spillover/threshold details)
+             (spillover/queue-timeout details)
              (spillover/fetch-loads spec whs))
            true))))
 
@@ -1247,6 +1248,16 @@
                         db-or-id-or-spec)
              details  (driver.conn/effective-details database)]
          (spillover/do-with-warehouse (::driver.conn/database-id details) details conn f))))))
+
+(defmethod sql-jdbc.execute/execute-prepared-statement! :snowflake
+  [driver stmt]
+  (spillover/execute-with-queue-retry
+   stmt #((get-method sql-jdbc.execute/execute-prepared-statement! :sql-jdbc) driver stmt)))
+
+(defmethod sql-jdbc.execute/execute-statement! :snowflake
+  [driver stmt sql]
+  (spillover/execute-with-queue-retry
+   stmt #((get-method sql-jdbc.execute/execute-statement! :sql-jdbc) driver stmt sql)))
 
 (defn- normalize-details
   "Normalize a Snowflake details map: merge regionid into account, infer use-password and auth-mode.

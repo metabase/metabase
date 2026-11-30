@@ -3,7 +3,9 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
    [metabase.driver.snowflake.spillover :as spillover]
-   [metabase.test :as mt]))
+   [metabase.test :as mt])
+  (:import
+   (java.sql Connection SQLException Statement)))
 
 (set! *warn-on-reflection* true)
 
@@ -28,6 +30,14 @@
   (doseq [bad [0 -1 "x" 1.5]]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"positive integer"
                           (spillover/threshold {:spillover-threshold bad})))))
+
+(deftest ^:parallel queue-timeout-test
+  (is (nil? (spillover/queue-timeout {})))
+  (is (nil? (spillover/queue-timeout {:spillover-queue-timeout " "})))
+  (is (= 60 (spillover/queue-timeout {:spillover-queue-timeout 60})))
+  (is (= 60 (spillover/queue-timeout {:spillover-queue-timeout "60"})))
+  (doseq [bad [0 -1 "x" 1.5]]
+    (is (thrown? Exception (spillover/queue-timeout {:spillover-queue-timeout bad})))))
 
 (deftest ^:parallel pick-warehouse-test
   (let [whs ["A" "B" "C"]]
@@ -84,3 +94,54 @@
         (is (= ["A" "B" "A" "A"] @used)))
       (testing "loads are read from Snowflake once within the cache window"
         (is (= 1 @fetches))))))
+
+(defn- queue-timeout-exception []
+  (SQLException. "Statement reached its statement or warehouse queuing timeout" "57014" 642))
+
+(deftest execute-with-queue-retry-test
+  (let [used     (atom [])
+        timeouts (atom [])
+        details  {:warehouse "a", :spillover-warehouses "b, c", :spillover-threshold 1, :spillover-queue-timeout 60}
+        db-id    (rand-int Integer/MAX_VALUE)
+        conn     (reify Connection)
+        stmt     (reify Statement
+                   (getConnection [_] conn))
+        ;; run a checkout whose statement fails with `errors` in order, then returns ::rows
+        run      (fn [details errors]
+                   (reset! used [])
+                   (reset! timeouts [])
+                   (let [errors (atom errors)]
+                     (spillover/do-with-warehouse
+                      db-id details conn
+                      (fn [_conn]
+                        (spillover/execute-with-queue-retry
+                         stmt
+                         (fn []
+                           (if-let [e (first @errors)]
+                             (do (swap! errors rest) (throw e))
+                             ::rows)))))))]
+    (mt/with-dynamic-fn-redefs [spillover/fetch-loads        (fn [_spec _whs] {})
+                                spillover/use-warehouse!     (fn [_conn wh] (swap! used conj wh))
+                                spillover/set-queue-timeout! (fn [_stmt seconds] (swap! timeouts conj seconds))]
+      (testing "a statement that times out in the queue moves to the next warehouse"
+        (is (= ::rows (run details [(queue-timeout-exception)])))
+        (is (= ["A" "B"] @used))
+        (is (= [60 60] @timeouts)))
+      (testing "the attempt on the last warehouse has no queue timeout"
+        (is (= ::rows (run details [(queue-timeout-exception) (queue-timeout-exception)])))
+        (is (= ["A" "B" "C"] @used))
+        (is (= [60 60 0] @timeouts)))
+      (testing "a queue timeout on the last warehouse is not retried"
+        (is (thrown? SQLException (run details (repeatedly 3 queue-timeout-exception))))
+        (is (= ["A" "B" "C"] @used)))
+      (testing "other errors are not retried"
+        (is (thrown? SQLException (run details [(SQLException. "canceled" "57014" 604)])))
+        (is (= ["A"] @used)))
+      (testing "every warehouse is free again after the retries"
+        (is (= ::rows (run details [])))
+        (is (= ["A"] @used)))
+      (testing "no queue timeout in the details: the statement is not touched"
+        (is (thrown? SQLException
+                     (run (dissoc details :spillover-queue-timeout) [(queue-timeout-exception)])))
+        (is (= ["A"] @used))
+        (is (= [] @timeouts))))))
