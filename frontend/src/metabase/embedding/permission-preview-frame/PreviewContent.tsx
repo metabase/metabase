@@ -28,7 +28,7 @@ export function PreviewContent({ item }: PreviewContentProps) {
           <Box px="lg">
             <InteractiveQuestion.SqlParametersList />
           </Box>
-          <SdkQuestionDefaultView height="100%" />
+          <SdkQuestionDefaultView height="100%" withChartTypeSelector />
         </Stack>
       </InteractiveQuestion>
     </Box>
