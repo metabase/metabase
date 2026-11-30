@@ -47,7 +47,7 @@ const WINDOW = defineClauses(
         {
           name: t`expression`,
           type: "any",
-          description: t`The value to get from a different row.`,
+          description: t`The aggregation expression to get from a different row.`,
           example: op("sum", dimension(t`Total`)),
         },
         {
@@ -116,7 +116,8 @@ const AGGREGATION = defineClauses(
     avg: {
       displayName: "Average",
       type: "aggregation",
-      description: () => t`Returns the average of the values in the column.`,
+      description: () =>
+        t`Returns the average (mean) of the values in the column.`,
       args: () => [
         {
           name: t`column`,
@@ -130,7 +131,8 @@ const AGGREGATION = defineClauses(
       displayName: "Median",
       type: "aggregation",
       requiresFeature: "percentile-aggregations",
-      description: () => t`Returns the median of all the values of a column.`,
+      description: () =>
+        t`Returns the median of all the values of a column: the midpoint value, where half of the values are higher and half are lower.`,
       args: () => [
         {
           name: t`column`,
@@ -267,7 +269,7 @@ const AGGREGATION = defineClauses(
         {
           name: t`percentile-value`,
           type: "number",
-          description: t`The percentile to return, as a decimal between \`0\` and \`1\`. For example, \`0.9\` returns the 90th percentile.`,
+          description: t`The percentile to return, as a decimal between \`0\` and \`1\`. For example, \`0.9\` returns the 90th percentile. At \`0.5\`, the percentile is the median.`,
           example: 0.9,
         },
       ],
@@ -313,7 +315,7 @@ const CONVERSION = defineClauses(
       type: "datetime",
       requiresFeature: "expressions/date",
       description: () =>
-        t`Converts a datetime or an ISO 8601 datetime string to a date. Time part is truncated. Strings must be in ISO 8601 format, like \`"2025-03-25"\`, \`"2025-03-25T14:30:45"\`, or \`"2025-03-25T14:30:45+01:00"\`. For example, \`date("2025-04-19T17:42:53+01:00")\` returns \`2025-04-19\`.`,
+        t`Converts a datetime or a string to a date, so you can use date features like grouping by month or filtering by the previous 30 days. On a datetime, it removes the time part. On a string, the string must be in ISO 8601 format, like \`"2025-03-25"\`, \`"2025-03-25T14:30:45"\`, or \`"2025-03-25T14:30:45+01:00"\`, and any time part is removed. For example, \`date("2025-04-19T17:42:53+01:00")\` returns \`2025-04-19\`.`,
       args: () => [
         {
           name: t`value`,
@@ -349,7 +351,8 @@ const CONVERSION = defineClauses(
       displayName: "today",
       type: "datetime",
       requiresFeature: "expressions/today",
-      description: () => t`Returns the current date.`,
+      description: () =>
+        t`Returns the current date, without the time. For example, \`today()\` returns a date like \`2025-05-04\`.`,
       args: () => [],
     },
     float: {
@@ -357,7 +360,7 @@ const CONVERSION = defineClauses(
       type: "number",
       requiresFeature: "expressions/float",
       description: () =>
-        t`Converts a string to a floating-point number. Useful for doing math on numbers stored as text.`,
+        t`Converts a string to a floating-point number. Useful for doing math on numbers stored as text. For example, \`float("123.45")\` returns \`123.45\`.`,
       args: () => [
         {
           name: t`value`,
@@ -376,7 +379,8 @@ const STRING = defineClauses(
     lower: {
       displayName: "lower",
       type: "string",
-      description: () => t`Returns the string of text in all lower case.`,
+      description: () =>
+        t`Returns the string of text in all lower case. For example, \`lower([Status])\` returns \`"quiet"\` if \`Status\` is \`"QUIET"\`.`,
       args: () => [
         {
           name: t`value`,
@@ -389,7 +393,8 @@ const STRING = defineClauses(
     upper: {
       displayName: "upper",
       type: "string",
-      description: () => t`Returns the text in all upper case.`,
+      description: () =>
+        t`Returns the text in all upper case. For example, \`upper("hyper")\` returns \`"HYPER"\`.`,
       args: () => [
         {
           name: t`value`,
@@ -445,7 +450,7 @@ const STRING = defineClauses(
       },
       requiresFeature: "split-part",
       description: () =>
-        t`Splits a string on a specified delimiter and returns the nth substring. For example, \`splitPart("2024-09-18 16:55:15", " ", 1)\` returns \`"2024-09-18"\`.`,
+        t`Splits a string on a specified delimiter and returns the nth substring. For example, \`splitPart("First name, Middle name, Last name", ", ", 3)\` returns \`"Last name"\`.`,
       args: () => [
         {
           name: t`text`,
@@ -529,7 +534,8 @@ const STRING = defineClauses(
       displayName: "concat",
       type: "string",
       multiple: true,
-      description: () => t`Combine two or more strings of text together.`,
+      description: () =>
+        t`Combine two or more strings of text together. For example, \`concat("Palazzo", ", ", "Enrico")\` returns \`"Palazzo, Enrico"\`.`,
       args: () => [
         {
           name: t`value1`,
@@ -540,13 +546,13 @@ const STRING = defineClauses(
         {
           name: t`value2`,
           type: "expression",
-          description: t`This will be added to the end of \`$value1\`.`,
+          description: t`This will be added to the end of \`value1\`.`,
           example: ", ",
         },
         {
           name: "…",
           type: "string",
-          description: t`This will be added to the end of \`$value2\`, and so on.`,
+          description: t`This will be added to the end of \`value2\`, and so on.`,
           example: dimension(t`First Name`),
           optional: true,
         },
@@ -637,7 +643,7 @@ const STRING = defineClauses(
       type: "string",
       requiresFeature: "regex/lookaheads-and-lookbehinds",
       description: () =>
-        t`Extracts the domain name from a URL or email. For example, \`domain("https://www.metabase.com")\` and \`domain("hello@metabase.com")\` both return \`"metabase"\`.`,
+        t`Extracts the domain name from a URL or email. For example, \`domain("https://www.example.com")\` and \`domain("hello@example.com")\` both return \`"example"\`.`,
       args: () => [
         {
           name: t`urlOrEmail`,
@@ -652,7 +658,7 @@ const STRING = defineClauses(
       type: "string",
       requiresFeature: "regex/lookaheads-and-lookbehinds",
       description: () =>
-        t`Extracts the first subdomain (eg. \`"status"\` from \`"status.metabase.com"\`, \`""\` from \`"bbc.co.uk"\`) from a URL. Ignores \`"www"\`.`,
+        t`Extracts the first subdomain from a URL. Ignores \`"www"\`. For example, \`subdomain("https://status.example.com")\` returns \`"status"\`, and \`subdomain("https://bbc.co.uk")\` returns \`""\`.`,
       args: () => [
         {
           name: t`url`,
@@ -667,7 +673,7 @@ const STRING = defineClauses(
       type: "string",
       requiresFeature: "regex/lookaheads-and-lookbehinds",
       description: () =>
-        t`Extracts the host (domain name and TLD) from a URL or email. For example, \`host("https://status.metabase.com")\` and \`host("hello@metabase.com")\` both return \`"metabase.com"\`.`,
+        t`Extracts the host (domain name and TLD) from a URL or email. For example, \`host("https://status.example.com")\` and \`host("hello@example.com")\` both return \`"example.com"\`.`,
       args: () => [
         {
           name: t`urlOrEmail`,
@@ -683,7 +689,7 @@ const STRING = defineClauses(
       multiple: true,
       hasOptions: true,
       description: () =>
-        t`Returns \`true\` if \`$string1\` contains \`$string2\` within it (or \`$string3\`, etc. if specified). Case-sensitive by default. For example, \`contains("Classified", "class")\` returns \`false\`, but \`contains("Classified", "class", "case-insensitive")\` returns \`true\`.`,
+        t`Returns \`true\` if \`$string1\` contains \`$string2\` within it (or \`$string3\`, etc. if specified). Case-sensitive by default. For example, \`contains([Status], "Class")\` returns \`true\` if \`Status\` is \`"Classified"\`, but \`false\` if it's \`"classified"\`, because the case doesn't match. \`contains([Status], "Class", "case-insensitive")\` returns \`true\` for both.`,
       args: () => [
         {
           name: t`string1`,
@@ -720,7 +726,7 @@ const STRING = defineClauses(
       multiple: true,
       hasOptions: true,
       description: () =>
-        t`Returns \`true\` if \`$string1\` does not contain \`$string2\` within it (and \`$string3\`, etc. if specified).`,
+        t`Returns \`true\` if \`$string1\` does not contain \`$string2\` within it (and \`$string3\`, etc. if specified). Case-sensitive by default. For example, \`doesNotContain([Status], "Class")\` returns \`false\` if \`Status\` is \`"Classified"\`.`,
       args: () => [
         {
           name: t`string1`,
@@ -757,7 +763,7 @@ const STRING = defineClauses(
       multiple: true,
       hasOptions: true,
       description: () =>
-        t`Returns true if the beginning of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified). Case-sensitive by default. For example, \`startsWith("Computer science 201", "Computer Science")\` returns \`false\`, but \`startsWith("Computer science 201", "Computer Science", "case-insensitive")\` returns \`true\`.`,
+        t`Returns true if the beginning of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified). Case-sensitive by default. For example, \`startsWith([Course Name], "Computer Science")\` returns \`true\` for \`"Computer Science 101: An introduction"\`, but \`false\` for \`"Computer science 201: Data structures"\`, because the case of "science" doesn't match. \`startsWith([Course Name], "Computer Science", "case-insensitive")\` returns \`true\` for both.`,
       args: () => [
         {
           name: t`string1`,
@@ -794,7 +800,7 @@ const STRING = defineClauses(
       multiple: true,
       hasOptions: true,
       description: () =>
-        t`Returns true if the end of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified).`,
+        t`Returns true if the end of the text matches the comparison text (or any of the other comparison texts, if specified). Performs case-sensitive match by default. You can pass an optional parameter \`"case-insensitive"\` to perform a case-insensitive match. For example, \`endsWith([Appetite], "hungry")\` returns \`true\` if \`Appetite\` is \`"Very hungry"\`.`,
       args: () => [
         {
           name: t`string1`,
@@ -864,7 +870,7 @@ const DATE = defineClauses(
       displayName: "monthName",
       type: "string",
       description: () =>
-        t`Returns the localized short name (eg. \`"Apr"\`) for the given month number (eg. \`4\`)`,
+        t`Returns the localized short name of a month, given the month's number (\`1\`-\`12\`). For example, \`monthName(4)\` returns \`"Apr"\`.`,
       args: () => [
         {
           name: t`monthNumber`,
@@ -1119,7 +1125,7 @@ const DATE = defineClauses(
       displayName: "hour",
       type: "number",
       description: () =>
-        t`Takes a datetime and returns an integer (\`0\`-\`23\`) with the number of the hour. No AM/PM.`,
+        t`Takes a datetime and returns an integer (\`0\`-\`23\`) with the number of the hour, using the 24-hour clock. For example, 3 PM is \`15\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1162,7 +1168,7 @@ const DATE = defineClauses(
       type: "number",
       requiresFeature: "datetime-diff",
       description: () =>
-        t`Get the difference between two datetime values (\`$datetime2\` minus \`$datetime1\`) using the specified unit of time. For example, \`datetimeDiff("2022-02-01", "2022-03-01", "month")\` returns \`1\`.`,
+        t`Get the difference between two datetime values (\`$datetime2\` minus \`$datetime1\`) using the specified unit of time. For example, \`datetimeDiff("2022-01-15", "2022-04-20", "month")\` returns \`3\`.`,
       args: () => [
         {
           name: t`datetime1`,
@@ -1189,7 +1195,7 @@ const DATE = defineClauses(
       displayName: "datetimeAdd",
       type: "datetime",
       description: () =>
-        t`Adds some units of time to a date or timestamp value.`,
+        t`Adds some units of time to a date or timestamp value. For example, \`datetimeAdd("2021-03-25", 1, "month")\` returns \`2021-04-25\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1257,9 +1263,9 @@ const DATE = defineClauses(
         // also H2 is not recommended for use in production, so for now we skip
         // deeper logic to support displaying timestamps in it.
         if (database.engine === "h2") {
-          return t`Returns the current timestamp (in milliseconds).`;
+          return t`Returns the current date and time.`;
         } else {
-          return t`Returns the current timestamp (in milliseconds). Currently ${nowAtTimezone} in ${timezone}.`;
+          return t`Returns the current date and time, using your report time zone if your database supports it. Currently ${nowAtTimezone} in ${timezone}.`;
         }
       },
       args: () => [],
@@ -1270,8 +1276,8 @@ const DATE = defineClauses(
       type: "datetime",
       hasOptions: true,
       requiresFeature: "convert-timezone",
-      description: () => t`Convert timezone of a date or timestamp column.
-We support tz database time zone names. For example, \`convertTimezone("2022-12-28T12:00:00", "Canada/Pacific", "Canada/Eastern")\` returns \`2022-12-28T09:00:00\`.`,
+      description: () =>
+        t`Converts a date or timestamp column to a different time zone. Time zones use tz database names, like \`"Canada/Pacific"\`. For example, \`convertTimezone("2022-12-28T12:00:00", "Canada/Pacific", "Canada/Eastern")\` returns \`2022-12-28T09:00:00\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1306,7 +1312,7 @@ const MATH = defineClauses(
       type: "number",
       requiresFeature: "expressions",
       description: () =>
-        t`Returns the absolute (positive) value of the specified column.`,
+        t`Returns the absolute (positive) value of the specified column. For example, \`abs(-100)\` returns \`100\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1320,7 +1326,8 @@ const MATH = defineClauses(
       displayName: "floor",
       type: "number",
       requiresFeature: "expressions",
-      description: () => t`Rounds a decimal number down.`,
+      description: () =>
+        t`Rounds a decimal number down. For example, \`floor(1.99)\` returns \`1\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1334,7 +1341,8 @@ const MATH = defineClauses(
       displayName: "ceil",
       type: "number",
       requiresFeature: "expressions",
-      description: () => t`Rounds a decimal number up.`,
+      description: () =>
+        t`Rounds a decimal number up. For example, \`ceil(2.99)\` returns \`3\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1349,7 +1357,7 @@ const MATH = defineClauses(
       type: "number",
       requiresFeature: "expressions",
       description: () =>
-        t`Rounds a decimal number either up or down to the nearest integer value. To round to one decimal place, use \`round([Temperature] * 10) / 10\`.`,
+        t`Rounds a decimal number either up or down to the nearest integer value. For example, \`round(13.5)\` returns \`14\`. To round to one decimal place, use \`round([Temperature] * 10) / 10\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1377,7 +1385,8 @@ const MATH = defineClauses(
       displayName: "power",
       type: "number",
       requiresFeature: "advanced-math-expressions",
-      description: () => t`Raises a number to the power of the exponent value.`,
+      description: () =>
+        t`Raises a number to the power of the exponent value. For example, \`power(3, 2)\` returns \`9\`.`,
       args: () => [
         {
           name: t`column`,
@@ -1432,7 +1441,7 @@ const LOGICAL = defineClauses(
       displayName: "between",
       type: "boolean",
       description: () =>
-        t`Checks a date or number column's values to see if they're within the specified range, including the start and end values.`,
+        t`Returns \`true\` if a date or number column's value is within the specified range, including the start and end values, and \`false\` otherwise.`,
       args: () => [
         {
           name: t`column`,
@@ -1529,7 +1538,7 @@ const LOGICAL = defineClauses(
         return "boolean";
       },
       description: () =>
-        t`Alias for \`if()\`. Tests an expression against a list of cases and returns the corresponding value of the first matching case, with an optional default value if nothing else is met. For example, \`case([Weight] > 200, "Large", [Weight] > 150, "Medium", "Small")\` returns \`"Medium"\` for a \`Weight\` of \`175\`, and the default \`"Small"\` for \`100\`.`,
+        t`Alias for \`if()\`. Tests an expression against a list of cases and returns the corresponding value of the first matching case, with an optional default value if nothing else is met. You can test as many conditions as you need, each followed by its output. For example, \`case([Weight] > 200, "Large", [Weight] > 150, "Medium", "Small")\` returns \`"Medium"\` for a \`Weight\` of \`175\`, and the default \`"Small"\` for \`100\`.`,
       args: () => [
         {
           name: t`condition`,
@@ -1568,7 +1577,7 @@ const LOGICAL = defineClauses(
         return "boolean";
       },
       description: () =>
-        t`Alias for \`case()\`. Tests an expression against a list of cases and returns the corresponding value of the first matching case, with an optional default value if nothing else is met. For example, \`if([Weight] > 200, "Large", [Weight] > 150, "Medium", "Small")\` returns \`"Medium"\` for a \`Weight\` of \`175\`, and the default \`"Small"\` for \`100\`.`,
+        t`Alias for \`case()\`. Tests an expression against a list of cases and returns the corresponding value of the first matching case, with an optional default value if nothing else is met. You can test as many conditions as you need, each followed by its output. For example, \`if([Weight] > 200, "Large", [Weight] > 150, "Medium", "Small")\` returns \`"Medium"\` for a \`Weight\` of \`175\`, and the default \`"Small"\` for \`100\`.`,
       args: () => [
         {
           name: t`condition`,
