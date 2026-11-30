@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
+   [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
    [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
@@ -80,6 +81,18 @@
             (is (= "denied" (:outcome denied)))
             (is (= "none" (-> denied :reasons :collection :value)))
             (is (empty? (filter :applies? (-> denied :reasons :collection :groups))))))))))
+
+(deftest personal-collection-reasons-test
+  (mt/with-temp [:model/User {owner-id :id} {}
+                 :model/User {other-id :id} {}]
+    (let [personal-id (:id (collection/user->personal-collection owner-id))]
+      (mt/with-temp [:model/Card {card-id :id} {:collection_id personal-id}]
+        (testing "the owner has their personal collection by rule"
+          (is (=? {:personal? true, :by-rule true}
+                  (-> (debug :card/read owner-id card-id) :reasons :collection))))
+        (testing "anyone else is told it is a personal collection, and has nothing by rule"
+          (is (=? {:personal? true, :by-rule false, :value "none"}
+                  (-> (debug :card/read other-id card-id) :reasons :collection))))))))
 
 (deftest row-and-column-security-reasons-test
   (mt/with-no-data-perms-for-all-users!

@@ -6,6 +6,7 @@ import type {
   GroupId,
   GroupTableAccessPolicy,
   Impersonation,
+  PermissionDebugReasons,
 } from "metabase-types/api";
 
 /** A kind of rule that reads an attribute */
@@ -71,6 +72,27 @@ export function getGroupAttributes({
   });
 
   return [...attributes].map(([name, uses]) => ({ name, uses: [...uses] }));
+}
+
+/** The user attributes that the rules applying to one question read, from the reasons of its run check */
+export function getReadAttributeNames({
+  tables = [],
+  impersonations = [],
+  routes = [],
+}: PermissionDebugReasons) {
+  const sandboxes = tables.flatMap((table) => table.sandboxes);
+  const enforced = [...sandboxes, ...impersonations].filter(
+    (rule) => rule["enforced?"],
+  );
+
+  return new Set([
+    ...enforced.flatMap((rule) =>
+      "filters" in rule
+        ? rule.filters.map((filter) => filter.attribute)
+        : [rule.attribute],
+    ),
+    ...routes.map((route) => route.attribute),
+  ]);
 }
 
 /** The sentence that says which kind of rule reads an attribute. */

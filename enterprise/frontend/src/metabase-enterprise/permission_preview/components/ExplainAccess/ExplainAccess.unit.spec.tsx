@@ -11,11 +11,16 @@ import type {
   PermissionDebugAction,
   PermissionDebugAnswer,
   PermissionDebugReasons,
+  UserId,
 } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
 
+import type { PreviewTarget } from "../types";
+
 import { ExplainAccess } from "./ExplainAccess";
 import {
+  GROUP_TARGET,
+  USER_TARGET,
   createAnswer,
   createCollection,
   createImpersonation,
@@ -33,9 +38,16 @@ type Answers = Partial<
 
 interface SetupOpts {
   answers?: Answers;
+  target?: PreviewTarget;
+  /** `null` while the preview hasn't started */
+  userId?: UserId | null;
 }
 
-function setup({ answers = {} }: SetupOpts = {}) {
+function setup({
+  answers = {},
+  target = USER_TARGET,
+  userId = 2,
+}: SetupOpts = {}) {
   setupCardEndpoints(createMockCard({ id: 12, name: "Orders by state" }));
   setupPermissionDebugEndpoints({
     "card/read": createAnswer({ reasons: { collection: createCollection() } }),
@@ -47,8 +59,8 @@ function setup({ answers = {} }: SetupOpts = {}) {
   function renderItem(item: string) {
     return (
       <ExplainAccess
-        userId={2}
-        userName="Sandy Sales"
+        target={target}
+        userId={userId ?? undefined}
         item={item}
         isSheet={false}
         onClose={jest.fn()}
@@ -89,6 +101,30 @@ describe("ExplainAccess", () => {
       await screen.findByText("Couldn't explain this access."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Sandy Sales can/)).not.toBeInTheDocument();
+  });
+
+  it("explains a group's question as its stand-in, once the preview started", async () => {
+    setup({ target: GROUP_TARGET, userId: 100 });
+
+    expect(
+      await screen.findByText("A member of Sales can see this question."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("as a member of Sales")).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory
+        .calls("path:/api/ee/permission_debug")
+        .map((call) => new URL(call.url).searchParams.get("user_id")),
+    ).toEqual(["100", "100", "100"]);
+  });
+
+  it("asks for no explanation before a group's preview started", async () => {
+    setup({ target: GROUP_TARGET, userId: null });
+
+    expect(await screen.findByText("Orders by state")).toBeInTheDocument();
+    expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls("path:/api/ee/permission_debug"),
+    ).toHaveLength(0);
   });
 
   it("says the person can see the question and names the collection's group", async () => {

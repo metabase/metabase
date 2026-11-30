@@ -7,11 +7,24 @@ import type {
   PermissionDebugSandbox,
   PermissionDebugTable,
 } from "metabase-types/api";
+import { createMockGroup, createMockUser } from "metabase-types/api/mocks";
+
+import type { PreviewTarget } from "../types";
 
 const GROUP_IDS: Record<string, number> = {
   "All Users": 1,
   Sales: 9,
   Support: 10,
+};
+
+export const USER_TARGET: PreviewTarget = {
+  kind: "user",
+  user: createMockUser({ id: 2, common_name: "Sandy Sales" }),
+};
+
+export const GROUP_TARGET: PreviewTarget = {
+  kind: "group",
+  group: createMockGroup({ id: 9, name: "Sales", magic_group_type: null }),
 };
 
 export function createGroupValue(

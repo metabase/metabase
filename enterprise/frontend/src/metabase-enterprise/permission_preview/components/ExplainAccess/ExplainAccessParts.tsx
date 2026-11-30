@@ -15,6 +15,8 @@ import {
 } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
+import type { PreviewTarget } from "../types";
+
 import S from "./ExplainAccess.module.css";
 import type { Verdict } from "./explain";
 import type { ValueStatus } from "./labels";
@@ -228,11 +230,16 @@ export function VerdictView({ verdict }: { verdict: Verdict }) {
 
 interface ItemLineProps {
   name: string;
-  userName: string;
+  target: PreviewTarget;
 }
 
 /** The question the panel explains: its name wraps, with the person under it */
-export function ItemLine({ name, userName }: ItemLineProps) {
+export function ItemLine({ name, target }: ItemLineProps) {
+  const viewer =
+    target.kind === "user"
+      ? t`as ${target.user.common_name}`
+      : t`as a member of ${target.group.name}`;
+
   return (
     <Flex gap="sm" align="flex-start" wrap="nowrap">
       <Icon name="table2" c="text-secondary" mt="xxs" flex="none" />
@@ -240,7 +247,7 @@ export function ItemLine({ name, userName }: ItemLineProps) {
         <Text component="div" fz="lg" fw="bold" lh="1.375rem" c="text-primary">
           <span style={{ overflowWrap: "anywhere" }}>{name}</span>
         </Text>
-        <SmallText>{t`as ${userName}`}</SmallText>
+        <SmallText>{viewer}</SmallText>
       </Box>
     </Flex>
   );

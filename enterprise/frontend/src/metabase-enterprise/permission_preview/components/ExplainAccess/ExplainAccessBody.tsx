@@ -12,6 +12,8 @@ import type {
   PermissionDebugTable,
 } from "metabase-types/api";
 
+import type { PreviewTarget } from "../types";
+
 import {
   AttributeTag,
   BodyText,
@@ -42,13 +44,13 @@ import {
 } from "./labels";
 
 interface ExplainAccessBodyProps {
-  userName: string;
+  target: PreviewTarget;
   answers: QuestionAnswers;
   download: PermissionDebugAnswer;
 }
 
 export function ExplainAccessBody({
-  userName,
+  target,
   answers,
   download,
 }: ExplainAccessBodyProps) {
@@ -58,13 +60,11 @@ export function ExplainAccessBody({
 
   return (
     <Stack gap="xl">
-      <VerdictView verdict={getVerdict(userName, answers)} />
-      {collection && (
-        <OpeningCard collection={collection} userName={userName} />
-      )}
+      <VerdictView verdict={getVerdict(target, answers)} />
+      {collection && <OpeningCard collection={collection} target={target} />}
       {tables.length > 0 && (
         <>
-          <DataCard query={query} userName={userName} />
+          <DataCard query={query} target={target} />
           <ExploringCard tables={tables} />
           <DownloadCard tables={tables} download={download} />
         </>
@@ -75,10 +75,10 @@ export function ExplainAccessBody({
 
 interface OpeningCardProps {
   collection: PermissionDebugCollection;
-  userName: string;
+  target: PreviewTarget;
 }
 
-function OpeningCard({ collection, userName }: OpeningCardProps) {
+function OpeningCard({ collection, target }: OpeningCardProps) {
   const getDetail = () => {
     if (collection.value === "none") {
       return null;
@@ -98,7 +98,7 @@ function OpeningCard({ collection, userName }: OpeningCardProps) {
     >
       <Row
         label={t`Collection`}
-        name={getCollectionName(collection, userName)}
+        name={getCollectionName(collection, target)}
         detail={getDetail()}
       >
         <Status status={getCollectionStatus(collection.value)} />
@@ -109,10 +109,10 @@ function OpeningCard({ collection, userName }: OpeningCardProps) {
 
 interface DataCardProps {
   query: PermissionDebugAnswer;
-  userName: string;
+  target: PreviewTarget;
 }
 
-function DataCard({ query, userName }: DataCardProps) {
+function DataCard({ query, target }: DataCardProps) {
   const rows = getTablesWithStatus(query);
   const ofStatus = (...statuses: TableStatus[]) =>
     rows.filter(({ status }) => statuses.includes(status));
@@ -141,11 +141,7 @@ function DataCard({ query, userName }: DataCardProps) {
       {limited.map(({ table, status }) => {
         const tableStatus = <Status status={getTableStatusDisplay(status)} />;
         const rules = (
-          <TableRules
-            table={table}
-            reasons={query.reasons}
-            userName={userName}
-          />
+          <TableRules table={table} reasons={query.reasons} target={target} />
         );
         // A lone table has nothing to fold away from, so its rules stay shown
         return isLoneTable ? (
@@ -218,11 +214,11 @@ function FoldedRows({ rows, reasons, hasChevronSlot }: FoldedRowsProps) {
 interface TableRulesProps {
   table: PermissionDebugTable;
   reasons: PermissionDebugReasons;
-  userName: string;
+  target: PreviewTarget;
 }
 
 /** What limits a table: why it fails, one line per attribute, and who set the rule */
-function TableRules({ table, reasons, userName }: TableRulesProps) {
+function TableRules({ table, reasons, target }: TableRulesProps) {
   const sandboxes = getEnforcedSandboxes(table);
   const groups = [
     ...new Set(sandboxes.map((sandbox) => sandbox["group-name"])),
@@ -231,7 +227,7 @@ function TableRules({ table, reasons, userName }: TableRulesProps) {
   return (
     <Stack gap="sm" pb="sm">
       <ConnectionNotes table={table} reasons={reasons} />
-      {getTableProblemNotes(table, reasons, userName).map((note) => (
+      {getTableProblemNotes(table, reasons, target).map((note) => (
         <BodyText key={note}>{note}</BodyText>
       ))}
       {sandboxes.flatMap((sandbox) =>
