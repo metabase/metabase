@@ -21,6 +21,12 @@
                                              :router_database_id [:not= nil])
                           database-ids))
 
+(mu/defn router-ids-among :- [:maybe [:set ::lib.schema.id/database]]
+  "The ids among `database-ids` of the Databases that route to a destination, or nil."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched-set #(t2/select-fn-set :router_database_id :model/Database :router_database_id [:in %])
+                          database-ids))
+
 (mu/defn lock-databases! :- :nil
   "Lock the Database rows with `database-ids` for update until the transaction ends."
   [database-ids :- [:sequential ::lib.schema.id/database]]

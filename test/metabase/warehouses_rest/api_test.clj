@@ -13,6 +13,7 @@
    [metabase.documents.test-util :as documents.test-util]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -868,6 +869,114 @@
         (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
                               {:details {:db "new"}}))
       (is (true? (t2/select-one-fn :is_stub :model/Database :id db-id))))))
+
+(def ^:private stub-healthcheck-message
+  "This database has placeholder connection details. Replace that with actual connection details to make this connection Active.")
+
+(defn- stub-database! [user expected-status-code db-id]
+  (mt/user-http-request user :post expected-status-code (format "database/%d/stub" db-id)))
+
+(deftest stub-database-test
+  (testing "POST /api/database/:id/stub clears the connection details of a Database and keeps what it holds"
+    (mt/with-temp [:model/Database {db-id :id}    {:engine              ::test-driver
+                                                   :details             {:db "nest" :password "egg"}
+                                                   :write_data_details  {:user "heron"}
+                                                   :admin_details       {:user "osprey"}
+                                                   :uploads_enabled     true
+                                                   :uploads_schema_name "PUBLIC"
+                                                   :initial_sync_status "incomplete"}
+                   :model/Table    {table-id :id} {:db_id db-id}
+                   :model/Field    {field-id :id} {:table_id table-id}
+                   :model/Card     {card-id :id}  {:database_id db-id :table_id table-id}]
+      (is (=? {:id db-id :is_stub true :details {}}
+              (stub-database! :crowberto 200 db-id)))
+      (is (=? {:details             {}
+               :write_data_details  nil
+               :admin_details       nil
+               :is_stub             true
+               :initial_sync_status "complete"
+               :uploads_enabled     false
+               :uploads_schema_name nil}
+              (t2/select-one :model/Database :id db-id)))
+      (testing "its Table, its Field and a Card on it remain"
+        (is (true? (:active (t2/select-one :model/Table :id table-id))))
+        (is (t2/exists? :model/Field :id field-id))
+        (is (= db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
+      (testing "the connection test answers the placeholder message without connecting"
+        (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "connected")))]
+          (is (= {:status "error" :message stub-healthcheck-message}
+                 (mt/user-http-request :crowberto :get 200 (format "database/%d/healthcheck" db-id))))))
+      (testing "a Database that is already a stub stays one"
+        (is (=? {:id db-id :is_stub true :details {}}
+                (stub-database! :crowberto 200 db-id))))
+      (testing "connection details make it a Database to sync again"
+        (mt/with-temporary-setting-values [disable-auto-sync true]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:details {:db "nest"}})))
+        (is (=? {:details             {:db "nest"}
+                 :is_stub             false
+                 :initial_sync_status "incomplete"}
+                (t2/select-one :model/Database :id db-id)))))))
+
+(deftest stub-database-permissions-test
+  (testing "POST /api/database/:id/stub"
+    (mt/with-temp [:model/Database {db-id :id} {:engine ::test-driver :details {:db "nest"}}]
+      (testing "refuses a user who is not a superuser"
+        (is (= "You don't have permissions to do that."
+               (stub-database! :rasta 403 db-id)))
+        (is (=? {:details {:db "nest"} :is_stub false}
+                (t2/select-one :model/Database :id db-id)))))
+    (testing "answers 404 for no such Database"
+      (stub-database! :crowberto 404 Integer/MAX_VALUE))))
+
+(deftest stub-database-clears-stub-with-details-test
+  (testing "POST /api/database/:id/stub clears the connection details a stub has, and leaves it a stub"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  ::test-driver
+                                                :details {:db "nest"}
+                                                :is_stub true}]
+      (stub-database! :crowberto 200 db-id)
+      (is (=? {:details {} :is_stub true}
+              (t2/select-one :model/Database :id db-id))))))
+
+(deftest stub-database-deletes-secrets-test
+  (testing "POST /api/database/:id/stub deletes the Secrets the connection details of the Database refer to"
+    (mt/with-temp [:model/Secret   {secret-id :id} {:name       "root cert"
+                                                    :kind       :pem-cert
+                                                    :value      "feather"
+                                                    :creator_id (mt/user->id :crowberto)}
+                   :model/Database {db-id :id}     {:engine  :postgres
+                                                    :details {:host "localhost" :ssl-root-cert-id secret-id}}]
+      (stub-database! :crowberto 200 db-id)
+      (is (= {} (t2/select-one-fn :details :model/Database :id db-id)))
+      (is (not (t2/exists? :model/Secret :id secret-id))))))
+
+(deftest stub-database-releases-connections-test
+  (testing "POST /api/database/:id/stub closes the connection pools of the Database and unschedules its sync"
+    (with-db-scheduler-setup!
+      (mt/with-temp [:model/Database db {:engine ::test-driver :details {:db "nest"}}]
+        (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
+        (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))
+        (let [invalidated (atom [])]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/invalidate-pool-for-db! #(swap! invalidated conj %)]
+            (stub-database! :crowberto 200 (:id db)))
+          (is (contains? (set @invalidated) (:id db))))
+        (is (empty? (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))
+
+(deftest stub-database-refusals-test
+  (testing "POST /api/database/:id/stub answers 400 for a Database that cannot be a stub"
+    (mt/with-temp [:model/Database {sample-id :id}      {:engine ::test-driver :is_sample true}
+                   :model/Database {audit-id :id}       {:engine ::test-driver :is_audit true}
+                   :model/Database {attached-id :id}    {:engine ::test-driver :is_attached_dwh true}
+                   :model/Database {router-id :id}      {:engine ::test-driver}
+                   :model/Database {destination-id :id} {:engine ::test-driver :router_database_id router-id}]
+      (doseq [[db-id message] {sample-id      "The sample database cannot be turned into a stub."
+                               audit-id       "The audit database cannot be turned into a stub."
+                               attached-id    "An attached data warehouse cannot be turned into a stub."
+                               router-id      "A database with destination databases cannot be turned into a stub."
+                               destination-id "A destination database cannot be turned into a stub."}]
+        (testing message
+          (is (= message (stub-database! :crowberto 400 db-id)))
+          (is (false? (t2/select-one-fn :is_stub :model/Database :id db-id))))))))
 
 (deftest reject-sample-database-edit-test
   (testing "PUT /api/database/:id rejects any edit to the sample database"

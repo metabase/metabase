@@ -341,9 +341,10 @@
       (not= (:provider_name database) (provider-name database))
       (assoc :provider_name (provider-name database))
 
+      ;; emptied details connect to nothing, so they leave a stub a stub
       (and (:is_stub original)
            (not (contains? changes :is_stub))
-           (some #(contains? changes %) [:engine :details]))
+           (or (contains? changes :engine) (seq (:details changes))))
       stub-cleared
 
       ;; If the engine doesn't support nested field columns, `json_unfolding` must be nil
@@ -977,6 +978,78 @@
     (let [changes (disable-uploads-changes!)]
       (publish-database-updates! changes nil)
       (count changes))))
+
+(def ^:private stubbed
+  "The changes that turn a Database into a stub, as an import creates one for a Database it does not find: no
+  connection details, and nothing left to sync."
+  (merge uploads-disabled
+         {:details             {}
+          :write_data_details  nil
+          :admin_details       nil
+          :provider_name       nil
+          :is_stub             true
+          :initial_sync_status "complete"
+          :initial_sync_error  nil}))
+
+(defn- check-stubbable
+  "Throw a 400 unless every one of `databases` satisfies these rules, the routers read in one query:
+
+  - it is not the Sample Database, the audit Database or an attached data warehouse, whose connections this Metabase
+    manages
+  - it is not a destination database, which only its router reaches
+  - it is not a router, whose destinations would keep their connection details"
+  [databases]
+  (let [router-ids (warehouses.db/router-ids-among (mapv :id databases))]
+    (doseq [{:keys [id] :as database} databases]
+      (when-let [message (cond
+                           (:is_sample database)
+                           (tru "The sample database cannot be turned into a stub.")
+
+                           (:is_audit database)
+                           (tru "The audit database cannot be turned into a stub.")
+
+                           (:is_attached_dwh database)
+                           (tru "An attached data warehouse cannot be turned into a stub.")
+
+                           (is-destination? database)
+                           (tru "A destination database cannot be turned into a stub.")
+
+                           (contains? router-ids id)
+                           (tru "A database with destination databases cannot be turned into a stub."))]
+        (throw (ex-info message {:status-code 400 :database-id id}))))))
+
+(defn- release-connections!
+  "Tells the driver of `database` that its connection details are gone, so that it releases what it holds for it, such
+  as its connection pool; a failure is logged."
+  [{driver :engine, :as database}]
+  (try
+    (driver/notify-database-updated driver (driver.u/ensure-lib-database database))
+    (catch Throwable e
+      (log/errorf "Error releasing the connections of Database %s: %s" (:id database) (ex-message e)))))
+
+(mu/defn stub-databases! :- :nil
+  "Turn the Databases with `database-ids` into stubs in one transaction, publishing their update event: their
+  connection details are cleared and the Secrets those held are deleted, uploads are disabled, their sync triggers are
+  unscheduled, and their drivers release their connections once the transaction commits. Their Tables, their Fields
+  and the content built on them stay. A Database that is already a stub stays one, and one that gets an engine or
+  connection details again is a Database to sync, as any stub. Throws a 400 for a Database that cannot be a stub (see
+  [[check-stubbable]])."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (t2/with-transaction [_conn]
+    (let [id->stored (databases-by-ids (distinct database-ids))
+          databases  (vec (vals id->stored))]
+      (check-stubbable databases)
+      (warehouses.db/update-databases! (mapv #(assoc stubbed :id (:id %)) databases))
+      (models.secret/delete-secrets-for-databases! databases)
+      (run! unschedule-tasks! databases)
+      (let [id->stubbed (databases-by-ids (keys id->stored))]
+        (publish-database-updates! (into {}
+                                         (map (fn [[id database]]
+                                                [id {:previous-object database :object (id->stubbed id)}]))
+                                         id->stored)
+                                   nil))
+      (mdb/do-after-commit #(run! release-connections! databases))))
+  nil)
 
 (defmulti delete-for-databases!
   "Delete the rows of `model` that belong to the Database rows `databases`, through the write functions of `model`, as
