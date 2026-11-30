@@ -1,6 +1,7 @@
 import {
   expectTooltip,
   getChartElementPoint,
+  getTooltipContent,
   getTooltipPlacement,
   hoverChartElement,
   queryShownTooltips,
@@ -32,6 +33,8 @@ registerVisualizations();
 
 const CREATED_AT_YEAR = createDateColumn("CREATED_AT", "year");
 const CREATED_AT_MONTH = createDateColumn("CREATED_AT", "month");
+const CREATED_AT_WEEK = createDateColumn("CREATED_AT", "week");
+const CREATED_AT_DAY = createDateColumn("CREATED_AT", "day");
 const SUM_OF_TOTAL = createMetricColumn("sum", "Sum of Total");
 const AVG_OF_TOTAL = createMetricColumn("avg", "Average of Total");
 
@@ -112,6 +115,40 @@ const SUM_OF_TOTAL_BY_MONTH_WITH_GAPS = createSeries({
     ["2025-07-01T00:00:00-07:00", 3734.69],
     ["2025-09-01T00:00:00-07:00", 5372.08],
     ["2025-10-01T00:00:00-07:00", 6000],
+  ],
+});
+
+// Daylight saving time begins on March 14, 2027 in US/Pacific, so the
+// backend's offset changes from -08:00 to -07:00 within each series
+const SUM_OF_TOTAL_BY_MONTH_ACROSS_DST = createSeries({
+  cols: [CREATED_AT_MONTH, SUM_OF_TOTAL],
+  rows: [
+    ["2027-01-01T00:00:00-08:00", 10000],
+    ["2027-02-01T00:00:00-08:00", 8911],
+    ["2027-03-01T00:00:00-08:00", 9900.12],
+    ["2027-04-01T00:00:00-07:00", 9614.01],
+    ["2027-05-01T00:00:00-07:00", 9800],
+  ],
+});
+
+const SUM_OF_TOTAL_BY_WEEK_ACROSS_DST = createSeries({
+  cols: [CREATED_AT_WEEK, SUM_OF_TOTAL],
+  rows: [
+    ["2027-02-28T00:00:00-08:00", 1000],
+    ["2027-03-07T00:00:00-08:00", 1273],
+    ["2027-03-14T00:00:00-08:00", 1199.17],
+    ["2027-03-21T00:00:00-07:00", 1182.86],
+    ["2027-03-28T00:00:00-07:00", 1250],
+  ],
+});
+
+const SUM_OF_TOTAL_BY_DAY_ACROSS_DST = createSeries({
+  cols: [CREATED_AT_DAY, SUM_OF_TOTAL],
+  rows: [
+    ["2027-03-13T00:00:00-08:00", 1000],
+    ["2027-03-14T00:00:00-08:00", 1275],
+    ["2027-03-15T00:00:00-07:00", 941.46],
+    ["2027-03-16T00:00:00-07:00", 1000],
   ],
 });
 
@@ -319,6 +356,48 @@ describe("CartesianChart tooltips", () => {
         rows: [`${GREEN} | Sum of Total | 1,265.72`],
       });
     });
+    it.each([
+      {
+        unit: "month",
+        series: SUM_OF_TOTAL_BY_MONTH_ACROSS_DST,
+        rows: [
+          "10,000",
+          "8,911 | -10.89%",
+          "9,900.12 | +11.1%",
+          "9,614.01 | -2.89%",
+        ],
+      },
+      {
+        unit: "week",
+        series: SUM_OF_TOTAL_BY_WEEK_ACROSS_DST,
+        rows: [
+          "1,000",
+          "1,273 | +27.3%",
+          "1,199.17 | -5.8%",
+          "1,182.86 | -1.36%",
+        ],
+      },
+      {
+        unit: "day",
+        series: SUM_OF_TOTAL_BY_DAY_ACROSS_DST,
+        rows: ["1,000", "1,275 | +27.5%", "941.46 | -26.16%"],
+      },
+    ])(
+      "shows the change from the previous $unit across a daylight saving time change",
+      async ({ series, rows }) => {
+        const chart = await setupChart({ rawSeries: [series] });
+
+        for (const [index, row] of rows.entries()) {
+          await hoverChartElement(chart, point(GREEN, index));
+          await waitFor(() => {
+            const [tooltip] = queryShownTooltips();
+            expect(getTooltipContent(tooltip).rows).toEqual([
+              `${GREEN} | Sum of Total | ${row}`,
+            ]);
+          });
+        }
+      },
+    );
   });
   it("shows the values and changes of points that fill missing dates with zeros (metabase#47757)", async () => {
     const chart = await setupChart({
