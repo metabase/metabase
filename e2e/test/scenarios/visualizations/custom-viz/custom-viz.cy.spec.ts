@@ -207,6 +207,7 @@ describe("admin > custom visualizations", () => {
       });
       H.expectNoBadSnowplowEvents();
     });
+
     it("question should fall back when its plugin is disabled, and when it is removed", () => {
       H.resetSnowplow();
       H.enableTracking();
