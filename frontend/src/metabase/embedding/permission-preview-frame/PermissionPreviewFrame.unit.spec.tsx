@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { act, render, screen } from "__support__/ui";
@@ -17,7 +18,17 @@ jest.mock("embedding-sdk-bundle/components/public/ComponentProvider", () => ({
   },
 }));
 jest.mock("./PreviewContent", () => ({
-  PreviewContent: ({ item }: { item: string }) => <div>Preview of {item}</div>,
+  PreviewContent: ({
+    initialItem,
+    onNavigate,
+  }: {
+    initialItem: string;
+    onNavigate: (item: string) => void;
+  }) => (
+    <button onClick={() => onNavigate("dashboard/3")}>
+      Preview of {initialItem}
+    </button>
+  ),
 }));
 
 const PARENT_ORIGIN = window.location.origin;
@@ -79,7 +90,7 @@ describe("PermissionPreviewFrame", () => {
     ).toBeInTheDocument();
   });
 
-  it("asks its parent for the token, at its own origin only, then opens the item of its path and tells its parent which question is open", async () => {
+  it("asks its parent for the token, at its own origin only, then opens the item of its path and tells its parent what is open", async () => {
     const { parent } = setup();
 
     expect(parent.postMessage).toHaveBeenCalledTimes(1);
@@ -91,9 +102,10 @@ describe("PermissionPreviewFrame", () => {
 
     receiveToken(parent);
 
-    expect(await screen.findByText("Preview of question/12")).toBeVisible();
+    await userEvent.click(await screen.findByText("Preview of question/12"));
+
     expect(parent.postMessage).toHaveBeenLastCalledWith(
-      { type: "permission-preview-location", item: "question/12" },
+      { type: "permission-preview-location", item: "dashboard/3" },
       PARENT_ORIGIN,
     );
   });

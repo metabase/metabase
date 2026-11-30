@@ -4,7 +4,10 @@ import { t } from "ttag";
 import { PermissionsEditorEmptyState } from "metabase/admin/permissions/components/PermissionsEditor";
 import { PermissionsPageLayout } from "metabase/admin/permissions/components/PermissionsPageLayout";
 import { getErrorMessage } from "metabase/api/utils";
-import { getLinkText } from "metabase/embedding/permission-preview/item";
+import {
+  ALL_COLLECTIONS_ITEM,
+  getLinkText,
+} from "metabase/embedding/permission-preview/item";
 import { Box, Flex, Loader, Text } from "metabase/ui";
 import { getBasename } from "metabase/utils/basename";
 import {
@@ -19,14 +22,7 @@ import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
 import { PreviewSidebar } from "./PreviewSidebar";
 
-interface PreviewAccessPageProps {
-  /** The frame's item (`question/12`) to open once a person is picked. */
-  initialItem?: string | null;
-}
-
-export function PreviewAccessPage({
-  initialItem = null,
-}: PreviewAccessPageProps) {
+export function PreviewAccessPage() {
   const [user, setUser] = useState<User | null>(null);
 
   return (
@@ -34,7 +30,7 @@ export function PreviewAccessPage({
       <PreviewSidebar selectedUserId={user?.id} onSelect={setUser} />
       <Flex flex={1} miw={0} mih={0} h="100%">
         {user ? (
-          <Preview user={user} initialItem={initialItem} />
+          <Preview user={user} />
         ) : (
           <PermissionsEditorEmptyState
             icon="eye"
@@ -46,20 +42,15 @@ export function PreviewAccessPage({
   );
 }
 
-interface PreviewProps {
-  user: User;
-  initialItem: string | null;
-}
-
 // One component for every person picked, so the open item stays when the person changes.
-function Preview({ user, initialItem }: PreviewProps) {
+function Preview({ user }: { user: User }) {
   const [startPreview] = useStartPermissionPreviewMutation();
   const [endPreview] = useEndPermissionPreviewMutation();
   const [session, setSession] = useState<PermissionPreviewSession | null>(null);
   const [isEnded, setIsEnded] = useState(false);
   const [restartCount, setRestartCount] = useState(0);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [item, setItem] = useState(initialItem);
+  const [item, setItem] = useState(ALL_COLLECTIONS_ITEM);
   const [openCount, setOpenCount] = useState(0);
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
 
@@ -139,7 +130,7 @@ function Preview({ user, initialItem }: PreviewProps) {
   const name = user.common_name;
   const frameKey = session ? `${session.id}:${openCount}` : null;
   const isFrameShown = frameKey != null && shownFrameKey === frameKey;
-  const isLoading = item != null && !refusal && !isEnded && !isFrameShown;
+  const isLoading = !refusal && !isEnded && !isFrameShown;
 
   return (
     <Flex flex={1} direction="column" miw={0} p="md" gap="sm">
@@ -151,7 +142,7 @@ function Preview({ user, initialItem }: PreviewProps) {
         <PreviewBand
           user={user}
           isStarted={session != null}
-          linkText={item == null ? "" : getLinkText(item)}
+          linkText={getLinkText(item)}
           frameKey={frameKey}
           onOpenQuestion={handleOpenQuestion}
         />
@@ -166,7 +157,7 @@ function Preview({ user, initialItem }: PreviewProps) {
           overflow: "hidden",
         }}
       >
-        {session && !isEnded && item != null && (
+        {session && !isEnded && (
           <PreviewFrame
             key={frameKey}
             token={session.token}
@@ -180,14 +171,6 @@ function Preview({ user, initialItem }: PreviewProps) {
           <PreviewEnded
             onPreviewAgain={() => setRestartCount((count) => count + 1)}
           />
-        )}
-        {item == null && !refusal && !isEnded && (
-          <Flex h="100%">
-            <PermissionsEditorEmptyState
-              icon="eye"
-              message={t`Paste a question's link to see it as ${name}`}
-            />
-          </Flex>
         )}
         {isLoading && (
           <Flex

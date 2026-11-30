@@ -1,12 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { t } from "ttag";
 
 import { ComponentProvider } from "embedding-sdk-bundle/components/public/ComponentProvider";
 import { getCurrentMetabaseInstanceUrl } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
-import {
-  getItemFromContentPath,
-  parseItem,
-} from "metabase/embedding/permission-preview/item";
+import { getItemFromContentPath } from "metabase/embedding/permission-preview/item";
 import {
   createLocationMessage,
   createReadyMessage,
@@ -23,8 +20,6 @@ export function PermissionPreviewFrame() {
   const [hasToken, setHasToken] = useState(false);
   const [isToastOpen, setIsToastOpen] = useState(false);
   const isOpenedDirectly = window.parent === window;
-  const item = getItemFromContentPath(window.location.pathname);
-  const isQuestion = parseItem(item) != null;
 
   useEffect(() => {
     if (isOpenedDirectly) {
@@ -48,15 +43,6 @@ export function PermissionPreviewFrame() {
     return () => window.removeEventListener("message", handleMessage);
   }, [isOpenedDirectly]);
 
-  useEffect(() => {
-    if (hasToken && isQuestion) {
-      window.parent.postMessage(
-        createLocationMessage(item),
-        window.location.origin,
-      );
-    }
-  }, [hasToken, isQuestion, item]);
-
   useEffect(() => installPreviewFetch(() => setIsToastOpen(true)), []);
 
   useEffect(() => {
@@ -66,6 +52,13 @@ export function PermissionPreviewFrame() {
     const timeout = setTimeout(() => setIsToastOpen(false), TOAST_DURATION_MS);
     return () => clearTimeout(timeout);
   }, [isToastOpen]);
+
+  const handleNavigate = useCallback((item: string) => {
+    window.parent.postMessage(
+      createLocationMessage(item),
+      window.location.origin,
+    );
+  }, []);
 
   if (isOpenedDirectly) {
     return (
@@ -82,7 +75,10 @@ export function PermissionPreviewFrame() {
       authConfig={{ metabaseInstanceUrl: getCurrentMetabaseInstanceUrl() }}
       allowConsoleLog={false}
     >
-      <PreviewContent item={item} />
+      <PreviewContent
+        initialItem={getItemFromContentPath(window.location.pathname)}
+        onNavigate={handleNavigate}
+      />
       {isToastOpen && <ReadOnlyToast />}
     </ComponentProvider>
   );

@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAlertsEndpoints,
@@ -5,13 +7,19 @@ import {
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+  setupCollectionsEndpoints,
   setupDatabaseEndpoints,
   setupDatabaseListEndpoint,
   setupNotificationChannelsEndpoints,
   setupSearchEndpoints,
   setupTableEndpoints,
 } from "__support__/server-mocks";
-import { screen, waitForLoaderToBeRemoved } from "__support__/ui";
+import {
+  mockGetBoundingClientRect,
+  screen,
+  waitForLoaderToBeRemoved,
+} from "__support__/ui";
 import {
   TEST_DATASET,
   TEST_DB,
@@ -20,12 +28,14 @@ import {
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import {
   createMockCard,
   createMockCardQueryMetadata,
   createMockCollection,
+  createMockCollectionItem,
   createMockParameter,
 } from "metabase-types/api/mocks";
 
@@ -38,7 +48,8 @@ const TEST_PROVIDER = createMetadataProvider({
 
 const CARD_ID = 1;
 
-function setup() {
+function setup({ initialItem = `question/${CARD_ID}` } = {}) {
+  const onNavigate = jest.fn();
   const collection = createMockCollection({ id: 1, can_write: true });
   const query = Lib.createTestNativeQuery(TEST_PROVIDER, {
     query: "select * from products where category = {{category}}",
@@ -72,18 +83,57 @@ function setup() {
   setupDatabaseEndpoints(TEST_DB);
   setupTableEndpoints(TEST_TABLE);
   setupCollectionByIdEndpoint({ collections: [collection] });
+  const rootCollection = createMockCollection({ ...ROOT_COLLECTION });
+  setupCollectionsEndpoints({ collections: [collection], rootCollection });
+  setupCollectionItemsEndpoint({
+    collection: rootCollection,
+    collectionItems: [
+      createMockCollectionItem({
+        id: CARD_ID,
+        model: "card",
+        name: "SQL question",
+      }),
+    ],
+  });
   setupNotificationChannelsEndpoints({ email: { configured: false } });
   setupSearchEndpoints([]);
   setupDatabaseListEndpoint([]);
 
   const { state } = setupSdkState();
-  renderWithSDKProviders(<PreviewContent item={`question/${CARD_ID}`} />, {
-    componentProviderProps: { authConfig: createMockSdkConfig() },
-    storeInitialState: state,
-  });
+  renderWithSDKProviders(
+    <PreviewContent initialItem={initialItem} onNavigate={onNavigate} />,
+    {
+      componentProviderProps: { authConfig: createMockSdkConfig() },
+      storeInitialState: state,
+    },
+  );
+
+  return { onNavigate };
 }
 
 describe("PreviewContent", () => {
+  beforeAll(() => {
+    mockGetBoundingClientRect();
+  });
+
+  it("should report what is open, from the collection browser into an item and back", async () => {
+    const { onNavigate } = setup({ initialItem: "collection/root" });
+
+    await userEvent.click(await screen.findByText("SQL question"));
+    expect(onNavigate).toHaveBeenLastCalledWith(`question/${CARD_ID}`);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Back to collections$/ }),
+    );
+    expect(onNavigate).toHaveBeenLastCalledWith("collection/root");
+  });
+
+  it("should show the not found page for an item that names nothing", async () => {
+    setup({ initialItem: "not-found" });
+
+    expect(await screen.findByText("We're a little lost...")).toBeVisible();
+  });
+
   it("should show the filter widgets of a SQL question", async () => {
     setup();
     await waitForLoaderToBeRemoved();
