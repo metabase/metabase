@@ -463,7 +463,9 @@
   []
   ;; another node may have stored the start time after this process cached the setting
   (binding [config/*disable-setting-cache* true]
+    ;; a `:timestamp` setting reads back as a ZonedDateTime, which java-time won't compare with an OffsetDateTime
     (boolean (some-> (settings/security-center-health-check-refresh-started-at)
+                     t/offset-date-time
                      (t/after? (t/minus (t/offset-date-time) refresh-stale-after))))))
 
 (mu/defn refresh-and-run-checks :- [:sequential ::security-center.schema/health-check]
