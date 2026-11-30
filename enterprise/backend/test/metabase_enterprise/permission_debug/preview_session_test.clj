@@ -25,11 +25,6 @@
   []
   (session.tu/insert-session! (mt/user->id :crowberto)))
 
-(defn- start-preview!
-  "Start a preview as the user `user-id` from the admin session `admin-session-key`, and return the response."
-  [admin-session-key user-id]
-  (client/client admin-session-key :post 200 start-endpoint {:user_id user-id}))
-
 (defn- refused-start
   "The message of the 400 that refuses a preview of the user `user-id`."
   [admin-session-key user-id]
@@ -44,7 +39,8 @@
 (deftest start-preview-test
   (let [admin-session-key                    (insert-admin-session!)
         session-count-before                 (t2/count :model/Session)
-        {:keys [id token expires_at] :as response} (start-preview! admin-session-key (mt/user->id :rasta))]
+        {:keys [id token expires_at] :as response} (session.tu/start-preview-through-endpoint!
+                                                    admin-session-key (mt/user->id :rasta))]
     (testing "the response carries only the preview's id, its token and its expiry"
       (is (= #{:id :token :expires_at} (set (keys response))))
       (is (pos-int? id))
@@ -68,7 +64,7 @@
       (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Preview tenant" :slug "preview-tenant"}
                      :model/User   {user-id :id}   {:tenant_id tenant-id}]
         (testing "a guard: a tenant user who can sign in can be previewed"
-          (is (pos-int? (:id (start-preview! (insert-admin-session!) user-id)))))))))
+          (is (pos-int? (:id (session.tu/start-preview-through-endpoint! (insert-admin-session!) user-id)))))))))
 
 (deftest start-preview-refusals-test
   (let [admin-session-key (insert-admin-session!)]
@@ -131,7 +127,7 @@
 
 (deftest end-preview-test
   (let [admin-session-key (insert-admin-session!)
-        {:keys [id]}      (start-preview! admin-session-key (mt/user->id :rasta))
+        {:keys [id]}      (session.tu/start-preview-through-endpoint! admin-session-key (mt/user->id :rasta))
         end-endpoint      (str start-endpoint "/" id)]
     (testing "a non-admin can't end a preview"
       (mt/user-http-request :rasta :delete 403 end-endpoint)
@@ -147,7 +143,7 @@
       (client/client admin-session-key :delete 404 end-endpoint))))
 
 (deftest token-is-not-a-session-key-test
-  (let [{:keys [token]} (start-preview! (insert-admin-session!) (mt/user->id :rasta))]
+  (let [{:keys [token]} (session.tu/start-preview-through-endpoint! (insert-admin-session!) (mt/user->id :rasta))]
     (testing "the token sent as a session key doesn't authenticate"
       (is (= "Unauthenticated"
              (client/client token :get 401 "user/current"))))))

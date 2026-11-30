@@ -34,11 +34,6 @@
   ([session-key body status]
    (client/client session-key :post status "ee/permission_debug/preview/session" body)))
 
-(defn- as-preview
-  "Call `endpoint` with the preview `token` and no other credential, expecting `status`."
-  [token method status endpoint & args]
-  (apply client/client method status endpoint {:request-options {:headers {"x-metabase-preview-token" token}}} args))
-
 (defn- start-rows []
   (t2/select :model/AuditLog :topic "permission-preview-start" {:order-by [[:id :asc]]}))
 
@@ -56,7 +51,7 @@
     (testing "a request made as the person records nothing more"
       (let [{:keys [token]} (start-preview! session-key {:user_id (mt/user->id :lucky)})
             rows-before     (count (start-rows))]
-        (as-preview token :get 200 "user/current")
+        (session.tu/as-preview token :get 200 "user/current")
         (is (= rows-before (count (start-rows))))))
     (testing "a start that is refused records nothing"
       (let [rows-before (count (start-rows))]
@@ -113,11 +108,11 @@
         (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id user-id})
               admin-row       {:user_id (mt/user->id :crowberto), :tenant_id nil}]
           (testing "the view log row of a refused open"
-            (as-preview token :get 403 (str "card/" card-id))
+            (session.tu/as-preview token :get 403 (str "card/" card-id))
             (is (= admin-row
                    (select-keys (t2/select-one :model/ViewLog :model "card" :model_id card-id) [:user_id :tenant_id]))))
           (testing "the query log row of a refused run"
-            (as-preview token :post 403 "dataset" (venues-count-query))
+            (session.tu/as-preview token :post 403 "dataset" (venues-count-query))
             (is (= {:executor_id (mt/user->id :crowberto), :tenant_id nil}
                    (select-keys (last-query-execution) [:executor_id :tenant_id])))))))))
 
@@ -127,7 +122,7 @@
                     :attributes {"category" "50"}}
     (mt/with-temporary-setting-values [synchronous-batch-updates true]
       (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})]
-        (as-preview token :post 202 "dataset" (venues-count-query))
+        (session.tu/as-preview token :post 202 "dataset" (venues-count-query))
         (is (=? {:executor_id     (mt/user->id :crowberto)
                  :is_sandboxed    true
                  :sandbox_details seq}
@@ -140,7 +135,7 @@
     (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})
           count-of        (fn [response] (-> response :data :rows ffirst))
           all-venues      (count-of (mt/user-http-request :crowberto :post 202 "dataset" (venues-count-query)))
-          person-venues   (count-of (as-preview token :post 202 "dataset" (venues-count-query)))]
+          person-venues   (count-of (session.tu/as-preview token :post 202 "dataset" (venues-count-query)))]
       (is (< 0 person-venues all-venues))
       (is (= person-venues
              (count-of (mt/user-http-request :rasta :post 202 "dataset" (venues-count-query))))))))
@@ -160,7 +155,7 @@
                 admin-first     (run-as-admin)
                 _               (mt/wait-for-result save-chan)
                 admin-second    (run-as-admin)
-                preview         (as-preview token :post 202 (str "card/" card-id "/query"))]
+                preview         (session.tu/as-preview token :post 202 (str "card/" card-id "/query"))]
             (testing "guard: the admin's own second run is served from the cache"
               (is (nil? (:cached admin-first)))
               (is (some? (:cached admin-second))))
@@ -222,7 +217,7 @@
              view-log-from (last-id :model/ViewLog)
              query-from    (last-id :model/QueryExecution)
              audit-from    (last-id :model/AuditLog)]
-         (read-everything! (partial as-preview token) items)
+         (read-everything! (partial session.tu/as-preview token) items)
          (testing "the view log has each view and the refused open, all under the admin with Auth Method preview"
            (let [rows (t2/select :model/ViewLog :id [:> view-log-from])]
              (is (set/subset? #{["card" card-id true]

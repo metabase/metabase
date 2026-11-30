@@ -399,12 +399,8 @@
               (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
                                                              :attributes     {"impersonation_attr" role-a}}
                 (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
-                      {:keys [token]} (client/client admin-session :post 200 "ee/permission_debug/preview/session"
-                                                     {:user_id (mt/user->id :rasta)})
-                      as-preview    (fn [status query]
-                                      (client/client :post status "dataset"
-                                                     {:request-options {:headers {"x-metabase-preview-token" token}}}
-                                                     query))
+                      {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))
+                      as-preview    #(session.tu/as-preview token :post %1 "dataset" %2)
                       as-admin      #(client/client admin-session :post 202 "dataset" %)
                       count-of      (fn [table]
                                       {:database (mt/id)

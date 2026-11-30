@@ -957,14 +957,6 @@
 
 (def ^:private preview-token-header @#'mw.session/preview-token-header)
 
-(defn- start-preview!
-  "Start a preview of rasta from a new login session of the admin crowberto, and return the admin's session key, the
-  preview's id and its token."
-  []
-  (let [session-key (session.tu/insert-session! (mt/user->id :crowberto))]
-    (assoc (session.tu/start-preview! session-key (mt/user->id :crowberto) (mt/user->id :rasta))
-           :admin-session-key session-key)))
-
 (defn- user-current
   "The body of the response of `GET /api/user/current` with `expected-status`, to a request with these `headers` and,
   when given, the admin's session key `cookie-key` in the session cookie."
@@ -979,24 +971,12 @@
   [headers cookie-key]
   (:email (user-current 200 headers cookie-key)))
 
-(defn- do-with-preview!
-  "Call `f` with a live preview of rasta, started by crowberto (see [[start-preview!]]), and end the admin's session
-  afterwards."
-  [f]
-  (mt/with-premium-features #{:advanced-permissions}
-    (init-status/set-complete!)
-    (let [preview (start-preview!)]
-      (try
-        (f preview)
-        (finally
-          (t2/delete! :model/Session :key_hashed (session/hash-session-key (:admin-session-key preview))))))))
-
 (defn- do-with-found-preview!
-  "Like [[do-with-preview!]], but `f` isn't called without the enterprise code: a preview needs the advanced permissions
-  feature, so only a build that has it finds the preview its token names."
+  "Like [[session.tu/do-with-preview!]], but `f` isn't called without the enterprise code: a preview needs the advanced
+  permissions feature, so only a build that has it finds the preview its token names."
   [f]
   (when config/ee-available?
-    (do-with-preview! f)))
+    (session.tu/do-with-preview! f)))
 
 (deftest preview-token-runs-the-request-as-the-person-test
   (do-with-found-preview!
@@ -1017,7 +997,7 @@
               (as-current-user {} admin-session-key)))))))
 
 (deftest invalid-preview-token-is-refused-test
-  (do-with-preview!
+  (session.tu/do-with-preview!
    (fn [{:keys [id token admin-session-key]}]
      (let [refused  (fn [token-value]
                       (user-current 401 {preview-token-header token-value} admin-session-key))
@@ -1040,7 +1020,7 @@
                               nil))))))))
 
 (deftest preview-token-before-initialization-is-refused-test
-  (do-with-preview!
+  (session.tu/do-with-preview!
    (fn [{:keys [token admin-session-key]}]
      (mt/with-dynamic-fn-redefs [init-status/complete? (constantly false)]
        (testing "a live token is a 401 through the handler, with the admin's session cookie it never falls back to"
@@ -1069,7 +1049,7 @@
              "no session authenticated the request, so no session activity is recorded"))))))
 
 (deftest preview-token-is-ignored-on-bearer-only-paths-test
-  (do-with-preview!
+  (session.tu/do-with-preview!
    (fn [{:keys [token]}]
      (let [options  {:oauth-bearer {:extract-token     (constantly nil)
                                     :resolve-token     (constantly nil)
