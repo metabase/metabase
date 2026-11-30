@@ -442,11 +442,12 @@
   ::metabot-prompt.update)
 
 (mr/def ::metabot-prompt.update
-  "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional."
+  "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional.
+  The write function sets `:model` and ignores one given here."
   [:map {:closed true}
    [:id         ms/PositiveInt]
    [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:card_id    {:optional true} [:maybe ::lib.schema.id/card]]
+   [:card_id    {:optional true} ::lib.schema.id/card]
    [:entity_id  {:optional true} [:maybe :string]]
    [:prompt     {:optional true} [:maybe :string]]
    [:created_at {:optional true} [:maybe ms/TemporalInstant]]
