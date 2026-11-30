@@ -19,6 +19,7 @@
    (javax.imageio ImageIO)
    (org.apache.batik.anim.dom SVGOMDocument)
    (org.apache.batik.transcoder TranscoderException)
+   (org.apache.batik.transcoder.image PNGTranscoder)
    (org.graalvm.polyglot Context)
    (org.w3c.dom Element Node)))
 
@@ -262,6 +263,37 @@
                   js.svg/max-transcode-ms      1]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"took longer than"
                             (js.svg/svg-string->bytes (nested-use-svg 18)))))))
+
+(deftest transcode-with-deadline-does-not-wait-for-painting-test
+  (testing "past the deadline the render fails at once, though painting keeps going until it ends on its own"
+    (let [done       (promise)
+          ;; painting ignores the halt, as Batik does while it paints one node
+          transcoder (proxy [PNGTranscoder] []
+                       (transcode [_ _] (Thread/sleep 2000)))
+          started    (System/nanoTime)]
+      (with-redefs [js.svg/max-transcode-ms 50]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"took longer than"
+                              (#'js.svg/transcode-with-deadline! transcoder nil nil #(deliver done true)))))
+      (is (< (/ (- (System/nanoTime) started) 1e6) 1500))
+      (testing "on-done waits for the transcode thread, which still holds the image buffer"
+        (is (not (realized? done)))
+        (is (true? (deref done 10000 false)))))))
+
+(defn- rect-svg [defs rect-attrs]
+  (str "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">" defs
+       "<rect x=\"20\" y=\"20\" width=\"60\" height=\"60\" fill=\"red\" " rect-attrs "/></svg>"))
+
+(deftest ^:parallel svg-string->bytes-ignores-filters-test
+  (testing "svg filters are not applied, since Batik can't halt one while it runs"
+    (let [plain (js.svg/svg-string->bytes (rect-svg "" ""))
+          flood "<filter id=\"f\"><feFlood flood-color=\"blue\"/></filter>"]
+      (doseq [[defs attrs] [[flood "filter=\"url(#f)\""]
+                            [flood "style=\"filter: url(#f)\""]
+                            [(str "<filter id=\"f\">" (apply str (repeat 200 "<feGaussianBlur stdDeviation=\"5\"/>"))
+                                  "</filter>")
+                             "filter=\"url(#f)\""]]]
+        (testing attrs
+          (is (= (seq plain) (seq (js.svg/svg-string->bytes (rect-svg defs attrs))))))))))
 
 (deftest svg-string->bytes-refuses-doctype-test
   (testing "an svg declaring a DOCTYPE or entities is refused before parsing"

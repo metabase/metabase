@@ -22,6 +22,9 @@
    (java.util Base64)
    (javax.imageio ImageIO ImageReader)
    (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
+   (org.apache.batik.bridge Bridge BridgeContext FilterBridge UserAgent)
+   (org.apache.batik.bridge.svg12 SVG12BridgeContext)
+   (org.apache.batik.gvt GraphicsNode)
    (org.apache.batik.transcoder SVGAbstractTranscoder SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent TranscoderInput TranscoderOutput)
    (org.apache.batik.transcoder.image PNGTranscoder)
    (org.apache.batik.util HaltingThread ParsedURL SVGConstants)
@@ -148,16 +151,50 @@
   Defaults to white to ensure charts are readable in dark mode email clients."
   java.awt.Color/WHITE)
 
+(def ^:private ignore-filter-bridge
+  "Bridge for `<filter>` that paints the filtered element unfiltered. Batik can't halt a filter while it runs it, and
+  a chain of a few dozen blurs runs for minutes, so svg filters are not applied at all."
+  (reify FilterBridge
+    (getNamespaceURI [_] SVGConstants/SVG_NAMESPACE_URI)
+    (getLocalName [_] SVGConstants/SVG_FILTER_TAG)
+    (getInstance [this] this)
+    (createFilter [_ _ _ _ filtered-node]
+      (.getGraphicsNodeRable ^GraphicsNode filtered-node true))))
+
+(defn- filterless-bridge-context
+  "The bridge context Batik would create for a document, with [[ignore-filter-bridge]] registered over the default
+  `<filter>` bridge. Batik registers its bridges when the document is set, after creating the context, so this
+  overrides `registerSVGBridges`."
+  ^BridgeContext [^UserAgent user-agent svg12?]
+  (if svg12?
+    (proxy [SVG12BridgeContext] [user-agent]
+      (registerSVGBridges []
+        (let [^BridgeContext this this]
+          (proxy-super registerSVGBridges)
+          (.putBridge this ^Bridge ignore-filter-bridge))))
+    (proxy [BridgeContext] [user-agent]
+      (registerSVGBridges []
+        (let [^BridgeContext this this]
+          (proxy-super registerSVGBridges)
+          (.putBridge this ^Bridge ignore-filter-bridge))))))
+
+(def ^:private ^Field user-agent-field
+  (doto (.getDeclaredField SVGAbstractTranscoder "userAgent")
+    (.setAccessible true)))
+
 (defn- reusing-buffers-transcoder
   "A [[PNGTranscoder]] whose output ARGB raster is borrowed from the shared [[metabase.channel.render.image-buffer]]
   pool instead of freshly allocated. Batik calls `createImage` once to mint the (often several-MB) result buffer; we
-  hand it a pooled one and record it in `acquired` (a 1-element atom) so the caller can release it after `transcode`."
+  hand it a pooled one and record it in `acquired` (a 1-element atom) so the caller can release it after `transcode`.
+  It also applies no svg filters, see [[ignore-filter-bridge]]."
   ^PNGTranscoder [acquired]
   (proxy [PNGTranscoder] []
     (createImage [w h]
       (let [img (image-buffer/acquire w h)]
         (reset! acquired img)
-        img))))
+        img))
+    (createBridgeContext [^SVGOMDocument doc]
+      (filterless-bridge-context (.get user-agent-field this) (.isSVG12 doc)))))
 
 (def ^:private loadable-media-types
   "The only resources Batik may load: raster images embedded as `data:` URIs, in a format it can decode. Files, URLs,
@@ -167,10 +204,6 @@
 (defn- loadable-resource? [^ParsedURL url]
   (and (= "data" (.getProtocol url))
        (contains? loadable-media-types (some-> (.getContentType url) u/lower-case-en))))
-
-(def ^:private ^Field user-agent-field
-  (doto (.getDeclaredField SVGAbstractTranscoder "userAgent")
-    (.setAccessible true)))
 
 (defn- restrict-resource-loads!
   "Give `transcoder` a user agent that refuses to load anything but [[loadable-resource?]]. Every load Batik makes
@@ -305,19 +338,22 @@
   30000)
 
 (defn- transcode-with-deadline!
-  [^PNGTranscoder transcoder ^TranscoderInput in ^TranscoderOutput out]
+  "Transcode on its own thread, calling `on-done` on that thread once it finishes."
+  [^PNGTranscoder transcoder ^TranscoderInput in ^TranscoderOutput out on-done]
   (let [error  (atom nil)
-        thread (HaltingThread. ^Runnable (fn []
-                                           (try
-                                             (.transcode transcoder in out)
-                                             (catch Throwable e
-                                               (reset! error e)))))]
+        thread (doto (HaltingThread. ^Runnable (fn []
+                                                 (try
+                                                   (.transcode transcoder in out)
+                                                   (catch Throwable e
+                                                     (reset! error e))
+                                                   (finally
+                                                     (on-done)))))
+                 (.setDaemon true))]
     (.start thread)
     (.join thread (long max-transcode-ms))
     (when (.isAlive thread)
-      ;; Batik checks for a halt only while building its render tree, not while painting, so wait for it to stop
+      ;; Batik checks for a halt between nodes and tiles, but not within one, so don't wait for the thread to stop
       (.halt thread)
-      (.join thread)
       (throw (ex-info (i18n/tru "SVG took longer than {0} ms to render" max-transcode-ms)
                       {:type ::render-timed-out})))
     (when-let [e @error]
@@ -344,11 +380,9 @@
         (.addTranscodingHint transcoder PNGTranscoder/KEY_MAX_HEIGHT max-aspect-render-height))
       (when *svg-background-color*
         (.addTranscodingHint transcoder PNGTranscoder/KEY_BACKGROUND_COLOR *svg-background-color*))
-      (try
-        (transcode-with-deadline! transcoder in out)
-        (finally
-          ;; Return the borrowed buffer to the pool. Guarded so a release failure can't mask a transcode error.
-          (try (image-buffer/release @acquired) (catch Throwable _)))))
+      ;; Return the borrowed buffer to the pool once the transcode thread is done with it, which can be after a
+      ;; timeout. Guarded so a release failure can't mask a transcode error.
+      (transcode-with-deadline! transcoder in out #(try (image-buffer/release @acquired) (catch Throwable _))))
     (.toByteArray os)))
 
 (defn svg-string->bytes
