@@ -76,7 +76,7 @@
   [channel listener messages]
   (->> (group-by #(get % ::worktree-id mdb/default-worktree-id) messages)
        (mapv (fn [[worktree-id tagged]]
-               (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+               (mdb/with-worktree-scope worktree-id
                  (run-listener! channel listener (mapv #(get % ::message %) tagged)))))
        (some identity)))
 

@@ -22,7 +22,7 @@
     (mt/with-additional-premium-features #{:remote-sync}
       (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "test-branch"})]
         (try
-          (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+          (mdb/with-worktree-scope worktree-id
             (remote-sync/ensure-built-ins!))
           (f worktree-id)
           (finally

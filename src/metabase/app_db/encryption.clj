@@ -349,7 +349,7 @@
   rows of every remote sync worktree. No-op when MB_ENCRYPTION_SECRET_KEY is not set."
   []
   (when (encryption/default-encryption-enabled?)
-    (mdb.worktree/with-worktree-scope {:type :all}
+    (mdb.worktree/with-all-worktrees-scope
       (t2/with-transaction [_conn]
         (letfn [(encrypt-legacy-values! [location legacy? encrypt-row! rows]
                   (reduce (fn [handled? row]
@@ -386,7 +386,7 @@
   (let [encrypt-str-fn     (if encrypting? #(encryption/maybe-encrypt % {:secret-key to-key}) identity)
         encrypt-bytes-fn   (if encrypting? #(encryption/maybe-encrypt-bytes % {:secret-key to-key}) identity)
         encrypt-setting-fn (if encrypting? (encrypt-setting to-key) (fn [s _setting-key] s))]
-    (mdb.worktree/with-worktree-scope {:type :all}
+    (mdb.worktree/with-all-worktrees-scope
       (t2/with-transaction [_conn {:datasource data-source}]
         (let [check-status (encryption-check-status)]
           (when (= check-status :invalid)

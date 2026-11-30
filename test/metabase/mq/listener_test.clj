@@ -125,19 +125,19 @@
 
 (mq/def-queue! :queue/listener-worktree-test {:transactional :try})
 (mq/def-listener! :queue/listener-worktree-test [messages]
-  (swap! worktree-scopes into (map (fn [message] [message (mdb/worktree-scope)])) messages))
+  (swap! worktree-scopes into (map (fn [message] [message (mdb/worktree-id)])) messages))
 
 (deftest listener-runs-in-worktree-of-publisher-test
   (worktree.tu/with-worktree [worktree-id]
     (reset! worktree-scopes [])
     (mq.tu/with-test-mq [ctx]
-      (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+      (mdb/with-worktree-scope worktree-id
         (mq/with-queue :queue/listener-worktree-test [q]
           (mq/put q "from worktree")))
-      (mdb/with-worktree-scope {:type :all}
+      (mdb/with-all-worktrees-scope
         (mq/with-queue :queue/listener-worktree-test [q]
           (mq/put q "from every worktree")))
       (mq.tu/eventually! ctx #(= 2 (count @worktree-scopes)) 5000)
-      (is (= #{["from worktree" (mdb/worktree-id->scope worktree-id)]
-               ["from every worktree" mdb/default-worktree-scope]}
+      (is (= #{["from worktree" worktree-id]
+               ["from every worktree" mdb/default-worktree-id]}
              (set @worktree-scopes))))))

@@ -701,6 +701,6 @@
 (deftest refresh-job-runs-in-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
     (let [scopes (atom #{})]
-      (mt/with-dynamic-fn-redefs [task.cache/select-ready-to-run (fn [& _] (swap! scopes conj (mdb/worktree-scope)) [])]
+      (mt/with-dynamic-fn-redefs [task.cache/select-ready-to-run (fn [& _] (swap! scopes conj (mdb/worktree-id)) [])]
         (task.tu/execute-job! (Cache.)))
-      (is (= #{mdb/default-worktree-scope (mdb/worktree-id->scope worktree-id)} @scopes)))))
+      (is (= #{mdb/default-worktree-id worktree-id} @scopes)))))

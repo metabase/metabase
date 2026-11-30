@@ -599,7 +599,7 @@
 (deftest job-scheduled-in-worktree-runs-in-default-worktree-test
   (mt/with-temp-scheduler!
     (.clear scope-job-scopes)
-    (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
+    (mdb/with-worktree-scope 42
       (task/schedule-task! (scope-job) (immediate-scope-trigger)))
     (is (= mdb/default-worktree-scope (next-scope-job-scope)))
     (task/delete-task! scope-job-key scope-trigger-key)))
@@ -610,20 +610,20 @@
   {:saved-class    "metabase.task_test.EachScopeJob"
    :worktree-scope :each}
   [_]
-  (swap! each-scope-job-scopes conj (mdb/worktree-scope)))
+  (swap! each-scope-job-scopes conj (mdb/worktree-id)))
 
 (deftest each-worktree-job-runs-in-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
     (worktree.tu/with-worktree [other-worktree-id]
       (reset! each-scope-job-scopes [])
-      (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+      (mdb/with-worktree-scope worktree-id
         (task.tu/execute-job! (EachScopeJob.)))
       (let [scopes @each-scope-job-scopes]
         (testing "job runs in default worktree first"
-          (is (= mdb/default-worktree-scope (first scopes))))
+          (is (= mdb/default-worktree-id (first scopes))))
         (testing "job runs once in each worktree, whatever worktree its thread works in"
-          (is (= 1 (count (filter #{(mdb/worktree-id->scope worktree-id)} scopes))))
-          (is (= 1 (count (filter #{(mdb/worktree-id->scope other-worktree-id)} scopes))))
+          (is (= 1 (count (filter #{worktree-id} scopes))))
+          (is (= 1 (count (filter #{other-worktree-id} scopes))))
           (is (= (count scopes) (count (distinct scopes)))))))))
 
 (deftest each-worktree-job-runs-in-every-worktree-when-one-throws-test
@@ -632,7 +632,7 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"default worktree failed"
                             (task.impl/run-in-each-worktree
                              (fn []
-                               (swap! scopes conj (mdb/worktree-scope))
-                               (when (= mdb/default-worktree-scope (mdb/worktree-scope))
+                               (swap! scopes conj (mdb/worktree-id))
+                               (when (= mdb/default-worktree-id (mdb/worktree-id))
                                  (throw (ex-info "default worktree failed" {})))))))
-      (is (some #{(mdb/worktree-id->scope worktree-id)} @scopes)))))
+      (is (some #{worktree-id} @scopes)))))

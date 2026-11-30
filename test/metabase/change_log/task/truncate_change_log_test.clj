@@ -33,7 +33,7 @@
     (mt/with-model-cleanup [:model/ChangeLog]
       (let [old-row     (fn [] (t2/insert-returning-pk! :model/ChangeLog {:table_name "test_table" :row_id 1 :action "update"
                                                                           :created_at (t/minus (t/offset-date-time) (t/days 31))}))
-            in-worktree #(mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id) (%))
+            in-worktree #(mdb/with-worktree-scope worktree-id (%))
             main-id     (old-row)
             worktree-id (in-worktree old-row)]
         (task.tu/execute-job! (TruncateChangeLog.))

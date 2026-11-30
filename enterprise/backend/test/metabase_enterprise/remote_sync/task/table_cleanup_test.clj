@@ -26,7 +26,7 @@
   (worktree.tu/with-worktree [worktree-id]
     (mt/with-model-cleanup [:model/RemoteSyncTask]
       (let [tasks!      #(vector (insert-task! 60 nil) (insert-task! 50 "0000000000000000000000000000000000000001"))
-            in-worktree #(mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id) (%))
+            in-worktree #(mdb/with-worktree-scope worktree-id (%))
             [main-old main-synced]         (tasks!)
             [worktree-old worktree-synced] (in-worktree tasks!)]
         (task.tu/execute-job! (RemoteSyncTableCleanup.))

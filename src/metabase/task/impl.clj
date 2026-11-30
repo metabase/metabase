@@ -560,7 +560,7 @@
   (when-let [e (->> (into [mdb/default-worktree-id] (map :id) (remote-sync/non-default-worktrees))
                     (mapv (fn [worktree-id]
                             (try
-                              (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+                              (mdb/with-worktree-scope worktree-id
                                 (thunk))
                               nil
                               (catch Throwable e
@@ -576,7 +576,7 @@
      (tracing/with-span :tasks (str "task." (quote ~type-name)) {:task/name (str (quote ~type-name))}
        ~(if (= :each worktree-scope)
           `(run-in-each-worktree (fn [] ~@body))
-          `(mdb/with-worktree-scope mdb/default-worktree-scope
+          `(mdb/with-default-worktree-scope
              ~@body)))))
 
 (defmacro defjob

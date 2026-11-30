@@ -187,12 +187,12 @@
 
 (deftest collects-blobs-of-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
-    (let [[live orphan] (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+    (let [[live orphan] (mdb/with-worktree-scope worktree-id
                           (let [{:keys [query-id]} (exploration-with-query!)
                                 live               (blob!)]
                             (t2/insert! :model/ExplorationQueryResult {:exploration_query_id query-id :stored_result_id live})
                             [live (blob!)]))
-          exists?       (fn [id] (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+          exists?       (fn [id] (mdb/with-worktree-scope worktree-id
                                    (t2/exists? :model/StoredResult :id id)))]
       (task.tu/execute-job! (CollectOrphanedExplorationResults.))
       (testing "blob worktree exploration reaches is kept"

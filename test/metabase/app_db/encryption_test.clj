@@ -77,11 +77,11 @@
         (mt/with-dynamic-fn-redefs [mdb.db/reducible-column-values (fn [& _] (swap! scopes conj (mdb/worktree-scope)) [])]
           (testing "startup encryption of plaintext columns run from main app reads every worktree"
             (reset! scopes #{})
-            (mdb/with-worktree-scope mdb/default-worktree-scope
+            (mdb/with-default-worktree-scope
               (mdb/encrypt-plaintext-columns!))
             (is (= #{{:type :all}} @scopes)))
           (testing "key rotation run from main app reads every worktree"
             (reset! scopes #{})
-            (mdb/with-worktree-scope mdb/default-worktree-scope
+            (mdb/with-default-worktree-scope
               (mdb.encryption/encrypt-db (mdb/db-type) (mdb/data-source) "ABCDEFGH12345679"))
             (is (= #{{:type :all}} @scopes))))))))

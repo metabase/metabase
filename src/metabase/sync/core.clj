@@ -22,56 +22,52 @@
 (mu/defn analyze-db!
   "Perform in-depth analysis on the data for all Tables in the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (analyze/analyze-db! database-id)))
 
 (mu/defn reset-data-sensitivity!
   "Clear every classifier-written `data_sensitivity` in the Database with `database-id` so the next scan recomputes
   them."
   [database-id :- ::lib.schema.id/database]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (data-sensitivity/reset-data-sensitivity! database-id)))
 
 (mu/defn scan-data-sensitivity!
   "Scan the Database with `database-id` for data sensitivity regardless of the setting, with `options`."
   [database-id   :- ::lib.schema.id/database
    & {:as options} :- ::sync.schema/scan-data-sensitivity-options]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (data-sensitivity/scan-data-sensitivity! database-id options)))
 
 (mu/defn sync-fields-grouped-by-table!
   "Sync FieldValues for `fields`, grouping by `:table_id`."
   [fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync.field-values/sync-fields-grouped-by-table! fields)))
 
 (mu/defn update-field-values!
   "Update the advanced FieldValues for the Tables in the Database with `database-id` (as needed)."
   [database-id :- ::lib.schema.id/database]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync.field-values/update-field-values! database-id)))
 
 (mu/defn update-field-values-for-on-demand-dbs!
   "Update the FieldValues for any Fields with `field-ids` if the Field should have FieldValues and it belongs to a
   Database that is set to do 'On-Demand' syncing."
   [field-ids :- [:set ::lib.schema.id/field]]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync.field-values/update-field-values-for-on-demand-dbs! field-ids)))
 
 (mu/defn update-field-values-for-table!
-  "Update the FieldValues for all Fields (as needed) for `table`, of `database`."
-  ([table :- ::warehouse-schema.schema/table]
-   (mdb/with-worktree-scope mdb/default-worktree-scope
-     (sync.field-values/update-field-values-for-table! table)))
-  ([database :- ::lib.schema.metadata/database
-    table    :- ::warehouse-schema.schema/table]
-   (mdb/with-worktree-scope mdb/default-worktree-scope
-     (sync.field-values/update-field-values-for-table! database table))))
+  "Update the FieldValues for all Fields (as needed) for `table`."
+  [table :- ::warehouse-schema.schema/table]
+  (mdb/with-default-worktree-scope
+    (sync.field-values/update-field-values-for-table! table)))
 
 (mu/defn refingerprint-field!
   "Refingerprint a field, usually after its type changes."
   [field :- ::warehouse-schema.schema/field]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync.sync/refingerprint-field! field)))
 
 (mu/defn start-initial-sync!
@@ -79,61 +75,52 @@
   connected when `previous-database` was a stub."
   [database          :- ::warehouses.schema/database
    previous-database :- [:maybe ::warehouses.schema/database]]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync.sync/start-initial-sync! database previous-database)))
 
 (mu/defn sync-database!
   "Perform all the different sync operations synchronously for the Database with `database-id`, with `options`."
   ([database-id :- ::lib.schema.id/database]
-   (mdb/with-worktree-scope mdb/default-worktree-scope
+   (mdb/with-default-worktree-scope
      (sync.sync/sync-database! database-id)))
   ([database-id :- ::lib.schema.id/database
     options     :- ::sync.schema/sync-database-options]
-   (mdb/with-worktree-scope mdb/default-worktree-scope
+   (mdb/with-default-worktree-scope
      (sync.sync/sync-database! database-id options))))
 
 (mu/defn sync-table!
   "Perform all the different sync operations synchronously for a given `table`."
   [table :- ::warehouse-schema.schema/table]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync.sync/sync-table! table)))
 
 (mu/defn sync-tables-in-background!
   "Syncs `tables` on a background thread, Database by Database, skipping the Databases it cannot connect to."
   [tables :- [:maybe [:sequential ::warehouse-schema.schema/table]]]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync.sync/sync-tables-in-background! tables)))
 
 (mu/defn sync-db-metadata!
   "Sync the metadata for the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync-metadata/sync-db-metadata! database-id)))
 
 (mu/defn sync-fields-for-table!
-  "Sync the Fields of `table` into the application database, from `database` and `remap-table`."
-  ([table :- ::warehouse-schema.schema/table]
-   (mdb/with-worktree-scope mdb/default-worktree-scope
-     (sync-metadata.fields/sync-fields-for-table! table)))
-  ([database :- ::lib.schema.metadata/database
-    table    :- ::warehouse-schema.schema/table]
-   (mdb/with-worktree-scope mdb/default-worktree-scope
-     (sync-metadata.fields/sync-fields-for-table! database table)))
-  ([database    :- ::lib.schema.metadata/database
-    table       :- ::warehouse-schema.schema/table
-    remap-table :- ifn?]
-   (mdb/with-worktree-scope mdb/default-worktree-scope
-     (sync-metadata.fields/sync-fields-for-table! database table remap-table))))
+  "Sync the Fields of `table` into the application database."
+  [table :- ::warehouse-schema.schema/table]
+  (mdb/with-default-worktree-scope
+    (sync-metadata.fields/sync-fields-for-table! table)))
 
 (mu/defn create-table!
   "Creates a new table in the database, ready to be synced."
   [database :- ::lib.schema.metadata/database
    table    :- ::sync.schema/table-metadata]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (sync-metadata.tables/create-table! database table)))
 
 (mu/defn schedule-database-sync!
   "Request a sync and analysis of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (mdb/with-worktree-scope mdb/default-worktree-scope
+  (mdb/with-default-worktree-scope
     (task.sync-database/schedule-database-sync! database-id)))

@@ -141,8 +141,8 @@
     (doseq [job [(BackfillDependencies.) (DependencyEntityCheck.) (UpdateResultMetadata.)]]
       (testing (.getName (class job))
         (let [scopes (atom #{})]
-          (mt/with-dynamic-fn-redefs [task.util/run-and-reschedule! (fn [& _] (swap! scopes conj (mdb/worktree-scope)))]
-            (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+          (mt/with-dynamic-fn-redefs [task.util/run-and-reschedule! (fn [& _] (swap! scopes conj (mdb/worktree-id)))]
+            (mdb/with-worktree-scope worktree-id
               (task.tu/execute-job! job)))
-          (is (contains? @scopes mdb/default-worktree-scope))
-          (is (contains? @scopes (mdb/worktree-id->scope worktree-id))))))))
+          (is (contains? @scopes mdb/default-worktree-id))
+          (is (contains? @scopes worktree-id)))))))

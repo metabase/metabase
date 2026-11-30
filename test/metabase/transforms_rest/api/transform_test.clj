@@ -2559,7 +2559,7 @@
     (worktree.tu/with-worktree [worktree-id]
       (mt/with-additional-premium-features #{:transforms-basic}
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+          (mdb/with-worktree-scope worktree-id
             (mt/with-temp [:model/Transform {transform-id :id} {}]
               (let [opts (worktree.tu/worktree-request-options worktree-id)]
                 (testing "worktree transform is read and cannot be run"

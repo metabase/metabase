@@ -17,7 +17,7 @@
           record! (fn [& _] (swap! scopes conj (mdb/worktree-scope)) nil)]
       (mt/with-dynamic-fn-redefs [sync.sync/sync-table!                                 record!
                                   sync.field-values/update-field-values-for-on-demand-dbs! record!]
-        (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+        (mdb/with-worktree-scope worktree-id
           (sync/sync-table! (t2/select-one :model/Table :id (mt/id :venues)))
           (sync/update-field-values-for-on-demand-dbs! #{(mt/id :venues :name)})))
       (is (= [mdb/default-worktree-scope mdb/default-worktree-scope] @scopes)))))

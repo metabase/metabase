@@ -95,9 +95,9 @@
         (mt/with-temp-env-var-value! [mb-audit-max-retention-days 30]
           (let [old-execution (merge (query-execution-defaults) {:started_at (t/minus (t/offset-date-time) (t/years 1))})]
             (mt/with-temp [:model/QueryExecution {main-id :id} old-execution]
-              (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+              (mdb/with-worktree-scope worktree-id
                 (mt/with-temp [:model/QueryExecution {worktree-execution-id :id} old-execution]
-                  (mdb/with-worktree-scope mdb/default-worktree-scope
+                  (mdb/with-default-worktree-scope
                     (task.tu/execute-job! (TruncateAuditTables.))
                     (testing "old row of main app is deleted"
                       (is (not (t2/exists? :model/QueryExecution :id main-id)))))

@@ -673,7 +673,7 @@
 
 (deftest notifications-are-not-created-in-worktree-test
   (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+    (mdb/with-worktree-scope worktree-id
       (doseq [notification [(assoc default-system-event-notification :subscriptions [default-user-invited-subscription])
                             {:payload_type :notification/testing :subscriptions [] :handlers []}]]
         (testing (:payload_type notification)

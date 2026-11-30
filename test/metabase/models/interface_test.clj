@@ -404,7 +404,7 @@
 (defn- stored-worktree-id
   "The `worktree_id` stored for the Timeline with `timeline-id`, read across every worktree."
   [timeline-id]
-  (mdb/with-worktree-scope {:type :all}
+  (mdb/with-all-worktrees-scope
     (t2/select-one-fn :worktree_id :timeline :id timeline-id)))
 
 (defn- do-with-test-worktree!
@@ -419,8 +419,8 @@
 (defn- create-timeline!
   "The id of a Timeline named `timeline-name` created through its write function in `scope`."
   [scope timeline-name]
-  (mdb/with-worktree-scope scope
-    (:id (first (timeline/create-timelines! [{:name timeline-name :creator_id (mt/user->id :rasta)}])))))
+  (mdb/do-with-worktree-scope scope (fn []
+                                      (:id (first (timeline/create-timelines! [{:name timeline-name :creator_id (mt/user->id :rasta)}]))))))
 
 (deftest insert-sets-worktree-id-from-scope-test
   (do-with-test-worktree!
@@ -433,7 +433,7 @@
            (try
              (is (= expected (stored-worktree-id timeline-id)))
              (finally
-               (mdb/with-worktree-scope {:type :all}
+               (mdb/with-all-worktrees-scope
                  (t2/delete! :timeline :id timeline-id))))))))))
 
 (deftest update-refuses-worktree-id-change-test
@@ -447,5 +447,5 @@
          (testing "stored worktree_id is unchanged"
            (is (= mdb/default-worktree-id (stored-worktree-id timeline-id))))
          (finally
-           (mdb/with-worktree-scope {:type :all}
+           (mdb/with-all-worktrees-scope
              (t2/delete! :timeline :id timeline-id))))))))

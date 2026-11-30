@@ -525,9 +525,9 @@
           (testing "created worktree checks out branch"
             (is (=? {:branch "main" :creator {:id (mt/user->id :crowberto)} :users []} worktree)))
           (testing "created worktree has built-in rows"
-            (mdb/with-worktree-scope {:type :worktree :worktree-id (:id worktree)}
+            (mdb/with-worktree-scope (:id worktree)
               (is (t2/exists? :model/Collection :entity_id "trashtrashtrashtrasht"))
-              (is (= (mdb/with-worktree-scope mdb/default-worktree-scope
+              (is (= (mdb/with-default-worktree-scope
                        (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))
                      (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
 
@@ -573,12 +573,12 @@
   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
                  :model/Collection         {main-collection-id :id} {}
                  :model/Card               {main-card-id :id}       {:collection_id main-collection-id}]
-    (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+    (mdb/with-worktree-scope worktree-id
       (mt/with-temp [:model/Collection {collection-id :id} {}
                      :model/Card       {card-id :id}       {:collection_id collection-id}]
         (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
         (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
-        (mdb/with-worktree-scope {:type :all}
+        (mdb/with-all-worktrees-scope
           (testing "deleted worktree is gone with its content and checkouts"
             (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
             (is (not (t2/exists? :model/Card :id card-id)))
@@ -591,7 +591,7 @@
 (defn- worktree-card
   "The copy of `card` in the worktree with `worktree-id`."
   [worktree-id card]
-  (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+  (mdb/with-worktree-scope worktree-id
     (t2/select-one :model/Card :entity_id (:entity_id card))))
 
 (defn- entity-file!

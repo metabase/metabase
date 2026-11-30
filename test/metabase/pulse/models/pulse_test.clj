@@ -947,7 +947,7 @@
 
 (deftest pulses-are-not-created-in-worktree-test
   (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+    (mdb/with-worktree-scope worktree-id
       (is (thrown-with-msg? clojure.lang.ExceptionInfo
                             #"Subscriptions and alerts can only be created in the default worktree"
                             (models.pulse/create-pulses! [{:name          "Worktree pulse"

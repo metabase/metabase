@@ -420,7 +420,7 @@
 
 (deftest worktree-ignores-model-persistence-test
   (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+    (mdb/with-worktree-scope worktree-id
       (mt/with-temp [:model/Card model {:type :model}]
         (is (nil? (persisted-info/turn-on-model! (mt/user->id :crowberto) model)))
         (persisted-info/turn-on-models! (mt/user->id :crowberto) [model])

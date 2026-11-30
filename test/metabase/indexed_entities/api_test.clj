@@ -134,7 +134,7 @@
   (worktree.tu/with-worktree [worktree-id]
     (let [mp    (mt/metadata-provider)
           query (lib/query mp (lib.metadata/table mp (mt/id :products)))]
-      (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+      (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Card model (assoc (mt/card-with-source-metadata-for-query query)
                                                 :type :model
                                                 :name "model index worktree test")]

@@ -27,9 +27,9 @@
 (deftest timeout-job-sweeps-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
     (mt/with-temp [:model/ReplacementRun {main-run-id :id} stale-run]
-      (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+      (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/ReplacementRun {worktree-run-id :id} stale-run]
-          (mdb/with-worktree-scope mdb/default-worktree-scope
+          (mdb/with-default-worktree-scope
             (task.tu/execute-job! (TimeoutReplacementRuns.))
             (testing "stale run of main app times out"
               (is (= :timeout (t2/select-one-fn :status :model/ReplacementRun :id main-run-id)))))
