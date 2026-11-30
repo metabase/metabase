@@ -37,7 +37,7 @@
      ["main" "0002_add_toucans"]]]])
 
 (deftest crufty-tables-test
-  (testing "south_migrationhistory, being a CRUFTY table, should still be synced, but marked as such"
+  (testing "south_migrationhistory, being a CRUFTY table, should still be synced, but hidden"
     (mt/dataset metabase.sync.sync-metadata.tables-test/db-with-a-crufty-table
       (is (= #{{:name "SOUTH_MIGRATIONHISTORY" :data_layer :hidden :initial_sync_status "complete"}
                {:name "ACQUIRED_TOUCANS"       :data_layer :internal :initial_sync_status "complete"}}
@@ -107,7 +107,7 @@
   `(do ~@body ~@body))
 
 (deftest auto-cruft-all-tables-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables [".*"]}}]
       (run-twice
@@ -119,16 +119,16 @@
                                 (u/the-id db))))))))
 
 (deftest cruft-does-not-happen-during-update-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables [".*"]}}]
       (let [->tables-info #(t2/select-fn-set (juxt :name :data_layer) :model/Table :db_id (u/the-id db))]
         (sync-metadata/sync-db-metadata! (:id db))
-        (testing "Observe: the tables are marked as crufty"
+        (testing "Observe: the tables are hidden"
           (is (= #{["employees" :hidden] ["transactions" :hidden]} (->tables-info))))
         ;; make employees visible:
         (t2/update! :model/Table :db_id (u/the-id db) :name "employees" {:data_layer :internal})
-        (testing "Observe: employees is visible, but transactions is still crufty"
+        (testing "Observe: employees is visible, but transactions is still hidden"
           (is (= #{["employees" :internal] ["transactions" :hidden]} (->tables-info))))
         (sync-metadata/sync-db-metadata! (:id db))
         (testing "tables are unchanged after sync"
@@ -150,7 +150,7 @@
             (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-employee-table-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["employees"]}}]
       (try
@@ -164,7 +164,7 @@
             (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-tables-with-an-l-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["l"]}}]
       (try
@@ -178,7 +178,7 @@
             (database/delete-databases! [(:id db)])))))))
 
 (deftest auto-cruft-tables-with-an-l-or-a-y-test
-  (testing "Make sure a db's settings.auto-cruft-tables actually mark tables as crufty"
+  (testing "Make sure a db's settings.auto-cruft-tables actually hide tables"
     (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
                                        :settings {:auto-cruft-tables ["l" "y"]}}]
       (try

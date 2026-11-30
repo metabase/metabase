@@ -65,7 +65,8 @@
   #{:final :internal :hidden})
 
 (defn visibility-type->data-layer
-  "The data_layer of a Table with `visibility-type`: :hidden for any hidden type, else :internal."
+  "The data_layer of a Table with `visibility-type`: :hidden for :hidden, :technical, :cruft and the Field types
+  :retired and :sensitive, else :internal."
   [visibility-type]
   (if (contains? #{:hidden :retired :sensitive :technical :cruft} visibility-type)
     :hidden
@@ -184,11 +185,11 @@
              (not= (keyword (:data_layer changes)) (keyword (:data_layer original)))
              (not= (some? (:visibility_type changes))
                    (= (keyword (:data_layer changes)) :hidden)))
-    (throw (ex-info (tru "visibility_type and data_layer must agree: data_layer is hidden exactly when visibility_type is set")
+    (throw (ex-info (tru "visibility_type and data_layer must agree: data_layer is hidden exactly when visibility_type is not null")
                     {:status-code 400}))))
 
 (defn- visibility-changes
-  "The other half of the `visibility_type`/`data_layer` pair, derived when `changes` changes one half of `original`."
+  "The other half of the `visibility_type`/`data_layer` pair, derived when `changes` changes exactly one half of `original`."
   [{:keys [visibility_type data_layer] :as changes} original]
   (let [changed? (fn [k] (and (contains? changes k) (not= (keyword (k changes)) (keyword (k original)))))]
     (cond

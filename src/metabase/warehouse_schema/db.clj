@@ -841,8 +841,8 @@
   (t2/select :model/Table :db_id database-id :active true))
 
 (defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order, without Tables
-  whose `data_layer` is hidden unless `include-hidden?`."
+  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
+  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
   [database-id include-hidden?]
   (let [clauses (cond-> []
                   (not include-hidden?) (conj [:not= :data_layer "hidden"]))]

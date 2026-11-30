@@ -283,7 +283,7 @@
 
 (mu/defn- table-metadata-changes
   "The changes to make to the table metadata if it has changed, as a pair of `metabase-table` and its changes, or nil
-  when nothing changes, without writing them; it writes `data_layer` only to hide a Table."
+  when nothing changes, without writing them. The changes hold `data_layer` only when they hide the Table."
   [table-metadata :- i/DatabaseMetadataTable
    metabase-table :- (ms/InstanceOf :model/Table)
    metabase-database :- i/DatabaseInstance]
