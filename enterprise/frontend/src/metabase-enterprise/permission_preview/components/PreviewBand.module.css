@@ -1,0 +1,31 @@
+.band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--mantine-spacing-md);
+  row-gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg);
+  background-color: var(--mb-color-feedback-warning);
+  border-radius: var(--mantine-radius-md);
+}
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--mantine-spacing-md);
+  row-gap: var(--mantine-spacing-sm);
+
+  /* The height of the controls, so a wrapped band is 8 + 32 + 8 + 32 + 8. */
+  min-height: 2rem;
+}
+
+/* The controls take the room that is left, and drop to a row of their own when
+   they would get narrower than 26rem. */
+.controls {
+  display: flex;
+  align-items: flex-start;
+  flex: 1000 1 26rem;
+  gap: var(--mantine-spacing-md);
+  min-width: 0;
+}

@@ -7,6 +7,7 @@ type InternalSdkConfig = {
   isMcpApp: boolean;
   isDataApp: boolean;
   isDataAppDev: boolean;
+  isPermissionPreview: boolean;
   metabaseClientRequestHeader:
     | "embedding-sdk-react"
     | "embedding-simple"
@@ -42,6 +43,12 @@ export const EMBEDDING_SDK_CONFIG: InternalSdkConfig = {
    * recorded as the "data-app-preview" embedding client.
    **/
   isDataAppDev: false,
+
+  /**
+   * Whether we are in the frame of the Preview access page, which shows an
+   * item as another person with the Embedding SDK.
+   **/
+  isPermissionPreview: false,
 
   /**
    * Which X-Metabase-Client header to use for requests to the Metabase instance?
@@ -99,3 +106,9 @@ export const isDataApp = () => EMBEDDING_SDK_CONFIG.isDataApp;
  * Whether we are in the Data App context.
  */
 export const isDataAppDev = () => EMBEDDING_SDK_CONFIG.isDataAppDev;
+
+/**
+ * Whether we are in the frame of the Preview access page.
+ */
+export const isEmbeddingPermissionPreview = () =>
+  EMBEDDING_SDK_CONFIG.isPermissionPreview;

@@ -1,0 +1,22 @@
+/* `:not([data-css-specificity-hack])` beats the tree node's own color rules whatever the stylesheet order, as the admin permissions tree does (AdminTreeNode.module.css) */
+.row:not([data-css-specificity-hack="🦑"]) {
+  color: var(--mb-color-text-secondary);
+}
+
+.row:not([data-css-specificity-hack="🦑"]):hover {
+  background-color: var(--mb-color-navbar-admin-secondary);
+}
+
+.selected:not([data-css-specificity-hack="🦑"]),
+.selected:not([data-css-specificity-hack="🦑"]):hover {
+  color: var(--mb-color-core-white_constant);
+  background-color: var(--mb-color-navbar-admin);
+}
+
+.name {
+  color: var(--mb-color-text-primary);
+}
+
+.selected .name {
+  color: inherit;
+}
