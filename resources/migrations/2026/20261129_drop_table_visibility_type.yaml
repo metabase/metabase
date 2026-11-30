@@ -1,6 +1,8 @@
-## metabase_table.data_layer alone says whether a Table is hidden, so visibility_type goes from metabase_table, and
-## visibility_type and visibility_type_set from metabase_table_user_settings. The two views that read the column come
-## first: v_tables of Usage analytics keeps a visibility_type made from data_layer, and v_worktree_table leaves it out.
+## metabase_table.data_layer alone says whether a Table is hidden, so visibility_type is dropped from metabase_table,
+## and visibility_type and visibility_type_set from metabase_table_user_settings, after the settings rows that only
+## visibility_type marked are rewritten to data_layer. The two views that read the column come first: v_tables of
+## Usage analytics keeps a visibility_type made from data_layer, which is 'hidden' or NULL, and v_worktree_table
+## leaves it out.
 
 databaseChangeLog:
   - changeSet:
@@ -49,7 +51,7 @@ databaseChangeLog:
   - changeSet:
       id: y3m7qp
       author: ranquild
-      comment: Mark data_layer as set by the user for every Table that the user hid, or made visible without setting data_layer
+      comment: Record each user-set visibility_type as a user-set data_layer, hidden (over any data_layer the user set) where the user hid the Table, else the Table's data_layer when the user set none
       changes:
         - sql:
             sql: >-

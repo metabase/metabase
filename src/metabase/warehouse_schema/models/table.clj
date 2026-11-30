@@ -621,6 +621,15 @@
            :transform_target]
    :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
 
+(defn- loaded-entities
+  "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
+  `visibility_type`, the only place such an export says that a cruft Table is hidden."
+  [entities]
+  (mapv (fn [entity]
+          (cond-> (dissoc entity :visibility_type)
+            (some? (:visibility_type entity)) (assoc :data_layer "hidden")))
+        entities))
+
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
    :identity            [:db_id :schema :name]
@@ -637,6 +646,7 @@
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
    :storage-paths       storage-paths
+   :loaded-entities     loaded-entities
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)
    :delete!             delete-tables!
