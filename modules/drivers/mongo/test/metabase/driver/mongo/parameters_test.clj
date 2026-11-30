@@ -649,3 +649,13 @@
                                                    :widget-type :date/single
                                                    :default "2019-04-02"}}})]
         (is (seq (-> query qp/process-query mt/rows)))))))
+
+(deftest ^:parallel field-filter-object-id-invalid-test
+  (testing "text that is not an ObjectId is substituted as a string instead of throwing"
+    (is (= "abc"
+           (-> (substitute {"id" (field-filter "_id" :type/MongoBSONID :id "abc")}
+                           ["[{$match: " (lib/parsed-param "id") "}]"])
+               mongo.qp/parse-query-string
+               first
+               (get "$match")
+               (get "_id"))))))

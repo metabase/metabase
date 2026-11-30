@@ -59,7 +59,8 @@
     (instance? Temporal x)
     (format "ISODate(\"%s\")" (u.date/format x))
 
-    (isa? base-type :type/MongoBSONID)
+    (and (isa? base-type :type/MongoBSONID)
+         (ObjectId/isValid (str x)))
     (format "ObjectId(\"%s\")" (ObjectId. (str x)))
 
     ;; for everything else, splice it in as its string representation
