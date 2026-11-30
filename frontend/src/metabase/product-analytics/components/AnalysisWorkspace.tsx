@@ -1,5 +1,5 @@
 import { useDisclosure } from "@mantine/hooks";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
@@ -14,9 +14,7 @@ import {
   getAnalysisSettingWidgets,
 } from "../analyses/config";
 import type { AnalysisSettingsByKind } from "../analyses/types";
-import { getSettingsChanges } from "../drills/drill";
 import { getDrillMode } from "../drills/drill-mode";
-import { getClickedActorsLabel } from "../drills/labels";
 import { useAnalysis } from "../use-analysis";
 import { useStoredSettings } from "../use-stored-settings";
 
@@ -24,6 +22,7 @@ import { AnalysisResult } from "./AnalysisResult";
 import { AnalysisTitle } from "./AnalysisTitle";
 import { AnalysisToolbar } from "./AnalysisToolbar";
 import S from "./AnalysisWorkspace.module.css";
+import { DrillModal } from "./DrillModal";
 import { FilterPills } from "./FilterPills";
 import { SetupPanel } from "./SetupPanel";
 import { TableNotSetUp } from "./TableNotSetUp";
@@ -59,51 +58,28 @@ export const AnalysisWorkspace = ({
   const [isSetupOpen, { close: closeSetup, toggle: toggleSetup }] =
     useDisclosure(true);
   const metadataProvider = useMetadataProvider(eventTable?.db_id ?? null);
-  const { storedSettings, onChangeSettings: onChangeStoredSettings } =
-    useStoredSettings<Settings>();
+  const { storedSettings, onChangeSettings } = useStoredSettings<Settings>();
   const {
     settings,
     baseQuery,
-    analysis,
+    title,
+    display,
+    vizSettings,
     query,
+    drill,
     rawSeries,
     isRunning,
     error: analysisError,
   } = useAnalysis({ kind, table: eventTable, storedSettings });
   const config = getAnalysisConfig(kind);
 
-  const onChangeSettings = useCallback(
-    (changes: Partial<Settings>) => {
-      const settingsChanges =
-        settings !== undefined
-          ? getSettingsChanges(settings, changes)
-          : changes;
-      if (settingsChanges !== null) {
-        onChangeStoredSettings(settingsChanges);
-      }
-    },
-    [settings, onChangeStoredSettings],
-  );
-
-  const drill = settings?.drill ?? null;
-  const drillLabel =
-    settings !== undefined && drill !== null
-      ? (config.describeDrill(settings, drill) ??
-        getClickedActorsLabel(settings.counting))
-      : undefined;
-
   const mode = useMemo(
     () =>
-      settings !== undefined && settings.drill === null
-        ? getDrillMode({
-            counting: settings.counting,
-            describeDrill: (clickedDrill) =>
-              config.describeDrill(settings, clickedDrill),
-            onDrill: (clickedDrill) =>
-              onChangeSettings({ drill: clickedDrill }),
-          })
-        : undefined,
-    [config, settings, onChangeSettings],
+      getDrillMode({
+        isDrillValid: config.isDrillValid,
+        onDrill: (clickedDrill) => onChangeSettings({ drill: clickedDrill }),
+      }),
+    [config, onChangeSettings],
   );
 
   const settingWidgets = useMemo(
@@ -156,7 +132,8 @@ export const AnalysisWorkspace = ({
           isTablePickerInitiallyOpened={tableId === undefined}
           settings={settings}
           options={config.options}
-          drillLabel={drillLabel}
+          display={display}
+          vizSettings={vizSettings}
           query={query}
           baseQuery={baseQuery}
           areFiltersExpanded={areFiltersExpanded}
@@ -194,8 +171,8 @@ export const AnalysisWorkspace = ({
               {table !== undefined &&
                 (isTableSetUp ? (
                   <AnalysisResult
-                    title={analysis?.title}
-                    display={analysis?.display}
+                    title={title}
+                    display={display}
                     rawSeries={rawSeries}
                     isRunning={isRunning}
                     error={analysisError}
@@ -207,6 +184,13 @@ export const AnalysisWorkspace = ({
             </LoadingAndErrorWrapper>
           </Paper>
         </Group>
+      )}
+      {settings?.drill != null && drill !== undefined && (
+        <DrillModal
+          title={config.describeDrill(settings, settings.drill)}
+          drill={drill}
+          onClose={() => onChangeSettings({ drill: null })}
+        />
       )}
     </Stack>
   );

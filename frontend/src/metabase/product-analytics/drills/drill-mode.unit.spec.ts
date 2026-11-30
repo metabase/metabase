@@ -4,13 +4,12 @@ import {
   isCustomClickAction,
 } from "metabase/visualizations/types";
 import type * as Lib from "metabase-lib";
+import type { FieldReference } from "metabase-types/api";
 import { createMockColumn } from "metabase-types/api/mocks";
-
-import type { Grain } from "../analyses/types";
 
 import { getDrillMode } from "./drill-mode";
 
-const PERIODS_REF: ["field", string, { "base-type": string }] = [
+const PERIODS_REF: FieldReference = [
   "field",
   "periods",
   { "base-type": "type/Integer" },
@@ -33,20 +32,14 @@ const BAR_DRILL: Lib.AnalysisDrill = {
 };
 
 type SetupOpts = {
-  counting?: Grain;
-  label?: string | null;
+  isValid?: boolean;
 };
 
-const setup = ({
-  counting = "person",
-  label = "People active on 6 days",
-}: SetupOpts = {}) => {
-  const describeDrill = jest.fn<string | null, [Lib.AnalysisDrill]>(
-    () => label,
-  );
+const setup = ({ isValid = true }: SetupOpts = {}) => {
+  const isDrillValid = jest.fn<boolean, [Lib.AnalysisDrill]>(() => isValid);
   const onDrill = jest.fn<void, [Lib.AnalysisDrill]>();
-  const mode = getDrillMode({ counting, describeDrill, onDrill });
-  return { mode, describeDrill, onDrill };
+  const mode = getDrillMode({ isDrillValid, onDrill });
+  return { mode, isDrillValid, onDrill };
 };
 
 const getTitles = (actions: ClickAction[]) =>
@@ -72,19 +65,11 @@ describe("getDrillMode", () => {
     expect(onDrill).toHaveBeenCalledWith(BAR_DRILL);
   });
 
-  it("names what the analysis counts", () => {
-    const { mode } = setup({ counting: "session" });
-
-    expect(getTitles(mode.actionsForClick(BAR_CLICK))).toEqual([
-      "See these sessions",
-    ]);
-  });
-
-  it("offers nothing for a cell the analysis can't describe", () => {
-    const { mode, describeDrill } = setup({ label: null });
+  it("offers nothing for a cell whose drill isn't valid", () => {
+    const { mode, isDrillValid } = setup({ isValid: false });
 
     expect(mode.actionsForClick(BAR_CLICK)).toEqual([]);
-    expect(describeDrill).toHaveBeenCalledWith(BAR_DRILL);
+    expect(isDrillValid).toHaveBeenCalledWith(BAR_DRILL);
   });
 
   it("offers nothing for a click that isn't on a cell", () => {

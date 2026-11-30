@@ -105,54 +105,6 @@ describe("getAnalysisState", () => {
     ).toEqual(["periods", "people"]);
   });
 
-  it("gives the planner the drill, which lists the drilled cell's people", () => {
-    const query = Lib.buildProductAnalyticsQuery(
-      setup({
-        settings: {
-          ...SETTINGS,
-          drill: {
-            type: "actors",
-            dimensions: [
-              {
-                column_ref: [
-                  "field",
-                  "periods",
-                  { "base-type": "type/Integer" },
-                ],
-                value: 6,
-              },
-            ],
-          },
-        },
-      }),
-    );
-
-    // USER_ID is an FK to PEOPLE.ID, so the drill projects the People row alongside the FK.
-    expect(
-      Lib.returnedColumns(query, -1).map(
-        (column) => Lib.displayInfo(query, -1, column).name,
-      ),
-    ).toEqual([
-      "USER_ID",
-      "periods",
-      "ADDRESS",
-      "BIRTH_DATE",
-      "CITY",
-      "CREATED_AT",
-      "EMAIL",
-      "ID",
-      "LATITUDE",
-      "LONGITUDE",
-      "NAME",
-      "PASSWORD",
-      "SOURCE",
-      "STATE",
-      "ZIP",
-    ]);
-    expect(Lib.aggregations(query, -1)).toHaveLength(0);
-    expect(Lib.filters(query, -1)).toHaveLength(1);
-  });
-
   it("filters events to the date range", () => {
     const query = Lib.buildProductAnalyticsQuery(setup());
 
@@ -239,6 +191,40 @@ describe("getAnalysisState", () => {
     ).toBe(true);
     expect(
       Lib.areLegacyQueriesEqual(buildQuery("count"), buildQuery("percent")),
+    ).toBe(false);
+  });
+
+  it("builds a query that depends on the drill", () => {
+    const getDrill = (periods: number): Lib.AnalysisDrill => ({
+      type: "actors",
+      dimensions: [
+        {
+          column_ref: ["field", "periods", { "base-type": "type/Integer" }],
+          value: periods,
+        },
+      ],
+    });
+    const buildQuery = (drill: Lib.AnalysisDrill | null) =>
+      Lib.toJsQuery(
+        Lib.buildProductAnalyticsQuery(
+          setup({ settings: { ...SETTINGS, drill } }),
+        ),
+      );
+
+    expect(
+      Lib.areLegacyQueriesEqual(
+        buildQuery(getDrill(6)),
+        buildQuery(getDrill(6)),
+      ),
+    ).toBe(true);
+    expect(
+      Lib.areLegacyQueriesEqual(buildQuery(getDrill(6)), buildQuery(null)),
+    ).toBe(false);
+    expect(
+      Lib.areLegacyQueriesEqual(
+        buildQuery(getDrill(6)),
+        buildQuery(getDrill(7)),
+      ),
     ).toBe(false);
   });
 

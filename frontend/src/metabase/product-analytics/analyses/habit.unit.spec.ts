@@ -1,6 +1,7 @@
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
+import type { RowValue } from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "../base-query";
@@ -41,17 +42,41 @@ describe("HABIT_CONFIG.getVizSettings", () => {
   });
 });
 
-describe("HABIT_CONFIG.describeDrill", () => {
-  const getDrill = (value: Lib.AnalysisDrillValue): Lib.AnalysisDrill => ({
-    type: "actors",
-    dimensions: [
-      {
-        column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-        value,
-      },
-    ],
+const getPeriodsDrill = (value: RowValue): Lib.AnalysisDrill => ({
+  type: "actors",
+  dimensions: [
+    {
+      column_ref: ["field", "periods", { "base-type": "type/Integer" }],
+      value,
+    },
+  ],
+});
+
+const PEOPLE_DRILL: Lib.AnalysisDrill = {
+  type: "actors",
+  dimensions: [
+    {
+      column_ref: ["field", "people", { "base-type": "type/Integer" }],
+      value: 6,
+    },
+  ],
+};
+
+describe("HABIT_CONFIG.isDrillValid", () => {
+  it("accepts a drill to a number of periods", () => {
+    expect(HABIT_CONFIG.isDrillValid(getPeriodsDrill(6))).toBe(true);
   });
 
+  it.each([
+    ["no number of periods", getPeriodsDrill(null)],
+    ["periods that aren't a number", getPeriodsDrill("6")],
+    ["no periods column", PEOPLE_DRILL],
+  ])("rejects a drill with %s", (_description, drill) => {
+    expect(HABIT_CONFIG.isDrillValid(drill)).toBe(false);
+  });
+});
+
+describe("HABIT_CONFIG.describeDrill", () => {
   it.each([
     { granularity: "day", periods: 1, label: "People active on 1 day" },
     { granularity: "day", periods: 6, label: "People active on 6 days" },
@@ -63,24 +88,16 @@ describe("HABIT_CONFIG.describeDrill", () => {
       expect(
         HABIT_CONFIG.describeDrill(
           { ...SETTINGS, granularity },
-          getDrill(periods),
+          getPeriodsDrill(periods),
         ),
       ).toBe(label);
     },
   );
 
-  it("can't describe a cell without a number of periods", () => {
-    expect(HABIT_CONFIG.describeDrill(SETTINGS, getDrill(null))).toBeNull();
-    expect(
-      HABIT_CONFIG.describeDrill(SETTINGS, {
-        type: "actors",
-        dimensions: [
-          {
-            column_ref: ["field", "people", { "base-type": "type/Integer" }],
-            value: 6,
-          },
-        ],
-      }),
-    ).toBeNull();
+  it("throws for a drill that isn't valid", () => {
+    expect(() =>
+      HABIT_CONFIG.describeDrill(SETTINGS, getPeriodsDrill(null)),
+    ).toThrow();
+    expect(() => HABIT_CONFIG.describeDrill(SETTINGS, PEOPLE_DRILL)).toThrow();
   });
 });

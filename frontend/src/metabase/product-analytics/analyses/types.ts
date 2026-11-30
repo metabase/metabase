@@ -37,7 +37,6 @@ export type CommonSettings = {
   date_range: string;
   counting: Grain;
   granularity: Granularity;
-  /** The clicked cell whose actors show instead of the result. */
   drill: Lib.AnalysisDrill | null;
 };
 
@@ -73,12 +72,14 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   getVizSettings: (
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
+  /** Whether the analysis can describe a drill. */
+  isDrillValid: (drill: Lib.AnalysisDrill) => boolean;
   /**
-   * What the drill's actors have in common, e.g. "People active on 6 days".
-   * `null` when it can't be described, and then the cell offers no drill.
+   * What a valid drill's actors have in common, e.g. "People active on 6 days".
+   * Throws for a drill that isn't valid.
    */
   describeDrill: (
     settings: AnalysisSettingsByKind[K],
     drill: Lib.AnalysisDrill,
-  ) => string | null;
+  ) => string;
 };

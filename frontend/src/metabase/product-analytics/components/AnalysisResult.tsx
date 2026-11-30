@@ -12,13 +12,11 @@ import type { CardDisplayType, RawSeries } from "metabase-types/api";
 import S from "./AnalysisResult.module.css";
 
 type AnalysisResultProps = {
-  /** Undefined when the analysis can't be built. */
   title: string | undefined;
   display: CardDisplayType | undefined;
   rawSeries: RawSeries | null;
   isRunning: boolean;
   error: string | undefined;
-  /** The chart's click actions. None when undefined. */
   mode?: ClickActionsMode;
 };
 

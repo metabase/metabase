@@ -1,5 +1,6 @@
 import slugg from "slugg";
 
+import { formatNativeQuery } from "metabase/databases/utils/engine";
 import * as Lib from "metabase-lib";
 import type { JsMetadata } from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -8,6 +9,7 @@ import type {
   Card,
   CardId,
   DatabaseId,
+  NativeDatasetResponse,
   NativeQuerySnippet,
   ParameterValuesConfig,
   Table,
@@ -30,6 +32,30 @@ export function getTemplateTagCardIds(query: Lib.Query): CardId[] {
 
 export function requiresNativeCollection(query: Lib.Query): boolean {
   return Lib.engine(query) === "mongo";
+}
+
+/**
+ * A native query that runs `compiled`, the compiled form of `query`. `null`
+ * when `query`'s database isn't known.
+ */
+export function getCompiledNativeQuery(
+  query: Lib.Query,
+  compiled: NativeDatasetResponse,
+  metadataProvider: Lib.MetadataProvider,
+): Lib.Query | null {
+  const databaseId = Lib.databaseID(query);
+  if (databaseId == null || Lib.databaseMetadata(query) == null) {
+    return null;
+  }
+  const nativeQuery = Lib.nativeQuery(
+    databaseId,
+    metadataProvider,
+    formatNativeQuery(compiled.query),
+  );
+  // Some engines, like Mongo, name the collection outside the query's text.
+  return compiled.collection != null
+    ? Lib.withNativeExtras(nativeQuery, { collection: compiled.collection })
+    : nativeQuery;
 }
 
 export function setNativeQueryDatabaseId(

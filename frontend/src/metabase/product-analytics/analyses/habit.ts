@@ -1,6 +1,7 @@
 import { msgid, ngettext, t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
+import type * as Lib from "metabase-lib";
 import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery } from "../base-query";
@@ -37,10 +38,19 @@ const HABIT_OPTIONS: CommonSettingsOptions = {
   granularities: ["day", "week"],
 };
 
+const getDrillPeriods = ({ dimensions }: Lib.AnalysisDrill) =>
+  dimensions.find(
+    ({ column_ref }) =>
+      Array.isArray(column_ref) && column_ref[1] === PERIODS_COLUMN,
+  )?.value;
+
+const isHabitDrillValid = (drill: Lib.AnalysisDrill) =>
+  typeof getDrillPeriods(drill) === "number";
+
 export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
   options: HABIT_OPTIONS,
   settings: {
-    ...getCommonSettings(HABIT_OPTIONS),
+    ...getCommonSettings(HABIT_OPTIONS, isHabitDrillValid),
     "habit.active": withWidgetProps("habit.active", {
       getTitle: () => t`What event counts as showing up?`,
       widget: EventDefinitionWidget,
@@ -80,13 +90,11 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       }),
     };
   },
-  describeDrill: ({ granularity }, { dimensions }) => {
-    const periods = dimensions.find(
-      ({ column_ref }) =>
-        Array.isArray(column_ref) && column_ref[1] === PERIODS_COLUMN,
-    )?.value;
+  isDrillValid: isHabitDrillValid,
+  describeDrill: ({ granularity }, drill) => {
+    const periods = getDrillPeriods(drill);
     if (typeof periods !== "number") {
-      return null;
+      throw new Error("A Habit drill needs a number of periods");
     }
     return granularity === "week"
       ? ngettext(

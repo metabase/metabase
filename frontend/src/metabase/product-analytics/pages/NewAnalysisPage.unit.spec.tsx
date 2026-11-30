@@ -4,20 +4,30 @@ import fetchMock from "fetch-mock";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
+  setupNativeDatasetEndpoint,
   setupTableEndpoints,
   setupTableQueryMetadataEndpointError,
   setupTablesEndpoints,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
+import {
+  act,
+  mockGetBoundingClientRect,
+  renderRoutes,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { deserializeCardFromUrl } from "metabase/common/utils/card";
 import { toRouteObjects } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type { Field, Table } from "metabase-types/api";
+import type { Dataset, Field, Table } from "metabase-types/api";
 import {
+  createMockColumn,
   createMockDatabase,
   createMockDataset,
   createMockField,
@@ -87,6 +97,7 @@ const createFields = (tableId: number, userIdOpts?: Partial<Field>) => [
 const SET_UP_TABLE = createMockTable({
   id: 1,
   db_id: 1,
+  db: createMockDatabase({ id: 1 }),
   schema: "public",
   name: "events",
   display_name: "Events",
@@ -163,20 +174,27 @@ const getBaseQuery = (filterValues: string[]) =>
 const getStoredSettings = (router: ReturnType<typeof setup>["router"]) =>
   decodeSettings(router?.location.hash.replace(/^#/, "") ?? "");
 
+const NATIVE_QUERY = "SELECT 'analysis'";
+
 type SetupOpts = {
   initialRoute: string;
   isAdmin?: boolean;
   tables?: Table[];
+  dataset?: Dataset;
 };
 
 const setup = ({
   initialRoute,
   isAdmin = false,
   tables = [SET_UP_TABLE, UNFINISHED_TABLE],
+  dataset = createMockDataset(),
 }: SetupOpts) => {
   setupTablesEndpoints(tables);
   setupTableEndpoints(PEOPLE_TABLE);
-  setupAdhocQueryEndpoint(createMockDataset());
+  setupAdhocQueryEndpoint(dataset);
+  // Tables only render the cells that fit their size.
+  mockGetBoundingClientRect();
+  setupNativeDatasetEndpoint({ query: NATIVE_QUERY, params: null });
   const { router } = renderRoutes(toRouteObjects(getRoutes()), {
     initialRoute,
     storeInitialState: createMockState({
@@ -614,59 +632,93 @@ describe("NewAnalysisPage", () => {
     const DRILL_LABEL = "People active on 6 days";
     const DRILLED_ROUTE = `${SET_UP_TABLE_ROUTE}#${encodeSettings({ drill: DRILL })}`;
 
-    it("runs a query for the drilled cell's people, and names the cell in the toolbar", async () => {
-      setup({ initialRoute: DRILLED_ROUTE });
+    it("lists the drilled cell's people in a modal named for the cell", async () => {
+      setup({
+        initialRoute: DRILLED_ROUTE,
+        dataset: createMockDataset({
+          data: {
+            cols: [
+              createMockColumn({ name: "user_id", display_name: "User ID" }),
+            ],
+            rows: [["user_42"]],
+          },
+        }),
+      });
+      const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
-      expect(await screen.findByText(DRILL_LABEL)).toBeInTheDocument();
-      await waitFor(() => expect(getRunRequests()).toHaveLength(1));
-      const query: unknown = await getRunRequests()[0].request?.json();
-      expect(query).toMatchObject({
-        stages: [{}, { filters: [["=", {}, ["field", {}, "periods"], 6]] }],
-      });
-      expect(query).not.toMatchObject({
-        stages: [{}, { aggregation: expect.anything() }],
-      });
+      expect(await within(dialog).findByText("user_42")).toBeInTheDocument();
     });
 
-    it("goes back to the result when the drill is removed", async () => {
-      const { router } = setup({ initialRoute: DRILLED_ROUTE });
-      await waitFor(() => expect(getRunRequests()).toHaveLength(1));
-
-      await userEvent.click(
-        await screen.findByRole("button", { name: `Remove ${DRILL_LABEL}` }),
-      );
-
-      expect(screen.queryByText(DRILL_LABEL)).not.toBeInTheDocument();
-      expect(getStoredSettings(router)).toEqual({ drill: null });
-      await waitFor(() => expect(getRunRequests()).toHaveLength(2));
-      expect(await getRunRequests()[1].request?.json()).toMatchObject({
-        stages: [{}, { aggregation: [expect.anything()] }],
+    it("says how many people it shows, and when there are more", async () => {
+      setup({
+        initialRoute: DRILLED_ROUTE,
+        dataset: createMockDataset({ row_count: 2000 }),
       });
-    });
-
-    it("is cleared by a change to another setting, and comes back with browser back", async () => {
-      const { router } = setup({ initialRoute: DRILLED_ROUTE });
-      await userEvent.click(
-        await screen.findByRole("button", { name: "by day" }),
-      );
-      await userEvent.click(
-        await screen.findByRole("option", { name: "Week" }),
-      );
+      const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
       expect(
-        await screen.findByRole("button", { name: "by week" }),
+        await within(dialog).findByText("Showing first 2,000 rows"),
       ).toBeInTheDocument();
-      expect(screen.queryByText(DRILL_LABEL)).not.toBeInTheDocument();
-      expect(getStoredSettings(router)).toEqual({
-        drill: null,
-        granularity: "week",
-      });
+    });
+
+    it("goes back to the result when the modal closes, and comes back with browser back", async () => {
+      const { router } = setup({ initialRoute: DRILLED_ROUTE });
+      const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
+
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Close" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: DRILL_LABEL }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(getStoredSettings(router)).toEqual({ drill: null });
 
       act(() => router?.back());
-      expect(await screen.findByText(DRILL_LABEL)).toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "by day" }),
+        await screen.findByRole("dialog", { name: DRILL_LABEL }),
       ).toBeInTheDocument();
+    });
+
+    it("opens the drilled people as a SQL question", async () => {
+      const { router } = setup({ initialRoute: DRILLED_ROUTE });
+      const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
+      const button = within(dialog).getByRole("button", {
+        name: "Open as a SQL question",
+      });
+
+      await waitFor(() => expect(button).toBeEnabled());
+      await userEvent.click(button);
+
+      await waitFor(() => expect(router?.location.pathname).toBe("/question"));
+      const card = deserializeCardFromUrl(
+        router?.location.hash.replace(/^#/, "") ?? "",
+      );
+      expect(card.display).toBe("table");
+      expect(card.dataset_query).toMatchObject({
+        stages: [{ native: NATIVE_QUERY }],
+      });
+    });
+
+    it("ignores a drill Habit can't describe", async () => {
+      const { router } = setup({
+        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({
+          drill: {
+            ...DRILL,
+            dimensions: [{ ...DRILL.dimensions[0], value: "6" }],
+          },
+        })}`,
+      });
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "How many days did people show up?",
+        }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(router?.location.pathname).toBe("/product-analysis/new");
     });
   });
 

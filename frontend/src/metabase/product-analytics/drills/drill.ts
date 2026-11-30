@@ -1,22 +1,12 @@
-import _ from "underscore";
-
 import type { ClickObject } from "metabase/visualizations/types";
 import type * as Lib from "metabase-lib";
 import type { DatasetColumn, RowValue } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import type { CommonSettings } from "../analyses/types";
-
-const isDrillValue = (value: unknown): value is Lib.AnalysisDrillValue =>
-  value === null ||
-  typeof value === "string" ||
-  typeof value === "number" ||
-  typeof value === "boolean";
-
 const isDrillDimension = (
   value: unknown,
 ): value is Lib.AnalysisDrillDimension =>
-  isObject(value) && value.column_ref != null && isDrillValue(value.value);
+  isObject(value) && value.column_ref != null && value.value !== undefined;
 
 /** Whether a stored value is a drill the planner can read. */
 export const isAnalysisDrill = (value: unknown): value is Lib.AnalysisDrill =>
@@ -30,9 +20,7 @@ const toDrillDimension = (
   column: DatasetColumn,
   value: RowValue,
 ): Lib.AnalysisDrillDimension | null =>
-  isDrillValue(value) && column.field_ref != null
-    ? { column_ref: column.field_ref, value }
-    : null;
+  column.field_ref != null ? { column_ref: column.field_ref, value } : null;
 
 /**
  * A drill to the actors in the clicked cell of an analysis's chart. `null`
@@ -51,24 +39,4 @@ export const getClickedDrill = (
         dimension !== null,
     );
   return areDimensionsValid ? { type: "actors", dimensions } : null;
-};
-
-/**
- * The changes to store for `changes` to `settings`. `null` when they change
- * nothing. A change to any other setting clears the drill, since the drill's
- * cell is in the result the change replaces.
- */
-export const getSettingsChanges = <TSettings extends CommonSettings>(
-  settings: TSettings,
-  changes: Partial<TSettings>,
-): Partial<TSettings> | null => {
-  const currentSettings: Partial<Record<string, unknown>> = settings;
-  const isChanged = Object.entries(changes).some(
-    ([key, value]) => !_.isEqual(currentSettings[key], value),
-  );
-  if (!isChanged) {
-    return null;
-  }
-  const shouldClearDrill = settings.drill !== null && !("drill" in changes);
-  return shouldClearDrill ? { ...changes, drill: null } : changes;
 };

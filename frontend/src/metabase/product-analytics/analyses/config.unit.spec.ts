@@ -176,6 +176,15 @@ describe("computeAnalysisSettings", () => {
     ["values Habit doesn't offer", { "habit.values": "ratio" }],
     ["a drill without dimensions", { drill: { ...DRILL, dimensions: [] } }],
     ["a drill of an unknown type", { drill: { ...DRILL, type: "segment" } }],
+    [
+      "a drill Habit can't describe",
+      {
+        drill: {
+          ...DRILL,
+          dimensions: [{ ...DRILL.dimensions[0], value: "6" }],
+        },
+      },
+    ],
   ])("falls back to the default for %s", (_description, stored) => {
     expect(computeAnalysisSettings("habit", CONTEXT, stored)).toEqual(
       HABIT_DEFAULTS,
