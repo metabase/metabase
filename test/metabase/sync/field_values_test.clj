@@ -733,3 +733,22 @@
         (mt/with-dynamic-fn-redefs [distinct-batch/run-distinct-batch (fn [& _] (throw (ex-info "boom" {})))]
           (sync.field-values/update-field-values-for-table! table))
         (is (nil? (t2/select-one-fn :last_scanned_at :model/FieldValues :id fv-id)))))))
+
+(deftest ^:synchronized scheduled-scan-keeps-too-large-lists-test
+  (testing "the scheduled scan does not store again a list that is still too large, and a manual rescan does"
+    (mt/dataset test-data
+      (mt/with-temp [:model/FieldValues _ {:field_id        (mt/id :people :state)
+                                           :type            :full
+                                           :has_more_values true
+                                           :values          ["XX"]}]
+        (let [table  (t2/select-one :model/Table :id (mt/id :people))
+              stored #(t2/select-one-fn :values :model/FieldValues :field_id (mt/id :people :state) :type :full)]
+          ;; `people.state` has more than 10 values, so its list stays too large
+          (binding [field-values/*distinct-limit* (int 10)]
+            (testing "the scheduled scan keeps the stored values"
+              (sync.field-values/update-field-values-for-table! table)
+              (is (= ["XX"] (stored))))
+            (testing "a manual rescan stores the scanned values"
+              (sync.field-values/rescan-field-values-for-table! table)
+              (is (not= ["XX"] (stored)))
+              (is (= 10 (count (stored)))))))))))

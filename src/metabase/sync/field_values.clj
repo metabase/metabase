@@ -116,11 +116,12 @@
 (defn- table-field-values-changes
   "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
   queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
-  or the Throwable fetching or comparing its values threw. `opts` are the ::scan-options of the scan.
+  or the Throwable fetching or comparing its values threw. `opts` are the ::scan-options of the scan: unless
+  `:rescan?`, a list that is still too large is kept.
 
   Nested fields (with a `:parent_id`) and unfolded JSON fields (with an `:nfc_path`) do not go in the UNION batch query,
   because it uses only the field name, which is not a column for these fields."
-  [database table fields fvs-map _opts]
+  [database table fields fvs-map {:keys [rescan?]}]
   (if (empty? fields)
     {:queries 0 :changes []}
     (let [{nested true plain false}    (group-by (comp boolean (some-fn :parent_id :nfc_path)) fields)
@@ -139,7 +140,8 @@
                                    (sync-util/with-error-handling
                                     (format "Error updating field values for %s" (sync-util/name-for-logging field))
                                      (field-values/field-values-change
-                                      field (get fvs-map field-id) (get-in results [field-id :values] []))))]))
+                                      field (get fvs-map field-id) (get-in results [field-id :values] [])
+                                      {:keep-too-large? (not rescan?)})))]))
                       fields)})))
 
 (defn- record-scan-times!
@@ -255,7 +257,7 @@
 (mu/defn- update-field-values-for-tables!
   "Update the FieldValues of the Fields of `tables` that need it, reading their Fields and FieldValues together, with
   one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere, with the ::scan-options
-  `opts`."
+  `opts`. A manual rescan (`:rescan?`) also stores again the lists that are still too large."
   [database :- i/DatabaseInstance
    tables   :- [:sequential i/TableInstance]
    opts     :- ::scan-options]
@@ -289,7 +291,8 @@
    (update-field-values-for-tables! database [table] {:rescan? false})))
 
 (mu/defn rescan-field-values-for-table!
-  "[[update-field-values-for-table!]] for a rescan a user asked for."
+  "[[update-field-values-for-table!]] for a rescan a user asked for: lists that are still too large are stored again
+  too."
   [table :- i/TableInstance]
   (update-field-values-for-tables! (driver.u/lib-database (:db_id table)) [table] {:rescan? true}))
 
@@ -379,6 +382,6 @@
   (scan-field-values! database-id {:rescan? false}))
 
 (mu/defn rescan-field-values!
-  "[[update-field-values!]] for a rescan a user asked for."
+  "[[update-field-values!]] for a rescan a user asked for: lists that are still too large are stored again too."
   [database-id :- ::lib.schema.id/database]
   (scan-field-values! database-id {:rescan? true}))
