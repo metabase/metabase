@@ -571,11 +571,19 @@
   (mdb/worktree-id->scope (or (some-> job-context .getMergedJobDataMap (.get worktree-id-key)) mdb/default-worktree-id)))
 
 (defn run-in-each-worktree
-  "Calls `thunk` once in each remote sync worktree, the default one first."
+  "Calls `thunk` once in each remote sync worktree, the default one first, in every worktree even when it throws in
+  one, rethrowing the first `Throwable` after."
   [thunk]
-  (doseq [worktree-id (into [mdb/default-worktree-id] (map :id) (remote-sync/non-default-worktrees))]
-    (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
-      (thunk))))
+  (when-let [e (->> (into [mdb/default-worktree-id] (map :id) (remote-sync/non-default-worktrees))
+                    (mapv (fn [worktree-id]
+                            (try
+                              (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+                                (thunk))
+                              nil
+                              (catch Throwable e
+                                e))))
+                    (some identity))]
+    (throw e)))
 
 (defn- job-body-form
   "The `body` of a [[defjob]] with the `job-context` binding, inside its log context, its tracing span and the remote

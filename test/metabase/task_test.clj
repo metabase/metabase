@@ -692,3 +692,14 @@
         (task/schedule-task! (scope-job) (hourly-scope-trigger)))
       (is (nil? (trigger-worktree-id))))
     (task/delete-task! scope-job-key scope-trigger-key)))
+
+(deftest each-worktree-job-runs-in-every-worktree-when-one-throws-test
+  (worktree.tu/with-worktree [worktree-id]
+    (let [scopes (atom [])]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"default worktree failed"
+                            (task.impl/run-in-each-worktree
+                             (fn []
+                               (swap! scopes conj (mdb/worktree-scope))
+                               (when (= mdb/default-worktree-scope (mdb/worktree-scope))
+                                 (throw (ex-info "default worktree failed" {})))))))
+      (is (some #{(mdb/worktree-id->scope worktree-id)} @scopes)))))
