@@ -1628,7 +1628,7 @@
                                                                      :object   (revision/snapshot :model/Card card2)}]
             ;; need different timestamps and Revision has a pre-update to throw as they aren't editable
             (is (= 1
-                   (t2/query-one {:update :revision
+                   (t2/query-one {:update (t2/table-name :model/Revision)
                                   ;; in the past
                                   :set    {:timestamp (.minusHours (ZonedDateTime/now (ZoneId/of "UTC")) 24)}
                                   :where  [:= :id (:id revision1)]})))
@@ -1738,13 +1738,13 @@
                                                            :user_id  failuser-id
                                                            :object   (revision/snapshot :model/Dashboard dashboard)}]
             (letfn [(at-year [year] (ZonedDateTime/of year 1 1 0 0 0 0 (ZoneId/of "UTC")))]
-              (t2/query-one {:update :revision
+              (t2/query-one {:update (t2/table-name :model/Revision)
                              ;; in the past
                              :set    {:timestamp (at-year 2015)}
                              :where  [:in :id (map :id [card-revision1 dash-revision1])]})
               ;; mark the later revisions with the user with name "pass". Note important that its the later revision by
               ;; id. Query assumes increasing timestamps with ids
-              (t2/query-one {:update :revision
+              (t2/query-one {:update (t2/table-name :model/Revision)
                              :set    {:timestamp (at-year 2021)
                                       :user_id   passuser-id}
                              :where  [:in :id (map :id [card-revision2 dash-revision2])]}))
@@ -1851,7 +1851,7 @@
     (doseq [app-db [:mysql :h2 :postgres]]
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.name :asc]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:official-collections-first? true} app-db))))))
 
@@ -1859,9 +1859,9 @@
   (testing "Sorting by last-edited-at"
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
-            [:%isnull.last_edit_timestamp]
+            [[:isnull :last_edit_timestamp]]
             [:last_edit_timestamp :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-at
                                                    :sort-direction :asc
@@ -1873,7 +1873,7 @@
             [:type :asc-nulls-first]
             [:last_edit_timestamp :nulls-last]
             [:last_edit_timestamp :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-at
                                                    :sort-direction :asc
@@ -1887,7 +1887,7 @@
             [:last_edit_last_name :asc]
             [:last_edit_first_name :nulls-last]
             [:last_edit_first_name :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-by
                                                    :sort-direction :asc
@@ -1897,11 +1897,11 @@
   (testing "Sorting by last-edited-by"
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
-            [:%isnull.last_edit_last_name]
+            [[:isnull :last_edit_last_name]]
             [:last_edit_last_name :asc]
-            [:%isnull.last_edit_first_name]
+            [[:isnull :last_edit_first_name]]
             [:last_edit_first_name :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-by
                                                    :sort-direction :asc
@@ -1912,7 +1912,7 @@
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
             [:model_ranking :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :model
                                                    :sort-direction :asc
@@ -1923,7 +1923,7 @@
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
             [:model_ranking :desc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :model
                                                    :sort-direction :desc
@@ -1934,8 +1934,8 @@
     (testing "ascending"
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.description :asc-nulls-last]
-              [:%lower.name :asc]
+              [[:lower :description] :asc-nulls-last]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:sort-column :description
                                                      :sort-direction :asc
@@ -1943,8 +1943,8 @@
     (testing "descending"
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.description :desc-nulls-last]
-              [:%lower.name :asc]
+              [[:lower :description] :desc-nulls-last]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:sort-column :description
                                                      :sort-direction :desc

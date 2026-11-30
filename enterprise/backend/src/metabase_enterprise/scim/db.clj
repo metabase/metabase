@@ -25,7 +25,7 @@
 (defn- personal-user-expr
   [email]
   [:and [:= :type "personal"]
-   (when email [:= :%lower.email (u/lower-case-en email)])])
+   (when email [:= [:lower :email] (u/lower-case-en email)])])
 
 (mu/defn scim-user-by-entity-id
   "The SCIM columns of the personal User with `entity-id`, or nil."
@@ -57,7 +57,7 @@
 (mu/defn user-email-exists?
   "Whether a User with `email` (case-insensitive) exists."
   [email :- :string]
-  (t2/exists? :model/User :%lower.email (u/lower-case-en email)))
+  (t2/exists? :model/User {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user-ids-by-entity-ids
   "The IDs of the Users with `entity-ids`."
@@ -70,8 +70,8 @@
   [user-ids           :- [:sequential ::lib.schema.id/user]
    excluded-group-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/PermissionsGroupMembership :pgm.user_id :pg.name :pg.entity_id]
-                                  {:from  [[:permissions_group_membership :pgm]]
-                                   :join  [[:permissions_group :pg] [:= :pg.id :group_id]]
+                                  {:from  [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
+                                   :join  [[(t2/table-name :model/PermissionsGroup) :pg] [:= :pg.id :group_id]]
                                    :where (into [:and [:in :user_id %]]
                                                 (map (fn [group-id] [:not= :pg.id group-id]))
                                                 excluded-group-ids)})
@@ -111,7 +111,7 @@
 (mu/defn group-name-exists?
   "Whether a PermissionsGroup with `group-name` (case-insensitive) exists."
   [group-name :- :string]
-  (t2/exists? :model/PermissionsGroup :%lower.name (u/lower-case-en group-name)))
+  (t2/exists? :model/PermissionsGroup {:where [:= [:lower :name] (u/lower-case-en group-name)]}))
 
 (mu/defn group-member-user-ids
   "The user IDs of the members of the PermissionsGroup with `group-id`."
@@ -123,7 +123,7 @@
   `group-ids`."
   [group-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/PermissionsGroupMembership :pgm.group_id :u.email :u.entity_id]
-                                  {:from  [[:permissions_group_membership :pgm]]
-                                   :join  [[:core_user :u] [:= :u.id :pgm.user_id]]
+                                  {:from  [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
+                                   :join  [[(t2/table-name :model/User) :u] [:= :u.id :pgm.user_id]]
                                    :where [:in :pgm.group_id %]})
                       group-ids))
