@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -137,7 +138,7 @@
   "Map of each field's path of names (e.g. `[\"info\" \"addr\" \"city\"]`) to its base type."
   [table]
   (let [fields (t2/select :model/Field :table_id (:id table) :active true)
-        by-id  (into {} (map (juxt :id identity)) fields)
+        by-id  (m/index-by :id fields)
         path   (fn path [{:keys [parent_id] field-name :name}]
                  (conj (if parent_id (path (by-id parent_id)) []) field-name))]
     (into {} (map (juxt path :base_type)) fields)))
