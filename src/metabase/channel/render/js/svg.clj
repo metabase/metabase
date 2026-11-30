@@ -384,7 +384,8 @@
   "Clojure entrypoint to render javascript visualizations. This functions is dynanic only for testing purposes.
    `custom-viz-bundles` is an optional seq of `{:identifier str :plugin-id int :source str}` maps for custom
    visualization plugins; when present, rendering happens on an isolated context with the plugin bundles
-   evaluated and registered first."
+   evaluated and registered first. The result carries `:builtin? true` only when no plugin bundle took part, so
+   [[svg-string->bytes]] skips its budget for our own charts alone."
   [cards-with-data dashcard-viz-settings custom-viz-bundles]
   (let [input {:rawSeries        cards-with-data
                :dashcardSettings dashcard-viz-settings
@@ -402,7 +403,7 @@
           (js.protocol/chart-with-custom-viz (renderer/renderer) input custom-viz-bundles)
           (js.protocol/chart (renderer/renderer) input))
         (update :type (fnil keyword "unknown"))
-        (assoc :custom-viz? (boolean (seq custom-viz-bundles))))))
+        (assoc :builtin? (empty? custom-viz-bundles)))))
 
 (defn gauge
   "Clojure entrypoint to render a gauge chart. Returns a byte array of a png file"

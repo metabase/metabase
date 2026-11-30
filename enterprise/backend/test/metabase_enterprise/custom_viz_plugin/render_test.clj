@@ -163,6 +163,50 @@
           (let [result (body/render :javascript_visualization :inline "UTC" card nil data)]
             (is (= (:content table-result) (:content result)))))))))
 
+;;; ------------------------------------------------ svg element budget ------------------------------------------------
+
+(def ^:private deep-use-plugin-source
+  "A plugin bundle whose static component returns a few hundred bytes of svg that, through nested `<use>`s, expands
+  to ~2^30 elements. It builds the element the way a React 19 plugin's compiled JSX does, as the plugin brings no
+  React of its own here."
+  (str "globalThis.__customVizPlugin__ = function () {"
+       "  var defs = '<rect id=\"a0\" width=\"1\" height=\"1\"/>';"
+       "  for (var i = 1; i < 30; i++) {"
+       "    defs += '<g id=\"a' + i + '\"><use xlink:href=\"#a' + (i - 1) + '\"/><use xlink:href=\"#a' + (i - 1) + '\"/></g>';"
+       "  }"
+       "  var svg = {$$typeof: Symbol.for('react.transitional.element'), type: 'svg', key: null, ref: null,"
+       "             props: {xmlns: 'http://www.w3.org/2000/svg', xmlnsXlink: 'http://www.w3.org/1999/xlink',"
+       "                     width: 10, height: 10,"
+       "                     dangerouslySetInnerHTML: {__html: '<defs>' + defs + '</defs><use xlink:href=\"#a29\"/>'}}};"
+       "  return {"
+       "    getName: function () { return 'deep-use'; },"
+       "    checkRenderable: function () {},"
+       "    settings: {},"
+       "    VisualizationComponent: function () { return null; },"
+       "    StaticVisualizationComponent: function () { return svg; }"
+       "  };"
+       "};"))
+
+(deftest custom-viz-svg-over-element-budget-is-refused-test
+  (mt/with-premium-features #{:custom-viz}
+    (mt/with-temp [:model/CustomVizPlugin _ {:identifier   "deep-use"
+                                             :display_name "Deep Use"
+                                             :status       :active
+                                             :enabled      true}]
+      (let [card {:display :custom:deep-use :id 1}
+            data {:cols [{:name "x" :display_name "X" :base_type :type/Integer}] :rows [[1]]}]
+        (mt/with-dynamic-fn-redefs [custom-viz-plugin/resolve-bundle (constantly {:content deep-use-plugin-source
+                                                                                  :hash    "abc"})]
+          (testing "the plugin's svg, rendered in the isolate, is refused before it reaches Batik"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"expands to more than"
+                                  (body/render :javascript_visualization :inline "UTC" card nil data))))
+          (testing "a render result that doesn't say it is builtin is held to the budget"
+            (let [render js.svg/*javascript-visualization*]
+              (binding [js.svg/*javascript-visualization* (fn [& args]
+                                                            (dissoc (apply render args) :builtin?))]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"expands to more than"
+                                      (body/render :javascript_visualization :inline "UTC" card nil data)))))))))))
+
 ;;; ------------------------------------------------ javascript-visualization receives custom bundles ------------------------------------------------
 
 (defn- render-and-capture-bundles

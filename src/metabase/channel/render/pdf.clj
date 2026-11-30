@@ -671,12 +671,12 @@
     (let [[card' dashcard' data'] (dynamic-goals/resolve-drawn-goals card dashcard data goal-values)
           viz                    (or (:visualization_settings dashcard')
                                      (:visualization_settings card'))
-          {:keys [content type custom-viz?]} (js.svg/*javascript-visualization* (cards-with-data card' dashcard' data') viz
-                                                                                (body/custom-viz-bundles card))]
+          {:keys [content type builtin?]} (js.svg/*javascript-visualization* (cards-with-data card' dashcard' data') viz
+                                                                             (body/custom-viz-bundles card))]
       (when (= :svg type)
         ;; without an SVG the card-body fallback warns instead
         (render.card/log-unresolved-goals! card dashcard data goal-values)
-        (js.svg/svg-string->bytes content {:builtin? (not custom-viz?)})))))
+        (js.svg/svg-string->bytes content {:builtin? builtin?})))))
 
 (defn- param-entries
   "Name/value strings for each parameter carrying a non-blank formatted value (via `value-string`,

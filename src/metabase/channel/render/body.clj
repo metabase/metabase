@@ -802,10 +802,10 @@
 (defn- javascript-visualization->rendered-part
   "Turn the `{:type :svg/:html :content ...}` result of [[js.svg/*javascript-visualization*]] into a RenderedPartCard.
   SVG results are rasterized to a PNG `<img>`; HTML results are embedded as-is."
-  [render-type {rendered-type :type content :content custom-viz? :custom-viz?}]
+  [render-type {rendered-type :type content :content builtin? :builtin?}]
   (case rendered-type
     :html {:content [:div content] :attachments nil}
-    :svg  (png->rendered-part render-type (js.svg/svg-string->bytes content {:builtin? (not custom-viz?)}))))
+    :svg  (png->rendered-part render-type (js.svg/svg-string->bytes content {:builtin? builtin?}))))
 
 (defn custom-viz-bundles
   "If the card has a custom:* display type, resolve the plugin's bundle for static rendering.
