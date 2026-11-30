@@ -155,12 +155,16 @@
 
 (t2/define-before-insert :model/FieldValues
   [field-values]
+  (when (seq (:human_readable_values field-values))
+    (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
   (u/prog1 (update field-values :type #(keyword (or % :full)))
     (assert-valid-type-hash-combo <>)))
 
 (t2/define-before-update :model/FieldValues
   [field-values]
   (let [changes (t2/changes field-values)]
+    (when (contains? changes :human_readable_values)
+      (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
     (u/prog1 (update field-values :type #(keyword (or % :full)))
       (assert-no-identity-changes (:id field-values) changes)
       (when (some #(contains? changes %) [:values :human_readable_values])
@@ -743,6 +747,22 @@
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
+(defn scan-time
+  "The time to record for a scan that starts now, for [[record-scans!]]: the time of the application database, whose
+  clock also stamps `last_used_at`."
+  []
+  (warehouse-schema.db/app-db-now))
+
+(mu/defn record-scans! :- :nil
+  "Record that a scan that started at `scanned-at`, from [[scan-time]], read the values of the Fields with `field-ids`
+  from the warehouse, on their full FieldValues. The time is the start of the scan, not its end, so a use of a list
+  while the scan runs is after the scan. It does not change their values, so it publishes no update event."
+  [field-ids  :- [:sequential ::lib.schema.id/field]
+   scanned-at :- ms/TemporalInstant]
+  (when (seq field-ids)
+    (warehouse-schema.db/stamp-full-field-values-scanned! field-ids scanned-at))
+  nil)
+
 (mu/defn delete-field-values! :- :nil
   "Delete the FieldValues with `ids` in one transaction, publishing their delete event."
   [ids :- [:sequential ms/PositiveInt]]
@@ -933,7 +953,7 @@
       (when (pos? <>)
         (events/publish-event! :event/field-values-update
                                (events/update-event {(:id field-values) (t2/instance :model/FieldValues field-values)}
-                                                    [{:id (:id field-values) :last_used_at :%now}]))))))
+                                                    [{:id (:id field-values) :last_used_at [:now]}]))))))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
@@ -944,7 +964,7 @@
   {:schema        ::warehouse-schema.schema/external-field-values
    :identity      [:field_id :type]
    :copy          [:type :values :human_readable_values :has_more_values :hash_key]
-   :skip          [:last_used_at]
+   :skip          [:last_used_at :last_scanned_at]
    :transform     {:field_id serialization/field-transform}
    :defaults      {:has_more_values false}
    :storage-paths warehouse-schema.serialization/field-values-storage-paths
