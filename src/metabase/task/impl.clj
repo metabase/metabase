@@ -185,7 +185,11 @@
                                                                (.getGroup tk))
               (catch Exception write-error
                 (log/warnf write-error "Could not set Quartz trigger %s to ERROR; leaving it as it is" tk))))
-          (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk))))))
+          (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk)))
+      ;; Quartz catches only Exception around the read, so a class in the job data that this JVM finds but cannot link
+      ;; arrives as a LinkageError. That depends on this node's classpath, like a missing class.
+      (catch LinkageError e
+        (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk)))))
 
 (defonce ^:private init-lock (Object.))
 

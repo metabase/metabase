@@ -832,3 +832,20 @@
                    :logged (mapv :message (messages))})))
         (finally
           (delete-test-rows!))))))
+
+(deftest startup-pass-leaves-a-trigger-whose-job-data-class-cannot-link-test
+  (testing "a LinkageError reading one trigger is logged, the trigger is left alone, and the pass carries on"
+    (let [writes (atom [])
+          quartz (reify Scheduler
+                   (getTriggerKeys [_ _] #{(TriggerKey. "cannot-link") (TriggerKey. "refused")})
+                   (getTrigger [_ tk]
+                     (if (= "cannot-link" (.getName ^TriggerKey tk))
+                       (throw (NoClassDefFoundError. "x/MissingSuperclass"))
+                       (throw (org.quartz.JobPersistenceException. "Couldn't retrieve trigger"
+                                                                   (#'dal/refusal "x.Y" (Exception.))))))
+                   (getSchedulerName [_] "test"))]
+      (mt/with-dynamic-fn-redefs [metabase.app-db.quartz/set-trigger-error-state!
+                                  (fn [_sched-name trigger-name _group]
+                                    (swap! writes conj trigger-name))]
+        (#'task.impl/set-unreadable-triggers-to-error! quartz)
+        (is (= ["refused"] @writes))))))
