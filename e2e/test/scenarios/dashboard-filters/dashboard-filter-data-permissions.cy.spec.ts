@@ -40,11 +40,18 @@ describe("support > permissions (metabase#8472)", () => {
     H.saveDashboard();
   });
 
-  it("should let admin and nodata users use the filter", () => {
+  it("should let admin and nodata users use the filter, and block filter mapping for nodata users", () => {
     filterDashboard();
 
     cy.signIn("nodata");
     H.visitDashboard(ORDERS_DASHBOARD_ID);
     filterDashboard();
+
+    // The real dashboard metadata for a user without data permissions has no
+    // table, so the card's query is not editable. The UI for this is covered
+    // in Dashcard.unit.spec.tsx.
+    H.editDashboard();
+    H.filterWidget({ isEditing: true }).click();
+    H.getDashboardCard(0).icon("key").should("be.visible");
   });
 });
