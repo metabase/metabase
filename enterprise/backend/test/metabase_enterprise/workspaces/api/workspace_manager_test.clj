@@ -10,6 +10,7 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
+   [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]
@@ -1063,7 +1064,15 @@
                    :model/Database {tableless-id :id} {:engine   :postgres
                                                        :details  {}
                                                        :settings {:database-enable-workspaces true}}
-                   :model/Workspace {ws-id :id} {:name "Checks"}]
+                   :model/Database {attached-id :id} {:engine :postgres :details {}}
+                   :model/Workspace {ws-id :id} {:name "Checks"}
+                   :model/WorkspaceDatabase _ {:workspace_id     ws-id
+                                               :database_id      attached-id
+                                               :database_details {}
+                                               :output_namespace "mb_iso_stub"
+                                               :input_schemas    ["public"]
+                                               :status           :provisioned}
+                   :model/Workspace {empty-ws-id :id} {:name "No databases"}]
       (let [calls (atom [])]
         (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
           (testing "an ineligible database is a 400"
@@ -1076,18 +1085,27 @@
             (add-database! 404 Integer/MAX_VALUE eligible-id))
           (testing "a body without a database id is a 400"
             (mt/user-http-request :crowberto :post 400 (str "ee/workspace-manager/" ws-id "/database") {}))
+          (testing "a workspace with no databases is a 409 that says to delete it"
+            (is (=? {:error-code "workspace_has_no_databases"
+                     :message    #".*Delete the workspace and create a new one.*"}
+                    (add-database! 409 empty-ws-id eligible-id))))
+          (testing "a repeated add of a provisioned database that is no longer eligible is still the idempotent 200"
+            (is (=? {:databases [{:database_id attached-id :status "provisioned"}]}
+                    (add-database! 200 ws-id attached-id))))
           (is (= [] @calls))
-          (is (= {} (database-statuses ws-id))))))))
+          (is (= {attached-id :provisioned} (database-statuses ws-id)))
+          (is (= {} (database-statuses empty-ws-id))))))))
 
 (deftest add-and-remove-database-while-busy-test
-  (testing "while a create or deprovision runs on a database of the workspace, an add and a remove answer 409 and change nothing"
+  (testing (str "while a create or deprovision runs on a database of the workspace, or a create has just failed on "
+                "one, an add and a remove answer 409 and change nothing")
     (do-with-eligible-databases!
      (fn [db1-id db2-id]
        (do-with-eligible-database!
         (fn [db3-id]
           (let [ws-id (create-workspace-of! [db1-id db2-id])
                 calls (atom [])]
-            (doseq [status [:provisioning :deprovisioning]]
+            (doseq [status [:provisioning :deprovisioning :unprovisioned]]
               (testing status
                 (t2/update! :model/WorkspaceDatabase {:workspace_id ws-id :database_id db1-id}
                             {:status status :updated_at (t/offset-date-time)})
@@ -1100,7 +1118,8 @@
                   (is (= [] @calls))))))))))))
 
 (deftest add-database-provisioning-failure-test
-  (testing "POST /:id/database whose provisioning fails removes the new database again and leaves the workspace as it was"
+  (testing (str "POST /:id/database whose provisioning fails removes the new database again and leaves the workspace "
+                "as it was")
     (do-with-eligible-databases!
      (fn [db1-id db2-id]
        (let [ws-id  (create-workspace-of! [db1-id])
@@ -1240,7 +1259,8 @@
              (mt/user-http-request :crowberto :get 404 (str "ee/workspace-manager/" ws-id)))))))))
 
 (deftest remove-database-failure-before-the-warehouse-call-test
-  (testing "DELETE /:id/database/:database-id that fails before the warehouse call leaves the database's status as it was"
+  (testing (str "DELETE /:id/database/:database-id that fails before the warehouse call leaves the database's status "
+                "as it was")
     (do-with-eligible-databases!
      (fn [db1-id db2-id]
        (let [ws-id (create-workspace-of! [db1-id db2-id])
@@ -1290,7 +1310,8 @@
                     (is (=? {:error-code "workspace_busy"} (refused #(remove-database! 409 ws-id db2-id)))))
                   (testing "a delete of the workspace"
                     (is (=? {:error-code "workspace_busy"}
-                            (refused #(mt/user-http-request :crowberto :delete 409 (str "ee/workspace-manager/" ws-id))))))
+                            (refused #(mt/user-http-request :crowberto :delete 409
+                                                            (str "ee/workspace-manager/" ws-id))))))
                   (testing "the config download"
                     (mt/user-http-request :crowberto :get 409 (str "ee/workspace-manager/" ws-id "/config")))
                   (is (= {db1-id :provisioned db2-id :deprovisioning} (database-statuses ws-id)))
@@ -1303,7 +1324,8 @@
                     (deref removal 10000 nil))))))))))))
 
 (deftest add-database-in-progress-test
-  (testing "while an add is provisioning its database, other requests on the workspace answer 409, and the add still succeeds"
+  (testing (str "while an add is provisioning its database, other requests on the workspace answer 409, and the add "
+                "still succeeds")
     (do-with-eligible-databases!
      (fn [db1-id db2-id]
        (let [ws-id   (create-workspace-of! [db1-id])
@@ -1333,6 +1355,176 @@
                (finally
                  (deliver release true)
                  (deref addition 10000 nil))))))))))
+
+;;; Two requests on one workspace, with the second one started between the first one's checks and its write.
+
+(def ^:private unblocked-request-margin-ms
+  "How long a hooked request waits for the request it starts on another thread. A request that nothing blocks
+  finishes within it, so a missing lock shows as two requests that both succeed. A request that waits for the
+  workspace lock is still waiting when it ends, whatever its length."
+  1000)
+
+(defn- starting-once-before!
+  "A replacement for the function `f`. Its first call starts `thunk` on another thread, delivers that future to the
+  promise `other`, and waits [[unblocked-request-margin-ms]] for it. Then, and on every later call, it calls `f`."
+  [f other thunk]
+  (let [fired? (atom false)]
+    (fn [& args]
+      (when (compare-and-set! fired? false true)
+        (deliver other (future (thunk)))
+        (deref @other unblocked-request-margin-ms nil))
+      (apply f args))))
+
+(defn- waiting-provisioner
+  "A stub provisioner that records in the atom `calls` the `[step database-id]` of every `init!` and `destroy!`, and
+  whose `waiting-step` does not return before the request that the promise `other` holds has answered. That keeps
+  the first request's database in flight until the second request has read it."
+  [calls waiting-step other]
+  (letfn [(step! [step db]
+            (swap! calls conj [step (:id db)])
+            (when (= waiting-step [step (:id db)])
+              (some-> (deref other 10000 nil) (deref 10000 nil)))
+            nil)]
+    (reify provisioning/Provisioner
+      (details  [_ _ _ workspace]
+        {:schema (str "mb_iso_" (:name workspace)) :database_details {:user (str "user_" (:name workspace))}})
+      (init!    [_ _ db _]  (step! :init db))
+      (grant!   [_ _ _ _ _] nil)
+      (destroy! [_ _ db _]  (step! :destroy db)))))
+
+(defn- interleaved-responses!
+  "Run `(request-1)` with the function in `write-var`, the app-DB write that `request-1` makes after its checks,
+  replaced so that its first call starts `(request-2)` on another thread first, see [[starting-once-before!]].
+  `waiting-step` is the warehouse step of `request-1` that waits for `request-2` to answer. Returns
+  `[response-1 response-2 calls]`."
+  [write-var waiting-step request-1 request-2]
+  (let [other (promise)
+        calls (atom [])]
+    (with-redefs-fn {#'provisioning/dispatching-provisioner (waiting-provisioner calls waiting-step other)
+                     write-var                              (starting-once-before! @write-var other request-2)}
+      (fn []
+        (let [response-1 (request-1)]
+          [(select-keys response-1 [:status :body])
+           (select-keys (some-> (deref other 0 nil) (deref 20000 nil)) [:status :body])
+           @calls])))))
+
+(defn- add-database-response [ws-id db-id]
+  (mt/user-http-request-full-response :crowberto :post (str "ee/workspace-manager/" ws-id "/database")
+                                      {:database_id db-id}))
+
+(defn- remove-database-response [ws-id db-id]
+  (mt/user-http-request-full-response :crowberto :delete (database-url ws-id db-id)))
+
+(defn- delete-workspace-response [ws-id]
+  (mt/user-http-request-full-response :crowberto :delete (str "ee/workspace-manager/" ws-id)))
+
+(deftest add-database-racing-another-add-test
+  (testing "an add that starts between another add's checks and its insert answers 409 and provisions nothing"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (do-with-eligible-database!
+        (fn [db3-id]
+          (doseq [[other-db-id other-add] [[db3-id "an add of another database"]
+                                           [db2-id "an add of the same database"]]]
+            (testing other-add
+              (let [ws-id                (create-workspace-of! [db1-id])
+                    [first second calls] (interleaved-responses! #'workspace-database/create-workspace-databases!
+                                                                 [:init db2-id]
+                                                                 #(add-database-response ws-id db2-id)
+                                                                 #(add-database-response ws-id other-db-id))]
+                (is (=? {:status 200} first))
+                (is (=? {:status 409 :body {:error-code "workspace_busy"}} second))
+                (is (= [[:init db2-id]] calls))
+                (is (= {db1-id :provisioned db2-id :provisioned} (database-statuses ws-id)))
+                (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))))))))
+
+(deftest remove-database-racing-another-remove-test
+  (testing "a remove that starts between another remove's checks and its mark answers 409, so one database is left"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id                (create-workspace-of! [db1-id db2-id])
+             [first second calls] (interleaved-responses! #'workspace-database/transition-workspace-database-at!
+                                                          [:destroy db2-id]
+                                                          #(remove-database-response ws-id db2-id)
+                                                          #(remove-database-response ws-id db1-id))]
+         (is (=? {:status 204} first))
+         (is (=? {:status 409 :body {:error-code "workspace_busy"}} second))
+         (is (= [[:destroy db2-id]] calls))
+         (is (= {db1-id :provisioned} (database-statuses ws-id))))))))
+
+(deftest remove-never-started-database-racing-another-remove-test
+  (testing "of two removes of a workspace's two never_started databases, the second is refused as the last database"
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [ws-id (t2/insert-returning-pk! :model/Workspace {:name       "Never started twice"
+                                                              :creator_id (mt/user->id :crowberto)})]
+         (t2/insert! :model/WorkspaceDatabase (for [db-id [db1-id db2-id]]
+                                                {:workspace_id     ws-id
+                                                 :database_id      db-id
+                                                 :status           :never_started
+                                                 :output_namespace ""
+                                                 :database_details {}
+                                                 :input_schemas    ["public"]}))
+         (let [[first second calls] (interleaved-responses! #'workspace-database/delete-workspace-database!
+                                                            nil
+                                                            #(remove-database-response ws-id db2-id)
+                                                            #(remove-database-response ws-id db1-id))]
+           (is (=? {:status 204} first))
+           (is (=? {:status 409 :body {:error-code "workspace_last_database"}} second))
+           (is (= [] calls) "a never_started database reaches no warehouse")
+           (is (= {db1-id :never_started} (database-statuses ws-id)))))))))
+
+(deftest add-database-racing-a-workspace-delete-test
+  (do-with-eligible-databases!
+   (fn [db1-id db2-id]
+     (testing (str "a delete that starts between an add's checks and its insert answers 409 workspace_busy and tears "
+                   "down nothing")
+       (let [ws-id                (create-workspace-of! [db1-id])
+             [first second calls] (interleaved-responses! #'workspace-database/create-workspace-databases!
+                                                          [:init db2-id]
+                                                          #(add-database-response ws-id db2-id)
+                                                          #(delete-workspace-response ws-id))]
+         (is (=? {:status 200} first))
+         (is (=? {:status 409 :body {:error-code "workspace_busy"}} second))
+         (is (= [[:init db2-id]] calls))
+         (is (= {db1-id :provisioned db2-id :provisioned} (database-statuses ws-id)))
+         (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id))))
+     (testing "an add that starts between a delete's checks and its first mark answers 409 and provisions nothing"
+       (let [ws-id                (create-workspace-of! [db1-id])
+             [first second calls] (interleaved-responses! #'workspace-database/transition-workspace-database-at!
+                                                          [:destroy db1-id]
+                                                          #(delete-workspace-response ws-id)
+                                                          #(add-database-response ws-id db2-id))]
+         (is (=? {:status 204} first))
+         (is (=? {:status 409 :body {:error-code "workspace_busy"}} second))
+         (is (= [[:destroy db1-id]] calls))
+         (is (not (t2/exists? :model/Workspace :id ws-id))))))))
+
+(deftest add-database-during-a-failing-create-test
+  (testing (str "an add that starts while a failed create cleans up answers 409, so the create's cleanup destroys "
+                "nothing of it")
+    (do-with-eligible-databases!
+     (fn [db1-id db2-id]
+       (let [other    (promise)
+             calls    (atom [])
+             statuses (atom nil)
+             add!     (fn []
+                        (let [ws-id (t2/select-one-pk :model/Workspace :name "Failing create")]
+                          (reset! statuses (database-statuses ws-id))
+                          (add-database-response ws-id db2-id)))]
+         (with-redefs [provisioning/dispatching-provisioner
+                       (per-database-provisioner calls {[:init db1-id] (ex-info "refused" {:status-code 409})})
+                       provisioning/teardown-workspace-database!
+                       (starting-once-before! provisioning/teardown-workspace-database! other add!)]
+           (is (=? {:message "refused" :cleanup_required false}
+                   (mt/user-http-request :crowberto :post 409 "ee/workspace-manager/"
+                                         {:name "Failing create" :database_ids [db1-id]}))))
+         (is (= {db1-id :unprovisioned} @statuses) "premise: the add started while the failed row awaited its cleanup")
+         (is (=? {:status 409 :body {:error-code "workspace_busy"}}
+                 (some-> (deref other 0 nil) (deref 20000 nil))))
+         (is (not-any? #{[:init db2-id]} @calls))
+         (is (not (t2/exists? :model/Workspace :name "Failing create")))
+         (is (not (t2/exists? :model/WorkspaceDatabase :database_id [:in [db1-id db2-id]]))))))))
 
 (deftest rename-workspace-test
   (testing "PUT /:id renames a workspace and returns the updated WorkspaceResponse"
