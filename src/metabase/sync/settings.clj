@@ -80,3 +80,12 @@
   :export?    false
   :doc        "Scans run with the scheduled analyze pass and with Sync database schema now on a database's admin
   page. Fields that already carry a label, including PUBLIC, are not rescanned.")
+
+(defsetting fingerprint-driver-timeout-seconds
+  "How long sync's fingerprint step waits for a driver call that it can do without, such as the catalog statistics of a
+  table, in seconds. When it waits longer, it goes on without the answer, and does not make that call for the tables
+  of that database for the rest of the run."
+  :visibility :internal
+  :export?    false
+  :type       :integer
+  :default    60)
