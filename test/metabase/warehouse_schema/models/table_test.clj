@@ -770,10 +770,11 @@
         (unhide!)
         (serialization/load :model/Table [extracted])
         (is (= :hidden (layer))))
-      (testing "import of older export with visibility_type hides unhidden table"
+      (testing "import ignores visibility_type of export"
         (unhide!)
-        (serialization/load :model/Table [(assoc extracted :visibility_type "hidden")])
-        (is (= :hidden (layer)))))))
+        (serialization/load :model/Table [(assoc extracted :visibility_type "cruft")])
+        (is (=? {:data_layer :hidden :visibility_type :hidden}
+                (t2/select-one [:model/Table :data_layer :visibility_type] :id table-id)))))))
 
 (deftest curation-column-defaults-test
   (testing "a new table gets consistent non-null data_layer and data_authority defaults"
