@@ -31,10 +31,10 @@ class HostRealmElementGuard {
     FORBID_TAGS: Array.from(HostRealmElementGuard.REALM_CREATING_TAGS),
   };
 
-  // `<iframe>`s the in-flight chart export may still create. A grant allows exactly
-  // one (html2canvas's transient clone), consumed on first use in `isBlocked` — so a
-  // guest render can't slip one through while the export's promise is still pending.
-  // Not endowed, so the guest can't raise it.
+  // `<iframe>`s an in-flight export (chart PNG, data-app PDF) may still create. A grant allows one, consumed by
+  // whichever `<iframe>` is created first: html2canvas's transient clone, or one that guest code makes host React
+  // render while the export runs (a guest custom element's constructor runs when html2canvas copies it). The
+  // distortion collapses either one's window to the gated realm. Not endowed, so the guest can't raise it.
   private iframeGrantAllowance = 0;
 
   // DOMPurify parses by assigning `innerHTML` on a detached node, re-entering the
@@ -72,8 +72,7 @@ class HostRealmElementGuard {
     const name = getXmlElementLocalName(tag).toLowerCase();
 
     if (name === "iframe" && this.iframeGrantAllowance > 0) {
-      // Consume the one-shot grant: only html2canvas's clone gets through, not a
-      // guest render racing the still-pending export.
+      // One-shot: an `<iframe>` created after this one, while the export is still pending, is refused.
       this.iframeGrantAllowance -= 1;
       return false;
     }

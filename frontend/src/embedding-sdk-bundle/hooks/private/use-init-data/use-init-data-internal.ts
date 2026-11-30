@@ -34,6 +34,7 @@ import { setReactSdkReactVersionHeader } from "metabase/embedding/lib/auth/set-r
 import { setRequestClientHeaders } from "metabase/embedding/lib/auth/set-request-client-headers";
 import { setBasename } from "metabase/utils/basename";
 import { registerVisualizations } from "metabase/visualizations/register";
+import { setChartExportIframeGrant } from "metabase/viz-core";
 
 const sdkResponseErrorHandler = ({
   metabaseVersion,
@@ -97,6 +98,10 @@ const useInitDataOnSupportedReact = () => {
     setDataApp(internalProps.dataApp.name, {
       isDev: internalProps.dataApp.isDev,
     });
+
+    if (internalProps.dataApp.exportIframeGrant) {
+      setChartExportIframeGrant(internalProps.dataApp.exportIframeGrant);
+    }
   }
 
   useInitDataInternal({

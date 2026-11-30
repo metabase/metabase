@@ -66,6 +66,17 @@ describe("Embedding SDK: data-app dev preview", () => {
     cy.get("@blockedRequest.all").should("have.length", 0);
   });
 
+  it("downloads part of the app as a PDF with exportToPdf", () => {
+    cy.deleteDownloadsFolder();
+    visitDataAppDevApp(CLIENT_HOST);
+
+    // A real click: exportToPdf runs only right after a person's click.
+    cy.findByRole("button", { name: "Save as PDF" }).realClick();
+
+    cy.verifyDownload("dev-app-report.pdf", { timeout: TIMEOUT_MS });
+    cy.findByTestId("dev-app-pdf-export-error").should("have.text", "");
+  });
+
   describe("the dev server's relay to the instance", () => {
     // The key the e2e setup wrote; asserted on as a boolean so it stays out of the log.
     const readApiKey = () =>

@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 
 import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
+import { hostRealmElementGuard } from "metabase-enterprise/data-apps/sandbox/host-element-guard";
 
 import { DataAppDevProvider } from "./DataAppDevProvider";
 
@@ -27,6 +28,10 @@ describe("DataAppDevProvider", () => {
     expect(screen.getByText("app content")).toBeInTheDocument();
     expect(
       ensureMetabaseProviderPropsStore().getState().internalProps.dataApp,
-    ).toEqual({ name: "sales", isDev: true });
+    ).toEqual({
+      name: "sales",
+      isDev: true,
+      exportIframeGrant: hostRealmElementGuard.withIframeGrant,
+    });
   });
 });
