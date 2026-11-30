@@ -541,6 +541,7 @@
   #{:audit-app ;; tracked under :mb-analytics
     :change-log
     :collection-cleanup
+    :conformance-sync
     :content-diagnostics
     :data-apps
     :data-complexity-score

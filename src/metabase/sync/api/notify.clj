@@ -56,8 +56,9 @@
                   :schema schema-name}]
     (if (driver/table-exists? driver database table)
       (let [created (sync-tables/create-or-reactivate-table! database table)]
+        ;; a Table that fits a Conformance Group is attached to it, with no analysis query
         (doto created
-          sync/sync-table!
+          sync/sync-new-table!
           sync.updates/set-initial-table-sync-complete!))
       (throw (without-stacktrace
               (ex-info (trs "Unable to identify table ''{0}.{1}''"

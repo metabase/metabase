@@ -244,6 +244,12 @@ export interface TreeTableProps<
   onCheckboxClick?: (row: Row<TData>, index: number, event: MouseEvent) => void;
 
   /**
+   * Callback to determine if a row has a selection checkbox when `showCheckboxes`
+   * is true. A row without one keeps the empty checkbox column. Defaults to true.
+   */
+  hasRowCheckbox?: (row: Row<TData>) => boolean;
+
+  /**
    * Click handler for the header "select all" checkbox. When provided
    * (and `showCheckboxes` is true), TreeTable renders a tri-state checkbox
    * in the header's checkbox column. Its state is inferred from the visible
@@ -328,6 +334,7 @@ export interface TreeTableRowProps<
   isDisabled?: boolean;
   isChildrenLoading?: boolean;
   isLoading?: boolean;
+  hasCheckbox?: boolean;
   getSelectionState?: (row: Row<TData>) => SelectionState;
   onCheckboxClick?: (row: Row<TData>, index: number, event: MouseEvent) => void;
   getRowProps?: (row: Row<TData>) => Record<string, unknown>;

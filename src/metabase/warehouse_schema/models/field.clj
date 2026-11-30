@@ -757,6 +757,21 @@
   [field-id->position :- [:map-of ::lib.schema.id/field :int]]
   (set-position-column! :custom_position field-id->position))
 
+(mu/defn set-conformance-pointers! :- :nil
+  "Set the `canonical_field_id`, `values_source_field_id`, `is_shared` and `is_customized` that each Field of `rows`
+  names, one statement per distinct change and batch. Publishes no event: the columns are bookkeeping of
+  conformance-aware sync that no consumer of Field events reads."
+  [rows :- [:sequential [:map {:closed true}
+                         [:id                     ::lib.schema.id/field]
+                         [:canonical_field_id     {:optional true} [:maybe ::lib.schema.id/field]]
+                         [:values_source_field_id {:optional true} [:maybe ::lib.schema.id/field]]
+                         [:is_shared              {:optional true} :boolean]
+                         [:is_customized          {:optional true} :boolean]]]]
+  (when (seq rows)
+    (t2/with-transaction [_conn]
+      (run! #(warehouse-schema.db/update-fields! (vec %)) (partition-all mdb/update-partition-size rows))))
+  nil)
+
 (defn- child-field-ids
   "The ids of the Fields nested directly under the Fields with `ids`."
   [ids]
@@ -795,6 +810,8 @@
     (let [fields (vec (vals (fields-by-ids (field-ids-and-descendants ids))))]
       (when (seq fields)
         (events/publish-event! :event/field-delete (events/delete-event fields))
+        ;; the pointers of the Member Fields of a Conformance Group have no foreign key
+        (warehouse-schema.db/clear-conformance-pointers-to-fields! (mapv :id fields))
         (run! delete-level! (deepest-first fields)))))
   nil)
 
@@ -827,7 +844,8 @@
            :nfc_path :database_required :json_unfolding :database_is_auto_increment :database_partitioned
            :database_is_pk :database_is_nullable :database_is_generated :database_default :data_sensitivity]
    :skip  [:database_indexed :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
-           :is_defective_duplicate :unique_field_helper]})
+           :is_defective_duplicate :unique_field_helper :canonical_field_id :values_source_field_id
+           :is_customized :is_shared]})
 
 (defmethod serialization/spec :model/Field [_]
   {:schema        ::warehouse-schema.schema/external-field
@@ -839,7 +857,8 @@
                    :json_unfolding :name :nfc_path :points_of_interest :position :preview_display :semantic_type
                    :settings :visibility_type]
    :skip          [:custom_position :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
-                   :is_defective_duplicate :unique_field_helper]
+                   :is_defective_duplicate :unique_field_helper :canonical_field_id :values_source_field_id
+                   :is_customized :is_shared]
    :children      {:dimensions :model/Dimension}
    :transform     {:table_id           serialization/table-transform
                    :fk_target_field_id serialization/field-transform

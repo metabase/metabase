@@ -57,6 +57,8 @@ export const ENTERPRISE_TAG_TYPES = [
   "session",
   "transform-test",
   "data-test-run",
+  "conformance-group",
+  "conformance-declaration",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];

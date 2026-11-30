@@ -3191,6 +3191,7 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
+                    :model/TableConformanceGroup
                     :model/TableUserSettings}}
 
   sync.analyze
@@ -3718,6 +3719,8 @@
                     :model/Card
                     :model/Field
                     :model/Table
+                    :model/TableCloseRule
+                    :model/TableGroupDeclaration
                     :model/Transform
                     :model/WorkspaceDatabase}}
 
@@ -3771,6 +3774,9 @@
           metabase.warehouse-schema.models.field-user-settings
           metabase.warehouse-schema.models.field-values
           metabase.warehouse-schema.models.table
+          metabase.warehouse-schema.models.table-close-rule
+          metabase.warehouse-schema.models.table-conformance-group
+          metabase.warehouse-schema.models.table-group-declaration
           metabase.warehouse-schema.models.table-user-settings
           metabase.warehouse-schema.schema
           metabase.warehouse-schema.table
@@ -3814,6 +3820,9 @@
                     :model/FieldUserSettings
                     :model/FieldValues
                     :model/Table
+                    :model/TableCloseRule
+                    :model/TableConformanceGroup
+                    :model/TableGroupDeclaration
                     :model/TableUserSettings}
    :model-imports #{:model/Card
                     :model/Collection
@@ -4155,6 +4164,26 @@
            premium-features
            util
            enterprise/cloud}}
+
+  enterprise/conformance-sync
+  {:team "Data Apps"
+   :api  #{metabase-enterprise.conformance-sync.api metabase-enterprise.conformance-sync.init}
+   :uses #{api
+           app-db
+           lib.schema
+           models
+           permissions
+           premium-features
+           sync
+           util
+           warehouses
+           warehouses.schema}
+   :model-imports #{:model/Field
+                    :model/FieldValues
+                    :model/Table
+                    :model/TableCloseRule
+                    :model/TableConformanceGroup
+                    :model/TableGroupDeclaration}}
 
   enterprise/connection-overlays
   {:team "Querying"

@@ -586,6 +586,8 @@
    [:total-fields           {:optional true} :int]
    [:total-fks              {:optional true} :int]
    [:total-indexes          {:optional true} :int]
+   [:total-groups           {:optional true} :int]
+   [:deleted-groups         {:optional true} :int]
    [:total-tables           {:optional true} :int]
    [:updated                {:optional true} :int]
    [:updated-fields         {:optional true} :int]

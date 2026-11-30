@@ -133,7 +133,9 @@
     :archived_at false
     :deactivated_at false
     :updated_at  true
-    :owner_user_id false}))
+    :owner_user_id false
+    :conformance_group_id false
+    :closed_at            false}))
 
 (defn- field-defaults []
   (merge
@@ -142,6 +144,8 @@
     :fingerprint                false
     :fingerprint_version        false
     :fk_target_field_id         false
+    :canonical_field_id         false
+    :values_source_field_id     false
     :database_is_auto_increment false
     :id                         true
     :last_analyzed              false

@@ -172,6 +172,9 @@
           :remote_sync_worktree
           :remote_sync_worktree_user
           :model/Action
+          :model/TableCloseRule
+          :model/TableConformanceGroup
+          :model/TableGroupDeclaration
           :model/ApiKey
           :model/ApplicationPermissionsRevision
           :model/BookmarkOrdering

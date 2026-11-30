@@ -20,6 +20,7 @@
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.interface :as i]
    [metabase.sync.sync-metadata :as sync-metadata]
+   [metabase.sync.sync-metadata.conformance :as conformance]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
@@ -103,6 +104,20 @@
       (sync-metadata/sync-table-metadata! database table)
       (analyze/analyze-table! table)
       (sync.field-values/update-field-values-for-table! database table)
+      (sync.updates/set-initial-table-sync-complete! table)
+      table)))
+
+(mu/defn sync-new-table!
+  "Perform the sync operations for `table`, which was just created. When the Table fits a Conformance Group, it is
+  attached to the group in the application database: it takes the classification of the Canonical Table, and no
+  analysis or FieldValues query runs against the warehouse. Else this is [[sync-table!]]."
+  [table :- i/TableInstance]
+  (database-routing/with-anonymous-router-access
+    (let [database (driver.u/lib-database (:db_id table))]
+      (sync-metadata/sync-table-metadata! database table)
+      (when-not (conformance/attach-table! table)
+        (analyze/analyze-table! table)
+        (sync.field-values/update-field-values-for-table! database table))
       (sync.updates/set-initial-table-sync-complete! table)
       table)))
 

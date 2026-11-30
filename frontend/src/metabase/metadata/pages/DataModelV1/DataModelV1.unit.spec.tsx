@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCardDataset,
+  setupConformanceGroupEndpoint,
   setupDatabaseIdFieldsEndpoints,
   setupDatabasesEndpoints,
   setupFieldsValuesEndpoints,
@@ -32,6 +33,7 @@ import type {
   GetFieldValuesResponse,
 } from "metabase-types/api";
 import {
+  createMockConformanceGroupDetails,
   createMockDatabase,
   createMockField,
   createMockFieldDimension,
@@ -265,6 +267,25 @@ describe("DataModelV1", () => {
     expect(
       screen.getByText("Start by selecting data to model"),
     ).toBeInTheDocument();
+  });
+
+  it("does not show the partitioned table section without the conformance sync feature", async () => {
+    const group = createMockConformanceGroupDetails({ id: 7 });
+    setupConformanceGroupEndpoint(group);
+    await setup({
+      initialRoute: Urls.dataModel({
+        databaseId: SAMPLE_DB.id,
+        schemaName: ORDERS_TABLE.schema,
+        tableId: ORDERS_TABLE.id,
+        groupId: group.id,
+      }),
+    });
+
+    expect(await screen.findByTestId("table-section")).toBeInTheDocument();
+    expect(screen.queryByText("Partitioned table")).not.toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.calls(`conformance-group-${group.id}`),
+    ).toHaveLength(0);
   });
 
   describe("no schema database", () => {

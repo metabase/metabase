@@ -159,6 +159,22 @@ export {
   type SnippetSidebarMenuOption,
 } from "./oss/snippets";
 export {
+  PLUGIN_CONFORMANCE_SYNC,
+  getSchemaGroupKey,
+  getTableGroupKey,
+  type ConformanceClosedTableIconProps,
+  type ConformanceFieldNoteProps,
+  type ConformanceGroupEntriesByDatabase,
+  type ConformanceGroupSelectionActionProps,
+  type ConformanceGroupSettingsProps,
+  type ConformanceSchemaGroupEntry,
+  type ConformanceTableGroupEntry,
+  type ConformanceTableNoteProps,
+  type ConformanceTreeDatabase,
+  type DatabaseConformanceGroupEntries,
+  type SharedFieldSettingProps,
+} from "./oss/conformance-sync";
+export {
   PLUGIN_DATA_TESTING,
   type DataTestingPlugin,
 } from "./oss/data-testing";

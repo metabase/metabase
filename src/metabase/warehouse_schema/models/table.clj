@@ -31,6 +31,7 @@
    [metabase.warehouse-schema.collection-items :as warehouse-schema.collection-items]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.humanization :as humanization]
+   [metabase.warehouse-schema.inheritance :as inheritance]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.recent-views :as warehouse-schema.recent-views]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
@@ -468,7 +469,7 @@
   [tables]
   (with-objects :fields
     (fn [table-ids]
-      (warehouse-schema.db/active-fields-for-tables table-ids))
+      (inheritance/with-inherited-fingerprints (warehouse-schema.db/active-fields-for-tables table-ids)))
     tables))
 
 (mi/define-batched-hydration-method fields
@@ -626,6 +627,18 @@
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 
+(mu/defn set-conformance-columns! :- :nil
+  "Set the `conformance_group_id` or the `closed_at` of each Table of `rows`, one statement per distinct change and
+  batch. Publishes no event: both are sync bookkeeping that no consumer of Table events reads."
+  [rows :- [:sequential [:map {:closed true}
+                         [:id                   ::lib.schema.id/table]
+                         [:conformance_group_id {:optional true} [:maybe ms/PositiveInt]]
+                         [:closed_at            {:optional true} [:maybe ms/TemporalInstant]]]]]
+  (when (seq rows)
+    (t2/with-transaction [_conn]
+      (run! #(warehouse-schema.db/update-tables! (vec %)) (partition-all mdb/update-partition-size rows))))
+  nil)
+
 (mu/defn increment-view-counts! :- :int
   "Add, for each `[count ids]` entry of `count->ids`, `count` to the `view_count` of the Tables with `ids`, in one plain
   statement that publishes no event, for a usage stat no rule reads, returning the number updated."
@@ -661,7 +674,8 @@
            :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :deactivated_at
            :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
            :transform_target]
-   :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
+   :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper :conformance_group_id
+           :is_customized :closed_at]})
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
@@ -671,7 +685,8 @@
                          :database_require_filter :is_writable :data_authority :data_source :data_layer
                          :owner_email]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
-                         :is_defective_duplicate :unique_table_helper]
+                         :is_defective_duplicate :unique_table_helper :conformance_group_id
+                         :is_customized :closed_at]
    :transform           {:archived_at    serialization/date-transform
                          :deactivated_at serialization/date-transform
                          :db_id          serialization/database-transform
@@ -692,7 +707,7 @@
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
                     :show_in_getting_started :transform_target :unique_table_helper
                     :visibility_type]
-   :skip           [:view_count]
+   :skip           [:view_count :conformance_group_id :is_customized :closed_at]
    :topics         {}})
 
 (defmethod search/spec :model/Table

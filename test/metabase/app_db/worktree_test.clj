@@ -109,6 +109,9 @@
     :model/Field
     :model/FieldValues
     :model/Table
+    :model/TableCloseRule
+    :model/TableConformanceGroup
+    :model/TableGroupDeclaration
     :model/MetabotConversation
     :model/MetabotFeedback
     :model/MetabotGroupLimit

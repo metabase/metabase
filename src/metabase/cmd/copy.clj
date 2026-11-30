@@ -68,6 +68,9 @@
     :model/FieldValues
     :model/FieldUserSettings
     :model/TableUserSettings
+    :model/TableGroupDeclaration
+    :model/TableConformanceGroup
+    :model/TableCloseRule
     :model/Segment
     :model/ModerationReview
     :model/Revision

@@ -1,4 +1,5 @@
 import type {
+  ConformanceGroupId,
   DatabaseId,
   SchemaName,
   Table,
@@ -11,6 +12,8 @@ export type TreePath = {
   databaseId?: DatabaseId;
   schemaName?: SchemaName;
   tableId?: TableId;
+  /** The Conformance Group whose entry was picked to open its sample table. */
+  groupId?: ConformanceGroupId;
 };
 
 export type TreeNode = RootNode | DatabaseNode | SchemaNode | TableNode;
@@ -59,7 +62,9 @@ export type Item = DatabaseItem | SchemaItem | TableItem;
 
 export type ItemType = Item["type"];
 
-export type FlatItem = LoadingItem | EmptyItem | ExpandedItem;
+export type FlatItem = LoadingItem | EmptyItem | ExpandedItem | GroupItem;
+
+export type FlatItemType = FlatItem["type"];
 
 type ExpandedItem = Item & {
   isExpanded?: boolean;
@@ -96,6 +101,25 @@ type EmptyItem = {
   value?: TreePath;
   label?: string;
   parent?: NodeKey;
+  table?: undefined;
+  disabled?: never;
+};
+
+/**
+ * An entry for a Conformance Group: a schema group entry expands to its table group entries, a table group entry
+ * opens the sample table of the group (`value` has the `groupId`).
+ */
+export type GroupItem = {
+  type: "schema-group" | "table-group";
+  key: string;
+  label: string;
+  countLabel: string;
+  level: number;
+  value: TreePath;
+  parent?: NodeKey;
+  isExpanded?: boolean;
+  isLoading?: false;
+  isEmpty?: false;
   table?: undefined;
   disabled?: never;
 };

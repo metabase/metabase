@@ -1,5 +1,6 @@
 import type { TreeNodeData } from "metabase/ui";
 import type {
+  ConformanceGroupId,
   DatabaseId,
   SchemaName,
   Table,
@@ -11,9 +12,16 @@ import type {
 
 export type NodeKey = string;
 
+export type TablePickerTreeNodeType =
+  | "database"
+  | "schema"
+  | "table"
+  | "schema-group"
+  | "table-group";
+
 export interface TablePickerTreeNode extends TreeNodeData {
   id: string;
-  type: "database" | "schema" | "table";
+  type: TablePickerTreeNodeType;
   name: string;
   nodeKey: string;
   databaseId?: DatabaseId;
@@ -22,12 +30,20 @@ export interface TablePickerTreeNode extends TreeNodeData {
   table?: Table;
   isDisabled?: boolean;
   children?: TablePickerTreeNode[];
+  /** The "N tables" or "N schemas" text of a group entry. */
+  countLabel?: string;
+  /** The Conformance Group of a table group entry, and the sample table it opens. */
+  groupId?: ConformanceGroupId;
+  canonicalTableId?: TableId;
+  canonicalSchemaName?: SchemaName;
 }
 
 export type TreePath = {
   databaseId?: DatabaseId;
   schemaName?: SchemaName;
   tableId?: TableId;
+  /** The Conformance Group whose entry was picked to open its sample table. */
+  groupId?: ConformanceGroupId;
 };
 
 export type TreeNode = RootNode | DatabaseNode | SchemaNode | TableNode;

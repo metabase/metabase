@@ -347,6 +347,13 @@
   [_field]
   nil)
 
+(defenterprise hash-input-for-conformance
+  "A map from Field id to a part of the hash input of its FieldValues, for each of the Fields with `_field-ids` whose
+  stored FieldValues can hold values of a Table of its Conformance Group that the current user cannot query."
+  metabase-enterprise.conformance-sync.field-values
+  [_field-ids]
+  nil)
+
 (defenterprise hash-input-for-impersonation
   "Return a hash-key that will be used for impersonated fieldvalues of a Field of the Database with `_database-id`."
   metabase-enterprise.impersonation.driver

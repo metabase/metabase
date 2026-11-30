@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupDatabasesEndpoints,
+  setupListDatabaseConformanceGroupsEndpoint,
   setupTableSearchEndpoint,
   setupUserKeyValueEndpoints,
   setupUsersEndpoints,
@@ -25,7 +26,10 @@ import { Route } from "metabase/router";
 import type { Database, Table, TokenFeatures, User } from "metabase-types/api";
 import {
   createMockCollection,
+  createMockConformanceGroup,
+  createMockConformanceSchemaSet,
   createMockDatabase,
+  createMockListDatabaseConformanceGroupsResponse,
   createMockSchema,
   createMockTable,
   createMockTokenFeatures,
@@ -377,6 +381,64 @@ describe("TablePicker", () => {
 
       expect(item(PUBLIC_SCHEMA)).not.toBeInTheDocument();
       expect(item(PRIVATE_SCHEMA)).not.toBeInTheDocument();
+    });
+
+    it("shows no lock on a closed table without the conformance sync feature", async () => {
+      const closedTable = createMockTable({
+        id: nextId(),
+        name: "CLOSED",
+        display_name: "Closed",
+        schema: SINGLE_SCHEMA.name,
+        closed_at: "2026-11-20T00:00:00Z",
+      });
+      const database = createMockDatabase({
+        id: nextId(),
+        name: "DATABASE_WITH_CLOSED_TABLE",
+        tables: [closedTable],
+      });
+      setup({ path: {}, databases: [database] });
+      await waitLoading();
+
+      await clickItem(database);
+      await waitLoading();
+
+      expect(await screen.findByText("Closed")).toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Closed partition"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows no group entries and does not request groups without the conformance sync feature", async () => {
+      const databaseId = DATABASE_WITH_MULTIPLE_SCHEMAS.id;
+      const group = createMockConformanceGroup({
+        name_template: "bar_{date}",
+        canonical_table_id: BAR_TABLE.id,
+        canonical_schema: PUBLIC_SCHEMA.name,
+        schema: PUBLIC_SCHEMA.name,
+      });
+      setupListDatabaseConformanceGroupsEndpoint(
+        databaseId,
+        createMockListDatabaseConformanceGroupsResponse({
+          groups: [group],
+          schema_sets: [
+            createMockConformanceSchemaSet({ group_ids: [group.id] }),
+          ],
+        }),
+      );
+      setup({ path: {} });
+      await waitLoading();
+
+      await clickItem(DATABASE_WITH_MULTIPLE_SCHEMAS);
+      await waitLoading();
+      await clickItem(PUBLIC_SCHEMA);
+      await waitLoading();
+
+      expect(item(BAR_TABLE)).toBeInTheDocument();
+      expect(screen.queryByText("bar_{date}")).not.toBeInTheDocument();
+      expect(screen.queryByText("tenant_*")).not.toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls(`conformance-groups-${databaseId}`),
+      ).toHaveLength(0);
     });
 
     it("flattens schemas with no names", async () => {

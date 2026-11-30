@@ -8,12 +8,16 @@ import {
   canFieldUnfoldJson,
   isFieldJsonUnfolded,
 } from "metabase/metadata/utils/field";
-import { PLUGIN_FEATURE_LEVEL_PERMISSIONS } from "metabase/plugins";
+import {
+  PLUGIN_CONFORMANCE_SYNC,
+  PLUGIN_FEATURE_LEVEL_PERMISSIONS,
+} from "metabase/plugins";
 import type {
   DatabaseId,
   Field,
   FieldValuesType,
   FieldVisibilityType,
+  TableConformanceGroupSummary,
 } from "metabase-types/api";
 
 import { FieldValuesTypePicker } from "../../FieldValuesTypePicker";
@@ -26,6 +30,8 @@ import { RemappingPicker } from "./RemappingPicker";
 type BehaviorSectionBaseProps = {
   field: Field;
   databaseId: DatabaseId;
+  /** The group of the table that repeats in each schema, when the table is in one. */
+  tenantGroup?: TableConformanceGroupSummary | null;
   disabled?: boolean;
   onTrackMetadataChange: (detail: MetadataEditEventDetail) => void;
 };
@@ -33,6 +39,7 @@ type BehaviorSectionBaseProps = {
 const BehaviorSectionBase = ({
   field,
   databaseId,
+  tenantGroup,
   disabled,
   onTrackMetadataChange,
 }: BehaviorSectionBaseProps) => {
@@ -143,6 +150,12 @@ const BehaviorSectionBase = ({
         label={t`Filtering`}
         value={field.has_field_values}
         onChange={handleFilteringChange}
+      />
+
+      <PLUGIN_CONFORMANCE_SYNC.SharedFieldSetting
+        field={field}
+        tenantGroup={tenantGroup}
+        disabled={disabled}
       />
 
       {database != null && (

@@ -12,6 +12,7 @@ import type { RouteParams } from "metabase/data-studio/data-model/pages/DataMode
 import { Route } from "metabase/router";
 import type { DataStudioTableMetadataTab } from "metabase/urls";
 import type {
+  ConformanceGroupId,
   Database,
   EnterpriseSettings,
   Segment,
@@ -32,6 +33,7 @@ export type SetupOpts = {
   table?: Table;
   params?: RouteParams;
   activeTab?: DataStudioTableMetadataTab;
+  groupId?: ConformanceGroupId;
   segments?: Segment[];
   isAdmin?: boolean;
   isDataAnalyst?: boolean;
@@ -44,6 +46,7 @@ export function setup({
   database = createMockDatabase(),
   table = createMockTable({ db: database }),
   activeTab = "details",
+  groupId,
   segments,
   isAdmin = false,
   isDataAnalyst = false,
@@ -87,6 +90,7 @@ export function setup({
         <TableSection
           table={tableWithSegments}
           activeTab={activeTab}
+          groupId={groupId}
           hasLibrary
           canPublish
           onUpdate={jest.fn()}

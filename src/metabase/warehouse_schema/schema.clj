@@ -115,7 +115,11 @@
    [:database_is_generated      {:optional true} [:maybe :boolean]]
    [:database_default           {:optional true} [:maybe :string]]
    [:dimension_interestingness  {:optional true} [:maybe number?]]
-   [:data_sensitivity           {:optional true} [:maybe ::lib.schema.common/keyword]]])
+   [:data_sensitivity           {:optional true} [:maybe ::lib.schema.common/keyword]]
+   [:canonical_field_id         {:optional true} [:maybe ::lib.schema.id/field]]
+   [:values_source_field_id     {:optional true} [:maybe ::lib.schema.id/field]]
+   [:is_customized              {:optional true} [:maybe :boolean]]
+   [:is_shared                  {:optional true} [:maybe :boolean]]])
 
 (mr/def ::field.create
   "What a caller gives to create a Field: the columns of an update without the `:id`, and its Table and name."
@@ -325,7 +329,70 @@
    [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user-or-older-export-id]]
-   [:transform_target        {:optional true} [:maybe :boolean]]])
+   [:transform_target        {:optional true} [:maybe :boolean]]
+   [:conformance_group_id    {:optional true} [:maybe ms/PositiveInt]]
+   [:is_customized           {:optional true} [:maybe :boolean]]
+   [:closed_at               {:optional true} [:maybe ms/TemporalInstant]]])
+
+(mr/def ::table-conformance-group.update
+  "What an update of a TableConformanceGroup takes: its `:id` and the columns of `:metabase_table_conformance_group`
+  to change, each optional."
+  [:map {:closed true}
+   [:id                 ms/PositiveInt]
+   [:db_id              {:optional true} ::lib.schema.id/database]
+   [:schema_scope       {:optional true} [:enum "INTRA_SCHEMA" "CROSS_SCHEMA"]]
+   [:schema_name        {:optional true} [:maybe :string]]
+   [:name_template      {:optional true} :string]
+   [:col_sig            {:optional true} :string]
+   [:group_key          {:optional true} :string]
+   [:canonical_table_id {:optional true} [:maybe ::lib.schema.id/table]]
+   [:member_count       {:optional true} :int]
+   [:axis               {:optional true} [:maybe [:enum "PARTITION" "SHARD"]]]
+   [:declaration_id     {:optional true} [:maybe ms/PositiveInt]]
+   [:created_at         {:optional true} [:maybe ms/TemporalInstant]]
+   [:updated_at         {:optional true} [:maybe ms/TemporalInstant]]])
+
+(mr/def ::table-conformance-group
+  "A TableConformanceGroup as selected from the app DB: a set of structurally identical Tables of one Database."
+  ::table-conformance-group.update)
+
+(mr/def ::table-conformance-group.create
+  "What a caller gives to create a TableConformanceGroup."
+  [:merge
+   (mut/dissoc ::table-conformance-group.update :id)
+   [:map
+    [:db_id         ::lib.schema.id/database]
+    [:schema_scope  [:enum "INTRA_SCHEMA" "CROSS_SCHEMA"]]
+    [:name_template :string]
+    [:col_sig       :string]
+    [:group_key     :string]]])
+
+(mr/def ::table-close-rule.update
+  "What an update of a TableCloseRule takes: its `:id` and the columns of `:metabase_table_close_rule` to change, each
+  optional."
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:db_id         {:optional true} ::lib.schema.id/database]
+   [:name_template {:optional true} :string]
+   [:mode          {:optional true} [:enum "LAST_N" "LOOKBACK"]]
+   [:value         {:optional true} ms/PositiveInt]
+   [:created_at    {:optional true} [:maybe ms/TemporalInstant]]
+   [:updated_at    {:optional true} [:maybe ms/TemporalInstant]]])
+
+(mr/def ::table-close-rule
+  "A TableCloseRule as selected from the app DB: which Tables of the `PARTITION` groups with one Name Template stay
+  open."
+  ::table-close-rule.update)
+
+(mr/def ::table-close-rule.create
+  "What a caller gives to create a TableCloseRule."
+  [:merge
+   (mut/dissoc ::table-close-rule.update :id)
+   [:map
+    [:db_id         ::lib.schema.id/database]
+    [:name_template :string]
+    [:mode          [:enum "LAST_N" "LOOKBACK"]]
+    [:value         ms/PositiveInt]]])
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."
@@ -403,3 +470,41 @@
      [:serdes/meta    {:optional true} ::models.schema/external-meta]
      [:archived_at    {:optional true} [:maybe ::models.schema/external-date]]
      [:deactivated_at {:optional true} [:maybe ::models.schema/external-date]]]]])
+
+(mr/def ::table-group-declaration.update
+  "What an update of a TableGroupDeclaration takes: its `:id` and the columns of `:metabase_table_group_declaration`
+  to change, each optional. `:members` holds Table ids for a `PARTITION` declaration and schema names for a `SHARD`
+  declaration."
+  [:map {:closed true}
+   [:id              ms/PositiveInt]
+   [:db_id           {:optional true} ::lib.schema.id/database]
+   [:kind            {:optional true} [:enum "PARTITION" "SHARD"]]
+   [:name            {:optional true} ms/NonBlankString]
+   [:schema_name     {:optional true} [:maybe :string]]
+   [:pattern         {:optional true} [:maybe ms/NonBlankString]]
+   [:auto_add        {:optional true} :boolean]
+   [:members         {:optional true} [:or
+                                       [:sequential ::lib.schema.id/table]
+                                       [:sequential [:maybe :string]]]]
+   [:sample_table_id {:optional true} [:maybe ::lib.schema.id/table]]
+   [:sample_schema   {:optional true} [:maybe :string]]
+   [:creator_id      {:optional true} [:maybe ::lib.schema.id/user]]
+   [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
+   [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]])
+
+(mr/def ::table-group-declaration
+  "A TableGroupDeclaration as selected from the app DB: an admin's declaration of the partitions of one Table, or of a
+  set of shard schemas."
+  ::table-group-declaration.update)
+
+(mr/def ::table-group-declaration.create
+  "What a caller gives to create a TableGroupDeclaration."
+  [:merge
+   (mut/dissoc ::table-group-declaration.update :id)
+   [:map
+    [:db_id   ::lib.schema.id/database]
+    [:kind    [:enum "PARTITION" "SHARD"]]
+    [:name    ms/NonBlankString]
+    [:members [:or
+               [:sequential ::lib.schema.id/table]
+               [:sequential [:maybe :string]]]]]])

@@ -1,6 +1,7 @@
 import type {
   CardId,
   CollectionId,
+  ConformanceGroupId,
   DatabaseId,
   ErdParams,
   FieldId,
@@ -51,6 +52,8 @@ type DataStudioDataParams = {
   tableId?: TableId;
   tab?: DataStudioTableMetadataTab;
   fieldId?: FieldId;
+  /** The Conformance Group whose sample table the table is. Kept as the `group` query parameter. */
+  groupId?: ConformanceGroupId;
 };
 
 export function dataStudio() {
@@ -67,6 +70,7 @@ export function dataStudioData({
   tableId,
   tab,
   fieldId,
+  groupId,
 }: DataStudioDataParams = {}) {
   const parts = [ROOT_URL, "data"];
 
@@ -91,7 +95,9 @@ export function dataStudioData({
     }
   }
 
-  return parts.join("/");
+  const hasTable = databaseId != null && schemaName != null && tableId != null;
+  const queryString = hasTable && groupId != null ? `?group=${groupId}` : "";
+  return `${parts.join("/")}${queryString}`;
 }
 
 type ExpandedIdsParams = { expandedIds?: CollectionId[] };

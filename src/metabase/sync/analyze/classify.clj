@@ -23,6 +23,7 @@
    [metabase.models.interface :as mi]
    [metabase.sync.analyze.table-chunks :as table-chunks]
    [metabase.sync.interface :as i]
+   [metabase.sync.sync-metadata.conformance :as conformance]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
@@ -129,6 +130,9 @@
   things like inferring (and setting) the semantic types and preview display status for Fields belonging to `table`."
   [table :- i/TableInstance]
   (let [stats (classify-fields-of-tables! [table])]
+    ;; a Member Table of a Conformance Group has no Field to classify: its Fields take the classification of the
+    ;; Canonical Fields
+    (conformance/propagate-classification! (:db_id table) [(:id table)])
     (when (pos? (:fields-classified stats))
       stats)))
 
@@ -155,7 +159,9 @@
   "Run various classifiers on `tables` and save the values they set with one call, returning the number of Tables they
   set values on or failed on."
   [tables :- [:sequential i/TableInstance]]
-  (let [outcomes (mapv (juxt identity table-classification) tables)
+  (let [;; a Member Table of a Conformance Group takes the entity type of its Canonical Table
+        member?  (conformance/member-table-ids (mapv :id tables))
+        outcomes (mapv (juxt identity table-classification) (remove (comp member? :id) tables))
         updates  (filterv (comp map? second) outcomes)]
     (when (seq updates)
       (table-chunks/save-by-table! "the classification" (table-chunks/table-name tables) (comp :id first)
@@ -169,22 +175,28 @@
   "Classify all tables found in a given database"
   [database        :- i/DatabaseInstance
    log-progress-fn :- LogProgressFn]
-  (reduce (fn [acc tables]
-            (let [classified (classify-tables-of-chunk! tables)]
-              (run! #(log-progress-fn "classify-tables" %) tables)
-              (-> acc
-                  (update :total-tables + (count tables))
-                  (update :tables-classified + classified))))
-          {:tables-classified 0, :total-tables 0}
-          (table-chunks/chunks (sync-util/reducible-sync-tables database))))
+  (let [stats (reduce (fn [acc tables]
+                        (let [classified (classify-tables-of-chunk! tables)]
+                          (run! #(log-progress-fn "classify-tables" %) tables)
+                          (-> acc
+                              (update :total-tables + (count tables))
+                              (update :tables-classified + classified))))
+                      {:tables-classified 0, :total-tables 0}
+                      (table-chunks/chunks (sync-util/reducible-sync-tables database)))]
+    ;; the Member Tables take the entity type of their Canonical Table, unless a user set it
+    (conformance/propagate-entity-types! (:id database))
+    stats))
 
 (mu/defn classify-fields-for-db!
   "Classify all fields found in a given database"
   [database        :- i/DatabaseInstance
    log-progress-fn :- LogProgressFn]
-  (reduce (fn [acc tables]
-            (let [stats (classify-fields-of-tables! tables)]
-              (run! #(log-progress-fn "classify-fields" %) tables)
-              (merge-with + acc stats)))
-          {:fields-classified 0, :fields-failed 0}
-          (table-chunks/chunks (sync-util/reducible-sync-tables database))))
+  (let [stats (reduce (fn [acc tables]
+                        (let [stats (classify-fields-of-tables! tables)]
+                          (run! #(log-progress-fn "classify-fields" %) tables)
+                          (merge-with + acc stats)))
+                      {:fields-classified 0, :fields-failed 0}
+                      (table-chunks/chunks (sync-util/reducible-sync-tables database)))]
+    ;; the Member Fields of the Conformance Groups take the classification of their Canonical Fields
+    (conformance/propagate-classification! (:id database) nil)
+    stats))

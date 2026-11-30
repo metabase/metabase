@@ -5655,3 +5655,109 @@
         (is (= {published [true collection-id], unpublished [false nil], plain [false nil]}
                (t2/select-pk->fn (juxt :is_published :collection_id) :metabase_table
                                  :id [:in [published unpublished plain]])))))))
+
+(deftest table-conformance-groups-test
+  (impl/test-migrations ["cg7t2k" "gd7fdc"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Conformance DB"
+                                                                :engine     "h2"
+                                                                :created_at :%now
+                                                                :updated_at :%now
+                                                                :details    "{}"})
+          table!   (fn []
+                     (t2/insert-returning-pk! :metabase_table {:active     true
+                                                               :db_id      db-id
+                                                               :name       (mt/random-name)
+                                                               :created_at :%now
+                                                               :updated_at :%now}))
+          field!   (fn [table-id]
+                     (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                               :name          (mt/random-name)
+                                                               :base_type     "type/Text"
+                                                               :database_type "VARCHAR"
+                                                               :created_at    :%now
+                                                               :updated_at    :%now}))
+          table-1  (table!)
+          table-2  (table!)
+          field-1  (field! table-1)
+          field-2  (field! table-2)]
+      (migrate!)
+      (testing "existing Tables and Fields are in no group and not customized"
+        (is (=? {:conformance_group_id nil :is_customized false} (t2/select-one :metabase_table :id table-1)))
+        (is (=? {:canonical_field_id nil :values_source_field_id nil :is_customized false :is_shared false}
+                (t2/select-one :metabase_field :id field-1))))
+      (let [group! (fn [group-key]
+                     (t2/insert-returning-pk! :metabase_table_conformance_group
+                                              {:db_id              db-id
+                                               :schema_scope       "CROSS_SCHEMA"
+                                               :name_template      "customers"
+                                               :col_sig            (apply str (repeat 64 "a"))
+                                               :group_key          group-key
+                                               :canonical_table_id table-1}))
+            group  (group! "key-1")]
+        (testing "member_count defaults to 1, and a group has no axis until sync sets it"
+          (is (=? {:member_count 1 :axis nil} (t2/select-one :metabase_table_conformance_group :id group))))
+        (testing "the group key is unique in a Database"
+          (is (thrown? Exception (group! "key-1"))))
+        (t2/update! :metabase_table :id table-2 {:conformance_group_id group})
+        (t2/update! :metabase_field :id field-2 {:canonical_field_id field-1 :values_source_field_id field-1})
+        (testing "the pointers of a Member Field and of a Member Table have no foreign key"
+          ;; On MySQL 9 a SET NULL into metabase_field or metabase_table puts every table that references it in the
+          ;; delete cascade, which goes over the limit of 30 tables. The write functions clear these pointers.
+          (t2/delete! :metabase_field :id field-1)
+          (is (=? {:canonical_field_id field-1 :values_source_field_id field-1}
+                  (t2/select-one :metabase_field :id field-2))))
+        (testing "deleting the Canonical Table clears it on the group"
+          (t2/delete! :metabase_table :id table-1)
+          (is (nil? (t2/select-one-fn :canonical_table_id :metabase_table_conformance_group :id group))))
+        (t2/delete! :metabase_table_conformance_group :id group)
+        (is (= group (t2/select-one-fn :conformance_group_id :metabase_table :id table-2))))
+      (testing "existing Tables are open"
+        (is (nil? (t2/select-one-fn :closed_at :metabase_table :id table-2))))
+      (testing "close rules"
+        (let [rule!    (fn [database-id template]
+                         (t2/insert-returning-pk! :metabase_table_close_rule {:db_id         database-id
+                                                                              :name_template template
+                                                                              :mode          "LAST_N"
+                                                                              :value         7}))
+              other-db (t2/insert-returning-pk! :metabase_database {:name       "Other DB"
+                                                                    :engine     "h2"
+                                                                    :created_at :%now
+                                                                    :updated_at :%now
+                                                                    :details    "{}"})
+              rule     (rule! db-id "events_{DATE}")]
+          (is (=? {:mode "LAST_N" :value 7 :created_at some? :updated_at some?}
+                  (t2/select-one :metabase_table_close_rule :id rule)))
+          (testing "one rule for each Database and Name Template"
+            (is (thrown? Exception (rule! db-id "events_{DATE}")))
+            (is (some? (rule! other-db "events_{DATE}"))))
+          ;; no cascade from the Database: MySQL 9 limits the tables in its delete cascade. `delete-databases!`
+          ;; deletes the rules and the declarations.
+          (t2/delete! :metabase_table_close_rule :db_id other-db)
+          (t2/delete! :metabase_database :id other-db)
+          (is (= [rule] (t2/select-pks-vec :metabase_table_close_rule)))))
+      (testing "declarations"
+        (let [declaration! (fn [database-id sample-table-id]
+                             (t2/insert-returning-pk! :metabase_table_group_declaration
+                                                      {:db_id           database-id
+                                                       :kind            "PARTITION"
+                                                       :name            "Orders"
+                                                       :schema_name     "public"
+                                                       :members         (str "[" table-2 "]")
+                                                       :sample_table_id sample-table-id}))
+              declaration  (declaration! db-id table-2)
+              group        (t2/insert-returning-pk! :metabase_table_conformance_group
+                                                    {:db_id          db-id
+                                                     :schema_scope   "INTRA_SCHEMA"
+                                                     :schema_name    "public"
+                                                     :name_template  "Orders"
+                                                     :col_sig        (apply str (repeat 64 "a"))
+                                                     :group_key      "key-2"
+                                                     :declaration_id declaration})]
+          (is (=? {:auto_add false :pattern nil :sample_schema nil :creator_id nil :created_at some? :updated_at some?}
+                  (t2/select-one :metabase_table_group_declaration :id declaration)))
+          (testing "deleting the sample Table clears it on the declaration"
+            (t2/delete! :metabase_table :id table-2)
+            (is (nil? (t2/select-one-fn :sample_table_id :metabase_table_group_declaration :id declaration))))
+          (testing "deleting the declaration clears it on its groups"
+            (t2/delete! :metabase_table_group_declaration :id declaration)
+            (is (nil? (t2/select-one-fn :declaration_id :metabase_table_conformance_group :id group)))))))))

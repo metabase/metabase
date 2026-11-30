@@ -25,12 +25,14 @@ const COLUMNS: TreeTableColumnDef<TestNode>[] = [
 interface SetupOpts {
   isDisabled?: boolean;
   enableRowSelection?: boolean;
+  hasCheckbox?: boolean;
   onCheckboxClick?: (index: number) => void;
 }
 
 function setup({
   isDisabled,
   enableRowSelection = true,
+  hasCheckbox,
   onCheckboxClick,
 }: SetupOpts = {}) {
   function RowContainer() {
@@ -61,6 +63,7 @@ function setup({
           canExpand={false}
           measureElement={() => {}}
           isDisabled={isDisabled}
+          hasCheckbox={hasCheckbox}
           onCheckboxClick={
             onCheckboxClick ? (_, index) => onCheckboxClick(index) : undefined
           }
@@ -79,6 +82,15 @@ function getCheckboxWrapper() {
 }
 
 describe("TreeTableRow checkbox wrapper", () => {
+  it("renders an empty checkbox column without a checkbox when the row has none", async () => {
+    const onCheckboxClick = jest.fn<void, [number]>();
+    setup({ hasCheckbox: false, onCheckboxClick });
+
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    await userEvent.click(getCheckboxWrapper());
+    expect(onCheckboxClick).not.toHaveBeenCalled();
+  });
+
   it("does not fire onCheckboxClick when the row is disabled", async () => {
     const onCheckboxClick = jest.fn();
     setup({ isDisabled: true, onCheckboxClick });

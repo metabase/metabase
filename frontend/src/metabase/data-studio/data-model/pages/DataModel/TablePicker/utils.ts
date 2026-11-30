@@ -1,3 +1,11 @@
+import {
+  type ConformanceGroupEntriesByDatabase,
+  type ConformanceSchemaGroupEntry,
+  type ConformanceTableGroupEntry,
+  type DatabaseConformanceGroupEntries,
+  getSchemaGroupKey,
+  getTableGroupKey,
+} from "metabase/plugins";
 import { UNNAMED_SCHEMA_NAME } from "metabase-lib/v1/metadata/utils/schema";
 import type { DatabaseId, TableId } from "metabase-types/api";
 
@@ -141,18 +149,29 @@ export function getFiltersCount(filters: FilterState): number {
   ].filter(Boolean).length;
 }
 
+/**
+ * Converts the tree to the rows of the tree table. With the Conformance Group entries of a database, its loaded
+ * schema list starts with the schema group entries, and each loaded table list starts with the table group entries
+ * of its schema.
+ */
 export function transformToTreeTableFormat(
   tree: RootNode,
   canFlattenSingleSchema = true,
+  groupEntriesByDatabase: ConformanceGroupEntriesByDatabase = new Map(),
 ): TablePickerTreeNode[] {
   return sort(tree.children).map((database) =>
-    transformDatabaseNode(database, canFlattenSingleSchema),
+    transformDatabaseNode(
+      database,
+      canFlattenSingleSchema,
+      groupEntriesByDatabase.get(database.value.databaseId),
+    ),
   );
 }
 
 function transformDatabaseNode(
   database: DatabaseNode,
   canFlattenSingleSchema: boolean,
+  groupEntries: DatabaseConformanceGroupEntries | undefined,
 ): TablePickerTreeNode {
   const { databaseId } = database.value;
   const isSingleSchema = database.children.length === 1;
@@ -162,15 +181,23 @@ function transformDatabaseNode(
   let isLoaded = database.loaded === true;
   if (shouldFlattenSingleSchema) {
     const [schema] = database.children;
-    children = sort(schema.children).map(transformTableNode);
+    children = transformTableNodes(schema, groupEntries);
     isLoaded = isLoaded && schema.loaded === true;
   } else {
-    children = sort(database.children).flatMap((schema) => {
-      if (schema.label === UNNAMED_SCHEMA_NAME) {
-        return sort(schema.children).map(transformTableNode);
-      }
-      return [transformSchemaNode(schema)];
-    });
+    const schemaGroupNodes = isLoaded
+      ? (groupEntries?.schemaGroups ?? []).map((entry) =>
+          transformSchemaGroupEntry(databaseId, entry),
+        )
+      : [];
+    children = [
+      ...schemaGroupNodes,
+      ...sort(database.children).flatMap((schema) => {
+        if (schema.label === UNNAMED_SCHEMA_NAME) {
+          return transformTableNodes(schema, groupEntries);
+        }
+        return [transformSchemaNode(schema, groupEntries)];
+      }),
+    ];
   }
 
   return {
@@ -183,7 +210,10 @@ function transformDatabaseNode(
   };
 }
 
-function transformSchemaNode(schema: SchemaNode): TablePickerTreeNode {
+function transformSchemaNode(
+  schema: SchemaNode,
+  groupEntries: DatabaseConformanceGroupEntries | undefined,
+): TablePickerTreeNode {
   const { databaseId, schemaName } = schema.value;
 
   return {
@@ -194,10 +224,73 @@ function transformSchemaNode(schema: SchemaNode): TablePickerTreeNode {
     databaseId,
     schemaName,
     children: getLoadedChildren(
-      sort(schema.children).map(transformTableNode),
+      transformTableNodes(schema, groupEntries),
       schema.loaded === true,
     ),
   };
+}
+
+/**
+ * The table rows of a schema. Once its tables have loaded they start with its table group entries; before that the
+ * list stays empty, so that the row still loads its tables when it expands.
+ */
+function transformTableNodes(
+  schema: SchemaNode,
+  groupEntries: DatabaseConformanceGroupEntries | undefined,
+): TablePickerTreeNode[] {
+  const { databaseId, schemaName } = schema.value;
+  const tableNodes = sort(schema.children).map(transformTableNode);
+  const isLoaded = schema.loaded === true || tableNodes.length > 0;
+  const tableGroupEntries = isLoaded
+    ? (groupEntries?.tableGroupsBySchema.get(schemaName) ?? [])
+    : [];
+
+  return [
+    ...tableGroupEntries.map((entry) =>
+      transformTableGroupEntry(databaseId, entry),
+    ),
+    ...tableNodes,
+  ];
+}
+
+function transformSchemaGroupEntry(
+  databaseId: DatabaseId,
+  entry: ConformanceSchemaGroupEntry,
+): TablePickerTreeNode {
+  const id = getSchemaGroupKey(databaseId, entry.label);
+  return {
+    id,
+    type: "schema-group",
+    name: entry.label,
+    countLabel: entry.countLabel,
+    nodeKey: id,
+    databaseId,
+    children: entry.tableGroups.map((tableGroup) =>
+      transformTableGroupEntry(databaseId, tableGroup),
+    ),
+  };
+}
+
+function transformTableGroupEntry(
+  databaseId: DatabaseId,
+  entry: ConformanceTableGroupEntry,
+): TablePickerTreeNode {
+  const id = getTableGroupKey(entry.groupId);
+  return {
+    id,
+    type: "table-group",
+    name: entry.label,
+    countLabel: entry.countLabel,
+    nodeKey: id,
+    databaseId,
+    groupId: entry.groupId,
+    canonicalTableId: entry.canonicalTableId,
+    canonicalSchemaName: entry.canonicalSchemaName,
+  };
+}
+
+export function isGroupNode(node: TablePickerTreeNode): boolean {
+  return node.type === "schema-group" || node.type === "table-group";
 }
 
 /**
@@ -229,6 +322,14 @@ function transformTableNode(table: TableNode): TablePickerTreeNode {
 }
 
 export function nodeToTreePath(node: TablePickerTreeNode): TreePath {
+  if (node.type === "table-group") {
+    return {
+      databaseId: node.databaseId,
+      schemaName: node.canonicalSchemaName,
+      tableId: node.canonicalTableId,
+      groupId: node.groupId,
+    };
+  }
   return {
     databaseId: node.databaseId,
     schemaName: node.schemaName,

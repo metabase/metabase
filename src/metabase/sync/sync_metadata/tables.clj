@@ -203,8 +203,10 @@
     ;; do not unhide tables w/ cruft settings
     (some? (:visibility_type existing)) (dissoc :visibility_type)
     true                                (assoc :active true)
-    sample?                             (assoc :data_authority :ingested
-                                               :data_source    :ingested)))
+    ;; a Table that comes back is open: its columns may have changed while it was gone
+    (some? (:closed_at existing))       (assoc :closed_at nil)
+    sample?                            (assoc :data_authority :ingested
+                                              :data_source    :ingested)))
 
 (mu/defn- reactivate-tables!
   "Mark the existing inactive Tables `existing`, Table instances we already hold, active again with one call,
@@ -328,13 +330,13 @@
       [metabase-table changes])))
 
 (mu/defn- update-tables-metadata-if-needed! :- :int
-  "Update metadata for the tables present in both `table-metadatas` and `metabase-tables`. Returns
-  the number of tables actually updated."
+  "Update metadata for the tables present in both `table-metadatas` and `metabase-tables`, leaving closed Tables
+  alone. Returns the number of tables actually updated."
   [table-metadatas :- [:set i/DatabaseMetadataTable]
    metabase-tables :- [:set (ms/InstanceOf :model/Table)]
    metabase-database :- i/DatabaseInstance]
   (let [name+schema->table-metadata (m/index-by (juxt :name :schema) table-metadatas)
-        name+schema->metabase-table (m/index-by (juxt :name :schema) metabase-tables)
+        name+schema->metabase-table (m/index-by (juxt :name :schema) (remove :closed_at metabase-tables))
         pairs                       (into []
                                           (keep (fn [name+schema]
                                                   (table-metadata-changes (name+schema->table-metadata name+schema)
@@ -373,7 +375,7 @@
   (let [names (into [] (comp (map :name) (distinct)) tables)]
     (if (seq names)
       (m/index-by table-name+schema
-                  (sync.db/tables-by-name (into [:model/Table :id :name :schema :data_authority :active] keys-to-update)
+                  (sync.db/tables-by-name (into [:model/Table :id :name :schema :data_authority :active :closed_at] keys-to-update)
                                           (u/the-id database)
                                           names))
       {})))

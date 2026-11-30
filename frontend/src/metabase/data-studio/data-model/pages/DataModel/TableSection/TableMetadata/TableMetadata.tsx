@@ -88,7 +88,8 @@ function DependencyLink({
   );
 }
 
-function MetadataRow({
+/** A label and a read-only value on one line, as in the Metadata card. */
+export function MetadataRow({
   label,
   value,
 }: {

@@ -1,6 +1,6 @@
 import type { IconName } from "metabase-types/api";
 
-import type { ItemType } from "./types";
+import type { FlatItemType } from "./types";
 
 export const CHILD_TYPES = {
   database: "schema",
@@ -8,8 +8,10 @@ export const CHILD_TYPES = {
   table: null,
 } as const;
 
-export const TYPE_ICONS: Record<ItemType, IconName> = {
+export const TYPE_ICONS: Record<FlatItemType, IconName> = {
   table: "table2",
   schema: "folder_database",
   database: "database",
+  "schema-group": "folder_database",
+  "table-group": "table2",
 };

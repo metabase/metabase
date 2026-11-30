@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { Link } from "metabase/common/components/Link";
 import { useTableUpdateHandlers } from "metabase/metadata/hooks";
+import { PLUGIN_CONFORMANCE_SYNC } from "metabase/plugins";
 import {
   ActionIcon,
   Group,
@@ -103,6 +104,8 @@ const TableSectionBase = ({
             onDescriptionChange={handleDescriptionChange}
           />
         )}
+
+        <PLUGIN_CONFORMANCE_SYNC.TableNote table={table} page="admin" />
 
         <Group
           align="center"

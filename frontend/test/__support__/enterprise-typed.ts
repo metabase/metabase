@@ -50,6 +50,7 @@ export const ENTERPRISE_PLUGIN_NAME_MAPPING = {
   caching: "metabase-enterprise/caching",
   group_managers: "metabase-enterprise/group_managers",
   collections: "metabase-enterprise/collections",
+  conformance_sync: "metabase-enterprise/conformance_sync",
   audit_app: "metabase-enterprise/audit_app",
   content_translation: "metabase-enterprise/content_translation",
   "embedding-sdk": "metabase-enterprise/embedding-sdk",

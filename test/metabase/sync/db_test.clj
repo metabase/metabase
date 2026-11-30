@@ -43,6 +43,6 @@
                       :pk-table-schema "PUBLIC" :pk-table-name "USERS" :pk-column-name "ID"}
                      {:fk-table-schema "PUBLIC" :fk-table-name "VENUES" :fk-column-name "CATEGORY_ID"
                       :pk-table-schema "PUBLIC" :pk-table-name "CHECKINS" :pk-column-name "ID"}]
-            f       #(sync.db/fk-target-changes-for-entries (mt/id) entries)]
+            f       #(sync.db/fk-target-changes-for-entries (mt/id) entries false)]
         (is (= 3 (count (f))))
         (is (= (f) (mt/with-partition-size 2 (f))))))))

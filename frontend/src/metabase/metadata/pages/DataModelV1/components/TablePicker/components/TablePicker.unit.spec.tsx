@@ -1,7 +1,9 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   setupDatabasesEndpoints,
+  setupListDatabaseConformanceGroupsEndpoint,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
 import {
@@ -12,7 +14,10 @@ import {
 } from "__support__/ui";
 import type { Database, SearchResult } from "metabase-types/api";
 import {
+  createMockConformanceGroup,
+  createMockConformanceSchemaSet,
   createMockDatabase,
+  createMockListDatabaseConformanceGroupsResponse,
   createMockSchema,
   createMockSearchResult,
   createMockTable,
@@ -163,6 +168,61 @@ function setup({
 
 describe("TablePicker", () => {
   describe("Tree view", () => {
+    it("shows no lock on a closed table without the conformance sync feature", async () => {
+      const closedTable = createMockTable({
+        id: nextId(),
+        name: "CLOSED",
+        display_name: "Closed",
+        schema: SINGLE_SCHEMA.name,
+        closed_at: "2026-11-20T00:00:00Z",
+      });
+      const database = createMockDatabase({
+        id: nextId(),
+        name: "DATABASE_WITH_CLOSED_TABLE",
+        tables: [closedTable],
+      });
+      setup({ path: { databaseId: database.id }, databases: [database] });
+      await waitLoading();
+
+      expect(await screen.findByText("Closed")).toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Closed partition"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows no group entries and does not request groups without the conformance sync feature", async () => {
+      const databaseId = DATABASE_WITH_MULTIPLE_SCHEMAS.id;
+      const group = createMockConformanceGroup({
+        name_template: "bar_{date}",
+        canonical_table_id: BAR.id,
+        canonical_schema: PUBLIC.name,
+        schema: PUBLIC.name,
+      });
+      setupListDatabaseConformanceGroupsEndpoint(
+        databaseId,
+        createMockListDatabaseConformanceGroupsResponse({
+          groups: [group],
+          schema_sets: [
+            createMockConformanceSchemaSet({ group_ids: [group.id] }),
+          ],
+        }),
+      );
+      setup({ path: {} });
+      await waitLoading();
+
+      await clickItem(DATABASE_WITH_MULTIPLE_SCHEMAS);
+      await waitLoading();
+      await clickItem(PUBLIC);
+      await waitLoading();
+
+      expect(item(BAR)).toBeInTheDocument();
+      expect(screen.queryByText("bar_{date}")).not.toBeInTheDocument();
+      expect(screen.queryByText("tenant_*")).not.toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls(`conformance-groups-${databaseId}`),
+      ).toHaveLength(0);
+    });
+
     it("renders databases and unfurls nested items", async () => {
       const { onChange } = setup({ path: {} });
 

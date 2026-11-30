@@ -12,7 +12,7 @@
    [metabase.warehouse-schema.user-settings :as warehouse-schema.user-settings]
    [toucan2.core :as t2]))
 
-(declare sync-tables-clause)
+(declare sync-tables-clause visible-tables-clause)
 
 (mu/defn- synced-table-ids-query :- :map
   "The query of the ids of the Tables of the Database with `database-id` that take part in sync."
@@ -21,13 +21,21 @@
                     :from   [(t2/table-name :model/Table)]
                     :where  [:and (sync-tables-clause (t2/table-name :model/Table)) [:= :db_id database-id]]})
 
-(mu/defn- sync-tables-clause
-  "Honey SQL clause matching the Tables aliased `table-alias` that take part in sync: active, with no
-  `visibility_type`."
+(mu/defn- visible-tables-clause
+  "Honey SQL clause matching the Tables aliased `table-alias` that are active, with no `visibility_type`."
   [table-alias :- :keyword]
   [:and
    [:= (u/qualified-key table-alias :active) true]
    [:= (u/qualified-key table-alias :visibility_type) nil]])
+
+(mu/defn- sync-tables-clause
+  "Honey SQL clause matching the Tables aliased `table-alias` that take part in sync: active, with no
+  `visibility_type`, and not closed. A closed Table (`closed_at`) is a full partition that sync reads only when a user
+  syncs that one Table; the sync of the Table list still sees it, so that a dropped closed Table is retired."
+  [table-alias :- :keyword]
+  [:and
+   (visible-tables-clause table-alias)
+   [:= (u/qualified-key table-alias :closed_at) nil]])
 
 ;;; ------------------------------------------------ Database ------------------------------------------------
 
@@ -376,6 +384,7 @@
                                                          :where      [:and
                                                                       [:in [:composite [:coalesce :t.schema "__null__"] :t.name :f.name] %]
                                                                       [:= :t.db_id database-id]
+                                                                      [:= :t.closed_at nil]
                                                                       [:= :parent_id nil]]}) schema+table+names))
 
 (mu/defn indexed-field-ids-for-table
@@ -384,13 +393,13 @@
   (t2/select-pks-set :model/Field :table_id table-id :database_indexed true))
 
 (mu/defn indexed-top-level-field-ids-for-database
-  "The IDs of the top-level Fields of the Database with `database-id` marked as indexed."
+  "The IDs of the top-level Fields of the open Tables of the Database with `database-id` marked as indexed."
   [database-id :- ::lib.schema.id/database]
   (t2/select-pks-set :model/Field
                      {}
                      :table_id [:in ^:allow-subquery {:select [[:t.id]]
                                                       :from   [[(t2/table-name :model/Table) :t]]
-                                                      :where  [:= :t.db_id database-id]}]
+                                                      :where  [:and [:= :t.db_id database-id] [:= :t.closed_at nil]]}]
                      :parent_id nil
                      :database_indexed true))
 
@@ -432,14 +441,16 @@
   a Field and the `:pk-` ones of the Field it points at, in the Database with `db-id`: the id of the Field and the
   changes that point it at the target, with the entry, leaving out an entry whose Fields are missing, that already
   points there, or whose Field has a user-set target, with the Fields of all entries, then their rows and settings,
-  read together."
-  [db-id   :- ::lib.schema.id/database
-   entries :- [:sequential :map]]
+  read together. Leaves out an entry whose Field is in a closed Table too, unless `include-closed?`."
+  [db-id           :- ::lib.schema.id/database
+   entries         :- [:sequential :map]
+   include-closed? :- :boolean]
   (if (empty? entries)
     []
     (let [table-names (into [] (comp (mapcat (juxt :fk-table-name :pk-table-name)) (map u/lower-case-en) (distinct)) entries)
           candidates  (sort-by :id (app-db/select-batched
                                     #(t2/query {:select    [:f.id [:f.name :column] [:t.name :table] [:t.schema :schema]
+                                                            [:t.closed_at :closed_at]
                                                             [:u.fk_target_field_id_set :fk_set] [:u.semantic_type_set :semantic_set]]
                                                 :from      [[(t2/table-name :model/Field) :f]]
                                                 :join      [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
@@ -459,7 +470,10 @@
                                          {}
                                          rows))
           user-set?   (fn [flag] (or (true? flag) (= 1 flag)))
-          fk-ids      (lowest (remove #(or (user-set? (:fk_set %)) (user-set? (:semantic_set %))) candidates))
+          fk-ids      (lowest (remove #(or (user-set? (:fk_set %))
+                                           (user-set? (:semantic_set %))
+                                           (and (:closed_at %) (not include-closed?)))
+                                      candidates))
           pk-ids      (lowest candidates)
           resolved    (into []
                             (keep (fn [{:keys [fk-table-schema fk-table-name fk-column-name
@@ -512,7 +526,7 @@
                                       [:not= :s.data_sensitivity nil]]}])
 
 (mu/defn table-ids-with-fields-to-scan-for-data-sensitivity
-  "The IDs of the active Tables of the Database with `database-id` that have active, non-retired Fields the
+  "The IDs of the active, open Tables of the Database with `database-id` that have active, non-retired Fields the
   data-sensitivity classifier still has to scan (see [[data-sensitivity-to-scan-clause]])."
   [database-id    :- ::lib.schema.id/database
    rescan-public? :- [:maybe :boolean]]
@@ -523,6 +537,7 @@
                      :where    [:and
                                 [:= (u/qualified-key (t2/table-name :model/Table) :db_id) database-id]
                                 [:= (u/qualified-key (t2/table-name :model/Table) :active) true]
+                                [:= (u/qualified-key (t2/table-name :model/Table) :closed_at) nil]
                                 [:= (u/qualified-key (t2/table-name :model/Field) :active) true]
                                 [:not= (u/qualified-key (t2/table-name :model/Field) :visibility_type) "retired"]
                                 (data-sensitivity-to-scan-clause rescan-public?)]
@@ -668,7 +683,8 @@
    [:or
     [:= (u/qualified-key field-alias :preview_display) nil]
     [:= (u/qualified-key field-alias :preview_display) true]]
-   (sync-tables-clause table-alias)])
+   ;; the values of a closed Table are still valid and still sent
+   (visible-tables-clause table-alias)])
 
 (mu/defn described-fields :- [:sequential ::warehouse-schema.schema/field]
   "The Fields of the Tables with `table-ids` that metadata sync sends: active and not retired, nested ones too."
@@ -817,3 +833,30 @@
                    :from            [[(t2/table-name :model/FieldValues) :v]]
                    :join            [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]]
                    :where           [:in :f.table_id table-ids]})))
+
+;;; ------------------------------------------- Conformance Groups -------------------------------------------
+
+(mu/defn conformance-group-ids :- [:set ms/PositiveInt]
+  "The ids of the TableConformanceGroups of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (or (t2/select-pks-set :model/TableConformanceGroup :db_id database-id) #{}))
+
+(mu/defn field-ids-with-conformance-pointers :- [:sequential ::lib.schema.id/field]
+  "The ids of the Fields of the Tables of the Database with `database-id` that have a `canonical_field_id` or a
+  `values_source_field_id`."
+  [database-id :- ::lib.schema.id/database]
+  (vec (t2/select-pks-vec :model/Field {:where [:and
+                                                [:or [:not= :canonical_field_id nil] [:not= :values_source_field_id nil]]
+                                                [:in :table_id ^:allow-subquery {:select [:id]
+                                                                                 :from   [(t2/table-name :model/Table)]
+                                                                                 :where  [:= :db_id database-id]}]]})))
+
+(mu/defn table-ids-in-conformance-groups :- [:sequential ::lib.schema.id/table]
+  "The ids of the Tables of the Database with `database-id` that have a `conformance_group_id`."
+  [database-id :- ::lib.schema.id/database]
+  (vec (t2/select-pks-vec :model/Table :db_id database-id :conformance_group_id [:not= nil])))
+
+(mu/defn closed-table-ids :- [:sequential ::lib.schema.id/table]
+  "The ids of the Tables of the Database with `database-id` that have a `closed_at`."
+  [database-id :- ::lib.schema.id/database]
+  (vec (t2/select-pks-vec :model/Table :db_id database-id :closed_at [:not= nil])))

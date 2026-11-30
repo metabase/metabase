@@ -158,6 +158,18 @@
       (dissoc changes :visibility_type))
     changes))
 
+(def ^:private customizing-columns
+  "The user-settable Table columns whose change by a user makes the Table customized: conformance-aware sync then
+  leaves its entity type alone."
+  #{:visibility_type :entity_type :data_layer})
+
+(defn- customized
+  "`table-row`, the `:id` of a Table and the columns a user changes, marked as customized when it changes one of
+  [[customizing-columns]]."
+  [table-row]
+  (cond-> table-row
+    (some customizing-columns (keys table-row)) (assoc :is_customized true)))
+
 (defn- write-tables!
   "Write each of `table-rows`, the `:id` of a Table and the columns to change, onto its Table with `opts` for the
   events; in a remote sync worktree, which leaves the main app's Tables as they are, only check the changes."
@@ -166,7 +178,7 @@
     (let [tables (warehouse-schema.db/tables-by-ids (mapv :id table-rows))]
       (doseq [{:keys [id] :as row} table-rows]
         (table/check-changes (dissoc row :id) (tables id))))
-    (table/update-tables! table-rows opts)))
+    (table/update-tables! (mapv customized table-rows) opts)))
 
 (defn- update-field-positions!
   "Set the positions of the Fields of `tables` from their field order, outside a remote sync worktree, which leaves the

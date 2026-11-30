@@ -275,7 +275,9 @@
                 :field/description
                 :field/display_name
                 :field/effective_type
-                :field/fingerprint
+                ;; a Member Field of a Conformance Group has no fingerprint of its own: it reads the fingerprint of its
+                ;; Canonical Field
+                [[:coalesce :field/fingerprint :canonical/fingerprint] :fingerprint]
                 :field/fk_target_field_id
                 :field/id
                 :field/name
@@ -302,7 +304,9 @@
                 [(t2/table-name :model/FieldValues) :values]
                 [:and
                  [:= :values/field_id :field/id]
-                 [:= :values/type "full"]]]}))
+                 [:= :values/type "full"]]
+                [(t2/table-name :model/Field) :canonical]
+                [:= :canonical/id :field/canonical_field_id]]}))
 
 (t2/define-after-select :metadata/column
   [field]

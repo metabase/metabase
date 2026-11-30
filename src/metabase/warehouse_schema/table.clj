@@ -60,6 +60,20 @@
   [table]
   (api/check-403 (first (filter-tables-by-data-model-perms [table]))))
 
+(defenterprise hydrate-conformance-groups
+  "`tables` with, for each Table in a Conformance Group, a summary of the group under `:conformance_group`. OSS has no
+  groups: `tables` as they are."
+  metabase-enterprise.conformance-sync.core
+  [tables]
+  tables)
+
+(defenterprise shared-field-ids
+  "The ids, among `field-ids`, of the Shared Fields, whose user changes do not make them customized. OSS has no Shared
+  Fields: none."
+  metabase-enterprise.conformance-sync.core
+  [_field-ids]
+  #{})
+
 (defn- can-access-table-for-query-metadata?
   "Returns true if the current user can access this table for query metadata.
   Uses can-read? which checks data permissions, metadata management permissions,
@@ -91,6 +105,8 @@
     (-> table
         (update :collection nil-if-unreadable)
         (#(apply t2/hydrate % hydration-keys))
+        ;; the data model page says how many Tables a change of a Shared Field reaches
+        (#(first (hydrate-conformance-groups [%])))
         (m/dissoc-in [:db :details])
         format-fields-for-response
         present-table

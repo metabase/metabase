@@ -92,7 +92,8 @@
                                      (api/check-404 (parameters.db/field remapped-field-id)))
      :field_id        field-id
      :has_more_values (boolean has_more_values)}
-    (params.field-values/get-or-create-field-values-for-current-user! (api/check-404 field))))
+    (-> (params.field-values/get-or-create-field-values-for-current-user! (params.field-values/values-source (api/check-404 field)))
+        (assoc :field_id field-id))))
 
 (defn- resolve-search-fields
   "Resolve the `[field search-field]` pair for a `field-id` param-values search: `field` is permission-checked

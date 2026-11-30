@@ -14,6 +14,7 @@ import {
   createMockField,
   createMockFieldValues,
   createMockTable,
+  createMockTableConformanceGroupSummary,
 } from "metabase-types/api/mocks";
 import {
   createOrdersQuantityField,
@@ -288,6 +289,27 @@ describe("FieldSection", () => {
         screen.getByPlaceholderText("Select a semantic type"),
       );
       await waitFor(() => expect(getShownListboxes()).toHaveLength(1));
+    });
+  });
+
+  describe("shared fields", () => {
+    it("shows no sharing setting and no notes without the conformance sync feature", () => {
+      const tenantGroup = createMockTableConformanceGroupSummary({
+        member_count: 3,
+      });
+      setup({
+        field: { ...QUANTITY_FIELD, is_shared: true },
+        table: {
+          ...ORDERS_TABLE,
+          can_write: true,
+          conformance_group: { ...tenantGroup, tenant_group: tenantGroup },
+        },
+      });
+
+      expect(
+        screen.queryByPlaceholderText("Select where the values come from"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId("shared-field-note")).not.toBeInTheDocument();
     });
   });
 });
