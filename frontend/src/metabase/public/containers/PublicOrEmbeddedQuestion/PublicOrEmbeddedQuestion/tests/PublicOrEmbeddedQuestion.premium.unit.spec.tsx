@@ -64,6 +64,10 @@ describe("PublicOrEmbeddedQuestion", () => {
   });
 
   describe("locale hash parameter on static embeds (metabase#50182)", () => {
+    afterEach(async () => {
+      await localization.loadLocalization("en");
+    });
+
     it('should set the locale to "en" by default', async () => {
       await setupPremium();
 
@@ -89,6 +93,10 @@ describe("PublicOrEmbeddedQuestion", () => {
 
       expect(loadLocalizationSpy).toHaveBeenCalledWith("de");
       expect(loadLocalizationSpy).not.toHaveBeenCalledWith("de-CH");
+      // the de fixture catalogue marks its translations with a "[de]" prefix
+      expect(
+        await screen.findByRole("button", { name: "[de] Download results" }),
+      ).toBeInTheDocument();
     });
   });
 });

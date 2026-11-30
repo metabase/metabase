@@ -59,8 +59,9 @@ describe("PublicOrEmbeddedDashboardPage (public link, premium)", () => {
     setupLastDownloadFormatEndpoints();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     jest.restoreAllMocks();
+    await localization.loadLocalization("en");
   });
 
   describe("downloads hash parameter", () => {
@@ -145,5 +146,9 @@ describe("PublicOrEmbeddedDashboardPage (public link, premium)", () => {
 
     expect(loadLocalizationSpy).toHaveBeenCalledWith("de");
     expect(loadLocalizationSpy).not.toHaveBeenCalledWith("de-CH");
+    // the de fixture catalogue marks its translations with a "[de]" prefix
+    expect(
+      await screen.findByRole("button", { name: "[de] Auto Refresh" }),
+    ).toBeInTheDocument();
   });
 });
