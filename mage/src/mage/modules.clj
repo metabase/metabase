@@ -406,10 +406,9 @@
   "Whether `module` sets `:codeowners false`, or leaves it unset under a [[deciding-ancestor]] that does."
   [modules-config module]
   (let [cfg (get modules-config module)]
-    (if (contains? cfg :codeowners)
-      (false? (:codeowners cfg))
-      (boolean (when-let [ancestor (deciding-ancestor modules-config module)]
-                 (false? (get-in modules-config [ancestor :codeowners])))))))
+    (false? (:codeowners (if (contains? cfg :codeowners)
+                           cfg
+                           (get modules-config (deciding-ancestor modules-config module)))))))
 
 (defn- codeowners-entries
   "One entry per module the block must name, in block order.
