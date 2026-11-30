@@ -23,6 +23,7 @@ import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   Dataset,
   DatasetColumn,
+  EnterpriseSettings,
   RowValue,
   Settings,
   TestStageWithSourceSpec,
@@ -148,7 +149,7 @@ interface AdhocQuestionOpts {
   getDataset: (body: unknown) => Dataset | null;
   tokenFeatures?: Partial<TokenFeatures>;
   settings?: VisualizationSettings;
-  instanceSettings?: Partial<Settings>;
+  instanceSettings?: Partial<Settings | EnterpriseSettings>;
   hasEnterprisePlugins?: boolean;
 }
 

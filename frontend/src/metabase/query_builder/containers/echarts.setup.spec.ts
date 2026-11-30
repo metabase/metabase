@@ -1,12 +1,16 @@
-import { getInstanceByDom } from "echarts/core";
-import type { Element as ZRElement } from "zrender";
+import { type EChartsType, getInstanceByDom } from "echarts/core";
 
 import { fireEvent, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 
 export type ChartPoint = { x: number; y: number };
 
-type ZRElementMatcher = (element: ZRElement) => boolean;
+/** An element echarts painted, such as a pie sector or a treemap tile */
+export type ChartElement = ReturnType<
+  ReturnType<EChartsType["getZr"]>["storage"]["getDisplayList"]
+>[number];
+
+type ChartElementMatcher = (element: ChartElement) => boolean;
 
 function getZr(chart: HTMLElement) {
   return checkNotNull(getInstanceByDom(chart)).getZr();
@@ -15,13 +19,13 @@ function getZr(chart: HTMLElement) {
 /** The elements echarts painted, such as pie sectors and treemap tiles */
 export function getChartElements(
   chart: HTMLElement,
-  isTarget: ZRElementMatcher,
-): ZRElement[] {
+  isTarget: ChartElementMatcher,
+): ChartElement[] {
   return getZr(chart).storage.getDisplayList().filter(isTarget);
 }
 
 /** The fill of an element echarts painted */
-export function getElementFill(element: ZRElement): unknown {
+export function getElementFill(element: ChartElement): unknown {
   const style: unknown = Reflect.get(element, "style");
   return style != null && typeof style === "object" && "fill" in style
     ? style.fill
@@ -29,7 +33,7 @@ export function getElementFill(element: ZRElement): unknown {
 }
 
 /** The text of the label echarts attached to an element */
-export function getElementLabel(element: ZRElement): string | undefined {
+export function getElementLabel(element: ChartElement): string | undefined {
   const label = element.getTextContent();
   return label?.style?.text;
 }
@@ -40,7 +44,7 @@ export function getElementLabel(element: ZRElement): string | undefined {
  */
 export function getChartElementPoint(
   chart: HTMLElement,
-  element: ZRElement,
+  element: ChartElement,
 ): ChartPoint {
   const zr = getZr(chart);
   const rect = element.getBoundingRect().clone();
@@ -63,12 +67,12 @@ function getChartSurface(chart: HTMLElement) {
   return checkNotNull(chart.querySelector("svg"));
 }
 
-export function hoverChartElement(chart: HTMLElement, element: ZRElement) {
+export function hoverChartElement(chart: HTMLElement, element: ChartElement) {
   const { x, y } = getChartElementPoint(chart, element);
   fireEvent.mouseMove(getChartSurface(chart), { clientX: x, clientY: y });
 }
 
-export function clickChartElement(chart: HTMLElement, element: ZRElement) {
+export function clickChartElement(chart: HTMLElement, element: ChartElement) {
   const { x, y } = getChartElementPoint(chart, element);
   const surface = getChartSurface(chart);
   fireEvent.mouseMove(surface, { clientX: x, clientY: y });

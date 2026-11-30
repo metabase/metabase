@@ -50,6 +50,7 @@ import type {
   Collection,
   Database,
   Dataset,
+  EnterpriseSettings,
   Settings,
   Timeline,
   TokenFeatures,
@@ -250,7 +251,7 @@ interface SetupOpts {
    * Overrides of the instance settings, in the store and in
    * GET /api/session/properties.
    */
-  settings?: Partial<Settings>;
+  settings?: Partial<Settings | EnterpriseSettings>;
   /**
    * Set to false to look at the page while the question is still loading.
    */
