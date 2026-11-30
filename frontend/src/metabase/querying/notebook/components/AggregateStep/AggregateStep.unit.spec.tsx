@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
@@ -7,21 +8,30 @@ import {
   createMockState,
 } from "__support__/state";
 import {
+  act,
   getIcon,
   queryIcon,
   renderWithProviders,
   screen,
   waitFor,
+  within,
 } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
-import { createMockCard } from "metabase-types/api/mocks";
+import type { DatabaseFeature } from "metabase-types/api";
+import {
+  COMMON_DATABASE_FEATURES,
+  createMockCard,
+  createMockColumn,
+} from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
+  PRODUCTS_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -73,6 +83,15 @@ function createMetricAggregatedQuery() {
   });
 }
 
+function createOrdersQueryWithFeatures(features: DatabaseFeature[]) {
+  const metadata = createMockMetadata({
+    databases: [createSampleDatabase({ features })],
+  });
+  return Lib.createTestQuery(createMetadataProvider({ metadata }), {
+    stages: [{ source: { type: "table", id: ORDERS_ID } }],
+  });
+}
+
 function createAggregatedQuery() {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
     stages: [
@@ -86,6 +105,36 @@ function createAggregatedQuery() {
             type: "operator",
             operator: "avg",
             args: [{ type: "column", name: "QUANTITY" }],
+          },
+        ],
+      },
+    ],
+  });
+}
+
+function createQueryWithBracketNamedExpressions() {
+  const onePlusOne = {
+    type: "operator",
+    operator: "+",
+    args: [
+      { type: "literal", value: 1 },
+      { type: "literal", value: 1 },
+    ],
+  } as const;
+
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: [
+          { name: "Other [2026]", value: onePlusOne },
+          { name: "MyCC [2027]", value: onePlusOne },
+        ],
+        aggregations: [
+          {
+            type: "operator",
+            operator: "sum",
+            args: [{ type: "column", name: "MyCC [2027]" }],
           },
         ],
       },
@@ -139,6 +188,97 @@ function setup({ step = createMockNotebookStep() }: SetupOpts = {}) {
   };
 }
 
+interface SetupWithQueryUpdatesOpts {
+  query: Lib.Query;
+}
+
+function setupWithQueryUpdates({ query }: SetupWithQueryUpdatesOpts) {
+  const onQueryChange = jest.fn<void, [Lib.Query]>();
+
+  setupDatabaseEndpoints(createSampleDatabase());
+
+  function AggregateStepWithQueryUpdates() {
+    const [currentQuery, setCurrentQuery] = useState(query);
+    const step = createMockNotebookStep({ query: currentQuery });
+
+    const handleUpdateQuery = async (nextQuery: Lib.Query) => {
+      setCurrentQuery(nextQuery);
+      onQueryChange(nextQuery);
+    };
+
+    return (
+      <AggregateStep
+        step={step}
+        stageIndex={step.stageIndex}
+        query={step.query}
+        color="core-summarize"
+        isLastOpened={false}
+        reportTimezone="UTC"
+        updateQuery={handleUpdateQuery}
+      />
+    );
+  }
+
+  renderWithProviders(<AggregateStepWithQueryUpdates />, {
+    storeInitialState: createMockState({
+      qb: createMockQueryBuilderState({
+        card: createMockCard(),
+      }),
+    }),
+  });
+
+  function getRecentAggregation() {
+    expect(onQueryChange).toHaveBeenCalled();
+    const [recentQuery] = checkNotNull(onQueryChange.mock.lastCall);
+    const aggregations = Lib.aggregations(recentQuery, 0);
+    expect(aggregations).toHaveLength(1);
+    const [aggregation] = aggregations;
+    const parts = Lib.expressionParts(recentQuery, 0, aggregation);
+    return {
+      displayName: Lib.displayInfo(recentQuery, 0, aggregation).displayName,
+      parts,
+      predicateColumnName: getPredicateColumnName(recentQuery, parts),
+    };
+  }
+
+  return { getRecentAggregation, onQueryChange };
+}
+
+/** The display name of the column that `countIf(in(column, …))` tests. */
+function getPredicateColumnName(
+  query: Lib.Query,
+  parts: Lib.ExpressionParts,
+): string | undefined {
+  const [predicate] = parts.args;
+  if (!Lib.isExpressionParts(predicate)) {
+    return undefined;
+  }
+  const [column] = predicate.args;
+  return Lib.isColumnMetadata(column)
+    ? Lib.displayInfo(query, 0, column).displayName
+    : undefined;
+}
+
+async function enterCustomExpression({
+  formula,
+  name,
+}: {
+  formula: string;
+  name: string;
+}) {
+  const input = await screen.findByTestId("custom-expression-query-editor");
+  await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+  await userEvent.clear(input);
+  await userEvent.type(input, formula);
+  await act(async () => {
+    input.blur();
+  });
+
+  const nameInput = screen.getByTestId("expression-name");
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, name);
+}
+
 describe("AggregateStep", () => {
   it("should render correctly without an aggregation", () => {
     setup();
@@ -180,6 +320,34 @@ describe("AggregateStep", () => {
     });
     expect(screen.getByText("Average of Product → Rating")).toBeInTheDocument();
   });
+
+  it.each([
+    {
+      hasPercentiles: false,
+      features: COMMON_DATABASE_FEATURES.filter(
+        (feature) => feature !== "percentile-aggregations",
+      ),
+    },
+    { hasPercentiles: true, features: COMMON_DATABASE_FEATURES },
+  ])(
+    "should offer median only when the database supports percentile aggregations ($hasPercentiles) (metabase#15502)",
+    async ({ hasPercentiles, features }) => {
+      setup({
+        step: createMockNotebookStep({
+          query: createOrdersQueryWithFeatures(features),
+        }),
+      });
+
+      await userEvent.click(screen.getByText("Pick a function or metric"));
+
+      expect(
+        screen.getByRole("option", { name: "Average of ..." }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("option", { name: "Median of ..." }) != null,
+      ).toBe(hasPercentiles);
+    },
+  );
 
   it("should add an aggregation with a basic operator", async () => {
     const { getRecentAggregationClause } = setup();
@@ -259,6 +427,156 @@ describe("AggregateStep", () => {
         "[Revenue]",
       ),
     );
+  });
+
+  it("should update a named custom aggregation that uses `in` to use `notIn`", async () => {
+    const { getRecentAggregation } = setupWithQueryUpdates({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+      }),
+    });
+
+    await userEvent.click(screen.getByText("Pick a function or metric"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    await enterCustomExpression({
+      formula: "countIf(in([[ID], 1, 2))",
+      name: "CountIfIn",
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(await screen.findByText("CountIfIn")).toBeInTheDocument();
+    expect(getRecentAggregation()).toMatchObject({
+      displayName: "CountIfIn",
+      parts: {
+        operator: "count-where",
+        args: [{ operator: "in", args: [expect.anything(), 1, 2] }],
+      },
+      predicateColumnName: "ID",
+    });
+
+    await userEvent.click(screen.getByText("CountIfIn"));
+    await enterCustomExpression({
+      formula: "countIf(notIn([[ID], 1, 2))",
+      name: "CountIfIn",
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+
+    expect(await screen.findByText("CountIfIn")).toBeInTheDocument();
+    expect(getRecentAggregation()).toMatchObject({
+      displayName: "CountIfIn",
+      parts: {
+        operator: "count-where",
+        args: [{ operator: "not-in", args: [expect.anything(), 1, 2] }],
+      },
+      predicateColumnName: "ID",
+    });
+  });
+
+  it("should escape brackets of a custom column name when converting an aggregation to a custom expression (metabase#15316)", async () => {
+    setup({
+      step: createMockNotebookStep({
+        query: createQueryWithBracketNamedExpressions(),
+      }),
+    });
+
+    await userEvent.click(screen.getByText("Sum of MyCC [2027]"));
+    const backButton = await screen.findByRole("button", { name: "Back" });
+    expect(backButton).toHaveTextContent("Sum of ...");
+    await userEvent.click(backButton);
+    await userEvent.click(await screen.findByText("Custom Expression"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("custom-expression-query-editor")).toHaveValue(
+        "Sum([MyCC \\[2027\\]])",
+      ),
+    );
+  });
+
+  it("should count the distinct values of a date column by a unit behind More… (metabase#13098)", async () => {
+    const { getRecentAggregation } = setupWithQueryUpdates({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID } }],
+      }),
+    });
+
+    await userEvent.click(screen.getByText("Pick a function or metric"));
+    await userEvent.click(
+      await screen.findByText("Number of distinct values of ..."),
+    );
+    const createdAt = await screen.findByLabelText("Created At");
+    await userEvent.click(within(createdAt).getByLabelText("Temporal bucket"));
+    expect(
+      screen.queryByRole("menuitem", { name: "Hour of day" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "More…" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Hour of day" }),
+    );
+
+    expect(getRecentAggregation().displayName).toBe(
+      "Distinct values of Created At: Hour of day",
+    );
+    expect(
+      await screen.findByText("Distinct values of Created At: Hour of day"),
+    ).toBeInTheDocument();
+  });
+
+  it("should keep Count of rows when another aggregation of a saved SQL question is added (metabase#15725)", async () => {
+    const card = createMockCard({
+      id: 2,
+      name: "15725",
+      dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+        query: "select 'A' as cat, 5 as val",
+      }),
+      result_metadata: [
+        createMockColumn({
+          id: undefined,
+          table_id: undefined,
+          name: "CAT",
+          display_name: "CAT",
+          base_type: "type/Text",
+          effective_type: "type/Text",
+          field_ref: ["field", "CAT", { "base-type": "type/Text" }],
+        }),
+        createMockColumn({
+          id: undefined,
+          table_id: undefined,
+          name: "VAL",
+          display_name: "VAL",
+          base_type: "type/Integer",
+          effective_type: "type/Integer",
+          field_ref: ["field", "VAL", { "base-type": "type/Integer" }],
+        }),
+      ],
+    });
+    const provider = createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [createSampleDatabase()],
+        questions: [card],
+      }),
+    });
+    const { onQueryChange } = setupWithQueryUpdates({
+      query: Lib.createTestQuery(provider, {
+        stages: [{ source: { type: "card", id: card.id } }],
+      }),
+    });
+
+    await userEvent.click(screen.getByText("Pick a function or metric"));
+    await userEvent.click(await screen.findByText("Count of rows"));
+    expect(await screen.findByText("Count")).toBeInTheDocument();
+
+    await userEvent.click(getIcon("add"));
+    await userEvent.click(await screen.findByText("Sum of ..."));
+    await userEvent.click(await screen.findByText("VAL"));
+
+    const [query] = checkNotNull(onQueryChange.mock.lastCall);
+    expect(
+      Lib.aggregations(query, 0).map(
+        (clause) => Lib.displayInfo(query, 0, clause).displayName,
+      ),
+    ).toEqual(["Count", "Sum of VAL"]);
+    expect(await screen.findByText("Sum of VAL")).toBeInTheDocument();
+    expect(screen.getByText("Count")).toBeInTheDocument();
   });
 
   describe("metrics", () => {
