@@ -272,39 +272,66 @@
 
 ;;; --------------------------------------------------- A revert ---------------------------------------------------
 
+(defn- check-revert-of-inputs
+  "Asserts, for the test of `model` with id `test-id` at `path`, which reverts as `entity` and which an admin saved as
+  \"Admin's test\" with `old-inputs`: once an admin has changed its inputs to `new-inputs` and then its name, `user` may
+  rename it and revert the rename, and is refused both an edit and a revert to `old-inputs`, which leave the inputs as
+  they are."
+  [user entity model test-id path old-inputs new-inputs]
+  (let [sql-of #(get-in (t2/select-one model :id test-id) [:inputs 0 :sql])]
+    (mt/user-http-request :crowberto :put 200 path {:inputs new-inputs})
+    (mt/user-http-request :crowberto :put 200 path {:name "Renamed"})
+    (let [[_renamed new-inputs-rev creation] (revisions/revisions model test-id)
+          revert! (fn [status revision]
+                    (mt/user-http-request user :post status "revision/revert"
+                                          {:entity entity :id test-id :revision_id (:id revision)}))]
+      (testing "premise: the revisions are the creation, the new inputs, and the rename"
+        (is (= (get-in old-inputs [0 :sql]) (get-in creation [:object :inputs 0 :sql])))
+        (is (= "Admin's test" (get-in new-inputs-rev [:object :name])))
+        (is (= (get-in new-inputs [0 :sql]) (sql-of))))
+      (testing "control: the user may edit the test's name, and reverts a rename"
+        (mt/user-http-request user :put 200 path {:name "The user's name"})
+        (revert! 200 new-inputs-rev)
+        (is (= "Admin's test" (t2/select-one-fn :name model :id test-id))))
+      (testing "control: the user's direct edit of the inputs is refused"
+        (mt/user-http-request user :put 403 path {:inputs old-inputs})
+        (is (= (get-in new-inputs [0 :sql]) (sql-of))))
+      (testing "the user's revert to the old inputs is refused, and the inputs stay"
+        (revert! 403 creation)
+        (is (= (get-in new-inputs [0 :sql]) (sql-of)))))))
+
 (deftest a-revert-cannot-change-inputs-without-native-permission-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (let [old-inputs [(venues-input "SELECT 1 AS id, 'old' AS name, 1 AS price")]
+          new-inputs [(venues-input "SELECT 2 AS id, 'new' AS name, 1 AS price")]]
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                         :perms/create-queries :query-builder}
-            (mt/with-temp [:model/Collection {coll-id :id} {}
-                           :model/Card       {card-id :id} (venues-card coll-id)]
-              (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
-              (mt/with-model-cleanup [:model/CardTest]
-                (let [old-inputs [(venues-input "SELECT 1 AS id, 'old' AS name, 1 AS price")]
-                      new-inputs [(venues-input "SELECT 2 AS id, 'new' AS name, 1 AS price")]
-                      test-id    (create-card-test! card-id old-inputs every-output-row)
-                      path       (str "ee/card-test/" test-id)
-                      sql-of     #(get-in (t2/select-one :model/CardTest :id test-id) [:inputs 0 :sql])]
-                  (mt/user-http-request :crowberto :put 200 path {:inputs new-inputs})
-                  (mt/user-http-request :crowberto :put 200 path {:name "Renamed"})
-                  (let [[_renamed new-inputs-rev creation] (revisions/revisions :model/CardTest test-id)
-                        revert! (fn [status revision]
-                                  (mt/user-http-request :rasta :post status "revision/revert"
-                                                        {:entity "card-test" :id test-id :revision_id (:id revision)}))]
-                    (testing "premise: the revisions are the creation, the new inputs, and the rename"
-                      (is (= "SELECT 1 AS id, 'old' AS name, 1 AS price" (get-in creation [:object :inputs 0 :sql])))
-                      (is (= "Admin's test" (get-in new-inputs-rev [:object :name])))
-                      (is (= "SELECT 2 AS id, 'new' AS name, 1 AS price" (sql-of))))
-                    (testing "control: rasta may edit the test's name, and reverts a rename"
-                      (mt/user-http-request :rasta :put 200 path {:name "Rasta's name"})
-                      (revert! 200 new-inputs-rev)
-                      (is (= "Admin's test" (t2/select-one-fn :name :model/CardTest :id test-id))))
-                    (testing "control: rasta's direct edit of the inputs is refused"
-                      (mt/user-http-request :rasta :put 403 path {:inputs old-inputs})
-                      (is (= "SELECT 2 AS id, 'new' AS name, 1 AS price" (sql-of))))
-                    (testing "rasta's revert to the old inputs is refused, and the inputs stay"
-                      (revert! 403 creation)
-                      (is (= "SELECT 2 AS id, 'new' AS name, 1 AS price" (sql-of))))))))))))))
+            (testing "a card test"
+              (mt/with-premium-features #{:transforms-testing}
+                (mt/with-temp [:model/Collection {coll-id :id} {}
+                               :model/Card       {card-id :id} (venues-card coll-id)]
+                  (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+                  (mt/with-model-cleanup [:model/CardTest]
+                    (let [test-id (create-card-test! card-id old-inputs every-output-row)]
+                      (check-revert-of-inputs :rasta "card-test" :model/CardTest test-id (str "ee/card-test/" test-id)
+                                              old-inputs new-inputs))))))
+            ;; A transform test has no such case: the permission to edit one is granted only with native query
+            ;; permission on the database.
+            (testing "a segment test"
+              (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+                (mt/with-data-analyst-role! (mt/user->id :lucky)
+                  (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/segment-on (mt/id :venues) "Venues")]
+                    (mt/with-model-cleanup [:model/SegmentTest]
+                      (testing "premise: the user may not run native queries on the database"
+                        (is (= 403 (:status (mt/user-http-request-full-response
+                                             :lucky :post "dataset"
+                                             {:database (mt/id) :type "native" :native {:query "SELECT 1"}})))))
+                      (let [test-id (:id (mt/user-http-request :crowberto :post 200 "ee/segment-test"
+                                                               {:segment_id   segment-id
+                                                                :name         "Admin's test"
+                                                                :inputs       old-inputs
+                                                                :expectations every-output-row}))]
+                        (check-revert-of-inputs :lucky "segment-test" :model/SegmentTest test-id
+                                                (str "ee/segment-test/" test-id) old-inputs new-inputs)))))))))))))
