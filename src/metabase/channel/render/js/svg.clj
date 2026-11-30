@@ -228,17 +228,23 @@
       (when (and data (str/ends-with? header ";base64"))
         (.decode (Base64/getMimeDecoder) ^String data)))))
 
+(defn- data-uri-media-type
+  "The media type of a `data:` URI, parameters included, as Batik matches it against [[loadable-media-types]]."
+  [^String href]
+  (some-> (re-find #"^data:([^,]*?)(?:;base64)?," href) second u/lower-case-en))
+
 (defn- image-dimensions
-  "`[width height]` of the raster image encoded in `bytes`, read from its header without decoding pixels, or nil
-  when no ImageIO reader recognizes the format."
+  "`[width height]` of the PNG or JPEG image encoded in `bytes`, read from its header without decoding pixels, or nil
+  when it is in any other format: Batik can't decode the others, and [[loadable-media-types]] refuses them anyway."
   [^bytes bytes]
   (with-open [iis (ImageIO/createImageInputStream (ByteArrayInputStream. bytes))]
     (let [readers (ImageIO/getImageReaders iis)]
       (when (.hasNext readers)
         (let [^ImageReader reader (.next readers)]
           (try
-            (.setInput reader iis)
-            [(.getWidth reader 0) (.getHeight reader 0)]
+            (when (contains? #{"png" "jpeg"} (u/lower-case-en (.getFormatName reader)))
+              (.setInput reader iis)
+              [(.getWidth reader 0) (.getHeight reader 0)])
             (finally
               (.dispose reader))))))))
 
@@ -275,8 +281,8 @@
 (defn- check-embedded-resources!
   "Fail the render if any element references a `data:` URI other than as a raster image on `<image>`/`<feImage>` — via
   href or a CSS `url()` (see [[check-attribute-references!]]) — since Batik would load a nested svg, and its DOCTYPE,
-  through its own parser, bypassing [[refuse-doctype!]]; if an embedded image isn't a base64 raster ImageIO can size
-  from its header; or if the embedded images exceed [[max-embedded-image-pixels]]."
+  through its own parser, bypassing [[refuse-doctype!]]; if an embedded image isn't a base64 PNG or JPEG, which Batik
+  would refuse mid-render; or if the embedded images exceed [[max-embedded-image-pixels]]."
   [^SVGOMDocument svg-document]
   (let [^NodeList nodes (.getElementsByTagNameNS svg-document "*" "*")
         elements        (for [i (range (.getLength nodes))] (.item nodes i))
@@ -291,10 +297,11 @@
                                         (when-not (contains? #{"image" "feImage"} tag)
                                           (refuse! (i18n/tru "Only image elements may embed data: URIs, not <{0}>" tag)
                                                    {:element tag}))
-                                        (let [[w h] (some-> (data-uri-bytes href) image-dimensions)]
+                                        (let [[w h] (when (contains? loadable-media-types (data-uri-media-type href))
+                                                      (some-> (data-uri-bytes href) image-dimensions))]
                                           (when-not w
-                                            (refuse! (i18n/tru "Embedded image is not a base64 raster in a supported format")
-                                                     {}))
+                                            (refuse! (i18n/tru "Embedded images must be base64 PNG or JPEG data: URIs")
+                                                     {:media-type (data-uri-media-type href)}))
                                           (+ total (* (long w) (long h))))))))
                                 0
                                 elements)]

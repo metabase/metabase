@@ -153,9 +153,20 @@
                                                        "<rect id=\"r\" width=\"10\" height=\"10\" fill=\"&c;\"/>"
                                                        "<linearGradient id=\"g\"/></svg>")
                                                   "UTF-8")))]
-      (testing "an embedded data: URI that isn't a sizeable raster (e.g. a nested svg) is refused as an image"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a base64 raster"
-                              (js.svg/svg-string->bytes (data-uri-svg nested "xlink:href")))))
+      (testing "an embedded image Batik can't load (a nested svg, a GIF, a PNG under another media type) is refused
+                before the render, naming the formats it accepts"
+        (let [gif-bytes (with-open [os (ByteArrayOutputStream.)]
+                          (ImageIO/write (BufferedImage. 2 2 BufferedImage/TYPE_INT_RGB) "gif" os)
+                          (.toByteArray os))
+              png-bytes (solid-png-bytes Color/GREEN)
+              base64    #(.encodeToString (Base64/getEncoder) ^bytes %)]
+          (doseq [data-uri [nested
+                            (str "data:image/gif;base64," (base64 gif-bytes))
+                            (str "data:image/png;base64," (base64 gif-bytes))
+                            (str "data:image/gif;base64," (base64 png-bytes))]]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be base64 PNG or JPEG"
+                                  (js.svg/svg-string->bytes (data-uri-svg data-uri "xlink:href")))
+                (subs data-uri 0 20)))))
       (testing "a data: URI on any other element is refused — Batik would load a nested svg document (and its
                 DOCTYPE) through its own loader, bypassing the outer DOCTYPE check"
         (doseq [inner [(str "<use xlink:href=\"" nested "#r\"/>")

@@ -238,7 +238,9 @@ from the Metabase instance. To use an image, **inline it into your bundle**:
 
 - Draw it as inline `<svg>` (best for icons and simple graphics — this is what the
   generated `src/index.tsx` does), or
-- Embed a raster image as a base64 `data:` URL:
+- Embed a PNG or JPEG image as a base64 `data:` URL. Static exports (subscriptions, alerts,
+  PDFs) render only these two; any other embedded format, including an svg file, fails the
+  render:
 
 ```tsx
 const myImage = "data:image/png;base64,iVBORw0KGgo...";
