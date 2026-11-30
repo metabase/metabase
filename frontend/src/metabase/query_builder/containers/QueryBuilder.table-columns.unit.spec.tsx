@@ -1809,8 +1809,8 @@ describe("QueryBuilder > table columns settings", () => {
       });
       expect(getPinnedHeaderNames()).toEqual(["ID"]);
 
-      mockHeaderRects();
-      await dragHeader({ from: "User ID", to: "ID" });
+      mockHeaderCellRects();
+      await dragHeaderWithPointer({ from: "User ID", to: "ID" });
 
       await waitFor(() => expect(getPinnedHeaderNames()).toEqual(["User ID"]));
       expect(getColumnHeaderNames().slice(0, 3)).toEqual([
@@ -1838,8 +1838,8 @@ describe("QueryBuilder > table columns settings", () => {
       });
       expect(getPinnedHeaderNames()).toEqual(["ID", "User ID"]);
 
-      mockHeaderRects();
-      await dragHeader({ from: "ID", to: "Subtotal" });
+      mockHeaderCellRects();
+      await dragHeaderWithPointer({ from: "ID", to: "Subtotal" });
 
       await waitFor(() =>
         expect(getPinnedHeaderNames()).toEqual(["User ID", "Product ID"]),
@@ -2374,8 +2374,8 @@ function getPinnedHeaderNames() {
     .map((cell) => cell.textContent);
 }
 
-const HEADER_WIDTH = 150;
-const HEADER_HEIGHT = 36;
+const HEADER_CELL_WIDTH = 150;
+const HEADER_CELL_HEIGHT = 36;
 
 const getHeaderCells = () =>
   within(getTableRoot()).getAllByTestId("header-cell");
@@ -2384,7 +2384,7 @@ const getHeaderCells = () =>
  * jsdom has no layout. Gives every table header a rect from its position in
  * the header row: the pinned section first, then the other columns.
  */
-function mockHeaderRects() {
+function mockHeaderCellRects() {
   jest
     .spyOn(Element.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: Element) {
@@ -2398,16 +2398,16 @@ function mockHeaderRects() {
       if (cell == null) {
         return createMockDOMRect(WIDE_RECT);
       }
-      const x = getHeaderCells().indexOf(cell) * HEADER_WIDTH;
+      const x = getHeaderCells().indexOf(cell) * HEADER_CELL_WIDTH;
       return createMockDOMRect({
         x,
         y: 0,
         top: 0,
         left: x,
-        width: HEADER_WIDTH,
-        height: HEADER_HEIGHT,
-        right: x + HEADER_WIDTH,
-        bottom: HEADER_HEIGHT,
+        width: HEADER_CELL_WIDTH,
+        height: HEADER_CELL_HEIGHT,
+        right: x + HEADER_CELL_WIDTH,
+        bottom: HEADER_CELL_HEIGHT,
       });
     });
 }
@@ -2433,19 +2433,25 @@ class PointerEventPolyfill extends MouseEvent {
 }
 
 /** Drags the header of a column and drops it on the header of another */
-async function dragHeader({ from, to }: { from: string; to: string }) {
+async function dragHeaderWithPointer({
+  from,
+  to,
+}: {
+  from: string;
+  to: string;
+}) {
   const getCenterX = (name: string) => {
     const index = getHeaderCells().findIndex(
       (cell) => cell.textContent === name,
     );
-    return index * HEADER_WIDTH + HEADER_WIDTH / 2;
+    return index * HEADER_CELL_WIDTH + HEADER_CELL_WIDTH / 2;
   };
   const header = within(getTableRoot()).getByRole("columnheader", {
     name: from,
   });
   const startX = getCenterX(from);
   const endX = getCenterX(to);
-  const y = HEADER_HEIGHT / 2;
+  const y = HEADER_CELL_HEIGHT / 2;
   const step = endX > startX ? 20 : -20;
 
   // pointer events of a primary pointer, as the browser sends for a mouse
