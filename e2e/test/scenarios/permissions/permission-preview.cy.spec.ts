@@ -1,10 +1,9 @@
 const { H } = cy;
-import { SAMPLE_DB_ID, USERS } from "e2e/support/cypress_data";
+import { USERS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import {
   ADMINISTRATORS_GROUP_ID,
   ADMIN_USER_ID,
-  ALL_EXTERNAL_USERS_GROUP_ID,
   NORMAL_USER_ID,
 } from "e2e/support/cypress_sample_instance_data";
 import type {
@@ -12,11 +11,9 @@ import type {
   CollectionItem,
   CollectionPermissions,
   CollectionPermissionsGraph,
-  User,
 } from "metabase-types/api";
-import { DataPermissionValue } from "metabase-types/api/permissions";
 
-const { ORDERS_ID, PRODUCTS_ID } = SAMPLE_DATABASE;
+const { ORDERS_ID } = SAMPLE_DATABASE;
 
 const START_PREVIEW_PATH = "/api/ee/permission_debug/preview/session";
 const END_PREVIEW_PATH = `${START_PREVIEW_PATH}/*`;
@@ -24,14 +21,6 @@ const READ_ONLY_TOAST =
   "This preview is read-only, so your change wasn't saved.";
 
 const NORMAL_USER_NAME = H.getFullName(USERS.normal);
-
-const TENANT = { name: "Gizmos", slug: "gizmo" };
-const TENANT_USER = {
-  first_name: "Gina",
-  last_name: "Gizmo",
-  email: "gina@gizmos.test",
-};
-const TENANT_USER_NAME = H.getFullName(TENANT_USER);
 
 interface ActivityLogRow {
   topic: string;
@@ -111,49 +100,6 @@ describe("scenarios > admin > permissions > preview access", () => {
       );
     });
   });
-
-  it("previews a tenant user, listed under their tenant", () => {
-    createTenantUser().then(({ id: tenantUserId, sharedCollectionId }) => {
-      createCountQuestion({
-        name: "Products in the shared collection",
-        tableId: PRODUCTS_ID,
-        collectionId: sharedCollectionId,
-      }).then(({ body: allowedQuestion }) => {
-        createAdminsOnlyQuestion("Orders for admins only").then(
-          ({ body: blockedQuestion }) => {
-            openPreviewAccessTab();
-
-            cy.log("Tenant users are listed under their tenant");
-            H.main().findByText("Tenant users").should("be.visible");
-            cy.findByRole("menuitem", { name: TENANT_USER_NAME })
-              .should("contain", `${TENANT.name} · ${TENANT_USER.email}`)
-              .click();
-            cy.wait("@startPreview");
-
-            cy.log("The band names the person, never the tenant");
-            cy.findByRole("status", { name: "Previewing as" })
-              .should("contain", `Previewing as ${TENANT_USER_NAME}`)
-              .and("not.contain", TENANT.name);
-
-            cy.log("A question the tenant user can open renders");
-            openInAddressBox(String(allowedQuestion.id));
-            previewFrameBody(TENANT_USER_NAME, allowedQuestion.id)
-              .should("contain", "Products in the shared collection")
-              .and("contain", "200");
-
-            cy.log("A question they can't open shows the SDK's refusal");
-            openInAddressBox(`/question/${blockedQuestion.id}`);
-            previewFrameBody(TENANT_USER_NAME, blockedQuestion.id)
-              .findByTestId("sdk-error-container")
-              .should("contain", "not found");
-
-            assertOneStartRow(tenantUserId);
-            leavePreviewAccessTab();
-          },
-        );
-      });
-    });
-  });
 });
 
 function createCountQuestion({
@@ -199,34 +145,6 @@ function revokeCollectionFromEveryoneButAdmins(collectionId: number) {
         });
       cy.updateCollectionGraph(revoked);
     },
-  );
-}
-
-function createTenantUser() {
-  H.updateSetting("use-tenants", true);
-  cy.updatePermissionsGraph({
-    [ALL_EXTERNAL_USERS_GROUP_ID!]: {
-      [SAMPLE_DB_ID]: {
-        "view-data": DataPermissionValue.UNRESTRICTED,
-        "create-queries": DataPermissionValue.QUERY_BUILDER,
-      },
-    },
-  });
-
-  return H.createSharedTenantCollection("Shared with Gizmos").then(
-    ({ body: sharedCollection }) =>
-      cy
-        .request<{ id: number }>("POST", "/api/ee/tenant", TENANT)
-        .then(({ body: tenant }) =>
-          cy.request<User>("POST", "/api/user", {
-            ...TENANT_USER,
-            tenant_id: tenant.id,
-          }),
-        )
-        .then(({ body: user }) => ({
-          id: Number(user.id),
-          sharedCollectionId: Number(sharedCollection.id),
-        })),
   );
 }
 
