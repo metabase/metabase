@@ -49,11 +49,11 @@
            (is (set/subset? #{task-1 task-2 task-3 "task-history-cleanup"}
                             (task-history-tasks)))))))))
 
-(deftest cleanup-sweeps-every-worktree-test
+(deftest ^:synchronized cleanup-sweeps-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]
     (let [old-task (fn [] (assoc (tht/make-10-millis-task (t/minus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::old)))
-          new-task (fn [] (assoc (tht/make-10-millis-task (t/plus (t/offset-date-time) (t/hours 1))) :task (u/qualified-name ::new)))
-          in-worktree #(mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id) (%))]
+          new-task (fn [] (assoc (tht/make-10-millis-task (t/plus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::new)))
+          in-worktree #(mdb/with-worktree-scope worktree-id (%))]
       (mt/with-temp [:model/TaskHistory {main-old :id} (old-task)
                      :model/TaskHistory {main-new :id} (new-task)]
         (let [[worktree-old worktree-new] (in-worktree #(vector (t2/insert-returning-pk! :model/TaskHistory (old-task))
