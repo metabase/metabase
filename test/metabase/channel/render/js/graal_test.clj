@@ -213,6 +213,32 @@
           (finally
             (.shutdown pool)))))))
 
+(deftest pooled-context-disposed-on-sandbox-limit-test
+  (testing "a sandbox-limit hit disposes the pooled context, so the size-1 pool regenerates instead of reusing it"
+    (with-redefs [graal/max-cpu-time "1s"]
+      (let [pool    (u.pool/create-pool #(#'graal/generate-untrusted-context! js.common/custom-viz-bundle-resource-path)
+                                        #'graal/destroy-untrusted-context!
+                                        {:max-size 1, :idle-minutes 10})
+            render  (fn [js]
+                      (#'graal/do-with-pooled-context
+                       pool "test"
+                       (fn [^Context context]
+                         (.eval context "js" js)
+                         context)))
+            runaway #(try (render "while (true) {}") nil (catch Exception e e))]
+        (try
+          (let [before (render "1")]
+            (is (instance? PolyglotException (runaway)))
+            (let [after (render "1")]
+              (is (some? after) "the next render should succeed on a live context")
+              (is (not (identical? before after)) "the dead context should not be handed out again")
+              (testing "even when recording the hit throws"
+                (mt/with-dynamic-fn-redefs [graal/record-sandbox-limit-hit! (fn [& _] (throw (ex-info "metrics down" {})))]
+                  (is (= "metrics down" (ex-message (runaway)))))
+                (is (not (identical? after (render "1")))))))
+          (finally
+            (.shutdown pool)))))))
+
 (deftest rendering-is-globally-serialized-test
   (testing "the global render-lock serializes all rendering: concurrent renders never overlap"
     (let [active   (atom 0)
