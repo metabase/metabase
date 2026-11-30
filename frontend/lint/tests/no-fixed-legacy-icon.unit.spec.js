@@ -7,7 +7,7 @@ createRuleTester().run("no-fixed-legacy-icon", rule, {
     'import { Icon } from "metabase/ui"; <Icon name={iconName} />;',
     'import { Icon } from "other-library"; <Icon name="table" />;',
     'import { Icon } from "metabase/ui"; function Example(Icon) { return <Icon name="table" />; }',
-    'import { StaticIcon } from "metabase/ui/icons"; <StaticIcon name="table" component={TableIcon} />;',
+    'import { StaticIcon } from "metabase/ui/icons/StaticIcon"; <StaticIcon name="table" component={TableIcon} />;',
   ],
   invalid: [
     'import { Icon } from "metabase/ui"; <Icon name="table" />;',
