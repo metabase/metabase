@@ -29,16 +29,35 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Choose the versions to generate
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            echo "all=true" >> "$GITHUB_OUTPUT"
+          elif git fetch --no-tags --depth=1 origin "$BEFORE" &&
+              git diff --name-only --diff-filter=A "$BEFORE" HEAD -- 'test_resources/app_db_snapshots/*/meta.edn' | grep -q .; then
+            echo "all=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "No meta.edn was added."
+          fi
+
       - name: Check the snapshot cache and publisher
+        if: steps.scope.outputs.all
         run: bin/app-db-snapshots/test-snapshots
 
       - name: Prepare the generator
+        if: steps.scope.outputs.all
         uses: ./.github/actions/prepare-backend
 
-      - name: Generate pending versions
+      - name: Generate snapshots
         id: generate
+        if: steps.scope.outputs.all
+        env:
+          ALL: ${{ steps.scope.outputs.all }}
         run: |
-          clojure -X:dev:ci:ee:ee-dev:test metabase.app-db.snapshot-test-util.generate/generate-pending!
+          clojure -X:dev:ci:ee:ee-dev:test metabase.app-db.snapshot-test-util.generate/generate-snapshots! :all "$ALL"
           if [[ -d target/app-db-snapshots/generated ]]; then
             echo "generated=true" >> "$GITHUB_OUTPUT"
           else

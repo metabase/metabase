@@ -160,13 +160,15 @@ To add a version, choose the last changeset to include. It must have a `vNN.` id
 {:through-changeset-id "v67.2027-01-15T00:00:00"}
 ```
 
-Merge it to `master`. The Publish App DB Snapshots workflow then generates all five database variants of each
-version whose `meta.edn` has no `:executed-at`, and publishes the SQL to `s3://metabase-ci-infra/app-db-snapshots/`.
-It writes `:executed-at` and the new `SHA256SUMS`, and opens a PR that merges automatically when CI passes. Tests
-ignore a version until it has an `:executed-at`, and the newest version with one is the one test app DBs load.
+Merge it to `master`. A push to `master` that adds a `meta.edn` starts the Publish App DB Snapshots workflow. It
+generates all five database variants of each version whose `meta.edn` has no `:executed-at`, and publishes the SQL
+to `s3://metabase-ci-infra/app-db-snapshots/`. It writes `:executed-at` and the new `SHA256SUMS`, and opens a PR that
+merges automatically when CI passes. Tests ignore a version until it has an `:executed-at`, and the newest version
+with one is the one test app DBs load.
 
-To move a boundary or regenerate a version, change its `meta.edn` and remove `:executed-at`. To start the workflow
-by hand, run `gh workflow run publish-app-db-snapshots.yml`.
+To move a boundary, change `:through-changeset-id` and remove `:executed-at` in the same PR, so tests ignore that
+version until it is regenerated. After the merge, run the workflow by hand with
+`gh workflow run publish-app-db-snapshots.yml`. A manual run regenerates every version.
 
 ## Running and rolling back in development
 

@@ -58,8 +58,9 @@
       (throw (ex-info "No app DB snapshot metadata on the classpath" {:version version})))
     (edn/read-string (slurp resource))))
 
-(defn- version-dirs
-  "Every `vNN` directory under `app_db_snapshots/` on the classpath that has a `meta.edn`, oldest first."
+(defn all-versions
+  "Every `vNN` directory under `app_db_snapshots/` on the classpath that has a `meta.edn`, published or pending,
+  oldest first."
   []
   (->> (.listFiles (io/file (io/resource "app_db_snapshots")))
        (filter #(.isFile (io/file ^java.io.File % "meta.edn")))
@@ -71,12 +72,12 @@
   "Snapshot directories whose `meta.edn` has no `:executed-at` yet, oldest first.
   The Publish App DB Snapshots workflow generates them, and tests ignore them until then."
   []
-  (remove #(:executed-at (snapshot-meta %)) (version-dirs)))
+  (remove #(:executed-at (snapshot-meta %)) (all-versions)))
 
 (def snapshot-versions
   "Every published snapshot, oldest first: each directory under `test_resources/app_db_snapshots/` whose `meta.edn`
   has an `:executed-at`. A migration test loads the one with the latest boundary before its start."
-  (vec (filter #(:executed-at (snapshot-meta %)) (version-dirs))))
+  (vec (filter #(:executed-at (snapshot-meta %)) (all-versions))))
 
 (def snapshot-version
   "Snapshot directory test app DBs boot from. It is the newest of [[snapshot-versions]]."

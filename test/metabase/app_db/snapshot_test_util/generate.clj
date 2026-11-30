@@ -9,10 +9,12 @@
 
     {:through-changeset-id \"v67.2027-01-15T00:00:00\"}
 
-  On master, the Publish App DB Snapshots workflow runs [[generate-pending!]]. It generates each version whose
-  `meta.edn` has no `:executed-at`, publishes the files, writes `:executed-at` and the new `SHA256SUMS`, and opens a
-  PR that merges when CI passes. Tests ignore a version until it has an `:executed-at`.
-  To move a boundary or regenerate a version, change its `meta.edn` and remove `:executed-at`.
+  A push to master that adds a `meta.edn` starts the Publish App DB Snapshots workflow. It runs
+  [[generate-snapshots!]] for each version whose `meta.edn` has no `:executed-at`, publishes the files, writes
+  `:executed-at` and the new `SHA256SUMS`, and opens a PR that merges when CI passes. Tests ignore a version until it
+  has an `:executed-at`.
+  To move a boundary, change `:through-changeset-id` and remove `:executed-at` in the same PR, so tests ignore that
+  version until it is regenerated. After the merge, run the workflow by hand. A manual run regenerates every version.
 
   To try one file locally, start a REPL with `:dev` and `:test` and Docker running, and call [[generate!]].
   The check in [[metabase.app-db.snapshot-regeneration-test]] shows whether regenerating would change a file.
@@ -155,13 +157,14 @@
                 (pr-str (snapshot/through-changeset-id version))
                 (pr-str (str executed-at)))))
 
-(defn generate-pending!
-  "Generate every flavor of each version in [[metabase.app-db.snapshot-test-util/pending-versions]], then write the
-  generation time to its `meta.edn` as `:executed-at`. It does nothing when no version is pending."
-  [_]
+(defn generate-snapshots!
+  "Generate every flavor of each pending version, or of every version with `:all true`, then write the generation time
+  to each `meta.edn` as `:executed-at`. Without `:all` it does nothing when no version is pending.
+  Pending versions are [[metabase.app-db.snapshot-test-util/pending-versions]]."
+  [{:keys [all]}]
   (let [executed-at (.truncatedTo (java.time.OffsetDateTime/now java.time.ZoneOffset/UTC)
                                   java.time.temporal.ChronoUnit/SECONDS)]
-    (doseq [version (snapshot/pending-versions)]
+    (doseq [version (if all (snapshot/all-versions) (snapshot/pending-versions))]
       (doseq [flavor (sort snapshot/flavors)]
         (generate! flavor version executed-at))
       (write-meta! version executed-at))))
