@@ -6,9 +6,14 @@ import { Modal } from "metabase/ui";
 
 import { PaletteShortcutProvider } from "./PaletteShortcutProvider";
 
-it("blocks the palette until the last open modal closes", async () => {
-  const onOpen = jest.fn<void, []>();
-  const ui = (parentOpen: boolean, childOpen: boolean) => (
+interface TestModalsProps {
+  parentOpen: boolean;
+  childOpen: boolean;
+  onOpen: () => void;
+}
+
+function TestModals({ parentOpen, childOpen, onOpen }: TestModalsProps) {
+  return (
     <KBarProvider
       options={{ toggleShortcut: "Control+k", callbacks: { onOpen } }}
     >
@@ -22,19 +27,25 @@ it("blocks the palette until the last open modal closes", async () => {
       </PaletteShortcutProvider>
     </KBarProvider>
   );
-  const { rerender } = render(ui(true, false));
+}
+
+it("blocks the palette until the last open modal closes", async () => {
+  const onOpen = jest.fn<void, []>();
+  const { rerender } = render(
+    <TestModals parentOpen childOpen={false} onOpen={onOpen} />,
+  );
   await userEvent.keyboard("{Control>}k{/Control}");
   expect(onOpen).not.toHaveBeenCalled();
 
-  rerender(ui(true, true));
+  rerender(<TestModals parentOpen childOpen onOpen={onOpen} />);
   await userEvent.keyboard("{Control>}k{/Control}");
   expect(onOpen).not.toHaveBeenCalled();
 
-  rerender(ui(false, true));
+  rerender(<TestModals parentOpen={false} childOpen onOpen={onOpen} />);
   await userEvent.keyboard("{Control>}k{/Control}");
   expect(onOpen).not.toHaveBeenCalled();
 
-  rerender(ui(false, false));
+  rerender(<TestModals parentOpen={false} childOpen={false} onOpen={onOpen} />);
   await userEvent.keyboard("{Control>}k{/Control}");
   expect(onOpen).toHaveBeenCalledTimes(1);
 });
