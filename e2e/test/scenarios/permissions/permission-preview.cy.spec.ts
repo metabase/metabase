@@ -1,5 +1,5 @@
 const { H } = cy;
-import { USERS } from "e2e/support/cypress_data";
+import { USERS, USER_GROUPS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { ADMINISTRATORS_GROUP_ID } from "e2e/support/cypress_sample_instance_data";
 import type {
@@ -7,7 +7,8 @@ import type {
   CollectionPermissionsGraph,
 } from "metabase-types/api";
 
-const { ORDERS_ID } = SAMPLE_DATABASE;
+const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
+const { ALL_USERS_GROUP, COLLECTION_GROUP } = USER_GROUPS;
 
 const START_PREVIEW_PATH = "/api/ee/permission_debug/preview/session";
 const END_PREVIEW_PATH = `${START_PREVIEW_PATH}/*`;
@@ -132,6 +133,51 @@ describe("scenarios > admin > permissions > preview access", () => {
 
     leavePreviewAccessTab();
   });
+
+  it("previews a group, with the rows that the picked attribute value allows", () => {
+    H.blockUserGroupPermissions(ALL_USERS_GROUP);
+    cy.sandboxTable({
+      table_id: ORDERS_ID,
+      group_id: COLLECTION_GROUP,
+      attribute_remappings: {
+        user_id: ["dimension", ["field", ORDERS.USER_ID, null]],
+      },
+    });
+    H.createCollection({ name: "Shared reports" }).then(({ body }) => {
+      createCountQuestion({
+        name: "Orders of one customer",
+        collectionId: Number(body.id),
+      }).then(({ body: question }) => cy.wrap(question.id).as("questionId"));
+    });
+
+    openPreviewAccessTab();
+    cy.findByRole("radio", { name: "Group" }).click({ force: true });
+    cy.findByRole("menuitem", { name: /^collection/ }).click();
+    cy.wait("@startPreview")
+      .its("request.body")
+      .should("not.have.property", "attributes");
+    cy.findByRole("status", { name: "Previewing as" }).should(
+      "contain",
+      "Previewing as a member of collection",
+    );
+
+    cy.get("@questionId").then((id) => openInAddressBox(`/question/${id}`));
+
+    cy.findByRole("button", { name: "user_id No value" }).click();
+    cy.findByRole("textbox", { name: "user_id" }).type("1{enter}");
+
+    cy.wait("@startPreview")
+      .its("request.body.attributes")
+      .should("deep.equal", { user_id: "1" });
+    cy.findByRole("button", { name: "user_id 1" }).should("be.visible");
+    cy.get("@questionId").then((id) => {
+      previewFrameBody(`question/${id}`, "collection")
+        .findByTestId("scalar-value")
+        .should("have.text", "11");
+    });
+
+    leavePreviewAccessTab();
+  });
 });
 
 function createCountQuestion({
@@ -193,13 +239,13 @@ function openInAddressBox(text: string) {
   cy.findByLabelText("Address").clear().type(`${text}{enter}`);
 }
 
-function previewFrame() {
-  return cy.findByTitle(`What ${NORMAL_USER_NAME} sees`);
+function previewFrame(name = NORMAL_USER_NAME) {
+  return cy.findByTitle(`What ${name} sees`);
 }
 
 /** The body of the frame, once it has loaded the document that opened `loadedItem`. */
-function previewFrameBody(loadedItem: string) {
-  return previewFrame()
+function previewFrameBody(loadedItem: string, name?: string) {
+  return previewFrame(name)
     .its("0.contentDocument")
     .should((document: Document) => {
       expect(document.location.pathname).to.contain(
