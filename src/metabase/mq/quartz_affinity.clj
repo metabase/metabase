@@ -7,11 +7,14 @@
   can't currently handle — they stay `WAITING` in the shared store until a capable node's acquire
   loop takes them.
 
-  The hook is a `DriverDelegate` subclass that overrides just `selectTriggerToAcquire`
+  The hook is a `DriverDelegate` subclass that overrides `selectTriggerToAcquire`
   ([[select-trigger-to-acquire]]): it re-issues Quartz's own acquire query with this node's capability
   predicate spliced into the `WHERE` clause, so uncapable queue triggers are never selected. Only the
   queue job-group ([[queue-job-group]]) is gated; every other Quartz job (sync, pulses, …) is acquired
-  exactly as before."
+  exactly as before.
+
+  The subclass replaces Metabase's secure delegate, so it also overrides `getObjectFromBlob` to read job data
+  through the same allow-list ([[metabase.task.secure-delegate.core]])."
   (:require
    [clojure.string :as str]
    [metabase.classloader.core :as classloader]

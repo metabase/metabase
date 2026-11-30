@@ -90,15 +90,23 @@
 
 (deftest refuses-unlisted-classes?-test
   (testing "true for a delegate that refuses an unlisted class, false for Quartz's own or for a class that won't load"
-    (secure-delegate/install! :h2)
-    (secure-delegate/install! :postgres)
-    (let [expected {"metabase.task.secure_delegate.SecureStdDelegate"      true
-                    "metabase.task.secure_delegate.SecurePostgresDelegate" true
-                    "org.quartz.impl.jdbcjobstore.StdJDBCDelegate"        false
-                    "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate"     false
-                    "metabase.not.a.RealDelegate"                         false}]
-      (is (= expected
-             (into {} (map (juxt identity secure-delegate/refuses-unlisted-classes?)) (keys expected)))))))
+    (let [saved (System/getProperty secure-delegate/driver-delegate-property)]
+      (try
+        ;; installing compiles the secure delegates from source; it also sets the property, so put that back after
+        (secure-delegate/install! :h2)
+        (secure-delegate/install! :postgres)
+        (let [expected {"metabase.task.secure_delegate.SecureStdDelegate"      true
+                        "metabase.task.secure_delegate.SecurePostgresDelegate" true
+                        "org.quartz.impl.jdbcjobstore.StdJDBCDelegate"        false
+                        "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate"     false
+                        "metabase.not.a.RealDelegate"                         false
+                        nil                                                   false}]
+          (is (= expected
+                 (into {} (map (juxt identity secure-delegate/refuses-unlisted-classes?)) (keys expected)))))
+        (finally
+          (if saved
+            (System/setProperty secure-delegate/driver-delegate-property saved)
+            (System/clearProperty secure-delegate/driver-delegate-property)))))))
 
 (deftest refuses-unlisted-classes?-judges-behaviour-not-the-declaring-class-test
   (testing "a delegate that overrides getObjectFromBlob only to call Quartz's own read does not pass"

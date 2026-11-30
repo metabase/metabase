@@ -99,12 +99,13 @@
                   installed (secure-delegate/install! db-type)))))
 
 (defn set-trigger-error-state!
-  "Move the trigger `trigger-name` in `trigger-group` of scheduler `sched-name` from `WAITING` to Quartz's `ERROR` state,
-  which trigger acquisition skips.
+  "Move the trigger `trigger-name` in `trigger-group` of scheduler `sched-name` from `WAITING` or `BLOCKED` to Quartz's
+  `ERROR` state, which trigger acquisition skips.
   A trigger in any other state, such as one paused on purpose or one another node holds, is left as it is.
   Returns the number of rows updated."
   [sched-name trigger-name trigger-group]
   ;; Writes the state column directly: Quartz's own API reads the trigger first, and that read is what fails for the
-  ;; triggers this is used on. Acquisition only takes `WAITING` triggers, so those are the only ones that can stall it,
-  ;; and moving a paused one to `ERROR` would let the next startup's reset resume it.
-  (app-db.db/update-quartz-trigger-state! sched-name trigger-name trigger-group "WAITING" "ERROR"))
+  ;; triggers this is used on. Acquisition only takes `WAITING` triggers, and Quartz moves a `BLOCKED` one back to
+  ;; `WAITING` when its job's running execution finishes, so those two can stall it. Moving a paused one to `ERROR`
+  ;; would let the next startup's reset resume it.
+  (app-db.db/update-quartz-trigger-state! sched-name trigger-name trigger-group ["WAITING" "BLOCKED"] "ERROR"))

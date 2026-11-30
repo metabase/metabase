@@ -773,17 +773,18 @@
   (if (= :mysql (mdb.connection/db-type)) table (keyword (u/lower-case-en (name table)))))
 
 (mu/defn update-quartz-trigger-state! :- :int
-  "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` from `from-state` to `to-state`.
+  "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` to `to-state`, when its state is
+  one of `from-states`.
   Leaves a trigger in any other state as it is.
   Returns the number of rows updated."
   [sched-name    :- :string
    trigger-name  :- :string
    trigger-group :- :string
-   from-state    :- :string
+   from-states   :- [:sequential {:min 1} :string]
    to-state      :- :string]
   (t2/update! (quartz-table :QRTZ_TRIGGERS)
               :sched_name    sched-name
               :trigger_name  trigger-name
               :trigger_group trigger-group
-              :trigger_state from-state
+              :trigger_state [:in from-states]
               {:trigger_state to-state}))

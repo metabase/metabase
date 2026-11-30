@@ -66,11 +66,13 @@
               :ns    'metabase.task.secure-delegate.std}})
 
 (defn- find-class
-  "The class named `class-name`, unlinked, from Metabase's classloader, or nil when there is none."
+  "The class named `class-name`, unlinked, from Metabase's classloader, or nil when there is none or `class-name` is
+  nil."
   ^Class [^String class-name]
-  (try
-    (Class/forName class-name false (classloader/the-classloader))
-    (catch ClassNotFoundException _ nil)))
+  (when class-name
+    (try
+      (Class/forName class-name false (classloader/the-classloader))
+      (catch ClassNotFoundException _ nil))))
 
 (defn- class-loadable? [^String class-name]
   (some? (find-class class-name)))
@@ -135,7 +137,9 @@
       false)
     (catch InvocationTargetException e
       (allow-list-refusal-of-probe? (.getCause e)))
-    (catch Exception _
+    ;; Throwable, not Exception: a class whose static initializer fails throws an Error, and that is not a delegate to
+    ;; keep either.
+    (catch Throwable _
       false)))
 
 (defn refuses-unlisted-classes?

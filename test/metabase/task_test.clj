@@ -7,6 +7,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.quartz]
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
@@ -27,7 +28,7 @@
    (java.util Date)
    (java.util.concurrent LinkedBlockingQueue TimeUnit)
    (org.quartz CronTrigger InterruptableJob Job JobDetail JobExecutionContext Scheduler SchedulerException
-               Trigger)))
+               Trigger TriggerKey)))
 
 (set! *warn-on-reflection* true)
 
@@ -659,13 +660,14 @@
 (defn- delete-test-rows!
   "Delete this test's job and triggers with SQL: Quartz's own delete reads job data, which fails for these rows."
   []
-  (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable" "metabase.task-test.paused"]]
+  (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable" "metabase.task-test.paused"
+                       "metabase.task-test.blocked"]]
     (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job")))
 
 (deftest startup-sets-triggers-with-unreadable-job-data-to-error-test
-  (testing "a waiting trigger whose job data the allow-list refuses is set to ERROR; readable and paused ones are not"
+  (testing "waiting and blocked triggers whose job data the allow-list refuses go to ERROR; others stay as they are"
     (with-jdbc-scheduler!
       (try
         (let [scheduler ^Scheduler (#'task/scheduler)]
@@ -674,18 +676,28 @@
                                          (jobs/store-durably))
                    true)
           (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.readable" {"n" 1}))
-          (doseq [trigger-name ["metabase.task-test.unreadable" "metabase.task-test.paused"]]
+          (doseq [trigger-name ["metabase.task-test.unreadable"
+                                "metabase.task-test.paused"
+                                "metabase.task-test.blocked"]]
             (.scheduleJob scheduler (trigger-with-job-data trigger-name
                                                            {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)})))
           ;; paused on purpose: a reset at the next startup must not resume it
           (.pauseTrigger scheduler (triggers/key "metabase.task-test.paused"))
+          ;; blocked behind a running execution of its job: Quartz sets it back to WAITING when that finishes
+          (t2/update! (capitalize-if-mysql :qrtz_triggers)
+                      (capitalize-if-mysql :trigger_name) "metabase.task-test.blocked"
+                      {(capitalize-if-mysql :trigger_state) "BLOCKED"})
           ;; the order [[task/init-scheduler!]] runs them in
           (#'task.impl/reset-errored-triggers! scheduler)
           (#'task.impl/set-unreadable-triggers-to-error! scheduler)
-          (is (= {:readable "WAITING", :unreadable "ERROR", :paused "PAUSED"}
+          (is (= {:readable   "WAITING"
+                  :unreadable "ERROR"
+                  :paused     "PAUSED"
+                  :blocked    "ERROR"}
                  {:readable   (trigger-state "metabase.task-test.readable")
                   :unreadable (trigger-state "metabase.task-test.unreadable")
-                  :paused     (trigger-state "metabase.task-test.paused")})))
+                  :paused     (trigger-state "metabase.task-test.paused")
+                  :blocked    (trigger-state "metabase.task-test.blocked")})))
         (finally
           (delete-test-rows!))))))
 
@@ -735,3 +747,21 @@
                          (wrapped (java.io.InvalidClassException. "x.Y" "not in the deserialization allow-list")))
               :missing  (#'task.impl/unreadable-trigger-data? (wrapped (ClassNotFoundException. "x.Y")))
               :database (#'task.impl/unreadable-trigger-data? (wrapped (java.sql.SQLException. "connection reset")))})))))
+
+(deftest startup-pass-continues-past-a-failed-state-write-test
+  (testing "a failed ERROR write for one trigger is logged, and the pass still handles the rest"
+    (let [keys     [(TriggerKey. "a") (TriggerKey. "b")]
+          attempts (atom [])
+          quartz   (reify Scheduler
+                     (getTriggerKeys [_ _] (set keys))
+                     (getTrigger [_ _]
+                       (throw (org.quartz.JobPersistenceException.
+                               "Couldn't retrieve trigger"
+                               (java.io.InvalidClassException. "x.Y" "not in the deserialization allow-list"))))
+                     (getSchedulerName [_] "test"))]
+      (mt/with-dynamic-fn-redefs [metabase.app-db.quartz/set-trigger-error-state!
+                                  (fn [_sched-name trigger-name _group]
+                                    (swap! attempts conj trigger-name)
+                                    (throw (ex-info "lock timeout" {})))]
+        (#'task.impl/set-unreadable-triggers-to-error! quartz)
+        (is (= #{"a" "b"} (set @attempts)))))))

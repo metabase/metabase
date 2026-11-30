@@ -160,8 +160,11 @@
         (if (unreadable-trigger-data? e)
           (do
             (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
-            (metabase.app-db.quartz/set-trigger-error-state! (.getSchedulerName scheduler) (.getName tk)
-                                                             (.getGroup tk)))
+            (try
+              (metabase.app-db.quartz/set-trigger-error-state! (.getSchedulerName scheduler) (.getName tk)
+                                                               (.getGroup tk))
+              (catch Exception write-error
+                (log/warnf write-error "Could not set Quartz trigger %s to ERROR; leaving it as it is" tk))))
           (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk))))))
 
 (defonce ^:private init-lock (Object.))
