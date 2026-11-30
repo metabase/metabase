@@ -32,6 +32,11 @@
   (loop [^Class k c]
     (if (.isArray k) (recur (.componentType k)) k)))
 
+(defn- allowed-name?
+  "Whether the class named `class-name` falls under one of `prefixes`."
+  [prefixes ^String class-name]
+  (boolean (some #(.startsWith class-name ^String %) prefixes)))
+
 (defn allow-list-filter
   "An `ObjectInputFilter` allowing only classes under one of `prefixes` (plus primitive array elements), rejecting
   everything else.
@@ -50,22 +55,43 @@
              (let [element (element-class c)
                    n       (.getName element)]
                (if (or (.isPrimitive element)
-                       (some #(.startsWith n ^String %) prefixes))
+                       (allowed-name? prefixes n))
                  ObjectInputFilter$Status/ALLOWED
                  (do
                    (when on-reject
                      (on-reject n))
                    ObjectInputFilter$Status/REJECTED))))))))))
 
-(def ^String refusal-reason
-  "The reason in the `InvalidClassException` that [[read-object]] throws for a class outside the allow-list.
-  The exception's message is the class name, a semicolon and a space, then this."
+(def ^:private ^String refusal-reason
+  "The reason in the `InvalidClassException` that [[read-object]] throws for a class outside the allow-list."
   "not in the deserialization allow-list")
+
+(defn- refusal
+  "The `InvalidClassException` that [[read-object]] throws for `class-name`, outside the allow-list, caused by `cause`."
+  ^InvalidClassException [^String class-name ^Throwable cause]
+  (doto (InvalidClassException. class-name refusal-reason)
+    (.initCause cause)))
+
+(defn refusal?
+  "Whether `e` is the exception [[read-object]] throws for a class outside the allow-list, and not another
+  `InvalidClassException` such as a `serialVersionUID` mismatch or a JVM-wide filter's refusal."
+  [e]
+  (and (instance? InvalidClassException e)
+       (some? (ex-message e))
+       (.endsWith ^String (ex-message e) (str "; " refusal-reason))))
+
+(defn refused-class-name
+  "The name of the class that `e`, a [[refusal?]], refused, or nil when `e` is not one."
+  [e]
+  (when (refusal? e)
+    (let [message ^String (ex-message e)]
+      (subs message 0 (- (count message) (count (str "; " refusal-reason)))))))
 
 (defn read-object
   "Read one object from `in` through an [[allow-list-filter]] of `allowed-prefixes`, closing the stream.
-  A class outside the allow-list throws `InvalidClassException`, naming that class, rather than being
-  constructed. Returns nil for a nil or empty stream."
+  A class outside the allow-list throws an `InvalidClassException` that [[refusal?]] recognizes, naming the class,
+  rather than being constructed, whether or not this JVM has the class.
+  Returns nil for a nil or empty stream."
   [^InputStream in allowed-prefixes]
   (when (and in
              (not (and (instance? ByteArrayInputStream in)
@@ -78,9 +104,16 @@
         (catch InvalidClassException e
           ;; The JDK's own message says only "filter status: REJECTED".
           (throw (if-let [class-name @rejected]
-                   (doto (InvalidClassException. ^String class-name refusal-reason)
-                     (.initCause e))
-                   e)))))))
+                   (refusal class-name e)
+                   e)))
+        (catch ClassNotFoundException e
+          ;; A class this JVM lacks never reaches the filter by name: the JDK passes the filter a nil class after the
+          ;; lookup fails. The exception names the class, so one outside the allow-list is refused here instead, and
+          ;; every node gives the same answer for the same bytes.
+          (let [class-name (ex-message e)]
+            (throw (if (and class-name (not (allowed-name? allowed-prefixes class-name)))
+                     (refusal class-name e)
+                     e))))))))
 
 (defn read-object-bytes
   "Like [[read-object]] but from a byte array. Returns nil for nil or empty `ba`."

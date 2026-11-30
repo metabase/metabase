@@ -19,7 +19,7 @@
    [metabase.util.deserialization-allowlist :as deserialization-allowlist]
    [metabase.util.log :as log])
   (:import
-   (java.io ByteArrayInputStream ByteArrayOutputStream InvalidClassException ObjectOutputStream)
+   (java.io ByteArrayInputStream ByteArrayOutputStream ObjectOutputStream)
    (java.lang.reflect InvocationTargetException Method)
    (java.sql Blob ResultSet)))
 
@@ -30,6 +30,8 @@
 (def blob-allowed-prefixes
   "Classes job data serializes to: the EDN value space plus Quartz's own wrappers (`org.quartz.*`,
   e.g. `JobDataMap`)."
+  ;; Widening this list needs care in a cluster: a node that refuses a class sets triggers holding it to ERROR at
+  ;; startup (`metabase.task.impl`). Ship the wider reader in one release before anything writes the new class.
   (conj deserialization-allowlist/clojure-data-prefixes "org.quartz."))
 
 (defn object-from-blob-std
@@ -121,8 +123,7 @@
   [e]
   ;; A JVM-wide serialization filter also throws `InvalidClassException`, with \"filter status: REJECTED\", and it
   ;; may refuse the probe while letting other unlisted classes through.
-  (and (instance? InvalidClassException e)
-       (= (str "java.net.URI; " deserialization-allowlist/refusal-reason) (ex-message e))))
+  (= "java.net.URI" (deserialization-allowlist/refused-class-name e)))
 
 (defn- class-refuses-unlisted-classes?
   "Whether a new instance of `klass`, a `DriverDelegate`, refuses a class outside the allow-list through

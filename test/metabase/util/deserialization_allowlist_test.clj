@@ -73,3 +73,34 @@
                           #"com\.mchange\.v2\.c3p0\.PoolBackedDataSource; not in the deserialization allow-list"
                           (dal/read-object-bytes (serialize-bytes {:pool (com.mchange.v2.c3p0.PoolBackedDataSource.)})
                                                  dal/clojure-data-prefixes)))))
+
+(defn- rename-class
+  "`bs`, serialized data, with the class name `from` replaced by `to` of the same length, standing in for data written
+  by a JVM that has a class this one lacks."
+  ^bytes [^bytes bs ^String from ^String to]
+  (.getBytes (.replace (String. bs "ISO-8859-1") from to) "ISO-8859-1"))
+
+(deftest read-object-refuses-an-absent-class-by-name-test
+  (testing "an unlisted class is refused by name even when absent; an absent class under a listed prefix is not"
+    (let [point-bytes (serialize-bytes {:p (java.awt.Point. 1 2)})
+          read-it     (fn [bs prefixes]
+                        (try
+                          (dal/read-object-bytes bs prefixes)
+                          (catch Exception e
+                            {:type     (.getSimpleName (class e))
+                             :refusal? (dal/refusal? e)
+                             :refused  (dal/refused-class-name e)})))]
+      (is (= {:unlisted-absent {:type "InvalidClassException", :refusal? true, :refused "java.awt.Poinx"}
+              :listed-absent   {:type "ClassNotFoundException", :refusal? false, :refused nil}}
+             {:unlisted-absent (read-it (rename-class point-bytes "java.awt.Point" "java.awt.Poinx")
+                                        dal/clojure-data-prefixes)
+              :listed-absent   (read-it (rename-class point-bytes "java.awt.Point" "java.awt.Poinx")
+                                        (conj dal/clojure-data-prefixes "java.awt."))})))))
+
+(deftest refusal?-test
+  (testing "only the reader's own refusal counts, not another InvalidClassException"
+    (is (= {:refusal true, :jvm-wide-filter false, :serial-version false, :other-exception false}
+           {:refusal         (dal/refusal? (#'dal/refusal "java.awt.Point" (Exception.)))
+            :jvm-wide-filter (dal/refusal? (java.io.InvalidClassException. "filter status: REJECTED"))
+            :serial-version  (dal/refusal? (java.io.InvalidClassException. "x.Y" "local class incompatible"))
+            :other-exception (dal/refusal? (Exception. "java.awt.Point; not in the deserialization allow-list"))}))))

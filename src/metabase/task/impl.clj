@@ -30,11 +30,13 @@
    [metabase.task.job-factory :as job-factory]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
+   [metabase.util.deserialization-allowlist :as deserialization-allowlist]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
   (:import
-   (java.io InvalidClassException)
+   (java.io EOFException OptionalDataException StreamCorruptedException)
+   (java.sql SQLException)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
                TriggerListener)))
@@ -98,19 +100,36 @@
 (defn- set-jdbc-backend-properties! []
   (metabase.app-db.quartz/set-jdbc-backend-properties! (mdb/db-type)))
 
+(defn- causes
+  "`e` and its chain of causes."
+  [^Throwable e]
+  (take-while some? (iterate ex-cause e)))
+
 (defn- refused-job-data?
   "Whether `e` failed because stored job data holds a class the BLOB allow-list refuses
   (see [[metabase.task.secure-delegate.core]])."
   [^Throwable e]
-  (boolean (some #(instance? InvalidClassException %) (take-while some? (iterate ex-cause e)))))
+  (boolean (some deserialization-allowlist/refusal? (causes e))))
+
+(defn- corrupt-job-data?
+  "Whether `e`, from reading a trigger, failed because its job data bytes do not form a serialized object."
+  [^Throwable e]
+  ;; Only the direct cause counts, which is the delegate's own exception, and never with a `SQLException` in the chain:
+  ;; the Postgres driver reports a dropped connection as an `EOFException` inside a `PSQLException`.
+  (let [cause (ex-cause e)]
+    (and (or (instance? StreamCorruptedException cause)
+             (instance? OptionalDataException cause)
+             (instance? EOFException cause))
+         (not-any? #(instance? SQLException %) (causes e)))))
 
 (defn- unreadable-trigger-data?
-  "Whether `e`, from reading a trigger, failed because the trigger's job data cannot be read: the allow-list refuses a
-  class in it, or a class in it no longer exists."
+  "Whether `e`, from reading a trigger, failed because of its job data in a way every node running this version sees:
+  the allow-list refuses a class in it, or its bytes are corrupt."
   [^Throwable e]
-  ;; A trigger's own classes are Quartz's, so a missing class here is one named in its job data.
-  (boolean (some #(or (instance? InvalidClassException %) (instance? ClassNotFoundException %))
-                 (take-while some? (iterate ex-cause e)))))
+  ;; A missing class under an allowed prefix, or a `serialVersionUID` mismatch, depends on this node's classpath, so it
+  ;; does not count: another node may read the trigger.
+  (or (refused-job-data? e)
+      (corrupt-job-data? e)))
 
 (defn- delete-jobs-with-no-class!
   "Delete any jobs that have been scheduled but whose class is no longer available. Log, and keep, any job whose stored
@@ -149,7 +168,8 @@
   "Set each trigger whose own job data cannot be read to `ERROR`, which trigger acquisition skips.
   Log any other failure to read a trigger, and leave that trigger as it is."
   ;; Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
-  ;; acquisition, so one such trigger would stop every trigger on this node from firing. This runs after
+  ;; acquisition, so one such trigger would stop every trigger on this node from firing. Once the trigger is past the
+  ;; misfire threshold it heads Quartz's misfire scan instead, which then fails on every pass. This runs after
   ;; [[reset-errored-triggers!]], so a trigger that has become readable again, say after an upgrade, is reset at
   ;; startup and left alone.
   [^Scheduler scheduler]

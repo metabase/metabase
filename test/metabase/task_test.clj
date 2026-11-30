@@ -657,17 +657,37 @@
                     (capitalize-if-mysql :qrtz_triggers)
                     (capitalize-if-mysql :trigger_name) trigger-name))
 
+(defn- serialize-job-data
+  "`m` as a `JobDataMap`, serialized the way Quartz stores trigger job data."
+  ^bytes [m]
+  (let [baos (java.io.ByteArrayOutputStream.)]
+    (with-open [oos (java.io.ObjectOutputStream. baos)]
+      (.writeObject oos (org.quartz.JobDataMap. ^java.util.Map m)))
+    (.toByteArray baos)))
+
+(defn- rename-class
+  "`bs` with the class name `from` replaced by `to` of the same length, as written by a JVM that has a class this one
+  lacks."
+  ^bytes [^bytes bs ^String from ^String to]
+  (.getBytes (.replace (String. bs "ISO-8859-1") from to) "ISO-8859-1"))
+
+(defn- set-trigger-job-data!
+  "Overwrite the stored job data of the trigger `trigger-name` with `bs`."
+  [trigger-name ^bytes bs]
+  (t2/update! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) trigger-name
+              {(capitalize-if-mysql :job_data) bs}))
+
 (defn- delete-test-rows!
   "Delete this test's job and triggers with SQL: Quartz's own delete reads job data, which fails for these rows."
   []
   (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable" "metabase.task-test.paused"
-                       "metabase.task-test.blocked"]]
+                       "metabase.task-test.blocked" "metabase.task-test.corrupt" "metabase.task-test.absent-class"]]
     (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job")))
 
 (deftest startup-sets-triggers-with-unreadable-job-data-to-error-test
-  (testing "waiting and blocked triggers whose job data the allow-list refuses go to ERROR; others stay as they are"
+  (testing "refused, absent-class and corrupt job data in waiting and blocked triggers goes to ERROR; others stay"
     (with-jdbc-scheduler!
       (try
         (let [scheduler ^Scheduler (#'task/scheduler)]
@@ -683,6 +703,15 @@
                                                            {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)})))
           ;; paused on purpose: a reset at the next startup must not resume it
           (.pauseTrigger scheduler (triggers/key "metabase.task-test.paused"))
+          ;; job data written by a JVM with a class this one lacks, and job data cut short
+          (doseq [trigger-name ["metabase.task-test.corrupt" "metabase.task-test.absent-class"]]
+            (.scheduleJob scheduler (trigger-with-job-data trigger-name {"n" 1})))
+          (set-trigger-job-data! "metabase.task-test.absent-class"
+                                 (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
+                                     (rename-class "java.awt.Point" "java.awt.Poinx")))
+          (set-trigger-job-data! "metabase.task-test.corrupt"
+                                 (let [bs (serialize-job-data {"n" 1})]
+                                   (java.util.Arrays/copyOf bs (quot (alength bs) 2))))
           ;; blocked behind a running execution of its job: Quartz sets it back to WAITING when that finishes
           (t2/update! (capitalize-if-mysql :qrtz_triggers)
                       (capitalize-if-mysql :trigger_name) "metabase.task-test.blocked"
@@ -690,14 +719,18 @@
           ;; the order [[task/init-scheduler!]] runs them in
           (#'task.impl/reset-errored-triggers! scheduler)
           (#'task.impl/set-unreadable-triggers-to-error! scheduler)
-          (is (= {:readable   "WAITING"
-                  :unreadable "ERROR"
-                  :paused     "PAUSED"
-                  :blocked    "ERROR"}
-                 {:readable   (trigger-state "metabase.task-test.readable")
-                  :unreadable (trigger-state "metabase.task-test.unreadable")
-                  :paused     (trigger-state "metabase.task-test.paused")
-                  :blocked    (trigger-state "metabase.task-test.blocked")})))
+          (is (= {:readable     "WAITING"
+                  :unreadable   "ERROR"
+                  :paused       "PAUSED"
+                  :blocked      "ERROR"
+                  :corrupt      "ERROR"
+                  :absent-class "ERROR"}
+                 {:readable     (trigger-state "metabase.task-test.readable")
+                  :unreadable   (trigger-state "metabase.task-test.unreadable")
+                  :paused       (trigger-state "metabase.task-test.paused")
+                  :blocked      (trigger-state "metabase.task-test.blocked")
+                  :corrupt      (trigger-state "metabase.task-test.corrupt")
+                  :absent-class (trigger-state "metabase.task-test.absent-class")})))
         (finally
           (delete-test-rows!))))))
 
@@ -740,13 +773,25 @@
                       (is (= [:delete-jobs :reset-errored :set-unreadable] @calls))))))))
 
 (deftest unreadable-trigger-data?-test
-  (testing "a refused class or a missing class in a trigger's job data counts as unreadable; other failures do not"
-    (let [wrapped (fn [cause] (org.quartz.JobPersistenceException. "Couldn't retrieve trigger" cause))]
-      (is (= {:refused true, :missing true, :database false}
-             {:refused  (#'task.impl/unreadable-trigger-data?
-                         (wrapped (java.io.InvalidClassException. "x.Y" "not in the deserialization allow-list")))
-              :missing  (#'task.impl/unreadable-trigger-data? (wrapped (ClassNotFoundException. "x.Y")))
-              :database (#'task.impl/unreadable-trigger-data? (wrapped (java.sql.SQLException. "connection reset")))})))))
+  (testing "refusals and corrupt bytes count as unreadable; classpath and connection failures do not"
+    (let [wrapped   (fn [cause] (org.quartz.JobPersistenceException. "Couldn't retrieve trigger" cause))
+          dropped   (doto (java.sql.SQLException. "An I/O error occurred while sending to the backend.")
+                      (.initCause (java.io.EOFException.)))
+          readable? (comp not #'task.impl/unreadable-trigger-data? wrapped)]
+      (is (= {:refused        false
+              :truncated      false
+              :bad-header     false
+              :missing-class  true
+              :serial-version true
+              :dropped-conn   true
+              :eof-over-sql   true}
+             {:refused        (readable? (java.io.InvalidClassException. "x.Y" "not in the deserialization allow-list"))
+              :truncated      (readable? (java.io.EOFException.))
+              :bad-header     (readable? (java.io.StreamCorruptedException. "invalid stream header"))
+              :missing-class  (readable? (ClassNotFoundException. "clojure.lang.Nope"))
+              :serial-version (readable? (java.io.InvalidClassException. "x.Y" "local class incompatible"))
+              :dropped-conn   (readable? dropped)
+              :eof-over-sql   (readable? (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))})))))
 
 (deftest startup-pass-continues-past-a-failed-state-write-test
   (testing "a failed ERROR write for one trigger is logged, and the pass still handles the rest"

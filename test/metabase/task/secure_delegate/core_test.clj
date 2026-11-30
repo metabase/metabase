@@ -121,6 +121,6 @@
   (testing "the JDK's own filter refusal, which a JVM-wide filter throws, does not count as the allow-list's"
     (let [refusal? #'secure-delegate/allow-list-refusal-of-probe?]
       (is (= {:allow-list true, :jvm-wide-filter false, :other-class false}
-             {:allow-list      (refusal? (java.io.InvalidClassException. "java.net.URI" dal/refusal-reason))
+             {:allow-list      (refusal? (#'dal/refusal "java.net.URI" (Exception.)))
               :jvm-wide-filter (refusal? (java.io.InvalidClassException. "filter status: REJECTED"))
-              :other-class     (refusal? (java.io.InvalidClassException. "java.awt.Point" dal/refusal-reason))})))))
+              :other-class     (refusal? (#'dal/refusal "java.awt.Point" (Exception.)))})))))
