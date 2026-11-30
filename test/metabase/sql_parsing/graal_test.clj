@@ -79,6 +79,15 @@
                                 (sql-parsing/referenced-tables (sql-parsing/parser :sqlglot) "postgres" "SELECT 1")))))
       (is (= 1234 @timeout-ms)))))
 
+(deftest ^:parallel deeply-nested-query-parses-test
+  (testing "A query nested 100 parentheses deep parses. Interpreted GraalPy spends a lot of Java stack per Python call,
+            and on a thread with the JVM's default stack (1 MB on Linux x86-64, 2 MB on macOS arm64) this parse fails
+            with a RecursionError."
+    (let [depth 100
+          sql   (str "SELECT " (apply str (repeat depth "(")) "id" (apply str (repeat depth ")")) " FROM people")]
+      (is (= [[nil nil "people"]]
+             (sql-parsing/referenced-tables (sql-parsing/parser :sqlglot) "postgres" sql))))))
+
 (deftest expected-sqlglot-version-test
   (testing "Sqlglot version is properly parsed from pyproject.toml"
     (let [version (graal/expected-sqlglot-version)]
