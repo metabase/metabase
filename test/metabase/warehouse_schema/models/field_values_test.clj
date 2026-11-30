@@ -6,6 +6,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
@@ -262,7 +264,7 @@
                                              :hash_key "random-hash"}]
           (is (= :full (:type (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :categories :name))))))))
       (testing "if an old FieldValues Exists, make sure we still return the full FieldValues and update last_used_at"
-        (t2/query-one {:update :metabase_fieldvalues
+        (t2/query-one {:update (t2/table-name :model/FieldValues)
                        :where [:and
                                [:= :field_id (mt/id :categories :name)]
                                [:= :type "full"]]
@@ -435,7 +437,7 @@
   (testing "If FieldValues were saved as a map, normalize them to a sequence on the way out"
     (mt/with-temp [:model/FieldValues fv {:field_id (mt/id :venues :id)
                                           :values   (json/encode ["1" "2" "3"])}]
-      (is (t2/query-one {:update :metabase_fieldvalues
+      (is (t2/query-one {:update (t2/table-name :model/FieldValues)
                          :set    {:human_readable_values (json/encode {"1" "a", "2" "b", "3" "c"})}
                          :where  [:= :id (:id fv)]}))
       (is (= ["a" "b" "c"]
@@ -676,6 +678,51 @@
     (field-values-write-call-counts! 1)
     (is (= (field-values-write-call-counts! 2)
            (field-values-write-call-counts! 6)))))
+
+(deftest record-scans!-test
+  (testing "record-scans! stamps the time on the full FieldValues of the Fields, and nothing else"
+    (mt/with-temp [:model/Database    {db-id :id}    {}
+                   :model/Table       {table-id :id} {:db_id db-id}
+                   :model/Field       {f1 :id}       {:table_id table-id}
+                   :model/Field       {f2 :id}       {:table_id table-id}
+                   :model/FieldValues {full-1 :id}   {:field_id f1 :type :full :values ["a"]}
+                   :model/FieldValues {sandbox-1 :id} {:field_id f1 :type :sandbox :hash_key "h" :values ["a"]}
+                   :model/FieldValues {full-2 :id}   {:field_id f2 :type :full :values ["a"]}]
+      (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))
+            stamp      #(t2/select-one-fn :last_scanned_at :model/FieldValues :id %)
+            updated-at (t2/select-one-fn :updated_at :model/FieldValues :id full-1)]
+        (field-values/record-scans! [f1] scanned-at)
+        (is (= (t/instant scanned-at) (t/instant (stamp full-1))))
+        (is (nil? (stamp sandbox-1)))
+        (is (nil? (stamp full-2)))
+        (testing "it does not change `updated_at`"
+          (is (= updated-at (t2/select-one-fn :updated_at :model/FieldValues :id full-1))))
+        (testing "nothing to record runs no statement"
+          (is (zero? (t2/with-call-count [call-count]
+                       (field-values/record-scans! [] scanned-at)
+                       (call-count)))))))))
+
+(defn- record-scans-call-count!
+  "The number of app-DB calls [[field-values/record-scans!]] takes for `n` Fields with full FieldValues."
+  [n]
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table    {table-id :id} {:db_id db-id}]
+    (let [field-ids (vec (for [i (range n)]
+                           (t2/insert-returning-pk! :model/Field {:table_id      table-id
+                                                                  :name          (str "F" i)
+                                                                  :base_type     :type/Text
+                                                                  :database_type "TEXT"})))]
+      (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"]) field-ids))
+      (let [scanned-at (field-values/scan-time)]
+        (t2/with-call-count [call-count]
+          (field-values/record-scans! field-ids scanned-at)
+          (call-count))))))
+
+(deftest record-scans!-call-count-test
+  (testing "recording scans takes the same number of statements for 2 and 6 Fields"
+    (record-scans-call-count! 1)
+    (is (= (record-scans-call-count! 2)
+           (record-scans-call-count! 6)))))
 
 (deftest select-coherence-test
   (testing "We cannot perform queries with invalid mixes of type and hash_key, which would return nothing"
@@ -986,6 +1033,16 @@
               (is (< raw-count field-values/*distinct-limit*)
                   "source has few enough distinct values to not hit the LIMIT")
               (is (every? string? values)))))))))
+
+(deftest display-values-are-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Display values can only be changed in the default worktree"
+                              (mt/with-temp [:model/FieldValues _ {:field_id              (mt/id :venues :price)
+                                                                   :type                  :full
+                                                                   :values                [1 2]
+                                                                   :human_readable_values ["one" "two"]}])))))))
 
 (deftest ^:parallel field-values-change-keep-too-large-test
   (let [field     {:id 1 :name "f"}

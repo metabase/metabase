@@ -558,7 +558,7 @@
   (testing "Tables with unknown data_authority values from database are read as :unknown"
     (mt/with-temp [:model/Table table {}]
       ;; Directly insert an unknown value into the database, bypassing Toucan transforms
-      (t2/query-one {:update :metabase_table
+      (t2/query-one {:update (t2/table-name :model/Table)
                      :set    {:data_authority "federated"}
                      :where  [:= :id (:id table)]})
       (testing "Unexpected values are converted to :unknown"
@@ -1133,6 +1133,21 @@
           (finally
             (.shutdownNow pool)))))))
 
+(deftest rescan-values-runs-a-rescan-test
+  (testing "POST /api/table/:id/rescan_values runs a rescan of the Table, not the scheduled scan"
+    (let [rescanned (promise)
+          ;; Isolated pool, for the same reasons as in `sync-schema-with-manage-table-metadata-permission-test`.
+          pool      (Executors/newSingleThreadExecutor)]
+      (try
+        (mt/with-temp [:model/Database {db-id :id} {:engine "h2", :details (:details (mt/db))}
+                       :model/Table    table       {:db_id db-id :schema "PUBLIC"}]
+          (with-redefs [quick-task/executor (delay pool)]
+            (mt/with-dynamic-fn-redefs [sync/rescan-field-values-for-table! (fn [t] (deliver rescanned (:id t)))]
+              (mt/user-http-request :crowberto :post 200 (format "table/%d/rescan_values" (:id table)))
+              (is (= (:id table) (deref rescanned (* 60 1000) :never-rescanned))))))
+        (finally
+          (.shutdownNow pool))))))
+
 (deftest sync-schema-mirror-database-test
   (testing "POST /api/table/:id/sync_schema"
     (testing "Mirror databases (with router_database_id set) return 404"
@@ -1148,8 +1163,8 @@
                                                  :schema     "PUBLIC"
                                                  :name       "mirror_table"
                                                  :active     true
-                                                 :created_at :%now
-                                                 :updated_at :%now})]
+                                                 :created_at [:now]
+                                                 :updated_at [:now]})]
           (is (= "Not found."
                  (mt/user-http-request :crowberto :post 404 (format "table/%d/sync_schema" table-id)))))))))
 
@@ -1600,7 +1615,7 @@
   "Put `card-id` back into the pre-64 shape: `card_schema` 23 with no stored dimensions, so reading it is what
   triggers the backfill. Needs a raw UPDATE because before-insert forces `:card_schema` to current."
   [card-id]
-  (t2/query-one {:update :report_card
+  (t2/query-one {:update (t2/table-name :model/Card)
                  :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
                  :where  [:= :id card-id]}))
 
@@ -1640,7 +1655,7 @@
               "the dimension backfill ran while loading dashboard query metadata")))
       (testing "the stored row is untouched — still schema 23, so a later write still upgrades it"
         (is (= 23 (:card_schema (t2/query-one {:select [:card_schema]
-                                               :from   [:report_card]
+                                               :from   [(t2/table-name :model/Card)]
                                                :where  [:= :id metric-id]}))))))))
 
 (defn- insert-fk-star!

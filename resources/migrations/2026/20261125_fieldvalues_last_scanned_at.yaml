@@ -1,5 +1,5 @@
-## When sync last scanned the warehouse for the values of a full FieldValues, so that a list that is too large is
-## scanned weekly, not daily.
+## When sync last scanned the warehouse for the values of a full FieldValues, so that a scan can tell how long ago it
+## read a list.
 
 databaseChangeLog:
   - changeSet:

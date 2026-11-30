@@ -116,7 +116,8 @@
 (defn- table-field-values-changes
   "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
   queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
-  or the Throwable fetching or comparing its values threw. Unless `:rescan?`, a list that is still too large is kept.
+  or the Throwable fetching or comparing its values threw. `opts` are the ::scan-options of the scan: unless
+  `:rescan?`, a list that is still too large is kept.
 
   Nested fields (with a `:parent_id`) and unfolded JSON fields (with an `:nfc_path`) do not go in the UNION batch query,
   because it uses only the field name, which is not a column for these fields."
@@ -144,21 +145,22 @@
                       fields)})))
 
 (defn- record-scan-times!
-  "Record the time of the scan on the lists of the Fields of `pairs`, each a Field and its outcome, that the scan read
-  and that still have a list."
-  [pairs]
+  "Record `scanned-at`, the time the scan started, on the lists of the Fields of `pairs`, each a Field and its outcome,
+  that the scan read and that still have a list."
+  [pairs scanned-at]
   (let [field-ids (into []
                         (comp (remove (fn [[_ outcome]]
                                         (or (instance? Throwable outcome) (= ::field-values/fv-deleted outcome))))
                               (map (comp :id first)))
                         pairs)]
     (sync-util/with-error-handling "Error recording the time of the field values scan"
-      (field-values/record-scans! field-ids))))
+      (field-values/record-scans! field-ids scanned-at))))
 
 (defn- save-changes!
   "Write the changes of `pairs`, each a Field and its change or a Throwable, at once, or Field by Field when that
-  fails, record the time of the scan on the lists it read, and return the counts of their outcomes."
-  [pairs]
+  fails, record `scanned-at`, the time the scan started, on the lists it read, and return the counts of their
+  outcomes."
+  [pairs scanned-at]
   (let [ok      (into [] (remove (comp #(instance? Throwable %) second)) pairs)
         saved?  (and (next ok)
                      (not (instance? Throwable (sync-util/rethrow-fatal
@@ -174,7 +176,7 @@
                                                    (sync.updates/save-field-values-changes! [(:id field)] [change])
                                                    (:result change))))
         outcomes (mapv outcome pairs)]
-    (record-scan-times! (map vector (map first pairs) outcomes))
+    (record-scan-times! (map vector (map first pairs) outcomes) scanned-at)
     (transduce (map result->delta)
                (partial merge-with +)
                (assoc empty-counts :probed (count pairs))
@@ -185,13 +187,14 @@
   `table-database`, and write their FieldValues at once, returning the counts of outcomes. `opts` as for
   [[table-field-values-changes]]."
   [tables table-database table-id->fields fvs-map opts]
-  (let [fetched (lib-be/with-metadata-provider-cache
-                  (mapv (fn [table]
-                          (database-routing/with-anonymous-router-access
-                            (table-field-values-changes (table-database table) table (table-id->fields (:id table))
-                                                        fvs-map opts)))
-                        tables))]
-    (assoc (save-changes! (into [] (mapcat :changes) fetched))
+  (let [scanned-at (field-values/scan-time)
+        fetched    (lib-be/with-metadata-provider-cache
+                     (mapv (fn [table]
+                             (database-routing/with-anonymous-router-access
+                               (table-field-values-changes (table-database table) table (table-id->fields (:id table))
+                                                           fvs-map opts)))
+                           tables))]
+    (assoc (save-changes! (into [] (mapcat :changes) fetched) scanned-at)
            :queries (transduce (map :queries) + 0 fetched))))
 
 (defn sync-fields-grouped-by-table!
@@ -266,14 +269,15 @@
                (t/after? (t/plus (t/minus (t/offset-date-time) too-large-scan-period) scan-time-margin)))))
 
 (mr/def ::scan-options
+  "`:rescan?` is a scan a user asked for, not the scheduled one."
   [:map {:closed true}
    [:rescan? :boolean]])
 
 (mu/defn- update-field-values-for-tables!
   "Update the FieldValues of the Fields of `tables` that need it, reading their Fields and FieldValues together, with
-  one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere. The scheduled scan reads a
-  list that was too large at its last scan only once in [[too-large-scan-period]]. A manual rescan (`:rescan?`) reads
-  every list, and also stores again the lists that are still too large."
+  one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere, with the ::scan-options
+  `opts`. The scheduled scan reads a list that was too large at its last scan only once in [[too-large-scan-period]].
+  A manual rescan (`:rescan?`) reads every list, and also stores again the lists that are still too large."
   [database :- i/DatabaseInstance
    tables   :- [:sequential i/TableInstance]
    opts     :- ::scan-options]
