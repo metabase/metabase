@@ -136,17 +136,69 @@ describe("PreviewAccessPage", () => {
     ).toHaveTextContent("Previewing as Sandy Sales");
   });
 
-  it("opens the question whose numeric ID is typed in the box", async () => {
+  it("asks which item a numeric ID typed in the box names, and opens the one picked", async () => {
     setup();
     await userEvent.click(await screen.findByText("Sandy Sales"));
+    await getFrame("Sandy Sales");
 
-    await userEvent.clear(await screen.findByLabelText("Address"));
+    await userEvent.clear(screen.getByLabelText("Address"));
     await userEvent.type(screen.getByLabelText("Address"), "42{Enter}");
+
+    expect(await screen.findByText("Which item has ID 42?")).toBeVisible();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Dashboard" }));
 
     expect(await getFrame("Sandy Sales")).toHaveAttribute(
       "src",
-      "/embed/permission-preview-content/question/42",
+      "/embed/permission-preview-content/dashboard/42",
     );
+    expect(screen.getByLabelText("Address")).toHaveValue("/dashboard/42");
+  });
+
+  it("keeps what was typed when it leads nowhere, and leaves the error to the frame", async () => {
+    setup();
+    await userEvent.click(await screen.findByText("Sandy Sales"));
+    await getFrame("Sandy Sales");
+
+    await userEvent.clear(screen.getByLabelText("Address"));
+    await userEvent.type(
+      screen.getByLabelText("Address"),
+      "/admin/settings{Enter}",
+    );
+
+    const frame = await getFrame("Sandy Sales");
+    expect(frame).toHaveAttribute(
+      "src",
+      "/embed/permission-preview-content/not-found",
+    );
+    sendMessage(createLocationMessage("not-found"), frame.contentWindow);
+
+    expect(screen.getByLabelText("Address")).toHaveValue("/admin/settings");
+    expect(screen.getByLabelText("Address")).toBeValid();
+  });
+
+  it("goes back to All collections with the home button", async () => {
+    setup();
+    await userEvent.click(await screen.findByText("Sandy Sales"));
+    await getFrame("Sandy Sales");
+    await userEvent.clear(screen.getByLabelText("Address"));
+    await userEvent.type(
+      screen.getByLabelText("Address"),
+      "/dashboard/3{Enter}",
+    );
+    expect(await getFrame("Sandy Sales")).toHaveAttribute(
+      "src",
+      "/embed/permission-preview-content/dashboard/3",
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Back to all collections" }),
+    );
+
+    expect(await getFrame("Sandy Sales")).toHaveAttribute(
+      "src",
+      "/embed/permission-preview-content/collection/all",
+    );
+    expect(screen.getByLabelText("Address")).toHaveValue("/");
   });
 
   describe("the person's token", () => {

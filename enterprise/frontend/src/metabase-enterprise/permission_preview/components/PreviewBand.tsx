@@ -1,6 +1,6 @@
 import { jt, t } from "ttag";
 
-import { Badge, Flex, Icon, Text, Tooltip } from "metabase/ui";
+import { Badge, Button, Flex, Icon, Text, Tooltip } from "metabase/ui";
 import type { User } from "metabase-types/api";
 
 import { AddressBox } from "./AddressBox";
@@ -11,7 +11,8 @@ interface PreviewBandProps {
   isStarted: boolean;
   linkText: string;
   frameKey: string | null;
-  onOpenQuestion: (item: string) => void;
+  onOpen: (item: string, linkText: string) => void;
+  onGoHome: () => void;
 }
 
 /** Says whose view the frame shows and that it is read-only, above the address box. */
@@ -20,7 +21,8 @@ export function PreviewBand({
   isStarted,
   linkText,
   frameKey,
-  onOpenQuestion,
+  onOpen,
+  onGoHome,
 }: PreviewBandProps) {
   return (
     <div className={S.band} role="status" aria-label={t`Previewing as`}>
@@ -40,11 +42,15 @@ export function PreviewBand({
         </Tooltip>
       </div>
       <div className={S.controls}>
-        <AddressBox
-          linkText={linkText}
-          frameKey={frameKey}
-          onOpen={onOpenQuestion}
-        />
+        <Tooltip label={t`Back to all collections`}>
+          <Button
+            className={S.bandButton}
+            aria-label={t`Back to all collections`}
+            leftSection={<Icon name="home" />}
+            onClick={onGoHome}
+          />
+        </Tooltip>
+        <AddressBox linkText={linkText} frameKey={frameKey} onOpen={onOpen} />
       </div>
     </div>
   );

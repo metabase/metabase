@@ -1,0 +1,22 @@
+import { getItemFromLink } from "./item";
+
+describe("getItemFromLink", () => {
+  it.each([
+    ["http://localhost:3000/dashboard/12-sales-overview", "dashboard/12"],
+    ["/question/133-orders-by-state", "question/133"],
+    ["/model/5-people", "question/5"],
+    ["/metric/6", "question/6"],
+    ["/collection/7-reports?tab=1", "collection/7"],
+    ["/collection/root", "collection/root"],
+    ["http://localhost:3000/", "collection/all"],
+  ])("reads %s as %s", (link, item) => {
+    expect(getItemFromLink(link)).toBe(item);
+  });
+
+  it.each(["", "hello", "/admin/settings", "/dashboard/abc", "/question/"])(
+    "reads %p as no item",
+    (link) => {
+      expect(getItemFromLink(link)).toBe("not-found");
+    },
+  );
+});
