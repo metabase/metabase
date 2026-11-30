@@ -280,6 +280,23 @@
         (is (= #{"no" "ten-thousand-rows"}
                (set (vals (group-values (:download-results (table-entry result "Venues")))))))))))
 
+(deftest download-is-denied-with-no-download-permission-row-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                   :model/User {user-id :id} {}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+      (grant-venues! group)
+      (t2/delete! :model/DataPermissions
+                  :perm_type :perms/download-results
+                  :group_id [:in [group-id (:id (perms/all-users-group))]])
+      (testing "the person's export is refused"
+        (mt/user-http-request user-id :post 403 (format "card/%d/query/csv" card-id)))
+      (testing "and the verdict says so"
+        (is (=? {:decision "denied", :outcome "denied"}
+                (debug :card/download-data user-id card-id)))))))
+
 ;;; The tests below hold the explanation against what happens when the person runs the question.
 
 (deftest invalid-impersonation-role-is-broken-test

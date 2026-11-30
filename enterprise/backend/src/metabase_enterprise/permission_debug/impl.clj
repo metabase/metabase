@@ -245,6 +245,7 @@
   (let [{:keys [query error]} (expanded-query user-id card)
         native?               (native-query? query)]
     {:card        card
+     :query       query
      :error       error
      :native?     native?
      ;; the mark row and column security leaves on what it rewrites, which is also what makes results `is_sandboxed`
@@ -356,10 +357,13 @@
                                                    {:perms/download-results :one-million-rows})
          blocked-by-group (check-table-permissions user-id tables
                                                    {:perms/download-results :no}
-                                                   {:perms/download-results :ten-thousand-rows})]
+                                                   {:perms/download-results :ten-thousand-rows})
+         ;; an export also refuses a Table with no download permission row, which the checks above can't see
+         refused?         (or (= :no (perms/download-perms-level (:query tables) user-id))
+                              (boolean (seq blocked-by-group)))]
      (with-outcome
        {:decision    (cond
-                       (seq blocked-by-group) "denied"
+                       refused?               "denied"
                        (seq limited-by-group) "limited"
                        :else "allow")
         :model-type  "card"
@@ -367,7 +371,7 @@
         :reasons     {}
         :segment     #{}
         :message     [(cond
-                        (seq blocked-by-group) (tru "User does not have permission to download data from this card")
+                        refused?               (tru "User does not have permission to download data from this card")
                         (seq limited-by-group) (tru "User has permission to download some data from this card")
                         :else (tru "User has permission to download data from this card"))]
         :data        (cond-> {}
