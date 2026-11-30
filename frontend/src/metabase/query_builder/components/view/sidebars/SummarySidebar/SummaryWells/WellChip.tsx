@@ -58,6 +58,13 @@ export function WellChip({
     }
   };
 
+  const handleRemoveClick = () => {
+    onRemove();
+    // Focus after the chip unmounts. Focusing right away would blur an open name field,
+    // whose rename would bring back the removed chip.
+    window.setTimeout(() => wellFieldRef?.current?.focus());
+  };
+
   const handleRenameClose = (moveFocus: boolean) => {
     setIsRenaming(false);
     if (moveFocus) {
@@ -106,7 +113,7 @@ export function WellChip({
         aria-keyshortcuts={renameShortcut}
         // keeps an open name field from renaming the chip before the click removes it
         onMouseDown={(event) => event.preventDefault()}
-        onClick={onRemove}
+        onClick={handleRemoveClick}
       >
         <Icon name="close" size={12} />
       </ActionIcon>
