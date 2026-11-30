@@ -7,7 +7,7 @@
   Each engine advertises the subset of operators it executes; see [[schema]]."
   (:require
    [clojure.string :as str]
-   [metabase.util.honey-sql-2 :as h2x]))
+   [metabase.funnysql.util :as funnysql.util]))
 
 (set! *warn-on-reflection* true)
 
@@ -185,9 +185,9 @@
         go   (fn go [e]
                (cond
                  (= "prefix" (:op e)) [:or
-                                       (like (h2x/like-prefix (:text e)))
-                                       (like (h2x/like-substring (str " " (:text e))))]
-                 (leaf? e)            (like (h2x/like-substring (leaf-text e)))
+                                       (like (funnysql.util/like-prefix (:text e)))
+                                       (like (funnysql.util/like-substring (str " " (:text e))))]
+                 (leaf? e)            (like (funnysql.util/like-substring (leaf-text e)))
                  (= "and" (:op e))    (into [:and] (map go) (:args e))
                  (= "or" (:op e))     (into [:or] (map go) (:args e))
                  (= "not" (:op e))    [:not (go (first (:args e)))]))]
@@ -205,7 +205,7 @@
   Every leaf's text is a bound parameter.
   A prefix's text reaches `to_tsquery` quoted as one lexeme, so no operator in it takes effect."
   [expr lang]
-  (let [lang    (h2x/literal lang)
+  (let [lang    [:literal lang]
         combine (fn [f [q & qs]] (reduce (fn [a b] [f a b]) q qs))
         go      (fn go [e]
                   (cond

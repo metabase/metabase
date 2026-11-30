@@ -3,7 +3,6 @@
    [clojure.math :as math]
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
-   [metabase.funnysql.util :as funnysql.util]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
    [metabase.search.query-expr :as query-expr]))
