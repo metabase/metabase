@@ -1,8 +1,8 @@
 import type { ButtonHTMLAttributes } from "react";
 import { t } from "ttag";
 
-import { StaticIcon } from "../../icons/Icon/StaticIcon";
-import ChevronLeftIcon from "../../icons/Icon/icons/chevronleft.svg?component";
+import { ChevronLeftIcon, StaticIcon } from "metabase/ui/icons";
+
 import type { BoxProps } from "../../utils";
 import { Button } from "../Button";
 

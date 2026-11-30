@@ -15,9 +15,7 @@ import { t } from "ttag";
 import { Group, PreventEagerPortal, Stack, UnstyledButton } from "metabase/ui";
 import { useGatedCloseProps } from "metabase/ui/components/overlays/overlay-stack";
 import { useBlockShortcuts } from "metabase/ui/hooks/use-block-shortcuts";
-
-import { StaticIcon } from "../../icons/Icon/StaticIcon";
-import ChevronLeftIcon from "../../icons/Icon/icons/chevronleft.svg?component";
+import { ChevronLeftIcon, StaticIcon } from "metabase/ui/icons";
 
 import { InModalProvider } from "./InModalContext";
 import S from "./Modal.module.css";
