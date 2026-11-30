@@ -2302,9 +2302,10 @@ describe("DashboardApp > filters", () => {
       });
       const getQueryCount = () =>
         fetchMock.callHistory.calls(DASHCARD_QUERY_URL).length;
-      const clickBooleanValue = () =>
+      // the card shows a loading state while it reloads, like after a click
+      const clickBooleanValue = async () =>
         userEvent.click(
-          within(screen.getByTestId("dashcard")).getByText("true"),
+          await within(screen.getByTestId("dashcard")).findByText("true"),
         );
       expect(
         await within(screen.getByTestId("dashcard")).findByText("true"),
