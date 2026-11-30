@@ -4,18 +4,18 @@
   limits and speculative-execution mitigations are enforced by the VM. Requires the `js-isolate-community`
   artifact on the classpath.
 
-  One ref-counted isolate `Engine` (see [[shared-untrusted-engine]]) is shared by two single-context pools
+  One ref-counted isolate `Engine` (see [[shared-untrusted-engine]]) is shared by two kinds of context
   that never mix taints:
 
-  - the *builtin* pool (1 context, full static-viz bundle) renders built-in charts and only ever evaluates
+  - the *builtin* context (pooled, full static-viz bundle) renders built-in charts and only ever evaluates
     our own bundle;
-  - the *plugin* pool (1 context, slim custom-viz bundle) is the only place untrusted third-party
-    custom-viz plugin JS runs. Its context is reused across renders, so plugins are isolated from the
-    host and from builtin rendering, not from each other — see [[chart-with-custom-viz*]].
+  - a *plugin* context (slim custom-viz bundle) is the only place untrusted third-party custom-viz plugin
+    JS runs. Each plugin render gets a fresh one, closed when the render ends, so nothing a plugin leaves
+    behind reaches another render — see [[chart-with-custom-viz*]].
 
   Contexts on a shared engine have isolated global scopes (a plugin can't see another context's globals)
   while sharing the engine's parsed-source code cache. A context is held exclusively per render, and all
-  rendering is globally serialized (see [[render-lock]]) — one render at a time across both pools."
+  rendering is globally serialized (see [[render-lock]]) — one render at a time, builtin or plugin."
   (:require
    [clojure.java.io :as io]
    [metabase.analytics-interface.core :as analytics]
@@ -185,9 +185,9 @@
 ;;; against the same pod/container.
 (def ^:private max-isolate-memory
   "`engine.MaxIsolateMemory`: hard cap on the untrusted isolate's *whole* heap across every live context —
-  a ceiling, not a reservation, and deliberately an overcommit: the (at most two) resident contexts' per-
+  a ceiling, not a reservation, and deliberately an overcommit: the (at most two) live contexts' per-
   context caps ([[max-heap-memory]]) sum above it, which is tolerable because rendering is globally
-  serialized — see [[render-lock]]. If a resident builtin + plugin pair still pushes past this, the isolate
+  serialized — see [[render-lock]]. If a pooled builtin + live plugin pair still pushes past this, the isolate
   fails closed (a resource-exhausted render → error card), never OOM-kills the pod. Must stay strictly
   above the per-context [[max-heap-memory]] (GraalVM requires it). These caps end once a render's result
   string crosses to the host: see [[max-result-chars]] and the DOCTYPE/raster-height limits in
@@ -218,10 +218,10 @@
 
 (def ^:private shared-untrusted-engine
   "Atom holding `{:engine <Engine>, :refs <live context count>}`, or nil when no context is live. Guarded
-  by [[engine-lock]]. The single UNTRUSTED isolate `Engine` is shared by every context from both pools:
+  by [[engine-lock]]. The single UNTRUSTED isolate `Engine` is shared by every context, builtin or plugin:
   created with the first context ([[acquire-untrusted-engine!]]) and closed with the last
-  ([[release-untrusted-engine!]]) — from either pool — so idle-shrunk pools free the isolate's native heap
-  (up to [[max-isolate-memory]]) instead of pinning it for the process lifetime. GraalVM reclaims neither
+  ([[release-untrusted-engine!]]), so once the builtin pool idle-shrinks and no plugin render is running, the
+  isolate's native heap (up to [[max-isolate-memory]]) is freed instead of pinned for the process lifetime. GraalVM reclaims neither
   engine nor contexts on GC, so the last release must close the engine explicitly to get the memory back."
   (atom nil))
 
@@ -246,7 +246,7 @@
       (analytics/dec-gauge! :metabase-static-viz/isolate-contexts))))
 
 (def ^:private max-cpu-time
-  "`sandbox.MaxCPUTime` per render (pooled contexts reset it before each one, see [[do-with-pooled-context]]).
+  "`sandbox.MaxCPUTime` per render (reset before each one, so the render's own budget excludes a cold bundle parse).
   Bounds how long a runaway plugin holds the [[render-lock]]; the guest can't block without spinning, so CPU time
   tracks wall time. Also bounds a context's cold bundle parse."
   "30s")
@@ -321,22 +321,12 @@
   "Dirigiste pools are keyed; the key itself is arbitrary, it just has to be the same for every operation."
   :static-viz)
 
-(defn- untrusted-context-pool
-  "Pool of one isolate context pre-loaded with the bundle at `bundle-path`. After 10 idle minutes the pool
-  shrinks to 0, closing the context (and, with the last context from either pool, the shared engine)."
-  ^Pool [bundle-path]
-  (u.pool/create-pool #(generate-untrusted-context! bundle-path)
+(def ^:private ^Pool untrusted-builtin-context-pool
+  "Pool of one isolate context (full static-viz bundle) for rendering built-in static viz. After 10 idle
+  minutes the pool shrinks to 0, closing the context (and, if no plugin render is running, the shared engine)."
+  (u.pool/create-pool #(generate-untrusted-context! common/bundle-resource-path)
                       destroy-untrusted-context!
                       {:max-size 1, :idle-minutes 10}))
-
-(def ^:private ^Pool untrusted-plugin-context-pool
-  "Pool of one isolate context (slim custom-viz bundle) — the only place untrusted third-party custom-viz
-  plugin JS ever runs."
-  (untrusted-context-pool common/custom-viz-bundle-resource-path))
-
-(def ^:private ^Pool untrusted-builtin-context-pool
-  "Pool of one isolate context (full static-viz bundle) for rendering built-in static viz."
-  (untrusted-context-pool common/bundle-resource-path))
 
 (def ^:private render-lock
   "Serializes *all* static-viz rendering — builtin or plugin, at most one render at a time — so only one
@@ -355,10 +345,21 @@
       (re-find #"(?i)cpu time" message) "cpu"
       :else                             "other")))
 
+(defn- sandbox-limit-hit!
+  "If `e` is a sandbox-limit hit (cancelled or resource-exhausted, which leaves the context permanently
+  unusable), count and log it under `label` and return true."
+  [label ^PolyglotException e]
+  (when (or (.isCancelled e) (.isResourceExhausted e))
+    (analytics/inc! :metabase-static-viz/sandbox-limit-hits
+                    {:tier label, :limit (sandbox-limit-label e)})
+    (log/warnf "static-viz: untrusted %s context hit a sandbox limit (cancelled=%s resource-exhausted=%s). %s"
+               label (.isCancelled e) (.isResourceExhausted e) (.getMessage e))
+    true))
+
 (defn- do-with-pooled-context
-  "Prod path: borrow a context from `pool` and run `f` with it under a fresh [[max-cpu-time]] budget. The
-  context is disposed instead of released when a sandbox-limit hit leaves it permanently unusable. `label`
-  only tags log messages."
+  "Borrow a context from `pool` and run `f` with it under a fresh [[max-cpu-time]] budget. The context is
+  disposed instead of released when a sandbox-limit hit leaves it permanently unusable. `label` only tags
+  log messages and metrics."
   [^Pool pool label f]
   (let [^Context context (.acquire pool pool-key)
         disposed?        (volatile! false)]
@@ -367,25 +368,33 @@
       (.resetLimits context)
       (f context)
       (catch PolyglotException e
-        ;; A cancelled / resource-exhausted context is permanently unusable; dispose it so the pool
-        ;; regenerates a fresh one rather than handing a dead context to the next render.
-        (when (or (.isCancelled e) (.isResourceExhausted e))
+        ;; dispose a dead context so the pool regenerates a fresh one rather than handing it to the next render
+        (when (sandbox-limit-hit! label e)
           (vreset! disposed? true)
-          (analytics/inc! :metabase-static-viz/sandbox-limit-hits
-                          {:tier label, :limit (sandbox-limit-label e)})
-          (log/warnf "static-viz: untrusted %s context hit a sandbox limit (cancelled=%s resource-exhausted=%s); disposing and regenerating. %s"
-                     label (.isCancelled e) (.isResourceExhausted e) (.getMessage e))
           (.dispose pool pool-key context))
         (throw e))
       (finally
         (when-not @disposed?
           (.release pool pool-key context))))))
 
-(defn- do-with-untrusted-context*
-  "Run `f` with an isolate context pre-loaded with the bundle at `bundle-path`, under the global
-  [[render-lock]]. In dev, builds a throwaway context per call so a fresh `bun run build-static-viz` is
-  picked up without a REPL restart; in prod, borrows a pooled context from `pool`."
-  [^Pool pool bundle-path label f]
+(defn- do-with-fresh-context
+  "Generate a context pre-loaded with the bundle at `bundle-path`, run `f` with it under a fresh
+  [[max-cpu-time]] budget, and close it. `label` only tags log messages and metrics."
+  [bundle-path label f]
+  (let [^Context context (generate-untrusted-context! bundle-path)]
+    (try
+      ;; generating the context spent CPU time parsing the bundle; give the render its whole budget
+      (.resetLimits context)
+      (f context)
+      (catch PolyglotException e
+        (sandbox-limit-hit! label e)
+        (throw e))
+      (finally
+        (destroy-untrusted-context! context)))))
+
+(defn- do-with-render-lock
+  "Call `thunk` under the global [[render-lock]], recording queueing metrics under `label`."
+  [label thunk]
   (analytics/inc! :metabase-static-viz/untrusted-render {:tier label})
   (let [wait-timer (u/start-timer)]
     ;; monitor acquisition can't throw, so the matching dec-gauge! inside the lock body cannot be skipped
@@ -396,26 +405,25 @@
         (if (>= waited-ms 1000)
           (log/infof "static-viz: %s render waited %dms for the render lock" label waited-ms)
           (log/debugf "static-viz: %s render waited %dms for the render lock" label waited-ms)))
-      (if config/is-dev?
-        (let [context (generate-untrusted-context! bundle-path)]
-          (try
-            (f context)
-            (finally
-              (destroy-untrusted-context! context))))
-        (do-with-pooled-context pool label f)))))
+      (thunk))))
 
 (defn do-with-untrusted-plugin-context
-  "Acquire a plugin isolate context (slim custom-viz bundle) — the only kind of context that ever evaluates
-  untrusted third-party plugin JS — and call `f` with it (never let the context — or a context-bound
-  `Value` — escape)."
+  "Generate a fresh plugin isolate context (slim custom-viz bundle) — the only kind of context that ever
+  evaluates untrusted third-party plugin JS — call `f` with it, and close it, so nothing one plugin render
+  leaves in the context reaches another render. Never let the context — or a context-bound `Value` — escape."
   [f]
-  (do-with-untrusted-context* untrusted-plugin-context-pool common/custom-viz-bundle-resource-path "plugin" f))
+  (do-with-render-lock "plugin" #(do-with-fresh-context common/custom-viz-bundle-resource-path "plugin" f)))
 
 (defn do-with-untrusted-builtin-context
   "Acquire a builtin isolate context (full static-viz bundle) and call `f` with it (never let the context —
   or a context-bound `Value` — escape)."
   [f]
-  (do-with-untrusted-context* untrusted-builtin-context-pool common/bundle-resource-path "builtin" f))
+  (do-with-render-lock
+   "builtin"
+   #(if config/is-dev?
+      ;; a throwaway context per call picks up a fresh `bun run build-static-viz` without a REPL restart
+      (do-with-fresh-context common/bundle-resource-path "builtin" f)
+      (do-with-pooled-context untrusted-builtin-context-pool "builtin" f))))
 
 ;;; ------------------------------------------------ backend ----------------------------------------------
 
@@ -429,13 +437,9 @@
      (apply call-string context fn-name args))))
 
 (defn- chart-with-custom-viz*
-  "Render `input` on a pooled plugin isolate context (slim custom-viz bundle already loaded by the pool)
-  after evaluating and registering the custom-viz plugin `bundles` (untrusted third-party JS) into it.
-  Bundles are re-evaluated on every render because the set of plugins varies per card and registration is
-  idempotent (a re-registered plugin replaces its registry entry). This does *not* reset the context: the
-  pooled context is reused across renders, so anything a plugin left on `globalThis` or patched on a
-  builtin survives until the pool recycles it. That's accepted — plugins are admin-installed and share
-  the plugin tier with each other."
+  "Render `input` on a fresh plugin isolate context (slim custom-viz bundle) after evaluating and registering
+  the custom-viz plugin `bundles` (untrusted third-party JS) into it. The context is closed after the
+  render, so nothing a plugin leaves on `globalThis` or patches on a builtin reaches another card's render."
   [input bundles]
   (let [timer        (u/start-timer)
         options-json (json/encode (:options input))
@@ -453,8 +457,8 @@
 
 (defn renderer
   "The GraalVM [[metabase.channel.render.js.protocol/StaticVizRenderer]] — every method renders on a
-  pooled `SandboxPolicy/UNTRUSTED` isolate context: built-in rendering on the builtin (full-bundle) pool,
-  `chart-with-custom-viz` (untrusted plugin JS) on the plugin (slim-bundle) pool. Each method JSON-encodes
+  `SandboxPolicy/UNTRUSTED` isolate context: built-in rendering on the pooled builtin (full-bundle) context,
+  `chart-with-custom-viz` (untrusted plugin JS) on a fresh plugin (slim-bundle) context. Each method JSON-encodes
   its `input` map for the bundle and decodes the bundle's JSON result back into Clojure data."
   []
   (reify js.protocol/StaticVizRenderer

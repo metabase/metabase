@@ -272,7 +272,7 @@
                             (js.svg/svg-string->bytes svg))))))
 
 (deftest untrusted-plugin-context-loads-slim-bundle-test
-  (testing "the plugin isolate pool loads the slim custom-viz bundle, exposing the interface surface it needs"
+  (testing "the plugin isolate context loads the slim custom-viz bundle, exposing the interface surface it needs"
     (js.graal/do-with-untrusted-plugin-context
      (fn [^Context ctx]
        (doseq [fn-name ["renderChartJSON" "initializeContextJSON" "registerCustomVizPlugin"]]
@@ -281,7 +281,7 @@
        ;; getCellBackgroundColorsJSON is only exported by the full bundle (only the builtin pool's table
        ;; rendering calls it), so its absence proves the slim bundle is what got loaded here.
        (is (= "undefined" (.asString (.eval ctx "js" "typeof MetabaseStaticViz.getCellBackgroundColorsJSON")))
-           "the full static-viz bundle (getCellBackgroundColorsJSON present) leaked into the plugin pool")))))
+           "the full static-viz bundle (getCellBackgroundColorsJSON present) leaked into the plugin context")))))
 
 (deftest untrusted-builtin-context-loads-full-bundle-test
   (testing "the builtin isolate pool loads the full static-viz bundle, including the table-rendering surface"
@@ -301,13 +301,15 @@
        (is (= "undefined" (.asString (.eval ctx "js" "typeof globalThis.__taint_marker")))
            "plugin-context globals must not leak into builtin contexts")))))
 
-(deftest untrusted-plugin-context-is-pooled-test
-  (testing "pooled untrusted isolate contexts are reused across renders (bundle parsed once, not per render)"
-    (let [context-identity (fn []
-                             (js.graal/do-with-untrusted-plugin-context
-                              (fn [^Context ctx] (System/identityHashCode ctx))))]
-      (is (= (context-identity) (context-identity))
-          "the same pooled isolate context should serve every render"))))
+(deftest untrusted-plugin-context-is-fresh-per-render-test
+  (testing "each plugin render gets a fresh context, so what one plugin render leaves behind never reaches the next"
+    (js.graal/do-with-untrusted-plugin-context
+     (fn [^Context ctx]
+       (.eval ctx "js" "globalThis.__taint_marker = 'tainted'; Array.prototype.__patched = true;")))
+    (js.graal/do-with-untrusted-plugin-context
+     (fn [^Context ctx]
+       (is (= "undefined" (.asString (.eval ctx "js" "typeof globalThis.__taint_marker"))))
+       (is (= "undefined" (.asString (.eval ctx "js" "typeof Array.prototype.__patched"))))))))
 
 (deftest ^:parallel parse-svg-sanitizes-characters-test
   (testing "Characters discouraged or not permitted by the xml 1.0 specification are removed. (#"
