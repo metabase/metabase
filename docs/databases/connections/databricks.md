@@ -84,6 +84,18 @@ You can append options to the connection string that Metabase uses to connect to
 
 See [Compute settings for the Databricks JDBC Driver](https://docs.databricks.com/en/integrations/jdbc/compute.html).
 
+#### Set options based on whether Metabase can reach your workspace storage
+
+How the driver returns large query results depends on whether Metabase can reach your Databricks workspace's cloud storage.
+
+If Metabase can reach your workspace storage, you don't need to add any options. Metabase sets `UseThriftClient=0` by default, so the driver downloads results with CloudFetch.
+
+If Metabase can't reach your workspace storage, add these options to return results inline:
+
+```
+UseThriftClient=0;EnableQueryResultDownload=0;UseBoundedSeaApi=1
+```
+
 ### Re-run queries for simple explorations
 
 Turn this option **OFF** if people want to click **Run** (the play button) before applying any summarizations or filters in the query builder.
