@@ -42,7 +42,7 @@
                                                 :id (mt/id :users))
                                  {:description             nil
                                   :entity_type             "entity/UserTable"
-                                  :visibility_type         nil
+                                  :data_layer              "internal"
                                   :db                      (db-details)
                                   :schema                  "PUBLIC"
                                   :name                    "USERS"
