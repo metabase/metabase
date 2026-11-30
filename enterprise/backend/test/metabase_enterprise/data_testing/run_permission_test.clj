@@ -3,9 +3,11 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
@@ -153,6 +155,108 @@
                                               {:dataset_query (:dataset_query (venues-card coll-id))})
                         (testing "after rasta edits the card, rasta's run shows no user name"
                           (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))))))))))))))
+
+;;; --------------------------------------------- Who may run a saved test ---------------------------------------------
+
+(def ^:private refusal-message
+  "The whole body of the 403 that a user who may not run a test gets."
+  "You don't have permissions to do that.")
+
+(defn- venues-rows-input
+  "An input standing in for the venues table with one venue."
+  []
+  [{:table   (table-ref :venues)
+    :format  "rows"
+    :columns [{:name "id" :cast_type "INTEGER"} {:name "name" :cast_type "VARCHAR"} {:name "price" :cast_type "INTEGER"}]
+    :rows    [{"id" 1 "name" "One" "price" 1}]}])
+
+(defn- do-with-a-test-of-each-type!
+  "Calls `f` with `{test-type {:run-path :get-path :subject}}` for a card test, a segment test and a transform test of
+  subjects that read the venues table of the current Database, each of which passes, and `:suite-run-path`, the run
+  path of a suite of the three."
+  [f]
+  (let [mp        (mt/metadata-provider)
+        passing   [{:type "empty" :name "no other venue" :sql "SELECT * FROM {{output}} WHERE id <> 1"}]]
+    (mt/with-temp [:model/Collection    {coll-id :id} {}
+                   :model/Card          card           (venues-card coll-id)
+                   :model/Segment       segment        {:name       "Cheap"
+                                                        :table_id   (mt/id :venues)
+                                                        :definition (lib/filter (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                                (lib/= (lib.metadata/field mp (mt/id :venues :price)) 1))}
+                   :model/Transform     transform      (data-testing.test-util/id-transform :venues)
+                   :model/CardTest      card-test      {:card_id (:id card) :inputs (venues-rows-input) :expectations passing}
+                   :model/SegmentTest   segment-test   {:segment_id (:id segment) :inputs (venues-rows-input) :expectations passing}
+                   :model/TransformTest transform-test {:transform_id (:id transform)
+                                                        :inputs       (venues-rows-input)
+                                                        :expectations [{:type "empty"
+                                                                        :name "no other venue"
+                                                                        :sql  "SELECT * FROM public.venues_summary WHERE id <> 1"}]}
+                   :model/TestSuite     {suite-id :id} {}]
+      (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+      (data-testing.test-util/add-members! suite-id [["card" (:entity_id card-test)]
+                                                     ["segment" (:entity_id segment-test)]
+                                                     ["transform" (:entity_id transform-test)]])
+      (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
+        (f {:card           {:path (str "ee/card-test/" (:id card-test)) :subject card}
+            :segment        {:path (str "ee/segment-test/" (:id segment-test)) :subject segment}
+            :transform      {:path (str "ee/transform-test/" (:id transform-test)) :subject transform}
+            :suite-run-path (str "ee/test-suite/" suite-id "/run")})))))
+
+(defn- runs-every-test
+  "Asserts that `user` runs the test of each type among `tests` alone, and all of them in the suite."
+  [user tests]
+  (doseq [test-type [:card :segment :transform]]
+    (testing (str "the " (name test-type) " test runs")
+      (is (= "passed" (:status (mt/user-http-request user :post 200 (str (get-in tests [test-type :path]) "/run")))))))
+  (testing "the suite runs every member"
+    (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"} {:status "passed"}]}
+            (mt/user-http-request user :post 200 (:suite-run-path tests))))))
+
+(defn- runs-no-test
+  "Asserts that `user`, who reads each test among `tests` and may run its subject, is refused a run of each with a
+  403 that says nothing more, and that the suite runs no member for them."
+  [user tests]
+  (doseq [test-type [:card :segment :transform]
+          :let      [{:keys [path subject]} (get tests test-type)]]
+    (testing (str "the " (name test-type) " test")
+      (testing "premise: the user reads the test and may run its subject"
+        (mt/user-http-request user :get 200 path)
+        (is (mt/with-test-user user (mi/can-query? (t2/hydrate subject :can_query)))))
+      (testing "the run is refused, with the status and a plain message only"
+        (is (= refusal-message (mt/user-http-request user :post 403 (str path "/run")))))))
+  (testing "the suite runs no member"
+    (let [response (mt/user-http-request user :post 200 (:suite-run-path tests))]
+      (is (=? {:status "failed" :members [{:status "forbidden"} {:status "forbidden"} {:status "forbidden"}]}
+              response))
+      (is (not-any? #(or (contains? % :result) (contains? % :error)) (:members response))))))
+
+(deftest a-run-needs-unrestricted-view-of-the-whole-database-and-no-sandbox-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled (conj data-testing.test-util/data-analyst-features :sandboxes)
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-data-analyst-role! (mt/user->id :lucky)
+          (testing "an admin runs every test"
+            (do-with-a-test-of-each-type! #(runs-every-test :crowberto %)))
+          (perms.tu/with-no-data-perms-for-all-users!
+            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                          :perms/create-queries :query-builder}
+              (testing "a user who views every table of the database, without native queries, runs every test"
+                (do-with-a-test-of-each-type! #(runs-every-test :lucky %)))
+              (testing "a user who may not view one table of the database, which no subject reads, runs none"
+                (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :users) :perms/view-data :blocked
+                  (do-with-a-test-of-each-type!
+                   (fn [tests]
+                     (runs-no-test :lucky tests)
+                     (testing "control: an admin runs them"
+                       (runs-every-test :crowberto tests))))))))
+          (testing "a user with a sandbox on one table of the database runs none"
+            (met/with-gtaps-for-user! :lucky {:gtaps      {:venues {:remappings {"price" [:dimension [:field (mt/id :venues :price) nil]]}}}
+                                              :attributes {"price" 1}}
+              (do-with-a-test-of-each-type!
+               (fn [tests]
+                 (runs-no-test :lucky tests)
+                 (testing "control: an admin runs them"
+                   (runs-every-test :crowberto tests)))))))))))
 
 ;;; ------------------------------------------------ Claim 2: a revert ------------------------------------------------
 
