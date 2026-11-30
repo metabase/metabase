@@ -33,6 +33,7 @@ import {
 } from "metabase-types/api/mocks/security-center";
 
 import * as analytics from "../../analytics";
+import { REFRESH_POLLING_INTERVAL_MS } from "../hooks/use-health-checks";
 
 import { HealthChecksPage } from "./HealthChecksPage";
 
@@ -71,11 +72,16 @@ const PASSING_CHECK = createMockHealthCheck({
 
 interface SetupOpts {
   checks: HealthCheck[];
+  refreshing?: boolean;
   showMetabaseLinks?: boolean;
 }
 
-const setup = async ({ checks, showMetabaseLinks = true }: SetupOpts) => {
-  setupHealthChecksEndpoint(checks);
+const setup = async ({
+  checks,
+  refreshing = false,
+  showMetabaseLinks = true,
+}: SetupOpts) => {
+  setupHealthChecksEndpoint(checks, { refreshing });
 
   const settings = mockSettings({
     version: createMockVersion({ tag: "v1.59.3" }),
@@ -506,6 +512,43 @@ describe("HealthChecksPage", () => {
         "path:/api/ee/security-center/health-checks/recheck",
       ),
     ).toHaveLength(1);
+  });
+
+  it("shows the background refresh running and picks up its result", async () => {
+    setupRecheckHealthChecksEndpoint([FAILING_CHECK], { refreshing: true });
+    await setup({ checks: [FAILING_CHECK] });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "sync icon Refresh" }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByText("0 of 1 health checks pass")).toBeInTheDocument();
+
+    setupHealthChecksEndpoint([PASSING_CHECK]);
+
+    expect(
+      await screen.findByText(
+        "All health checks pass",
+        {},
+        { timeout: REFRESH_POLLING_INTERVAL_MS * 2 },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeEnabled();
+  });
+
+  it("shows a refresh that is already running when the page opens", async () => {
+    await setup({ checks: [FAILING_CHECK], refreshing: true });
+
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeDisabled();
   });
 
   it("tracks the refresh click", async () => {
