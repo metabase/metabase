@@ -271,7 +271,8 @@
 (defn- unfolded-map-columns
   "The `Map` columns of `table` that JSON unfolding unfolds (see [[clickhouse-introspection/unfolded-map-value-type]]),
   from `system.columns`, which is cheaper than describing the whole table again. Not the ones with \"Unfold JSON\"
-  turned off: they are `type/JSON` in the app DB, as JSON columns are."
+  turned off: they are `type/JSON` in the app DB, as JSON columns are. Not the sensitive ones: their keys would show
+  their values."
   [conn table]
   (when-let [columns (seq (filter #(clickhouse-introspection/unfolded-map-value-type (:database-type %))
                                   (jdbc/query {:connection conn}
@@ -280,8 +281,9 @@
                                                (:schema table)
                                                (:name table)]
                                               {:identifiers identity :keywordize? true})))]
-    (let [disabled (set (driver.db/json-field-names-with-unfolding-disabled (:id table)))]
-      (remove #(contains? disabled (:name %)) columns))))
+    (let [left-out (into (set (driver.db/json-field-names-with-unfolding-disabled (:id table)))
+                         (driver.db/sensitive-field-names (:id table)))]
+      (remove #(contains? left-out (:name %)) columns))))
 
 (defn- sampled-map-keys
   "The distinct keys of the `Map` column `column` in a sample of the rows of `table-identifier`, sorted."

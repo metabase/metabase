@@ -230,5 +230,30 @@
              (sync/sync-table! table)
              (is (= [:type/JSON :sensitive]
                     (get (fields table) "attrs")))
+             (testing "and its keys are not fields, as they would show its values"
+               (is (= ["counts → clicks" "counts → views" "labels → env" "scores → s"]
+                      (sort (filter #(str/includes? % " → ") (keys (fields table)))))))
+             (finally
+               (t2/delete! :model/FieldUserSettings :field_id field-id)))))))))
+
+(deftest ^:synchronized sensitive-map-upgrade-test
+  (mt/test-driver :clickhouse
+    (testing "a map that was \"Do not include\" before maps were unfolded does not get fields for its keys"
+      (do-with-events-table!
+       "events_sensitive_upgrade" true
+       (fn [table]
+         (let [field-id (t2/select-one-pk :model/Field :table_id (:id table) :name "attrs")]
+           (try
+             ;; the map as it was before: a `type/Dictionary` field, hidden by a user, with no fields for its keys
+             (t2/update! :model/Field :id field-id {:base_type      :type/Dictionary
+                                                    :effective_type :type/Dictionary
+                                                    :json_unfolding false})
+             (t2/delete! :model/Field :table_id (:id table) :name [:like "attrs → %"])
+             (mt/user-http-request :crowberto :put 200 (str "field/" field-id) {:visibility_type :sensitive})
+             (sync/sync-table! table)
+             (is (= [:type/JSON :sensitive]
+                    (get (fields table) "attrs")))
+             (is (= ["counts → clicks" "counts → views" "labels → env" "scores → s"]
+                    (sort (filter #(str/includes? % " → ") (keys (fields table))))))
              (finally
                (t2/delete! :model/FieldUserSettings :field_id field-id)))))))))
