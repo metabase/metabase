@@ -3152,8 +3152,7 @@
    :uses #{settings util.config}}
 
   sync
-  {:team "Data Apps"
-   :codeowners true
+  {:team "Querying"
    :module-exports #{sync.analyze}
    :api  #{metabase.sync.api
            metabase.sync.core
@@ -3194,8 +3193,7 @@
                     :model/TableUserSettings}}
 
   sync.analyze
-  {:team "Data Apps"
-   :codeowners true
+  {:team "Querying"
    :ns-prefix "metabase.analyze"
    :api #{metabase.analyze.core}
    :uses #{app-db
