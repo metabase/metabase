@@ -631,10 +631,16 @@
     (testing "trigger rescheduled from default worktree keeps worktree of trigger it replaces"
       (task/reschedule-trigger! (hourly-scope-trigger))
       (is (= 42 (trigger-worktree-id))))
-    (testing "trigger rescheduled from another worktree takes that worktree"
+    (testing "trigger rescheduled from another worktree keeps worktree of trigger it replaces"
       (mdb/with-worktree-scope {:type :worktree :worktree-id 43}
         (task/reschedule-trigger! (hourly-scope-trigger)))
-      (is (= 43 (trigger-worktree-id))))
+      (is (= 42 (trigger-worktree-id))))
+    (testing "trigger of default worktree rescheduled from worktree stays in default worktree"
+      (task/delete-trigger! scope-trigger-key)
+      (task/add-trigger! (hourly-scope-trigger))
+      (mdb/with-worktree-scope {:type :worktree :worktree-id 43}
+        (task/reschedule-trigger! (hourly-scope-trigger)))
+      (is (nil? (trigger-worktree-id))))
     (task/delete-task! scope-job-key scope-trigger-key)))
 
 (def ^:private each-scope-job-scopes (atom []))
@@ -671,3 +677,18 @@
     (reset! main-scope-job-scopes [])
     (task.tu/execute-job! (MainScopeJob.) (task.tu/worktree-job-data worktree-id))
     (is (= [mdb/default-worktree-scope] @main-scope-job-scopes))))
+
+(deftest rescheduled-task-keeps-worktree-test
+  (mt/with-temp-scheduler!
+    (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
+      (task/schedule-task! (scope-job) (hourly-scope-trigger)))
+    (testing "task scheduled again from default worktree keeps worktree of trigger it replaces"
+      (task/schedule-task! (scope-job) (hourly-scope-trigger))
+      (is (= 42 (trigger-worktree-id))))
+    (testing "task of default worktree scheduled again from worktree stays in default worktree"
+      (task/delete-task! scope-job-key scope-trigger-key)
+      (task/schedule-task! (scope-job) (hourly-scope-trigger))
+      (mdb/with-worktree-scope {:type :worktree :worktree-id 43}
+        (task/schedule-task! (scope-job) (hourly-scope-trigger)))
+      (is (nil? (trigger-worktree-id))))
+    (task/delete-task! scope-job-key scope-trigger-key)))

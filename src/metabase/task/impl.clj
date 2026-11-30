@@ -194,8 +194,24 @@
     (catch JobPersistenceException _
       (.scheduleJob scheduler job trigger))))
 
+(def ^:private worktree-id-key
+  "The key of the job data entry that names the remote sync worktree whose thread scheduled a trigger."
+  "worktree-id")
+
+(defn- in-worktree
+  "`trigger`, its job data naming the remote sync worktree other than the default one of `previous`, the trigger it
+  replaces, or without one, this thread's, when there is one."
+  ^Trigger [^Trigger trigger ^Trigger previous]
+  (if-let [worktree-id (if previous
+                         (some-> previous .getJobDataMap (.get worktree-id-key))
+                         (when (mdb/non-default-worktree?) (mdb/worktree-id)))]
+    (.put (.getJobDataMap trigger) ^String worktree-id-key ^Object worktree-id)
+    (.remove (.getJobDataMap trigger) worktree-id-key))
+  trigger)
+
 (mu/defn- reschedule-task!
-  "Assuming that [[job]] is already registered, ensure that [[new-trigger]] is scheduled to trigger it."
+  "Assuming that [[job]] is already registered, ensure that [[new-trigger]] is scheduled to trigger it, in the remote
+  sync worktree of the trigger it replaces."
   [^Scheduler scheduler   :- (ms/InstanceOfClass Scheduler)
    job         :- (ms/InstanceOfClass JobDetail)
    new-trigger :- (ms/InstanceOfClass Trigger)]
@@ -218,26 +234,14 @@
                          ;; Ideally we would pass *all* the new triggers at once, so we can match them up atomically.
                          ;; The current behavior is especially confounding if replacing N triggers with M ones.
                          (str " (chosen randomly from " (count triggers) " existing ones)"))))
-          (when-not (.rescheduleJob scheduler replaced-key new-trigger)
+          (when-not (.rescheduleJob scheduler replaced-key (in-worktree new-trigger replaced-trigger))
             (schedule-trigger! scheduler job new-trigger)))))
     (catch Throwable e
       (log/errorf "Error rescheduling job: %s" (ex-message e)))))
 
-(def ^:private worktree-id-key
-  "The key of the job data entry that names the remote sync worktree whose thread scheduled a trigger."
-  "worktree-id")
-
-(defn- in-worktree
-  "`trigger`, its job data naming the remote sync worktree other than the default one this thread works in, or
-  `previous`'s, when there is one."
-  ^Trigger [^Trigger trigger ^Trigger previous]
-  (when-let [worktree-id (or (when (mdb/non-default-worktree?) (mdb/worktree-id))
-                             (some-> previous .getJobDataMap (.get worktree-id-key)))]
-    (.put (.getJobDataMap trigger) ^String worktree-id-key ^Object worktree-id))
-  trigger)
-
 (mu/defn reschedule-trigger!
-  "Reschedule a trigger with the same key as the given trigger, in the remote sync worktree of the trigger it replaces.
+  "Reschedule a trigger with the same key as the given trigger, in the remote sync worktree of the trigger it replaces,
+  whatever worktree this thread works in.
 
   Used to update trigger properties like priority."
   [trigger :- (ms/InstanceOfClass Trigger)]
