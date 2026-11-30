@@ -82,7 +82,7 @@
 (def ^:private standard-input-schema-client-names
   "Words, or runs of words, in a lowercased `clientInfo.name` that mark a client known to read the standard MCP input
   schemas."
-  ["claude" "codex" "cursor" "visual studio code" "vscode" "zed"])
+  ["claude" "codex" "cursor" "visual studio code" "vs code" "vscode" "zed"])
 
 (defn- standard-input-schema-client?
   "True when `client-name`, from the `initialize` handshake, names a client known to read the standard input schemas.

@@ -642,7 +642,7 @@
    v2.tu/all-scopes
    (fn [auth]
      (testing "clients known to read standard schemas are sent only the required arguments"
-       (doseq [client-name ["mcs" "claude-code" "codex-mcp-client" "Visual Studio Code" "Zed"]]
+       (doseq [client-name ["mcs" "claude-code" "codex-mcp-client" "Visual Studio Code" "VS Code" "Zed"]]
          (testing client-name
            (is (=? {:required   ["id"]
                     :properties {:row_limit {:type "integer"}}}
