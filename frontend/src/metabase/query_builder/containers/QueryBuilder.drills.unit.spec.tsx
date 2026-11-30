@@ -708,6 +708,12 @@ describe("QueryBuilder > drills", () => {
           settings: XRAY_SETTINGS,
         });
         const instance = await getChartInstance();
+        // Doohickey and Gizmo are under the threshold and fold into "Other"
+        const slices = instance
+          .getZr()
+          .storage.getDisplayList()
+          .filter((element) => isSlice(element) && element.style?.fill);
+        expect(slices.length).toBe(3);
         const otherSlicePoint = getChartElementPoint(instance, isOtherSlice, 0);
 
         moveChartPointer(instance, otherSlicePoint, { click: false });
