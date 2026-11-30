@@ -54,7 +54,10 @@ function setup({ locale }: { locale: string }) {
   );
 
   renderWithProviders(
-    <Route path="public/question/:uuid" element={<PublicOrEmbeddedQuestion />} />,
+    <Route
+      path="public/question/:uuid"
+      element={<PublicOrEmbeddedQuestion />}
+    />,
     {
       storeInitialState: createMockState({ settings, currentUser: null }),
       withRouter: true,
