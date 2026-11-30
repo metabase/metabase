@@ -216,7 +216,7 @@ type SeriesItem = {
 // The series of the chart for each question, with the keys that the chart uses
 // for the series settings. A renamed series keeps its key, because the key
 // comes from the question name, not from the series title.
-function useSeriesBySource() {
+export function useSeriesBySource() {
   const rawSeries = useSelector(getVisualizerRawSeries);
   const rawSettings = useSelector(getVisualizerRawSettings);
   const computedSettings = useSelector(getVisualizerComputedSettings);

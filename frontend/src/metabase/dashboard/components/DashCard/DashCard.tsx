@@ -105,6 +105,8 @@ export interface DashCardProps {
     dashcard: StoreDashcard,
     initialState: VisualizerVizDefinitionWithColumns,
     mode: VisualizationEditorMode,
+    /** PROTOTYPE: where the card was clicked */
+    anchor?: { x: number; y: number },
   ) => void;
 }
 
@@ -347,11 +349,11 @@ function DashCardInner({
   }, [dashcard, datasets, series]);
 
   const onEditVisualizationClick = useCallback(
-    (mode: VisualizationEditorMode) => {
+    (mode: VisualizationEditorMode, anchor?: { x: number; y: number }) => {
       const initialState = getVisualizerInitialState();
 
       if (initialState != null) {
-        onEditVisualization(dashcard, initialState, mode);
+        onEditVisualization(dashcard, initialState, mode, anchor);
       }
     },
     [dashcard, onEditVisualization, getVisualizerInitialState],
@@ -388,7 +390,10 @@ function DashCardInner({
     if (isClick && canEditVisualization && handleEditVisualization) {
       const hasSeries =
         visualizationDisplay != null && isCartesianChart(visualizationDisplay);
-      handleEditVisualization(hasSeries ? "series" : "appearance");
+      handleEditVisualization(hasSeries ? "series" : "appearance", {
+        x: event.clientX,
+        y: event.clientY,
+      });
     }
   };
 

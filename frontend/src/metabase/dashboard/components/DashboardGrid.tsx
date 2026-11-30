@@ -98,6 +98,8 @@ interface DashboardGridInnerState {
     dashcardId: number;
     state: VisualizerVizDefinition;
     mode: VisualizationEditorMode;
+    /** PROTOTYPE: where the card was clicked */
+    anchor?: { x: number; y: number };
   };
 }
 
@@ -461,12 +463,14 @@ class DashboardGridInner extends Component<
     dashcard: BaseDashboardCard,
     initialState: VisualizerVizDefinition,
     mode: VisualizationEditorMode,
+    anchor?: { x: number; y: number },
   ) => {
     this.setState({
       visualizerModalStatus: {
         dashcardId: dashcard.id,
         state: initialState,
         mode,
+        anchor,
       },
     });
 
@@ -551,6 +555,7 @@ class DashboardGridInner extends Component<
         initialState={visualizerModalStatus.state}
         dashboardId={this.props.dashboard.id}
         dashcardId={visualizerModalStatus.dashcardId}
+        anchor={visualizerModalStatus.anchor}
         onSave={this.onVisualizerModalSave}
         onClose={this.onVisualizerModalClose}
       />

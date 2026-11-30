@@ -158,7 +158,14 @@ export function useUpdateSeriesSettings() {
 }
 
 /** The settings of one series of the chart, as in the "Display" tab. */
-export function SeriesSettings({ seriesKey }: { seriesKey: string }) {
+export function SeriesSettings({
+  seriesKey,
+  only,
+}: {
+  seriesKey: string;
+  /** PROTOTYPE: show only the settings with these ids. All of them by default. */
+  only?: readonly string[];
+}) {
   const allWidgets = useVisualizerSettingsWidgets();
   const rawSettings = useSelector(getVisualizerRawSettings);
   const updateSeriesSettings = useUpdateSeriesSettings();
@@ -197,9 +204,11 @@ export function SeriesSettings({ seriesKey }: { seriesKey: string }) {
       props.extra,
     ).filter(
       (widget) =>
-        !widget.hidden && !HIDDEN_SERIES_SETTING_WIDGETS.includes(widget.id),
+        !widget.hidden &&
+        !HIDDEN_SERIES_SETTING_WIDGETS.includes(widget.id) &&
+        (only == null || only.includes(widget.id)),
     );
-  }, [allWidgets, rawSettings, seriesKey, updateSeriesSettings]);
+  }, [allWidgets, rawSettings, seriesKey, updateSeriesSettings, only]);
 
   return (
     <Stack gap={0}>

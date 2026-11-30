@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useUnmount } from "react-use";
 import { t } from "ttag";
+import _ from "underscore";
 
 import { useConfirmation } from "metabase/common/hooks/use-confirmation";
 import {
@@ -11,6 +12,7 @@ import { useDispatch, useSelector } from "metabase/redux";
 import { Box, Center, Flex, Loader, Modal, Tabs } from "metabase/ui";
 import Visualization from "metabase/visualizations/components/Visualization";
 import {
+  getCurrentVisualizerState,
   getDataSources,
   getIsDirty,
   getUsedDataSources,
@@ -35,6 +37,7 @@ import { Header } from "../Header";
 import { VisualizationPicker } from "../VisualizationPicker";
 import { VisualizerUiProvider } from "../VisualizerUiContext";
 
+import { DirectEditor, type DirectEditorAnchor } from "./DirectEditor";
 import { FloatingEditor } from "./FloatingEditor";
 import { InspectorEditor } from "./InspectorEditor";
 import { SeriesManager } from "./SeriesManager";
@@ -51,6 +54,8 @@ interface VisualizationEditorModalProps {
   initialState: VisualizerVizDefinition;
   dashboardId: DashboardId | undefined;
   dashcardId: DashCardId;
+  /** PROTOTYPE: where the card was clicked; the "Direct manipulation" popover opens there */
+  anchor?: DirectEditorAnchor;
   onSave: (visualization: VisualizerVizDefinition) => void;
   onClose: () => void;
 }
@@ -65,6 +70,7 @@ export function VisualizationEditorModal({
   initialState,
   dashboardId,
   dashcardId,
+  anchor,
   onSave,
   onClose,
 }: VisualizationEditorModalProps) {
@@ -74,6 +80,17 @@ export function VisualizationEditorModal({
   const title = useSelector(getVisualizationTitle);
   const mainSourceName = useSelector(getDataSources)[0]?.name;
   const { modalContent, show: askConfirmation } = useConfirmation();
+
+  // PROTOTYPE: the "Direct manipulation" version starts as a popover. Its
+  // "All options" and "Edit data" buttons replace it with the sidebar, on the
+  // tab that `mode` selects.
+  const [directSidebarMode, setDirectSidebarMode] =
+    useState<VisualizationEditorMode | null>(null);
+  const isDirectPopover = layout === "direct" && directSidebarMode == null;
+  const isSidebar =
+    layout === "sidebar" || (layout === "direct" && directSidebarMode != null);
+  const visualizerState = useSelector(getCurrentVisualizerState);
+  const display = useSelector(getVisualizationType);
 
   useEffect(() => {
     dispatch(initializeVisualizer({ state: initialState }));
@@ -116,9 +133,29 @@ export function VisualizationEditorModal({
     [askConfirmation, isDirty],
   );
 
+  // The popover has no Save button: closing it keeps the changes.
+  const handleDismissPopover = () => {
+    if (isDirty) {
+      onSave(
+        getVisualizationToSave(
+          _.pick(visualizerState, [
+            "display",
+            "columnValuesMapping",
+            "settings",
+            "dimensionOverrides",
+          ]),
+        ),
+      );
+    } else {
+      onClose();
+    }
+  };
+
   const panel = (
     <EditorPanel
-      mode={mode}
+      // the tab changes when the popover's buttons open the sidebar
+      key={directSidebarMode}
+      mode={directSidebarMode ?? mode}
       dashboardId={dashboardId}
       // only the modal has room for the chart type picker under the chart
       withChartTypePicker={layout !== "modal"}
@@ -167,7 +204,23 @@ export function VisualizationEditorModal({
           panel={panel}
         />
       )}
-      {layout === "sidebar" && (
+      {isDirectPopover && (
+        <DirectEditor
+          dashcardId={dashcardId}
+          anchor={anchor}
+          title={title ?? mainSourceName}
+          chart={<EditorChart />}
+          onDismiss={handleDismissPopover}
+          onShowAllOptions={() => setDirectSidebarMode("appearance")}
+          // only the charts with an x-axis have a Series tab
+          onEditData={
+            display != null && isCartesianChart(display)
+              ? () => setDirectSidebarMode("series")
+              : undefined
+          }
+        />
+      )}
+      {isSidebar && (
         <SidebarEditor
           dashcardId={dashcardId}
           title={title ?? mainSourceName}
