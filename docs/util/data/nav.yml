@@ -319,6 +319,8 @@ categories:
                 url: "embedding/browser-reference"
               - name: "AI chat"
                 url: "embedding/ai-chat"
+              - name: "Data app"
+                url: "embedding/data-app"
           - name: "Filters and parameters"
             url: "embedding/parameters"
           - name: "Parameters reference"
@@ -406,6 +408,8 @@ categories:
         pages:
           - name: "Adding and managing databases"
             url: "databases/connecting"
+          - name: "Database feature support"
+            url: "databases/feature-support"
           - name: "Supported databases"
             pages:
               - name: "Athena"

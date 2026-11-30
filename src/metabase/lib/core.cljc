@@ -49,9 +49,7 @@
     existing calls when practical. Will be unexported when there are no callers left. Docstrings should suggest an
     alternative to calling these functions.
   - **Deprecated:** Stronger than Leak - the function should be removed altogether, not just unexported."
-  ;; remove and ->> have no lib export yet; excluded so the clojure.core versions can't leak into the API
-  {:clj-kondo/ignore [:unused-excluded-var]}
-  (:refer-clojure :exclude [filter remove replace and or not = < <= > ->> >= not-empty case count distinct max min
+  (:refer-clojure :exclude [filter replace and or not = < <= > >= not-empty case count distinct max min
                             + - * / time abs concat replace ref float])
   (:require
    [metabase.lib.aggregation :as lib.aggregation]
@@ -1682,7 +1680,8 @@
   field-ref-id
   field-ref-name
   ref
-  with-field-ref-id]
+  with-field-ref-id
+  with-field-ref-name]
  [lib.referenced-columns
   referenced-columns]
  [lib.remove-replace
@@ -1756,6 +1755,7 @@
   syntax-error
   validation-exception-error]
  [metabase.lib.walk
+  walk-clauses
   walk-stages]
  [metabase.lib.walk.util
   all-field-ids
