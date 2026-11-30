@@ -245,25 +245,18 @@
         (swap! shared-untrusted-engine update :refs dec))
       (analytics/dec-gauge! :metabase-static-viz/isolate-contexts))))
 
-(def ^:private render-max-cpu-time
-  "`sandbox.MaxCPUTime` for a *non-pooled* untrusted context (the dev fresh-context path). Covers a cold parse
-  of the static-viz bundle plus a single render on dev hardware. Prod uses a pooled context with the larger,
-  cumulative [[pool-max-cpu-time]] instead."
+(def ^:private max-cpu-time
+  "`sandbox.MaxCPUTime` per render (pooled contexts reset it before each one, see [[do-with-pooled-context]]).
+  Bounds how long a runaway plugin holds the [[render-lock]]; the guest can't block without spinning, so CPU time
+  tracks wall time. Also bounds a context's cold bundle parse."
   "30s")
-
-(def ^:private pool-max-cpu-time
-  "`sandbox.MaxCPUTime` for a *pooled*, long-lived untrusted context (the prod path). MaxCPUTime is a
-  *cumulative* per-context lifetime budget, not per-render: it must cover the one-time cold parse of the
-  bundle at pool generation plus the many renders the context then serves. Pooled contexts are proactively
-  recycled before this budget runs out mid-render — see [[pool-cpu-soft-limit-ms]]."
-  "180s")
 
 (defn untrusted-context
   "Create a `SandboxPolicy/UNTRUSTED` GraalVM isolate `Context` on `engine` (which must itself declare
   `SandboxPolicy/UNTRUSTED` — see [[new-untrusted-engine]]). The guest runs in a separate isolate heap
   with VM-enforced CPU/heap/AST limits, no host access, and no IO, so data must cross the boundary as
   JSON strings. Guest stdout/stderr go to the engine's discarding streams."
-  ^Context [^Engine engine ^String max-cpu-time]
+  ^Context [^Engine engine]
   (.. (Context/newBuilder (into-array String ["js"]))
       (engine engine)
       (sandbox SandboxPolicy/UNTRUSTED)
@@ -301,12 +294,12 @@
   "Cold-parse the bundle at `bundle-path` into a fresh isolate context on the shared untrusted engine
   (creating the engine with the first context); logged with timing because this is the dominant
   per-context cost and explains slow first/regenerated renders."
-  ^Context [^String bundle-path ^String max-cpu-time]
+  ^Context [^String bundle-path]
   (common/assert-tests-not-initializing!)
   (let [timer          (u/start-timer)
         ^Engine engine (acquire-untrusted-engine!)]
     (try
-      (let [context (untrusted-context engine max-cpu-time)]
+      (let [context (untrusted-context engine)]
         (try
           (load-resource context bundle-path)
           (install-guard! context)
@@ -329,14 +322,11 @@
   :static-viz)
 
 (defn- untrusted-context-pool
-  "Pool of one isolate context pre-loaded with the bundle at `bundle-path`. Pools `{:context <Context>,
-  :used-ms <atom>}` wrappers so the cumulative-CPU accumulator (see [[pool-cpu-soft-limit-ms]]) travels
-  with its context. After 10 idle minutes the pool shrinks to 0, closing the context (and, with the last
-  context from either pool, the shared engine)."
+  "Pool of one isolate context pre-loaded with the bundle at `bundle-path`. After 10 idle minutes the pool
+  shrinks to 0, closing the context (and, with the last context from either pool, the shared engine)."
   ^Pool [bundle-path]
-  (u.pool/create-pool (fn [] {:context (generate-untrusted-context! bundle-path pool-max-cpu-time)
-                              :used-ms (atom 0)})
-                      (fn [{:keys [context]}] (destroy-untrusted-context! context))
+  (u.pool/create-pool #(generate-untrusted-context! bundle-path)
+                      destroy-untrusted-context!
                       {:max-size 1, :idle-minutes 10}))
 
 (def ^:private ^Pool untrusted-plugin-context-pool
@@ -354,11 +344,6 @@
   does. Bounds concurrency, not residency: the pools still keep their contexts warm between renders."
   (Object.))
 
-(def ^:private pool-cpu-soft-limit-ms
-  "Recycle a pooled context once its renders' cumulative host wall time passes this threshold — well
-  before exhausting the hard [[pool-max-cpu-time]] budget, which would kill a render mid-flight."
-  120000)
-
 (defn- sandbox-limit-label
   "Which sandbox limit killed a render, for the prometheus counter. Only the exception message
   distinguishes the heap cap from the CPU-time budget — the polyglot API exposes no more than the
@@ -371,14 +356,15 @@
       :else                             "other")))
 
 (defn- do-with-pooled-context
-  "Prod path: borrow a wrapper from `pool` and run `f` with its context. The context is disposed instead
-  of released when a sandbox-limit hit leaves it permanently unusable, or when its cumulative CPU crosses
-  [[pool-cpu-soft-limit-ms]]. `label` only tags log messages."
+  "Prod path: borrow a context from `pool` and run `f` with it under a fresh [[max-cpu-time]] budget. The
+  context is disposed instead of released when a sandbox-limit hit leaves it permanently unusable. `label`
+  only tags log messages."
   [^Pool pool label f]
-  (let [{:keys [^Context context used-ms] :as wrapper} (.acquire pool pool-key)
-        disposed? (volatile! false)
-        timer     (u/start-timer)]
+  (let [^Context context (.acquire pool pool-key)
+        disposed?        (volatile! false)]
     (try
+      ;; restart the CPU-time count so `sandbox.MaxCPUTime` is a per-render deadline
+      (.resetLimits context)
       (f context)
       (catch PolyglotException e
         ;; A cancelled / resource-exhausted context is permanently unusable; dispose it so the pool
@@ -389,18 +375,11 @@
                           {:tier label, :limit (sandbox-limit-label e)})
           (log/warnf "static-viz: untrusted %s context hit a sandbox limit (cancelled=%s resource-exhausted=%s); disposing and regenerating. %s"
                      label (.isCancelled e) (.isResourceExhausted e) (.getMessage e))
-          (.dispose pool pool-key wrapper))
+          (.dispose pool pool-key context))
         (throw e))
       (finally
         (when-not @disposed?
-          (let [total (swap! used-ms + (long (u/since-ms timer)))]
-            (if (>= total pool-cpu-soft-limit-ms)
-              (do
-                (analytics/inc! :metabase-static-viz/context-recycles {:tier label})
-                (log/infof "static-viz: %s isolate context spent ~%dms of its cumulative %s CPU budget; recycling it"
-                           label total pool-max-cpu-time)
-                (.dispose pool pool-key wrapper))
-              (.release pool pool-key wrapper))))))))
+          (.release pool pool-key context))))))
 
 (defn- do-with-untrusted-context*
   "Run `f` with an isolate context pre-loaded with the bundle at `bundle-path`, under the global
@@ -418,7 +397,7 @@
           (log/infof "static-viz: %s render waited %dms for the render lock" label waited-ms)
           (log/debugf "static-viz: %s render waited %dms for the render lock" label waited-ms)))
       (if config/is-dev?
-        (let [context (generate-untrusted-context! bundle-path render-max-cpu-time)]
+        (let [context (generate-untrusted-context! bundle-path)]
           (try
             (f context)
             (finally

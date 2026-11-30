@@ -3,7 +3,9 @@
    [clojure.test :refer :all]
    [metabase.channel.render.js.common :as js.common]
    [metabase.channel.render.js.graal :as graal]
-   [metabase.test :as mt])
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.pool :as u.pool])
   (:import
    (org.graalvm.polyglot Context Engine PolyglotException Value)))
 
@@ -14,7 +16,7 @@
   [f]
   (let [^Engine engine (#'graal/new-untrusted-engine)]
     (try
-      (let [^Context context (graal/untrusted-context engine "30s")]
+      (let [^Context context (graal/untrusted-context engine)]
         (try
           (#'graal/install-guard! context)
           (f context)
@@ -171,7 +173,7 @@
     (let [state          @#'graal/shared-untrusted-engine
           refs           #(get @state :refs 0)
           generate!      (fn [bundle-path]
-                           (#'graal/generate-untrusted-context! bundle-path @#'graal/pool-max-cpu-time))
+                           (#'graal/generate-untrusted-context! bundle-path))
           before         (refs)
           plugin-context (generate! js.common/custom-viz-bundle-resource-path)]
       (is (= (inc before) (refs)) "generating a plugin context should bump the shared-engine ref count")
@@ -187,17 +189,29 @@
       (when (zero? before)
         (is (nil? @state) "the last destroy should close the engine and clear the shared state")))))
 
-(deftest builtin-context-soft-limit-recycles-test
-  (let [context-identity (fn []
-                           (graal/do-with-untrusted-builtin-context
-                            (fn [^Context context]
-                              (System/identityHashCode context))))]
-    (testing "under the soft CPU budget the pooled builtin context is reused across renders"
-      (is (= (context-identity) (context-identity))))
-    (testing "over the soft CPU budget the context is recycled once its render completes"
-      (with-redefs [graal/pool-cpu-soft-limit-ms 0]
-        (is (not= (context-identity) (context-identity))
-            "the render after blowing the soft budget should get a freshly generated context")))))
+(deftest pooled-context-cpu-budget-is-per-render-test
+  (testing "sandbox.MaxCPUTime is a per-render deadline on a pooled context, not a lifetime budget"
+    (with-redefs [graal/max-cpu-time "2s"]
+      (let [pool      (u.pool/create-pool #(#'graal/generate-untrusted-context! js.common/custom-viz-bundle-resource-path)
+                                          #'graal/destroy-untrusted-context!
+                                          {:max-size 1, :idle-minutes 10})
+            render    (fn [js]
+                        (#'graal/do-with-pooled-context
+                         pool "test"
+                         (fn [^Context context]
+                           (.eval context "js" js)
+                           (System/identityHashCode context))))
+            spin "var t = Date.now(); while (Date.now() - t < 1200) {}"]
+        (try
+          (testing "renders that together exceed the budget each get a fresh one, on the same context"
+            (is (= (render spin) (render spin))))
+          (testing "a runaway render is cancelled at the deadline instead of holding the render lock"
+            (let [timer (u/start-timer)
+                  ex    (try (render "while (true) {}") nil (catch PolyglotException e e))]
+              (is (and ex (.isCancelled ^PolyglotException ex)))
+              (is (< (u/since-ms timer) 10000))))
+          (finally
+            (.shutdown pool)))))))
 
 (deftest rendering-is-globally-serialized-test
   (testing "the global render-lock serializes all rendering: concurrent renders never overlap"
