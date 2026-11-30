@@ -1,7 +1,8 @@
 import type { AccordionProps, MantineThemeComponent } from "@mantine/core";
 import { Accordion } from "@mantine/core";
 
-import { ChevronDownIcon, StaticIcon } from "metabase/ui/icons";
+import { StaticIcon } from "metabase/ui/icons/StaticIcon";
+import ChevronDownIcon from "metabase/ui/icons/chevrondown.svg?component";
 
 import AccordionStyles from "./Accordion.module.css";
 
