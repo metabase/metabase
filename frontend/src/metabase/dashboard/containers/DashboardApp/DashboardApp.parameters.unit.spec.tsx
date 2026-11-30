@@ -1,6 +1,8 @@
+import * as Snowplow from "@snowplow/browser-tracker";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { isValidIgluEvent } from "__support__/iglu";
 import {
   act,
   screen,
@@ -8,14 +10,12 @@ import {
   waitForDashboardToLoad,
   within,
 } from "__support__/ui";
-import * as Analytics from "metabase/analytics";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   Card,
   Dashboard,
-  Parameter,
   ParameterTarget,
   QuestionDashboardCard,
 } from "metabase-types/api";
@@ -56,13 +56,22 @@ import {
   getSavedDashboard,
   getSearchParams,
   getTableRows,
+  matchesOperator,
   queryEditingWidgetNames,
   queryWidgetNames,
   saveDashboard,
   selectMappingColumn,
   setup,
   startEditing,
+  toList,
 } from "./tests/parameters-setup";
+
+// Run the real analytics wrapper, which is mocked for every test by default,
+// and capture what it sends to Snowplow
+jest.unmock("metabase/analytics");
+jest.mock("@snowplow/browser-tracker", () => ({
+  trackSelfDescribingEvent: jest.fn(),
+}));
 
 const QUESTION_DASHCARD_ID = 1;
 const HEADING_DASHCARD_ID = 2;
@@ -165,16 +174,11 @@ describe("DashboardApp > parameters", () => {
             delete lastUsedParameterValues[id];
           }
         });
-        const valueOf = (parameter: Parameter) => {
-          const value = getQueryParameters(body).find(
-            ({ id, target }) =>
-              id === parameter.id &&
-              JSON.stringify(target) === JSON.stringify(CATEGORY_TARGET),
-          )?.value;
-          return Array.isArray(value) ? String(value[0]) : undefined;
-        };
-        const prefix = valueOf(STARTS_WITH_PARAMETER);
-        const suffix = valueOf(ENDS_WITH_PARAMETER);
+        const categoryParameters = getQueryParameters(body).filter(
+          ({ target, value }) =>
+            JSON.stringify(target) === JSON.stringify(CATEGORY_TARGET) &&
+            toList(value).length > 0,
+        );
         return createMockDataset({
           data: createMockDatasetData({
             cols: [
@@ -185,10 +189,10 @@ describe("DashboardApp > parameters", () => {
                 base_type: "type/Text",
               }),
             ],
-            rows: CATEGORIES.filter(
-              (category) =>
-                (prefix == null || category.startsWith(prefix)) &&
-                (suffix == null || category.endsWith(suffix)),
+            rows: CATEGORIES.filter((category) =>
+              categoryParameters.every(({ type, value }) =>
+                matchesOperator(type, category, toList(value)),
+              ),
             ).map((category) => [category]),
           }),
         });
@@ -251,10 +255,16 @@ describe("DashboardApp > parameters", () => {
       expect(getQueryParameters(getDashcardQueryBodies().at(-1))).toEqual([
         {
           id: STARTS_WITH_PARAMETER.id,
+          type: "string/starts-with",
           target: CATEGORY_TARGET,
           value: ["G"],
         },
-        { id: ENDS_WITH_PARAMETER.id, target: CATEGORY_TARGET, value: null },
+        {
+          id: ENDS_WITH_PARAMETER.id,
+          type: "string/ends-with",
+          target: CATEGORY_TARGET,
+          value: null,
+        },
       ]);
       expect(getParamsRequestUrls()).toEqual([]);
 
@@ -269,11 +279,13 @@ describe("DashboardApp > parameters", () => {
       expect(getQueryParameters(getDashcardQueryBodies().at(-1))).toEqual([
         {
           id: STARTS_WITH_PARAMETER.id,
+          type: "string/starts-with",
           target: CATEGORY_TARGET,
           value: ["G"],
         },
         {
           id: ENDS_WITH_PARAMETER.id,
+          type: "string/ends-with",
           target: CATEGORY_TARGET,
           value: ["zmo"],
         },
@@ -307,6 +319,7 @@ describe("DashboardApp > parameters", () => {
         expect(getQueryParameters(getDashcardQueryBodies().at(-1))).toEqual([
           {
             id: ENDS_WITH_PARAMETER.id,
+            type: "string/ends-with",
             target: CATEGORY_TARGET,
             value: ["zmo"],
           },
@@ -411,8 +424,9 @@ describe("DashboardApp > parameters", () => {
       fetchMock.post(DASHCARD_QUERY_URL, (call) => {
         const body: unknown = JSON.parse(String(call.options.body));
         const isFilteredByGadget = getQueryParameters(body).some(
-          ({ id, target, value }) =>
+          ({ id, type, target, value }) =>
             id === TEXT_PARAMETER.id &&
+            type === TEXT_PARAMETER.type &&
             JSON.stringify(target) === JSON.stringify(FILTER_TAG_TARGET) &&
             JSON.stringify(value) === JSON.stringify(["Gadget"]),
         );
@@ -609,14 +623,21 @@ describe("DashboardApp > parameters", () => {
   });
 
   it("should track dashboard_filter_created and dashboard_filter_moved events", async () => {
-    const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
-    // metabase/analytics is mocked for every test, so it keeps earlier calls
-    trackSimpleEvent.mockClear();
+    const trackSelfDescribingEvent = jest.mocked(
+      Snowplow.trackSelfDescribingEvent,
+    );
+    trackSelfDescribingEvent.mockClear();
+    const getSentEvents = () =>
+      trackSelfDescribingEvent.mock.calls.map(([{ event }]) => event);
     const getEvents = (event: string) =>
-      trackSimpleEvent.mock.calls
-        .map(([payload]) => payload)
-        .filter((payload) => payload.event === event);
+      getSentEvents()
+        .map(({ data }): unknown => data)
+        .filter((data) => isObject(data) && data.event === event);
     await setup({
+      settings: {
+        "anon-tracking-enabled": true,
+        "snowplow-enabled": true,
+      },
       dashboard: {
         dashcards: [createQuestionDashcard({ id: QUESTION_DASHCARD_ID })],
       },
@@ -697,5 +718,17 @@ describe("DashboardApp > parameters", () => {
         event_detail: null,
       },
     ]);
+
+    // Like the Snowplow collector, check every sent event against its schema
+    const sentEvents = getSentEvents();
+    expect(sentEvents.map(({ schema }) => schema)).toContain(
+      "iglu:com.metabase/simple_event/jsonschema/1-0-0",
+    );
+    sentEvents.forEach((event) => {
+      expect({
+        schema: event.schema,
+        isValid: isValidIgluEvent(event),
+      }).toEqual({ schema: event.schema, isValid: true });
+    });
   });
 });
