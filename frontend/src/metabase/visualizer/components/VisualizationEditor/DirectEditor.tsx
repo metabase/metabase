@@ -31,7 +31,93 @@ const SERIES_OPTION_IDS = ["display", "line.style"];
 // Of the whole chart: stacking, and the values on the data points.
 const CHART_OPTION_IDS = ["stackable.stack_type", "graph.show_values"];
 
-export type DirectEditorAnchor = { x: number; y: number };
+/**
+ * The place of the click that opened the editor, and the series that the click
+ * was on, if any: the colors of the clicked chart shape, or the name of the
+ * clicked legend item.
+ */
+export type DirectEditorAnchor = {
+  x: number;
+  y: number;
+  seriesColors?: string[];
+  seriesName?: string;
+};
+
+// A line is thin, so a click near it counts as a click on it.
+const LINE_HIT_WIDTH = "12px";
+
+function getShapeColors(shape: SVGGeometryElement, point: DOMPoint) {
+  const colors: string[] = [];
+  const fill = shape.getAttribute("fill");
+  const stroke = shape.getAttribute("stroke");
+  if (fill != null && shape.isPointInFill(point)) {
+    colors.push(fill);
+  }
+  if (stroke != null) {
+    const strokeWidth = shape.style.strokeWidth;
+    shape.style.strokeWidth = LINE_HIT_WIDTH;
+    if (shape.isPointInStroke(point)) {
+      colors.push(stroke);
+    }
+    shape.style.strokeWidth = strokeWidth;
+  }
+  return colors;
+}
+
+/**
+ * Finds the series at a point of a dashboard card. In dashboard edit mode the
+ * chart does not get mouse events, so this tests the shapes of the chart
+ * itself. The charts are SVG, and a shape of a series has the series color as
+ * its stroke or its fill. The legend items show the series names.
+ */
+export function getClickedSeries(
+  card: Element,
+  x: number,
+  y: number,
+): Pick<DirectEditorAnchor, "seriesColors" | "seriesName"> {
+  const legendItem = Array.from(
+    card.querySelectorAll('[data-testid="legend-item"]'),
+  ).find((item) => {
+    const rect = item.getBoundingClientRect();
+    return (
+      x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+    );
+  });
+  if (legendItem) {
+    return { seriesName: legendItem.textContent?.trim() };
+  }
+  // The shapes drawn last are on top, so test them first.
+  const shapes = Array.from(
+    card.querySelectorAll<SVGGeometryElement>("svg path, svg rect, svg circle"),
+  ).reverse();
+  const seriesColors = shapes.flatMap((shape) => {
+    const matrix = shape.getScreenCTM()?.inverse();
+    return matrix
+      ? getShapeColors(shape, new DOMPoint(x, y).matrixTransform(matrix))
+      : [];
+  });
+  return seriesColors.length > 0
+    ? { seriesColors: seriesColors.map((color) => color.toLowerCase()) }
+    : {};
+}
+
+function findClickedSeriesKey(
+  series: { key: string; name: string; color: string | undefined }[],
+  anchor: DirectEditorAnchor | undefined,
+) {
+  const { seriesColors = [], seriesName } = anchor ?? {};
+  if (seriesName != null) {
+    return series.find((item) => item.name === seriesName)?.key ?? null;
+  }
+  // The colors are in the order of the shapes, from the top one.
+  for (const color of seriesColors) {
+    const item = series.find((item) => item.color?.toLowerCase() === color);
+    if (item) {
+      return item.key;
+    }
+  }
+  return null;
+}
 
 function getDashcardElement(dashcardId: DashCardId) {
   return document.querySelector<HTMLElement>(
@@ -111,7 +197,7 @@ export function DirectEditor({
             data-testid="direct-editor-popover"
           >
             <Box className={S.Options}>
-              <QuickOptions />
+              <QuickOptions anchor={anchor} />
             </Box>
             <Box className={S.Actions}>
               <Button flex={1} onClick={onShowAllOptions}>
@@ -131,15 +217,19 @@ export function DirectEditor({
   );
 }
 
-function QuickOptions() {
+function QuickOptions({ anchor }: { anchor: DirectEditorAnchor | undefined }) {
   const seriesBySource = useSeriesBySource();
   const allSeries = useMemo(
     () => Object.values(seriesBySource).flatMap((items) => items ?? []),
     [seriesBySource],
   );
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // The series data loads after the popover opens, so the clicked series is
+  // found on each render until the user selects a series.
+  const clickedKey = findClickedSeriesKey(allSeries, anchor);
   const selectedSeries =
-    allSeries.find((item) => item.key === selectedKey) ?? allSeries[0];
+    allSeries.find((item) => item.key === (selectedKey ?? clickedKey)) ??
+    allSeries[0];
   const updateSeriesSettings = useUpdateSeriesSettings();
 
   const allWidgets = useVisualizerSettingsWidgets();

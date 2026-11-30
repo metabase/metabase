@@ -31,6 +31,10 @@ import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/vi
 import { Box } from "metabase/ui";
 import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
 import type { CardSlownessStatus } from "metabase/visualizations/types";
+import {
+  type DirectEditorAnchor,
+  getClickedSeries,
+} from "metabase/visualizer/components/VisualizationEditor/DirectEditor";
 import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
 import {
   canEditorAddSeries,
@@ -108,7 +112,7 @@ export interface DashCardProps {
     initialState: VisualizerVizDefinitionWithColumns,
     mode: VisualizationEditorMode,
     /** PROTOTYPE: where the card was clicked */
-    anchor?: { x: number; y: number },
+    anchor?: DirectEditorAnchor,
   ) => void;
 }
 
@@ -354,7 +358,7 @@ function DashCardInner({
   }, [dashcard, datasets, series]);
 
   const onEditVisualizationClick = useCallback(
-    (mode: VisualizationEditorMode, anchor?: { x: number; y: number }) => {
+    (mode: VisualizationEditorMode, anchor?: DirectEditorAnchor) => {
       const initialState = getVisualizerInitialState();
 
       if (initialState != null) {
@@ -397,6 +401,7 @@ function DashCardInner({
       handleEditVisualization(hasSeries ? "series" : "appearance", {
         x: event.clientX,
         y: event.clientY,
+        ...getClickedSeries(event.currentTarget, event.clientX, event.clientY),
       });
     }
   };
