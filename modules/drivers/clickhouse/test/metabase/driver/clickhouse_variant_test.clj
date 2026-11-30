@@ -63,3 +63,37 @@
                                (as-> q (lib/filter q (lib/= (first (lib/filterable-columns q)) "a")))))))))
           (finally
             (exec! ["DROP TABLE IF EXISTS dynamic_types_test.things"])))))))
+
+(deftest ^:synchronized variant-and-dynamic-coercion-test
+  (mt/test-driver :clickhouse
+    (mt/dataset dynamic_types_test
+      (let [exec! #(metabase.test.data.clickhouse/exec-statements % (:details (mt/db)))]
+        (exec! ["DROP TABLE IF EXISTS dynamic_types_test.coerced"
+                (str "CREATE TABLE dynamic_types_test.coerced (id UInt32, v Variant(String, UInt64), d Dynamic) "
+                     "ENGINE = MergeTree ORDER BY id")
+                (str "INSERT INTO dynamic_types_test.coerced VALUES "
+                     "(1, '2', '2024-01-15'), (2, 3::UInt64, '2024-01-20'), (3, '0', '2024-02-03')")])
+        (try
+          (sync/sync-database! (mt/id))
+          (let [table-id (t2/select-one-pk :model/Table :db_id (mt/id) :name "coerced")
+                field-id #(t2/select-one-pk :model/Field :table_id table-id :name %)]
+            (t2/update! :model/Field :id (field-id "v") {:coercion_strategy :Coercion/String->Integer
+                                                         :effective_type    :type/Integer})
+            (t2/update! :model/Field :id (field-id "d") {:coercion_strategy :Coercion/ISO8601->Date
+                                                         :effective_type    :type/Date})
+            (let [mp    (mt/metadata-provider)
+                  field #(lib.metadata/field mp (field-id %))
+                  query (lib/query mp (lib.metadata/table mp table-id))]
+              (testing "a Variant column coerced to a number can be summed"
+                (is (= [[5]]
+                       (mt/formatted-rows [int]
+                                          (qp/process-query (lib/aggregate query (lib/sum (field "v"))))))))
+              (testing "a Dynamic column coerced to a date can be grouped by month"
+                (is (= [["2024-01-01" 2] ["2024-02-01" 1]]
+                       (mt/formatted-rows [#(subs (str %) 0 10) int]
+                                          (qp/process-query
+                                           (-> query
+                                               (lib/breakout (lib/with-temporal-bucket (field "d") :month))
+                                               (lib/aggregate (lib/count))))))))))
+          (finally
+            (exec! ["DROP TABLE IF EXISTS dynamic_types_test.coerced"])))))))

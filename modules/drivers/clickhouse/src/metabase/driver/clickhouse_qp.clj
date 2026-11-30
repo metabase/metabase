@@ -156,6 +156,23 @@
     (match/replace-all honeysql-expr
       #'h2x/identifier? (sql.qp/json-query driver &match stored-field))))
 
+(defn- variant-or-dynamic->honeysql
+  "The `Variant` or `Dynamic` column of the `:field` `clause` cast to String. The cast comes before the coercion of
+  `stored-field`, the temporal bucketing and the binning, as these need the String and not the column."
+  [driver clause stored-field]
+  (let [opts   (lib.options/options clause)
+        column ((get-method sql.qp/->honeysql [:sql :field])
+                driver
+                (lib.options/update-options clause #(-> %
+                                                        (assoc :qp/ignore-coercion true)
+                                                        (dissoc :temporal-unit :binning))))
+        text   (h2x/cast "Nullable(String)" column)]
+    (cond->> (if (:qp/ignore-coercion opts)
+               text
+               (sql.qp/cast-field-if-needed driver stored-field text))
+      (:temporal-unit opts) (sql.qp/apply-temporal-bucketing driver opts)
+      (:binning opts)       (sql.qp/apply-binning opts))))
+
 (defmethod sql.qp/->honeysql [:clickhouse :field]
   [driver [_ _opts id-or-name :as clause]]
   ;; MBQL preserves a column's `:effective-type` through temporal truncation, but ClickHouse's
@@ -169,18 +186,18 @@
                         (lib.options/update-options assoc :effective-type :type/Date :base-type :type/Date))
         stored-field  (when (integer? id-or-name)
                         (driver-api/field (driver-api/metadata-provider) id-or-name))
-        honeysql-expr ((get-method sql.qp/->honeysql [:sql :field]) driver clause)]
+        parent-method (get-method sql.qp/->honeysql [:sql :field])]
     (cond
       (driver-api/json-field? stored-field)
-      (json-field->honeysql driver clause stored-field honeysql-expr)
+      (json-field->honeysql driver clause stored-field (parent-method driver clause))
 
       ;; only the column itself: through a join or an earlier stage it is already the String
       (and (clickhouse-introspection/variant-or-dynamic? (:database-type stored-field))
            (integer? (driver-api/qp.add.source-table (lib.options/options clause))))
-      (h2x/cast "Nullable(String)" honeysql-expr)
+      (variant-or-dynamic->honeysql driver clause stored-field)
 
       :else
-      honeysql-expr)))
+      (parent-method driver clause))))
 
 (defn- in-report-timezone
   [expr]
