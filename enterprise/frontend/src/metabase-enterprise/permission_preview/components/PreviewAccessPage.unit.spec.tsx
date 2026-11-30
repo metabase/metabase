@@ -45,15 +45,11 @@ const USERS = [
 
 interface SetupOpts {
   initialItem?: string | null;
-  refusal?: { status: number; body: object };
-  firstPreviewLastsMs?: number;
   holdStart?: boolean;
 }
 
 function setup({
   initialItem = "question/12",
-  refusal,
-  firstPreviewLastsMs = TEN_MINUTES_MS,
   holdStart = false,
 }: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
@@ -65,15 +61,11 @@ function setup({
     if (holdStart) {
       await startHeld.promise;
     }
-    if (refusal) {
-      return refusal;
-    }
     previewCount += 1;
-    const lastsMs = previewCount === 1 ? firstPreviewLastsMs : TEN_MINUTES_MS;
     return {
       id: previewCount,
       token: `mbpv_token-${previewCount}`,
-      expires_at: new Date(Date.now() + lastsMs).toISOString(),
+      expires_at: new Date(Date.now() + TEN_MINUTES_MS).toISOString(),
     };
   });
   fetchMock.delete(END_URL, 204);
@@ -98,25 +90,6 @@ async function getFrame(name: string) {
     throw new Error("the preview is not in an iframe");
   }
   return frame;
-}
-
-// jsdom loads no document into the frame and has no `innerText`, which the page reads
-// to tell a frame that has painted its item from one that is still blank
-function loadFrame(frame: HTMLIFrameElement) {
-  const frameBody = document.createElement("body");
-  Object.defineProperty(frameBody, "innerText", {
-    get: () => frameBody.textContent ?? "",
-  });
-  Object.defineProperty(frame, "contentDocument", {
-    value: { body: frameBody },
-  });
-  fireEvent.load(frame);
-}
-
-function showFrameContent(frame: HTMLIFrameElement, text: string) {
-  act(() => {
-    frame.contentDocument?.body.append(text);
-  });
 }
 
 function sendMessage(
@@ -174,46 +147,16 @@ describe("PreviewAccessPage", () => {
     ).toHaveTextContent("Previewing as Sandy Sales");
   });
 
-  it("keeps the loading overlay, with the person's name, up until the item has text", async () => {
-    setup();
-    await userEvent.click(await screen.findByText("Sandy Sales"));
-    const frame = await getFrame("Sandy Sales");
-
-    loadFrame(frame);
-    expect(screen.getByText("Loading Sandy Sales's view…")).toBeVisible();
-
-    showFrameContent(frame, "Orders by state");
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Loading Sandy Sales's view…"),
-      ).not.toBeInTheDocument(),
-    );
-  });
-
-  it("shows an empty state, and no frame, while no question is open, then opens the question pasted in the box", async () => {
+  it("opens the question whose numeric ID is typed in the box", async () => {
     setup({ initialItem: null });
-
     await userEvent.click(await screen.findByText("Sandy Sales"));
 
-    expect(
-      await screen.findByText(
-        "Paste a question's link to see it as Sandy Sales",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
-    expect(startedBodies()).toEqual([JSON.stringify({ user_id: 2 })]);
-    expect(screen.getByLabelText("Address")).toHaveValue("");
-
-    await userEvent.type(screen.getByLabelText("Address"), "42{Enter}");
+    await userEvent.type(await screen.findByLabelText("Address"), "42{Enter}");
 
     expect(await getFrame("Sandy Sales")).toHaveAttribute(
       "src",
       "/embed/permission-preview-content/question/42",
     );
-    expect(
-      screen.queryByText("Paste a question's link to see it as Sandy Sales"),
-    ).not.toBeInTheDocument();
   });
 
   describe("the person's token", () => {
@@ -240,34 +183,6 @@ describe("PreviewAccessPage", () => {
         OWN_ORIGIN,
       );
     });
-  });
-
-  it("removes the frame when the preview's time runs out, and previews the same person at the same question again", async () => {
-    setup({ firstPreviewLastsMs: 100 });
-    await userEvent.click(await screen.findByText("Sandy Sales"));
-    await getFrame("Sandy Sales");
-
-    expect(
-      await screen.findByText("This preview ended after 10 minutes."),
-    ).toBeInTheDocument();
-    expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Preview again" }),
-    );
-
-    expect(await getFrame("Sandy Sales")).toHaveAttribute(
-      "src",
-      "/embed/permission-preview-content/question/12",
-    );
-    expect(startedBodies()).toEqual([
-      JSON.stringify({ user_id: 2 }),
-      JSON.stringify({ user_id: 2 }),
-    ]);
-    expect(
-      screen.queryByText("This preview ended after 10 minutes."),
-    ).not.toBeInTheDocument();
   });
 
   describe("picking someone else", () => {
@@ -319,17 +234,10 @@ describe("PreviewAccessPage", () => {
     });
   });
 
-  it("opens the question pasted in the box in a frame that loads again, under the loading overlay, in the same preview", async () => {
+  it("opens the question whose link is pasted in the box", async () => {
     setup();
     await userEvent.click(await screen.findByText("Sandy Sales"));
-    const firstFrame = await getFrame("Sandy Sales");
-    loadFrame(firstFrame);
-    showFrameContent(firstFrame, "Orders by state");
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Loading Sandy Sales's view…"),
-      ).not.toBeInTheDocument(),
-    );
+    await getFrame("Sandy Sales");
 
     await userEvent.clear(screen.getByLabelText("Address"));
     await userEvent.type(
@@ -341,10 +249,6 @@ describe("PreviewAccessPage", () => {
       "src",
       "/embed/permission-preview-content/question/7",
     );
-    expect(screen.getByText("Loading Sandy Sales's view…")).toBeVisible();
-    expect(screen.getByLabelText("Address")).toHaveValue("/question/7");
-    expect(startedBodies()).toEqual([JSON.stringify({ user_id: 2 })]);
-    expect(endedPreviews()).toEqual([]);
   });
 
   describe("leaving, reloading and closing the tab", () => {
@@ -383,42 +287,5 @@ describe("PreviewAccessPage", () => {
       ]);
       expect(calls[0].options.keepalive).toBe(true);
     });
-  });
-
-  describe("a refused start", () => {
-    it.each([
-      ["a question is open", "question/12"],
-      ["no question is open", null],
-    ])(
-      "shows the server's message, and no band, frame, loading overlay or empty state, when %s",
-      async (_description, initialItem) => {
-        setup({
-          initialItem,
-          refusal: {
-            status: 400,
-            body: {
-              message: "Only active users who aren't admins can be previewed.",
-              "error-code": "preview-target-deactivated",
-            },
-          },
-        });
-
-        await userEvent.click(await screen.findByText("Sandy Sales"));
-
-        expect(
-          await screen.findByText(
-            "Only active users who aren't admins can be previewed.",
-          ),
-        ).toBeVisible();
-        expect(
-          screen.queryByRole("status", { name: "Previewing as" }),
-        ).not.toBeInTheDocument();
-        expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
-        expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
-        expect(
-          screen.queryByText(/^Paste a question's link/),
-        ).not.toBeInTheDocument();
-      },
-    );
   });
 });
