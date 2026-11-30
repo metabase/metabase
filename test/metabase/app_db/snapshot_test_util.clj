@@ -113,31 +113,38 @@
 (defn- run-fetch-script [path]
   (let [env (cond-> (into {} (System/getenv))
               @offline? (assoc "MB_APP_DB_SNAPSHOT_OFFLINE" "true"))]
-    (try
-      (shell/sh (str (fetch-script)) path :env env)
-      (catch java.io.IOException e
-        {:exit 2, :err (str "Could not run " (fetch-script) ": " (ex-message e))}))))
+    (shell/sh (str (fetch-script)) path :env env)))
+
+(defn- try-fetch
+  "Run the fetch script for `path` and return the local file, or nil after logging why it failed."
+  ^java.io.File [path]
+  (try
+    (let [{:keys [exit out err]} (run-fetch-script path)]
+      (case (int exit)
+        0 (io/file (str/trim out))
+        2 (do (when-not @offline?
+                (reset! offline? true)
+                (log/warnf "Could not download app DB snapshot %s, so this JVM uses only cached snapshots and tests that need another one migrate from scratch: %s"
+                           path (str/trim err)))
+              nil)
+        (log/errorf "Could not fetch app DB snapshot %s (fetch exit %d), so tests that need it migrate from scratch: %s"
+                    path exit (str/trim err))))
+    (catch Exception e
+      (log/errorf e "Could not fetch app DB snapshot %s, so tests that need it migrate from scratch" path)
+      nil)))
 
 (defn snapshot-file
-  "Return the verified local copy of the pinned SQL for `version` and `flavor`, or nil when it is not cached and
-  cannot be downloaded: no network, a CDN server error, or a fetch script that cannot run. After the first such
-  failure, this JVM uses only the cache.
-  Throws for other failures, such as a checksum mismatch or a CDN refusal of the object."
+  "Return the verified local copy of the pinned SQL for `version` and `flavor`, or nil when it cannot be fetched.
+  It never throws: it logs each failure once and remembers it, so tests migrate from scratch instead.
+  When the CDN cannot be reached, this JVM uses only the cache after that."
   ^java.io.File [version flavor]
   (let [path (sql-path version flavor)]
-    (or (@fetched path)
-        (locking fetched
-          (or (@fetched path)
-              (let [{:keys [exit out err]} (run-fetch-script path)]
-                (case (int exit)
-                  0 ((swap! fetched assoc path (io/file (str/trim out))) path)
-                  2 (do (when-not @offline?
-                          (reset! offline? true)
-                          (log/warnf "Could not download app DB snapshots, so tests migrate from scratch: %s"
-                                     (str/trim err)))
-                        nil)
-                  (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err))
-                                  {:path path, :exit exit})))))))))
+    (if (contains? @fetched path)
+      (@fetched path)
+      (locking fetched
+        (if (contains? @fetched path)
+          (@fetched path)
+          ((swap! fetched assoc path (try-fetch path)) path))))))
 
 (defn through-changeset-id
   "ID of the last changeset baked into the snapshot for `version`."

@@ -114,17 +114,40 @@
         (encryption-test/with-secret-key "dont-tell-anyone-about-this"
           (is (nil? (snapshot/version-for-start conn :h2 after-boundary))))))))
 
-(deftest snapshot-file-without-a-runnable-fetch-script-test
-  (testing "a fetch script that cannot run makes the snapshot unavailable, so tests migrate from scratch"
-    (let [fetched  @#'snapshot/fetched
-          offline? @#'snapshot/offline?
-          before   [@fetched @offline?]]
-      (try
-        (reset! fetched {})
-        (reset! offline? false)
-        (mt/with-dynamic-fn-redefs [snapshot/fetch-script (constantly (java.io.File. "/no/such/fetch"))]
-          (is (nil? (snapshot/snapshot-file "v65" :h2)))
-          (is (true? @offline?)))
-        (finally
-          (reset! fetched (first before))
-          (reset! offline? (second before)))))))
+(defn- do-with-empty-fetch-state [thunk]
+  (let [fetched  @#'snapshot/fetched
+        offline? @#'snapshot/offline?
+        before   [@fetched @offline?]]
+    (try
+      (reset! fetched {})
+      (reset! offline? false)
+      (thunk offline?)
+      (finally
+        (reset! fetched (first before))
+        (reset! offline? (second before))))))
+
+(deftest snapshot-file-never-throws-test
+  (testing "a fetch failure makes the snapshot unavailable, so tests migrate from scratch"
+    (testing "the fetch script cannot run"
+      (do-with-empty-fetch-state
+       (fn [offline?]
+         (mt/with-dynamic-fn-redefs [snapshot/fetch-script (constantly (java.io.File. "/no/such/fetch"))]
+           (is (nil? (snapshot/snapshot-file "v65" :h2)))
+           (is (false? @offline?))))))
+    (testing "the fetch script fails, for example with a checksum mismatch, and is not run again for that file"
+      (do-with-empty-fetch-state
+       (fn [offline?]
+         (let [runs (atom 0)]
+           (mt/with-dynamic-fn-redefs [snapshot/run-fetch-script (fn [_path]
+                                                                   (swap! runs inc)
+                                                                   {:exit 1, :err "Checksum mismatch"})]
+             (is (nil? (snapshot/snapshot-file "v65" :h2)))
+             (is (nil? (snapshot/snapshot-file "v65" :h2)))
+             (is (= 1 @runs))
+             (is (false? @offline?)))))))
+    (testing "the CDN cannot be reached, so this JVM uses only the cache"
+      (do-with-empty-fetch-state
+       (fn [offline?]
+         (mt/with-dynamic-fn-redefs [snapshot/run-fetch-script (constantly {:exit 2, :err "Could not download"})]
+           (is (nil? (snapshot/snapshot-file "v65" :h2)))
+           (is (true? @offline?))))))))
