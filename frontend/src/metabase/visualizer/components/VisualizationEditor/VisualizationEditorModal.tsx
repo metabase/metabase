@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useUnmount } from "react-use";
+import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -41,13 +42,23 @@ import { Header } from "../Header";
 import { VisualizationPicker } from "../VisualizationPicker";
 import { VisualizerUiProvider } from "../VisualizerUiContext";
 
+import { DataTab, type DataTabView } from "./DataTab";
 import { DirectEditor, type DirectEditorAnchor } from "./DirectEditor";
+import { EditorHeader } from "./EditorHeader";
+import TabsS from "./EditorTabs.module.css";
 import { FloatingEditor } from "./FloatingEditor";
 import { InspectorEditor } from "./InspectorEditor";
+import { DisplayTab, XAxisTab, YAxisTab } from "./InspectorTabs";
 import { SeriesManager } from "./SeriesManager";
 import { SidebarEditor } from "./SidebarEditor";
 import S from "./VisualizationEditor.module.css";
-import { SettingsSection, useSettingsSections } from "./settings";
+import {
+  SettingsSection,
+  type SettingsTab,
+  X_AXIS_TAB,
+  Y_AXIS_TAB,
+  useSettingsTabs,
+} from "./settings";
 
 const SERIES_TAB = "series";
 
@@ -93,6 +104,18 @@ export function VisualizationEditorModal({
   const isDirectPopover = layout === "direct" && directSidebarMode == null;
   const isSidebar =
     layout === "sidebar" || (layout === "direct" && directSidebarMode != null);
+  const [dataView, setDataView] = useState<DataTabView>("default");
+  const subView = match(dataView)
+    .with("default", () => undefined)
+    .with("dimensions", () => ({
+      title: t`All dimensions`,
+      onBack: () => setDataView("default"),
+    }))
+    .with("add-series", () => ({
+      title: t`Add series`,
+      onBack: () => setDataView("default"),
+    }))
+    .exhaustive();
   const visualizerState = useSelector(getCurrentVisualizerState);
   const display = useSelector(getVisualizationType);
 
@@ -161,8 +184,9 @@ export function VisualizationEditorModal({
       key={directSidebarMode}
       mode={directSidebarMode ?? mode}
       dashboardId={dashboardId}
-      // only the modal has room for the chart type picker under the chart
-      withChartTypePicker={layout !== "modal"}
+      hasNewStyle={layout !== "modal"}
+      dataView={dataView}
+      onChangeDataView={setDataView}
     />
   );
 
@@ -180,8 +204,8 @@ export function VisualizationEditorModal({
           // The chart shows its title as on the dashboard.
           chart={<EditorChart showTitle />}
           renderHeader={(animateOut) => (
-            <Header
-              {...headerProps}
+            <EditorHeader
+              subView={subView}
               onSave={(visualization) =>
                 animateOut(() => onSave(getVisualizationToSave(visualization)))
               }
@@ -197,8 +221,8 @@ export function VisualizationEditorModal({
           title={title ?? mainSourceName}
           chart={<EditorChart />}
           header={
-            <Header
-              {...headerProps}
+            <EditorHeader
+              subView={subView}
               onSave={(visualization) =>
                 onSave(getVisualizationToSave(visualization))
               }
@@ -216,7 +240,7 @@ export function VisualizationEditorModal({
           chart={<EditorChart showTitle />}
           onDismiss={handleDismissPopover}
           onShowAllOptions={() => setDirectSidebarMode("appearance")}
-          // only the charts with an x-axis have a Series tab
+          // only the charts with an x-axis have a Data tab
           onEditData={
             canEditorAddSeries(display)
               ? () => setDirectSidebarMode("series")
@@ -230,8 +254,8 @@ export function VisualizationEditorModal({
           title={title ?? mainSourceName}
           chart={<EditorChart />}
           header={
-            <Header
-              {...headerProps}
+            <EditorHeader
+              subView={subView}
               onSave={(visualization) =>
                 onSave(getVisualizationToSave(visualization))
               }
@@ -321,50 +345,108 @@ function ChartTypePicker() {
 function EditorPanel({
   mode,
   dashboardId,
-  withChartTypePicker,
+  hasNewStyle,
+  dataView,
+  onChangeDataView,
 }: {
   mode: VisualizationEditorMode;
   dashboardId: DashboardId | undefined;
-  withChartTypePicker: boolean;
+  /** PROTOTYPE: the new tab design, with a tab for each axis */
+  hasNewStyle: boolean;
+  /** PROTOTYPE: the view of the "Data" tab; the others hide the tabs */
+  dataView: DataTabView;
+  onChangeDataView: (view: DataTabView) => void;
 }) {
   const display = useSelector(getVisualizationType);
   const hasSeriesTab = canEditorAddSeries(display);
-  const { getSectionWidgets, sectionNames } = useSettingsSections(hasSeriesTab);
+  const settingsTabs = useSettingsTabs(hasSeriesTab, hasNewStyle);
   const [selectedTab, setSelectedTab] = useState<string | null>(
     mode === "series" ? SERIES_TAB : null,
   );
-  const tab =
-    (hasSeriesTab && selectedTab === SERIES_TAB) ||
-    (selectedTab != null && sectionNames.includes(selectedTab))
-      ? selectedTab
-      : hasSeriesTab && mode === "series"
-        ? SERIES_TAB
-        : (sectionNames[0] ?? null);
+  const selectedSettingsTab = settingsTabs.find(
+    (settingsTab) => settingsTab.value === selectedTab,
+  );
+  const isSeriesTabSelected =
+    hasSeriesTab &&
+    (selectedTab === SERIES_TAB ||
+      (selectedSettingsTab == null && mode === "series"));
+  const settingsTab = isSeriesTabSelected
+    ? undefined
+    : (selectedSettingsTab ?? settingsTabs[0]);
+  const tab = isSeriesTabSelected ? SERIES_TAB : (settingsTab?.value ?? null);
+
+  const isSubView =
+    hasNewStyle && isSeriesTabSelected && dataView !== "default";
+
+  const seriesTab = hasSeriesTab && (
+    <Tabs.Tab value={SERIES_TAB}>{t`Data`}</Tabs.Tab>
+  );
 
   return (
     <>
-      {withChartTypePicker && (
-        <Box px="lg" pt="md">
-          <ChartTypePicker />
-        </Box>
+      {!isSubView && (
+        <Tabs
+          value={tab}
+          onChange={setSelectedTab}
+          {...(hasNewStyle
+            ? {
+                className: TabsS.Tabs,
+                classNames: {
+                  list: TabsS.List,
+                  tab: TabsS.Tab,
+                  tabLabel: TabsS.TabLabel,
+                },
+              }
+            : { px: "lg", pt: "md" })}
+        >
+          <Tabs.List>
+            {/* In the new design "Data" is the last tab */}
+            {!hasNewStyle && seriesTab}
+            {settingsTabs.map(({ value, label }) => (
+              <Tabs.Tab key={value} value={value}>
+                {label}
+              </Tabs.Tab>
+            ))}
+            {hasNewStyle && seriesTab}
+          </Tabs.List>
+        </Tabs>
       )}
-      <Tabs value={tab} onChange={setSelectedTab} px="lg" pt="md">
-        <Tabs.List>
-          {hasSeriesTab && <Tabs.Tab value={SERIES_TAB}>{t`Series`}</Tabs.Tab>}
-          {sectionNames.map((name) => (
-            <Tabs.Tab key={name} value={name}>
-              {name}
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
-      </Tabs>
       <Box className={S.PanelContent}>
-        {tab === SERIES_TAB ? (
-          <SeriesManager dashboardId={dashboardId} />
-        ) : tab != null ? (
-          <SettingsSection widgets={getSectionWidgets(tab)} section={tab} />
-        ) : null}
+        {isSeriesTabSelected &&
+          (hasNewStyle ? (
+            <DataTab
+              dashboardId={dashboardId}
+              view={dataView}
+              onChangeView={onChangeDataView}
+            />
+          ) : (
+            <SeriesManager dashboardId={dashboardId} />
+          ))}
+        {settingsTab && (
+          <SettingsTabContent tab={settingsTab} hasNewStyle={hasNewStyle} />
+        )}
       </Box>
     </>
   );
+}
+
+function SettingsTabContent({
+  tab,
+  hasNewStyle,
+}: {
+  tab: SettingsTab;
+  /** PROTOTYPE: the Display and axis tabs laid out after the new design */
+  hasNewStyle: boolean;
+}) {
+  const props = { tab: tab.value, section: tab.section, widgets: tab.widgets };
+  if (hasNewStyle && tab.section === t`Display`) {
+    return <DisplayTab {...props} />;
+  }
+  if (hasNewStyle && tab.value === X_AXIS_TAB) {
+    return <XAxisTab {...props} />;
+  }
+  if (hasNewStyle && tab.value === Y_AXIS_TAB) {
+    return <YAxisTab {...props} />;
+  }
+  return <SettingsSection {...props} />;
 }

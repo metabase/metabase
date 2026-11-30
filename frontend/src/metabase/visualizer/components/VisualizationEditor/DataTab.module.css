@@ -1,0 +1,99 @@
+/*
+ * PROTOTYPE: the "Data" tab of the settings panel in the new design.
+ * Figma: "Replace the visualizer", nodes 42:4172 (default view),
+ * 42:4651 (all dimensions) and 42:4833 (add series).
+ * The series rows are the app's own (ColumnItem), so their look is not here.
+ */
+
+/* The top row of a block: its title on the left, a link on the right */
+.SectionHeader {
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1rem;
+}
+
+/* The title of a block ("Group by", "Series") */
+.SectionTitle {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* The small label with the list of dimensions under it */
+.Dimensions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+}
+
+/* The small grey label above the list ("Shared dimensions") */
+.ListLabel {
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1rem;
+  color: var(--mb-color-text-secondary);
+}
+
+/* One dimension: an icon and a name in a 32px tall row */
+.DimensionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  font-weight: 500;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.DimensionRow:hover {
+  background-color: var(--mb-color-background_surface-secondary);
+}
+
+/* The dimension the chart is grouped by: blue label on a light blue row */
+.DimensionRow[aria-pressed="true"] {
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mb-color-text-brand);
+  background-color: var(--mb-color-background_surface-brand-subtle);
+}
+
+.DimensionRow:focus-visible {
+  outline: 2px solid var(--mb-color-input-focus);
+}
+
+/* The name takes the free space; a long one is cut with "…" */
+.DimensionName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The options of the selected dimension, under its row */
+.DimensionOptions {
+  padding: var(--mantine-spacing-sm) 0 var(--mantine-spacing-sm)
+    var(--mantine-spacing-xl);
+}
+
+/*
+ * The list of series. The rows bring 8px of space above and below with them;
+ * the negative margin removes it at the two ends of the list.
+ */
+.SeriesList {
+  margin: calc(-1 * var(--mantine-spacing-sm)) 0;
+}
+
+/* The settings of a series, under its row */
+.SeriesSettings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-sm) 0 var(--mantine-spacing-md)
+    var(--mantine-spacing-md);
+}

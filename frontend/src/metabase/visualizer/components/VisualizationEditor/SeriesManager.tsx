@@ -123,7 +123,7 @@ const KIND_ORDER: VisualizerDimensionKind[] = [
   "numeric",
 ];
 
-const KIND_ICONS: Record<VisualizerDimensionKind, IconName> = {
+export const KIND_ICONS: Record<VisualizerDimensionKind, IconName> = {
   time: "calendar",
   geo: "location",
   category: "string",
@@ -133,7 +133,7 @@ const KIND_ICONS: Record<VisualizerDimensionKind, IconName> = {
 
 const COLLAPSED_CATEGORY_COUNT = 8;
 
-type AxisCategory = {
+export type AxisCategory = {
   key: string;
   name: string;
   kind: VisualizerDimensionKind;
@@ -206,7 +206,7 @@ function getAxisCategories(
     .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
 }
 
-type SeriesItem = {
+export type SeriesItem = {
   key: string;
   name: string;
   defaultName: string;
@@ -265,17 +265,16 @@ export function useSeriesBySource() {
   }, [rawSeries, rawSettings, computedSettings, columnValuesMapping]);
 }
 
-export function SeriesManager({
-  dashboardId,
-}: {
-  dashboardId: DashboardId | undefined;
-}) {
+/**
+ * Everything the "Data" tab shows: the questions of the chart with their
+ * series, the shared x-axis, and the dimensions it can change to.
+ */
+export function useSeriesData() {
   const isLoading = useSelector(getIsLoading);
   const dataSources = useSelector(getUsedDataSources);
   const { dimensionOverrides = {} } = useSelector(getCurrentVisualizerState);
   const { sourceId: mainSourceId, column: axisColumn } = useAxisColumn();
   const seriesBySource = useSeriesBySource();
-  const [isPickerOpen, setPickerOpen] = useState(false);
 
   const cardIds = dataSources.map((source) => source.sourceId);
   const { data: optionsByCard = {} } = useGetCardDimensionOptionsQuery(
@@ -323,6 +322,43 @@ export function SeriesManager({
   const unsupportedSources = orderedSources.filter(
     (source) => optionsByCard[source.sourceId]?.supported === false,
   );
+
+  return {
+    isLoading,
+    dataSources,
+    dimensionOverrides,
+    mainSourceId,
+    axisColumn,
+    seriesBySource,
+    optionsByCard,
+    sourceColumns,
+    orderedSources,
+    categories,
+    axis,
+    unsupportedSources,
+  };
+}
+
+export function SeriesManager({
+  dashboardId,
+}: {
+  dashboardId: DashboardId | undefined;
+}) {
+  const {
+    isLoading,
+    dataSources,
+    dimensionOverrides,
+    mainSourceId,
+    axisColumn,
+    seriesBySource,
+    optionsByCard,
+    sourceColumns,
+    orderedSources,
+    categories,
+    axis,
+    unsupportedSources,
+  } = useSeriesData();
+  const [isPickerOpen, setPickerOpen] = useState(false);
 
   return (
     <Stack gap="lg" p="lg">
@@ -377,52 +413,21 @@ export function SeriesManager({
   );
 }
 
-function AxisCategories({
+/** The changes of the shared x-axis: another dimension, time unit or column. */
+export function useAxisActions({
   axis,
-  axisColumnName,
-  categories,
   sources,
-  unsupportedSources,
   optionsByCard,
   sourceColumns,
-  isLoading,
 }: {
   axis: VisualizerDimensionAxis | undefined;
-  axisColumnName: string | undefined;
-  categories: AxisCategory[];
   sources: VisualizerDataSource[];
-  unsupportedSources: VisualizerDataSource[];
   optionsByCard: Record<string, CardDimensionOptions>;
   sourceColumns: Partial<Record<VisualizerDataSourceId, SourceColumn>>;
-  isLoading: boolean;
 }) {
   const dispatch = useDispatch();
-  const [isExpanded, setExpanded] = useState(true);
-  const [showAll, setShowAll] = useState(false);
-  const [search, setSearch] = useState("");
 
-  const visibleCategories = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (query) {
-      return categories.filter((category) =>
-        category.name.toLowerCase().includes(query),
-      );
-    }
-    if (showAll || categories.length <= COLLAPSED_CATEGORY_COUNT) {
-      return categories;
-    }
-    const visible = categories.slice(0, COLLAPSED_CATEGORY_COUNT);
-    const selected = categories.find((category) => category.key === axis?.key);
-    return selected && !visible.includes(selected)
-      ? [...visible, selected]
-      : visible;
-  }, [categories, search, showAll, axis?.key]);
-
-  const handleSelectCategory = (category: AxisCategory) => {
-    if (category.key === axis?.key) {
-      setExpanded((value) => !value);
-      return;
-    }
+  const selectCategory = (category: AxisCategory) => {
     const [mainSource] = sources;
     const mainColumn = sourceColumns[mainSource.id];
     const mainOptions = category.optionsBySource[mainSource.id] ?? [];
@@ -443,16 +448,15 @@ function AxisCategories({
         displayName: category.name,
       }),
     );
-    setExpanded(true);
   };
 
-  const handleChangeUnit = (unit: string | null) => {
+  const changeUnit = (unit: string | null) => {
     if (axis && unit) {
       dispatch(setVisualizationAxis({ ...axis, temporalUnit: unit }));
     }
   };
 
-  const handleChangeColumn = (
+  const changeColumn = (
     source: VisualizerDataSource,
     option: VisualizerDimensionOption,
   ) => {
@@ -476,6 +480,65 @@ function AxisCategories({
             },
       }),
     );
+  };
+
+  return { selectCategory, changeUnit, changeColumn };
+}
+
+function AxisCategories({
+  axis,
+  axisColumnName,
+  categories,
+  sources,
+  unsupportedSources,
+  optionsByCard,
+  sourceColumns,
+  isLoading,
+}: {
+  axis: VisualizerDimensionAxis | undefined;
+  axisColumnName: string | undefined;
+  categories: AxisCategory[];
+  sources: VisualizerDataSource[];
+  unsupportedSources: VisualizerDataSource[];
+  optionsByCard: Record<string, CardDimensionOptions>;
+  sourceColumns: Partial<Record<VisualizerDataSourceId, SourceColumn>>;
+  isLoading: boolean;
+}) {
+  const [isExpanded, setExpanded] = useState(true);
+  const [showAll, setShowAll] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const visibleCategories = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (query) {
+      return categories.filter((category) =>
+        category.name.toLowerCase().includes(query),
+      );
+    }
+    if (showAll || categories.length <= COLLAPSED_CATEGORY_COUNT) {
+      return categories;
+    }
+    const visible = categories.slice(0, COLLAPSED_CATEGORY_COUNT);
+    const selected = categories.find((category) => category.key === axis?.key);
+    return selected && !visible.includes(selected)
+      ? [...visible, selected]
+      : visible;
+  }, [categories, search, showAll, axis?.key]);
+
+  const { selectCategory, changeUnit, changeColumn } = useAxisActions({
+    axis,
+    sources,
+    optionsByCard,
+    sourceColumns,
+  });
+
+  const handleSelectCategory = (category: AxisCategory) => {
+    if (category.key === axis?.key) {
+      setExpanded((value) => !value);
+      return;
+    }
+    selectCategory(category);
+    setExpanded(true);
   };
 
   if (unsupportedSources.length > 0 || !axis) {
@@ -520,46 +583,17 @@ function AxisCategories({
                 onConfigure={() => setExpanded((value) => !value)}
               />
               {isSelected && isExpanded && (
-                <Stack gap="xs" pl="2rem" pt="xs" pb="sm">
-                  {category.kind === "time" && (
-                    <Select
-                      size="sm"
-                      label={t`Time grouping`}
-                      data={getTemporalUnits()}
-                      value={axis.temporalUnit ?? DEFAULT_TEMPORAL_UNIT}
-                      onChange={handleChangeUnit}
-                      disabled={isLoading}
-                    />
-                  )}
-                  {sources.map((source) => {
-                    const options = category.optionsBySource[source.id] ?? [];
-                    const column = sourceColumns[source.id];
-                    const value = column ? getOptionKey(column) : null;
-                    return (
-                      <MetricDimensionSelect
-                        key={source.id}
-                        row={{
-                          metricName: source.name,
-                          isExpressionToken: false,
-                          value,
-                          options: options.map((option) => ({
-                            value: getOptionKey(option),
-                            label: option.displayName,
-                            icon: KIND_ICONS[option.kind],
-                          })),
-                        }}
-                        onChange={(key) => {
-                          const option = options.find(
-                            (option) => getOptionKey(option) === key,
-                          );
-                          if (option && key !== value) {
-                            handleChangeColumn(source, option);
-                          }
-                        }}
-                      />
-                    );
-                  })}
-                </Stack>
+                <Box pl="2rem" pt="xs" pb="sm">
+                  <AxisCategoryOptions
+                    category={category}
+                    axis={axis}
+                    sources={sources}
+                    sourceColumns={sourceColumns}
+                    isLoading={isLoading}
+                    onChangeUnit={changeUnit}
+                    onChangeColumn={changeColumn}
+                  />
+                </Box>
               )}
             </Box>
           );
@@ -570,6 +604,74 @@ function AxisCategories({
           {showAll ? t`Show fewer` : t`See all ${categories.length} dimensions`}
         </Button>
       )}
+    </Stack>
+  );
+}
+
+/**
+ * The options of the dimension the x-axis uses: the time grouping, and the
+ * column of each question when it has several of that kind.
+ */
+export function AxisCategoryOptions({
+  category,
+  axis,
+  sources,
+  sourceColumns,
+  isLoading,
+  onChangeUnit,
+  onChangeColumn,
+}: {
+  category: AxisCategory;
+  axis: VisualizerDimensionAxis;
+  sources: VisualizerDataSource[];
+  sourceColumns: Partial<Record<VisualizerDataSourceId, SourceColumn>>;
+  isLoading: boolean;
+  onChangeUnit: (unit: string | null) => void;
+  onChangeColumn: (
+    source: VisualizerDataSource,
+    option: VisualizerDimensionOption,
+  ) => void;
+}) {
+  return (
+    <Stack gap="xs">
+      {category.kind === "time" && (
+        <Select
+          size="sm"
+          label={t`Time grouping`}
+          data={getTemporalUnits()}
+          value={axis.temporalUnit ?? DEFAULT_TEMPORAL_UNIT}
+          onChange={onChangeUnit}
+          disabled={isLoading}
+        />
+      )}
+      {sources.map((source) => {
+        const options = category.optionsBySource[source.id] ?? [];
+        const column = sourceColumns[source.id];
+        const value = column ? getOptionKey(column) : null;
+        return (
+          <MetricDimensionSelect
+            key={source.id}
+            row={{
+              metricName: source.name,
+              isExpressionToken: false,
+              value,
+              options: options.map((option) => ({
+                value: getOptionKey(option),
+                label: option.displayName,
+                icon: KIND_ICONS[option.kind],
+              })),
+            }}
+            onChange={(key) => {
+              const option = options.find(
+                (option) => getOptionKey(option) === key,
+              );
+              if (option && key !== value) {
+                onChangeColumn(source, option);
+              }
+            }}
+          />
+        );
+      })}
     </Stack>
   );
 }
@@ -715,15 +817,18 @@ function getIncompatibleReason(item: PickerItem) {
     : undefined;
 }
 
-function QuestionPicker({
+export function QuestionPicker({
   axis,
   usedSourceIds,
   dashboardId,
+  isEmbedded = false,
   onClose,
 }: {
   axis: VisualizerDimensionAxis;
   usedSourceIds: VisualizerDataSourceId[];
   dashboardId: DashboardId | undefined;
+  /** PROTOTYPE: no box around the picker and no close button of its own. */
+  isEmbedded?: boolean;
   onClose: () => void;
 }) {
   const dispatch = useDispatch();
@@ -791,19 +896,25 @@ function QuestionPicker({
     (isSearching && !searchData) || (isMatching && !optionsByCard);
 
   return (
-    <Stack gap="xs" className={S.Picker} p="sm">
+    <Stack
+      gap="xs"
+      className={isEmbedded ? undefined : S.Picker}
+      p={isEmbedded ? 0 : "sm"}
+    >
       <Flex align="center" gap="xs">
         <TextInput
           flex={1}
           autoFocus
           placeholder={t`Search questions and metrics`}
-          leftSection={<Icon name="search" />}
+          leftSection={isEmbedded ? undefined : <Icon name="search" />}
           value={search}
           onChange={(event) => setSearch(event.currentTarget.value)}
         />
-        <ActionIcon variant="subtle" aria-label={t`Close`} onClick={onClose}>
-          <Icon name="close" />
-        </ActionIcon>
+        {!isEmbedded && (
+          <ActionIcon variant="subtle" aria-label={t`Close`} onClick={onClose}>
+            <Icon name="close" />
+          </ActionIcon>
+        )}
       </Flex>
 
       {isPending ? (
