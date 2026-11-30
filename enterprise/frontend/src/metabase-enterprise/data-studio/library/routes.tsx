@@ -15,11 +15,13 @@ const libraryPage = () =>
     /* webpackChunkName: "data-studio-library" */ "./pages/LibraryPage"
   ).then(({ LibraryPage }) => ({ Component: LibraryPage }));
 
-export const getDataStudioLibraryRoutes = (IsAdmin: ComponentType) => {
+export const getDataStudioLibraryRoutes = (
+  CanAccessDataStudio: ComponentType,
+) => {
   return (
     <Route path="library" element={<LibrarySectionLayout />}>
       <Route index lazy={libraryPage} />
-      {getDataStudioTableRoutes(IsAdmin)}
+      {getDataStudioTableRoutes(CanAccessDataStudio)}
       {getDataStudioMetricRoutes()}
     </Route>
   );

@@ -96,14 +96,14 @@ const measureDependenciesPage = () =>
     Component: PublishedTableMeasureDependenciesPage,
   }));
 
-export function getDataStudioTableRoutes(IsAdmin: ComponentType) {
+export function getDataStudioTableRoutes(CanAccessDataStudio: ComponentType) {
   return (
     <Route path="tables">
       <Route path=":tableId" lazy={tableOverviewPage} />
       <Route path=":tableId/fields" lazy={tableFieldsPage} />
       <Route path=":tableId/fields/:fieldId" lazy={tableFieldsPage} />
       <Route path=":tableId/segments" lazy={tableSegmentsPage} />
-      <Route path=":tableId/segments/new" element={<IsAdmin />}>
+      <Route path=":tableId/segments/new" element={<CanAccessDataStudio />}>
         <Route index lazy={newSegmentPage} />
       </Route>
       <Route path=":tableId/segments/:segmentId" lazy={segmentDetailPage} />
@@ -120,7 +120,7 @@ export function getDataStudioTableRoutes(IsAdmin: ComponentType) {
         </Route>
       )}
       <Route path=":tableId/measures" lazy={tableMeasuresPage} />
-      <Route path=":tableId/measures/new" element={<IsAdmin />}>
+      <Route path=":tableId/measures/new" element={<CanAccessDataStudio />}>
         <Route index lazy={newMeasurePage} />
       </Route>
       <Route path=":tableId/measures/:measureId" lazy={measureDetailPage} />

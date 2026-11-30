@@ -130,7 +130,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           )}
           {getDataStudioSettingsRoutes()}
           {PLUGIN_LIBRARY.isEnabled ? (
-            PLUGIN_LIBRARY.getDataStudioLibraryRoutes(IsAdmin)
+            PLUGIN_LIBRARY.getDataStudioLibraryRoutes(CanAccessDataStudio)
           ) : (
             <Route path="library" lazy={libraryUpsellPage} />
           )}
