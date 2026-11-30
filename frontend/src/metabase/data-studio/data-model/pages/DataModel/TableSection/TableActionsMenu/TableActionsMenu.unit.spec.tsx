@@ -3,12 +3,16 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  getLastCheckReplaceSourceRequest,
+  getLastReplaceSourceRequest,
+  setupCheckReplaceSourceEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
   setupListSourceReplacementRunsEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
+  setupReplaceSourceEndpoint,
   setupSearchEndpoints,
   setupTableEndpoints,
   setupTablesBulkEndpoints,
@@ -385,32 +389,27 @@ describe("TableActionsMenu > find and replace", () => {
       return isSource ? dependents : [];
     });
 
-    fetchMock.post(
-      "path:/api/ee/replacement/check-replace-source",
-      async (call) => {
-        const body = JSON.parse(String(call.options.body));
-        const isSource =
-          body.source_entity_id === SOURCE_TABLE.id &&
-          body.source_entity_type === "table";
-        const checkInfo =
-          CHECK_INFO_BY_TARGET_KEY[
-            `${body.target_entity_type}:${body.target_entity_id}`
-          ];
-        if (!isSource || checkInfo == null) {
-          return { status: 404 };
-        }
-        if (sourceErrors.length === 0) {
-          return checkInfo;
-        }
-        return {
-          ...checkInfo,
-          success: false,
-          errors: [...(checkInfo.errors ?? []), ...sourceErrors],
-        };
-      },
-    );
-
-    fetchMock.post("path:/api/ee/replacement/replace-source", { run_id: 1 });
+    setupCheckReplaceSourceEndpoint((request) => {
+      const isSource =
+        request.source_entity_id === SOURCE_TABLE.id &&
+        request.source_entity_type === "table";
+      const checkInfo =
+        CHECK_INFO_BY_TARGET_KEY[
+          `${request.target_entity_type}:${request.target_entity_id}`
+        ];
+      if (!isSource || checkInfo == null) {
+        return undefined;
+      }
+      if (sourceErrors.length === 0) {
+        return checkInfo;
+      }
+      return {
+        ...checkInfo,
+        success: false,
+        errors: [...(checkInfo.errors ?? []), ...sourceErrors],
+      };
+    });
+    setupReplaceSourceEndpoint();
 
     const state = createMockState({
       currentUser: createMockUser({ is_superuser: true }),
@@ -450,7 +449,15 @@ describe("TableActionsMenu > find and replace", () => {
         name: /Pick a table, model, or saved question/,
       }),
     );
-    return screen.findByTestId("entity-picker-modal");
+    const picker = await screen.findByTestId("entity-picker-modal");
+    // the picker opens the database list when it loads, which would replace
+    // search results or a browsed collection that came first
+    expect(
+      await within(
+        await within(picker).findByTestId("item-picker-level-1"),
+      ).findByText(DATABASE.name),
+    ).toBeInTheDocument();
+    return picker;
   }
 
   async function waitForPickerToClose() {
@@ -474,13 +481,6 @@ describe("TableActionsMenu > find and replace", () => {
 
   function getReplaceButton(modal: HTMLElement) {
     return within(modal).getByRole("button", { name: /^Replace data source/ });
-  }
-
-  async function getCheckRequestBody() {
-    const call = fetchMock.callHistory.lastCall(
-      "path:/api/ee/replacement/check-replace-source",
-    );
-    return JSON.parse(String(call?.options.body));
   }
 
   function getDependentsRequestParams() {
@@ -522,7 +522,7 @@ describe("TableActionsMenu > find and replace", () => {
       ),
     ).toBeInTheDocument();
     expect(getReplaceButton(modal)).toBeDisabled();
-    expect(await getCheckRequestBody()).toEqual({
+    expect(getLastCheckReplaceSourceRequest()).toEqual({
       source_entity_id: SOURCE_TABLE.id,
       source_entity_type: "table",
       target_entity_id: TARGET_TYPE_MISMATCH.id,
@@ -542,7 +542,7 @@ describe("TableActionsMenu > find and replace", () => {
       await within(modal).findByText("This data source isn't compatible."),
     ).toBeInTheDocument();
     expect(getReplaceButton(modal)).toBeDisabled();
-    expect(await getCheckRequestBody()).toMatchObject({
+    expect(getLastCheckReplaceSourceRequest()).toMatchObject({
       target_entity_id: TARGET_MISSING_COLUMN.id,
       target_entity_type: "table",
     });
@@ -564,7 +564,7 @@ describe("TableActionsMenu > find and replace", () => {
       ),
     ).toBeInTheDocument();
     expect(getReplaceButton(modal)).toBeDisabled();
-    expect(await getCheckRequestBody()).toEqual({
+    expect(getLastCheckReplaceSourceRequest()).toEqual({
       source_entity_id: SOURCE_TABLE.id,
       source_entity_type: "table",
       target_entity_id: QUESTION_ON_SOURCE.id,
@@ -629,10 +629,7 @@ describe("TableActionsMenu > find and replace", () => {
         fetchMock.callHistory.calls("path:/api/ee/replacement/replace-source"),
       ).toHaveLength(1);
     });
-    const call = fetchMock.callHistory.lastCall(
-      "path:/api/ee/replacement/replace-source",
-    );
-    expect(JSON.parse(String(call?.options.body))).toEqual({
+    expect(getLastReplaceSourceRequest()).toEqual({
       source_entity_id: SOURCE_TABLE.id,
       source_entity_type: "table",
       target_entity_id: TARGET_EXTRA_COLUMNS.id,

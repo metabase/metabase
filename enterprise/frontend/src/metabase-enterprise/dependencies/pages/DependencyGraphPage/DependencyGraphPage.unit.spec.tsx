@@ -3,6 +3,8 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  getLastReplaceSourceRequest,
+  setupCheckReplaceSourceEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupDatabasesEndpoints,
@@ -10,6 +12,7 @@ import {
   setupListDataAppsEndpoint,
   setupListSourceReplacementRunsEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
+  setupReplaceSourceEndpoint,
   setupTableEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -1355,10 +1358,15 @@ describe("DependencyGraphPage", () => {
   // Initializes the enterprise plugins. The other tests in this file pass with
   // or without them, so the order of the tests does not matter.
   describe("source replacement", () => {
+    const REPLACEMENT_DATABASE = createMockDatabase({
+      id: 2,
+      name: "Scoreboard Database",
+    });
+
     function setupReplacementEndpoints() {
       mockGetBoundingClientRect();
       setupListSourceReplacementRunsEndpoint([]);
-      setupDatabasesEndpoints([createMockDatabase({ id: 2 })]);
+      setupDatabasesEndpoints([REPLACEMENT_DATABASE]);
       setupListDataAppsEndpoint([]);
       setupTableEndpoints(SCOREBOARD_TABLE);
       setupTableEndpoints(SCOREBOARD_TARGET_TABLE);
@@ -1375,27 +1383,21 @@ describe("DependencyGraphPage", () => {
         base_type: "type/Integer",
         effective_type: "type/Integer",
       });
-      fetchMock.post(
-        "path:/api/ee/replacement/check-replace-source",
-        async (call) => {
-          const body = JSON.parse(String(call.options.body));
-          const isMatch =
-            body.source_entity_id === TABLE.id &&
-            body.source_entity_type === "table" &&
-            body.target_entity_id === SCOREBOARD_TARGET_TABLE.id &&
-            body.target_entity_type === "table";
-          if (!isMatch) {
-            return { status: 404 };
-          }
-          return createMockCheckReplaceSourceInfo({
-            success: true,
-            column_mappings: [{ source: idColumn, target: idColumn }],
-          });
-        },
-      );
-      fetchMock.post("path:/api/ee/replacement/replace-source", {
-        run_id: 1,
+      setupCheckReplaceSourceEndpoint((request) => {
+        const isMatch =
+          request.source_entity_id === TABLE.id &&
+          request.source_entity_type === "table" &&
+          request.target_entity_id === SCOREBOARD_TARGET_TABLE.id &&
+          request.target_entity_type === "table";
+        if (!isMatch) {
+          return undefined;
+        }
+        return createMockCheckReplaceSourceInfo({
+          success: true,
+          column_mappings: [{ source: idColumn, target: idColumn }],
+        });
       });
+      setupReplaceSourceEndpoint();
     }
 
     function getReplacementState() {
@@ -1443,6 +1445,13 @@ describe("DependencyGraphPage", () => {
         }),
       );
       const picker = await screen.findByTestId("entity-picker-modal");
+      // the picker opens the database list when it loads, which would replace
+      // search results that came first
+      expect(
+        await within(
+          await within(picker).findByTestId("item-picker-level-1"),
+        ).findByText(REPLACEMENT_DATABASE.name),
+      ).toBeInTheDocument();
       await userEvent.type(
         await within(picker).findByPlaceholderText("Search…"),
         "Scoreboard Actions V2",
@@ -1472,10 +1481,7 @@ describe("DependencyGraphPage", () => {
           ),
         ).toHaveLength(1);
       });
-      const call = fetchMock.callHistory.lastCall(
-        "path:/api/ee/replacement/replace-source",
-      );
-      expect(JSON.parse(String(call?.options.body))).toEqual({
+      expect(getLastReplaceSourceRequest()).toEqual({
         source_entity_id: TABLE.id,
         source_entity_type: "table",
         target_entity_id: SCOREBOARD_TARGET_TABLE.id,

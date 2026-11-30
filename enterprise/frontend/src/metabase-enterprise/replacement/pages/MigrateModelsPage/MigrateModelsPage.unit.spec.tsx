@@ -147,13 +147,17 @@ describe("MigrateModelsPage", () => {
       ).toBeEnabled();
     });
 
-    // the runs have loaded, so only the Sample Database can disable it now
-    const sampleSidebar = await selectModel("Sample DB model");
-    expect(
-      await within(sampleSidebar).findByRole("button", {
-        name: /Convert to a transform/,
-      }),
-    ).toBeDisabled();
+    // the runs have loaded, so only the Sample Database can disable it now.
+    // Until the database of the selected model loads, the sidebar still has
+    // the database of the previous model, so wait for the settled state.
+    await selectModel("Sample DB model");
+    await waitFor(() => {
+      expect(
+        within(screen.getByTestId("model-sidebar")).getByRole("button", {
+          name: /Convert to a transform/,
+        }),
+      ).toBeDisabled();
+    });
   });
 
   it("converts a model to a transform with the table name the user typed", async () => {
@@ -189,7 +193,8 @@ describe("MigrateModelsPage", () => {
     const call = fetchMock.callHistory.lastCall(
       "path:/api/ee/replacement/replace-model-with-transform",
     );
-    expect(JSON.parse(String(call?.options.body))).toEqual({
+    const body: unknown = JSON.parse(String(call?.options.body));
+    expect(body).toEqual({
       card_id: TARGET_MODEL.id,
       transform_name: TARGET_MODEL.name,
       transform_target: {
