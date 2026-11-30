@@ -139,6 +139,21 @@
                       :perms/manage-database       :no}}}
                    (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id))))))))))
 
+(deftest permissions-graph-after-blocked-table-becomes-inactive-test
+  (testing "Database view-data is not granular once the only table with a different value is inactive (#83913)"
+    (mt/with-full-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
+                     :model/Database         {db-id :id}      {}
+                     :model/Table            _                {:db_id db-id :schema "inventory"}
+                     :model/Table            {hr-id :id}      {:db_id db-id :schema "hr"}]
+        (data-perms/set-table-permission! group-id hr-id :perms/view-data :blocked)
+        (is (map? (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
+                          [group-id db-id :perms/view-data])))
+        (t2/update! :model/Table :id hr-id {:active false})
+        (is (= :unrestricted
+               (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
+                       [group-id db-id :perms/view-data])))))))
+
 (deftest cleanup-permissions-after-delete-table-test
   (mt/with-temp
     [:model/Database {db-id :id}      {}
@@ -265,7 +280,7 @@
                                         (regular-user-info (mt/user->id :rasta))
                                         {:perms/view-data      :unrestricted
                                          :perms/create-queries :query-builder}
-                                        [:coalesce :id :metabase_table.id])))))))
+                                        [:coalesce :id (u/qualified-key (t2/table-name :model/Table) :id)])))))))
 
 (deftest visible-tables-filter-clause-qualified-keyword-test
   (testing "Filter clause works with qualified keyword for table ID"
@@ -287,7 +302,7 @@
                                         (regular-user-info (mt/user->id :rasta))
                                         {:perms/view-data      :unrestricted
                                          :perms/create-queries :query-builder}
-                                        :metabase_table.id)))))))
+                                        (u/qualified-key (t2/table-name :model/Table) :id))))))))
 
 (deftest visible-tables-filter-clause-view-data-only-test
   (testing "Non-superuser requiring only :view-data :unrestricted sees tables with that permission"
@@ -445,7 +460,7 @@
                                            (regular-user-info (mt/user->id :rasta))
                                            {:perms/view-data      :unrestricted
                                             :perms/create-queries :query-builder}
-                                           [:coalesce :id :metabase_table.id]))))))
+                                           [:coalesce :id (u/qualified-key (t2/table-name :model/Table) :id)]))))))
 
 (deftest visible-tables-filter-clause-db-level-qualified-keyword-test
   (testing "Filter clause with qualified keyword works for DB-level permissions"
@@ -458,7 +473,7 @@
                                            (regular-user-info (mt/user->id :rasta))
                                            {:perms/view-data      :unrestricted
                                             :perms/create-queries :query-builder}
-                                           :metabase_table.id))))))
+                                           (u/qualified-key (t2/table-name :model/Table) :id)))))))
 
 (deftest visible-tables-filter-clause-db-level-view-only-test
   (testing "Non-superuser requiring only :view-data :unrestricted sees all tables with DB-level unrestricted"
@@ -767,12 +782,12 @@
     (testing "via the DB-level column default when before-insert is bypassed (raw insert)"
       ;; Exercises the non-model insert path, guarding the migration that asserts the DB-level defaults.
       (mt/with-temp [:model/Database {db-id :id} {}]
-        (t2/query-one {:insert-into :metabase_table
+        (t2/query-one {:insert-into (t2/table-name :model/Table)
                        :values      [{:name       "raw-insert-probe"
                                       :db_id      db-id
                                       :active     true
-                                      :created_at :%now
-                                      :updated_at :%now}]})
+                                      :created_at [:now]
+                                      :updated_at [:now]}]})
         (is (=? {:data_layer :internal :data_authority :unconfigured}
                 (t2/select-one [:model/Table :data_layer :data_authority]
                                :name "raw-insert-probe" :db_id db-id)))))))
