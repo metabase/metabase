@@ -1,0 +1,61 @@
+name: Publish App DB Snapshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    permissions:
+      contents: read
+      id-token: write
+    if: github.repository == 'metabase/metabase'
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the snapshot cache and publisher
+        run: python3 -B -m unittest discover -s bin/app-db-snapshots
+
+      - name: Prepare the generator
+        uses: ./.github/actions/prepare-backend
+
+      - name: Generate all versions and database variants
+        run: clojure -X:dev:ci:ee:ee-dev:test metabase.app-db.snapshot-test-util.generate/generate-all!
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@d979d5b3a71173a29b74b5b88418bfda9437d885
+        with:
+          role-to-assume: ${{ secrets.CI_INFRA_IAM_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Publish snapshots
+        run: python3 bin/app-db-snapshots/snapshots.py publish > target/SHA256SUMS
+
+      - name: Save the pins for review
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-db-snapshot-pins
+          path: target/SHA256SUMS
+          if-no-files-found: error
+
+  verify:
+    needs: publish
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-db-snapshot-pins
+          path: test_resources/app_db_snapshots
+      - name: Fetch every published snapshot from a cold cache
+        run: python3 bin/app-db-snapshots/snapshots.py fetch
+      - uses: ./.github/actions/prepare-backend
+      - name: Check the published H2 snapshots against a full migration
+        run: ./bin/test-agent :only '[metabase.app-db.snapshot-test]'

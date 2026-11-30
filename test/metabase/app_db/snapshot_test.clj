@@ -1,5 +1,5 @@
 (ns ^:mb/app-db-migrations-test metabase.app-db.snapshot-test
-  "Guards the checked-in app DB snapshots against drift.
+  "Guards the pinned app DB snapshots against drift.
 
   A snapshot stands in for every changeset up to its boundary, so it is only safe while loading it and migrating the
   rest produces the same DB as migrating the whole changelog from scratch.
@@ -310,7 +310,7 @@
 ;;; --------------------------------------------------- the tests ---------------------------------------------------
 
 (deftest snapshot-loads-cleanly-test
-  (testing "the checked-in snapshot loads into an empty app DB and leaves the changelog where its metadata says"
+  (testing "the pinned snapshot loads into an empty app DB and leaves the changelog where its metadata says"
     (mt/test-drivers #{:h2 :mysql :postgres}
       (doseq [version snapshot/snapshot-versions
               :let    [driver driver/*driver*]]
@@ -318,7 +318,7 @@
           (impl/with-temp-empty-app-db [conn driver]
             (let [flavor    (snapshot/flavor conn driver)
                   loadable? (snapshot/loadable? conn driver version)]
-              (is loadable? (format "a %s snapshot should be checked in for %s" version flavor))
+              (is loadable? (format "a %s snapshot should be available for %s" version flavor))
               (when loadable?
                 (snapshot/load-snapshot! conn driver version)
                 (let [changesets (snapshot/changesets conn)
@@ -346,7 +346,7 @@
 
 (defn- migrate-from-snapshot!
   "Load the snapshot of `version` into the empty DB behind `conn` and migrate the rest of the way.
-  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is checked in for
+  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is available for
   the flavor."
   [^java.sql.Connection conn driver version]
   (merge {:flavor (snapshot/flavor conn driver)}
@@ -374,7 +374,6 @@
           ;; the snapshot is dumped without the sample content, the way `setup-db!` builds a test app DB, so neither
           ;; side gets it
           (binding [custom-migrations/*create-sample-content* false]
-            ;; snapshot side first, so a dialect with no snapshot checked in costs nothing to skip
             (let [scratch (delay (impl/with-temp-empty-app-db [conn driver]
                                    (migrate-from-scratch! conn driver)))]
               (doseq [version snapshot/snapshot-versions
@@ -382,7 +381,7 @@
                                (impl/with-temp-empty-app-db [conn driver]
                                  (migrate-from-snapshot! conn driver version))]]
                 (testing (format "snapshot %s" version)
-                  (is (some? from-snapshot) (format "a %s snapshot should be checked in for %s" version flavor)))
+                  (is (some? from-snapshot) (format "a %s snapshot should be available for %s" version flavor)))
                 (when from-snapshot
                   (let [{full-ms :ms, from-scratch :fingerprint} @scratch]
                     (log-timings! flavor version full-ms snapshot-ms)

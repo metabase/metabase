@@ -1,5 +1,5 @@
 (ns metabase.app-db.snapshot-test-util
-  "Checked-in dumps of an empty application DB that Liquibase has already migrated through a fixed changeset.
+  "Pinned dumps of an empty application DB that Liquibase has already migrated through a fixed changeset.
 
   Loading a snapshot into a fresh DB leaves it in the state a full migration run through [[through-changeset-id]]
   would have: the schema, the rows migrations seed, and the DATABASECHANGELOG/DATABASECHANGELOGLOCK rows.
@@ -14,14 +14,8 @@
   That backfill only works while every changeset up to the boundary has a `vNN.` id, so a boundary past the first
   version-less changeset needs the snapshot to carry its version rows instead.
 
-  Layout, on the test classpath:
-
-    app_db_snapshots/<version>/meta.edn      {:through-changeset-id \"...\", :executed-at \"...\"}
-    app_db_snapshots/<version>/h2.sql
-    app_db_snapshots/<version>/postgres.sql
-    app_db_snapshots/<version>/mysql.sql
-    app_db_snapshots/<version>/mariadb.sql
-    app_db_snapshots/<version>/mariadb_legacy_timestamp.sql
+  The test classpath holds the version metadata and SHA256SUMS. CI publishes the SQL in S3.
+  [[snapshot-file!]] fetches the pinned SQL on first use and reuses the local copy.
 
   There is one file per [[flavor]], which is a dialect rather than a driver: MariaDB has two because the schema its
   migrations produce depends on a server setting.
@@ -42,6 +36,7 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.snapshot-test-util.dump-util :as dump-util]
@@ -76,14 +71,19 @@
     :mysql
     :postgres})
 
-(defn resource-path
-  "Classpath location of the snapshot file for `version` and `flavor`, relative to `test_resources`."
-  [version flavor ext]
-  ;; underscores, to match how every other resource in the tree is named
-  (format "app_db_snapshots/%s/%s.%s" version (str/replace (name flavor) "-" "_") ext))
+(defn sql-path
+  "Path of the SQL file for `version` and `flavor` within a snapshot set."
+  [version flavor]
+  (format "%s/%s.sql" version (str/replace (name flavor) "-" "_")))
 
-(defn- snapshot-resource [version flavor]
-  (io/resource (resource-path version flavor "sql")))
+(defn snapshot-file!
+  "Return the verified local copy of the pinned SQL for `version` and `flavor`."
+  [version flavor]
+  (let [path                   (sql-path version flavor)
+        {:keys [exit out err]} (shell/sh "python3" "bin/app-db-snapshots/snapshots.py" "fetch" path)]
+    (when-not (zero? exit)
+      (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err)) {:path path})))
+    (io/file (str/trim out))))
 
 (defn- snapshot-meta [version]
   (let [resource (io/resource (format "app_db_snapshots/%s/meta.edn" version))]
@@ -136,11 +136,12 @@
     db-type))
 
 (defn loadable?
-  "Whether a snapshot of `version` (default [[snapshot-version]]) this connection can use is checked in."
+  "Whether the snapshot set supports `version` and the SQL dialect of this connection."
   ([conn db-type]
    (loadable? conn db-type snapshot-version))
   ([^java.sql.Connection conn db-type version]
-   (boolean (some->> (flavor conn db-type) flavors (snapshot-resource version) some?))))
+   (boolean (and (some #{version} snapshot-versions)
+                 (flavors (flavor conn db-type))))))
 
 (defn- comments-only?
   "Whether every line of `chunk` is blank or a `--` comment."
@@ -228,17 +229,14 @@
     (.execute stmt sql)))
 
 (defn load-snapshot!
-  "Load the checked-in snapshot of `version` (default [[snapshot-version]]) into the empty DB behind `conn`, picking
+  "Load the pinned snapshot of `version` (default [[snapshot-version]]) into the empty DB behind `conn`, picking
   the dialect from [[flavor]], and commit.
-  Throws when no snapshot is checked in for that dialect, or when a statement fails, rolling back what it can."
+  Throws if the snapshot cannot be fetched or a statement fails, rolling back what it can."
   ([conn db-type]
    (load-snapshot! conn db-type snapshot-version))
   ([^java.sql.Connection conn db-type version]
    (let [flavor           (flavor conn db-type)
-         resource         (or (snapshot-resource version flavor)
-                              (throw (ex-info "No app DB snapshot for this dialect"
-                                              {:version version, :db-type db-type, :flavor flavor})))
-         stmts            (statements (slurp resource))
+         stmts            (statements (slurp (snapshot-file! version flavor)))
          [before after]   (session-guards flavor)
          [guarded views]  (load-order flavor stmts)]
      (log/debugf "Loading %s app db snapshot %s (%d statements)..." flavor version (count stmts))

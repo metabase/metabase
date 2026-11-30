@@ -36,6 +36,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  app-db-snapshots:
+    if: github.repository == 'metabase/metabase'
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache app DB snapshots
+        id: snapshots
+        uses: actions/cache@v5
+        with:
+          path: target/app-db-snapshots/cache
+          key: app-db-snapshots-${{ hashFiles('test_resources/app_db_snapshots/SHA256SUMS') }}
+      - name: Fetch the pinned snapshots
+        if: steps.snapshots.outputs.cache-hit != 'true'
+        run: python3 bin/app-db-snapshots/snapshots.py fetch
+
   warm:
     # Forks read the upstream default branch's caches and cannot usefully write their own, so warming
     # there would burn a runner for nothing.

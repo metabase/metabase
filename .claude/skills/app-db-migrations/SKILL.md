@@ -146,12 +146,16 @@ MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/gl
 
 ## The app DB snapshot
 
-Test app DBs, and migration tests that start after the snapshot boundary, load a checked-in dump of a migrated app DB
-from `test_resources/app_db_snapshots/` instead of replaying the whole changelog. A new changeset needs no extra step,
-since it runs after the snapshot loads wherever it sits in the changelog, before the boundary included. Editing a
-changeset, or the code of a custom migration, that the snapshot already records changes what the snapshot should
-hold, and the drift test in `metabase.app-db.snapshot-test` then fails. Regenerating and moving the boundary are
-described in the namespace docstring of `metabase.app-db.snapshot-test-util.generate`.
+Test app DBs load the newest snapshot. Migration tests load the newest snapshot with a boundary before their start.
+Tests fetch the SQL from S3 through the translation CDN, or use the AWS CLI if the CDN request fails. They verify
+the SQL against `test_resources/app_db_snapshots/SHA256SUMS` and reuse it from `target/app-db-snapshots/cache/`.
+
+A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
+installation can apply it late. To replace a snapshot or move a boundary, update the version metadata in
+`test_resources/app_db_snapshots/` and the version list in `metabase.app-db.snapshot-test-util` as needed.
+Run **Publish App DB Snapshots** on that revision. Download the `app-db-snapshot-pins` artifact
+and put its `SHA256SUMS` in `test_resources/app_db_snapshots/`. The app DB tests check the new pins for drift.
+The workflow keeps old objects in `s3://metabase-ci-infra/app-db-snapshots/` so older revisions can use them.
 
 ## Running and rolling back in development
 

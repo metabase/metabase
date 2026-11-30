@@ -1,46 +1,7 @@
 (ns metabase.app-db.snapshot-test-util.generate
-  "Writes the checked-in snapshots that [[metabase.app-db.snapshot-test-util/load-snapshot!]] reads.
-
-  To regenerate, start a REPL with the `:dev` and `:test` aliases and Docker running, and call [[generate!]] once for
-  each of [[metabase.app-db.snapshot-test-util/flavors]].
-  Regenerate after editing a changeset or custom migration the snapshot already records, after changing the dumpers,
-  or when moving the boundary.
-  A changeset that lands before the boundary after the snapshot was cut needs no regeneration: it runs after the
-  snapshot loads, as it would on an upgrading install.
-  If the drift test in [[metabase.app-db.snapshot-test]] then fails, that changeset gives a different result when it
-  runs late, as it will on existing installs, so fix the changeset rather than regenerate.
-  The check in [[metabase.app-db.snapshot-regeneration-test]] shows whether regenerating would change a file.
-  It runs only with `MB_APP_DB_SNAPSHOT_REGENERATION_TEST=true`, and needs Docker.
-
-  To move the boundary to a newer changeset:
-
-  1. Rename `test_resources/app_db_snapshots/<version>/`, and set
-     [[metabase.app-db.snapshot-test-util/snapshot-version]] to the new name.
-  2. In its `meta.edn`, set `:through-changeset-id` to the new boundary and `:executed-at` to that changeset's date.
-  3. Regenerate every flavor.
-  4. Run [[metabase.app-db.snapshot-test]] against each dialect with `MB_APP_DB_SNAPSHOT_DRIFT_TEST=true`.
-
-  To add a snapshot at another boundary:
-
-  1. Add `test_resources/app_db_snapshots/<version>/meta.edn` with its `:through-changeset-id` and `:executed-at`.
-  2. Add the version to [[metabase.app-db.snapshot-test-util/snapshot-versions]].
-  3. Generate every flavor with `(generate! flavor version)`, and run the drift test as above.
-
-  Editing a changeset or custom migration that more than one snapshot records means regenerating each of them.
-  Called without a version, [[generate!]] writes only the newest snapshot.
-
-  The boundary can go no later than the last changeset with a `vNN.` id until this namespace also writes the snapshot's
-  `databasechangelog_version` rows, because loading a snapshot backfills its version from those ids.
-
-  On an arm64 Mac, a fresh container of the amd64 `metabase/mariadb:10.6` image can have a stray `.cache` directory in
-  its data directory, which MariaDB lists as a database named `#mysql50#.cache`.
-  A v65 precondition that scans every database then fails while generating `:mariadb-legacy-timestamp`.
-  Removing `/var/lib/mysql/.cache` in the container once it is ready lets generation finish.
-  CI has not hit this.
-
-  Generating needs the migration-test harness in [[metabase.app-db.schema-migrations-test.impl]], which itself loads
-  snapshots.
-  Keeping the write side in a namespace of its own leaves that dependency running one way."
+  "Generate the SQL files for the Publish App DB Snapshots workflow.
+  The boundary can go no later than the last changeset with a `vNN.` id until the generator writes
+  `databasechangelog_version` rows. The loader backfills versions from those ids."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -135,7 +96,7 @@
   "Migrate an empty app DB of `flavor` through [[metabase.app-db.snapshot-test-util/through-changeset-id]] of `version`
   (default [[metabase.app-db.snapshot-test-util/snapshot-version]]) and dump it.
   Returns `{:flavor ..., :content ...}`: the dialect it was taken as, and the text its snapshot file should hold.
-  It writes nothing, so a test can ask what regenerating would produce without touching what is checked in.
+  It writes nothing, so a test can ask what regenerating would produce without changing the cache.
 
   Every flavor but `:h2` runs against a server this starts itself, from the image
   [[metabase.app-db.snapshot-test-util.server]] pins for it.
@@ -148,19 +109,20 @@
      (server/do-with-server! flavor #(migrate-and-dump! flavor version %)))))
 
 (defn generate!
-  "Regenerate the checked-in snapshot of `version` (default [[metabase.app-db.snapshot-test-util/snapshot-version]])
-  for `flavor` and return the file written.
-
-  The flavor is the dialect the file is for, one of [[metabase.app-db.snapshot-test-util/flavors]].
-  There is a file per flavor, so regenerating the MariaDB one means passing `:mariadb`, not the `:mysql` it is reached
-  as.
-  See [[dump-snapshot!]] for what this needs."
+  "Write the SQL for `version` and `flavor` to the CI staging directory and return the file."
   ([flavor]
    (generate! flavor snapshot/snapshot-version))
   ([flavor version]
    (let [{:keys [flavor content]} (dump-snapshot! flavor version)
-         file                     (io/file "test_resources" (snapshot/resource-path version flavor "sql"))]
+         file                     (io/file "target/app-db-snapshots/generated" (snapshot/sql-path version flavor))]
      (io/make-parents file)
      (spit file content)
      (log/info (u/format-color 'green "Wrote %s" (str file)))
      file)))
+
+(defn generate-all!
+  "Generate all versions and flavors for publication by CI."
+  [_]
+  (doseq [version snapshot/snapshot-versions
+          flavor  (sort snapshot/flavors)]
+    (generate! flavor version)))

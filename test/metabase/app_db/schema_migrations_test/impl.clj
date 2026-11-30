@@ -183,7 +183,7 @@
 
 (defn- migrate-to-start!
   "Bring an empty app DB up to, but not including, `start-id`, without sample content.
-  It loads a checked-in snapshot first when `start-id` falls after a snapshot's boundary changeset."
+  It loads a pinned snapshot first when `start-id` falls after a snapshot's boundary changeset."
   [^java.sql.Connection conn driver start-id]
   ;; Either way the whole range before `start-id` then runs with `:skip-ran?`, so a changeset that sits before the
   ;; boundary but is missing from the snapshot, such as a backport merged after the snapshot was cut, still runs after
