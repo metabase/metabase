@@ -16,6 +16,7 @@ import { useIsFormulaBarOpen } from "../../../FormulaBar";
 import { MatchedLabel } from "../MatchedLabel";
 import type { SummaryFormulaInput } from "../SummaryFormulaBar";
 import type { SummaryFormulaGenerator } from "../SummaryFormulaGenerator";
+import { truncateGenerateErrorMessage } from "../SummaryFormulaGenerator/utils";
 import S from "../SummarySidebar.module.css";
 import type {
   SummaryField,
@@ -113,7 +114,7 @@ export function SummaryWellInput({
 
   const comboboxRef = useLatest(combobox);
   useEffect(() => {
-    if (searchText.length === 0) {
+    if (!combobox.dropdownOpened || searchText.length === 0) {
       return;
     }
     if (isGenerateOptionBlocked) {
@@ -122,6 +123,7 @@ export function SummaryWellInput({
       comboboxRef.current.selectFirstOption();
     }
   }, [
+    combobox.dropdownOpened,
     comboboxRef,
     matchingSections,
     searchText,
@@ -143,9 +145,10 @@ export function SummaryWellInput({
       return;
     }
     if (result.status === "invalid" && formulaBarOpenRef.current) {
+      const preview = truncateGenerateErrorMessage(result.source);
       setGenerateState({
         status: "error",
-        message: t`Invalid generated formula: ${result.source}`,
+        message: t`Invalid generated formula: ${preview}`,
       });
       comboboxRef.current.openDropdown();
       return;

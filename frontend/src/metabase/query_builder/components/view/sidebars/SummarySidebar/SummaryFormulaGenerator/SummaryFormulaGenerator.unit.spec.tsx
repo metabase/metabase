@@ -496,21 +496,28 @@ describe("summary formula generator", () => {
       await screen.findByRole("option", { name: /Custom column/ }),
     );
     const editor = await screen.findByRole("textbox", { name: "Formula" });
-    await userEvent.type(editor, "123");
+    await userEvent.type(editor, "1");
 
+    const source = `Average([${"x".repeat(250)}])`;
     response.resolve({
-      expression: "Average([Missing])",
+      expression: source,
       name: "Average missing",
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Invalid generated formula: Average([Missing])",
+      `Invalid generated formula: ${source.slice(0, 200)}…`,
     );
     expect(screen.getByRole("textbox", { name: "Formula" })).toHaveTextContent(
-      "123",
+      "1",
     );
     expect(getInput("values")).toHaveValue("revenue per customer");
     expect(onQueryChange).not.toHaveBeenCalled();
+
+    await userEvent.click(getInput("values"));
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(GENERATE_ROUTE)).toHaveLength(2),
+    );
   });
 
   it("opens a formula that doesn't compile in the formula bar", async () => {
