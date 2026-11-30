@@ -143,8 +143,7 @@
                 (execute-statement! admin-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('admin-rows')")
                 (execute-statement! person-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('person-rows')")
                 (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
-                      {:keys [token]} (client/client admin-session :post 200 "ee/permission_debug/preview/session"
-                                                     {:user_id (mt/user->id :rasta)})
+                      {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))
                       query         {:database (u/the-id router-db)
                                      :type     :query
                                      :query    {:source-table (t2/select-one-pk :model/Table :db_id (u/the-id router-db))}}]
@@ -152,9 +151,7 @@
                     (is (= [["admin-rows"]] (mt/rows (client/client admin-session :post 202 "dataset" query)))))
                   (testing "the preview's query goes to the person's destination"
                     (is (= [["person-rows"]]
-                           (mt/rows (client/client :post 202 "dataset"
-                                                   {:request-options {:headers {"x-metabase-preview-token" token}}}
-                                                   query))))))))))))))
+                           (mt/rows (session.tu/as-preview token :post 202 "dataset" query))))))))))))))
 
 ;; The reported exploit, verbatim: POST /api/dataset with a destination's id and a native query.
 ;; Before the fix this returned the destination's rows (a cross-tenant leak); it must be rejected,

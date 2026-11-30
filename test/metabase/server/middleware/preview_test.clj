@@ -6,10 +6,8 @@
    [metabase.api-routes.core :as api-routes]
    [metabase.api.open-api :as open-api]
    [metabase.config.core :as config]
-   [metabase.initialization-status.core :as init-status]
    [metabase.server.middleware.preview :as mw.preview]
    [metabase.server.middleware.session :as mw.session]
-   [metabase.session.core :as session]
    [metabase.session.test-util :as session.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -346,40 +344,25 @@
 
 ;;; ---------------------------------------------------- end to end ----------------------------------------------------
 
-(defn- do-with-preview!
-  "Call `f` with the token of a live preview of rasta, started by crowberto from a session of his. A preview needs the
-  advanced permissions feature, which only a build with the enterprise code has: without it `f` isn't called."
-  [f]
-  (when config/ee-available?
-    (mt/with-premium-features #{:advanced-permissions}
-      (init-status/set-complete!)
-      (let [admin-session-key (session.tu/insert-session! (mt/user->id :crowberto))]
-        (try
-          (let [{:keys [token]} (session.tu/start-preview! admin-session-key
-                                                           (mt/user->id :crowberto)
-                                                           (mt/user->id :rasta))]
-            (f token))
-          (finally
-            (t2/delete! :model/Session :key_hashed (session/hash-session-key admin-session-key))))))))
-
 (defn- request-options
   [token]
   {:request-options {:headers {@#'mw.session/preview-token-header token}}})
 
 (deftest preview-requests-through-the-handler-test
-  (do-with-preview!
-   (fn [token]
-     (let [options (request-options token)]
-       (testing "a read passes: GET runs as the previewed person"
-         (is (= "rasta@metabase.com"
-                (:email (client/client :get 200 "user/current" options)))))
-       (testing "a reading POST passes and runs the query"
-         (let [query {:database (mt/id)
-                      :type     :query
-                      :query    {:source-table (mt/id :venues), :limit 1}}]
-           (is (= 1 (:row_count (client/client :post 202 "dataset" options query))))))
-       (testing "a write is a 403, and nothing is saved"
-         (let [cards-before (t2/count :model/Card)]
-           (is (= "preview-read-only"
-                  (:error-code (client/client :post 403 "card" options {}))))
-           (is (= cards-before (t2/count :model/Card)))))))))
+  (when config/ee-available?
+    (session.tu/do-with-preview!
+     (fn [{:keys [token]}]
+       (let [options (request-options token)]
+         (testing "a read passes: GET runs as the previewed person"
+           (is (= "rasta@metabase.com"
+                  (:email (client/client :get 200 "user/current" options)))))
+         (testing "a reading POST passes and runs the query"
+           (let [query {:database (mt/id)
+                        :type     :query
+                        :query    {:source-table (mt/id :venues), :limit 1}}]
+             (is (= 1 (:row_count (client/client :post 202 "dataset" options query))))))
+         (testing "a write is a 403, and nothing is saved"
+           (let [cards-before (t2/count :model/Card)]
+             (is (= "preview-read-only"
+                    (:error-code (client/client :post 403 "card" options {}))))
+             (is (= cards-before (t2/count :model/Card))))))))))
