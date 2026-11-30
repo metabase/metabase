@@ -76,14 +76,22 @@
   [version flavor]
   (format "%s/%s.sql" version (str/replace (name flavor) "-" "_")))
 
-(defn snapshot-file!
-  "Return the verified local copy of the pinned SQL for `version` and `flavor`."
-  [version flavor]
-  (let [path                   (sql-path version flavor)
-        {:keys [exit out err]} (shell/sh "bin/app-db-snapshots/fetch" path)]
-    (when-not (zero? exit)
-      (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err)) {:path path})))
-    (io/file (str/trim out))))
+(defn- fetch-script
+  "The fetch script, found from the pins on the classpath so it does not depend on the working directory."
+  ^java.io.File []
+  (let [pins (.getCanonicalFile (io/file (io/resource "app_db_snapshots/SHA256SUMS")))]
+    (io/file (-> pins .getParentFile .getParentFile .getParentFile) "bin/app-db-snapshots/fetch")))
+
+(def ^{:arglists '([version flavor])} snapshot-file!
+  "Return the verified local copy of the pinned SQL for `version` and `flavor`.
+  It fetches and checks each file once per JVM."
+  (memoize
+   (fn [version flavor]
+     (let [path                   (sql-path version flavor)
+           {:keys [exit out err]} (shell/sh (str (fetch-script)) path)]
+       (when-not (zero? exit)
+         (throw (ex-info (str "Could not fetch app DB snapshot " path ": " (str/trim err)) {:path path})))
+       (io/file (str/trim out))))))
 
 (defn- snapshot-meta [version]
   (let [resource (io/resource (format "app_db_snapshots/%s/meta.edn" version))]

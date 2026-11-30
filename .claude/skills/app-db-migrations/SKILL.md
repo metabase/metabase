@@ -147,31 +147,30 @@ MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/gl
 ## The app DB snapshot
 
 Test app DBs load the newest snapshot. Migration tests load the newest snapshot with a boundary before their start.
-Tests fetch the SQL from S3 through the translation CDN, or use the AWS CLI if the CDN request fails. They verify
-the SQL against `test_resources/app_db_snapshots/SHA256SUMS` and reuse it from `target/app-db-snapshots/cache/`.
+Tests fetch the SQL from S3 through the translation CDN. They verify the SQL against
+`test_resources/app_db_snapshots/SHA256SUMS` and reuse it from `target/app-db-snapshots/cache/`.
 
 A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
-installation can apply it late.
+installation can apply it late. Fix the changeset, not the snapshot.
 
-To add a version, choose the last changeset to include. For example, the v55 boundary in
-`resources/migrations/001_update_migrations.yaml` is `v55.2026-03-30T00:00:05`.
+To add a version, choose the last changeset to include. It must have a `vNN.` id. For example, the newest
+snapshot, v65, ends at `v65.2026-10-26T00:00:00`, the last v65 changeset.
 
-1. Create `test_resources/app_db_snapshots/v55/meta.edn` with the following values.
+1. Create `test_resources/app_db_snapshots/<version>/meta.edn`. The v65 file is a model:
 
    ```edn
-   {:through-changeset-id "v55.2026-03-30T00:00:05"
-    :executed-at          "2026-03-30T00:00:00Z"}
+   {:through-changeset-id "v65.2026-10-26T00:00:00"
+    :executed-at          "2026-10-26T00:00:00Z"}
    ```
 
-2. Add `"v55"` before `"v57"` in `snapshot-versions` in `test/metabase/app_db/snapshot_test_util.clj`.
-   Keep `snapshot-version` at `"v65"` for normal test startup.
-3. Push those changes to a branch in `metabase/metabase`. Once the workflow is on `master`, run
+2. In `test/metabase/app_db/snapshot_test_util.clj`, add the version to `snapshot-versions`. If it is the newest,
+   set `snapshot-version` to it and keep the old newest version in the list, for example
+   `["v57" "v61" "v65" snapshot-version]`.
+3. Push those changes to a branch in `metabase/metabase`, then run
    `gh workflow run publish-app-db-snapshots.yml --ref BRANCH` with your branch name.
-   CI generates all five database variants for every listed version and publishes the SQL to
-   `s3://metabase-ci-infra/app-db-snapshots/`.
-4. When the workflow passes, download its `app-db-snapshot-pins` artifact. Copy its `SHA256SUMS`
-   to `test_resources/app_db_snapshots/SHA256SUMS` and commit it on the same branch. The app DB
-   tests check the new pins for drift.
+   CI generates all five database variants for every listed version, publishes the SQL to
+   `s3://metabase-ci-infra/app-db-snapshots/`, checks it, and commits the new `SHA256SUMS` to your branch.
+   That commit starts the app DB tests, which check the new pins for drift.
 
 ## Running and rolling back in development
 

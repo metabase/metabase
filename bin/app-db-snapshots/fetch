@@ -14,9 +14,7 @@ fetch_one() (
     mkdir -p "${path%/*}"
     temp=$(mktemp -d "${path%/*}/download.XXXXXX")
     trap 'rm -rf "$temp"' EXIT
-    if ! curl -fsS --retry 2 --connect-timeout 10 --max-time 60 "$cdn/$key" > "$temp/snapshot.gz"; then
-      read_from_s3 "$key" > "$temp/snapshot.gz"
-    fi
+    curl -fsS --retry 2 --connect-timeout 10 --max-time 60 "$cdn/$key" > "$temp/snapshot.gz"
     gzip -dc "$temp/snapshot.gz" > "$temp/snapshot.sql"
     [[ $(checksum < "$temp/snapshot.sql") == "$digest" ]] || die "Snapshot checksum mismatch for $name"
     mv "$temp/snapshot.sql" "$path"

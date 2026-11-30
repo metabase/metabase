@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-bucket=metabase-ci-infra
-
 snapshot_root() {
   cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd
-}
-
-read_from_s3() {
-  aws s3 cp "s3://$bucket/$1" - --only-show-errors
 }
 
 die() {

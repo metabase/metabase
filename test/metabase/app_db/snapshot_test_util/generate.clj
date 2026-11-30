@@ -1,7 +1,29 @@
 (ns metabase.app-db.snapshot-test-util.generate
   "Generate the SQL files for the Publish App DB Snapshots workflow.
+
+  A changeset that lands before a boundary after its snapshot was published needs no new snapshot. It runs after
+  the snapshot loads, as it does on an upgrading install. If the drift test in [[metabase.app-db.snapshot-test]] then
+  fails, the changeset gives a different result when it runs late, so fix the changeset, not the snapshot.
+
+  To add a snapshot or move a boundary:
+
+  1. Add or edit `test_resources/app_db_snapshots/<version>/meta.edn`, with `:through-changeset-id` and the date of
+     that changeset as `:executed-at`.
+  2. Update [[metabase.app-db.snapshot-test-util/snapshot-versions]], and
+     [[metabase.app-db.snapshot-test-util/snapshot-version]] if the newest snapshot changes.
+  3. Push the branch and run `gh workflow run publish-app-db-snapshots.yml --ref <branch>`. The workflow generates
+     every version and flavor, publishes them, checks them, and commits the new `SHA256SUMS` to the branch.
+
+  To try one file locally, start a REPL with `:dev` and `:test` and Docker running, and call [[generate!]].
+  The check in [[metabase.app-db.snapshot-regeneration-test]] shows whether regenerating would change a file.
+
   The boundary can go no later than the last changeset with a `vNN.` id until the generator writes
-  `databasechangelog_version` rows. The loader backfills versions from those ids."
+  `databasechangelog_version` rows. The loader backfills versions from those ids.
+
+  On an arm64 Mac, a fresh container of the amd64 `metabase/mariadb:10.6` image can have a stray `.cache` directory in
+  its data directory. MariaDB lists it as a database named `#mysql50#.cache`, and a v65 precondition that scans every
+  database then fails for `:mariadb-legacy-timestamp`. Remove `/var/lib/mysql/.cache` in the container once it is
+  ready."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
