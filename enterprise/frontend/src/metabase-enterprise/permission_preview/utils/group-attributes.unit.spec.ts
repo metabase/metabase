@@ -46,7 +46,7 @@ function createPolicy(
 describe("getGroupAttributes", () => {
   it("lists each attribute the group's rules read once, naming every rule, and leaves out other groups' rules, databases the group can't view and Metabase's own attributes", () => {
     const attributes = getGroupAttributes({
-      groupId: SALES_GROUP_ID,
+      groupIds: new Set([SALES_GROUP_ID]),
       policies: [
         createPolicy(SALES_GROUP_ID, 10, "region", "@tenant.slug"),
         createPolicy(SALES_GROUP_ID, 11, "region"),

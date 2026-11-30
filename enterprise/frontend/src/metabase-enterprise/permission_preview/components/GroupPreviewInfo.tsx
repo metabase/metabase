@@ -1,11 +1,11 @@
 import { useMedia } from "react-use";
 import { t } from "ttag";
 
-import { useListPermissionsGroupsQuery } from "metabase/api";
 import { Icon, Stack, Text, Tooltip, UnstyledButton } from "metabase/ui";
 import type { GroupInfo } from "metabase-types/api";
 
 import { formatList } from "../utils/format-list";
+import { useMagicGroup } from "../utils/use-magic-group";
 
 interface GroupPreviewInfoProps {
   group: GroupInfo;
@@ -13,16 +13,8 @@ interface GroupPreviewInfoProps {
 
 /** What a group preview is, on hover or focus: it runs as a stand-in member. */
 export function GroupPreviewInfo({ group }: GroupPreviewInfoProps) {
-  const { data: groups = [] } = useListPermissionsGroupsQuery({});
+  const magicGroup = useMagicGroup(group);
   const isWide = useMedia("(min-width: 80rem)");
-
-  // the stand-in is in the group and in the magic group of its kind, nothing else
-  const magicGroupType = group.is_tenant_group
-    ? "all-external-users"
-    : "all-internal-users";
-  const magicGroup = groups.find(
-    (other) => other.magic_group_type === magicGroupType,
-  );
   const groupNames = formatList([
     ...new Set([group.name, magicGroup?.name ?? group.name]),
   ]);

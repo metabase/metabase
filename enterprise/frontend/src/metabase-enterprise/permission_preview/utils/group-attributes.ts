@@ -21,21 +21,21 @@ export interface GroupAttribute {
 }
 
 interface GroupAttributeSources {
-  groupId: GroupId;
+  groupIds: ReadonlySet<GroupId>;
   policies: GroupTableAccessPolicy[];
   impersonations: Impersonation[];
   databases: Database[];
-  /** The databases the group can view: routing belongs to a database, so it only matters where they can query */
+  /** The databases those groups can view: routing belongs to a database, so it only matters where they can query */
   viewableDatabaseIds: ReadonlySet<DatabaseId>;
 }
 
 /**
- * The user attributes the rules of a group read, in the order the rules are
+ * The user attributes the rules of some groups read, in the order the rules are
  * read: row and column security, connection impersonation, database routing.
  * Attributes that start with `@` are Metabase's own and are left out.
  */
 export function getGroupAttributes({
-  groupId,
+  groupIds,
   policies,
   impersonations,
   databases,
@@ -72,9 +72,8 @@ export function getGroupAttributes({
     databases.map((database) => [database.id, database.name]),
   );
 
-  // the endpoint lists every group's policies even when asked for one group
   policies
-    .filter((policy) => policy.group_id === groupId)
+    .filter((policy) => groupIds.has(policy.group_id))
     .forEach((policy) =>
       Object.keys(policy.attribute_remappings).forEach((attributeName) =>
         addUse(attributeName, "sandbox", tableNames.get(policy.table_id)),
@@ -82,7 +81,7 @@ export function getGroupAttributes({
     );
 
   impersonations
-    .filter((impersonation) => impersonation.group_id === groupId)
+    .filter((impersonation) => groupIds.has(impersonation.group_id))
     .forEach((impersonation) =>
       addUse(
         impersonation.attribute,

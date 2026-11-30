@@ -23,7 +23,11 @@ import {
 } from "metabase/embedding/permission-preview/messages";
 import { setBasename } from "metabase/utils/basename";
 import { type Deferred, defer } from "metabase/utils/promise";
-import { createMockGroup, createMockUser } from "metabase-types/api/mocks";
+import {
+  createMockDatabase,
+  createMockGroup,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import { PreviewAccessPage } from "./PreviewAccessPage";
 
@@ -57,27 +61,44 @@ const GROUPS = [
 interface SetupOpts {
   holdStart?: boolean;
   refusal?: { status: number; body: string };
+  /** All Users alone has a security rule on `rating`, and can view a database routed by `slug` */
+  hasAllUsersRules?: boolean;
 }
 
-function setup({ holdStart = false, refusal }: SetupOpts = {}) {
+function setup({
+  holdStart = false,
+  refusal,
+  hasAllUsersRules = false,
+}: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
   setupGroupsEndpoint(GROUPS);
-  setupDatabasesEndpoints([]);
-  fetchMock.get("path:/api/mt/gtap", [
-    {
-      id: 1,
-      group_id: 4,
-      table_id: 10,
-      card_id: null,
-      attribute_remappings: { region: ["dimension", ["field", 1, null]] },
+  setupDatabasesEndpoints(
+    hasAllUsersRules
+      ? [createMockDatabase({ id: 5, router_user_attribute: "slug" })]
+      : [],
+  );
+  const createPolicy = (groupId: number, attribute: string) => ({
+    id: groupId,
+    group_id: groupId,
+    table_id: 10,
+    card_id: null,
+    attribute_remappings: {
+      [attribute]: ["dimension", ["field", 1, null]],
     },
+  });
+  fetchMock.get("path:/api/mt/gtap", [
+    createPolicy(4, "region"),
+    ...(hasAllUsersRules ? [createPolicy(1, "rating")] : []),
   ]);
   fetchMock.get("path:/api/ee/advanced-permissions/impersonation", []);
-  fetchMock.get("express:/api/permissions/graph/group/:id", {
+  fetchMock.get("express:/api/permissions/graph/group/:id", ({ url }) => ({
     revision: 1,
-    groups: {},
-  });
+    groups:
+      hasAllUsersRules && url.endsWith("/1")
+        ? { 1: { 5: { "view-data": "unrestricted" } } }
+        : {},
+  }));
 
   const startHeld: Deferred<void> = defer<void>();
   let previewCount = 0;
@@ -271,6 +292,22 @@ describe("PreviewAccessPage", () => {
     await waitFor(() =>
       expect(startedBodies().at(-1)).toBe(JSON.stringify({ group_id: 4 })),
     );
+  });
+
+  it("also shows chips for the rules of All Users, which the group's stand-in is in too", async () => {
+    setup({ hasAllUsersRules: true });
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(await screen.findByText("Sales"));
+
+    expect(
+      await screen.findByRole("button", { name: "rating No value" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "slug No value" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "region No value" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps what was typed when it leads nowhere, and leaves the error to the frame", async () => {
