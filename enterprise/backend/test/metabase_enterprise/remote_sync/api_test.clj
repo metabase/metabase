@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -544,6 +545,29 @@
       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout" {:worktree_id mdb/default-worktree-id})
       (mt/user-http-request :crowberto :put 404 "ee/remote-sync/checkout" {:worktree_id (+ worktree-id 1000)})
       (is (nil? (checked-out-worktree-id :crowberto))))))
+
+(deftest worktree-snowplow-events-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (snowplow-test/with-fake-snowplow-collector
+          (let [tracked     (fn []
+                              (into []
+                                    (comp (map :data) (filter #(str/starts-with? (get % "event") "remote_sync_worktree")))
+                                    (snowplow-test/pop-event-data-and-user-id!)))
+                worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"}))]
+            (testing "creating worktree tracks its id and instance sync type"
+              (is (=? [{"event" "remote_sync_worktree_created" "target_id" worktree-id "event_detail" "read-write"}]
+                      (tracked))))
+            (testing "checking out worktree tracks its id"
+              (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+              (is (=? [{"event" "remote_sync_worktree_checked_out" "target_id" worktree-id}] (tracked))))
+            (testing "checking out main app tracks main"
+              (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil})
+              (is (=? [{"event" "remote_sync_worktree_checked_out" "event_detail" "main"}] (tracked))))
+            (testing "deleting worktree tracks its id"
+              (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
+              (is (=? [{"event" "remote_sync_worktree_deleted" "target_id" worktree-id}] (tracked))))))))))
 
 (deftest delete-worktree-test
   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
