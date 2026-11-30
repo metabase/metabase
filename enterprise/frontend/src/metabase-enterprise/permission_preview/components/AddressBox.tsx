@@ -11,7 +11,6 @@ import {
   isBaseEntityID,
 } from "metabase-types/api/entity-id";
 
-const ENTITY_TYPES = ["card", "dashboard", "collection"] as const;
 const NUMERIC_ID_PATTERN = /^\d+$/;
 
 interface AddressBoxProps {
@@ -61,30 +60,20 @@ export function AddressBox({ linkText, frameKey, onOpen }: AddressBoxProps) {
 
   async function openEntityId(entityId: BaseEntityId) {
     setIsResolving(true);
-    // One request per kind: the answer is keyed by entity ID, so one request
-    // for every kind would let a kind with no match replace the one with it.
-    const results = await Promise.all(
-      ENTITY_TYPES.map((type) =>
-        dispatch(
-          entityIdApi.endpoints.translateEntityId.initiate(
-            { [type]: [entityId] },
-            { subscribe: false },
-          ),
-        ),
+    const { data } = await dispatch(
+      entityIdApi.endpoints.translateEntityId.initiate(
+        { card: [entityId] },
+        { subscribe: false },
       ),
     );
     setIsResolving(false);
 
-    const found = results
-      .map((result) => result.data?.[entityId])
-      .find((answer) => answer?.status === "ok");
+    const found = data?.[entityId];
 
-    if (found?.type === "card") {
+    if (found?.status === "ok") {
       onOpen(`question/${found.id}`);
-    } else if (found) {
-      setError(notALinkError);
     } else {
-      setError(t`No question, dashboard, or collection has this entity ID.`);
+      setError(t`No question has this entity ID.`);
     }
   }
 

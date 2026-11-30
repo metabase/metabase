@@ -7,13 +7,11 @@ import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
 import { AddressBox } from "./AddressBox";
 
 const QUESTION_ENTITY_ID = createMockEntityId("abcdefghijklmnopqrstu");
-const DASHBOARD_ENTITY_ID = createMockEntityId("dashboardentityid0001");
 const UNKNOWN_ENTITY_ID = createMockEntityId("zzzzzzzzzzzzzzzzzzzzz");
 
 const NOT_A_LINK_ERROR =
   "Paste a Metabase link, an entity ID, or a numeric ID.";
-const UNKNOWN_ENTITY_ID_ERROR =
-  "No question, dashboard, or collection has this entity ID.";
+const UNKNOWN_ENTITY_ID_ERROR = "No question has this entity ID.";
 
 interface SetupOpts {
   linkText?: string;
@@ -23,7 +21,6 @@ interface SetupOpts {
 function setup({ linkText = "/question/3", frameKey = "1:0" }: SetupOpts = {}) {
   setupEntityIdEndpoint({
     card: { [QUESTION_ENTITY_ID]: 15 },
-    dashboard: { [DASHBOARD_ENTITY_ID]: 21 },
   });
   const onOpen = jest.fn();
   const view = renderWithProviders(
@@ -84,21 +81,15 @@ describe("AddressBox", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["nothing's", UNKNOWN_ENTITY_ID, UNKNOWN_ENTITY_ID_ERROR],
-    ["a dashboard's", DASHBOARD_ENTITY_ID, NOT_A_LINK_ERROR],
-  ])(
-    "says what is wrong with an entity ID that is %s, and keeps the text",
-    async (_description, entityId, error) => {
-      const { box, onOpen } = setup();
+  it("says that no question has an unknown entity ID, and keeps the text", async () => {
+    const { box, onOpen } = setup();
 
-      await typeAndEnter(box, entityId);
+    await typeAndEnter(box, UNKNOWN_ENTITY_ID);
 
-      expect(await screen.findByText(error)).toBeVisible();
-      expect(box).toHaveValue(entityId);
-      expect(onOpen).not.toHaveBeenCalled();
-    },
-  );
+    expect(await screen.findByText(UNKNOWN_ENTITY_ID_ERROR)).toBeVisible();
+    expect(box).toHaveValue(UNKNOWN_ENTITY_ID);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
 
   it("says what to paste for text that is no link, keeps the text, and clears the error once the text changes", async () => {
     const { box, onOpen } = setup();
