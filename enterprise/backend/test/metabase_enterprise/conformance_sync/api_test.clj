@@ -216,7 +216,7 @@
                             (data-perms/set-database-permission! (perms/all-users-group) db-id :perms/view-data :unrestricted)
                             (data-perms/set-table-permission! (perms/all-users-group) acme-orders :perms/create-queries :query-builder)
                             (is (=? {:groups      [{:id orders}]
-                                     :schema_sets [{:label "tenant_*" :group_ids [orders]}]}
+                                     :schema_sets [{:label "tenant_acme" :schemas ["tenant_acme"] :group_ids [orders]}]}
                                     (mt/user-http-request :rasta :get 200 (format "ee/conformance-sync/database/%d/groups" db-id))))
                             (testing "GET /api/ee/conformance-sync/group/:id lists only the readable Tables"
                               (is (=? {:id orders :tables [{:id acme-orders}]}
@@ -227,6 +227,25 @@
                                      (mt/user-http-request :rasta :get 404 (format "ee/conformance-sync/group/%d"
                                                                                    (t2/select-one-fn :conformance_group_id
                                                                                                      :model/Table :id shard-3)))))))))))))
+
+(deftest groups-hide-unreadable-member-schemas-test
+  (mt/with-premium-features #{:conformance-sync}
+    (do-with-groups
+     (fn [{:keys [db-id orders acme-orders beta-orders]}]
+       (testing "GET /api/ee/conformance-sync/database/:id/groups shows no schema of a member Table the user cannot read"
+         (mt/with-no-data-perms-for-all-users!
+           (data-perms/set-database-permission! (perms/all-users-group) db-id :perms/view-data :unrestricted)
+           (data-perms/set-table-permission! (perms/all-users-group) acme-orders :perms/create-queries :query-builder)
+           (let [response (mt/user-http-request :rasta :get 200 (format "ee/conformance-sync/database/%d/groups" db-id))]
+             (is (= [["tenant_acme"]] (mapv :schemas (:schema_sets response)))))))
+       (testing "GET /api/ee/conformance-sync/group/:id shows no Canonical Table the user cannot read"
+         (mt/with-no-data-perms-for-all-users!
+           (data-perms/set-database-permission! (perms/all-users-group) db-id :perms/view-data :unrestricted)
+           (data-perms/set-table-permission! (perms/all-users-group) beta-orders :perms/create-queries :query-builder)
+           (let [response (mt/user-http-request :rasta :get 200 (format "ee/conformance-sync/group/%d" orders))]
+             (is (=? {:tables [{:id beta-orders}]} response))
+             (is (not= "tenant_acme" (:canonical_schema response)))
+             (is (not= acme-orders (:canonical_table_id response))))))))))
 
 (deftest group-test
   (testing "GET /api/ee/conformance-sync/group/:id"
@@ -310,6 +329,22 @@
         (is (=? {:ordered_parameter nil :close_rule nil}
                 (mt/user-http-request :crowberto :get 200 (format "ee/conformance-sync/group/%d" group))))
         (close-rule! :crowberto 400 group {:mode "LAST_N" :value 1})))))
+
+(deftest close-rule-on-inactive-tables-needs-permissions-test
+  (testing "PUT /api/ee/conformance-sync/group/:id/close-rule is 403 for a user without data permissions when every Table is inactive"
+    (mt/with-premium-features #{:conformance-sync}
+      (mt/with-temp [:model/Database {db-id :id} {:name "groups"}
+                     :model/Table    {a :id}     {:db_id db-id :schema "s" :name "ev_2026_11_01" :active false}
+                     :model/Table    {b :id}     {:db_id db-id :schema "s" :name "ev_2026_11_02" :active false}
+                     :model/TableConformanceGroup {group :id} {:db_id db-id :schema_scope "INTRA_SCHEMA" :schema_name "s"
+                                                               :name_template "ev_{DATE}" :col_sig sig :group_key "e"
+                                                               :canonical_table_id a :member_count 2
+                                                               :axis "PARTITION"}]
+        (t2/update! :model/Table :id [:in [a b]] {:conformance_group_id group})
+        (mt/with-model-cleanup [:model/TableCloseRule]
+          (mt/with-no-data-perms-for-all-users!
+            (close-rule! :rasta 403 group {:mode "LAST_N" :value 1})
+            (is (= [] (t2/select :model/TableCloseRule :db_id db-id)))))))))
 
 (defn- do-with-tenant-partitions
   "Call `f` with the ids of a Database whose schemas `tenant_a` and `tenant_b` each hold `invoices_2026_10` and

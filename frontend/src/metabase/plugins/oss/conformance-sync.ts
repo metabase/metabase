@@ -40,6 +40,12 @@ export type ConformanceGroupEntriesByDatabase = ReadonlyMap<
   DatabaseConformanceGroupEntries
 >;
 
+/** A database of a Data Model table tree; `loaded` is true once its schemas have loaded. */
+export type ConformanceTreeDatabase = {
+  value: { databaseId: DatabaseId };
+  loaded?: boolean;
+};
+
 export type ConformanceGroupSettingsProps = {
   groupId: ConformanceGroupId;
   /** "card": a card of the Data Studio table Details tab. "section": a titled section of the admin Table Metadata page. */
@@ -79,9 +85,9 @@ export type SharedFieldSettingProps = {
 
 type ConformanceSyncPlugin = {
   isEnabled: boolean;
-  /** The group entries of each database in `databaseIds` whose groups have loaded. */
+  /** The group entries of each loaded database in `databases` whose groups have loaded. */
   useGroupEntries: (
-    databaseIds: readonly DatabaseId[],
+    databases: readonly ConformanceTreeDatabase[],
   ) => ConformanceGroupEntriesByDatabase;
   /** What the sample table of a group stands for, which of its tables stay open, and how it was grouped. */
   GroupSettings: ComponentType<ConformanceGroupSettingsProps>;
@@ -93,6 +99,14 @@ type ConformanceSyncPlugin = {
   FieldNote: ComponentType<ConformanceFieldNoteProps>;
   SharedFieldSetting: ComponentType<SharedFieldSettingProps>;
 };
+
+/** The row key of a schema group entry in the Data Model table trees. */
+export const getSchemaGroupKey = (databaseId: DatabaseId, label: string) =>
+  `schema-group:${databaseId}:${label}`;
+
+/** The row key of a table group entry in the Data Model table trees. */
+export const getTableGroupKey = (groupId: ConformanceGroupId) =>
+  `table-group:${groupId}`;
 
 const NO_GROUP_ENTRIES: ConformanceGroupEntriesByDatabase = new Map();
 

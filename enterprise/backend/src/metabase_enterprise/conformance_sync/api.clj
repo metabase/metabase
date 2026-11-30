@@ -116,7 +116,8 @@
    [:schema_scope       [:enum "INTRA_SCHEMA" "CROSS_SCHEMA"]]
    [:name_template      :string]
    [:member_count       :int]
-   [:canonical_table_id [:maybe ::lib.schema.id/table]]
+   [:canonical_table_id {:description "The Canonical Table, or nil when the current user cannot read it."}
+    [:maybe ::lib.schema.id/table]]
    [:canonical_schema   {:description "The schema of the Canonical Table."} [:maybe :string]]
    [:schema             {:description "The schema of an INTRA_SCHEMA group, nil for a CROSS_SCHEMA group."}
     [:maybe :string]]
@@ -179,8 +180,8 @@
 
 (defn- present-group
   "The API map of `group`, a summary row of a TableConformanceGroup. `context` holds `:db-groups`, all the groups of
-  its Database, `:id->canonical`, the Canonical Tables by id, `:rules`, the close rules of the Database by Name
-  Template, and `:open-counts`, the number of open Tables by group id."
+  its Database, `:id->canonical`, the Canonical Tables that the current user can read by id, `:rules`, the close
+  rules of the Database by Name Template, and `:open-counts`, the number of open Tables by group id."
   [group {:keys [db-groups id->canonical rules open-counts]}]
   (let [parameter (group-ordered-parameter group db-groups)]
     {:id                 (:id group)
@@ -188,7 +189,7 @@
      :schema_scope       (:schema_scope group)
      :name_template      (:name_template group)
      :member_count       (:member_count group)
-     :canonical_table_id (:canonical_table_id group)
+     :canonical_table_id (:id (id->canonical (:canonical_table_id group)))
      :canonical_schema   (:schema (id->canonical (:canonical_table_id group)))
      :schema             (when (= conformance/intra-schema (:schema_scope group)) (:schema_name group))
      :ordered_parameter  parameter
@@ -211,28 +212,31 @@
                      (into [] (comp (mapcat #(member-group-ids % db-groups)) (distinct)) groups))}))
 
 (defn- schema-set-label
-  "The label of the sorted schema names `schemas`: their longest common prefix and `*` when the prefix has 3 or more
-  characters, else the first schema and the number of the others."
+  "The label of the sorted schema names `schemas`: the name of a single schema, else their longest common prefix and
+  `*` when the prefix has 3 or more characters, else the first schema and the number of the others."
   [schemas]
   (let [names  (map str schemas)
         prefix (conformance/common-prefix names)]
-    (if (>= (count prefix) 3)
-      (str prefix "*")
-      (format "%s and %d more" (first names) (dec (count names))))))
+    (cond
+      (not (next names))      (first names)
+      (>= (count prefix) 3)   (str prefix "*")
+      :else                   (format "%s and %d more" (first names) (dec (count names))))))
 
 (defn- schema-sets
   "The sets of schemas that hold the same `SHARD` groups among `groups`, each with its label and the ids of those
   groups, sorted by label. The schemas of a `SHARD` group are those of the member Tables of every group of its
-  cluster, among `db-groups`; see [[member-group-ids]]. The `SHARD` groups of one declaration are one set, labelled
+  cluster, among `db-groups`, that the current user can read; see [[member-group-ids]]. The `SHARD` groups of one declaration are one set, labelled
   with the pattern of the declaration, or its name when it has none; `id->declaration` holds the declarations of the
   Database by id."
   [groups db-groups id->declaration]
   (let [shards          (filterv #(= conformance/shard-axis (:axis %)) groups)
         id->members     (into {} (map (juxt :id #(member-group-ids % db-groups))) shards)
+        ;; only the schemas of the member Tables that the current user can read
         member->schemas (when (seq shards)
-                          (update-vals (group-by :group_id (conformance-sync.db/group-schemas
-                                                            (into [] (comp (mapcat val) (distinct)) id->members)))
-                                       #(map :schema %)))
+                          (update-vals (group-by :conformance_group_id
+                                                 (mi/readable (conformance-sync.db/tables-of-conformance-groups
+                                                               (into [] (comp (mapcat val) (distinct)) id->members))))
+                                       #(distinct (map :schema %))))
         schemas-of      (fn [group-ids]
                           (vec (sort-by str (distinct (mapcat (comp #(mapcat member->schemas %) id->members)
                                                               group-ids)))))
@@ -281,10 +285,7 @@
 (defn- group-map
   "The API map of the one `group`, all the groups of its Database being `db-groups`."
   [group db-groups]
-  (let [id->canonical (if-let [canonical-id (:canonical_table_id group)]
-                        (u/index-by :id (conformance-sync.db/tables-with-ids [canonical-id]))
-                        {})]
-    (present-group group (group-context db-groups [group] id->canonical))))
+  (present-group group (group-context db-groups [group] (readable-canonical-tables [group]))))
 
 (defn- member-tables
   "The active member Tables of `group`, among the groups `db-groups` of its Database, sorted by schema then name."
@@ -316,8 +317,9 @@
   - 400 for a `LOOKBACK` rule on a `{NUM}` parameter"
   [group db-groups {:keys [mode]}]
   (let [template-ids (into [] (comp (filter #(= (:name_template group) (:name_template %))) (map :id)) db-groups)
-        tables       (conformance-sync.db/tables-of-conformance-groups template-ids)]
-    (api/check-403 (= (count tables) (count (schema.table/filter-tables-by-data-model-perms tables))))
+        ;; with the inactive Tables: a group whose Tables are all inactive still needs the permission
+        tables       (conformance-sync.db/all-tables-of-conformance-groups template-ids)]
+    (api/check-403 (and (seq tables) (declaration/can-manage-all? tables)))
     (api/check-400 (closable? group db-groups)
                    (tru "Only a group of partition tables can close tables."))
     (let [parameter (conformance/ordered-parameter (:name_template group))]
@@ -404,7 +406,6 @@
    [:sample_schema   [:maybe :string]]
    [:tables          {:optional true} [:sequential [:map {:closed true}
                                                     [:name         :string]
-                                                    [:shard_count  :int]
                                                     [:same_columns :boolean]]]]
    [:errors          [:sequential :string]]])
 
@@ -423,7 +424,7 @@
   sample, the members with their differences from the sample (the selected ones, then those that join through the
   pattern only), and the errors that keep the declaration from being saved. An empty `pattern` means none. For a
   `SHARD` declaration, also the Tables of the shards. 403 unless the current user manages the metadata of every Table
-  named."
+  named or shown, with those that join through the pattern."
   [_route-params
    _query-params
    {:keys [db_id] :as body} :- [:map {:closed true}
@@ -437,7 +438,8 @@
                                 [:sample_schema   {:optional true} [:maybe :string]]]]
   (warehouses/get-database db_id)
   (declaration/check-can-manage body)
-  (declaration/preview body true))
+  (u/prog1 (declaration/preview body true)
+    (declaration/check-can-manage-preview db_id (:kind body) <>)))
 
 (api.macros/defendpoint :get "/declaration" :- [:sequential ::declaration]
   "The declarations of a Database whose Tables the current user can all manage, in id order."
@@ -483,9 +485,7 @@
    _query-params
    body :- (into [:map {:closed true}] (update declaration-body-keys 0 (fn [[k schema]] [k {:optional true} schema])))]
   (let [stored (stored-declaration id)]
-    (declaration/check-can-manage (merge (select-keys stored [:db_id :kind :pattern :auto_add])
-                                         {(if (= "PARTITION" (:kind stored)) :table_ids :schemas) (:members stored)}
-                                         body))
+    (declaration/check-can-manage (merge (declaration/stored->body stored) body))
     (declaration/update! stored body)))
 
 (api.macros/defendpoint :delete "/declaration/:id" :- ::api/generic-204-no-content

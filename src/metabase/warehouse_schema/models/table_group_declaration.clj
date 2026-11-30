@@ -13,6 +13,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -77,6 +78,13 @@
   foreign key; the next run of the conformance step deletes them."
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/delete-batched! :model/TableGroupDeclaration ids {}))
+
+;; `db_id` has no foreign key: MySQL 9 limits the tables in the delete cascade of a Database, and the Database table
+;; is at that limit.
+(defmethod database/delete-for-databases! :model/TableGroupDeclaration
+  [_model databases]
+  (delete-table-group-declarations!
+   (warehouse-schema.db/table-group-declaration-ids-of-databases (mapv :id databases))))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

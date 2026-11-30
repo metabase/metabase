@@ -1,15 +1,13 @@
-import type {
-  ConformanceGroupEntriesByDatabase,
-  ConformanceSchemaGroupEntry,
-  ConformanceTableGroupEntry,
-  DatabaseConformanceGroupEntries,
+import {
+  type ConformanceGroupEntriesByDatabase,
+  type ConformanceSchemaGroupEntry,
+  type ConformanceTableGroupEntry,
+  type DatabaseConformanceGroupEntries,
+  getSchemaGroupKey,
+  getTableGroupKey,
 } from "metabase/plugins";
 import { UNNAMED_SCHEMA_NAME } from "metabase-lib/v1/metadata/utils/schema";
-import type {
-  ConformanceGroupId,
-  DatabaseId,
-  TableId,
-} from "metabase-types/api";
+import type { DatabaseId, TableId } from "metabase-types/api";
 
 import { getSchemaId } from "./bulk-selection.utils";
 import type {
@@ -259,7 +257,7 @@ function transformSchemaGroupEntry(
   databaseId: DatabaseId,
   entry: ConformanceSchemaGroupEntry,
 ): TablePickerTreeNode {
-  const id = `schema-group:${databaseId}:${entry.label}`;
+  const id = getSchemaGroupKey(databaseId, entry.label);
   return {
     id,
     type: "schema-group",
@@ -277,7 +275,7 @@ function transformTableGroupEntry(
   databaseId: DatabaseId,
   entry: ConformanceTableGroupEntry,
 ): TablePickerTreeNode {
-  const id = getTableGroupRowId(entry.groupId);
+  const id = getTableGroupKey(entry.groupId);
   return {
     id,
     type: "table-group",
@@ -289,10 +287,6 @@ function transformTableGroupEntry(
     canonicalTableId: entry.canonicalTableId,
     canonicalSchemaName: entry.canonicalSchemaName,
   };
-}
-
-export function getTableGroupRowId(groupId: ConformanceGroupId): string {
-  return `table-group:${groupId}`;
 }
 
 export function isGroupNode(node: TablePickerTreeNode): boolean {

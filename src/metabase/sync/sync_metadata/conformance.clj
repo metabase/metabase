@@ -26,7 +26,7 @@
   their number."
   [database-id]
   (let [table-ids (sync.db/closed-table-ids database-id)]
-    (table/set-closed-at! (mapv (fn [id] {:id id :closed_at nil}) table-ids))
+    (table/set-conformance-columns! (mapv (fn [id] {:id id :closed_at nil}) table-ids))
     (count table-ids)))
 
 (defn dissolve-groups!
@@ -44,7 +44,7 @@
             table-ids (sync.db/table-ids-in-conformance-groups database-id)]
         (field/set-conformance-pointers!
          (mapv (fn [id] {:id id :canonical_field_id nil :values_source_field_id nil}) field-ids))
-        (table/set-conformance-groups! (mapv (fn [id] {:id id :conformance_group_id nil}) table-ids))
+        (table/set-conformance-columns! (mapv (fn [id] {:id id :conformance_group_id nil}) table-ids))
         (table-conformance-group/delete-table-conformance-groups! (vec group-ids))
         (log/infof "Dissolved %d conformance groups of Database %d: %d Tables and %d Fields changed, %d Tables opened"
                    (count group-ids) database-id (count table-ids) (count field-ids) opened)

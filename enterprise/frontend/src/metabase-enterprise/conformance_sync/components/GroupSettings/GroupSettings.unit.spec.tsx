@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { getRequestBodies } from "__support__/conformance-sync";
 import {
   setupConformanceDeclarationEndpoint,
   setupConformanceGroupEndpoint,
@@ -125,23 +126,20 @@ function setup({
   return { getLocation: () => router?.location };
 }
 
-function getRequestBody(name: string): unknown {
-  const call = fetchMock.callHistory.lastCall(name);
-  const body: unknown = JSON.parse(String(call?.options.body));
-  return body;
-}
-
 async function findSettings() {
   return screen.findByTestId("group-settings");
 }
 
 function getCloseRuleRequestBodies(): unknown[] {
-  return fetchMock.callHistory
-    .calls(`conformance-close-rule-${GROUP_ID}`)
-    .map((call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      return body;
-    });
+  return getRequestBodies(`conformance-close-rule-${GROUP_ID}`);
+}
+
+async function clickCloseCheckbox() {
+  await userEvent.click(
+    within(await findSettings()).getByRole("checkbox", {
+      name: "Close partitions?",
+    }),
+  );
 }
 
 async function assertCloseRuleRequestBodies(expected: unknown[]) {
@@ -268,11 +266,7 @@ describe("GroupSettings", () => {
     async ({ orderedParameter, rule }) => {
       setup({ group: createGroup({ ordered_parameter: orderedParameter }) });
 
-      await userEvent.click(
-        within(await findSettings()).getByRole("checkbox", {
-          name: "Close partitions?",
-        }),
-      );
+      await clickCloseCheckbox();
 
       await assertCloseRuleRequestBodies([rule]);
       await assertToast("Closed partitions updated");
@@ -284,11 +278,7 @@ describe("GroupSettings", () => {
       group: createGroup({ close_rule: { mode: "LOOKBACK", value: 7 } }),
     });
 
-    await userEvent.click(
-      within(await findSettings()).getByRole("checkbox", {
-        name: "Close partitions?",
-      }),
-    );
+    await clickCloseCheckbox();
 
     await assertCloseRuleRequestBodies([{ mode: null }]);
     await assertToast("All partitions are open");
@@ -371,11 +361,7 @@ describe("GroupSettings", () => {
   it("says that the user needs permission on all tables when the save is forbidden", async () => {
     setup({ updateStatus: 403 });
 
-    await userEvent.click(
-      within(await findSettings()).getByRole("checkbox", {
-        name: "Close partitions?",
-      }),
-    );
+    await clickCloseCheckbox();
 
     await assertToast(
       "You need permission to edit the metadata of all partitions of this table",
@@ -385,11 +371,7 @@ describe("GroupSettings", () => {
   it("reports any other failed save", async () => {
     setup({ updateStatus: 500 });
 
-    await userEvent.click(
-      within(await findSettings()).getByRole("checkbox", {
-        name: "Close partitions?",
-      }),
-    );
+    await clickCloseCheckbox();
 
     await assertToast("Failed to update closed partitions");
   });
@@ -502,7 +484,9 @@ describe("GroupSettings", () => {
 
       await waitFor(() => {
         expect(
-          getRequestBody(`conformance-declaration-update-${DECLARATION.id}`),
+          getRequestBodies(
+            `conformance-declaration-update-${DECLARATION.id}`,
+          ).at(-1),
         ).toEqual({
           name: "Daily events",
           pattern: "events_{DATE}",

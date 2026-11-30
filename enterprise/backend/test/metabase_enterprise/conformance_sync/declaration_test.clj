@@ -1,11 +1,13 @@
 (ns metabase-enterprise.conformance-sync.declaration-test
   "Table group declarations: the preview, the endpoints, and the groups that the conformance step makes from them."
   (:require
-   [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [metabase-enterprise.conformance-sync.core :as conformance]
+   [metabase-enterprise.conformance-sync.test-util :as tu]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
-   [metabase.test.data.one-off-dbs :as one-off-dbs]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -14,35 +16,25 @@
   "Run `body` with the `:conformance-sync` feature, against a blank one-off H2 database, deleting the declarations it
   makes."
   [& body]
-  `(mt/with-premium-features #{:conformance-sync}
-     (one-off-dbs/with-blank-db
-       (mt/with-model-cleanup [:model/TableGroupDeclaration]
-         ~@body))))
-
-(defn- exec!
-  "Run the SQL `statements` against the one-off H2 database."
-  [& statements]
-  (doseq [statement statements]
-    (jdbc/execute! one-off-dbs/*conn* [statement])))
+  `(tu/with-blank-db
+     (mt/with-model-cleanup [:model/TableGroupDeclaration]
+       ~@body)))
 
 (defn- create-table!
   "Create the Table `schema`.`table-name` with the columns `id` and `status`, and the `extra` columns, each a pair of
   name and SQL type."
   [schema table-name & extra]
-  (exec! (format "CREATE TABLE \"%s\".\"%s\" (\"id\" INTEGER, \"status\" VARCHAR%s);"
-                 schema table-name
-                 (apply str (for [[column sql-type] extra] (format ", \"%s\" %s" column sql-type))))
-         (format "INSERT INTO \"%s\".\"%s\" (\"id\", \"status\") VALUES (1, 'a');" schema table-name)))
+  (tu/exec! (format "CREATE TABLE \"%s\".\"%s\" (\"id\" INTEGER, \"status\" VARCHAR%s);"
+                    schema table-name
+                    (apply str (for [[column sql-type] extra] (format ", \"%s\" %s" column sql-type))))
+            (format "INSERT INTO \"%s\".\"%s\" (\"id\", \"status\") VALUES (1, 'a');" schema table-name)))
 
 (defn- create-schema! [& schemas]
   (doseq [schema schemas]
-    (exec! (format "CREATE SCHEMA \"%s\";" schema))))
-
-(defn- table-id [schema table-name]
-  (t2/select-one-pk :model/Table :db_id (mt/id) :schema schema :name table-name))
+    (tu/exec! (format "CREATE SCHEMA \"%s\";" schema))))
 
 (defn- group-of [schema table-name]
-  (some->> (t2/select-one-fn :conformance_group_id :model/Table :id (table-id schema table-name))
+  (some->> (t2/select-one-fn :conformance_group_id :model/Table :id (tu/table-id schema table-name))
            (t2/select-one :model/TableConformanceGroup :id)))
 
 (defn- preview! [user status body]
@@ -73,10 +65,10 @@
                :schema          "PUBLIC"
                :pattern         "orders_{KEY}"
                :key_kind        "KEY"
-               :sample_table_id (table-id "PUBLIC" "orders_beta")
+               :sample_table_id (tu/table-id "PUBLIC" "orders_beta")
                :sample_schema   nil
                :errors          []
-               :members         [{:table_id     (table-id "PUBLIC" "orders_acme")
+               :members         [{:table_id     (tu/table-id "PUBLIC" "orders_acme")
                                   :name         "orders_acme"
                                   :display_name "Orders Acme"
                                   :schema       "PUBLIC"
@@ -90,7 +82,7 @@
                                   :differences  ["+ legal_notes (type/Text)"]}
                                  {:name "orders_gamma" :selected false :same_columns true}]}
               (preview! :crowberto 200 {:kind      "PARTITION"
-                                        :table_ids [(table-id "PUBLIC" "orders_acme") (table-id "PUBLIC" "orders_beta")]}))))
+                                        :table_ids [(tu/table-id "PUBLIC" "orders_acme") (tu/table-id "PUBLIC" "orders_beta")]}))))
     (testing "a pattern in the body is checked and echoed, and a changed sample changes the differences"
       (is (=? {:pattern  "orders_{KEY}"
                :members  [{:name "orders_acme" :selected true :same_columns false :differences ["- legal_notes"]}
@@ -99,21 +91,21 @@
                           {:name "orders_gamma" :selected false :same_columns false}]
                :errors   ["Fewer than 2 tables have the columns of the sample partition."]}
               (preview! :crowberto 200 {:kind            "PARTITION"
-                                        :table_ids       [(table-id "PUBLIC" "orders_acme") (table-id "PUBLIC" "orders_delta")]
+                                        :table_ids       [(tu/table-id "PUBLIC" "orders_acme") (tu/table-id "PUBLIC" "orders_delta")]
                                         :pattern         "orders_{KEY}"
-                                        :sample_table_id (table-id "PUBLIC" "orders_delta")}))))
+                                        :sample_table_id (tu/table-id "PUBLIC" "orders_delta")}))))
     (testing "a bad pattern is an error; an empty one means none"
       (is (=? {:pattern "orders" :key_kind nil :errors [#".*exactly one.*"]}
               (preview! :crowberto 200 {:kind "PARTITION" :pattern "orders"
-                                        :table_ids [(table-id "PUBLIC" "orders_acme") (table-id "PUBLIC" "orders_beta")]})))
+                                        :table_ids [(tu/table-id "PUBLIC" "orders_acme") (tu/table-id "PUBLIC" "orders_beta")]})))
       (is (=? {:pattern nil :key_kind nil :errors [] :members [{} {}]}
               (preview! :crowberto 200 {:kind "PARTITION" :pattern ""
-                                        :table_ids [(table-id "PUBLIC" "orders_acme") (table-id "PUBLIC" "orders_beta")]}))))
+                                        :table_ids [(tu/table-id "PUBLIC" "orders_acme") (tu/table-id "PUBLIC" "orders_beta")]}))))
     (testing "one table"
       (is (=? {:errors ["Select at least 2 tables."]}
-              (preview! :crowberto 200 {:kind "PARTITION" :table_ids [(table-id "PUBLIC" "orders_acme")]}))))
+              (preview! :crowberto 200 {:kind "PARTITION" :table_ids [(tu/table-id "PUBLIC" "orders_acme")]}))))
     (testing "403 for a user who cannot manage the metadata of the tables"
-      (preview! :rasta 403 {:kind "PARTITION" :table_ids [(table-id "PUBLIC" "orders_acme") (table-id "PUBLIC" "orders_beta")]}))))
+      (preview! :rasta 403 {:kind "PARTITION" :table_ids [(tu/table-id "PUBLIC" "orders_acme") (tu/table-id "PUBLIC" "orders_beta")]}))))
 
 (deftest partition-preview-key-kinds-test
   (with-blank-db
@@ -122,14 +114,14 @@
     (sync/sync-database! (mt/id))
     (are [names pattern kind] (=? {:pattern pattern :key_kind kind :errors []}
                                   (preview! :crowberto 200 {:kind      "PARTITION"
-                                                            :table_ids (mapv #(table-id "PUBLIC" %) names)}))
+                                                            :table_ids (mapv #(tu/table-id "PUBLIC" %) names)}))
       ["events_2026_01_01" "events_2026_01_02"] "events_{DATE}"   "DATE"
       ["sales_2026_10" "sales_2026_11"]         "sales_{YYYY_MM}" "YYYY_MM"
       ["shard_01" "shard_02"]                   "shard_{NUM}"     "NUM")
     (testing "no pattern can be suggested: null, and the declaration is still valid as a list"
       (is (=? {:pattern nil :key_kind nil :errors []}
               (preview! :crowberto 200 {:kind      "PARTITION"
-                                        :table_ids [(table-id "PUBLIC" "events_2026_01_01") (table-id "PUBLIC" "shard_01")]}))))))
+                                        :table_ids [(tu/table-id "PUBLIC" "events_2026_01_01") (tu/table-id "PUBLIC" "shard_01")]}))))))
 
 (deftest shard-preview-test
   (with-blank-db
@@ -152,9 +144,9 @@
                              {:schema "tenant_beta" :selected true :same_columns true :differences []}
                              {:schema "tenant_gamma" :selected false :same_columns false
                               :differences ["- table audit_log" "- table customers" "orders: - legal_notes"]}]
-             :tables        [{:name "audit_log" :shard_count 1 :same_columns true}
-                             {:name "customers" :shard_count 2 :same_columns true}
-                             {:name "orders" :shard_count 3 :same_columns false}]
+             :tables        [{:name "audit_log" :same_columns true}
+                             {:name "customers" :same_columns true}
+                             {:name "orders" :same_columns false}]
              :errors        []}
             (preview! :crowberto 200 {:kind "SHARD" :schemas ["tenant_acme" "tenant_beta"]})))
     (testing "the sample shard of the body; a schema with no tables"
@@ -171,7 +163,7 @@
 (deftest create-partition-declaration-test
   (with-blank-db
     (create-orders!)
-    (let [ids         (mapv #(table-id "PUBLIC" %) ["orders_acme" "orders_beta" "orders_delta"])
+    (let [ids         (mapv #(tu/table-id "PUBLIC" %) ["orders_acme" "orders_beta" "orders_delta"])
           declaration (create! :crowberto 200 {:kind            "PARTITION"
                                                :name            "Orders by customer"
                                                :pattern         "orders_{KEY}"
@@ -245,7 +237,7 @@
     (is (=? {:member_count 4 :declaration_id nil} (group-of "PUBLIC" "shard_01")))
     (let [declaration (create! :crowberto 200 {:kind      "PARTITION"
                                                :name      "First shards"
-                                               :table_ids [(table-id "PUBLIC" "shard_01") (table-id "PUBLIC" "shard_02")]})]
+                                               :table_ids [(tu/table-id "PUBLIC" "shard_01") (tu/table-id "PUBLIC" "shard_02")]})]
       (testing "the declared tables are in the declared group, the others in an automatic group"
         (is (=? {:member_count 2 :declaration_id (:id declaration) :name_template "First shards"}
                 (group-of "PUBLIC" "shard_02")))
@@ -265,7 +257,7 @@
     (let [declaration (create! :crowberto 200 {:kind      "PARTITION"
                                                :name      "Events"
                                                :pattern   "evt_x_{DATE}"
-                                               :table_ids (mapv #(table-id "PUBLIC" (format "evt_x_2026_01_%02d" %)) [1 2 3])})
+                                               :table_ids (mapv #(tu/table-id "PUBLIC" (format "evt_x_2026_01_%02d" %)) [1 2 3])})
           group-id    (first (:group_ids declaration))]
       (is (=? {:ordered_parameter "DATE" :name_template "evt_x_{DATE}"}
               (mt/user-http-request :crowberto :get 200 (format "ee/conformance-sync/group/%d" group-id))))
@@ -283,11 +275,11 @@
     (create-schema! "other")
     (create-table! "other" "orders_omega")
     (sync/sync-database! (mt/id))
-    (let [acme  (table-id "PUBLIC" "orders_acme")
-          beta  (table-id "PUBLIC" "orders_beta")
-          gamma (table-id "PUBLIC" "orders_gamma")
-          delta (table-id "PUBLIC" "orders_delta")
-          omega (table-id "other" "orders_omega")
+    (let [acme  (tu/table-id "PUBLIC" "orders_acme")
+          beta  (tu/table-id "PUBLIC" "orders_beta")
+          gamma (tu/table-id "PUBLIC" "orders_gamma")
+          delta (tu/table-id "PUBLIC" "orders_delta")
+          omega (tu/table-id "other" "orders_omega")
           body  {:kind "PARTITION" :name "Orders"}]
       (testing "400: fewer than 2 members"
         (is (re-find #"at least 2" (create! :crowberto 400 (assoc body :table_ids [acme])))))
@@ -332,7 +324,7 @@
                  :axis               "SHARD"
                  :member_count       2
                  :declaration_id     (:id declaration)
-                 :canonical_table_id (table-id "tenant_b" "orders")}
+                 :canonical_table_id (tu/table-id "tenant_b" "orders")}
                 orders)))
       (testing "the other schemas are grouped across schemas without the declared ones"
         (is (=? {:axis "SHARD" :member_count 2 :declaration_id nil} (group-of "tenant_c" "orders")))
@@ -378,6 +370,39 @@
     (testing "403 unless the user manages every table of every schema"
       (create! :rasta 403 {:kind "SHARD" :name "Tenants" :schemas ["tenant_a" "tenant_b"]})
       (preview! :rasta 403 {:kind "SHARD" :schemas ["tenant_a" "tenant_b"]}))))
+
+(deftest preview-pattern-hides-unmanaged-tables-test
+  (testing "POST /api/ee/conformance-sync/declaration/preview shows no schema, table or column of a Table the user cannot manage"
+    (mt/with-premium-features #{:conformance-sync :advanced-permissions}
+      (mt/with-temp [:model/Database {db-id :id}    {:name "preview-perms"}
+                     :model/Table    {orders :id}   {:db_id db-id :schema "tenant_a" :name "orders"}
+                     :model/Table    {salaries :id} {:db_id db-id :schema "secret_hr" :name "salaries"}
+                     :model/Table    {hr-orders :id} {:db_id db-id :schema "secret_hr" :name "orders"}
+                     :model/Field    _              {:table_id orders :name "amount" :base_type :type/Integer}
+                     :model/Field    _              {:table_id salaries :name "salary" :base_type :type/Integer}
+                     :model/Field    _              {:table_id hr-orders :name "amount" :base_type :type/Integer}
+                     :model/Field    _              {:table_id hr-orders :name "employee_home_address" :base_type :type/Text}]
+        (mt/with-no-data-perms-for-all-users!
+          (data-perms/set-database-permission! (perms/all-users-group) db-id :perms/view-data :unrestricted)
+          (data-perms/set-table-permission! (perms/all-users-group) orders :perms/manage-table-metadata :yes)
+          (doseq [body [{:kind "SHARD" :schemas [] :pattern "secret*"}
+                        {:kind "SHARD" :schemas ["tenant_a"] :pattern "secret*"}]]
+            (testing (pr-str body)
+              (let [response (mt/user-http-request :rasta :post "ee/conformance-sync/declaration/preview"
+                                                   (assoc body :db_id db-id))]
+                (is (or (= "You don't have permissions to do that." response)
+                        (not (re-find #"secret_hr|salaries|employee_home_address" (pr-str response))))
+                    (pr-str response))))))))))
+
+(deftest failed-conformance-step-keeps-no-declaration-test
+  (testing "POST /api/ee/conformance-sync/declaration stores nothing when the conformance step fails"
+    (with-blank-db
+      (create-orders!)
+      (mt/with-dynamic-fn-redefs [conformance/sync-conformance-groups! (fn [& _] (throw (ex-info "step failed" {})))]
+        (create! :crowberto 500 {:kind      "PARTITION"
+                                 :name      "Orders"
+                                 :table_ids [(tu/table-id "PUBLIC" "orders_acme") (tu/table-id "PUBLIC" "orders_beta")]}))
+      (is (= 0 (t2/count :model/TableGroupDeclaration :db_id (mt/id)))))))
 
 (deftest declaration-routes-need-the-feature-test
   (mt/with-premium-features #{}

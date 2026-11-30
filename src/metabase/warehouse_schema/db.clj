@@ -263,10 +263,20 @@
   [rows :- [:sequential :map]]
   (app-db/update-grouped! :model/Field rows))
 
-(mu/defn fingerprints-by-field :- [:map-of ::lib.schema.id/field [:maybe :map]]
-  "The fingerprint of each of the Fields with `field-ids`, by Field id."
+(mu/defn table-close-rule-ids-of-databases :- [:sequential ms/PositiveInt]
+  "The ids of the TableCloseRules of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select-pks-vec :model/TableCloseRule :db_id [:in %]) database-ids))
+
+(mu/defn table-group-declaration-ids-of-databases :- [:sequential ms/PositiveInt]
+  "The ids of the TableGroupDeclarations of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select-pks-vec :model/TableGroupDeclaration :db_id [:in %]) database-ids))
+
+(mu/defn fingerprint-fields :- [:sequential :map]
+  "The id, Table id and fingerprint of each of the Fields with `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
-  (app-db/select-batched-map #(t2/select-pk->fn :fingerprint [:model/Field :id :fingerprint] :id [:in %]) field-ids))
+  (app-db/select-batched #(t2/select [:model/Field :id :table_id :fingerprint] :id [:in %]) field-ids))
 
 (mu/defn update-tables!
   "Apply `rows`, each the id of a Table and the columns to change, one update per distinct change."
@@ -311,6 +321,24 @@
   "Set the `position` of each ::warehouse-schema.schema/field in `field-id->position`, returning the number updated."
   [field-id->position :- [:map-of ::lib.schema.id/field :int]]
   (update-by-cases! :model/Field :id :position field-id->position))
+
+(mu/defn clear-conformance-groups-of-tables! :- :int
+  "Clear the `conformance_group_id` of every Table in one of the TableConformanceGroups with `group-ids`, returning
+  the number updated."
+  [group-ids :- [:sequential ms/PositiveInt]]
+  (transduce (map #(t2/update! :model/Table {:conformance_group_id [:in (vec %)]} {:conformance_group_id nil}))
+             +
+             0
+             (partition-all app-db/update-partition-size group-ids)))
+
+(mu/defn clear-conformance-pointers-to-fields! :- :int
+  "Clear the `canonical_field_id` and the `values_source_field_id` of every Field that points to one of the Fields
+  with `field-ids`, returning the number of updates."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (let [parts (mapv vec (partition-all app-db/update-partition-size field-ids))]
+    (+ (transduce (map #(t2/update! :model/Field {:canonical_field_id [:in %]} {:canonical_field_id nil})) + 0 parts)
+       (transduce (map #(t2/update! :model/Field {:values_source_field_id [:in %]} {:values_source_field_id nil}))
+                  + 0 parts))))
 
 (mu/defn clear-fk-targets-to-fields!
   "Clear the target, and an FK semantic type, of every ::warehouse-schema.schema/field targeting one of the Fields

@@ -189,6 +189,9 @@
    :model/StoredResult
    :model/StoredResultUse
    :model/SupportAccessGrantLog
+   :model/TableCloseRule
+   :model/TableConformanceGroup
+   :model/TableGroupDeclaration
    :model/TableRemapping
    :model/TaskHistory
    :model/TaskRun

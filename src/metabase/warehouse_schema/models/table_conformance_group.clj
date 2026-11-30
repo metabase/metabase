@@ -7,6 +7,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -35,10 +36,13 @@
   (mdb/update-batched! :model/TableConformanceGroup updates {}))
 
 (mu/defn delete-table-conformance-groups! :- :nil
-  "Delete the TableConformanceGroups with `ids`. The Tables that point to them lose their `conformance_group_id`
-  through the foreign key."
+  "Delete the TableConformanceGroups with `ids`, after clearing the `conformance_group_id` of the Tables that point to
+  them. That column has no foreign key: on MySQL a `SET NULL` into the Table table puts every table that references
+  it in the delete cascade, which goes over the limit of MySQL 9."
   [ids :- [:sequential ms/PositiveInt]]
-  (mdb/delete-batched! :model/TableConformanceGroup ids {}))
+  (t2/with-transaction [_conn]
+    (warehouse-schema.db/clear-conformance-groups-of-tables! ids)
+    (mdb/delete-batched! :model/TableConformanceGroup ids {})))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

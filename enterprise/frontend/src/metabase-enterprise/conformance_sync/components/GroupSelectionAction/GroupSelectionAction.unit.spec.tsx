@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { getRequestBodies } from "__support__/conformance-sync";
 import {
   setupConformanceGroupEndpoint,
   setupCreateConformanceDeclarationEndpoint,
@@ -123,9 +124,9 @@ function getShardPreview({
     ],
     sample_schema: schemas[1] ?? null,
     tables: [
-      { name: "orders", shard_count: 2, same_columns: true },
-      { name: "customers", shard_count: 2, same_columns: true },
-      { name: "audit_log", shard_count: 1, same_columns: false },
+      { name: "orders", same_columns: true },
+      { name: "customers", same_columns: true },
+      { name: "audit_log", same_columns: false },
     ],
   });
 }
@@ -153,10 +154,7 @@ function setup({
   schemaIds = [],
   databaseIds = [],
   declarations = [],
-  groups = createMockListDatabaseConformanceGroupsResponse({
-    groups: [],
-    schema_sets: [],
-  }),
+  groups = createMockListDatabaseConformanceGroupsResponse(),
   preview = getPartitionPreview,
   createResponse = createMockConformanceDeclaration({
     db_id: DB_ID,
@@ -169,10 +167,7 @@ function setup({
   setupListDatabaseConformanceGroupsEndpoint(DB_ID, groups);
   setupListDatabaseConformanceGroupsEndpoint(
     OTHER_DB_ID,
-    createMockListDatabaseConformanceGroupsResponse({
-      groups: [],
-      schema_sets: [],
-    }),
+    createMockListDatabaseConformanceGroupsResponse(),
   );
   setupPreviewConformanceDeclarationEndpoint(preview);
   setupCreateConformanceDeclarationEndpoint(createResponse);
@@ -213,19 +208,28 @@ async function waitForTablesToLoad(tableIds: TableId[]) {
   });
 }
 
-function getPreviewBodies(): unknown[] {
-  return fetchMock.callHistory
-    .calls("conformance-declaration-preview")
-    .map((call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      return body;
-    });
+const getPreviewBodies = () =>
+  getRequestBodies("conformance-declaration-preview");
+const getCreateBody = () =>
+  getRequestBodies("conformance-declaration-create").at(-1);
+
+async function assertNoActionAfterGroupsLoad() {
+  await waitFor(() =>
+    expect(fetchMock.callHistory.called(`conformance-groups-${DB_ID}`)).toBe(
+      true,
+    ),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByTestId("group-selection-action"),
+    ).not.toBeInTheDocument(),
+  );
 }
 
-function getCreateBody(): unknown {
-  const call = fetchMock.callHistory.lastCall("conformance-declaration-create");
-  const body: unknown = JSON.parse(String(call?.options.body));
-  return body;
+async function clickSave(form: HTMLElement, name: string) {
+  const saveButton = within(form).getByRole("button", { name });
+  await waitFor(() => expect(saveButton).toBeEnabled());
+  await userEvent.click(saveButton);
 }
 
 async function openForm(buttonName: string) {
@@ -261,7 +265,6 @@ describe("GroupSelectionAction", () => {
       setup({
         schemaIds: [`${DB_ID}:tenant_acme`, `${DB_ID}:tenant_beta`],
         groups: createMockListDatabaseConformanceGroupsResponse({
-          groups: [],
           schema_sets: [
             createMockConformanceSchemaSet({
               label: "tenant_*",
@@ -271,16 +274,7 @@ describe("GroupSelectionAction", () => {
         }),
       });
 
-      await waitFor(() =>
-        expect(
-          fetchMock.callHistory.called(`conformance-groups-${DB_ID}`),
-        ).toBe(true),
-      );
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("group-selection-action"),
-        ).not.toBeInTheDocument(),
-      );
+      await assertNoActionAfterGroupsLoad();
     });
 
     it("offers to group schemas as shards when one of them is not a shard yet", async () => {
@@ -288,7 +282,6 @@ describe("GroupSelectionAction", () => {
         schemaIds: [`${DB_ID}:tenant_acme`, `${DB_ID}:tenant_new`],
         preview: getShardPreview,
         groups: createMockListDatabaseConformanceGroupsResponse({
-          groups: [],
           schema_sets: [
             createMockConformanceSchemaSet({
               label: "tenant_*",
@@ -323,21 +316,11 @@ describe("GroupSelectionAction", () => {
         tableIds: partitions.map((table) => table.id),
         groups: createMockListDatabaseConformanceGroupsResponse({
           groups: [group],
-          schema_sets: [],
         }),
       });
 
       await waitForTablesToLoad(partitions.map((table) => table.id));
-      await waitFor(() =>
-        expect(
-          fetchMock.callHistory.called(`conformance-groups-${DB_ID}`),
-        ).toBe(true),
-      );
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("group-selection-action"),
-        ).not.toBeInTheDocument(),
-      );
+      await assertNoActionAfterGroupsLoad();
     });
 
     it("offers to group 2 or more schemas of one database as shards", async () => {
@@ -588,11 +571,7 @@ describe("GroupSelectionAction", () => {
       await findMemberNames(form);
       await userEvent.clear(within(form).getByLabelText("Name"));
       await userEvent.type(within(form).getByLabelText("Name"), "Orders");
-      const saveButton = within(form).getByRole("button", {
-        name: "Group tables",
-      });
-      await waitFor(() => expect(saveButton).toBeEnabled());
-      await userEvent.click(saveButton);
+      await clickSave(form, "Group tables");
 
       await waitFor(() => {
         expect(getCreateBody()).toEqual({
@@ -633,11 +612,7 @@ describe("GroupSelectionAction", () => {
 
       const form = await openForm("Group as partitioned table");
       await findMemberNames(form);
-      const saveButton = within(form).getByRole("button", {
-        name: "Group tables",
-      });
-      await waitFor(() => expect(saveButton).toBeEnabled());
-      await userEvent.click(saveButton);
+      await clickSave(form, "Group tables");
 
       expect(
         await within(form).findByText(
@@ -652,11 +627,7 @@ describe("GroupSelectionAction", () => {
 
       const form = await openForm("Group as partitioned table");
       await findMemberNames(form);
-      const saveButton = within(form).getByRole("button", {
-        name: "Group tables",
-      });
-      await waitFor(() => expect(saveButton).toBeEnabled());
-      await userEvent.click(saveButton);
+      await clickSave(form, "Group tables");
 
       expect(
         await within(form).findByText(
@@ -714,11 +685,7 @@ describe("GroupSelectionAction", () => {
 
       const form = await openForm("Group as shards");
       await findMemberNames(form);
-      const saveButton = within(form).getByRole("button", {
-        name: "Group schemas",
-      });
-      await waitFor(() => expect(saveButton).toBeEnabled());
-      await userEvent.click(saveButton);
+      await clickSave(form, "Group schemas");
 
       await waitFor(() => {
         expect(getCreateBody()).toEqual({

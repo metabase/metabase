@@ -15,7 +15,7 @@ import {
   DATA_LAYER_ICONS,
   getDataLayerLabel,
 } from "metabase/metadata/utils/data-layer";
-import { PLUGIN_CONFORMANCE_SYNC } from "metabase/plugins";
+import { PLUGIN_CONFORMANCE_SYNC, getTableGroupKey } from "metabase/plugins";
 import type { SelectionState, TreeTableColumnDef } from "metabase/ui";
 import {
   Box,
@@ -53,7 +53,6 @@ import {
   isTableNode,
 } from "../types";
 import {
-  getTableGroupRowId,
   getTreeMap,
   isGroupNode,
   nodeToTreePath,
@@ -105,15 +104,9 @@ export function TablePickerTreeTable({
     );
   }, [usersData]);
 
-  const loadedDatabaseIds = useMemo(
-    () =>
-      tree.children
-        .filter((database) => database.loaded === true)
-        .map((database) => database.value.databaseId),
-    [tree],
+  const groupEntriesByDatabase = PLUGIN_CONFORMANCE_SYNC.useGroupEntries(
+    tree.children,
   );
-  const groupEntriesByDatabase =
-    PLUGIN_CONFORMANCE_SYNC.useGroupEntries(loadedDatabaseIds);
 
   const treeData = useMemo(
     () => transformToTreeTableFormat(tree, true, groupEntriesByDatabase),
@@ -354,7 +347,7 @@ export function TablePickerTreeTable({
       return null;
     }
     if (path.groupId != null) {
-      return getTableGroupRowId(path.groupId);
+      return getTableGroupKey(path.groupId);
     }
     if (path.tableId != null) {
       return `table:${path.tableId}`;
@@ -404,7 +397,7 @@ export function TablePickerTreeTable({
   const selectedSchemaGroupKey = useMemo(
     () =>
       path.groupId != null
-        ? findSchemaGroupKey(treeData, getTableGroupRowId(path.groupId))
+        ? findSchemaGroupKey(treeData, getTableGroupKey(path.groupId))
         : undefined,
     [treeData, path.groupId],
   );

@@ -627,23 +627,13 @@
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 
-(mu/defn set-conformance-groups! :- :nil
-  "Set the `conformance_group_id` of each Table of `rows`, one statement per group and batch. Publishes no event: the
-  group is sync bookkeeping that no consumer of Table events reads."
+(mu/defn set-conformance-columns! :- :nil
+  "Set the `conformance_group_id` or the `closed_at` of each Table of `rows`, one statement per distinct change and
+  batch. Publishes no event: both are sync bookkeeping that no consumer of Table events reads."
   [rows :- [:sequential [:map {:closed true}
                          [:id                   ::lib.schema.id/table]
-                         [:conformance_group_id [:maybe ms/PositiveInt]]]]]
-  (when (seq rows)
-    (t2/with-transaction [_conn]
-      (run! #(warehouse-schema.db/update-tables! (vec %)) (partition-all mdb/update-partition-size rows))))
-  nil)
-
-(mu/defn set-closed-at! :- :nil
-  "Set the `closed_at` of each Table of `rows`, one statement per distinct value and batch. Publishes no event: like
-  the group, it is sync bookkeeping that no consumer of Table events reads."
-  [rows :- [:sequential [:map {:closed true}
-                         [:id        ::lib.schema.id/table]
-                         [:closed_at [:maybe ms/TemporalInstant]]]]]
+                         [:conformance_group_id {:optional true} [:maybe ms/PositiveInt]]
+                         [:closed_at            {:optional true} [:maybe ms/TemporalInstant]]]]]
   (when (seq rows)
     (t2/with-transaction [_conn]
       (run! #(warehouse-schema.db/update-tables! (vec %)) (partition-all mdb/update-partition-size rows))))

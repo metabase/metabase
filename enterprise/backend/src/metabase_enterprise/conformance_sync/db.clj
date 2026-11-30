@@ -210,6 +210,24 @@
   [table-id :- ::lib.schema.id/table]
   (t2/select-one [:model/Table :id :db_id :name :schema :visibility_type :conformance_group_id] :id table-id))
 
+(mu/defn all-tables-of-conformance-groups :- [:sequential ::warehouse-schema.schema/table]
+  "The Tables of the TableConformanceGroups with `group-ids`, the inactive ones too, in id order."
+  [group-ids :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched #(t2/select :model/Table :conformance_group_id [:in %] {:order-by [[:id :asc]]}) group-ids))
+
+(mu/defn grouped-tables-with-ids
+  "The id, Database id and group id of the Tables with `table-ids` that are in a TableConformanceGroup."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/select-batched #(t2/select [:model/Table :id :db_id :conformance_group_id]
+                                     :id [:in %]
+                                     :conformance_group_id [:not= nil])
+                         table-ids))
+
+(mu/defn field-share-rows
+  "The id, Table id and `is_shared` of the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select [:model/Field :id :table_id :is_shared] :id [:in %]) field-ids))
+
 (mu/defn tables-of-conformance-groups :- [:sequential ::warehouse-schema.schema/table]
   "The active Tables of the TableConformanceGroups with `group-ids`, in id order."
   [group-ids :- [:sequential ms/PositiveInt]]
@@ -350,14 +368,6 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (app-db/select-batched #(t2/select :model/Table :id [:in %]) table-ids))
 
-(mu/defn group-schemas :- [:sequential [:map [:group_id ms/PositiveInt] [:schema [:maybe :string]]]]
-  "The distinct `:group_id` and `:schema` pairs of the active Tables of the TableConformanceGroups with `group-ids`."
-  [group-ids :- [:sequential ms/PositiveInt]]
-  (app-db/select-batched #(t2/query {:select-distinct [[:conformance_group_id :group_id] :schema]
-                                     :from            [(t2/table-name :model/Table)]
-                                     :where           [:and [:in :conformance_group_id %] [:= :active true]]})
-                         group-ids))
-
 (mu/defn open-table-counts :- [:map-of ms/PositiveInt :int]
   "The number of active Tables with no `closed_at` of each of the TableConformanceGroups with `group-ids` that has any,
   by group id."
@@ -394,9 +404,3 @@
                                      :declaration_id [:in %]
                                      {:order-by [[:id :asc]]})
                          declaration-ids))
-
-(mu/defn active-tables-of-schemas :- [:sequential ::warehouse-schema.schema/table]
-  "The active Tables of the Database with `database-id` in the schemas `schemas`."
-  [database-id :- ::lib.schema.id/database
-   schemas     :- [:sequential :string]]
-  (app-db/select-batched #(t2/select :model/Table :db_id database-id :active true :schema [:in %]) schemas))

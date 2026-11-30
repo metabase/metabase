@@ -1,7 +1,9 @@
-import type {
-  ConformanceGroupEntriesByDatabase,
-  ConformanceSchemaGroupEntry,
-  ConformanceTableGroupEntry,
+import {
+  type ConformanceGroupEntriesByDatabase,
+  type ConformanceSchemaGroupEntry,
+  type ConformanceTableGroupEntry,
+  getSchemaGroupKey,
+  getTableGroupKey,
 } from "metabase/plugins";
 import { UNNAMED_SCHEMA_NAME } from "metabase-lib/v1/metadata/utils/schema";
 import type { DatabaseId } from "metabase-types/api";
@@ -226,7 +228,7 @@ function schemaGroupItem(
 ): GroupItem {
   return {
     type: "schema-group",
-    key: `schema-group:${databaseId}:${entry.label}`,
+    key: getSchemaGroupKey(databaseId, entry.label),
     label: entry.label,
     countLabel: entry.countLabel,
     level,
@@ -243,7 +245,7 @@ function tableGroupItem(
 ): GroupItem {
   return {
     type: "table-group",
-    key: `table-group:${entry.groupId}`,
+    key: getTableGroupKey(entry.groupId),
     label: entry.label,
     countLabel: entry.countLabel,
     level,

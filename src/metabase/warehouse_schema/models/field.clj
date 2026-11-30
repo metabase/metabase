@@ -810,6 +810,8 @@
     (let [fields (vec (vals (fields-by-ids (field-ids-and-descendants ids))))]
       (when (seq fields)
         (events/publish-event! :event/field-delete (events/delete-event fields))
+        ;; the pointers of the Member Fields of a Conformance Group have no foreign key
+        (warehouse-schema.db/clear-conformance-pointers-to-fields! (mapv :id fields))
         (run! delete-level! (deepest-first fields)))))
   nil)
 

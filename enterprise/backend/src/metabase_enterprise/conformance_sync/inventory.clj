@@ -15,6 +15,7 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
+   [metabase-enterprise.conformance-sync.core :as conformance]
    [metabase.util :as u])
   (:import
    (java.time LocalDate)
@@ -367,12 +368,6 @@
   (let [s (-> (u/lower-case-en s) (str/replace #"[^a-z0-9]+" "_") (str/replace #"^_+|[_0-9]+$" ""))]
     (subs s 0 (min 30 (count s)))))
 
-(defn- common-prefix [strings]
-  (reduce (fn [prefix s]
-            (subs prefix 0 (count (take-while true? (map = prefix s)))))
-          (first strings)
-          (rest strings)))
-
 (defn- schema-names-text
   "The schema names of one block, with numbered names collapsed. Every name stays recoverable."
   [schemas]
@@ -404,7 +399,7 @@
                           {(first members) {:parent nil}})
               base-used? (some #(= :base (:parent %)) (vals tree))
               [base-name used] (if base-used?
-                                 (let [prefix (slug (common-prefix (mapcat #(:schemas (distinct-schemas %)) members)))]
+                                 (let [prefix (slug (conformance/common-prefix (mapcat #(:schemas (distinct-schemas %)) members)))]
                                    (unique-name used (str "@base" (when (seq prefix) (str "_" prefix)))))
                                  [nil used])
               blocks    (for [i    (sort-by (fn [i] [(or (:depth (tree i)) 0) i]) members)

@@ -125,10 +125,9 @@ export type ConformanceDeclarationPreviewMember =
   | ConformancePartitionPreviewMember
   | ConformanceShardPreviewMember;
 
-/** A table name of a SHARD preview, and in how many of the schemas it has the same columns. */
+/** A table name of a SHARD preview, and whether it has the same columns in each schema. */
 export type ConformanceShardPreviewTable = {
   name: string;
-  shard_count: number;
   same_columns: boolean;
 };
 

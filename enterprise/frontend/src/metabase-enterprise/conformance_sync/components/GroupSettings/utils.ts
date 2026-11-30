@@ -78,7 +78,7 @@ export function getStandsForLabel(group: ConformanceGroupDetails): string {
 }
 
 /** A SHARD group, or a group across schemas without an axis. */
-export function isShardGroup(
+function isShardGroup(
   group: Pick<ConformanceGroupDetails, "axis" | "schema">,
 ): boolean {
   return group.axis === "SHARD" || (group.axis == null && group.schema == null);

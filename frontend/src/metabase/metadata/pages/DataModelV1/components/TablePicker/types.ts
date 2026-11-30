@@ -62,8 +62,6 @@ export type Item = DatabaseItem | SchemaItem | TableItem;
 
 export type ItemType = Item["type"];
 
-export type GroupItemType = "schema-group" | "table-group";
-
 export type FlatItem = LoadingItem | EmptyItem | ExpandedItem | GroupItem;
 
 export type FlatItemType = FlatItem["type"];
@@ -112,7 +110,7 @@ type EmptyItem = {
  * opens the sample table of the group (`value` has the `groupId`).
  */
 export type GroupItem = {
-  type: GroupItemType;
+  type: "schema-group" | "table-group";
   key: string;
   label: string;
   countLabel: string;

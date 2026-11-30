@@ -148,7 +148,7 @@ databaseChangeLog:
               - column:
                   name: conformance_group_id
                   type: int
-                  remarks: The Conformance Group of the Table; NULL for a Table with no group
+                  remarks: The Conformance Group of the Table; NULL for a Table with no group. No foreign key, since on MySQL a SET NULL into this table puts all the tables that reference it in the delete cascade; the code clears it
 
   - changeSet:
       id: cgh3nq
@@ -179,19 +179,6 @@ databaseChangeLog:
                   name: conformance_group_id
 
   - changeSet:
-      id: cgv5la
-      author: salsakran
-      comment: Add FK constraint on metabase_table.conformance_group_id
-      changes:
-        - addForeignKeyConstraint:
-            baseTableName: metabase_table
-            baseColumnNames: conformance_group_id
-            referencedTableName: metabase_table_conformance_group
-            referencedColumnNames: id
-            constraintName: fk_table_conformance_group_id
-            onDelete: SET NULL
-
-  - changeSet:
       id: cgx2we
       author: salsakran
       comment: Add canonical_field_id to metabase_field
@@ -202,7 +189,7 @@ databaseChangeLog:
               - column:
                   name: canonical_field_id
                   type: int
-                  remarks: The Canonical Field a Member Field takes its fingerprint and classification from
+                  remarks: The Canonical Field a Member Field takes its fingerprint and classification from. No foreign key, since on MySQL a SET NULL into this table puts all the tables that reference it in the delete cascade; the code clears it
 
   - changeSet:
       id: cgj8ty
@@ -215,7 +202,7 @@ databaseChangeLog:
               - column:
                   name: values_source_field_id
                   type: int
-                  remarks: The Canonical Field in the same schema whose FieldValues a Member Field shows
+                  remarks: The Field whose FieldValues a Member Field shows. No foreign key, since on MySQL a SET NULL into this table puts all the tables that reference it in the delete cascade; the code clears it
 
   - changeSet:
       id: cgl2xd
@@ -246,19 +233,6 @@ databaseChangeLog:
                   name: canonical_field_id
 
   - changeSet:
-      id: cgb4so
-      author: salsakran
-      comment: Add FK constraint on metabase_field.canonical_field_id
-      changes:
-        - addForeignKeyConstraint:
-            baseTableName: metabase_field
-            baseColumnNames: canonical_field_id
-            referencedTableName: metabase_field
-            referencedColumnNames: id
-            constraintName: fk_field_canonical_field_id
-            onDelete: SET NULL
-
-  - changeSet:
       id: cgd9ri
       author: salsakran
       comment: Add index on metabase_field(values_source_field_id)
@@ -269,19 +243,6 @@ databaseChangeLog:
             columns:
               - column:
                   name: values_source_field_id
-
-  - changeSet:
-      id: cgf6pm
-      author: salsakran
-      comment: Add FK constraint on metabase_field.values_source_field_id
-      changes:
-        - addForeignKeyConstraint:
-            baseTableName: metabase_field
-            baseColumnNames: values_source_field_id
-            referencedTableName: metabase_field
-            referencedColumnNames: id
-            constraintName: fk_field_values_source_field_id
-            onDelete: SET NULL
 
   - changeSet:
       id: cgs4ax
@@ -332,7 +293,7 @@ databaseChangeLog:
               - column:
                   name: db_id
                   type: int
-                  remarks: The Database of the rule
+                  remarks: The Database of the rule. No foreign key, since MySQL limits the tables in the delete cascade of a Database; the delete of a Database deletes its rules
                   constraints:
                     nullable: false
               - column:
@@ -384,19 +345,6 @@ databaseChangeLog:
                   name: name_template
 
   - changeSet:
-      id: ct6mw9
-      author: salsakran
-      comment: Add FK constraint on metabase_table_close_rule.db_id
-      changes:
-        - addForeignKeyConstraint:
-            baseTableName: metabase_table_close_rule
-            baseColumnNames: db_id
-            referencedTableName: metabase_database
-            referencedColumnNames: id
-            constraintName: fk_table_close_rule_db_id
-            onDelete: CASCADE
-
-  - changeSet:
       id: ct2zp5
       author: salsakran
       comment: Add closed_at to metabase_table
@@ -429,7 +377,7 @@ databaseChangeLog:
               - column:
                   name: db_id
                   type: int
-                  remarks: The Database of the declaration
+                  remarks: The Database of the declaration. No foreign key, since MySQL limits the tables in the delete cascade of a Database; the delete of a Database deletes its declarations
                   constraints:
                     nullable: false
               - column:
@@ -503,19 +451,6 @@ databaseChangeLog:
             columns:
               - column:
                   name: db_id
-
-  - changeSet:
-      id: gd7fdb
-      author: salsakran
-      comment: Add FK constraint on metabase_table_group_declaration.db_id
-      changes:
-        - addForeignKeyConstraint:
-            baseTableName: metabase_table_group_declaration
-            baseColumnNames: db_id
-            referencedTableName: metabase_database
-            referencedColumnNames: id
-            constraintName: fk_table_group_declaration_db_id
-            onDelete: CASCADE
 
   - changeSet:
       id: gd7ist
@@ -604,3 +539,61 @@ databaseChangeLog:
             referencedColumnNames: id
             constraintName: fk_table_conformance_group_declaration_id
             onDelete: SET NULL
+
+  - changeSet:
+      id: gw3tv1
+      author: salsakran
+      comment: Drop v_worktree_table, which the next changeset makes again with the new columns of metabase_table
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/table/v1/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: gw3tv2
+      author: salsakran
+      comment: Add v_worktree_table again, with closed_at, conformance_group_id and is_customized of metabase_table
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+
+  - changeSet:
+      id: gw3fv1
+      author: salsakran
+      comment: Drop v_worktree_field, which the next changeset makes again with the new columns of metabase_field
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+      rollback:
+        - sqlFile:
+            dbms: postgresql,h2
+            path: ../worktree_views/field/v1/worktree_field_postgres_h2.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../worktree_views/field/v1/worktree_field.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: gw3fv2
+      author: salsakran
+      comment: Add v_worktree_field again, with canonical_field_id, is_customized, is_shared and values_source_field_id of metabase_field
+      changes:
+        - sqlFile:
+            dbms: postgresql,h2
+            path: ../worktree_views/field/v2/worktree_field_postgres_h2.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { t } from "ttag";
 
 import { PLUGIN_CONFORMANCE_SYNC } from "metabase/plugins";
@@ -19,17 +19,9 @@ export function Tree({ path, onChange }: Props) {
   const { databaseId, schemaName } = path;
   const { isExpanded, toggle } = useExpandedState(path);
   const { tree, reload } = useTableLoader(path);
-  const loadedDatabaseIds = useMemo(
-    () =>
-      tree.children.flatMap((node) =>
-        node.type === "database" && node.loaded === true
-          ? [node.value.databaseId]
-          : [],
-      ),
-    [tree],
+  const groupEntriesByDatabase = PLUGIN_CONFORMANCE_SYNC.useGroupEntries(
+    tree.children,
   );
-  const groupEntriesByDatabase =
-    PLUGIN_CONFORMANCE_SYNC.useGroupEntries(loadedDatabaseIds);
 
   const items = flatten(tree, {
     isExpanded,

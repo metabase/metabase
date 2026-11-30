@@ -12,6 +12,8 @@ import type {
   PreviewConformanceDeclarationRequest,
 } from "metabase-types/api";
 
+type MockErrorResponse = { status: number; body?: unknown };
+
 export function setupListDatabaseConformanceGroupsEndpoint(
   databaseId: DatabaseId,
   response: ListDatabaseConformanceGroupsResponse,
@@ -31,7 +33,7 @@ export function setupConformanceGroupEndpoint(group: ConformanceGroupDetails) {
 
 export function setupUpdateConformanceCloseRuleEndpoint(
   groupId: ConformanceGroupId,
-  response: ConformanceGroup | { status: number; body?: unknown },
+  response: ConformanceGroup | MockErrorResponse,
 ) {
   fetchMock.put(
     `path:/api/ee/conformance-sync/group/${groupId}/close-rule`,
@@ -39,8 +41,6 @@ export function setupUpdateConformanceCloseRuleEndpoint(
     { name: `conformance-close-rule-${groupId}` },
   );
 }
-
-type MockErrorResponse = { status: number; body?: unknown };
 
 export function setupListConformanceDeclarationsEndpoint(
   databaseId: DatabaseId,

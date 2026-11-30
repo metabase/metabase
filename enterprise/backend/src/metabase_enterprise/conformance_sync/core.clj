@@ -42,6 +42,8 @@
 
   The first part of this namespace is pure. [[sync-conformance-groups!]] and [[attach-table!]] write the result."
   (:require
+   [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.string :as str]
    [metabase-enterprise.conformance-sync.db :as conformance-sync.db]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -55,8 +57,6 @@
    [metabase.warehouse-schema.models.table-conformance-group :as table-conformance-group]
    [toucan2.realize :as t2.realize])
   (:import
-   (java.nio.charset StandardCharsets)
-   (java.security MessageDigest)
    (java.time DateTimeException LocalDate OffsetDateTime YearMonth ZoneOffset)
    (java.util.regex Pattern)))
 
@@ -68,22 +68,29 @@
 
 (defn- sha-256-hex
   "The lower-case hex SHA-256 digest of the string `s`."
-  ^String [^String s]
-  (let [digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8))]
-    (apply str (map #(format "%02x" %) digest))))
+  [^String s]
+  (codecs/bytes->hex (buddy-hash/sha256 s)))
 
-(defn field-paths
-  "A map from Field id to lower-case path for `fields`, the active Fields of one Table. The path of a nested Field is
-  the names of its parents and its own name joined with `.`."
+(defn cased-field-paths
+  "A map from Field id to path for `fields`, the active Fields of one Table. The path of a nested Field is the names
+  of its parents and its own name joined with `.`."
   [fields]
   (let [id->field (u/index-by :id fields)
         path      (fn path [{:keys [parent_id] field-name :name}]
-                    (let [parent    (some-> parent_id id->field)
-                          leaf-name (u/lower-case-en (str field-name))]
-                      (if parent
-                        (str (path parent) "." leaf-name)
-                        leaf-name)))]
+                    (let [parent (some-> parent_id id->field)]
+                      (if parent (str (path parent) "." field-name) (str field-name))))]
     (into {} (map (juxt :id path)) fields)))
+
+(defn field-paths
+  "[[cased-field-paths]] in lower case."
+  [fields]
+  (update-vals (cased-field-paths fields) u/lower-case-en))
+
+(defn- path->field
+  "A map from path to Field for `fields`, the active Fields of one Table; see [[field-paths]]."
+  [fields]
+  (let [paths (field-paths fields)]
+    (into {} (map (juxt (comp paths :id) identity)) fields)))
 
 (defn col-sig
   "The Field Signature of a Table with the active `fields`, each a map with `:id`, `:name`, `:base_type` and
@@ -103,11 +110,13 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (def ^:private masks
-  "The regex masks of [[mask-name]], applied in this order. A hex token must contain a digit and must not touch
-  another letter or digit, so that a word such as `feedback` or `decade` is not a hex token."
-  [[#"\d{4}[-_]\d{2}[-_]\d{2}|(?:19|20)\d{6}"                              "{DATE}"]
-   [#"\d{4}[-_](?:0[1-9]|1[0-2])(?=$|[^0-9])"                              "{YYYY_MM}"]
-   [#"(?<![0-9A-Za-z])(?=[a-fA-F]*\d)[0-9a-fA-F]{8,}(?![0-9A-Za-z])"       "{HEX}"]])
+  "The regex masks of [[mask-name]], applied in this order. A date with no delimiters is 8 digits that no other digit
+  touches, with a month and a day that exist, so that a number such as `20000001` or `120260101` stays a number. A
+  hex token must contain a digit and a letter and must not touch another letter or digit, so that a word such as
+  `feedback` or `decade` and a number such as `10000000` are not hex tokens."
+  [[#"\d{4}[-_]\d{2}[-_]\d{2}|(?<!\d)(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)" "{DATE}"]
+   [#"\d{4}[-_](?:0[1-9]|1[0-2])(?=$|[^0-9])"                                                    "{YYYY_MM}"]
+   [#"(?<![0-9A-Za-z])(?=[a-fA-F]*\d)(?=\d*[a-fA-F])[0-9a-fA-F]{8,}(?![0-9A-Za-z])"              "{HEX}"]])
 
 (defn- mask-name
   "`table-name` with its dates, year-months and hex strings replaced by placeholders."
@@ -151,11 +160,6 @@
                            (group-by shape (vals name->tokens)))]
     (update-vals name->tokens tokens->tmpl)))
 
-(defn extract-name-template
-  "The Name Template of `table-name` among `table-names`, the names of the active Tables with its Field Signature."
-  [table-name table-names]
-  (get (name-templates (conj (set table-names) table-name)) table-name))
-
 (defn template-matches?
   "True if `table-name` fits the Name Template `template`: the same tokens, with digits in a `{NUM}` position."
   [template table-name]
@@ -175,18 +179,17 @@
 
 (def ^:private parameter-regexes
   "For each ordered parameter, the regex of its value in a Table name, as [[masks]] and [[tokenize]] find it."
-  {"DATE"    "(\\d{4}[-_]\\d{2}[-_]\\d{2}|(?:19|20)\\d{6})"
+  {"DATE"    "(\\d{4}[-_]\\d{2}[-_]\\d{2}|(?:19|20)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01]))"
    "YYYY_MM" "(\\d{4}[-_](?:0[1-9]|1[0-2]))"
    "NUM"     "(\\d+)"})
+
+(declare pattern-key-kind pattern-regex)
 
 (defn ordered-parameter
   "The ordered parameter of the Name Template `template`, `\"DATE\"`, `\"YYYY_MM\"` or `\"NUM\"`, when it has exactly one
   placeholder and that placeholder is `{DATE}`, `{YYYY_MM}` or `{NUM}`; else nil, and no close rule applies to it."
   [template]
-  (let [placeholders (re-seq #"\{([A-Z_]+)\}" (str template))]
-    (when (and (= 1 (count placeholders))
-               (contains? parameter-regexes (second (first placeholders))))
-      (second (first placeholders)))))
+  (#{"DATE" "YYYY_MM" "NUM"} (pattern-key-kind template)))
 
 (defn parameter-value
   "The value of the ordered parameter of `template` in `table-name`: a `java.time.LocalDate` for `{DATE}`, a
@@ -194,15 +197,14 @@
   name does not fit it, or the date is not a real date."
   [template table-name]
   (when-let [kind (ordered-parameter template)]
-    (let [[before after] (str/split template #"\{[A-Z_]+\}" 2)
-          regex          (re-pattern (str (Pattern/quote (str before)) (parameter-regexes kind) (Pattern/quote (str after))))]
+    (let [regex (pattern-regex "PARTITION" template)]
       (when-let [[_ value] (re-matches regex table-name)]
         (let [digits (str/replace value #"[-_]" "")
-              part   (fn [from to] (int (parse-long (subs digits from to))))]
+              part   (fn [from to] (parse-long (subs digits from to)))]
           (try
             (case kind
-              "DATE"    (LocalDate/of (part 0 4) (part 4 6) (part 6 8))
-              "YYYY_MM" (YearMonth/of (part 0 4) (part 4 6))
+              "DATE"    (LocalDate/of (int (part 0 4)) (int (part 4 6)) (int (part 6 8)))
+              "YYYY_MM" (YearMonth/of (int (part 0 4)) (int (part 4 6)))
               "NUM"     (biginteger digits))
             (catch DateTimeException _
               nil)))))))
@@ -226,8 +228,9 @@
   - `LOOKBACK`: the Tables whose date is on or after `today` minus `value` days, for `{DATE}`, or whose month is on or
     after the month of `today` minus `value` months, for `{YYYY_MM}`.
 
-  A Table whose name gives no parameter value stays open. All Tables are open when `rule` is nil or cannot apply to
-  `template`; see [[valid-close-rule?]]."
+  A Table whose name gives no parameter value stays open. When `LOOKBACK` leaves no Table open, the Tables with the
+  largest parameter value stay open, so that sync has a Table to sample. All Tables are open when `rule` is nil or
+  cannot apply to `template`; see [[valid-close-rule?]]."
   [rule template tables ^LocalDate today]
   (let [kind      (ordered-parameter template)
         id->value (into {} (map (juxt :id #(parameter-value template (:name %)))) tables)]
@@ -240,9 +243,11 @@
                                               "DATE"    (.minusDays today (long (:value rule)))
                                               "YYYY_MM" (.minusMonths (YearMonth/from today) (long (:value rule))))]
                                  (fn [value] (not (neg? (compare value cutoff))))))]
-        (into #{}
-              (keep (fn [[id value]] (when (or (nil? value) (open? value)) id)))
-              id->value)))))
+        (or (not-empty (into #{}
+                             (keep (fn [[id value]] (when (or (nil? value) (open? value)) id)))
+                             id->value))
+            (let [newest (first (sort #(compare %2 %1) (keep val id->value)))]
+              (into #{} (keep (fn [[id value]] (when (= newest value) id))) id->value)))))))
 
 (defn- closed-ids-fn
   "The function of a Name Template and the Tables of one `PARTITION` group that gives the ids of those Tables to close,
@@ -395,6 +400,19 @@
   [declaration-id schema-scope schema-name name-template sig]
   (sha-256-hex (str/join "\u0000" ["declaration" (str declaration-id) schema-scope (str schema-name) name-template sig])))
 
+(defn- group-row
+  "The columns of an `INTRA_SCHEMA` group with the `group_key` `k` of the Tables `members` of the schema
+  `schema-name`, without its Canonical Table."
+  [k schema-name template sig members declaration-id]
+  {:group_key      k
+   :schema_scope   intra-schema
+   :schema_name    schema-name
+   :name_template  template
+   :col_sig        sig
+   :member_count   (count members)
+   :axis           partition-axis
+   :declaration_id declaration-id})
+
 (defn- elect
   "The Canonical Table among `candidates`, which are in the order of preference. Prefers a visible, open candidate
   (one with no `:closed?`), then a visible one, then any. Among the candidates of one preference, the stored Canonical
@@ -424,11 +442,16 @@
   Template `template`, two or more. `closed-ids` gives the ids of the Tables of one `PARTITION` group to close.
 
   For the Tables of a `SHARD` declaration, `opts` holds its `:declaration-id`, which every group of the cluster carries,
-  and its `:sample-schema`, whose Table is the Canonical Table of the `SHARD` group when it can be."
-  [sig template tables key->stored-canonical closed-ids {:keys [declaration-id sample-schema]}]
-  (let [closed         (into #{}
+  and its `:sample-schema`, whose Table is the Canonical Table of the `SHARD` group when it can be. `opts` also holds
+  `:partitions`, a map from `[template schema]` to all the Tables with that Name Template in that schema, whatever
+  their Field Signature: a close rule counts them all, so that `LAST_N` keeps N Tables open after a column change."
+  [sig template tables key->stored-canonical closed-ids {:keys [declaration-id sample-schema partitions]}]
+  (let [in-cluster?    (into #{} (map :id) tables)
+        closed         (into #{}
                              (comp (filter (comp next val))
-                                   (mapcat (fn [[_ schema-tables]] (closed-ids template schema-tables))))
+                                   (mapcat (fn [[schema schema-tables]]
+                                             (closed-ids template (get partitions [template schema] schema-tables))))
+                                   (filter in-cluster?))
                              (group-by :schema tables))
         tables         (map #(cond-> % (closed (:id %)) (assoc :closed? true)) tables)
         schema->tables (group-by :schema tables)
@@ -436,16 +459,9 @@
                              (keep (fn [[schema schema-tables]]
                                      (when (next schema-tables)
                                        (let [k (group-key intra-schema schema template sig)]
-                                         [schema {:group_key          k
-                                                  :schema_scope       intra-schema
-                                                  :schema_name        schema
-                                                  :name_template      template
-                                                  :col_sig            sig
-                                                  :member_count       (count schema-tables)
-                                                  :axis               partition-axis
-                                                  :declaration_id     declaration-id
-                                                  :canonical          (elect (sort compare-name-desc schema-tables)
-                                                                             (key->stored-canonical k))}]))))
+                                         [schema (assoc (group-row k schema template sig schema-tables declaration-id)
+                                                        :canonical (elect (sort compare-name-desc schema-tables)
+                                                                          (key->stored-canonical k)))]))))
                              schema->tables)
         cross?         (next schema->tables)
         cross-key      (if declaration-id
@@ -464,15 +480,10 @@
                                            (assoc :canonical_table_id (:id (:canonical group)))
                                            (dissoc :canonical)))
                            (vals intra))
-               cross? (conj {:group_key          cross-key
-                             :schema_scope       cross-schema
-                             :schema_name        nil
-                             :name_template      template
-                             :col_sig            sig
-                             :member_count       (count tables)
-                             :axis               shard-axis
-                             :declaration_id     declaration-id
-                             :canonical_table_id (:id global)}))
+               cross? (conj (assoc (group-row cross-key nil template sig tables declaration-id)
+                                   :schema_scope       cross-schema
+                                   :axis               shard-axis
+                                   :canonical_table_id (:id global))))
      :tables (into {}
                    (map (fn [{:keys [id schema]}]
                           (let [canonical (get-in intra [schema :canonical])
@@ -487,15 +498,23 @@
                                  :shared-table (when cross? (:id global))}])))
                    tables)}))
 
+(def ^:private max-name-template-length
+  "The length of the `name_template` column of a TableConformanceGroup."
+  254)
+
 (defn- automatic-plans
   "The plans of [[cluster-plan]] for `tables`: the clusters of the Tables with the same Field Signature and Name
   Template, two or more. `opts` goes to [[cluster-plan]]."
   [tables key->stored-canonical closed-ids opts]
-  (for [[sig sig-tables]   (sort-by key (group-by :sig (filter :sig tables)))
-        :let               [templates (name-templates (map :name sig-tables))]
-        [template cluster] (sort-by key (group-by (comp templates :name) sig-tables))
-        :when              (next cluster)]
-    (cluster-plan sig template (sort-by :id cluster) key->stored-canonical closed-ids opts)))
+  (let [sig->tables    (group-by :sig (filter :sig tables))
+        sig->templates (update-vals sig->tables #(name-templates (map :name %)))
+        template-of    (fn [{:keys [sig] table-name :name}] (get-in sig->templates [sig table-name]))
+        opts           (assoc opts :partitions (group-by (juxt template-of :schema) (mapcat val sig->tables)))]
+    (for [[sig sig-tables]   (sort-by key sig->tables)
+          [template cluster] (sort-by key (group-by template-of sig-tables))
+          ;; a Name Template can be longer than a Table name; one that does not fit its column makes no group
+          :when              (and (next cluster) (<= (count template) max-name-template-length))]
+      (cluster-plan sig template (sort-by :id cluster) key->stored-canonical closed-ids opts))))
 
 (defn- partition-claim
   "The Tables among `tables` that the `PARTITION` declaration `declaration` names: its members, and, when `auto_add`
@@ -580,15 +599,7 @@
             members   (map #(cond-> % (closed (:id %)) (assoc :closed? true)) members)
             canonical (:id (elect (sort compare-name-desc members) (or (:id sample) (key->stored-canonical k))))]
         {:closed closed
-         :groups [{:group_key          k
-                   :schema_scope       intra-schema
-                   :schema_name        schema_name
-                   :name_template      template
-                   :col_sig            sig
-                   :member_count       (count members)
-                   :axis               partition-axis
-                   :declaration_id     id
-                   :canonical_table_id canonical}]
+         :groups [(assoc (group-row k schema_name template sig members id) :canonical_table_id canonical)]
          :tables (into {}
                        (map (fn [{table-id :id}]
                               (let [source (when (not= table-id canonical) canonical)]
@@ -767,17 +778,12 @@
         targets     (into #{} (mapcat (comp (juxt :fp-table :values-table :shared-table) table-plan)) table-ids)
         id->fields  (group-by :table_id (conformance-sync.db/conformance-fields-of-tables
                                          (vec (disj (into targets table-ids) nil))))
-        path->id    (fn [table-id]
-                      (when table-id
-                        (let [fields (id->fields table-id)
-                              paths  (field-paths fields)]
-                          (into {} (map (fn [{:keys [id]}] [(paths id) id])) fields))))
+        path->id    (fn [table-id] (update-vals (path->field (id->fields table-id)) :id))
         ;; the marks are read from the Canonical Table of the `SHARD` group: a Table that joins the group takes them
         path->shared (fn [table-id]
-                       (when table-id
-                         (let [fields (id->fields table-id)
-                               paths  (field-paths fields)]
-                           (into {} (keep (fn [{:keys [id is_shared]}] (when is_shared [(paths id) id]))) fields))))]
+                       (into {}
+                             (keep (fn [[path {:keys [id is_shared]}]] (when is_shared [path id])))
+                             (path->field (id->fields table-id))))]
     (apply merge-with into
            {:rows [] :fingerprints [] :values [] :presentation []}
            (for [table-id table-ids
@@ -847,7 +853,7 @@
                              (and (closed id) (nil? closed_at))       {:id id :closed_at now}
                              (and (not (closed id)) (some? closed_at)) {:id id :closed_at nil})))
                    tables)]
-    (table/set-closed-at! rows)
+    (table/set-conformance-columns! rows)
     (count rows)))
 
 (defenterprise sync-conformance-groups!
@@ -897,7 +903,7 @@
                                            :id->stored-group (u/index-by :id stored)
                                            :plan             plan}
                                           affected)]
-    (table/set-conformance-groups! table-rows)
+    (table/set-conformance-columns! table-rows)
     (let [deleted (delete-stale-groups! stored (:groups plan))
           closed  (set-closed-at! tables (:closed plan))]
       (log/debugf "Conformance groups of Database %d: %d groups, %d deleted, %d Tables and %d Fields changed, %d Tables closed or opened"
@@ -954,9 +960,7 @@
       false
       (let [intra?       (= intra-schema (:schema_scope group))
             paths        (field-paths fields)
-            canonical    (conformance-sync.db/conformance-fields-of-tables [(:canonical_table_id group)])
-            canon-paths  (field-paths canonical)
-            path->canon  (into {} (map (fn [canon] [(canon-paths (:id canon)) canon])) canonical)
+            path->canon  (path->field (conformance-sync.db/conformance-fields-of-tables [(:canonical_table_id group)]))
             rows         (for [{:keys [id]} fields
                                :let         [canon (path->canon (paths id))]
                                :when        canon]
@@ -974,7 +978,7 @@
         (field/set-conformance-pointers! (vec rows))
         (share-presentation! (into [] (comp (filter :is_shared) (map (juxt :id :values_source_field_id))) rows)
                              sync/presentation-columns)
-        (table/set-conformance-groups! [{:id table-id :conformance_group_id (:id group)}])
+        (table/set-conformance-columns! [{:id table-id :conformance_group_id (:id group)}])
         (table-conformance-group/update-table-conformance-groups!
          [{:id (:id group) :member_count (inc (:member_count group))}])
         (propagate-field-classification! (conformance-sync.db/classification-to-propagate-for-tables [table-id]))
@@ -1080,9 +1084,8 @@
     (when group
       (let [tables      (conformance-sync.db/tables-of-conformance-groups (into [] (comp (filter same?) (map :id)) groups))
             id->fields  (group-by :table_id (conformance-sync.db/conformance-fields-of-tables (mapv :id tables)))
-            path-of     (fn [table-id] (field-paths (id->fields table-id)))
-            path        (get (path-of (:table_id field)) (:id field))
-            field-at    (fn [table-id] (some (fn [[id p]] (when (= p path) id)) (path-of table-id)))
+            path        (get (field-paths (id->fields (:table_id field))) (:id field))
+            field-at    (fn [table-id] (:id (get (path->field (id->fields table-id)) path)))
             canonical   (field-at (:canonical_table_id group))]
         (when (and path canonical)
           {:group              group
@@ -1113,6 +1116,7 @@
           id->field     (u/index-by :id fields)
           table->fields (group-by :table_id fields)
           path-of       (memoize (fn [table-id] (field-paths (table->fields table-id))))
+          at-path       (memoize (fn [table-id] (path->field (table->fields table-id))))
           id->table     (u/index-by :id tables)
           ;; the Field with the path of `field` in the Canonical Table of the `INTRA_SCHEMA` group of its Table
           intra-source  (fn [{:keys [id table_id]}]
@@ -1122,7 +1126,7 @@
                             (when (and (= intra-schema schema_scope)
                                        canonical_table_id
                                        (not= canonical_table_id table_id))
-                              (some (fn [[source-id p]] (when (= p path) source-id)) (path-of canonical_table_id)))))]
+                              (:id (get (at-path canonical_table_id) path)))))]
       (field/set-conformance-pointers!
        (mapv (fn [id] {:id id :is_shared false :values_source_field_id (intra-source (id->field id))})
              field-ids))))

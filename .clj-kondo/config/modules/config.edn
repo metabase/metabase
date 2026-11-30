@@ -3719,6 +3719,8 @@
                     :model/Card
                     :model/Field
                     :model/Table
+                    :model/TableCloseRule
+                    :model/TableGroupDeclaration
                     :model/Transform
                     :model/WorkspaceDatabase}}
 

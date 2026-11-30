@@ -10,7 +10,7 @@ import type {
 
 import type { MemberKey } from "../GroupingModal/utils";
 
-export type GroupingTarget = {
+type GroupingTarget = {
   kind: ConformanceDeclarationKind;
   databaseId: DatabaseId;
   /** Table ids as strings for a partitioned table, schema names for shards. */

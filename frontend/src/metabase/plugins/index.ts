@@ -160,6 +160,8 @@ export {
 } from "./oss/snippets";
 export {
   PLUGIN_CONFORMANCE_SYNC,
+  getSchemaGroupKey,
+  getTableGroupKey,
   type ConformanceClosedTableIconProps,
   type ConformanceFieldNoteProps,
   type ConformanceGroupEntriesByDatabase,
@@ -168,6 +170,7 @@ export {
   type ConformanceSchemaGroupEntry,
   type ConformanceTableGroupEntry,
   type ConformanceTableNoteProps,
+  type ConformanceTreeDatabase,
   type DatabaseConformanceGroupEntries,
   type SharedFieldSettingProps,
 } from "./oss/conformance-sync";

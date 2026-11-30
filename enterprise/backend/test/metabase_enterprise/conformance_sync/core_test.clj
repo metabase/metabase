@@ -1,9 +1,9 @@
 (ns metabase-enterprise.conformance-sync.core-test
   (:require
-   [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.conformance-sync.core :as conformance]
+   [metabase-enterprise.conformance-sync.test-util :as tu]
    [metabase.driver.util :as driver.u]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sync.analyze :as analyze]
@@ -12,7 +12,6 @@
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
-   [metabase.test.data.one-off-dbs :as one-off-dbs]
    [metabase.warehouse-schema.models.table-close-rule :as table-close-rule]
    [toucan2.core :as t2]))
 
@@ -49,7 +48,7 @@
 
 (deftest name-template-test
   (testing "dates, year-months and hex strings are masked for a single name"
-    (are [table-name template] (= template (conformance/extract-name-template table-name []))
+    (are [table-name template] (= template (get (conformance/name-templates [table-name]) table-name))
       "events_2026_01_01"                             "events_{DATE}"
       "events_2026-01-01"                             "events_{DATE}"
       "events_20260101"                               "events_{DATE}"
@@ -75,6 +74,14 @@
     (is (conformance/template-matches? "shard_{NUM}" "shard_21"))
     (is (not (conformance/template-matches? "shard_{NUM}" "shard_x")))
     (is (not (conformance/template-matches? "events_{DATE}" "orders_2026_12_31")))))
+
+(deftest name-template-long-number-test
+  (testing "a numbered sequence keeps one {NUM} template past 7 digits"
+    (is (= {"batch_9999999" "batch_{NUM}" "batch_10000000" "batch_{NUM}"}
+           (conformance/name-templates ["batch_9999999" "batch_10000000"]))))
+  (testing "8-digit numbers that are not dates have an ordered parameter"
+    (let [templates (conformance/name-templates ["batch_20000001" "batch_20000002"])]
+      (is (= "NUM" (conformance/ordered-parameter (templates "batch_20000001")))))))
 
 (defn- plan
   "[[conformance/plan-groups]] of Tables given as `[id schema name sig]`, all visible."
@@ -144,26 +151,13 @@
 ;;; |                                               Integration tests                                                |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defmacro ^:private with-blank-db
-  "Run `body` with the `:conformance-sync` feature, against a blank one-off H2 database."
-  [& body]
-  `(mt/with-premium-features #{:conformance-sync}
-     (one-off-dbs/with-blank-db
-       ~@body)))
-
-(defn- exec!
-  "Run the SQL `statements` against the one-off H2 database."
-  [& statements]
-  (doseq [statement statements]
-    (jdbc/execute! one-off-dbs/*conn* [statement])))
-
 (defn- create-shard!
   "Create the Table `table-name` (`id`, `name`, `category`) with one row for each of `categories`."
   [table-name & categories]
-  (exec! (format "CREATE TABLE %s (\"id\" INTEGER, \"name\" VARCHAR, \"category\" VARCHAR);" table-name))
+  (tu/exec! (format "CREATE TABLE %s (\"id\" INTEGER, \"name\" VARCHAR, \"category\" VARCHAR);" table-name))
   (doseq [[i category] (map-indexed vector categories)]
-    (exec! (format "INSERT INTO %s (\"id\", \"name\", \"category\") VALUES (%d, 'name %d', '%s');"
-                   table-name i i category))))
+    (tu/exec! (format "INSERT INTO %s (\"id\", \"name\", \"category\") VALUES (%d, 'name %d', '%s');"
+                      table-name i i category))))
 
 (defn- warehouse-queries
   "Call `thunk` and return the native queries that the query processor ran against the warehouse."
@@ -176,23 +170,11 @@
       (thunk))
     @queries))
 
-(defn- table-id [schema table-name]
-  (t2/select-one-pk :model/Table :db_id (mt/id) :schema schema :name table-name))
-
-(defn- field [schema table-name field-name]
-  (t2/select-one :model/Field :table_id (table-id schema table-name) :name field-name))
-
-(defn- field-values [field-id]
-  (:values (t2/select-one :model/FieldValues :field_id field-id :type :full)))
-
-(defn- api-values [field-id]
-  (:values (mt/user-http-request :crowberto :get 200 (format "field/%d/values" field-id))))
-
 (defn- shard-name [n]
   (format "\"shard_%02d\"" n))
 
 (deftest fingerprint-reduction-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n (range 1 21)]
       (create-shard! (shard-name n) "a" "b"))
     (let [queries (warehouse-queries #(sync/sync-database! (mt/id)))]
@@ -204,10 +186,10 @@
                   :schema_name        "PUBLIC"
                   :name_template      "shard_{NUM}"
                   :member_count       20
-                  :canonical_table_id (table-id "PUBLIC" "shard_20")}]
+                  :canonical_table_id (tu/table-id "PUBLIC" "shard_20")}]
                 (t2/select :model/TableConformanceGroup :db_id (mt/id)))))
-      (let [canonical (field "PUBLIC" "shard_20" "category")
-            member    (field "PUBLIC" "shard_01" "category")]
+      (let [canonical (tu/field "PUBLIC" "shard_20" "category")
+            member    (tu/field "PUBLIC" "shard_01" "category")]
         (testing "the Member Field stores no fingerprint and points to the Canonical Field"
           (is (some? (:fingerprint canonical)))
           (is (=? {:fingerprint            nil
@@ -227,19 +209,19 @@
         (testing "a second sync changes nothing and runs no query"
           (is (= [] (warehouse-queries #(do (sync-metadata/sync-db-metadata! (mt/id))
                                             (analyze/analyze-db! (mt/id))))))
-          (is (= (:id canonical) (:canonical_field_id (field "PUBLIC" "shard_01" "category")))))))))
+          (is (= (:id canonical) (:canonical_field_id (tu/field "PUBLIC" "shard_01" "category")))))))))
 
 (deftest tenant-isolation-security-test
-  (with-blank-db
-    (exec! "CREATE SCHEMA \"tenant_a\";"
-           "CREATE SCHEMA \"tenant_b\";"
-           "CREATE TABLE \"tenant_a\".\"customers\" (\"id\" INTEGER, \"name\" VARCHAR);"
-           "CREATE TABLE \"tenant_b\".\"customers\" (\"id\" INTEGER, \"name\" VARCHAR);"
-           "INSERT INTO \"tenant_a\".\"customers\" (\"id\", \"name\") VALUES (1, 'AliceCorp');"
-           "INSERT INTO \"tenant_b\".\"customers\" (\"id\", \"name\") VALUES (1, 'BobCorp');")
+  (tu/with-blank-db
+    (tu/exec! "CREATE SCHEMA \"tenant_a\";"
+              "CREATE SCHEMA \"tenant_b\";"
+              "CREATE TABLE \"tenant_a\".\"customers\" (\"id\" INTEGER, \"name\" VARCHAR);"
+              "CREATE TABLE \"tenant_b\".\"customers\" (\"id\" INTEGER, \"name\" VARCHAR);"
+              "INSERT INTO \"tenant_a\".\"customers\" (\"id\", \"name\") VALUES (1, 'AliceCorp');"
+              "INSERT INTO \"tenant_b\".\"customers\" (\"id\", \"name\") VALUES (1, 'BobCorp');")
     (let [queries (warehouse-queries #(sync/sync-database! (mt/id)))
-          field-a (field "tenant_a" "customers" "name")
-          field-b (field "tenant_b" "customers" "name")]
+          field-a (tu/field "tenant_a" "customers" "name")
+          field-b (tu/field "tenant_b" "customers" "name")]
       (testing "the fingerprint is queried once for the two tenants"
         (is (= 1 (count queries))))
       (testing "the two Tables are one CROSS_SCHEMA group"
@@ -250,67 +232,67 @@
       (testing "FieldValues are not shared across schemas"
         (is (nil? (:values_source_field_id field-a)))
         (is (nil? (:values_source_field_id field-b)))
-        (is (= [["AliceCorp"]] (api-values (:id field-a))))
-        (is (= [["BobCorp"]] (api-values (:id field-b))))
+        (is (= [["AliceCorp"]] (tu/api-values (:id field-a))))
+        (is (= [["BobCorp"]] (tu/api-values (:id field-b))))
         (sync.field-values/update-field-values! (mt/id))
-        (is (= [["AliceCorp"]] (api-values (:id field-a))))
-        (is (= [["BobCorp"]] (api-values (:id field-b))))
-        (is (= ["AliceCorp"] (field-values (:id field-a))))
-        (is (= ["BobCorp"] (field-values (:id field-b))))
+        (is (= [["AliceCorp"]] (tu/api-values (:id field-a))))
+        (is (= [["BobCorp"]] (tu/api-values (:id field-b))))
+        (is (= ["AliceCorp"] (tu/field-values (:id field-a))))
+        (is (= ["BobCorp"] (tu/field-values (:id field-b))))
         (testing "after another full sync too"
           (sync/sync-database! (mt/id))
-          (is (not-any? #{["BobCorp"]} (api-values (:id field-a))))
-          (is (not-any? #{["AliceCorp"]} (api-values (:id field-b))))
-          (is (nil? (:values_source_field_id (field "tenant_a" "customers" "name"))))
-          (is (nil? (:values_source_field_id (field "tenant_b" "customers" "name")))))))))
+          (is (not-any? #{["BobCorp"]} (tu/api-values (:id field-a))))
+          (is (not-any? #{["AliceCorp"]} (tu/api-values (:id field-b))))
+          (is (nil? (:values_source_field_id (tu/field "tenant_a" "customers" "name"))))
+          (is (nil? (:values_source_field_id (tu/field "tenant_b" "customers" "name")))))))))
 
 (deftest canonical-drop-promotion-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n [18 19 20]]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
-    (let [old-canonical (field "PUBLIC" "shard_20" "category")]
+    (let [old-canonical (tu/field "PUBLIC" "shard_20" "category")]
       (testing "a Member Field shows the FieldValues of the Canonical Field"
-        (is (= [["a"] ["b"]] (api-values (:id (field "PUBLIC" "shard_19" "category")))))
-        (is (= ["a" "b"] (field-values (:id old-canonical))))
-        (is (nil? (field-values (:id (field "PUBLIC" "shard_19" "category"))))))
-      (exec! "DROP TABLE \"shard_20\";")
+        (is (= [["a"] ["b"]] (tu/api-values (:id (tu/field "PUBLIC" "shard_19" "category")))))
+        (is (= ["a" "b"] (tu/field-values (:id old-canonical))))
+        (is (nil? (tu/field-values (:id (tu/field "PUBLIC" "shard_19" "category"))))))
+      (tu/exec! "DROP TABLE \"shard_20\";")
       (let [queries       (warehouse-queries #(do (sync-metadata/sync-db-metadata! (mt/id))
                                                   (analyze/analyze-db! (mt/id))))
-            new-canonical (field "PUBLIC" "shard_19" "category")
-            member        (field "PUBLIC" "shard_18" "category")]
+            new-canonical (tu/field "PUBLIC" "shard_19" "category")
+            member        (tu/field "PUBLIC" "shard_18" "category")]
         (testing "no warehouse query runs"
           (is (= [] queries)))
         (testing "shard_19 is the Canonical Table"
-          (is (=? [{:canonical_table_id (table-id "PUBLIC" "shard_19") :member_count 2}]
+          (is (=? [{:canonical_table_id (tu/table-id "PUBLIC" "shard_19") :member_count 2}]
                   (t2/select :model/TableConformanceGroup :db_id (mt/id)))))
         (testing "it takes the fingerprint and the FieldValues of the old Canonical Field"
           (is (= (:fingerprint old-canonical) (:fingerprint new-canonical)))
           (is (some? (:fingerprint new-canonical)))
           (is (nil? (:canonical_field_id new-canonical)))
           (is (nil? (:values_source_field_id new-canonical)))
-          (is (= ["a" "b"] (field-values (:id new-canonical)))))
+          (is (= ["a" "b"] (tu/field-values (:id new-canonical)))))
         (testing "the remaining Member Field points to it"
           (is (=? {:canonical_field_id (:id new-canonical) :values_source_field_id (:id new-canonical)}
                   member)))
         (testing "a group with one Table left is deleted, and the Table keeps the analysis"
-          (exec! "DROP TABLE \"shard_19\";")
+          (tu/exec! "DROP TABLE \"shard_19\";")
           (is (= [] (warehouse-queries #(do (sync-metadata/sync-db-metadata! (mt/id))
                                             (analyze/analyze-db! (mt/id))))))
           (is (= [] (t2/select :model/TableConformanceGroup :db_id (mt/id))))
           (is (=? {:canonical_field_id     nil
                    :values_source_field_id nil
                    :fingerprint            (:fingerprint old-canonical)}
-                  (field "PUBLIC" "shard_18" "category")))
-          (is (nil? (t2/select-one-fn :conformance_group_id :model/Table :id (table-id "PUBLIC" "shard_18"))))
-          (is (= ["a" "b"] (field-values (:id (field "PUBLIC" "shard_18" "category"))))))))))
+                  (tu/field "PUBLIC" "shard_18" "category")))
+          (is (nil? (t2/select-one-fn :conformance_group_id :model/Table :id (tu/table-id "PUBLIC" "shard_18"))))
+          (is (= ["a" "b"] (tu/field-values (:id (tu/field "PUBLIC" "shard_18" "category"))))))))))
 
 (deftest admin-override-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n [1 2 3]]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
-    (let [member (field "PUBLIC" "shard_01" "category")]
+    (let [member (tu/field "PUBLIC" "shard_01" "category")]
       (is (false? (:is_customized member)))
       (is (some? (:values_source_field_id member)))
       (mt/user-http-request :crowberto :put 200 (str "field/" (:id member)) {:semantic_type "type/Company"})
@@ -323,47 +305,59 @@
                  :semantic_type          :type/Company
                  :values_source_field_id nil
                  ;; the fingerprint is still shared
-                 :canonical_field_id     (:id (field "PUBLIC" "shard_03" "category"))}
+                 :canonical_field_id     (:id (tu/field "PUBLIC" "shard_03" "category"))}
                 (t2/select-one :model/Field :id (:id member)))))
       (testing "the other Member Fields are not customized"
-        (is (false? (:is_customized (field "PUBLIC" "shard_02" "category"))))))))
+        (is (false? (:is_customized (tu/field "PUBLIC" "shard_02" "category"))))))))
+
+(deftest long-name-template-test
+  (tu/with-blank-db
+    (let [long-name (apply str (repeat 240 "x"))]
+      (doseq [suffix ["_1_2_3_4" "_5_6_7_8"]]
+        (create-shard! (format "\"%s%s\"" long-name suffix) "a"))
+      (doseq [day [1 2]]
+        (create-shard! (format "\"events_2026_11_%02d\"" day) "a"))
+      (sync-metadata/sync-db-metadata! (mt/id))
+      (testing "a pair of Tables whose Name Template is longer than the Table names does not stop other groups"
+        (is (=? [{:name_template "events_{DATE}" :member_count 2}]
+                (t2/select :model/TableConformanceGroup :db_id (mt/id) :name_template "events_{DATE}")))))))
 
 (deftest schema-drift-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n [1 2 3]]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
     (testing "ALTER TABLE on a Member Table: the Table leaves the group and analysis fingerprints only that Table"
-      (exec! "ALTER TABLE \"shard_01\" ADD COLUMN \"extra\" VARCHAR;")
+      (tu/exec! "ALTER TABLE \"shard_01\" ADD COLUMN \"extra\" VARCHAR;")
       (let [queries (warehouse-queries #(do (sync-metadata/sync-db-metadata! (mt/id))
                                             (analyze/analyze-db! (mt/id))))]
         (is (= 1 (count queries)))
         (is (str/includes? (first queries) "shard_01"))
         (is (=? {:canonical_field_id nil :values_source_field_id nil :fingerprint some?}
-                (field "PUBLIC" "shard_01" "category")))
-        (is (nil? (t2/select-one-fn :conformance_group_id :model/Table :id (table-id "PUBLIC" "shard_01"))))
+                (tu/field "PUBLIC" "shard_01" "category")))
+        (is (nil? (t2/select-one-fn :conformance_group_id :model/Table :id (tu/table-id "PUBLIC" "shard_01"))))
         (is (=? [{:member_count 2}] (t2/select :model/TableConformanceGroup :db_id (mt/id))))))))
 
 (deftest shard-union-scan-test
-  (with-blank-db
+  (tu/with-blank-db
     (create-shard! (shard-name 1) "from-1")
     (create-shard! (shard-name 2) "from-2")
     (create-shard! (shard-name 3) "from-3")
     (create-shard! (shard-name 4) "from-4")
     (sync/sync-database! (mt/id))
-    (let [canonical (field "PUBLIC" "shard_04" "category")
-          member    (field "PUBLIC" "shard_01" "category")]
+    (let [canonical (tu/field "PUBLIC" "shard_04" "category")
+          member    (tu/field "PUBLIC" "shard_01" "category")]
       (testing "the first read of a Member Field creates the FieldValues of the Canonical Field"
-        (is (= [["from-4"]] (api-values (:id member))))
-        (is (nil? (field-values (:id member)))))
+        (is (= [["from-4"]] (tu/api-values (:id member))))
+        (is (nil? (tu/field-values (:id member)))))
       (testing "the scan stores the union of the values of the 3 newest shards on the Canonical Field"
         (sync.field-values/update-field-values! (mt/id))
-        (is (= ["from-2" "from-3" "from-4"] (field-values (:id canonical))))
-        (is (nil? (field-values (:id member))))
-        (is (= [["from-2"] ["from-3"] ["from-4"]] (api-values (:id member))))))))
+        (is (= ["from-2" "from-3" "from-4"] (tu/field-values (:id canonical))))
+        (is (nil? (tu/field-values (:id member))))
+        (is (= [["from-2"] ["from-3"] ["from-4"]] (tu/api-values (:id member))))))))
 
 (deftest attach-new-table-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n [1 2]]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
@@ -371,28 +365,28 @@
     (let [database  (driver.u/lib-database (mt/id))
           table     (sync-tables/create-or-reactivate-table! database {:name "shard_03" :schema "PUBLIC"})
           queries   (warehouse-queries #(sync/sync-new-table! table))
-          canonical (field "PUBLIC" "shard_02" "category")]
+          canonical (tu/field "PUBLIC" "shard_02" "category")]
       (testing "a new Table that fits a group is attached with no warehouse query"
         (is (= [] queries))
         (is (=? {:canonical_field_id     (:id canonical)
                  :values_source_field_id (:id canonical)
                  :has_field_values       (:has_field_values canonical)}
-                (field "PUBLIC" "shard_03" "category")))
-        (is (=? [{:member_count 3 :canonical_table_id (table-id "PUBLIC" "shard_02")}]
+                (tu/field "PUBLIC" "shard_03" "category")))
+        (is (=? [{:member_count 3 :canonical_table_id (tu/table-id "PUBLIC" "shard_02")}]
                 (t2/select :model/TableConformanceGroup :db_id (mt/id)))))
       (testing "the stored Canonical Table stays at the next full sync, which runs no query"
         (is (= [] (warehouse-queries #(do (sync-metadata/sync-db-metadata! (mt/id))
                                           (analyze/analyze-db! (mt/id))))))
-        (is (=? [{:member_count 3 :canonical_table_id (table-id "PUBLIC" "shard_02")}]
+        (is (=? [{:member_count 3 :canonical_table_id (tu/table-id "PUBLIC" "shard_02")}]
                 (t2/select :model/TableConformanceGroup :db_id (mt/id))))))
     (testing "a new Table that fits no group is analyzed as before"
-      (exec! "CREATE TABLE \"other\" (\"id\" INTEGER, \"label\" VARCHAR);"
-             "INSERT INTO \"other\" (\"id\", \"label\") VALUES (1, 'x');")
+      (tu/exec! "CREATE TABLE \"other\" (\"id\" INTEGER, \"label\" VARCHAR);"
+                "INSERT INTO \"other\" (\"id\", \"label\") VALUES (1, 'x');")
       (let [table   (sync-tables/create-or-reactivate-table! (driver.u/lib-database (mt/id))
                                                              {:name "other" :schema "PUBLIC"})
             queries (warehouse-queries #(sync/sync-new-table! table))]
         (is (= 1 (count queries)))
-        (is (some? (:fingerprint (field "PUBLIC" "other" "label"))))))))
+        (is (some? (:fingerprint (tu/field "PUBLIC" "other" "label"))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                 Shared Fields                                                  |
@@ -401,16 +395,16 @@
 (defn- create-tenant-orders!
   "Create the schema `tenant` with an `orders` Table of one row."
   [tenant status customer]
-  (exec! (format "CREATE SCHEMA \"%s\";" tenant)
-         (format "CREATE TABLE \"%s\".\"orders\" (\"id\" INTEGER, \"status\" VARCHAR, \"customer\" VARCHAR);" tenant)
-         (format "INSERT INTO \"%s\".\"orders\" (\"id\", \"status\", \"customer\") VALUES (1, '%s', '%s');"
-                 tenant status customer)))
+  (tu/exec! (format "CREATE SCHEMA \"%s\";" tenant)
+            (format "CREATE TABLE \"%s\".\"orders\" (\"id\" INTEGER, \"status\" VARCHAR, \"customer\" VARCHAR);" tenant)
+            (format "INSERT INTO \"%s\".\"orders\" (\"id\", \"status\", \"customer\") VALUES (1, '%s', '%s');"
+                    tenant status customer)))
 
 (defn- update-field! [user status field-id body]
   (mt/user-http-request user :put status (str "field/" field-id) body))
 
 (deftest axis-test
-  (with-blank-db
+  (tu/with-blank-db
     (create-tenant-orders! "tenant_a" "paid" "AliceCorp")
     (create-tenant-orders! "tenant_b" "pending" "BobCorp")
     (doseq [n [19 20]]
@@ -420,13 +414,13 @@
            (t2/select-fn->fn :schema_scope :axis :model/TableConformanceGroup :db_id (mt/id))))))
 
 (deftest shared-field-test
-  (with-blank-db
+  (tu/with-blank-db
     (create-tenant-orders! "tenant_a" "paid" "AliceCorp")
     (create-tenant-orders! "tenant_b" "pending" "BobCorp")
     (create-tenant-orders! "tenant_c" "void" "CarolCorp")
     (sync/sync-database! (mt/id))
-    (let [status   (fn [tenant] (field tenant "orders" "status"))
-          customer (fn [tenant] (field tenant "orders" "customer"))
+    (let [status   (fn [tenant] (tu/field tenant "orders" "status"))
+          customer (fn [tenant] (tu/field tenant "orders" "customer"))
           a-id     (:id (status "tenant_a"))]
       (testing "a user who cannot manage the metadata of every Table of the group cannot mark the Field"
         (update-field! :rasta 403 (:id (status "tenant_b")) {:is_shared true})
@@ -440,27 +434,27 @@
         (is (=? {:conformance_group {:axis         "SHARD"
                                      :member_count 3
                                      :tenant_group {:member_count       3
-                                                    :canonical_table_id (table-id "tenant_a" "orders")}}}
+                                                    :canonical_table_id (tu/table-id "tenant_a" "orders")}}}
                 (mt/user-http-request :crowberto :get 200
-                                      (format "table/%d/query_metadata" (table-id "tenant_b" "orders"))))))
+                                      (format "table/%d/query_metadata" (tu/table-id "tenant_b" "orders"))))))
       (testing "the other Fields of the Tables stay Per-Table Fields"
         (doseq [tenant ["tenant_a" "tenant_b" "tenant_c"]]
           (is (=? {:is_shared false :values_source_field_id nil} (customer tenant)))))
       (testing "the first read of a Member Field stores the values of the Canonical Table only"
-        (is (= [["paid"]] (api-values (:id (status "tenant_c")))))
-        (is (= [["AliceCorp"]] (api-values (:id (customer "tenant_a")))))
-        (is (= [["BobCorp"]] (api-values (:id (customer "tenant_b"))))))
+        (is (= [["paid"]] (tu/api-values (:id (status "tenant_c")))))
+        (is (= [["AliceCorp"]] (tu/api-values (:id (customer "tenant_a")))))
+        (is (= [["BobCorp"]] (tu/api-values (:id (customer "tenant_b"))))))
       (testing "the scan stores the values of the three schemas on the Canonical Field"
         (sync.field-values/update-field-values! (mt/id))
-        (is (= ["paid" "pending" "void"] (field-values a-id)))
-        (is (nil? (field-values (:id (status "tenant_c")))))
+        (is (= ["paid" "pending" "void"] (tu/field-values a-id)))
+        (is (nil? (tu/field-values (:id (status "tenant_c")))))
         (testing "and a Member Field shows them with no warehouse query"
           (is (= [] (warehouse-queries
-                     #(is (= [["paid"] ["pending"] ["void"]] (api-values (:id (status "tenant_c")))))))))
+                     #(is (= [["paid"] ["pending"] ["void"]] (tu/api-values (:id (status "tenant_c")))))))))
         (testing "and the Per-Table Fields keep the values of their own schema"
-          (is (= ["AliceCorp"] (field-values (:id (customer "tenant_a")))))
-          (is (= [["BobCorp"]] (api-values (:id (customer "tenant_b")))))
-          (is (= ["BobCorp"] (field-values (:id (customer "tenant_b")))))))
+          (is (= ["AliceCorp"] (tu/field-values (:id (customer "tenant_a")))))
+          (is (= [["BobCorp"]] (tu/api-values (:id (customer "tenant_b")))))
+          (is (= ["BobCorp"] (tu/field-values (:id (customer "tenant_b")))))))
       (testing "a change of the presentation of one Field changes all of them, and none is customized"
         (update-field! :crowberto 200 (:id (status "tenant_c")) {:display_name "Order status"
                                                                  :settings     {:view_as "link"}})
@@ -483,47 +477,47 @@
                 (status "tenant_d")))
         (is (=? {:is_shared false :values_source_field_id nil} (customer "tenant_d"))))
       (testing "when the Canonical Table is dropped, the next one holds the Shared Field"
-        (exec! "DROP TABLE \"tenant_a\".\"orders\";")
+        (tu/exec! "DROP TABLE \"tenant_a\".\"orders\";")
         (sync-metadata/sync-db-metadata! (mt/id))
         (let [b-id (:id (status "tenant_b"))]
           (is (=? {:is_shared true :values_source_field_id nil} (status "tenant_b")))
           (is (=? {:is_shared true :values_source_field_id b-id} (status "tenant_c")))
-          (is (= ["paid" "pending" "void"] (field-values b-id)))
+          (is (= ["paid" "pending" "void"] (tu/field-values b-id)))
           (testing "and the Per-Table Fields still share nothing"
             (is (=? {:is_shared false :values_source_field_id nil} (customer "tenant_c"))))))
       (testing "without the mark, each Field has its own values again"
         (update-field! :crowberto 200 (:id (status "tenant_c")) {:is_shared false})
         (doseq [tenant ["tenant_b" "tenant_c" "tenant_d"]]
           (is (=? {:is_shared false :values_source_field_id nil} (status tenant))))
-        (is (= [["void"]] (api-values (:id (status "tenant_c")))))))))
+        (is (= [["void"]] (tu/api-values (:id (status "tenant_c")))))))))
 
 (deftest shared-field-needs-shard-group-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n [19 20]]
       (create-shard! (shard-name n) "a" "b"))
-    (exec! "CREATE TABLE \"plans\" (\"id\" INTEGER, \"name\" VARCHAR);")
+    (tu/exec! "CREATE TABLE \"plans\" (\"id\" INTEGER, \"name\" VARCHAR);")
     (sync/sync-database! (mt/id))
     (testing "a Field of a Table in no group"
-      (update-field! :crowberto 400 (:id (field "PUBLIC" "plans" "name")) {:is_shared true}))
+      (update-field! :crowberto 400 (:id (tu/field "PUBLIC" "plans" "name")) {:is_shared true}))
     (testing "a Field of a PARTITION group, whose Tables share everything already"
-      (update-field! :crowberto 400 (:id (field "PUBLIC" "shard_19" "category")) {:is_shared true})
-      (is (false? (:is_shared (field "PUBLIC" "shard_19" "category")))))))
+      (update-field! :crowberto 400 (:id (tu/field "PUBLIC" "shard_19" "category")) {:is_shared true})
+      (is (false? (:is_shared (tu/field "PUBLIC" "shard_19" "category")))))))
 
 (deftest shared-field-attach-new-table-test
-  (with-blank-db
+  (tu/with-blank-db
     (create-tenant-orders! "tenant_a" "paid" "AliceCorp")
     (create-tenant-orders! "tenant_b" "pending" "BobCorp")
     (sync/sync-database! (mt/id))
-    (update-field! :crowberto 200 (:id (field "tenant_a" "orders" "status")) {:is_shared true :display_name "Order status"})
+    (update-field! :crowberto 200 (:id (tu/field "tenant_a" "orders" "status")) {:is_shared true :display_name "Order status"})
     (create-tenant-orders! "tenant_c" "void" "CarolCorp")
     (let [database (driver.u/lib-database (mt/id))
           table    (sync-tables/create-or-reactivate-table! database {:name "orders" :schema "tenant_c"})]
       (is (= [] (warehouse-queries #(sync/sync-new-table! table))))
       (is (=? {:is_shared              true
-               :values_source_field_id (:id (field "tenant_a" "orders" "status"))
+               :values_source_field_id (:id (tu/field "tenant_a" "orders" "status"))
                :display_name           "Order status"}
-              (field "tenant_c" "orders" "status")))
-      (is (=? {:is_shared false :values_source_field_id nil} (field "tenant_c" "orders" "customer"))))))
+              (tu/field "tenant_c" "orders" "status")))
+      (is (=? {:is_shared false :values_source_field_id nil} (tu/field "tenant_c" "orders" "customer"))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                 Closed Tables                                                  |
@@ -614,6 +608,16 @@
       (is (=? {:groups [{:canonical_table_id 2}]}
               (conformance/plan-groups tables {k 2} (fn [_ ts] (set (map :id ts)))))))))
 
+(deftest last-n-counts-every-column-version-test
+  (testing "LAST_N 3 keeps 3 Tables of a Name Template open when a column is added to the newest partitions"
+    (let [tables     (for [day (range 1 14)]
+                       {:id day :schema "public" :name (format "events_2026_11_%02d" day)
+                        :sig (if (<= day 10) "sig-a" "sig-b") :visible? true})
+          closed-ids (#'conformance/closed-ids-fn {"events_{DATE}" {:mode "LAST_N" :value 3}}
+                                                  (java.time.LocalDate/of 2026 11 30))
+          {:keys [closed]} (conformance/plan-groups tables {} closed-ids)]
+      (is (= #{11 12 13} (into #{} (comp (map :id) (remove closed)) tables))))))
+
 (defn- set-close-rule!
   "Store the close rule `mode` `value` for `template` in the one-off database, or delete it when `mode` is nil."
   [template mode value]
@@ -637,62 +641,62 @@
                           (sync.field-values/update-field-values! (mt/id)))))
 
 (deftest close-tables-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n (range 1 5)]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
     (set-close-rule! "shard_{NUM}" "LAST_N" 2)
     (testing "the sync that closes a Table reads its metadata one last time, then sets closed_at"
       (doseq [n (range 1 5)]
-        (exec! (format "ALTER TABLE %s ADD COLUMN \"extra\" VARCHAR;" (shard-name n))))
+        (tu/exec! (format "ALTER TABLE %s ADD COLUMN \"extra\" VARCHAR;" (shard-name n))))
       (sync/sync-database! (mt/id))
       (is (= #{"shard_01" "shard_02"} (closed-names)))
-      (is (some? (field "PUBLIC" "shard_01" "extra")))
+      (is (some? (tu/field "PUBLIC" "shard_01" "extra")))
       (testing "the closed Tables stay in the group, and the Canonical Table is open"
-        (is (=? [{:member_count 4 :canonical_table_id (table-id "PUBLIC" "shard_04")}]
+        (is (=? [{:member_count 4 :canonical_table_id (tu/table-id "PUBLIC" "shard_04")}]
                 (t2/select :model/TableConformanceGroup :db_id (mt/id))))
-        (is (= (:id (field "PUBLIC" "shard_04" "extra")) (:canonical_field_id (field "PUBLIC" "shard_01" "extra"))))))
+        (is (= (:id (tu/field "PUBLIC" "shard_04" "extra")) (:canonical_field_id (tu/field "PUBLIC" "shard_01" "extra"))))))
     (testing "a later sync does not read a closed Table"
-      (let [closed-at (t2/select-one-fn :closed_at :model/Table :id (table-id "PUBLIC" "shard_01"))]
-        (exec! "ALTER TABLE \"shard_01\" ADD COLUMN \"late\" VARCHAR;"
-               "INSERT INTO \"shard_01\" (\"id\", \"name\", \"category\") VALUES (9, 'name 9', 'z');")
+      (let [closed-at (t2/select-one-fn :closed_at :model/Table :id (tu/table-id "PUBLIC" "shard_01"))]
+        (tu/exec! "ALTER TABLE \"shard_01\" ADD COLUMN \"late\" VARCHAR;"
+                  "INSERT INTO \"shard_01\" (\"id\", \"name\", \"category\") VALUES (9, 'name 9', 'z');")
         (let [queries (full-sync-queries!)]
           (is (not-any? #(or (str/includes? % "shard_01") (str/includes? % "shard_02")) queries)))
-        (is (nil? (field "PUBLIC" "shard_01" "late")))
-        (is (= closed-at (t2/select-one-fn :closed_at :model/Table :id (table-id "PUBLIC" "shard_01"))))
+        (is (nil? (tu/field "PUBLIC" "shard_01" "late")))
+        (is (= closed-at (t2/select-one-fn :closed_at :model/Table :id (tu/table-id "PUBLIC" "shard_01"))))
         (is (= #{"shard_01" "shard_02"} (closed-names)))))
     (testing "GET /api/database/:id/schema/:schema carries closed_at"
       (is (=? {"shard_01" some? "shard_04" nil?}
               (into {} (map (juxt :name :closed_at))
                     (mt/user-http-request :crowberto :get 200 (format "database/%d/schema/PUBLIC" (mt/id)))))))
     (testing "a manual sync of one Table reads a closed Table"
-      (sync/sync-table! (t2/select-one :model/Table :id (table-id "PUBLIC" "shard_01")))
-      (is (some? (field "PUBLIC" "shard_01" "late"))))))
+      (sync/sync-table! (t2/select-one :model/Table :id (tu/table-id "PUBLIC" "shard_01")))
+      (is (some? (tu/field "PUBLIC" "shard_01" "late"))))))
 
 (deftest closed-canonical-table-moves-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n [1 2]]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
     (create-shard! (shard-name 3) "a" "b")
     (sync/sync-database! (mt/id))
-    (let [old-canonical (field "PUBLIC" "shard_02" "category")]
-      (is (=? [{:canonical_table_id (table-id "PUBLIC" "shard_02")}]
+    (let [old-canonical (tu/field "PUBLIC" "shard_02" "category")]
+      (is (=? [{:canonical_table_id (tu/table-id "PUBLIC" "shard_02")}]
               (t2/select :model/TableConformanceGroup :db_id (mt/id))))
       (set-close-rule! "shard_{NUM}" "LAST_N" 1)
       (testing "when the Canonical Table closes, the newest open Table is elected with no warehouse query"
         (is (= [] (warehouse-queries #(do (sync-metadata/sync-db-metadata! (mt/id))
                                           (analyze/analyze-db! (mt/id))))))
         (is (= #{"shard_01" "shard_02"} (closed-names)))
-        (is (=? [{:canonical_table_id (table-id "PUBLIC" "shard_03")}]
+        (is (=? [{:canonical_table_id (tu/table-id "PUBLIC" "shard_03")}]
                 (t2/select :model/TableConformanceGroup :db_id (mt/id))))
         (is (=? {:canonical_field_id nil :fingerprint (:fingerprint old-canonical)}
-                (field "PUBLIC" "shard_03" "category")))
-        (is (= (:id (field "PUBLIC" "shard_03" "category"))
-               (:canonical_field_id (field "PUBLIC" "shard_02" "category"))))))))
+                (tu/field "PUBLIC" "shard_03" "category")))
+        (is (= (:id (tu/field "PUBLIC" "shard_03" "category"))
+               (:canonical_field_id (tu/field "PUBLIC" "shard_02" "category"))))))))
 
 (deftest reopen-tables-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n (range 1 5)]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
@@ -709,23 +713,37 @@
       (sync-metadata/sync-db-metadata! (mt/id))
       (is (= #{} (closed-names))))
     (testing "a reopened Table is read again"
-      (exec! "ALTER TABLE \"shard_01\" ADD COLUMN \"late\" VARCHAR;")
+      (tu/exec! "ALTER TABLE \"shard_01\" ADD COLUMN \"late\" VARCHAR;")
       (sync-metadata/sync-db-metadata! (mt/id))
-      (is (some? (field "PUBLIC" "shard_01" "late"))))))
+      (is (some? (tu/field "PUBLIC" "shard_01" "late"))))))
 
 (deftest dropped-closed-table-is-retired-test
-  (with-blank-db
+  (tu/with-blank-db
     (doseq [n (range 1 4)]
       (create-shard! (shard-name n) "a" "b"))
     (sync/sync-database! (mt/id))
     (set-close-rule! "shard_{NUM}" "LAST_N" 1)
     (sync-metadata/sync-db-metadata! (mt/id))
     (is (= #{"shard_01" "shard_02"} (closed-names)))
-    (exec! "DROP TABLE \"shard_01\";")
+    (tu/exec! "DROP TABLE \"shard_01\";")
     (sync-metadata/sync-db-metadata! (mt/id))
-    (is (false? (t2/select-one-fn :active :model/Table :id (table-id "PUBLIC" "shard_01"))))
-    (is (=? [{:member_count 2 :canonical_table_id (table-id "PUBLIC" "shard_03")}]
+    (is (false? (t2/select-one-fn :active :model/Table :id (tu/table-id "PUBLIC" "shard_01"))))
+    (is (=? [{:member_count 2 :canonical_table_id (tu/table-id "PUBLIC" "shard_03")}]
             (t2/select :model/TableConformanceGroup :db_id (mt/id))))))
+
+(deftest group-outside-open-set-is-analyzed-test
+  (tu/with-blank-db
+    (doseq [day [1 2 3]]
+      (create-shard! (format "\"e_2020_01_%02d\"" day) "a" "b"))
+    (set-close-rule! "e_{DATE}" "LOOKBACK" 7)
+    (sync/sync-database! (mt/id))
+    (let [canonical-id (t2/select-one-fn :canonical_table_id :model/TableConformanceGroup :db_id (mt/id))
+          canonical    (t2/select-one :model/Table :id canonical-id)]
+      (testing "the first sync of old partitions groups them"
+        (is (some? canonical)))
+      (testing "the Canonical Table stays open, and analysis reads it"
+        (is (nil? (:closed_at canonical)))
+        (is (some? (:fingerprint (tu/field "PUBLIC" (:name canonical) "category"))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               Declared patterns                                                |

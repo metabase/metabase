@@ -8,7 +8,9 @@
    [metabase.app-db.core :as mdb]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -39,6 +41,12 @@
   "Delete the TableCloseRules with `ids`."
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/delete-batched! :model/TableCloseRule ids {}))
+
+;; `db_id` has no foreign key: MySQL 9 limits the tables in the delete cascade of a Database, and the Database table
+;; is at that limit.
+(defmethod database/delete-for-databases! :model/TableCloseRule
+  [_model databases]
+  (delete-table-close-rules! (warehouse-schema.db/table-close-rule-ids-of-databases (mapv :id databases))))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

@@ -5700,15 +5700,17 @@
           (is (thrown? Exception (group! "key-1"))))
         (t2/update! :metabase_table :id table-2 {:conformance_group_id group})
         (t2/update! :metabase_field :id field-2 {:canonical_field_id field-1 :values_source_field_id field-1})
-        (testing "deleting the Canonical Field clears the pointers of the Member Field"
+        (testing "the pointers of a Member Field and of a Member Table have no foreign key"
+          ;; On MySQL 9 a SET NULL into metabase_field or metabase_table puts every table that references it in the
+          ;; delete cascade, which goes over the limit of 30 tables. The write functions clear these pointers.
           (t2/delete! :metabase_field :id field-1)
-          (is (=? {:canonical_field_id nil :values_source_field_id nil} (t2/select-one :metabase_field :id field-2))))
+          (is (=? {:canonical_field_id field-1 :values_source_field_id field-1}
+                  (t2/select-one :metabase_field :id field-2))))
         (testing "deleting the Canonical Table clears it on the group"
           (t2/delete! :metabase_table :id table-1)
           (is (nil? (t2/select-one-fn :canonical_table_id :metabase_table_conformance_group :id group))))
-        (testing "deleting the group clears it on the Member Table"
-          (t2/delete! :metabase_table_conformance_group :id group)
-          (is (nil? (t2/select-one-fn :conformance_group_id :metabase_table :id table-2)))))
+        (t2/delete! :metabase_table_conformance_group :id group)
+        (is (= group (t2/select-one-fn :conformance_group_id :metabase_table :id table-2))))
       (testing "existing Tables are open"
         (is (nil? (t2/select-one-fn :closed_at :metabase_table :id table-2))))
       (testing "close rules"
@@ -5728,9 +5730,11 @@
           (testing "one rule for each Database and Name Template"
             (is (thrown? Exception (rule! db-id "events_{DATE}")))
             (is (some? (rule! other-db "events_{DATE}"))))
-          (testing "deleting the Database deletes its rules"
-            (t2/delete! :metabase_database :id other-db)
-            (is (= [rule] (t2/select-pks-vec :metabase_table_close_rule))))))
+          ;; no cascade from the Database: MySQL 9 limits the tables in its delete cascade. `delete-databases!`
+          ;; deletes the rules and the declarations.
+          (t2/delete! :metabase_table_close_rule :db_id other-db)
+          (t2/delete! :metabase_database :id other-db)
+          (is (= [rule] (t2/select-pks-vec :metabase_table_close_rule)))))
       (testing "declarations"
         (let [declaration! (fn [database-id sample-table-id]
                              (t2/insert-returning-pk! :metabase_table_group_declaration
@@ -5740,11 +5744,6 @@
                                                        :schema_name     "public"
                                                        :members         (str "[" table-2 "]")
                                                        :sample_table_id sample-table-id}))
-              other-db     (t2/insert-returning-pk! :metabase_database {:name       "Other DB"
-                                                                        :engine     "h2"
-                                                                        :created_at :%now
-                                                                        :updated_at :%now
-                                                                        :details    "{}"})
               declaration  (declaration! db-id table-2)
               group        (t2/insert-returning-pk! :metabase_table_conformance_group
                                                     {:db_id          db-id
@@ -5761,8 +5760,4 @@
             (is (nil? (t2/select-one-fn :sample_table_id :metabase_table_group_declaration :id declaration))))
           (testing "deleting the declaration clears it on its groups"
             (t2/delete! :metabase_table_group_declaration :id declaration)
-            (is (nil? (t2/select-one-fn :declaration_id :metabase_table_conformance_group :id group))))
-          (testing "deleting the Database deletes its declarations"
-            (declaration! other-db nil)
-            (t2/delete! :metabase_database :id other-db)
-            (is (empty? (t2/select-pks-vec :metabase_table_group_declaration)))))))))
+            (is (nil? (t2/select-one-fn :declaration_id :metabase_table_conformance_group :id group)))))))))

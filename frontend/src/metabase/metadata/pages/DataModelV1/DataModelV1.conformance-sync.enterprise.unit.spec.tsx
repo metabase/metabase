@@ -1,14 +1,24 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import {
+  CUSTOMERS_GROUP,
+  DATABASE,
+  DB_ID,
+  EVENTS_1,
+  EVENTS_GROUP,
+  EVENTS_GROUP_DETAILS,
+  EVENT_ID_FIELD,
+  GROUPS,
+  findRowByText,
+  getTreeRows,
+  setupConformanceSyncPlugin,
+} from "__support__/conformance-sync";
 import {
   setupConformanceGroupEndpoint,
   setupDatabasesEndpoints,
   setupListDatabaseConformanceGroupsEndpoint,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
-import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -19,111 +29,10 @@ import {
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { registerVisualizations } from "metabase/visualizations/register";
-import {
-  createMockConformanceGroup,
-  createMockConformanceGroupDetails,
-  createMockConformanceGroupTable,
-  createMockConformanceSchemaSet,
-  createMockDatabase,
-  createMockField,
-  createMockListDatabaseConformanceGroupsResponse,
-  createMockTable,
-  createMockTokenFeatures,
-  createMockUser,
-} from "metabase-types/api/mocks";
 
 import { DataModelV1 } from "./DataModelV1";
 
 registerVisualizations();
-
-const DB_ID = 10;
-const EVENT_ID_FIELD = createMockField({
-  id: 3011,
-  table_id: 301,
-  name: "event_id",
-  display_name: "Event ID",
-});
-const EVENTS_1 = createMockTable({
-  id: 301,
-  db_id: DB_ID,
-  schema: "analytics",
-  name: "events_2026_11_01",
-  display_name: "Events 2026 11 01",
-  fields: [EVENT_ID_FIELD],
-});
-const EVENTS_2 = createMockTable({
-  id: 302,
-  db_id: DB_ID,
-  schema: "analytics",
-  name: "events_2026_11_02",
-  display_name: "Events 2026 11 02",
-  closed_at: "2026-11-20T00:00:00Z",
-});
-const ACME_CUSTOMERS = createMockTable({
-  id: 311,
-  db_id: DB_ID,
-  schema: "tenant_acme",
-  name: "customers",
-  display_name: "Customers",
-});
-const BETA_CUSTOMERS = createMockTable({
-  id: 312,
-  db_id: DB_ID,
-  schema: "tenant_beta",
-  name: "customers",
-  display_name: "Customers",
-});
-const DATABASE = createMockDatabase({
-  id: DB_ID,
-  name: "Conformance demo",
-  tables: [EVENTS_1, EVENTS_2, ACME_CUSTOMERS, BETA_CUSTOMERS],
-});
-
-const EVENTS_GROUP = createMockConformanceGroup({
-  id: 1,
-  axis: "PARTITION",
-  schema_scope: "INTRA_SCHEMA",
-  name_template: "events_{date}",
-  member_count: 2,
-  canonical_table_id: EVENTS_1.id,
-  canonical_schema: "analytics",
-  schema: "analytics",
-  ordered_parameter: "DATE",
-  close_rule: { mode: "LAST_N", value: 1 },
-  open_count: 1,
-});
-const CUSTOMERS_GROUP = createMockConformanceGroup({
-  id: 2,
-  axis: "SHARD",
-  schema_scope: "CROSS_SCHEMA",
-  name_template: "customers",
-  member_count: 2,
-  canonical_table_id: ACME_CUSTOMERS.id,
-  canonical_schema: "tenant_acme",
-  schema: null,
-});
-const GROUPS = createMockListDatabaseConformanceGroupsResponse({
-  groups: [EVENTS_GROUP, CUSTOMERS_GROUP],
-  schema_sets: [
-    createMockConformanceSchemaSet({
-      label: "tenant_*",
-      schemas: ["tenant_acme", "tenant_beta"],
-      group_ids: [CUSTOMERS_GROUP.id],
-    }),
-  ],
-});
-const EVENTS_GROUP_DETAILS = createMockConformanceGroupDetails({
-  ...EVENTS_GROUP,
-  tables: [EVENTS_1, EVENTS_2].map((table) =>
-    createMockConformanceGroupTable({
-      id: table.id,
-      schema: table.schema,
-      name: table.name,
-      display_name: table.display_name,
-      closed_at: table.closed_at ?? null,
-    }),
-  ),
-});
 
 const ROUTE_PATHS = [
   "admin/datamodel",
@@ -144,13 +53,7 @@ function setup({ initialRoute = Urls.dataModel() }: SetupOpts = {}) {
   setupListDatabaseConformanceGroupsEndpoint(DB_ID, GROUPS);
   setupConformanceGroupEndpoint(EVENTS_GROUP_DETAILS);
 
-  const state = createMockState({
-    currentUser: createMockUser({ is_superuser: true }),
-    settings: mockSettings({
-      "token-features": createMockTokenFeatures({ conformance_sync: true }),
-    }),
-  });
-  setupEnterpriseOnlyPlugin("conformance_sync");
+  const state = setupConformanceSyncPlugin();
 
   const { router } = renderWithProviders(
     <>
@@ -162,21 +65,6 @@ function setup({ initialRoute = Urls.dataModel() }: SetupOpts = {}) {
   );
 
   return { getLocation: () => router?.location };
-}
-
-function getTreeRows() {
-  return screen.getAllByTestId("tree-item");
-}
-
-async function findRowByText(text: string) {
-  await screen.findByText(text);
-  const row = screen
-    .getAllByTestId("tree-item")
-    .find((row) => within(row).queryByText(text) != null);
-  if (row == null) {
-    throw new Error(`No tree row for ${text}`);
-  }
-  return row;
 }
 
 describe("DataModelV1 > conformance group entries", () => {

@@ -761,7 +761,8 @@
   ;; TODO: why don't we remap the human readable values here?
   (let [{:keys [values] has-more-values? :has_more_values}
         (if (empty? constraints)
-          (params.field-values/get-or-create-field-values-for-current-user! (parameters.db/field field-id))
+          (params.field-values/get-or-create-field-values-for-current-user!
+           (params.field-values/values-source (parameters.db/field field-id)))
           (params.field-values/get-or-create-linked-filter-field-values!
            (parameters.db/field field-id) constraints (options->cache-extra options)))]
     {:values          (cond->> values

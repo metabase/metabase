@@ -3,6 +3,7 @@
   values (`GET /api/field/:id/values`) endpoint; used by the chain filter endpoints under certain circumstances."
   (:require
    [metabase.classloader.core :as classloader]
+   [metabase.models.interface :as mi]
    [metabase.parameters.db :as parameters.db]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
@@ -70,6 +71,7 @@
     - impersonation context.
     - linked-filter constraints (optionally provided).
     - database routing context.
+    - Conformance Group context: stored values that hold values of Tables the current user cannot query.
     - `extra`, if any — a caller-supplied map whose entries affect query shape but aren't part of
       constraints (e.g. chain-filter's `:via-path`/`:fk-pairs` hints from the card's joins).
 
@@ -79,10 +81,11 @@
   be keyed, because its premium feature is unavailable or it can't be resolved. No cached FieldValues may be served to
   or created for such a user."
   [field & [constraints extra]]
-  (hash-input-in-database field
-                          (database-hash-input (field/field-id->database-id (u/the-id field)))
-                          constraints
-                          extra))
+  (some-> (hash-input-in-database field
+                                  (database-hash-input (field/field-id->database-id (u/the-id field)))
+                                  constraints
+                                  extra)
+          (merge (get (field-values/hash-input-for-conformance [(u/the-id field)]) (u/the-id field)))))
 
 (defn- hash-inputs-by-table
   "A function from each of `fields` to its [[hash-input-for-field-values]], computed once per Table and its Database
@@ -105,9 +108,10 @@
                                                       (database-id->input (table-id->database-id table-id))
                                                       nil
                                                       nil)]))
-                                    table-id->fields)]
+                                    table-id->fields)
+        field-id->conformance (field-values/hash-input-for-conformance (mapv :id fields))]
     (fn [{:keys [id table_id]}]
-      (some-> (table-id->hash-input table_id) (assoc :field-id id)))))
+      (some-> (table-id->hash-input table_id) (assoc :field-id id) (merge (get field-id->conformance id))))))
 
 (defn- stored-advanced-field-values
   "A function of a Field id and a hash key that returns the stored advanced FieldValues of that pair, for the pairs of
@@ -253,6 +257,22 @@
                [id (or (when (and fv (not (field-values/inactive? fv (get last-used id)))) fv)
                        (get-or-create-field-values-with-hash-input! field nil (hash-input field) nil stored)
                        {})]))))
+
+(defn values-source
+  "The Field whose FieldValues `field` shows: the Field that `values_source_field_id` points to for a Member Field of
+  a Conformance Group (the Canonical Field of the `INTRA_SCHEMA` group of its schema or, for a Shared Field, of its
+  `SHARD` group), else `field` itself. `field` shows its own FieldValues when a user customized it, when the pointer
+  names a Field that is gone, when the current user cannot query the source, or when a restriction of the current
+  user (sandboxing, impersonation, database routing, a Table of the group that the user cannot query) applies to
+  `field`."
+  [{field-id :id source-id :values_source_field_id :as field}]
+  (or (when (and source-id
+                 (not (:is_customized field))
+                 (= {:field-id field-id} (hash-input-for-field-values field)))
+        (when-let [source (parameters.db/field source-id)]
+          (when (mi/can-query? (t2/hydrate source :can_query))
+            source)))
+      field))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               Public functions                                                 |

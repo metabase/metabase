@@ -494,8 +494,8 @@
                      (let [ids (insert-tables! (:id db) n)
                            now (java.time.OffsetDateTime/now)]
                        (t2/update! :model/Table :id [:in (take-nth 2 ids)] {:closed_at now})
-                       (counted! #(table/set-closed-at! (vec (for [[i id] (map-indexed vector ids)]
-                                                               {:id id :closed_at (when (odd? i) now)})))))))]
+                       (counted! #(table/set-conformance-columns! (vec (for [[i id] (map-indexed vector ids)]
+                                                                         {:id id :closed_at (when (odd? i) now)})))))))]
       (close! 1)
       (is (= (close! 2) (close! 6)))))
   (testing "creating, updating and deleting close rules"

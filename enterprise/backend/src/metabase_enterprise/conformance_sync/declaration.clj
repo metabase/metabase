@@ -10,7 +10,8 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.warehouse-schema.models.table-group-declaration :as table-group-declaration]
-   [metabase.warehouse-schema.table :as schema.table]))
+   [metabase.warehouse-schema.table :as schema.table]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -20,14 +21,10 @@
   "A map from lower-case path to `[path base-type]` for `fields`, the active Fields of one Table, the path keeping the
   case of the names."
   [fields]
-  (let [id->field (u/index-by :id fields)
-        path      (fn path [{:keys [parent_id] field-name :name}]
-                    (let [parent (some-> parent_id id->field)]
-                      (if parent (str (path parent) "." field-name) (str field-name))))]
+  (let [paths (conformance/cased-field-paths fields)]
     (into {}
-          (map (fn [field]
-                 (let [p (path field)]
-                   [(u/lower-case-en p) [p (u/qualified-name (:base_type field))]])))
+          (map (fn [{:keys [id base_type]}]
+                 [(u/lower-case-en (paths id)) [(paths id) (u/qualified-name base_type)]]))
           fields)))
 
 (defn- column-differences
@@ -205,7 +202,6 @@
      :sample_schema   sample
      :tables        (mapv (fn [[table-name tables]]
                             {:name         table-name
-                             :shard_count  (count (distinct (map :schema tables)))
                              :same_columns (and (every? :sig tables) (apply = (map :sig tables)))})
                           (sort-by key name->tables))
      :errors        (cond-> []
@@ -256,7 +252,7 @@
           selected))
       (conformance/declaration-tables declaration tables))))
 
-(defn- can-manage-all?
+(defn can-manage-all?
   "True if the current user can manage the metadata of all `tables`."
   [tables]
   (= (count tables) (count (schema.table/filter-tables-by-data-model-perms tables))))
@@ -268,7 +264,19 @@
   [body]
   (api/check-403 (can-manage-all? (body-tables body))))
 
-(defn- stored->body
+(defn check-can-manage-preview
+  "Throw a 403 unless the current user can manage the metadata of every Table that `result`, the [[preview]] of a
+  declaration of `kind` in the Database with `database-id`, shows: for `PARTITION`, its members, for `SHARD`, every
+  Table of every member schema. A preview shows the members that join through the pattern, whether or not the body
+  sets `auto_add`, and through a suggested pattern, so [[check-can-manage]] of the body does not cover them."
+  [database-id kind result]
+  (let [tables (conformance-sync.db/active-tables-for-database database-id)
+        shown? (if (= "PARTITION" kind)
+                 (comp (into #{} (map :table_id) (:members result)) :id)
+                 (comp (into #{} (map :schema) (:members result)) :schema))]
+    (api/check-403 (can-manage-all? (filterv shown? tables)))))
+
+(defn stored->body
   "The body of the stored `declaration`."
   [{:keys [kind members] :as declaration}]
   (-> (select-keys declaration [:db_id :kind :pattern :auto_add :sample_table_id :sample_schema])
@@ -343,17 +351,20 @@
   (conformance/sync-conformance-groups! database-id))
 
 (defn create!
-  "Check and store the declaration `body`, run the conformance step of its Database, and return the declaration."
+  "Check and store the declaration `body`, run the conformance step of its Database, and return the declaration.
+  Nothing is stored when the conformance step fails."
   [{:keys [db_id kind] :as body}]
-  (let [result  (check-saveable body)
-        [saved] (table-group-declaration/create-table-group-declarations!
-                 [(assoc (row body result) :db_id db_id :kind kind :creator_id api/*current-user-id*)])]
-    (run-conformance-step! db_id)
-    (first (present [saved]))))
+  (let [result (check-saveable body)]
+    (t2/with-transaction [_conn]
+      (let [[saved] (table-group-declaration/create-table-group-declarations!
+                     [(assoc (row body result) :db_id db_id :kind kind :creator_id api/*current-user-id*)])]
+        (run-conformance-step! db_id)
+        (first (present [saved]))))))
 
 (defn update!
   "Check and apply `changes` to the stored `declaration`, run the conformance step of its Database, and return the
-  declaration. A stored sample that is no longer a member, and that `changes` does not name, is dropped."
+  declaration. A stored sample that is no longer a member, and that `changes` does not name, is dropped. Nothing
+  changes when the conformance step fails."
   [declaration changes]
   (let [body   (merge (stored->body declaration) {:name (:name declaration)} changes
                       {:declaration_id (:id declaration)})
@@ -366,14 +377,16 @@
                       (not (some #{(:sample_schema body)} (:schemas body))))
                  (assoc :sample_schema nil))
         result (check-saveable body)]
-    (table-group-declaration/update-table-group-declarations! [(assoc (row body result) :id (:id declaration))])
-    (run-conformance-step! (:db_id declaration))
-    (first (present [(conformance-sync.db/declaration (:id declaration))]))))
+    (t2/with-transaction [_conn]
+      (table-group-declaration/update-table-group-declarations! [(assoc (row body result) :id (:id declaration))])
+      (run-conformance-step! (:db_id declaration))
+      (first (present [(conformance-sync.db/declaration (:id declaration))])))))
 
 (defn delete!
   "Delete the stored `declaration` and run the conformance step of its Database, which deletes its groups and groups
-  its Tables by itself again."
+  its Tables by itself again. Nothing is deleted when the conformance step fails."
   [declaration]
-  (table-group-declaration/delete-table-group-declarations! [(:id declaration)])
-  (run-conformance-step! (:db_id declaration))
+  (t2/with-transaction [_conn]
+    (table-group-declaration/delete-table-group-declarations! [(:id declaration)])
+    (run-conformance-step! (:db_id declaration)))
   nil)
