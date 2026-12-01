@@ -2211,6 +2211,87 @@ describe("scenarios > data studio > transforms > permissions", () => {
   });
 });
 
+describe("scenarios > data studio > transforms > permissions > oss", () => {
+  beforeEach(() => {
+    H.restore("postgres-writable");
+    cy.signInAsAdmin();
+    // Clear the setting explicitly: the snapshot restore does not always win
+    // the race against the backend's settings cache. It must be unset, not
+    // false: the getter falls back to the token feature only when the setting
+    // has no value, and an explicit false hides the transforms UI outright.
+    H.updateSetting("transforms-enabled", null);
+  });
+
+  it(
+    "should be able to enable transforms in OSS without upsell gem icon",
+    { tags: ["@OSS", "@external"] },
+    () => {
+      cy.log("ensure that transform permissions are not shown");
+      cy.visit(`/admin/permissions/data/group/${ALL_USERS_GROUP_ID}`);
+
+      //Check that a known header is present
+      cy.findByRole("columnheader", { name: "Database name" }).should(
+        "be.visible",
+      );
+      //Ensure transform permissions are not displayed
+      cy.findByRole("columnheader", { name: /Transforms/ }).should("not.exist");
+
+      cy.log("Visit data studio page");
+      H.DataStudio.visit();
+
+      cy.log("Verify Transforms menu item is visible");
+      H.DataStudio.nav()
+        .findByText("Data transformation")
+        .should("be.visible")
+        .click();
+
+      cy.log("Verify the upsell gem icon is displayed on a gated menu item");
+      H.DataStudio.nav()
+        .findByText("Remote sync")
+        .closest("a")
+        .findByTestId("upsell-gem")
+        .should("be.visible");
+
+      cy.log("Verify no upsell gem icon is displayed in Transforms menu item");
+      H.DataStudio.nav()
+        .findByText("Data transformation")
+        .closest("a")
+        .within(() => {
+          cy.findByTestId("upsell-gem").should("not.exist");
+        });
+
+      cy.log("Verify transforms page is accessible");
+
+      H.DataStudio.Transforms.enableTransformPage()
+        .findByRole("button", { name: "Enable transforms" })
+        .click();
+
+      H.DataStudio.nav().findByText("Data transformation").click();
+
+      H.DataStudio.Transforms.list().should("be.visible");
+
+      cy.log("Verify can create transforms in OSS");
+      cy.button("Create a transform").should("be.visible").click();
+
+      cy.log("Verify Python transforms are not available in OSS");
+      H.popover().findByText("Query builder").should("be.visible");
+      H.popover()
+        .findByText(/Python/i)
+        .should("not.exist");
+
+      cy.log("transform permissions should still not");
+      cy.visit(`/admin/permissions/data/group/${ALL_USERS_GROUP_ID}`);
+
+      //Check that a known header is present
+      cy.findByRole("columnheader", { name: "Database name" }).should(
+        "be.visible",
+      );
+      //Ensure transform permissions are not displayed
+      cy.findByRole("columnheader", { name: /Transforms/ }).should("not.exist");
+    },
+  );
+});
+
 describe(
   "scenarios > data studio > transforms > permissions > pro-self-hosted",
   { tags: ["@external"] },
