@@ -123,18 +123,17 @@
 
 (defn- unreadable-trigger-data?
   "Whether `e`, from reading a trigger, failed because of its job data in a way every node running this version sees:
-  the allow-list refuses a class in it, or its bytes are corrupt."
+  the allow-list refuses a class in it, or its bytes are corrupt or hold an object that is not a map."
   [^Throwable e]
   ;; A missing class under an allowed prefix, or a `serialVersionUID` mismatch, depends on this node's classpath, so it
   ;; does not count: another node may read the trigger.
   (or (refused-job-data? e)
       (corrupt-job-data? e)))
 
-(defn- delete-jobs-with-no-class!
+(defn- delete-unreadable-jobs!
   "Delete any jobs in the default group whose class is no longer available, or whose stored job data holds a class the
   allow-list refuses. [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
-  ;; Quartz deletes a job without reading its job data.
   (when-let [scheduler (scheduler)]
     (doseq [job-key (.getJobKeys scheduler nil)]
       (try
@@ -143,11 +142,10 @@
           (cond
             (instance? ClassNotFoundException (ex-cause e))
             (do
-              (log/warnf "Deleting job %s due to class not found (%s)"
-                         (.getName ^JobKey job-key)
-                         (ex-message (ex-cause e)))
+              (log/warnf "Deleting Quartz job %s due to class not found (%s)" job-key (ex-message (ex-cause e)))
               (qs/delete-job scheduler job-key))
 
+            ;; Quartz deletes a job without reading its job data.
             (refused-job-data? e)
             (do
               (log/errorf e "Deleting Quartz job %s: its job data holds a class the allow-list refuses" job-key)
@@ -222,9 +220,9 @@
         (mc/reset! scheduler-component new-scheduler)
         (log/info "Task scheduler initialized into standby mode.")
         ;; TODO (Chris 2026-11-13) -- If a step below throws, the scheduler stays published and a later call skips
-        ;; them all, so jobs with no class and errored triggers are left as they are.
+        ;; them all, so unreadable jobs, errored triggers and unreadable triggers are left as they are.
         ;; At startup the throw ends the process, so only a caller that survives it, such as a test, makes that call.
-        (delete-jobs-with-no-class!)
+        (delete-unreadable-jobs!)
         (reset-errored-triggers! new-scheduler)
         (set-unreadable-triggers-to-error! new-scheduler)
         (init-tasks!)))))

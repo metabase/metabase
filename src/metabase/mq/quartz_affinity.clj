@@ -116,7 +116,9 @@
   {"metabase.mq.QueueAffinityPostgresDelegate" 'metabase.mq.quartz-affinity-delegate-postgres
    "metabase.mq.QueueAffinityStdDelegate"      'metabase.mq.quartz-affinity-delegate-std})
 
-(defn- class-loadable? [^String class-name]
+(defn- class-loadable?
+  ;; A var of its own, so tests can redefine it apart from the secure delegate's.
+  [^String class-name]
   (secure-delegate/class-loadable? class-name))
 
 (defn- compile-delegate! [ns-sym]
