@@ -4,10 +4,13 @@
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.task.partitions :as partitions]
+   [metabase.test.fixtures :as fixtures]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn partitions-for-months [& months]
   (set (for [m months] (format "query_execution_2026_%02d" m))))
@@ -178,3 +181,11 @@
           (partitions/create-partition conn {:name "query_execution_2026_08"
                                              :from "1970-01-01"
                                              :to "2099-01-01"}))))))
+
+(deftest test-app-db-accepts-next-month-test
+  (testing "the shared test app DB, which may be loaded from a dated snapshot, has a partition for next month"
+    (when (= :postgres (mdb/db-type))
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (is (some? (insert-execution! (t/offset-date-time (t/adjust (t/local-date) :first-day-of-next-month)
+                                                          (t/local-time 12)
+                                                          (t/zone-offset 0)))))))))

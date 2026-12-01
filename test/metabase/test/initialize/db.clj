@@ -1,15 +1,27 @@
 (ns metabase.test.initialize.db
   (:require
+   [java-time.api :as t]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.quartz :as app-db.quartz]
    [metabase.app-db.snapshot-test-util :as snapshot]
+   [metabase.audit-app.task.partitions :as partitions]
    [metabase.global-system.mutable-component :as mc]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+;; A Postgres snapshot attaches its `query_execution` partitions with the bounds they had on the day it was dumped, and
+;; only the Quartz job creates later ones, which tests never run. Without this, a DB loaded from a snapshot refuses
+;; every query execution dated past the snapshot's last partition.
+(defn- create-current-partitions!
+  "Create the `query_execution` partitions for this month and next that a Postgres app DB behind `conn` lacks."
+  [conn db-type]
+  (when (= db-type :postgres)
+    ;; no retention period, so nothing is dropped
+    (partitions/manage-partitions conn (t/local-date) nil)))
 
 (defn- load-snapshot-if-empty!
   "Seed a not-yet-migrated test app DB from the pinned snapshot, so the Liquibase run that follows only applies
@@ -26,7 +38,8 @@
         (log/info (u/format-color 'blue "Loading %s app DB snapshot %s (migrated through %s)..."
                                   (snapshot/flavor conn db-type) snapshot/snapshot-version
                                   (snapshot/through-changeset-id)))
-        (snapshot/load-snapshot! conn db-type)))))
+        (snapshot/load-snapshot! conn db-type)
+        (create-current-partitions! conn db-type)))))
 
 ;; The initialized marker is global, so setting up a temporarily bound DB (e.g. inside `with-temp-empty-app-db`) would
 ;; leave the shared one empty for every later test.
