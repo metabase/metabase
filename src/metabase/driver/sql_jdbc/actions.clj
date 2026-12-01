@@ -466,11 +466,14 @@
 
 ;;; Several rows at once go in one transaction, so that the action changes all of them or none. Each row runs in a
 ;;; nested transaction of it (see [[do-with-row-transaction]]).
+(defn- perform-row-action-in-transaction
+  [next-method action context inputs]
+  (if (next inputs)
+    (with-jdbc-transaction [_conn (inputs-database-id inputs)]
+      (next-method action context inputs))
+    (next-method action context inputs)))
+
+;;; One function for every row action: a `methodical/defmethod` here would define its var once for each.
 (doseq [action [:model.row/create :model.row/update :model.row/delete
                 :table.row/create :table.row/update :table.row/delete]]
-  (methodical/defmethod driver-api/perform-action!* [:sql-jdbc action]
-    [action context inputs]
-    (if (next inputs)
-      (with-jdbc-transaction [_conn (inputs-database-id inputs)]
-        (next-method action context inputs))
-      (next-method action context inputs))))
+  (methodical/add-primary-method! #'driver-api/perform-action!* [:sql-jdbc action] perform-row-action-in-transaction))

@@ -338,12 +338,12 @@
   "`rows`, each with the `table_id` of the Card its query is built on, and its `database_id` when the query names the
   virtual saved-questions database, reading those Cards at once."
   [rows]
-  (let [source-card-id (comp :source-card lib-be/query-first-stage :dataset_query)
-        source-ids     (into #{} (keep source-card-id) rows)
-        sources        (when (seq source-ids)
-                         (u/index-by :id (queries.db/cards-table-ids source-ids)))]
+  (let [source-card-id-of (comp :source-card lib-be/query-first-stage :dataset_query)
+        source-ids        (into #{} (keep source-card-id-of) rows)
+        sources           (when (seq source-ids)
+                            (u/index-by :id (queries.db/cards-table-ids source-ids)))]
     (mapv (fn [row]
-            (if-let [id (source-card-id row)]
+            (if-let [id (source-card-id-of row)]
               (let [source (get sources id)]
                 (cond-> (assoc row :table_id (:table_id source))
                   (and (= lib.schema.id/saved-questions-virtual-database-id (:database (:dataset_query row)))
@@ -1394,11 +1394,11 @@
 
 (defn- can-update-apart-from-collection-and-sandboxes?
   "Whether the current user may apply `changes` to `card` as far as every rule but where its Collection changes and
-  sandboxing go, where `summary-owner-writable` answers an archive or restore of a Summary Card, which no user writes,
+  sandboxing go, where `owner-writable-fn` answers an archive or restore of a Summary Card, which no user writes,
   at its Exploration, `dashboard-move-permitted` is whether they may do what `changes` do to its Dashboard, and
   `goals-readable` is whether they read what the goals `changes` add reference."
-  [card changes summary-owner-writable dashboard-move-permitted goals-readable]
-  (and (let [owner-writable (when (mi/changes-only-archived? card changes) (summary-owner-writable card))]
+  [card changes owner-writable-fn dashboard-move-permitted goals-readable]
+  (and (let [owner-writable (when (mi/changes-only-archived? card changes) (owner-writable-fn card))]
          (if (some? owner-writable)
            owner-writable
            (or (changes-only-public-link? card changes) (mi/can-write? card))))

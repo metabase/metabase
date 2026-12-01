@@ -470,13 +470,13 @@
                             entries)]
       (if (empty? resolved)
         []
-        (let [fields   (u/index-by :id (app-db/select-batched #(t2/select [:model/Field :id :fk_target_field_id :has_field_values]
-                                                                          :id [:in %])
-                                                              (mapv :id resolved)))
-              settings (u/index-by :field_id (field-user-settings-for-fields (mapv :id resolved)))]
+        (let [id->field (u/index-by :id (app-db/select-batched #(t2/select [:model/Field :id :fk_target_field_id :has_field_values]
+                                                                           :id [:in %])
+                                                               (mapv :id resolved)))
+              settings  (u/index-by :field_id (field-user-settings-for-fields (mapv :id resolved)))]
           (into []
                 (keep (fn [{:keys [id pk-id entry]}]
-                        (let [field    (fields id)
+                        (let [field    (id->field id)
                               user-set (warehouse-schema.user-settings/user-set-field-columns (settings id))]
                           (when (and (not (user-set :fk_target_field_id)) (not= pk-id (:fk_target_field_id field)))
                             {:id      id
