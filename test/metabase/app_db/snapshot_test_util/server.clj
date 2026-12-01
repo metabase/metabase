@@ -7,6 +7,7 @@
   Owning that server here is what makes a regeneration on a developer's machine produce the file CI regenerates,
   rather than a file that depends on whichever server `MB_<DB>_TEST_*` happened to point at."
   (:require
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    (org.testcontainers.containers Container$ExecResult GenericContainer)
@@ -78,14 +79,14 @@
   "Block until the `ready` command succeeds inside `c`, or throw after [[ready-timeout-ms]]."
   [^GenericContainer c ready]
   ;; a listening port is not enough: both images accept connections while they are still initializing
-  (let [deadline (+ (System/currentTimeMillis) ready-timeout-ms)]
+  (let [timer (u/start-timer)]
     (loop []
       (let [r (exec c ready)]
         (cond
-          (zero? (.getExitCode r))                   :ready
-          (< deadline (System/currentTimeMillis))    (throw (ex-info "Database container never became ready"
-                                                                     {:command ready, :err (.getStderr r)}))
-          :else                                      (do (Thread/sleep 500) (recur)))))))
+          (zero? (.getExitCode r))                    :ready
+          (< ready-timeout-ms (u/since-ms timer))     (throw (ex-info "Database container never became ready"
+                                                                      {:command ready, :err (.getStderr r)}))
+          :else                                       (do (Thread/sleep 500) (recur)))))))
 
 (defn do-with-server!
   "Start the pinned server for `flavor`, call `(f server)`, and stop it again.

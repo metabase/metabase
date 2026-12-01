@@ -4,6 +4,7 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.logger.core :as logger]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -79,7 +80,7 @@
         (is (nil? (logger/exact-ns-logger fatal-ns)))
         (is (= :trace (logger/ns-log-level other-ns))))
       (testing "the override is automatically undone when the timeout is reached"
-        (let [limit (+ (System/currentTimeMillis) timeout-ms 5000)]
+        (let [timer (u/start-timer)]
           (loop []
             (cond
               (nil? (logger/exact-ns-logger other-ns))
@@ -87,7 +88,7 @@
                 (is (= :info (logger/ns-log-level trace-ns)))
                 (is (nil? (logger/exact-ns-logger fatal-ns))))
 
-              (< (System/currentTimeMillis) limit)
+              (< (u/since-ms timer) (+ timeout-ms 5000))
               (recur)
 
               :else

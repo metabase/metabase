@@ -221,12 +221,12 @@
         indexing-state (semantic.indexer/init-indexing-state metadata-row)
         call-counter   (atom {:idle 0 :step 0})
         wait-for-calls (fn []
-                         (let [ocalls   @call-counter
-                               max-wait (+ (System/currentTimeMillis) 100)]
+                         (let [ocalls @call-counter
+                               timer  (u/start-timer)]
                            (loop []
                              (cond
                                (not= ocalls @call-counter) true
-                               (< max-wait (System/currentTimeMillis)) false
+                               (< 100 (u/since-ms timer)) false
                                :else (recur)))))
         step-called    (promise)
         idle-called    (promise)]

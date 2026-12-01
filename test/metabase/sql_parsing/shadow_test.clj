@@ -4,7 +4,8 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.shadow :as shadow]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -38,8 +39,8 @@
 (defn- wait-until
   "Wait until `(done?)` is true, for at most ten seconds."
   [done?]
-  (let [deadline (+ (System/currentTimeMillis) 10000)]
-    (while (and (not (done?)) (< (System/currentTimeMillis) deadline))
+  (let [timer (u/start-timer)]
+    (while (and (not (done?)) (< (u/since-ms timer) 10000))
       (Thread/sleep 10))))
 
 (defn- wait-for-comparisons

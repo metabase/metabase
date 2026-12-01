@@ -329,7 +329,7 @@
         (let [index @index-ref
               {:keys [caught-ex ^Thread thread]} @job-thread]
           (is (= (frequencies (map :model docs)) (semantic.pgvector-api/gate-updates! pgvector index-metadata docs)))
-          (let [max-wait         (+ (System/currentTimeMillis) 1000)
+          (let [timer            (u/start-timer)
                 get-indexed-q    {:select [:model [:model_id :id]] :from [(keyword (:table-name index))]}
                 get-indexed      (fn [] (frequencies
                                          (jdbc/execute! pgvector
@@ -341,7 +341,7 @@
                                                              docs)))
                 indexed-in-time  (loop [indexed {}]
                                    (cond
-                                     (< max-wait (System/currentTimeMillis)) indexed
+                                     (< 1000 (u/since-ms timer)) indexed
                                      (= indexed expected-indexed) indexed
                                      :else (recur (get-indexed))))]
             (testing "we indexed all the expected documents"
