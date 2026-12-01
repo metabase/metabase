@@ -140,9 +140,10 @@ through the system is stopped at shutdown.
 - If the component needs a running resource, like an executor, pool or client, start it lazily with
   `(system/ensure-started! handle start-fn stop-fn)`. `halt!` then stops it at shutdown. If it uses another
   component, add the edge to `system-dependencies` in `metabase.core.core`.
-- In tests, use `mc/binding` to override a component on one thread. This is safe in `^:parallel` tests. Use
-  `metabase.global-system.test-util/with-root` only when other threads, like Quartz workers or the threads serving
-  `mt/client`, must see the value.
+- In tests, override a component with `(mc/binding handle value (fn [] ...))`. Threads that inherit the binding, like a
+  `future`, share the value and its writes. This is safe in `^:parallel` tests. Avoid `mc/binding` under `src`, and
+  give any production use a comment saying why. Use `metabase.global-system.test-util/with-root` only when other
+  threads, like Quartz workers or the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
 - See `metabase.change-log.numbering` (a lazily started resource), `metabase.premium-features.token-check` (explicit
   start and stop) and `metabase.search.appdb.index` (plain state) for examples.
 
