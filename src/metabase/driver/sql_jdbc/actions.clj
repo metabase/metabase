@@ -464,16 +464,17 @@
   [driver _feature database]
   (driver/database-supports? driver :actions database))
 
-;;; Several rows at once go in one transaction, so that the action changes all of them or none. Each row runs in a
-;;; nested transaction of it (see [[do-with-row-transaction]]).
 (defn- perform-row-action-in-transaction
+  "Run `next-method` on the row `inputs` of `action`, in one transaction when there is more than one row."
   [next-method action context inputs]
+  ;; Several rows at once go in one transaction, so that the action changes all of them or none. Each row runs in a
+  ;; nested transaction of it (see [[do-with-row-transaction]]).
   (if (next inputs)
     (with-jdbc-transaction [_conn (inputs-database-id inputs)]
       (next-method action context inputs))
     (next-method action context inputs)))
 
-;;; One function for every row action: a `methodical/defmethod` here would define its var once for each.
+;;; Added as a function rather than with `methodical/defmethod`, which would define its var once for each action.
 (doseq [action [:model.row/create :model.row/update :model.row/delete
                 :table.row/create :table.row/update :table.row/delete]]
   (methodical/add-primary-method! #'driver-api/perform-action!* [:sql-jdbc action] perform-row-action-in-transaction))
