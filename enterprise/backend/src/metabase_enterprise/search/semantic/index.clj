@@ -934,9 +934,10 @@
                              [[:v.semantic_rank :semantic_rank]
                               [:v.semantic_distance :semantic_distance]
                               [:t.keyword_rank :keyword_rank]])
+                    ;; No limit here: the join has no score to order by yet, so a limit would drop rows at random.
+                    ;; The scored query around it orders by score and applies the limit.
                     :from [[:vector_results :v]]
-                    :full-join [[:text_results :t] [:= :v.id :t.id]]
-                    :limit (semantic-settings/semantic-search-results-limit)}]
+                    :full-join [[:text_results :t] [:= :v.id :t.id]]}]
     full-query))
 
 (defn- scored-search-query
@@ -1349,19 +1350,39 @@
           (let [search-string (:search-string search-context)]
             (if (str/blank? search-string)
               {:type :candidate :details {}}
-              (let [embedding (embedding/get-embedding (:embedding-model index) search-string
+              (let [embedding-model (:embedding-model index)
+                    ;; Embed the query as [[query-index]] does, so the distance is the one a search sees.
+                    embedding (embedding/get-embedding embedding-model
+                                                       (embedding/prefix-search-query embedding-model search-string)
                                                        {:type :query :record-tokens? true})
+                    distance-sql (str "embedding <=> " (format-embedding embedding))
                     distance  (-> (jdbc/execute-one! db (sql-format-quoted
-                                                         {:select [[[:raw (str "embedding <=> " (format-embedding embedding))] :distance]]
+                                                         {:select [[[:raw distance-sql] :distance]]
                                                           :from   [table]
                                                           :where  [:and [:= :model model] [:= :model_id (str id)]]})
                                                      {:builder-fn jdbc.rs/as-unqualified-lower-maps})
-                                  :distance)]
+                                  :distance)
+                    ;; Where the row ranks among the rows the search's filters leave, before the permission checks,
+                    ;; and how many of those rows fall within the cutoff. A collection scope is applied after the SQL,
+                    ;; so a scoped search counts rows outside its collection too.
+                    filters   (search-filters search-context)
+                    counted   (fn [op bound] [:filter :%count.* {:where [op [:raw distance-sql] bound]}])
+                    {:keys [closer within]} (when distance
+                                              (jdbc/execute-one!
+                                               db
+                                               (sql-format-quoted
+                                                (cond-> {:select [[(counted :< distance) :closer]
+                                                                  [(counted :<= max-cosine-distance) :within]]
+                                                         :from   [table]}
+                                                  filters (assoc :where filters)))
+                                               {:builder-fn jdbc.rs/as-unqualified-lower-maps}))
+                    details   (cond-> {:distance distance}
+                                closer (assoc :vector-rank (inc closer) :within-cutoff within))]
                 ;; A row beyond the cosine cutoff is dropped by the vector arm; the keyword arm may still surface it
                 ;; via RRF, so treat it as a candidate within the cutoff and only call it not-matching past it.
                 (if (and distance (> distance max-cosine-distance))
-                  {:type :not-matching :details {:max-cosine-distance max-cosine-distance :distance distance}}
-                  {:type :candidate :details {:distance distance}})))))))))
+                  {:type :not-matching :details (assoc details :max-cosine-distance max-cosine-distance)}
+                  {:type :candidate :details details})))))))))
 
 (comment
   (def embedding-model (embedding/get-configured-model))

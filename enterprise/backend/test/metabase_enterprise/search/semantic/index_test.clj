@@ -69,6 +69,12 @@
     (is (= (vector-search-sql (semantic.settings/semantic-search-vector-strategy))
            (vector-search-sql nil)))))
 
+(deftest ^:parallel hybrid-search-query-has-no-unordered-limit-test
+  (testing "the join of the two arms is not limited, since it has no score to order by"
+    (is (not (contains? (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
+                                                              {:search-string "pasta" :archived? false})
+                        :limit)))))
+
 (defn- flattened-vector-candidates-cte
   "Build the brute-force/hnsw hybrid query, flatten it the way `scored-search-query` does, and return the
   hoisted `:vector_candidates` CTE binding (e.g. `[:vector_candidates <query> :materialized]`)."
