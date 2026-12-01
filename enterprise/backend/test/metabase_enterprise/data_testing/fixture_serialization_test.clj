@@ -14,12 +14,17 @@
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.yaml :as yaml]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+;; The H2 app DBs of [[ts/with-dbs]] are set up from the test app DB, which must be initialized first.
+(use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private fixture-columns [{:name "ID" :cast_type "INTEGER"} {:name "TOTAL" :cast_type "DECIMAL(10,2)"}])
 
@@ -85,6 +90,47 @@
                       (t2/select-one :model/TestFixture :entity_id fixture-eid)))
               (is (= (fixture-inputs fixture-eid)
                      (t2/select-one-fn :inputs :model/CardTest :entity_id test-eid))))))))))
+
+(defn- exported-fixture-names
+  "The names of the TestFixtures that an export of `opts` from the current app DB takes."
+  [opts]
+  (into #{}
+        (keep #(when (= "TestFixture" (-> % :serdes/meta last :model)) (:name %)))
+        (extract/extract (assoc opts :include-h2? true))))
+
+(deftest export-takes-the-fixtures-its-tests-use-test
+  (ts/with-dbs [source-db]
+    (ts/with-db source-db
+      (let [db       (ts/create! :model/Database :name "my-db")
+            table    (ts/create! :model/Table :name "ORDERS" :schema "PUBLIC" :db_id (:id db))
+            field    (ts/create! :model/Field :name "ID" :table_id (:id table))
+            mp       (lib-be/application-database-metadata-provider (:id db))
+            creator  (ts/create! :model/User :email "creator@example.com")
+            coll     (ts/create! :model/Collection :name "Finance")
+            fixture! (fn [fixture-name]
+                       (ts/create! :model/TestFixture :name fixture-name :creator_id (:id creator)
+                                   :columns fixture-columns :fixture_rows fixture-rows))
+            by-card    (fixture! "used by a card test")
+            by-segment (fixture! "used by a segment test")
+            _unused    (fixture! "used by nothing")
+            card     (ts/create! :model/Card :name "Revenue" :collection_id (:id coll) :database_id (:id db)
+                                 :creator_id (:id creator)
+                                 :dataset_query (lib/native-query mp "SELECT ID FROM PUBLIC.ORDERS"))
+            segment  (ts/create! :model/Segment :name "Ones" :table_id (:id table) :creator_id (:id creator)
+                                 :definition (-> (lib/query mp (lib.metadata/table mp (:id table)))
+                                                 (lib/filter (lib/= (lib.metadata/field mp (:id field)) 1))))]
+        (ts/create! :model/CardTest :card_id (:id card) :creator_id (:id creator) :name "Card check"
+                    :inputs (fixture-inputs (:entity_id by-card)))
+        (ts/create! :model/SegmentTest :segment_id (:id segment) :creator_id (:id creator) :name "Segment check"
+                    :inputs (fixture-inputs (:entity_id by-segment)))
+        (testing "an export without transforms takes the fixtures that its card and segment tests use, and no others"
+          (is (= #{"used by a card test" "used by a segment test"}
+                 (exported-fixture-names {:no-transforms true}))))
+        (testing "an export without transforms or tests' subjects takes no fixture"
+          (is (= #{} (exported-fixture-names {:no-transforms true :no-collections true :no-data-model true}))))
+        (testing "control: an export with transforms takes every fixture"
+          (is (= #{"used by a card test" "used by a segment test" "used by nothing"}
+                 (exported-fixture-names {}))))))))
 
 (deftest push-and-pull-test
   (remote-sync.tu/with-repository [url]

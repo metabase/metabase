@@ -5,6 +5,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -96,7 +98,8 @@
   [{:table {:schema "PUBLIC" :name "ORDERS"} :format :fixture :fixture_id entity-id}])
 
 (deftest delete-in-use-test
-  (mt/with-premium-features #{:transforms-testing}
+  ;; A transform test is readable only where transforms are enabled.
+  (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
     (mt/with-temp [:model/TestFixture {used-id :id used-eid :entity_id} {:name "used"}
                    :model/TestFixture {free-id :id}                     {:name "free"}
                    :model/TestFixture {other-eid :entity_id}            {:name "other"}
@@ -112,9 +115,10 @@
                                                                          :name    "Names another fixture"
                                                                          :inputs  (naming other-eid)}]
       (testing "a fixture that tests name is not deleted, and the refusal names every such test"
-        (is (=? {:message #"(?s).*Revenue check.*"
-                 :tests   [{:test_type "card" :id card-test-id :name "Revenue check"}
-                           {:test_type "transform" :id transform-test-id :name "Orders check"}]}
+        (is (=? {:message               #"(?s).*Revenue check.*"
+                 :tests                 [{:test_type "card" :id card-test-id :name "Revenue check"}
+                                         {:test_type "transform" :id transform-test-id :name "Orders check"}]
+                 :unreadable_test_count 0}
                 (mt/user-http-request :crowberto :delete 400 (str "ee/test-fixture/" used-id))))
         (is (t2/exists? :model/TestFixture :id used-id)))
       (testing "control: a fixture that no test names is deleted, though other tests name other fixtures"
@@ -125,6 +129,37 @@
         (t2/delete! :model/TransformTest :id transform-test-id)
         (mt/user-http-request :crowberto :delete 204 (str "ee/test-fixture/" used-id))
         (is (not (t2/exists? :model/TestFixture :id used-id)))))))
+
+(deftest delete-in-use-lists-readable-tests-test
+  (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection  {coll-id :id}                     {}
+                     :model/Collection  {hidden-coll-id :id}              {}
+                     :model/Card        {card-id :id}                     {:collection_id coll-id}
+                     :model/Card        {hidden-card-id :id}              {:collection_id hidden-coll-id}
+                     :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name "used"}
+                     :model/CardTest    {test-id :id}                     {:card_id card-id
+                                                                           :name    "Visible check"
+                                                                           :inputs  (naming fixture-eid)}
+                     :model/CardTest    {hidden-test-id :id}              {:card_id hidden-card-id
+                                                                           :name    "Hidden check"
+                                                                           :inputs  (naming fixture-eid)}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+        (let [path (str "ee/test-fixture/" fixture-id)]
+          (testing "control: an admin reads both tests, so the refusal lists both and counts no others"
+            (let [refusal (mt/user-http-request :crowberto :delete 400 path)]
+              (is (=? [{:id hidden-test-id :name "Hidden check"} {:id test-id :name "Visible check"}]
+                      (:tests refusal)))
+              (is (= 0 (:unreadable_test_count refusal)))))
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (testing "a user who cannot read one of the tests gets the test they read, and the number of the others"
+              (let [refusal (mt/user-http-request :lucky :delete 400 path)]
+                (is (=? [{:test_type "card" :id test-id :name "Visible check"}] (:tests refusal)))
+                (is (= 1 (:unreadable_test_count refusal)))
+                (testing "and the message does not name the test they cannot read"
+                  (is (str/includes? (:message refusal) "Visible check"))
+                  (is (not (str/includes? (:message refusal) "Hidden check"))))))
+            (is (t2/exists? :model/TestFixture :id fixture-id))))))))
 
 (deftest permissions-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features

@@ -192,11 +192,24 @@
                   (mapcat #(export-rows :model/CardTest (assoc opts :card-ids (vec %)))))
             (partition-all serialization/batch-size card-ids)))
 
+(defn- used-fixture-ids
+  "The primary keys of the TestFixtures that the saved tests an export takes depend on: the CardTests of the Cards with
+  `card-ids` that `opts` select, and the SegmentTests that each of `segment-test-opts` selects."
+  [card-ids segment-test-opts opts]
+  (let [card-tests    (eduction (comp (map #(select/select-ids :model/Card (assoc opts :ids (vec %))))
+                                      (filter seq)
+                                      (mapcat #(select/select-rows :model/CardTest (assoc opts :card-ids (vec %)))))
+                                (partition-all serialization/batch-size card-ids))
+        segment-tests (eduction (mapcat #(select/select-rows :model/SegmentTest %)) segment-test-opts)]
+    (into #{}
+          (keep (fn [[[model id]]] (when (= :model/TestFixture model) id)))
+          (serialization/export-escapes {:model/CardTest card-tests :model/SegmentTest segment-tests}))))
+
 (defn extract
   "A reducible of the exported entities an export of `opts` takes: the content of the Collections it selects (see
   [[selection]]) with the content it depends on, the published Tables of those Collections with their data model
-  when it has `:targets`, the CardTests of its Cards, and every row of the other models it takes. Reduce it within
-  [[metabase.serialization.core/with-export-transaction]] for a consistent snapshot."
+  when it has `:targets`, the CardTests of its Cards, the TestFixtures its tests use, and every row of the other models
+  it takes. Reduce it within [[metabase.serialization.core/with-export-transaction]] for a consistent snapshot."
   [{:keys [targets] :as opts}]
   (log/tracef "Extracting with options: %s" (pr-str opts))
   (let [models     (model-set opts)
@@ -208,11 +221,19 @@
         table-ids  (when (and (seq targets) (seq (:collection-set selected)))
                      (select/select-ids :model/Table (assoc opts :collection-set (:collection-set selected))))
         table-dm   (when (seq table-ids)
-                     (remove models serdes.models/data-model-in-collection))]
+                     (remove models serdes.models/data-model-in-collection))
+        ;; An export that does not take every TestFixture takes those its saved tests use.
+        fixtures   (when-not (contains? models :model/TestFixture)
+                     (used-fixture-ids (get by-model :model/Card)
+                                       (cond-> []
+                                         (contains? models :model/SegmentTest)  (conj opts)
+                                         (some #{:model/SegmentTest} table-dm) (conj (assoc opts :table-ids table-ids)))
+                                       opts))]
     (when (seq by-model)
       (dependency-validation/validate-dependencies! by-model analytics-card-ids opts))
     (eduction cat
               [(eduction (mapcat (fn [[model ids]] (export-ids model ids opts))) by-model)
                (eduction (mapcat #(export-rows % (assoc opts :table-ids table-ids))) table-dm)
                (export-card-tests (get by-model :model/Card) opts)
+               (export-ids :model/TestFixture fixtures opts)
                (eduction (mapcat #(export-rows % opts)) (set/difference models (set serdes.models/content)))])))

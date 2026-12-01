@@ -12,7 +12,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.models.interface :as mi]
-   [metabase.util.i18n :refer [tru]]
+   [metabase.util.i18n :refer [tru trun]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
 
@@ -74,19 +74,30 @@
   (fixture-response (data-testing.db/test-fixture id)))
 
 (defn- check-unused
-  "Throw a 400 that names the saved tests whose inputs name `fixture`, when there are any."
+  "Throw a 400 when saved tests name `fixture` in their inputs. The response lists, under `tests`, those the current
+  user can read, and gives the number of the others under `unreadable_test_count`."
   [fixture]
   (when-let [tests (seq (data-testing.fixture/tests-naming (:entity_id fixture)))]
-    (throw (ex-info (tru "Test fixture {0} is used by these tests: {1}. Change their inputs, or delete them, before deleting it."
-                         (pr-str (:name fixture)) (str/join ", " (map #(pr-str (:name %)) tests)))
-                    {:status-code   400
-                     :tests         (vec tests)
-                     :response/keys #{:tests}}))))
+    (let [readable   (into [] (comp (filter :can_read) (map #(dissoc % :can_read))) tests)
+          unreadable (count (remove :can_read tests))]
+      (throw (ex-info (str/join " " (cond-> [(if (seq readable)
+                                               (tru "Test fixture {0} is used by these tests: {1}. Change their inputs, or delete them, before deleting it."
+                                                    (pr-str (:name fixture)) (str/join ", " (map #(pr-str (:name %)) readable)))
+                                               (tru "Test fixture {0} is used by tests, and cannot be deleted while they use it."
+                                                    (pr-str (:name fixture))))]
+                                      (pos? unreadable)
+                                      (conj (trun "{0} test that you cannot read uses it."
+                                                  "{0} tests that you cannot read use it."
+                                                  unreadable))))
+                      {:status-code           400
+                       :tests                 readable
+                       :unreadable_test_count unreadable
+                       :response/keys         #{:tests :unreadable_test_count}})))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
-  "Delete a test fixture. Refused with a 400, naming the tests, while any saved test has an input that names the
-  fixture. A remote-sync pull that removes the fixture's file deletes it all the same, and a run of such a test is
-  then refused for the missing fixture."
+  "Delete a test fixture. Refused with a 400 while any saved test has an input that names the fixture: the response
+  lists the tests that the caller can read, and gives the number of the others. A remote-sync pull that removes the
+  fixture's file deletes it all the same, and a run of such a test is then refused for the missing fixture."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [fixture (api/write-check (data-testing.db/test-fixture id))]

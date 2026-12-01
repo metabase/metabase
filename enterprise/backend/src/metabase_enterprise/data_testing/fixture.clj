@@ -77,13 +77,19 @@
 (mu/defn tests-naming :- [:sequential [:map
                                        [:test_type ::data-testing.schema/test-type]
                                        [:id pos-int?]
-                                       [:name :string]]]
-  "The saved tests, of every type, with an input that names the fixture with `entity-id`, by type and then by name."
+                                       [:name :string]
+                                       [:can_read :boolean]]]
+  "The saved tests, of every type, with an input that names the fixture with `entity-id`, by type and then by name,
+  each with whether the current user can read it."
   [entity-id :- :string]
   (->> test-types
        (mapcat (fn [test-type]
-                 (for [{:keys [id name inputs]} (data-testing.db/saved-tests-with-inputs-containing
-                                                 (:model (data-testing.test-type/spec test-type)) entity-id)
-                       :when (some #{entity-id} (fixture-ids inputs))]
-                   {:test_type test-type :id id :name name})))
+                 (let [model (:model (data-testing.test-type/spec test-type))]
+                   (for [saved-test (t2/hydrate (filterv #(some #{entity-id} (fixture-ids (:inputs %)))
+                                                         (data-testing.db/saved-tests-with-inputs-containing model entity-id))
+                                                :can_read)]
+                     {:test_type test-type
+                      :id        (:id saved-test)
+                      :name      (:name saved-test)
+                      :can_read  (boolean (mi/can-read? saved-test))}))))
        (sort-by (juxt :test_type :name :id))))

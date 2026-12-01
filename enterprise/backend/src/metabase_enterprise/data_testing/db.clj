@@ -88,6 +88,13 @@
   [entity-ids :- [:sequential :string]]
   (app-db/select-batched #(t2/select :model/TestFixture :entity_id [:in %]) entity-ids))
 
+(mu/defn test-fixture-ids-by-entity-id :- [:map-of :string ms/PositiveInt]
+  "The id of each TestFixture with one of `entity-ids`, by entity id."
+  [entity-ids :- [:sequential :string]]
+  (into {}
+        (map (juxt :entity_id :id))
+        (app-db/select-batched #(t2/select [:model/TestFixture :id :entity_id] :entity_id [:in %]) entity-ids)))
+
 (mu/defn synced-test-fixture-items :- [:sequential ::data-testing.schema/test-fixture.synced-item]
   "The TestFixtures with `ids`, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
@@ -219,13 +226,12 @@
                                                              [:id ms/PositiveInt]
                                                              [:name :string]
                                                              [:inputs ::data-testing.schema/inputs]]]
-  "The id, name and inputs of each saved test of `model` whose stored inputs contain the text `text`, and possibly
-  more: `_` in `text` matches any one character, and on an app DB whose collation ignores case, so does a letter in
-  the other case."
+  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more: `_` in `text` matches
+  any one character, and on an app DB whose collation ignores case, so does a letter in the other case."
   [model :- saved-test-model
    text  :- :string]
   ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
-  (t2/select [model :id :name :inputs] {:where [:like :inputs (str "%" text "%")]}))
+  (t2/select model {:where [:like :inputs (str "%" text "%")]}))
 
 (mu/defn delete-suite-members-of-tests! :- :nil
   "Remove the `test-type` tests with `entity-ids` from every TestSuite."
