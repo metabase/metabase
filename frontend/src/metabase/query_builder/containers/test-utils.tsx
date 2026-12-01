@@ -43,6 +43,7 @@ import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
 import type { State } from "metabase/redux/store";
 import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
+import { ECHARTS_TOOLTIP_CONTAINER_CLASS } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -661,7 +662,11 @@ export interface TooltipRow {
   color?: string;
 }
 
-/** ECharts redraws its tooltip as it updates, so each try queries it again */
+/**
+ * Checks the tooltip header, its rows, and that the tooltip is drawn in a
+ * fixed container, so it is not clipped by the chart. ECharts redraws its
+ * tooltip as it updates, so each try queries it again.
+ */
 export async function assertTooltip({
   header,
   rows,
@@ -672,9 +677,13 @@ export async function assertTooltip({
   await waitFor(() => {
     const tooltip = screen.getByTestId("echarts-tooltip");
     expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent(header);
+      within(tooltip).getByTestId("echarts-tooltip-header").textContent,
+    ).toBe(header);
     rows.forEach((row) => assertTooltipRow(tooltip, row));
+    const container = checkNotNull(
+      tooltip.closest(`.${ECHARTS_TOOLTIP_CONTAINER_CLASS}`),
+    );
+    expect(window.getComputedStyle(container).position).toBe("fixed");
   });
 }
 
