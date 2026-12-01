@@ -5,19 +5,19 @@ import type { RegularCollectionId } from "metabase-types/api";
 
 import type { SyncableCollection } from "../../../types";
 
-type CollectionsFieldProps = {
+type CollectionListProps = {
   title: string;
   description?: string;
   emptyMessage: string;
   collections: SyncableCollection[];
 };
 
-export function CollectionsField({
+export function CollectionList({
   title,
   description,
   emptyMessage,
   collections,
-}: CollectionsFieldProps) {
+}: CollectionListProps) {
   const [{ value }, , { setValue }] =
     useField<Record<RegularCollectionId, boolean>>("collections");
 

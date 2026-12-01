@@ -1,4 +1,5 @@
 import { useFormikContext } from "formik";
+import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
@@ -17,7 +18,7 @@ import {
   SETTINGS_CARD_TITLE_PROPS,
   SettingsSection,
 } from "metabase/settings-components";
-import { Button, Group, Loader, Stack } from "metabase/ui";
+import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useUpdateRemoteSyncSettingsMutation,
@@ -38,12 +39,13 @@ import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
-import { MainCollectionsField } from "./MainCollectionsField";
+import { MainCollectionList } from "./MainCollectionList";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
-import { SyncActions } from "./SyncActions";
-import { TenantCollectionsField } from "./TenantCollectionsField";
+import { PullChangesButton } from "./PullChangesButton";
+import { TenantCollectionList } from "./TenantCollectionList";
 import { TestConnectionButton } from "./TestConnectionButton";
 import { TokenInput } from "./TokenInput";
+import { TurnOffButton } from "./TurnOffButton";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
 import {
@@ -211,22 +213,18 @@ function PageFormBody({
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <UrlInput />
-          <TokenInput />
-          <TestConnectionButton />
+          <ConnectionSection />
         </SettingsSection>
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={t`By default, this instance will regularly auto-sync with the main branch in git.`}
         >
           <Stack gap="xl">
-            <BranchInput />
-            <ProtectMainBranchSwitch />
-            <SyncTypeFields
+            <SyncSection
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
             />
-            <SyncActions />
+            <ActionsSection />
           </Stack>
         </CollapsibleSettingsSection>
         <FormFooter />
@@ -249,12 +247,8 @@ function ModalFormBody({
   return (
     <Form>
       <Stack gap="lg">
-        <UrlInput />
-        <TokenInput />
-        <TestConnectionButton />
-        <BranchInput />
-        <ProtectMainBranchSwitch />
-        <SyncTypeFields
+        <ConnectionSection />
+        <SyncSection
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
         />
@@ -264,29 +258,113 @@ function ModalFormBody({
   );
 }
 
-type SyncTypeFieldsProps = {
+function ConnectionSection() {
+  return (
+    <>
+      <UrlInput />
+      <TokenInput />
+      <TestConnectionButton />
+    </>
+  );
+}
+
+type SyncSectionProps = {
   regularCollections: SyncableCollection[];
   tenantCollections: SyncableCollection[];
 };
 
-function SyncTypeFields({
+function SyncSection({
   regularCollections,
   tenantCollections,
-}: SyncTypeFieldsProps) {
+}: SyncSectionProps) {
   const { values } = useFormikContext<SettingsFormValues>();
+
+  return (
+    <>
+      <BranchInput />
+      <ProtectMainBranchSwitch />
+      {match(values.type)
+        .with("read-write", () => (
+          <CollectionsSection
+            regularCollections={regularCollections}
+            tenantCollections={tenantCollections}
+          />
+        ))
+        .with("read-only", () => <AutoImportSwitch />)
+        .exhaustive()}
+    </>
+  );
+}
+
+type CollectionsSectionProps = {
+  regularCollections: SyncableCollection[];
+  tenantCollections: SyncableCollection[];
+};
+
+function CollectionsSection({
+  regularCollections,
+  tenantCollections,
+}: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
 
-  return match(values.type)
-    .with("read-write", () => (
-      <>
-        <MainCollectionsField collections={regularCollections} />
-        {isTenantsEnabled && (
-          <TenantCollectionsField collections={tenantCollections} />
-        )}
-      </>
-    ))
-    .with("read-only", () => <AutoImportSwitch />)
-    .exhaustive();
+  return (
+    <>
+      <MainCollectionList collections={regularCollections} />
+      {isTenantsEnabled && (
+        <TenantCollectionList collections={tenantCollections} />
+      )}
+    </>
+  );
+}
+
+function ActionsSection() {
+  const isEnabled = useSetting("remote-sync-enabled");
+  const syncType = useSetting("remote-sync-type");
+
+  if (!isEnabled) {
+    return null;
+  }
+
+  return (
+    <>
+      <Divider />
+      {syncType === "read-only" && (
+        <>
+          <ActionRow
+            title={t`Pull changes now`}
+            description={t`Get the latest content from the branch without waiting for the next automatic pull.`}
+            action={<PullChangesButton />}
+          />
+          <Divider />
+        </>
+      )}
+      <ActionRow
+        title={t`Turn off git integration`}
+        description={t`Content stays on this instance, but it won't sync with the repository any more.`}
+        action={<TurnOffButton />}
+      />
+    </>
+  );
+}
+
+type ActionRowProps = {
+  title: string;
+  description: string;
+  action: ReactNode;
+};
+
+function ActionRow({ title, description, action }: ActionRowProps) {
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="lg">
+      <Stack gap="xs">
+        <Text fw="bold">{title}</Text>
+        <Text c="text-secondary" size="sm">
+          {description}
+        </Text>
+      </Stack>
+      {action}
+    </Group>
+  );
 }
 
 type FormFooterProps = {

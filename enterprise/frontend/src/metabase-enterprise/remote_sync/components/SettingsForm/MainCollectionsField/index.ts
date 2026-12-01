@@ -1,1 +1,0 @@
-export { MainCollectionsField } from "./MainCollectionsField";

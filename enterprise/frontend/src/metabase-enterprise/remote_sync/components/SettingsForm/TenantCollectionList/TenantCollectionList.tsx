@@ -1,17 +1,17 @@
 import { t } from "ttag";
 
 import type { SyncableCollection } from "../../../types";
-import { CollectionsField } from "../CollectionsField";
+import { CollectionList } from "../CollectionList";
 
-type TenantCollectionsFieldProps = {
+type TenantCollectionListProps = {
   collections: SyncableCollection[];
 };
 
-export function TenantCollectionsField({
+export function TenantCollectionList({
   collections,
-}: TenantCollectionsFieldProps) {
+}: TenantCollectionListProps) {
   return (
-    <CollectionsField
+    <CollectionList
       title={t`Shared tenant collections to sync`}
       emptyMessage={t`There are no shared tenant collections yet.`}
       collections={collections}

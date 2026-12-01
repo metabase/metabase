@@ -225,6 +225,46 @@ describe("SettingsForm", () => {
     expect(screen.getByText(/Push your changes first/)).toBeInTheDocument();
   });
 
+  it.each([
+    { syncType: "read-only" as const, isPullOffered: true },
+    { syncType: "read-write" as const, isPullOffered: false },
+  ])(
+    "offers pulling changes on demand to $syncType instances: $isPullOffered",
+    async ({ syncType, isPullOffered }) => {
+      setup({
+        isEnabled: true,
+        url: "https://github.com/acme/metabase.git",
+        syncType,
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Advanced" }),
+      );
+
+      expect(
+        await screen.findByRole("button", { name: "Turn off git integration" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Pull changes now" }) != null,
+      ).toBe(isPullOffered);
+    },
+  );
+
+  it("offers no actions until git integration is set up", async () => {
+    setup();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("textbox", { name: /Branch/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Turn off git integration" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("tests repository connection", async () => {
     setup();
 
