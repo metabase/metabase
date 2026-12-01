@@ -623,3 +623,36 @@
                       (is (= runs-before (transform-runs))))))
                 (finally
                   (t2/delete! :model/DataTestRun :test_type "transform" :test_id test-id))))))))))
+
+(deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (let [one            "SELECT 1 AS id, 'abc' AS name"
+            calling        (str one "; CALL data_test_no_such_procedure()")
+            input          (fn [sql]
+                             [{:table {:schema "public" :name "people"} :format "sql" :sql sql}])
+            refused        {:error-code "transform-test.unreadable-statement"
+                            :statements ["CALL"]
+                            :message    (data-testing.test-util/unreadable-input-statement-message "public.people" "CALL")}
+            transform-runs #(t2/count :model/DataTestRun :test_type "transform")]
+        (mt/with-temp [:model/Transform {transform-id :id} (transform)]
+          (mt/with-model-cleanup [:model/TransformTest]
+            (let [body          (fn [sql]
+                                  {:transform_id transform-id :name "My test" :inputs (input sql) :expectations expectations})
+                  {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/transform-test" (body one))
+                  tests-before  (t2/count :model/TransformTest)]
+              (try
+                (testing "control: a test whose input is the rows of a SELECT is saved and runs"
+                  (is (=? {:status "passed"}
+                          (mt/user-http-request :crowberto :post 200 (format "ee/transform-test/%d/run" test-id)))))
+                (testing "the save refuses an input whose SQL holds such a statement after a SELECT, naming the input"
+                  (is (= refused (mt/user-http-request :crowberto :post 400 "ee/transform-test" (body calling))))
+                  (is (= tests-before (t2/count :model/TransformTest))))
+                (testing "the run of a stored test with such an input is refused, and records no run"
+                  (mt/with-temp [:model/TransformTest {stored :id} (dissoc (body calling) :name)]
+                    (let [runs-before (transform-runs)]
+                      (is (= refused
+                             (mt/user-http-request :crowberto :post 400 (format "ee/transform-test/%d/run" stored))))
+                      (is (= runs-before (transform-runs))))))
+                (finally
+                  (t2/delete! :model/DataTestRun :test_type "transform" :test_id test-id))))))))))

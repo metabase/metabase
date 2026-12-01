@@ -485,3 +485,35 @@
                       (is (= runs-before (segment-runs))))))
                 (finally
                   (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))))
+
+(deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (let [one     "SELECT * FROM public.people WHERE source = 'Google' LIMIT 2"
+            calling (str one "; CALL data_test_no_such_procedure()")
+            refused {:error-code "segment-test.unreadable-statement"
+                     :statements ["CALL"]
+                     :message    (data-testing.test-util/unreadable-input-statement-message "public.people" "CALL")}]
+        (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
+          (mt/with-model-cleanup [:model/SegmentTest]
+            (let [body          (fn [sql]
+                                  (assoc (body segment-id)
+                                         :inputs [{:table {:schema "public" :name "people"} :format "sql" :sql sql}]))
+                  {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/segment-test" (body one))
+                  tests-before  (t2/count :model/SegmentTest)]
+              (try
+                (testing "control: a test whose input is the rows of a SELECT is saved and runs"
+                  (is (=? {:status "passed"}
+                          (mt/user-http-request :crowberto :post 200 (format "ee/segment-test/%d/run" test-id)))))
+                (testing "the save refuses an input whose SQL holds such a statement after a SELECT, naming the input"
+                  (is (= refused (mt/user-http-request :crowberto :post 400 "ee/segment-test" (body calling))))
+                  (is (= tests-before (t2/count :model/SegmentTest))))
+                (testing "the run of a stored test with such an input is refused, and records no run"
+                  (mt/with-temp [:model/SegmentTest {stored :id} (body calling)]
+                    (let [segment-runs #(t2/count :model/DataTestRun :test_type "segment")
+                          runs-before  (segment-runs)]
+                      (is (= refused
+                             (mt/user-http-request :crowberto :post 400 (format "ee/segment-test/%d/run" stored))))
+                      (is (= runs-before (segment-runs))))))
+                (finally
+                  (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))))

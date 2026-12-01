@@ -5,9 +5,11 @@
    [medley.core :as m]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase.driver :as driver]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
+   [next.jdbc]
    [toucan2.core :as t2]))
 
 (defn cast-types
@@ -89,6 +91,38 @@
   (str "The SQL of " whose " holds statement(s) that the test cannot read: " words ". The test cannot find the "
        "tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a "
        "statement; remove it."))
+
+(defn unreadable-input-statement-message
+  "The message of the `unreadable-statement` refusal of the SQL of the input for the table labelled `table`, for the
+  command words `words`, a string."
+  [table words]
+  (str "The SQL of the test input for " table " holds statement(s) that the test cannot read: " words ". A test "
+       "cannot run such a statement; remove it."))
+
+(defn execute-on-test-data!
+  "Executes `sql` on the current driver's test-data database, outside any data test, and returns its rows."
+  [sql]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver/*driver* (mt/id) nil
+   (fn [^java.sql.Connection conn]
+     (next.jdbc/execute! conn [sql]))))
+
+(defn do-with-counted-procedure!
+  "Calls `f` with `called?`, while the Postgres test-data database holds the procedure `data_test_counted_procedure()`.
+  `called?` takes no argument and says whether the procedure has run. A rollback does not undo what the procedure
+  does, so a run inside a transaction that is rolled back still counts. Drops the procedure afterwards."
+  [f]
+  (let [drop! (fn []
+                (execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_counted_procedure()")
+                (execute-on-test-data! "DROP SEQUENCE IF EXISTS data_test_procedure_calls"))]
+    (try
+      (drop!)
+      (execute-on-test-data! "CREATE SEQUENCE data_test_procedure_calls")
+      (execute-on-test-data! (str "CREATE PROCEDURE data_test_counted_procedure() LANGUAGE sql "
+                                  "AS $$ SELECT nextval('data_test_procedure_calls') $$"))
+      (f #(-> (execute-on-test-data! "SELECT is_called FROM data_test_procedure_calls") first vals first boolean))
+      (finally
+        (drop!)))))
 
 (defn run-as-admin!
   "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's

@@ -9,13 +9,11 @@
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util :refer [run-card-test!]]
    [metabase.driver :as driver]
-   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [next.jdbc]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
@@ -616,14 +614,6 @@
 
 ;;; ------------------------------------ Statements the parser keeps as text ------------------------------------
 
-(defn- execute-on-test-data!
-  "Executes `sql` on the current driver's test-data database, outside any data test."
-  [sql]
-  (sql-jdbc.execute/do-with-connection-with-options
-   driver/*driver* (mt/id) nil
-   (fn [^java.sql.Connection conn]
-     (next.jdbc/execute! conn [sql]))))
-
 (deftest a-statement-the-parser-keeps-as-text-is-refused-test
   ;; The drivers this test has run on.
   (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
@@ -692,12 +682,74 @@
       (when (= :mysql driver/*driver*)
         (testing "an expectation that calls a procedure that exists and returns no rows is refused"
           (try
-            (execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_empty_procedure")
-            (execute-on-test-data! "CREATE PROCEDURE data_test_empty_procedure() BEGIN END")
+            (data-testing.test-util/execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_empty_procedure")
+            (data-testing.test-util/execute-on-test-data! "CREATE PROCEDURE data_test_empty_procedure() BEGIN END")
             (is (= (refused "CALL" "calls")
                    (run venues-card [(venues-input)]
                         [{:type :empty :name "calls" :sql "CALL data_test_empty_procedure()"}])))
             (finally
-              (execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_empty_procedure")))))
+              (data-testing.test-util/execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_empty_procedure")))))
+      (testing "no statement of a refused test reached the database"
+        (is (= [] @sent))))))
+
+(deftest input-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  ;; The drivers this test has run on.
+  (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
+    (let [venues       (data-testing.test-util/qualified :venues)
+          call         "CALL data_test_no_such_procedure()"
+          sent         (atom [])
+          create!      (mt/original-fn #'data-testing.executor/create-temp-table!)
+          ;; The refusal of the run of a test of `card-sql` whose venues input is `input-sql`, or the outcome of each
+          ;; expectation.
+          run          (fn [card-sql input-sql expectation-sql]
+                         (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table!
+                                                     (fn [driver conn table query]
+                                                       (swap! sent conj (:query query))
+                                                       (create! driver conn table query))]
+                           (data-testing.test-util/refusal-or
+                            #(run-card-test! (native-card card-sql)
+                                             [{:table  (data-testing.test-util/table-ref :venues)
+                                               :format :sql
+                                               :sql    input-sql}]
+                                             [{:type :empty :name "only the input's row" :sql expectation-sql}])
+                            outcomes
+                            :statements :input)))
+          ids          (str "SELECT id FROM " venues)
+          only-input   "SELECT * FROM {{output}} WHERE id <> -1"
+          refused      (fn [word]
+                         {:error-type ::data-testing.errors/unreadable-statement
+                          :statements [word]
+                          :input      venues
+                          :message    (data-testing.test-util/unreadable-input-statement-message venues word)})]
+      (testing "control: an input whose SQL is a SELECT runs"
+        (is (= {"only the input's row" :passed}
+               (run ids "SELECT -1 AS id" only-input)))
+        (is (some #{"SELECT -1 AS id"} @sent)))
+      (testing "control: an input whose SQL is a VALUES list runs"
+        (let [[values column] (case driver/*driver*
+                                :postgres ["VALUES (-1)" "column1"]
+                                :mysql    ["VALUES ROW(-1)" "column_0"])]
+          (is (= {"only the input's row" :passed}
+                 (run (str "SELECT * FROM " venues) values (str "SELECT * FROM {{output}} WHERE " column " <> -1"))))))
+      (testing "an input whose SQL is two SELECT statements is not refused by the test: the database refuses it"
+        (is (=? {:error-type ::data-testing.errors/setup-failed}
+                (run ids "SELECT -1 AS id; SELECT -2 AS id" only-input))))
+      (reset! sent [])
+      (testing "an input whose SQL is a statement the parser keeps as text is refused, and the refusal names the input"
+        (is (= (refused "CALL")
+               (run ids call only-input))))
+      (testing "an input whose SQL holds one after a SELECT is refused"
+        (is (= (refused "CALL")
+               (run ids (str "SELECT -1 AS id; " call) only-input))))
+      (when (= :postgres driver/*driver*)
+        (testing "a procedure that exists is not called"
+          (data-testing.test-util/do-with-counted-procedure!
+           (fn [called?]
+             (is (= (refused "CALL")
+                    (run ids "SELECT -1 AS id; CALL data_test_counted_procedure()" only-input)))
+             (is (false? (called?)))
+             (testing "control: called outside a test, the procedure counts its call"
+               (data-testing.test-util/execute-on-test-data! "CALL data_test_counted_procedure()")
+               (is (true? (called?))))))))
       (testing "no statement of a refused test reached the database"
         (is (= [] @sent))))))

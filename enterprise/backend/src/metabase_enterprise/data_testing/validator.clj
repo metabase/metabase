@@ -24,6 +24,12 @@
   keeps as text and reports no table for, such as `CALL` or MySQL's `REPLACE INTO` ([[check-statements]]). A table
   named in such text would be neither replaced nor seen by a guard.
 
+  An input's SQL reads real tables, so no guard covers it and nothing in it is replaced. It is checked in one order:
+  it must parse, and then it must hold no statement the parser keeps as text ([[check-statements]]). Its comments
+  are not checked.
+
+  The query under test is checked first, then each input's SQL, then each expectation.
+
   No guard reads what a statement does. An input's SQL runs as written, and the query under test and each
   expectation's SQL run as written apart from their table references: what they may do is up to the database
   connection. The guards see no table inside a procedure, a function or SQL text in a string.
@@ -146,15 +152,28 @@
           inputs)))
 
 (mr/def ::sql-source
-  "Whose SQL a refusal names: nil for the query under test, or `[:expectation name]`."
-  [:maybe [:tuple [:= :expectation] :string]])
+  "Whose SQL a refusal names: nil for the query under test, `[:expectation name]`, or `[:input table]` for the input
+  that stands in for `table`."
+  [:maybe [:or
+           [:tuple [:= :expectation] :string]
+           [:tuple [:= :input] ::data-testing.schema/table]]])
 
 (defn- sql-source-label
   "`source`, a [[::sql-source]], as a message names it."
   [[kind x :as source]]
   (case (when source kind)
     nil          (tru "the query under test")
-    :expectation (tru "expectation {0}" (pr-str x))))
+    :expectation (tru "expectation {0}" (pr-str x))
+    :input       (tru "the test input for {0}" (table-label x))))
+
+(defn- sql-source-data
+  "The entry that the data of a refusal holds for `source`, a [[::sql-source]]: the expectation's name under
+  `:expectation`, or the label of the input's table under `:input`. Empty for the query under test."
+  [[kind x :as source]]
+  (case (when source kind)
+    nil          {}
+    :expectation {:expectation x}
+    :input       {:input (table-label x)}))
 
 (mu/defn check-comments :- :nil
   "Throw `::data-testing.errors/ambiguous-comment` when `sql`, the SQL of `source`, holds a comment form that the SQL
@@ -178,32 +197,45 @@
                 :lone-carriage-return
                 (tru "The SQL of {0} holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL names. End each line with a line feed."
                      whose))
-              (cond-> {:form          (name form)
-                       :response/keys #{:form}}
-                source (assoc :expectation (second source))))))))
+              (merge {:form          (name form)
+                      :response/keys #{:form}}
+                     (sql-source-data source)))))))
 
 (mu/defn check-statements :- :nil
   "Throw `::data-testing.errors/unreadable-statement` when `sql`, the SQL of `source`, holds a statement, or a part of
   one, that the SQL parser keeps as text ([[sql-tools/unparsed-commands]]). The parser lists no table for such a
   statement, so no guard sees the tables it names and the swap does not replace them. The refusal names `source` and
-  each such statement by its command word, and gives the words under `:statements` in its data. Throws the parser's
-  own error when `sql` does not parse."
+  each such statement by its command word, and gives the words under `:statements` in its data; for an input, its
+  message leaves out the test tables, which never replace a table in an input's SQL. Throws the parser's own error
+  when `sql` does not parse."
   [driver :- :keyword
    source :- ::sql-source
    sql    :- :string]
   (when-let [commands (seq (sql-tools/unparsed-commands driver sql))]
-    (let [words (into [] (comp (remove str/blank?) (distinct)) commands)
-          whose (sql-source-label source)]
+    (let [words  (into [] (comp (remove str/blank?) (distinct)) commands)
+          whose  (sql-source-label source)
+          input? (= :input (first source))]
       (throw (data-testing.errors/ex
               ::data-testing.errors/unreadable-statement
-              (if (seq words)
+              (cond
+                (and input? (seq words))
+                (tru "The SQL of {0} holds statement(s) that the test cannot read: {1}. A test cannot run such a statement; remove it."
+                     whose (str/join ", " words))
+
+                input?
+                (tru "The SQL of {0} holds a statement that the test cannot read. A test cannot run such a statement; remove it."
+                     whose)
+
+                (seq words)
                 (tru "The SQL of {0} holds statement(s) that the test cannot read: {1}. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."
                      whose (str/join ", " words))
+
+                :else
                 (tru "The SQL of {0} holds a statement that the test cannot read. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."
                      whose))
-              (cond-> {:statements    words
-                       :response/keys #{:statements}}
-                source (assoc :expectation (second source))))))))
+              (merge {:statements    words
+                      :response/keys #{:statements}}
+                     (sql-source-data source)))))))
 
 (mu/defn- unremapped-reference :- (ms/InstanceOfClass clojure.lang.ExceptionInfo)
   "The `::data-testing.errors/unremapped-reference` refusal of the SQL of `source`, which reads `references`, labels
@@ -217,8 +249,8 @@
           (sql-source-label source) (str/join ", " references))
      (tru "The test could not point the query under test at test tables; these reference(s) remain: {0}. A column qualifier must name a table or alias that the query reads in FROM or a JOIN. Give each table an alias and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
           (str/join ", " references)))
-   (cond-> {:references (vec references)}
-     source (assoc :expectation (second source)))))
+   (merge {:references (vec references)}
+          (sql-source-data source))))
 
 (mu/defn- check-rewrite
   "Throw unless every table that `rewritten` reads is one of `temp-tables`. `rewritten` is the rewritten SQL of
@@ -283,6 +315,23 @@
         (throw (ex-info (ex-message e) (assoc (ex-data e) :expectation expectation-name)))
 
         :else
+        (throw e)))))
+
+(mu/defn- check-input-sql :- :nil
+  "Throw when `sql`, the SQL of the input that stands in for `table`, does not parse, and then when it holds a
+  statement that [[check-statements]] refuses. Each refusal names the input."
+  [driver :- :keyword
+   table  :- ::data-testing.schema/table
+   sql    :- :string]
+  (try
+    (check-statements driver [:input table] sql)
+    (catch Exception e
+      (if (sql-parsing/parse-error? e)
+        (throw (data-testing.errors/ex
+                ::data-testing.errors/unparseable-source
+                (tru "The SQL of {0} could not be parsed: {1}"
+                     (sql-source-label [:input table]) (sql-parsing/parse-error-message e))
+                (sql-source-data [:input table])))
         (throw e)))))
 
 (def ^:private placeholder
@@ -358,7 +407,8 @@
 
 (mu/defn validate :- [:map-of :string :string]
   "Refuse the test unless it is complete against the query it tests, every query it will run reads only the run's
-  temp tables, and it has at least one expectation. When nothing is refused, returns, by expectation name, the SQL a
+  temp tables, the SQL of each input given as SQL parses and holds no statement that [[check-statements]] refuses,
+  and it has at least one expectation. When nothing is refused, returns, by expectation name, the SQL a
   run executes for each expectation written in SQL; otherwise throws a typed refusal from
   [[metabase-enterprise.data-testing.errors]].
 
@@ -428,6 +478,9 @@
              :response/keys #{:tables :columns}})))
   (let [temp-tables        (into #{} (map :table) (vals replacements))
         _                  (check-rewrite driver rewritten-query temp-tables nil)
+        _                  (doseq [{:keys [table format sql]} inputs
+                                   :when                      (= :sql format)]
+                             (check-input-sql driver table sql))
         expectation->query (into {}
                                  (keep (fn [{:keys [name sql]}]
                                          (when sql

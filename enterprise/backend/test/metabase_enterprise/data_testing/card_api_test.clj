@@ -590,3 +590,57 @@
                       (is (= runs-before (card-runs))))))
                 (finally
                   (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))
+
+(deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (data-testing.test-util/do-with-counted-procedure!
+       (fn [called?]
+         (let [call      "CALL data_test_counted_procedure()"
+               one       "SELECT 1 AS id, 'abc' AS name"
+               input     (fn [sql]
+                           [{:table {:schema "public" :name "people"} :format "sql" :sql sql}])
+               refused   {:error-code "card-test.unreadable-statement"
+                          :statements ["CALL"]
+                          :message    (data-testing.test-util/unreadable-input-statement-message "public.people" "CALL")}
+               card-runs #(t2/count :model/DataTestRun :test_type "card")]
+           (mt/with-temp [:model/Card {card-id :id} (card)]
+             (mt/with-model-cleanup [:model/CardTest]
+               (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/card-test"
+                                                         (assoc (body card-id) :inputs (input one)))
+                     path          (str "ee/card-test/" test-id)
+                     tests-before  (t2/count :model/CardTest)]
+                 (try
+                   (testing "control: a test whose input is the rows of a SELECT is saved and runs"
+                     (is (=? {:status "passed"} (mt/user-http-request :crowberto :post 200 (str path "/run")))))
+                   (testing "control: an update to an input that is a VALUES list is taken, and the test runs"
+                     (mt/user-http-request :crowberto :put 200 path
+                                           {:inputs (input "SELECT * FROM (VALUES (1, 'abc')) AS v (id, name)")})
+                     (is (=? {:status "passed"} (mt/user-http-request :crowberto :post 200 (str path "/run")))))
+                   (testing "the save refuses an input whose SQL is such a statement, naming the input"
+                     (is (= refused
+                            (mt/user-http-request :crowberto :post 400 "ee/card-test"
+                                                  (assoc (body card-id) :inputs (input call))))))
+                   (testing "and an input whose SQL holds one after a SELECT"
+                     (is (= refused
+                            (mt/user-http-request :crowberto :post 400 "ee/card-test"
+                                                  (assoc (body card-id) :inputs (input (str one "; " call)))))))
+                   (testing "an update that gives the test such an input is refused, and the test keeps its input"
+                     (is (= refused
+                            (mt/user-http-request :crowberto :put 400 path {:inputs (input (str one "; " call))})))
+                     (is (= ["SELECT * FROM (VALUES (1, 'abc')) AS v (id, name)"]
+                            (map :sql (t2/select-one-fn :inputs :model/CardTest :id test-id)))))
+                   (testing "the refused saves stored no test"
+                     (is (= tests-before (t2/count :model/CardTest))))
+                   (testing "the run of a stored test is refused the same way, and records no run"
+                     (mt/with-temp [:model/CardTest {calling :id} {:card_id      card-id
+                                                                   :inputs       (input (str one "; " call))
+                                                                   :expectations expectations}]
+                       (let [runs-before (card-runs)]
+                         (is (= refused
+                                (mt/user-http-request :crowberto :post 400 (format "ee/card-test/%d/run" calling))))
+                         (is (= runs-before (card-runs))))))
+                   (testing "the procedure was not called"
+                     (is (false? (called?))))
+                   (finally
+                     (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))))
