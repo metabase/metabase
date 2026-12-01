@@ -69,8 +69,6 @@ export const ChartTypeOption = ({
         </ActionIcon>
 
         {isSelected && onOpenSettings && (
-          // The opaque wrapper keeps the brand-colored button underneath from
-          // showing through the action icon's transparent hover background.
           <Flex
             pos="absolute"
             top="-0.5rem"
