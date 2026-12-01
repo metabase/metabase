@@ -76,6 +76,33 @@
               :responses [:threw :threw :threw]}
              (run-requests true [true false false]))))))
 
+(deftest ^:parallel json-handler-names-the-earlier-failure-as-the-cause-test
+  (testing "a request in the retry interval throws a new exception caused by the failed build"
+    (mt/with-dynamic-fn-redefs [api.docs/retry-failed-build? (constantly false)]
+      (let [failure (ex-info "build failed" {})
+            thrown  (fn [handler]
+                      (try (handler {}) nil (catch Throwable e e)))]
+        (do-with-mock-spec
+         true
+         #(throw failure)
+         (fn []
+           (let [handler (#'api.docs/json-handler ::root-handler)
+                 first-e (thrown handler)
+                 later-e (thrown handler)]
+             (is (=? {:first-is-the-failure? true
+                      :cause-is-the-failure? true
+                      :later-message         #"(?s).*less than a minute ago.*"}
+                     {:first-is-the-failure? (identical? failure first-e)
+                      :cause-is-the-failure? (identical? failure (ex-cause later-e))
+                      :later-message         (ex-message later-e)})))))))))
+
+(deftest ^:parallel build-once-keeps-a-nil-result-test
+  (testing "a build that returns nil is not run again"
+    (let [calls (atom 0)
+          f     (#'api.docs/build-once #(do (swap! calls inc) nil))]
+      (is (= {:results [nil nil], :calls 1}
+             {:results [(f) (f)], :calls @calls})))))
+
 (deftest ^:parallel json-handler-retries-a-failed-build-after-the-interval-test
   (testing "once the retry interval has passed, the next request builds again, and that result is kept"
     (mt/with-dynamic-fn-redefs [api.docs/retry-failed-build? (constantly true)]

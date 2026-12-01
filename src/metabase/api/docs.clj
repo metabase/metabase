@@ -76,7 +76,7 @@
     encoded))
 
 (def ^:private failed-build-retry-ms
-  "How long a failed spec build is rethrown before the next request builds again."
+  "How long, in milliseconds, requests rethrow a failed spec build before a request builds again."
   60000)
 
 (defn- retry-failed-build?
@@ -87,23 +87,25 @@
 (defn- build-once
   "Return a no-argument fn that calls `build` once and returns its result on every later call.
   A call made while another call is building waits for that build.
-  When `build` throws, calls rethrow that exception without building until [[retry-failed-build?]], and then build
-  again."
+  When `build` throws, later calls throw an `ex-info` caused by that exception without building, until
+  [[retry-failed-build?]], and then build again."
   [build]
   ;; The endpoint is public, so a build that always throws must not run once per request: each build holds the lock,
   ;; and requests queued behind a run of failing builds would tie up the server's request threads.
   (let [state (volatile! nil)
         lock  (Object.)]
     (fn []
-      (or (:value @state)
+      (let [snapshot @state]
+        (if (contains? snapshot :value)
+          (:value snapshot)
           (locking lock
-            (let [{:keys [value error failed-timer]} @state]
+            (let [{:keys [error failed-timer], :as current} @state]
               (cond
-                value
-                value
+                (contains? current :value)
+                (:value current)
 
                 (and error (not (retry-failed-build? failed-timer)))
-                (throw error)
+                (throw (ex-info "The OpenAPI spec build failed less than a minute ago" {} error))
 
                 :else
                 (try
@@ -112,7 +114,7 @@
                     built)
                   (catch Throwable e
                     (vreset! state {:error e, :failed-timer (u/start-timer)})
-                    (throw e))))))))))
+                    (throw e)))))))))))
 
 (defn- json-handler
   "Given the [[metabase.api-routes.core/routes]] handler, return a Ring handler that returns `openapi.json`.
@@ -128,12 +130,12 @@
          (if-let [spec (when auto-regen?
                          (read-openapi-spec-from-file))]
            (response/response spec)
-           (do
-             (when auto-regen?
-               (log/warn "OpenAPI spec file not found, generating on-the-fly"))
-             (if cache?
-               (-> (response/response (cached-spec-json))
-                   (response/content-type "application/json; charset=utf-8"))
+           (if cache?
+             (-> (response/response (cached-spec-json))
+                 (response/content-type "application/json; charset=utf-8"))
+             (do
+               (when auto-regen?
+                 (log/warn "OpenAPI spec file not found, generating on-the-fly"))
                (response/response (docs.regenerate/generate-openapi-spec root-handler)))))))
 
       ([request respond raise]
