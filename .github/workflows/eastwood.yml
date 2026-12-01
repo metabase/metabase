@@ -1,9 +1,10 @@
 name: Eastwood
 
 # PR CI lints the source code (backend.yml), but linting every test namespace takes about an hour, too slow for
-# PR CI. So this workflow lints both weekly, and on master one open Linear issue lists the findings under the
-# commit that most likely caused each one. Each run compares with the previous one, so a finding still open from
-# an earlier week keeps its cause and first-seen date, and only the new ones are traced.
+# PR CI. So this workflow lints both weekly. On master it keeps one open Linear issue for the source code and one
+# for the tests, which list the findings under the commit that most likely caused each one and mention its author.
+# Each run compares with the previous one, so a finding still open from an earlier week keeps its cause and
+# first-seen date, and only the new ones are traced.
 # A manual run on another branch lints that branch and reports nothing.
 
 on:
@@ -75,6 +76,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+      # To find the author of the pull request behind each finding.
+      pull-requests: read
     env:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       SLACK_CHANNEL: C5XHN8GLW # #engineering-ci
@@ -163,15 +166,18 @@ jobs:
             echo "::endgroup::"
           done 3< bisect-targets.txt
 
-      - name: Build the report
+      - name: Build the reports
         env:
           BASE_SHA: ${{ steps.previous.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+          # Only to look up whom to mention.
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
         run: |
           mkdir report
-          bun .github/scripts/eastwood-report.ts report findings.json bisected.txt report/findings.json > report.md
+          bun .github/scripts/eastwood-report.ts report findings.json bisected.txt report/findings.json reports
           cp eastwood/eastwood-source/warnings.txt report/warnings-source.txt
           cp eastwood/eastwood-tests/warnings.txt report/warnings-tests.txt
-          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          cat reports/source.md reports/tests.md >> "$GITHUB_STEP_SUMMARY"
 
       # The next run compares with this one.
       - uses: actions/upload-artifact@v7
@@ -180,7 +186,7 @@ jobs:
           path: report
           retention-days: 90
 
-      - name: Open, update, or close the Eastwood issue
+      - name: Open, update, or close the Eastwood issues
         id: sync
         if: github.ref == 'refs/heads/master'
         env:
@@ -188,7 +194,10 @@ jobs:
           LINEAR_TEAM_ID: 2e3af6a2-9b19-4abd-b72c-4b5665054861 # DEV
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           BASE_SHA: ${{ steps.previous.outputs.base }}
-        run: bun .github/scripts/eastwood-report.ts sync report.md report/findings.json
+        run: |
+          for target in source tests; do
+            bun .github/scripts/eastwood-report.ts sync "$target" "reports/$target.md" report/findings.json
+          done
 
       - name: Alert when Eastwood can't run
         # failure() includes lint jobs that failed on warnings after completing successfully.

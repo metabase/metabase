@@ -1,9 +1,10 @@
-// Turns the weekly Eastwood run's warnings into a Linear report that names the commit behind each finding.
+// Turns the weekly Eastwood run's warnings into Linear reports that name the commit behind each finding,
+// one issue for each target, and mention the author of that commit.
 //
 //   bun eastwood-report.ts attribute <findings.json> <base-sha|""> <previous.json|""> <target>=<warnings.txt>...
 //   bun eastwood-report.ts bisect-targets <findings.json>
-//   bun eastwood-report.ts report <findings.json> <bisected.txt> <final.json>
-//   bun eastwood-report.ts sync <report.md> <final.json>
+//   bun eastwood-report.ts report <findings.json> <bisected.txt> <final.json> <report-dir>
+//   bun eastwood-report.ts sync <target> <report.md> <final.json>
 //
 // A target is `source` or `tests`, the Eastwood alias that produced the warnings file (its `:out`).
 // The base is the commit the previous weekly run linted, and `previous.json` holds what that run reported.
@@ -12,13 +13,23 @@
 // It blames each new finding's line: a line changed since the base names its commit.
 // The rest are left for `bisect-targets`, which lists one `<target> <namespace> <linter>` per line to bisect.
 // The workflow writes each result to `bisected.txt` as `<target> <namespace> <linter> <sha>`.
-// `report` folds those in.
+// `report` folds those in, looks up each cause's author, and writes `<report-dir>/<target>.md` for each target.
+// `sync` keeps one target's Linear issue up to date with its report.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-import { reportIssue } from "./report-issue";
+import { linear, reportIssue } from "./report-issue";
 
 type Cause = { sha: string; subject: string };
+
+/** Who wrote a cause: a Linear profile URL, which mentions them, or else their GitHub login. */
+export type Author = { login: string; linearUrl?: string };
+
+/** What each target lints, as its report names it. */
+export const TARGETS: Record<string, string> = {
+  source: "source code",
+  tests: "tests",
+};
 
 export type Finding = {
   target: string;
@@ -164,6 +175,8 @@ export function applyBisected(
 }
 
 type ReportContext = {
+  /** The target the findings come from. */
+  target: string;
   date: string;
   runUrl: string;
   /** `https://github.com/<owner>/<repo>` */
@@ -171,6 +184,8 @@ type ReportContext = {
   headSha: string;
   /** The commit the previous run linted, or an empty string when there was none. */
   baseSha: string;
+  /** The author of each cause, by its sha. */
+  authors: Map<string, Author>;
 };
 
 const short = (sha: string) => sha.slice(0, 11);
@@ -183,6 +198,13 @@ function causeLink(cause: Cause | undefined, repoUrl: string): string {
   return pr
     ? `[#${pr[2]}](${repoUrl}/pull/${pr[2]}) ${pr[1]}`
     : `[\`${short(cause.sha)}\`](${repoUrl}/commit/${cause.sha}) ${cause.subject}`;
+}
+
+function authorLine({ login, linearUrl }: Author): string {
+  // A bare profile URL is what Linear turns into a mention.
+  return linearUrl
+    ? `Author: ${linearUrl}`
+    : `Author: [${login}](https://github.com/${login}) on GitHub`;
 }
 
 function message(finding: Finding): string {
@@ -213,19 +235,26 @@ function byCause(
         .sort()[0];
       const seen =
         withFirstSeen && firstSeen ? `, first seen ${firstSeen}` : "";
+      const cause = group[0].cause;
+      const author = cause && context.authors.get(cause.sha);
       return [
-        `### ${causeLink(group[0].cause, context.repoUrl)}${seen}`,
+        `### ${causeLink(cause, context.repoUrl)}${seen}`,
+        ...(author ? [authorLine(author), ""] : []),
         ...group.map((finding) => item(finding, context)),
       ];
     });
 }
 
-/** The Linear description: new findings, then those still open, each grouped under its likely cause. */
+/**
+ * The Linear description for one target's findings: new ones, then those still open, each grouped under its
+ * likely cause and that cause's author.
+ */
 export function formatReport(
   findings: Finding[],
   context: ReportContext,
 ): string {
   const { date, runUrl, repoUrl, baseSha } = context;
+  const scope = TARGETS[context.target] ?? context.target;
   const fresh = findings.filter((finding) => !finding.carried);
   const open = findings.filter((finding) => finding.carried);
 
@@ -236,7 +265,7 @@ export function formatReport(
   const sections: [string, string[][]][] = [];
   if (baseSha) {
     lines.push(
-      `The weekly Eastwood run found **${findings.length} findings** on ${date} ([run](${runUrl})): ${fresh.length} new since the previous run at [\`${short(baseSha)}\`](${repoUrl}/commit/${baseSha}).`,
+      `The weekly Eastwood run found **${findings.length} findings** in the ${scope} on ${date} ([run](${runUrl})): ${fresh.length} new since the previous run at [\`${short(baseSha)}\`](${repoUrl}/commit/${baseSha}).`,
       `A new finding on a line changed since then is listed under that change. The rest are bisected, up to ${MAX_BISECTS} namespaces a run.`,
     );
     sections.push(
@@ -245,7 +274,7 @@ export function formatReport(
     );
   } else {
     lines.push(
-      `The weekly Eastwood run found **${findings.length} findings** on ${date} ([run](${runUrl})).`,
+      `The weekly Eastwood run found **${findings.length} findings** in the ${scope} on ${date} ([run](${runUrl})).`,
       "No earlier run left a report to compare with, so each finding is listed under the commit that last changed its line.",
     );
     sections.push(["Findings", byCause(findings, context, false)]);
@@ -320,6 +349,124 @@ function attribute(findings: Finding[], baseSha: string): Finding[] {
   });
 }
 
+/** Who opened a pull request or wrote a commit, as GitHub knows them. */
+export type GitHubAuthor = {
+  login: string;
+  id: number;
+  type: string;
+  /** The commit's author email, which matches a Linear account that has no GitHub link. */
+  email: string;
+};
+
+export type LinearUser = {
+  gitHubUserId?: string | null;
+  email: string;
+  url: string;
+};
+
+/** The author to name for a cause: nobody for a bot, and a Linear mention when an account matches. */
+export function matchAuthor(
+  author: GitHubAuthor,
+  users: LinearUser[],
+): Author | undefined {
+  if (author.type === "Bot") {
+    return undefined;
+  }
+  const user =
+    users.find((u) => u.gitHubUserId === String(author.id)) ??
+    users.find((u) => u.email.toLowerCase() === author.email.toLowerCase());
+  return { login: author.login, linearUrl: user?.url };
+}
+
+async function github<T>(path: string): Promise<T> {
+  const response = await fetch(
+    `${process.env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${process.env.GITHUB_REPOSITORY}/${path}`,
+    {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${process.env.GH_TOKEN}`,
+      },
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`GitHub API error ${response.status} for ${path}`);
+  }
+  // The REST API's documented shape for the path, of which callers name the fields they read.
+  return (await response.json()) as T;
+}
+
+type GitHubUser = { login: string; id: number; type: string } | null;
+
+/** The pull request's author when the subject names one, as a squash merge does, else the commit's. */
+async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor | undefined> {
+  const pr = /\(#(\d+)\)$/.exec(cause.subject);
+  const user = pr
+    ? (await github<{ user: GitHubUser }>(`pulls/${pr[1]}`)).user
+    : (await github<{ author: GitHubUser }>(`commits/${cause.sha}`)).author;
+  return user
+    ? { ...user, email: git("log", "-1", "--format=%ae", cause.sha) }
+    : undefined;
+}
+
+async function linearUsers(): Promise<LinearUser[]> {
+  const users: LinearUser[] = [];
+  let after: string | null = null;
+  do {
+    const page: {
+      users: {
+        nodes: LinearUser[];
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      };
+    } = await linear(
+      `query($after: String) {
+        users(first: 250, after: $after, filter: { active: { eq: true } }) {
+          nodes { gitHubUserId email url }
+          pageInfo { hasNextPage endCursor }
+        }
+      }`,
+      { after },
+    );
+    users.push(...page.users.nodes);
+    after = page.users.pageInfo.hasNextPage
+      ? page.users.pageInfo.endCursor
+      : null;
+  } while (after);
+  return users;
+}
+
+/**
+ * The author of each cause, by its sha. A report without them still helps, so a failed lookup is logged and
+ * leaves that author, or all of them, out.
+ */
+async function authorsOf(findings: Finding[]): Promise<Map<string, Author>> {
+  const authors = new Map<string, Author>();
+  const causes = [
+    ...new Map(
+      findings.flatMap(({ cause }) => (cause ? [[cause.sha, cause]] : [])),
+    ).values(),
+  ];
+  let users: LinearUser[] = [];
+  try {
+    users = process.env.LINEAR_API_KEY ? await linearUsers() : [];
+  } catch (error) {
+    console.warn(
+      `Couldn't list Linear users, so no author is mentioned: ${error}`,
+    );
+  }
+  for (const cause of causes) {
+    try {
+      const gh = await gitHubAuthor(cause);
+      const author = gh && matchAuthor(gh, users);
+      if (author) {
+        authors.set(cause.sha, author);
+      }
+    } catch (error) {
+      console.warn(`Couldn't find the author of ${cause.sha}: ${error}`);
+    }
+  }
+  return authors;
+}
+
 const readText = (file: string) =>
   file && existsSync(file) ? readFileSync(file, "utf8") : "";
 
@@ -351,45 +498,61 @@ async function main([command, ...args]: string[]) {
       }
       return;
     case "report": {
-      const [file, bisected, out] = args;
+      const [file, bisected, out, dir] = args;
       const findings = applyBisected(
         readFindings(file),
         readText(bisected),
         subjectOf,
       );
       writeFindings(out, findings);
-      console.log(
-        findings.length === 0
-          ? ""
-          : formatReport(findings, {
-              date: today,
-              runUrl: env.RUN_URL ?? "",
-              repoUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`,
-              headSha: env.GITHUB_SHA ?? "",
-              baseSha: env.BASE_SHA ?? "",
-            }),
-      );
+      const authors = await authorsOf(findings);
+      mkdirSync(dir, { recursive: true });
+      for (const target of Object.keys(TARGETS)) {
+        const ofTarget = findings.filter(
+          (finding) => finding.target === target,
+        );
+        writeFileSync(
+          `${dir}/${target}.md`,
+          ofTarget.length === 0
+            ? ""
+            : formatReport(ofTarget, {
+                target,
+                date: today,
+                runUrl: env.RUN_URL ?? "",
+                repoUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`,
+                headSha: env.GITHUB_SHA ?? "",
+                baseSha: env.BASE_SHA ?? "",
+                authors,
+              }),
+        );
+      }
       return;
     }
     case "sync": {
-      const [report, file] = args;
-      const findings = readFindings(file);
+      const [target, report, file] = args;
+      const scope = TARGETS[target];
+      if (!scope) {
+        throw new Error(`Unknown target: ${target}`);
+      }
+      const findings = readFindings(file).filter(
+        (finding) => finding.target === target,
+      );
       // Without a previous report, every finding looks new, so an update says nothing.
       const fresh = env.BASE_SHA
         ? findings.filter((finding) => !finding.carried).length
         : 0;
       return reportIssue({
-        title: "metabase/metabase Eastwood report",
+        title: `metabase/metabase Eastwood report: ${scope}`,
         report: readText(report).trim(),
         opened: (link) =>
-          `:broom: The weekly Eastwood run found ${findings.length} findings in metabase/metabase: ${link}`,
+          `:broom: The weekly Eastwood run found ${findings.length} findings in the metabase/metabase ${scope}: ${link}`,
         updated: (link) =>
           fresh > 0
-            ? `:broom: The weekly Eastwood run found ${fresh} new findings in metabase/metabase, ${findings.length} in all: ${link}`
+            ? `:broom: The weekly Eastwood run found ${fresh} new findings in the metabase/metabase ${scope}, ${findings.length} in all: ${link}`
             : undefined,
         closed: (link) =>
-          `:white_check_mark: Eastwood passes again on metabase/metabase, closed ${link}`,
-        closedComment: `Eastwood passes as of ${env.RUN_URL}`,
+          `:white_check_mark: Eastwood passes again on the metabase/metabase ${scope}, closed ${link}`,
+        closedComment: `Eastwood passes on the ${scope} as of ${env.RUN_URL}`,
       });
     }
     default:

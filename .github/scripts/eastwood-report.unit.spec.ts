@@ -7,6 +7,7 @@ import {
   bisectTargets,
   carryOver,
   formatReport,
+  matchAuthor,
   namespaceOf,
   parseWarnings,
 } from "./eastwood-report";
@@ -25,11 +26,13 @@ const finding = (overrides: Partial<Finding> = {}): Finding => ({
 });
 
 const context = {
+  target: "tests",
   date: "2026-11-02",
   runUrl: "https://github.com/metabase/metabase/actions/runs/1",
   repoUrl: "https://github.com/metabase/metabase",
   headSha: "h".repeat(40),
   baseSha: "b".repeat(40),
+  authors: new Map(),
 };
 
 const headings = (report: string) =>
@@ -205,7 +208,7 @@ describe("formatReport", () => {
       "### [#85001](https://github.com/metabase/metabase/pull/85001) Fix things, first seen 2026-10-19",
     ]);
     expect(report).toContain(
-      "found **6 findings** on 2026-11-02 ([run](https://github.com/metabase/metabase/actions/runs/1)): 4 new since the previous run at [`bbbbbbbbbbb`]",
+      "found **6 findings** in the tests on 2026-11-02 ([run](https://github.com/metabase/metabase/actions/runs/1)): 4 new since the previous run at [`bbbbbbbbbbb`]",
     );
     expect(report).toContain(
       "- [`test/metabase/foo_test.clj:12`](https://github.com/metabase/metabase/blob/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh/test/metabase/foo_test.clj#L12) `suspicious-test`: Found (is ...) form",
@@ -249,5 +252,75 @@ describe("formatReport", () => {
       "### [#85001](https://github.com/metabase/metabase/pull/85001) Fix things",
     ]);
     expect(report).toContain("No earlier run left a report to compare with");
+  });
+
+  it("names each cause's author under it, as a Linear mention when there is one", () => {
+    const report = formatReport(
+      [finding({ cause: one }), finding({ cause: two, line: 40 })],
+      {
+        ...context,
+        authors: new Map([
+          [
+            one.sha,
+            {
+              login: "ada",
+              linearUrl: "https://linear.app/metabase/profiles/ada",
+            },
+          ],
+          [two.sha, { login: "bob" }],
+        ]),
+      },
+    );
+    expect(report).toContain(
+      "Fix things\n\nAuthor: https://linear.app/metabase/profiles/ada\n\n- ",
+    );
+    expect(report).toContain(
+      "Direct commit\n\nAuthor: [bob](https://github.com/bob) on GitHub\n\n- ",
+    );
+  });
+});
+
+describe("matchAuthor", () => {
+  const ada = {
+    gitHubUserId: "42",
+    email: "ada@metabase.com",
+    url: "https://linear.app/metabase/profiles/ada",
+  };
+  const bob = {
+    gitHubUserId: null,
+    email: "bob@metabase.com",
+    url: "https://linear.app/metabase/profiles/bob",
+  };
+  const author = {
+    login: "someone",
+    id: 7,
+    type: "User",
+    email: "x@example.com",
+  };
+
+  it("finds the Linear account linked to the GitHub user", () => {
+    expect(matchAuthor({ ...author, id: 42 }, [bob, ada])).toEqual({
+      login: "someone",
+      linearUrl: ada.url,
+    });
+  });
+
+  it("falls back to the commit's email, ignoring case", () => {
+    expect(
+      matchAuthor({ ...author, email: "Bob@Metabase.com" }, [ada, bob]),
+    ).toEqual({ login: "someone", linearUrl: bob.url });
+  });
+
+  it("keeps the GitHub login when no account matches", () => {
+    expect(matchAuthor(author, [ada, bob])).toEqual({
+      login: "someone",
+      linearUrl: undefined,
+    });
+  });
+
+  it("names no bot", () => {
+    expect(
+      matchAuthor({ ...author, id: 42, type: "Bot" }, [ada]),
+    ).toBeUndefined();
   });
 });
