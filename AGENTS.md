@@ -135,11 +135,16 @@ Leave existing ones alone unless the task is to move them. Store new state as a 
 global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a component started
 through the system is stopped at shutdown.
 
-- Make a handle with `(system/mutable-component-handle ::my-thing (constantly nil))`, and deref it to read the value.
-  Write with `mc/swap!` and `mc/reset!` from `metabase.global-system.mutable-component`.
-- If the component needs a running resource, like an executor, pool or client, start it lazily with
-  `(system/ensure-started! handle start-fn stop-fn)`. `halt!` then stops it at shutdown. If it uses another
-  component, add the edge to `system-dependencies` in `metabase.core.core`.
+- Keep the handle private, and give other namespaces functions over it, as `metabase.app-db.connection` does with
+  `with-application-db`, so callers don't depend on how the value is held.
+- For plain state, give the handle its initial value, as in
+  `(system/mutable-component-handle ::my-thing (constantly {}))`. Deref it to read, and write with `mc/swap!` and
+  `mc/reset!` from `metabase.global-system.mutable-component`.
+- For a running resource, like an executor, pool or client, make the handle with `(constantly nil)` and start it
+  lazily with `(system/ensure-started! handle start-fn stop-fn)`, or with `system/start!` to learn whether this call
+  started it. `halt!` then stops it at shutdown. Don't install a resource with `mc/reset!`, since the halt only stops
+  what the lifecycle started. If it uses another component, add the edge to `system-dependencies` in
+  `metabase.core.core`.
 - In tests, override a component with `(mc/binding handle value (fn [] ...))`. Threads that inherit the binding, like a
   `future`, share the value and its writes. This is safe in `^:parallel` tests. Avoid `mc/binding` under `src`, and
   give any production use a comment saying why. Use `metabase.global-system.test-util/with-root` only when other
