@@ -105,8 +105,8 @@
             file   (io/file dump-dir "data_test_fixtures" "orders.yaml")
             ;; Production does not check `mu/defn` schemas, so the imports run with the checks off, as production runs them.
             import! #(mu/disable-enforcement
-                      (mt/with-dynamic-fn-redefs [warehouses.serialization/assert-not-h2! (constantly nil)]
-                        (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir))))]
+                       (mt/with-dynamic-fn-redefs [warehouses.serialization/assert-not-h2! (constantly nil)]
+                         (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir))))]
         (testing "control: the exported file imports"
           (ts/with-db control-db
             (import!)
