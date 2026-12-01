@@ -31,7 +31,8 @@
 (task/defjob AiUsageTrimmer
   "Delete old ai_usage_log rows"
   {:saved-class "metabase_enterprise.metabot.task.ai_usage_trimmer.AiUsageTrimmer"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (trim-old-usage-data!))
 

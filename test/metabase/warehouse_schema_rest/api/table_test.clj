@@ -8,6 +8,7 @@
    [clojure.test :refer :all]
    [metabase.api.response :as api.response]
    [metabase.collections.core :as collections]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
@@ -18,6 +19,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
@@ -1720,3 +1722,22 @@
         (let [small (request-statement-count :get 200 "table")]
           (dotimes [_ 4] (insert-fk-star! 0 group-id))
           (is (= small (request-statement-count :get 200 "table"))))))))
+
+(deftest update-table-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id :display_name "Main name" :description "Main description"}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)
+                path (str "table/" table-id)]
+            (testing "worktree edit is what worktree reads"
+              (is (=? {:display_name "Worktree name" :description "Worktree description"}
+                      (mt/user-http-request :crowberto :put 200 path opts
+                                            {:display_name "Worktree name" :description "Worktree description"})))
+              (is (=? {:display_name "Worktree name" :description "Worktree description"}
+                      (mt/user-http-request :crowberto :get 200 path opts))))
+            (testing "main app keeps its Table as it was"
+              (is (=? {:display_name "Main name" :description "Main description"}
+                      (mt/user-http-request :crowberto :get 200 path)))
+              (is (= "Main name" (user-table-fn :display_name table-id))))))))))

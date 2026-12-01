@@ -8,12 +8,14 @@
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.util :as sync-util]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.fn :as mu.fn]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.workspaces.table-remapping :as ws.table-remapping]))
 
 (defn table-remapper
@@ -66,9 +68,9 @@
          (log/errorf "Error while fetching metadata with '%s': %s" ~function-name (ex-message e#)))
        (throw e#))))
 
-(mu/defn db-metadata :- i/DatabaseMetadata
+(mu/defn db-metadata :- ::sync.schema/database-metadata
   "Get basic Metadata about a `database` and its Tables. Doesn't include information about the Fields."
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (log-if-error "db-metadata"
     (let [driver (driver.u/database->driver database)]
       (driver/describe-database driver database))))
@@ -85,11 +87,11 @@
            (driver.u/supports? driver :nested-field-columns database)
            (set/union (sql-jdbc.sync/describe-nested-field-columns driver database effective-table))))))))
 
-(mu/defn table-fields-metadata :- [:set i/TableMetadataField]
+(mu/defn table-fields-metadata :- [:set ::sync.schema/table-metadata-field]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the
   location that `remap-table`, the [[table-remapper]] of `database`, gives."
-  [database    :- i/DatabaseInstance
-   table       :- i/TableInstance
+  [database    :- ::lib.schema.metadata/database
+   table       :- ::warehouse-schema.schema/table
    remap-table :- ifn?]
   (log-if-error "table-fields-metadata"
     (let [driver (driver.u/database->driver database)]
@@ -138,7 +140,7 @@
   "Effectively a wrapper for [[metabase.driver/describe-fields]] that also validates the output against the schema.
   If the driver doesn't support [[metabase.driver/describe-fields]] it uses [[driver/describe-table]] instead.
   This will be deprecated in "
-  [database :- i/DatabaseInstance & {:as args} :- [:maybe ::driver/describe-fks.options]]
+  [database :- ::lib.schema.metadata/database & {:as args} :- [:maybe ::driver/describe-fks.options]]
   (log-if-error "fields-metadata"
     (let [driver             (driver.u/database->driver database)
           describe-fields-fn (if (driver.u/supports? driver :describe-fields database)
@@ -151,7 +153,7 @@
       (cond->> (describe-fields-fn driver database args)
         ;; This is a workaround for the fact that [[mu/defn]] can't check reducible collections yet
         (mu.fn/instrument-ns? *ns*)
-        (eduction (map #(mu.fn/validate-output {} i/FieldMetadataEntry %)))))))
+        (eduction (map #(mu.fn/validate-output {} ::sync.schema/field-metadata-entry %)))))))
 
 (defn- workspace-fk-metadata
   "[[driver/describe-fks]] on a database with table remappings. Expands `:schema-names` to include
@@ -180,7 +182,7 @@
 
   On a database with table remappings, see [[workspace-fk-metadata]]. Otherwise the driver's reducible is returned
   as is, so it streams."
-  [database     :- i/DatabaseInstance
+  [database     :- ::lib.schema.metadata/database
    & {:as args} :- [:maybe ::driver/describe-fks.options]]
   (log-if-error "fk-metadata"
     (let [driver (driver.u/database->driver database)]
@@ -190,13 +192,13 @@
                    (driver/describe-fks driver database args))
           ;; This is a workaround for the fact that [[mu/defn]] can't check reducible collections yet
           (mu.fn/instrument-ns? *ns*)
-          (eduction (map #(mu.fn/validate-output {} i/FKMetadataEntry %))))))))
+          (eduction (map #(mu.fn/validate-output {} ::sync.schema/fk-metadata-entry %))))))))
 
-(mu/defn index-metadata :- [:maybe i/TableIndexMetadata]
+(mu/defn index-metadata :- [:maybe ::sync.schema/table-index-metadata]
   "The indexes of `table`, read from the warehouse table that `remap-table`, the [[table-remapper]] of
   `database`, gives."
-  [database    :- i/DatabaseInstance
-   table       :- i/TableInstance
+  [database    :- ::lib.schema.metadata/database
+   table       :- ::warehouse-schema.schema/table
    remap-table :- ifn?]
   (log-if-error "index-metadata"
     (do-with-effective-table

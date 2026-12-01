@@ -112,11 +112,11 @@
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
           (let [main  (entry!)
-                other (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+                other (mdb/with-worktree-scope worktree-id
                         (entry!))]
             (number-entries!)
             (is (some? (position main)))
-            (is (some? (mdb/with-worktree-scope {:type :all}
+            (is (some? (mdb/with-all-worktrees-scope
                          (position other))))))))))
 
 (deftest stay-awake-test

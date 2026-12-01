@@ -7,7 +7,7 @@
    [metabase.interestingness.dimension :as dim]
    [metabase.sync.analyze.interestingness :as sync.interestingness]
    [metabase.sync.analyze.test-util :as analyze.tu]
-   [metabase.sync.interface :as i]
+   [metabase.sync.interface :as sync.interface]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
@@ -168,7 +168,7 @@
 (defn- fingerprinted-field
   "A text Field with a fingerprint of the latest version, not yet analyzed."
   [_j]
-  {:fingerprint_version i/*latest-fingerprint-version*
+  {:fingerprint_version sync.interface/*latest-fingerprint-version*
    :fingerprint         {:global {:distinct-count 2, :nil% 0.0}}
    :last_analyzed       nil})
 
