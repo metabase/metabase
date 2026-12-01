@@ -130,7 +130,8 @@ Hand-written backend lines are for exceptions, such as plugin code or a single f
 
 ## Global State: Use the Global System
 
-Don't add process-wide mutable state as a `defonce` atom, a `delay`, or a dynamic var. Store it as a component of the
+Don't add new process-wide mutable state, or a running resource, as a `defonce` atom, a `delay` or a dynamic var.
+Leave existing ones alone unless the task is to move them. Store new state as a component of the
 global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a shutdown stops it.
 
 - Make a handle with `(system/mutable-component-handle ::my-thing (constantly nil))`, and deref it to read the value.
