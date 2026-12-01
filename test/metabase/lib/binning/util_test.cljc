@@ -41,6 +41,13 @@
                [:> {} [:field {} 1] 100]
                [:> {} [:field {} 2] 2]]]))))))
 
+(deftest ^:parallel filters->field-map-ignores-bare-literal-filters-test
+  (is (=? {1 [[:>= {} [:field {} 1] 40]]}
+          (lib.binning.util/filters->field-map
+           (lib.normalize/normalize
+            ::lib.schema/filters
+            [true [:>= {} [:field {} 1] 40]])))))
+
 (def ^:private test-min-max-fingerprint
   {:type {:type/Number {:min 100 :max 1000}}})
 

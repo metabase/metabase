@@ -19,12 +19,13 @@
   [:map-of [:or ::lib.schema.id/field :string] [:sequential ::lib.schema.expression/boolean]])
 
 (defn- conjuncts
-  "Flatten the nested `:and` clauses of `filters`, which all have to hold for a row to match."
+  "Flatten the nested `:and` clauses of `filters`, which all have to hold for a row to match, and drop bare literals."
   [filters]
-  (mapcat (fn [[op _opts & args :as clause]]
-            (if (= op :and)
-              (conjuncts args)
-              [clause]))
+  (mapcat (fn [clause]
+            (cond
+              (not (sequential? clause)) []
+              (= (first clause) :and)    (conjuncts (nnext clause))
+              :else                      [clause]))
           filters))
 
 (mu/defn filters->field-map :- ::field-id-or-name->filters
