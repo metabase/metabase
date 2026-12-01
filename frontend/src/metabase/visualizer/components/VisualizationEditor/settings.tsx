@@ -30,6 +30,13 @@ import type {
 
 const HIDDEN_SETTING_WIDGETS = ["card.title"];
 
+// The settings without a declared type are `any`. These read them safely.
+export const asString = (value: unknown) =>
+  typeof value === "string" ? value : undefined;
+
+export const asNumber = (value: unknown) =>
+  typeof value === "number" ? value : undefined;
+
 // The series cards show the color and the name of a series themselves.
 const HIDDEN_SERIES_SETTING_WIDGETS = ["color", "title"];
 
@@ -116,12 +123,15 @@ export function useSettingsTabs(
   return useMemo(() => {
     const axesSection = t`Axes`;
     const displaySection = t`Display`;
-    // In the new design the "Display" tab holds the title and the chart type,
-    // so every chart has it.
-    const allSectionNames =
-      hasAxisTabs && !sectionNames.includes(displaySection)
-        ? [displaySection, ...sectionNames]
-        : sectionNames;
+    // "Display" is always the first tab. In the new design it also holds the
+    // title and the chart type, so every chart has it.
+    const hasDisplayTab = hasAxisTabs || sectionNames.includes(displaySection);
+    const otherSectionNames = sectionNames.filter(
+      (section) => section !== displaySection,
+    );
+    const allSectionNames = hasDisplayTab
+      ? [displaySection, ...otherSectionNames]
+      : otherSectionNames;
     return allSectionNames.flatMap((section): SettingsTab[] => {
       const widgets = getSectionWidgets(section);
       if (!hasAxisTabs || section !== axesSection) {

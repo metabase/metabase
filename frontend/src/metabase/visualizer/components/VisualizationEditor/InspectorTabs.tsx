@@ -44,7 +44,12 @@ import {
   type SegmentOption,
 } from "./InspectorControls";
 import S from "./InspectorControls.module.css";
-import { SettingsSection, useVisualizerSettingsWidgets } from "./settings";
+import {
+  SettingsSection,
+  asNumber,
+  asString,
+  useVisualizerSettingsWidgets,
+} from "./settings";
 
 /*
  * PROTOTYPE: the Display, X-axis and Y-axis tabs of the settings panel, laid
@@ -202,7 +207,7 @@ function ChartTypeControl() {
 
 export function DisplayTab({ tab, section, widgets }: TabProps) {
   const dispatch = useDispatch();
-  const title = useSelector(getVisualizationTitle);
+  const title = asString(useSelector(getVisualizationTitle));
   const { settings, has, update } = useInspectorSettings();
 
   const stackType = settings["stackable.stack_type"] ?? null;
@@ -590,7 +595,7 @@ export function YAxisTab({ tab, section, widgets }: TabProps) {
             <InspectorNumberInput
               label={t`Number`}
               placeholder={t`Auto`}
-              value={settings["graph.y_axis.split_number"]}
+              value={asNumber(settings["graph.y_axis.split_number"])}
               onChange={(value) =>
                 update({ "graph.y_axis.split_number": value })
               }
