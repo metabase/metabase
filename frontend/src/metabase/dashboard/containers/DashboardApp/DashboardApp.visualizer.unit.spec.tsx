@@ -1133,7 +1133,14 @@ async function addDataset(name: string) {
   // the picker stays mounted while hidden, so check that users can see it
   expect(search).toBeVisible();
   await userEvent.clear(search);
+  const searchCallCount = getSearchCalls(name).length;
   await userEvent.type(search, name);
+  // The list searches after a debounce and keys its buttons by position. A
+  // click before that search ends can land on the item that takes its place.
+  await waitFor(() =>
+    expect(getSearchCalls(name).length).toBeGreaterThan(searchCallCount),
+  );
+  await act(() => fetchMock.callHistory.flush(true));
   const datasetsList = within(modal).getByTestId("datasets-list");
   await within(datasetsList).findByText(name);
   const item = getItemWithText(
@@ -1150,6 +1157,12 @@ async function addDataset(name: string) {
       within(getDataSourceItem(name)).getAllByTestId("column-list-item").length,
     ).toBeGreaterThan(0),
   );
+}
+
+function getSearchCalls(query: string) {
+  return fetchMock.callHistory
+    .calls("path:/api/search")
+    .filter((call) => new URL(call.url).searchParams.get("q") === query);
 }
 
 function getItemWithText(items: HTMLElement[], text: string) {
