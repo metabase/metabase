@@ -18,7 +18,7 @@
    [toucan2.jdbc.options :as t2.jdbc.options])
   (:import
    (clojure.lang ExceptionInfo)
-   (java.sql Connection SQLException)))
+   (java.sql Blob Connection SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -771,6 +771,33 @@
   "The Quartz table `table`, upper case on MySQL and lower case elsewhere, as Quartz's schema creates it."
   [table]
   (if (= :mysql (mdb.connection/db-type)) table (keyword (u/lower-case-en (name table)))))
+
+(defn- blob-bytes
+  "The bytes of `x`, a BLOB column value as the JDBC driver returns it: a byte array, a `java.sql.Blob`, or nil."
+  ^bytes [x]
+  (if (instance? Blob x)
+    (let [^Blob blob x]
+      (.getBytes blob 1 (int (.length blob))))
+    x))
+
+(mu/defn reducible-quartz-trigger-job-data
+  "A reducible of the `ERROR`, `WAITING` and `BLOCKED` triggers of Quartz scheduler `sched-name`, in every group, each
+  a map of `:trigger_name`, `:trigger_group`, `:trigger_state`, `:job_name` and `:job_data`, the stored job data as a
+  byte array or nil.
+  It streams the rows, so a reduction holds one row's job data at a time."
+  [sched-name :- :string]
+  ;; The bytes are read inside the reduction, while the result set that holds a `Blob` is still open.
+  (eduction (map (fn [row]
+                   {:trigger_name  (:trigger_name row)
+                    :trigger_group (:trigger_group row)
+                    :trigger_state (:trigger_state row)
+                    :job_name      (:job_name row)
+                    :job_data      (blob-bytes (:job_data row))}))
+            (streaming-reducible-query {:select [:trigger_name :trigger_group :trigger_state :job_name :job_data]
+                                        :from   [(quartz-table :QRTZ_TRIGGERS)]
+                                        :where  [:and
+                                                 [:= :sched_name sched-name]
+                                                 [:in :trigger_state ["ERROR" "WAITING" "BLOCKED"]]]})))
 
 (mu/defn set-quartz-trigger-error-state! :- :int
   "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` from `WAITING` or `BLOCKED` to

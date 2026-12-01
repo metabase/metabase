@@ -28,6 +28,7 @@
    [metabase.global-system.system :as system]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.task.job-factory :as job-factory]
+   [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.deserialization-allowlist :as deserialization-allowlist]
@@ -35,12 +36,12 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
   (:import
-   (java.io EOFException OptionalDataException StreamCorruptedException)
+   (java.io EOFException OptionalDataException StreamCorruptedException UTFDataFormatException)
    (java.sql SQLException)
+   (java.util Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
-               TriggerListener)
-   (org.quartz.impl.matchers GroupMatcher)))
+               TriggerListener)))
 
 (set! *warn-on-reflection* true)
 
@@ -108,27 +109,39 @@
   (boolean (some deserialization-allowlist/refusal? (u/full-exception-chain e))))
 
 (defn- corrupt-job-data?
-  "Whether `e`, from reading a trigger, failed because its job data bytes do not form a serialized object, or form one
-  that is not a map."
+  "Whether `e`, thrown reading job data bytes, says that they do not form a serialized object."
   [^Throwable e]
-  ;; Only the direct cause counts, which is the delegate's own exception or Quartz's failed cast of what it read to a
-  ;; `Map`, and never with a `SQLException` in the chain: the Postgres driver reports a dropped connection as an
-  ;; `EOFException` inside a `PSQLException`.
-  (let [cause (ex-cause e)]
-    (and (or (instance? StreamCorruptedException cause)
-             (instance? OptionalDataException cause)
-             (instance? EOFException cause)
-             (instance? ClassCastException cause))
-         (not-any? #(instance? SQLException %) (u/full-exception-chain e)))))
+  ;; Never with a `SQLException` in the chain: the Postgres driver reports a dropped connection as an `EOFException`
+  ;; inside a `PSQLException`.
+  (and (or (instance? StreamCorruptedException e)
+           (instance? OptionalDataException e)
+           (instance? EOFException e)
+           (instance? UTFDataFormatException e))
+       (not-any? #(instance? SQLException %) (u/full-exception-chain e))))
 
-(defn- unreadable-trigger-data?
-  "Whether `e`, from reading a trigger, failed because of its job data in a way every node running this version sees:
-  the allow-list refuses a class in it, or its bytes are corrupt or hold an object that is not a map."
-  [^Throwable e]
-  ;; A missing class under an allowed prefix, or a `serialVersionUID` mismatch, depends on this node's classpath, so it
-  ;; does not count: another node may read the trigger.
-  (or (refused-job-data? e)
-      (corrupt-job-data? e)))
+(defn- read-trigger-job-data
+  "Read the job data bytes `bs` the way Quartz reads a trigger's: through the BLOB allow-list, into a map.
+  Returns `{:verdict :readable}`, or `{:verdict v, :error e}` where `v` is `:unreadable` when every node running this
+  version fails the same way, and `:maybe-readable` when the failure depends on this node's classpath."
+  [^bytes bs]
+  (try
+    (let [data (deserialization-allowlist/read-object-bytes bs secure-delegate/blob-allowed-prefixes)]
+      ;; Quartz casts what it reads to a `Map`.
+      (if (or (nil? data) (instance? Map data))
+        {:verdict :readable}
+        {:verdict :unreadable
+         :error   (ClassCastException. (str (.getName (class data)) " cannot be cast to java.util.Map"))}))
+    ;; A missing class under an allowed prefix, a `serialVersionUID` mismatch, or anything else unrecognized: another
+    ;; node may read it.
+    (catch Exception e
+      {:verdict (if (or (deserialization-allowlist/refusal? e) (corrupt-job-data? e)) :unreadable :maybe-readable)
+       :error   e})
+    ;; Nesting deep enough to exhaust the stack does so on every node.
+    (catch StackOverflowError e
+      {:verdict :unreadable, :error e})
+    ;; A class this JVM finds but cannot link depends on its classpath, like a missing class.
+    (catch LinkageError e
+      {:verdict :maybe-readable, :error e})))
 
 (defn- delete-unreadable-jobs!
   "Delete any jobs in the default group whose class is no longer available, or whose stored job data holds a class the
@@ -151,45 +164,72 @@
               (log/errorf e "Deleting Quartz job %s: its job data holds a class the allow-list refuses" job-key)
               (qs/delete-job scheduler job-key))))))))
 
-(defn- reset-errored-triggers!
-  "Quartz does not play well with rolling updates. For example, if a new instance adds and schedules a new job, an older
-  instance may pick this up, but be unable to construct the job. It will then put the trigger into the `ERROR` state,
-  from which it will never recover.
+(defn- task-will-not-run-note
+  "The end of a log line about the unreadable trigger `trigger-key` of the job `job-name`.
+  For a Metabase task's trigger, in the default group, it names the task that will not run."
+  [^TriggerKey trigger-key job-name]
+  (if (= Scheduler/DEFAULT_GROUP (.getGroup trigger-key))
+    (format "; task %s will not run until its trigger's job data can be read" job-name)
+    ""))
 
-  Actually fixing this odd and undesirable behavior would be the ideal solution, but as a stopgap, let's just
-  automatically reset all `ERROR`ed triggers, in every group, to `WAITING` on startup."
-  [^Scheduler scheduler]
-  (doseq [^TriggerKey tk (.getTriggerKeys scheduler (GroupMatcher/anyTriggerGroup))]
-    ;; From dox: "Only affects triggers that are in ERROR state - if identified trigger is not
-    ;; in that state then the result is a no-op."
-    (.resetTriggerFromErrorState scheduler tk)))
+(defn- check-trigger!
+  "Act on one trigger the startup pass found, in `state`, whose job data read as `verdict`."
+  [^Scheduler scheduler {:keys [trigger-key job-name state verdict error]}]
+  (let [^TriggerKey trigger-key trigger-key]
+    (try
+      (case [state verdict]
+        (["WAITING" :unreadable] ["BLOCKED" :unreadable])
+        (do
+          (log/errorf error "Setting Quartz trigger %s to ERROR: its job data cannot be read%s"
+                      trigger-key (task-will-not-run-note trigger-key job-name))
+          (mdb/set-quartz-trigger-error-state! (.getSchedulerName scheduler) (.getName trigger-key)
+                                               (.getGroup trigger-key)))
 
-(defn- set-unreadable-triggers-to-error!
-  "Set each trigger, in every group, whose own job data cannot be read to `ERROR`, which trigger acquisition skips.
+        ["ERROR" :unreadable]
+        (log/errorf error "Leaving Quartz trigger %s in ERROR: its job data still cannot be read%s"
+                    trigger-key (task-will-not-run-note trigger-key job-name))
+
+        ["ERROR" :readable]
+        (.resetTriggerFromErrorState scheduler trigger-key)
+
+        ;; This node cannot tell, so the trigger goes back to waiting, where a node that reads it can run it.
+        ["ERROR" :maybe-readable]
+        (do
+          (log/warnf error "Resetting Quartz trigger %s from ERROR, though this node cannot read its job data"
+                     trigger-key)
+          (.resetTriggerFromErrorState scheduler trigger-key))
+
+        (log/warnf error "Could not read Quartz trigger %s at startup; leaving it as it is" trigger-key))
+      (catch Exception e
+        (log/warnf e "Could not update Quartz trigger %s at startup; leaving it as it is" trigger-key)))))
+
+(defn- check-triggers-at-startup!
+  "Read the job data of every `ERROR`, `WAITING` and `BLOCKED` trigger, in every group, as Quartz would.
+  Set a waiting or blocked trigger whose job data no node can read to `ERROR`, which trigger acquisition skips.
+  Reset an `ERROR` trigger to `WAITING`, unless its job data still cannot be read.
   Log any other failure to read a trigger, and leave that trigger as it is."
   ;; Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
   ;; acquisition, so one such trigger would stop every trigger on this node from firing. Past the misfire threshold a
   ;; trigger heads Quartz's misfire scan instead, which then fails on every pass, unless it ignores misfires, as queue
-  ;; triggers do: then it stays in acquisition. This runs after [[reset-errored-triggers!]], so a trigger that has
-  ;; become readable again, say after an upgrade, is reset at startup and left alone.
+  ;; triggers do: then it stays in acquisition.
+  ;;
+  ;; Quartz also sets a trigger to ERROR when a node cannot build its job, say an older node in a rolling update that
+  ;; lacks a new job class. Nothing else resets such a trigger, so this does, unless its job data is the reason.
+  ;;
+  ;; The rows are read in one streaming query, and the few that need action are acted on after it, outside its
+  ;; transaction.
   [^Scheduler scheduler]
-  (let [leave-unread (fn [e tk] (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk))]
-    (doseq [^TriggerKey tk (.getTriggerKeys scheduler (GroupMatcher/anyTriggerGroup))]
-      (try
-        (.getTrigger scheduler tk)
-        (catch SchedulerException e
-          (if (unreadable-trigger-data? e)
-            (do
-              (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
-              (try
-                (mdb/set-quartz-trigger-error-state! (.getSchedulerName scheduler) (.getName tk) (.getGroup tk))
-                (catch Exception write-error
-                  (log/warnf write-error "Could not set Quartz trigger %s to ERROR; leaving it as it is" tk))))
-            (leave-unread e tk)))
-        ;; Quartz catches only Exception around the read, so a class in the job data that this JVM finds but cannot
-        ;; link arrives as a LinkageError. That depends on this node's classpath, like a missing class.
-        (catch LinkageError e
-          (leave-unread e tk))))))
+  (let [to-check (into []
+                       (keep (fn [{:keys [trigger_name trigger_group trigger_state job_name job_data]}]
+                               (let [{:keys [verdict error]} (read-trigger-job-data job_data)]
+                                 (when (or (= "ERROR" trigger_state) (not= :readable verdict))
+                                   {:trigger-key (TriggerKey. trigger_name trigger_group)
+                                    :job-name    job_name
+                                    :state       trigger_state
+                                    :verdict     verdict
+                                    :error       error}))))
+                       (mdb/reducible-quartz-trigger-job-data (.getSchedulerName scheduler)))]
+    (run! #(check-trigger! scheduler %) to-check)))
 
 (defonce ^:private init-lock (Object.))
 
@@ -220,11 +260,10 @@
         (mc/reset! scheduler-component new-scheduler)
         (log/info "Task scheduler initialized into standby mode.")
         ;; TODO (Chris 2026-11-13) -- If a step below throws, the scheduler stays published and a later call skips
-        ;; them all, so unreadable jobs, errored triggers and unreadable triggers are left as they are.
+        ;; them all, so unreadable jobs and triggers are left as they are.
         ;; At startup the throw ends the process, so only a caller that survives it, such as a test, makes that call.
         (delete-unreadable-jobs!)
-        (reset-errored-triggers! new-scheduler)
-        (set-unreadable-triggers-to-error! new-scheduler)
+        (check-triggers-at-startup! new-scheduler)
         (init-tasks!)))))
 
 (defn scheduler-disabled?

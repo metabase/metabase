@@ -177,9 +177,8 @@
       (mc/with-bindings {(task.impl/scheduler-handle) nil}
         (mt/with-dynamic-fn-redefs [qs/initialize                               (constantly quartz)
                                     task.impl/set-jdbc-backend-properties!      (constantly nil)
-                                    task.impl/delete-unreadable-jobs!    (constantly nil)
-                                    task.impl/reset-errored-triggers!           (constantly nil)
-                                    task.impl/set-unreadable-triggers-to-error! (constantly nil)
+                                    task.impl/delete-unreadable-jobs!           (constantly nil)
+                                    task.impl/check-triggers-at-startup!        (constantly nil)
                                     task.impl/init-tasks!                       (constantly nil)
                                     job-factory/add-to-scheduler                attach]
           (let [racers (mapv (fn [_] (future @go (task/init-scheduler!))) (range 4))]
@@ -685,19 +684,30 @@
   (t2/update! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) trigger-name
               {(capitalize-if-mysql :job_data) bs}))
 
+(defn- malformed-utf-job-data
+  "A serialized `JobDataMap` whose one string value has malformed modified UTF-8 bytes."
+  ^bytes []
+  (let [bs  (serialize-job-data {"k" "zz"})
+        at  (.indexOf (String. bs "ISO-8859-1") "zz")]
+    ;; 0xC3 starts a two-byte character, and 0x28 is not a continuation byte
+    (aset-byte bs at (unchecked-byte 0xC3))
+    (aset-byte bs (inc at) (byte 0x28))
+    bs))
+
 (defn- delete-test-rows!
   "Delete this test's job and triggers with SQL: Quartz's own delete reads job data, which fails for these rows."
   []
   (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable" "metabase.task-test.paused"
                        "metabase.task-test.blocked" "metabase.task-test.corrupt" "metabase.task-test.absent-class"
                        "metabase.task-test.not-a-map" "metabase.task-test.other-group-unreadable"
-                       "metabase.task-test.other-group-errored"]]
+                       "metabase.task-test.other-group-errored" "metabase.task-test.errored-unreadable"
+                       "metabase.task-test.bad-utf"]]
     (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
     (t2/delete! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job")))
 
 (deftest startup-sets-triggers-with-unreadable-job-data-to-error-test
-  (testing "unreadable job data in waiting and blocked triggers of any group goes to ERROR; others stay or reset"
+  (testing "unreadable job data in waiting and blocked triggers of any group goes to ERROR; readable ERROR resets"
     (with-jdbc-scheduler!
       (try
         (let [scheduler ^Scheduler (#'task/scheduler)]
@@ -716,14 +726,18 @@
                                                          {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)}))
           (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.other-group-errored" other-trigger-group
                                                          {"n" 1}))
+          ;; already in ERROR, once with job data that can be read again and once with job data that still cannot
+          (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.errored-unreadable"
+                                                         {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)}))
           (t2/update! (capitalize-if-mysql :qrtz_triggers)
-                      (capitalize-if-mysql :trigger_name) "metabase.task-test.other-group-errored"
+                      (capitalize-if-mysql :trigger_name) [:in ["metabase.task-test.other-group-errored"
+                                                                "metabase.task-test.errored-unreadable"]]
                       {(capitalize-if-mysql :trigger_state) "ERROR"})
           ;; paused on purpose: a reset at the next startup must not resume it
           (.pauseTrigger scheduler (triggers/key "metabase.task-test.paused"))
           ;; job data written by a JVM with a class this one lacks, and job data cut short
           (doseq [trigger-name ["metabase.task-test.corrupt" "metabase.task-test.absent-class"
-                                "metabase.task-test.not-a-map"]]
+                                "metabase.task-test.not-a-map" "metabase.task-test.bad-utf"]]
             (.scheduleJob scheduler (trigger-with-job-data trigger-name {"n" 1})))
           (set-trigger-job-data! "metabase.task-test.absent-class"
                                  (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
@@ -731,6 +745,8 @@
           (set-trigger-job-data! "metabase.task-test.corrupt"
                                  (let [bs (serialize-job-data {"n" 1})]
                                    (java.util.Arrays/copyOf bs (quot (alength bs) 2))))
+          ;; a string whose modified UTF-8 bytes are malformed
+          (set-trigger-job-data! "metabase.task-test.bad-utf" (malformed-utf-job-data))
           ;; an allowed object that is not a map, which Quartz fails to cast
           (set-trigger-job-data! "metabase.task-test.not-a-map"
                                  (let [baos (java.io.ByteArrayOutputStream.)]
@@ -741,9 +757,7 @@
           (t2/update! (capitalize-if-mysql :qrtz_triggers)
                       (capitalize-if-mysql :trigger_name) "metabase.task-test.blocked"
                       {(capitalize-if-mysql :trigger_state) "BLOCKED"})
-          ;; the order [[task/init-scheduler!]] runs them in
-          (#'task.impl/reset-errored-triggers! scheduler)
-          (#'task.impl/set-unreadable-triggers-to-error! scheduler)
+          (#'task.impl/check-triggers-at-startup! scheduler)
           (is (= {:readable               "WAITING"
                   :unreadable             "ERROR"
                   :paused                 "PAUSED"
@@ -751,8 +765,10 @@
                   :corrupt                "ERROR"
                   :absent-class           "ERROR"
                   :not-a-map              "ERROR"
+                  :bad-utf                "ERROR"
                   :other-group-unreadable "ERROR"
-                  :other-group-errored    "WAITING"}
+                  :other-group-errored    "WAITING"
+                  :errored-unreadable     "ERROR"}
                  {:readable               (trigger-state "metabase.task-test.readable")
                   :unreadable             (trigger-state "metabase.task-test.unreadable")
                   :paused                 (trigger-state "metabase.task-test.paused")
@@ -760,8 +776,10 @@
                   :corrupt                (trigger-state "metabase.task-test.corrupt")
                   :absent-class           (trigger-state "metabase.task-test.absent-class")
                   :not-a-map              (trigger-state "metabase.task-test.not-a-map")
+                  :bad-utf                (trigger-state "metabase.task-test.bad-utf")
                   :other-group-unreadable (trigger-state "metabase.task-test.other-group-unreadable")
-                  :other-group-errored    (trigger-state "metabase.task-test.other-group-errored")})))
+                  :other-group-errored    (trigger-state "metabase.task-test.other-group-errored")
+                  :errored-unreadable     (trigger-state "metabase.task-test.errored-unreadable")})))
         (finally
           (delete-test-rows!))))))
 
@@ -794,77 +812,122 @@
           (finally
             (delete-test-rows!)))))))
 
-(deftest init-scheduler-checks-trigger-job-data-after-resetting-errored-triggers-test
-  (testing "init resets errored triggers before it sets unreadable ones to ERROR, so the reset never undoes that"
+(deftest init-scheduler-deletes-unreadable-jobs-before-checking-triggers-test
+  (testing "init deletes unreadable jobs, and so their triggers, before it checks the remaining triggers"
     (let [quartz (reify Scheduler
                    (standby [_]))
           calls  (atom [])
           record (fn [step] (fn [& _] (swap! calls conj step)))]
       (mc/binding (task.impl/scheduler-handle) nil
                   (fn []
-                    (mt/with-dynamic-fn-redefs [qs/initialize                               (constantly quartz)
-                                                task.impl/set-jdbc-backend-properties!      (constantly nil)
-                                                task.impl/delete-unreadable-jobs!           (record :delete-jobs)
-                                                task.impl/reset-errored-triggers!           (record :reset-errored)
-                                                task.impl/set-unreadable-triggers-to-error! (record :set-unreadable)
-                                                task.impl/init-tasks!                       (constantly nil)
-                                                job-factory/add-to-scheduler                (constantly nil)]
+                    (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
+                                                task.impl/set-jdbc-backend-properties! (constantly nil)
+                                                task.impl/delete-unreadable-jobs!      (record :delete-jobs)
+                                                task.impl/check-triggers-at-startup!   (record :check-triggers)
+                                                task.impl/init-tasks!                  (constantly nil)
+                                                job-factory/add-to-scheduler           (constantly nil)]
                       (task/init-scheduler!)
-                      (is (= [:delete-jobs :reset-errored :set-unreadable] @calls))))))))
+                      (is (= [:delete-jobs :check-triggers] @calls))))))))
 
-(deftest ^:parallel unreadable-trigger-data?-test
-  (testing "refusals, corrupt bytes and a non-map count as unreadable; classpath and connection failures do not"
-    (let [wrapped     (fn [cause] (org.quartz.JobPersistenceException. "Couldn't retrieve trigger" cause))
-          dropped     (doto (java.sql.SQLException. "An I/O error occurred while sending to the backend.")
-                        (.initCause (java.io.EOFException.)))
-          unreadable? (comp #'task.impl/unreadable-trigger-data? wrapped)]
-      (is (= {:refused        true
-              :truncated      true
-              :bad-header     true
-              :not-a-map      true
-              :missing-class  false
-              :serial-version false
-              :dropped-conn   false
-              :eof-over-sql   false}
-             {:refused        (unreadable? (#'dal/refusal "x.Y" (Exception.)))
-              :truncated      (unreadable? (java.io.EOFException.))
-              :bad-header     (unreadable? (java.io.StreamCorruptedException. "invalid stream header"))
-              :not-a-map      (unreadable? (ClassCastException. "java.lang.String cannot be cast to java.util.Map"))
-              :missing-class  (unreadable? (ClassNotFoundException. "clojure.lang.Nope"))
-              :serial-version (unreadable? (java.io.InvalidClassException. "x.Y" "local class incompatible"))
-              :dropped-conn   (unreadable? dropped)
-              :eof-over-sql   (unreadable? (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))})))))
+(defn- serialized
+  "`obj`, serialized."
+  ^bytes [obj]
+  (let [baos (java.io.ByteArrayOutputStream.)]
+    (with-open [oos (java.io.ObjectOutputStream. baos)]
+      (.writeObject oos obj))
+    (.toByteArray baos)))
 
-(deftest startup-pass-continues-past-a-failed-state-write-test
-  (testing "a failed ERROR write for one trigger is logged, and the pass still handles the rest"
-    (let [keys     [(TriggerKey. "a") (TriggerKey. "b")]
-          attempts (atom [])
-          quartz   (reify Scheduler
-                     (getTriggerKeys [_ _] (set keys))
-                     (getTrigger [_ _]
-                       (throw (org.quartz.JobPersistenceException. "Couldn't retrieve trigger"
-                                                                   (#'dal/refusal "x.Y" (Exception.)))))
-                     (getSchedulerName [_] "test"))]
-      (mt/with-dynamic-fn-redefs [mdb/set-quartz-trigger-error-state!
+(deftest ^:parallel read-trigger-job-data-test
+  (testing "refusals and malformed bytes are unreadable everywhere; classpath failures may read elsewhere"
+    (let [verdict    (comp :verdict #'task.impl/read-trigger-job-data)
+          point-data (serialize-job-data {"point" (java.awt.Point. 1 2)})]
+      (is (= {:map            :readable
+              :none           :readable
+              :refused        :unreadable
+              :truncated      :unreadable
+              :bad-header     :unreadable
+              :bad-utf        :unreadable
+              :not-a-map      :unreadable
+              :absent-allowed :maybe-readable
+              :serial-version :maybe-readable}
+             {:map            (verdict (serialize-job-data {"n" 1}))
+              :none           (verdict nil)
+              :refused        (verdict point-data)
+              :truncated      (verdict (let [bs (serialize-job-data {"n" 1})]
+                                         (java.util.Arrays/copyOf bs (quot (alength bs) 2))))
+              :bad-header     (verdict (byte-array [1 2 3 4]))
+              :bad-utf        (verdict (malformed-utf-job-data))
+              :not-a-map      (verdict (serialized "not a map"))
+              ;; absent, under a prefix the allow-list allows
+              :absent-allowed (verdict (rename-class (serialize-job-data {"k" (clojure.lang.Keyword/intern "a")})
+                                                     "clojure.lang.Keyword" "clojure.lang.Keyworx"))
+              :serial-version (verdict (let [bs  (serialize-job-data {"n" 1})
+                                             ;; the serialVersionUID follows the class name of JobDataMap
+                                             at  (+ (.indexOf (String. bs "ISO-8859-1") "org.quartz.JobDataMap")
+                                                    (count "org.quartz.JobDataMap"))]
+                                         (aset-byte bs at (unchecked-byte (bit-xor (aget bs at) 1)))
+                                         bs))})))))
+
+(deftest read-trigger-job-data-errors-test
+  (testing "exhausting the stack is unreadable everywhere; a class that cannot link may read elsewhere"
+    (let [read-throwing (fn [t]
+                          (mt/with-dynamic-fn-redefs [dal/read-object-bytes (fn [_bs _prefixes] (throw t))]
+                            (:verdict (#'task.impl/read-trigger-job-data (byte-array [1])))))]
+      (is (= {:stack-overflow :unreadable
+              :cannot-link    :maybe-readable
+              :dropped-conn   :maybe-readable}
+             {:stack-overflow (read-throwing (StackOverflowError.))
+              :cannot-link    (read-throwing (NoClassDefFoundError. "x/MissingSuperclass"))
+              :dropped-conn   (read-throwing (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))})))))
+
+(defn- fake-trigger-rows
+  "`mdb/reducible-quartz-trigger-job-data` rows for `specs`, each `[trigger-name group state job-data]`."
+  [specs]
+  (for [[trigger-name group state job-data] specs]
+    {:trigger_name  trigger-name
+     :trigger_group group
+     :trigger_state state
+     :job_name      (str trigger-name ".job")
+     :job_data      job-data}))
+
+(defn- fake-scheduler
+  "A `Scheduler` that records each trigger reset in `resets`."
+  ^Scheduler [resets]
+  (reify Scheduler
+    (getSchedulerName [_] "test")
+    (resetTriggerFromErrorState [_ tk] (swap! resets conj (.getName ^TriggerKey tk)))))
+
+(deftest check-triggers-at-startup-acts-on-state-and-verdict-test
+  (testing "each state and verdict leads to its action, and a failed action does not stop the pass"
+    (let [refused  (serialize-job-data {"point" (java.awt.Point. 1 2)})
+          readable (serialize-job-data {"n" 1})
+          absent   (rename-class (serialize-job-data {"k" (clojure.lang.Keyword/intern "a")})
+                                 "clojure.lang.Keyword" "clojure.lang.Keyworx")
+          writes   (atom [])
+          resets   (atom [])]
+      (mt/with-dynamic-fn-redefs [mdb/reducible-quartz-trigger-job-data
+                                  (fn [_sched-name]
+                                    (fake-trigger-rows
+                                     [["waiting-refused"   "DEFAULT"   "WAITING" refused]
+                                      ["blocked-refused"   "queue"     "BLOCKED" refused]
+                                      ["write-fails"       "queue"     "WAITING" refused]
+                                      ["waiting-readable"  "DEFAULT"   "WAITING" readable]
+                                      ["waiting-absent"    "DEFAULT"   "WAITING" absent]
+                                      ["errored-refused"   "DEFAULT"   "ERROR"   refused]
+                                      ["errored-readable"  "queue"     "ERROR"   readable]
+                                      ["errored-absent"    "queue"     "ERROR"   absent]]))
+                                  mdb/set-quartz-trigger-error-state!
                                   (fn [_sched-name trigger-name _group]
-                                    (swap! attempts conj trigger-name)
-                                    (throw (ex-info "lock timeout" {})))]
-        (#'task.impl/set-unreadable-triggers-to-error! quartz)
-        (is (= #{"a" "b"} (set @attempts)))))))
-
-(deftest startup-pass-leaves-a-trigger-whose-job-data-class-cannot-link-test
-  (testing "a LinkageError reading one trigger is logged, the trigger is left alone, and the pass carries on"
-    (let [writes (atom [])
-          quartz (reify Scheduler
-                   (getTriggerKeys [_ _] #{(TriggerKey. "cannot-link") (TriggerKey. "refused")})
-                   (getTrigger [_ tk]
-                     (if (= "cannot-link" (.getName ^TriggerKey tk))
-                       (throw (NoClassDefFoundError. "x/MissingSuperclass"))
-                       (throw (org.quartz.JobPersistenceException. "Couldn't retrieve trigger"
-                                                                   (#'dal/refusal "x.Y" (Exception.))))))
-                   (getSchedulerName [_] "test"))]
-      (mt/with-dynamic-fn-redefs [mdb/set-quartz-trigger-error-state!
-                                  (fn [_sched-name trigger-name _group]
-                                    (swap! writes conj trigger-name))]
-        (#'task.impl/set-unreadable-triggers-to-error! quartz)
-        (is (= ["refused"] @writes))))))
+                                    (swap! writes conj trigger-name)
+                                    (when (= "write-fails" trigger-name)
+                                      (throw (ex-info "lock timeout" {})))
+                                    1)]
+        (mt/with-log-messages-for-level [messages [metabase.task.impl :error]]
+          (#'task.impl/check-triggers-at-startup! (fake-scheduler resets))
+          (is (=? {:writes  ["waiting-refused" "blocked-refused" "write-fails"]
+                   :resets  ["errored-readable" "errored-absent"]
+                   :default [#"Setting Quartz trigger DEFAULT\.waiting-refused to ERROR: .*task waiting-refused\.job.*"
+                             #"Leaving Quartz trigger DEFAULT\.errored-refused in ERROR: .*errored-refused\.job.*"]}
+                  {:writes  @writes
+                   :resets  @resets
+                   :default (filterv #(re-find #"DEFAULT" %) (map :message (messages)))})))))))

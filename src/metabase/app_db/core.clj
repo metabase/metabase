@@ -106,8 +106,9 @@
   delete-oldest-rows!
   increment-counts!
   insert-returning-instances!
-  query
   quartz-table
+  query
+  reducible-quartz-trigger-job-data
   select-batched
   select-batched-by-keys
   select-batched-map
