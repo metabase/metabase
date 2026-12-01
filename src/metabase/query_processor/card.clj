@@ -398,7 +398,7 @@
   transformed query is returned but not persisted to the Card."
   [card :- ::queries.schema/card
    export-format :- ::qp.schema/export-format
-   & {:keys [parameters constraints context dashboard-id dashcard middleware qp make-run ignore-cache card-transform]
+   & {:keys [parameters constraints context dashboard-id dashcard middleware qp make-run ignore-cache card-transform executed-by]
       :or   {constraints (qp.constraints/default-query-constraints)
              context     :question
              ;; param `make-run` can be used to control how the query is ran, e.g. if you need to customize the `context`
@@ -414,6 +414,7 @@
                [:qp             {:optional true} [:maybe ifn?]]
                [:make-run       {:optional true} [:maybe ifn?]]
                [:ignore-cache   {:optional true} [:maybe :boolean]]
+               [:executed-by    {:optional true} [:maybe ::lib.schema.id/user]]
                [:card-transform {:optional true} [:maybe ifn?]]]]]
   {:pre [(map? card) (pos-int? (:id card)) (u/maybe? sequential? parameters)]}
   (let [card        (api/read-check card)
@@ -445,7 +446,7 @@
                                                 :display                (or (some-> dash-viz :visualization :display keyword)
                                                                             (:display card))}
                                                middleware))))
-        info        (cond-> {:executed-by            api/*current-user-id*
+        info        (cond-> {:executed-by            (or executed-by api/*current-user-id*)
                              :context                context
                              :card-id                card-id
                              :card-name              (:name card)

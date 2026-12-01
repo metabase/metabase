@@ -556,6 +556,7 @@
 
 (mr/def ::dashcard-context-options
   [:map {:closed true}
+   [:preview       {:optional true} [:maybe :boolean]]
    [:export-format {:optional true} [:maybe :keyword]]
    [:middleware    {:optional true} [:maybe ::lib.schema.middleware-options/middleware-options]]
    [:constraints   {:optional true} [:maybe ::lib.schema.constraints/constraints]]
@@ -564,10 +565,11 @@
 (mu/defn process-query-for-dashcard-context
   "Run the query of a [[dashcard-context]]. Returns a `StreamingResponse`."
   [{:keys [dashboard dashcard card parameters]} :- ::dashcard-context
-   & {:keys [export-format middleware constraints qp]
+   & {:keys [export-format middleware constraints qp preview]
       :or   {constraints (qp.constraints/default-query-constraints)
              qp          qp.card/process-query-for-card-default-qp}} :- [:maybe ::dashcard-context-options]]
   (api.public/process-query-for-dashcard
+   :preview       preview
    :dashboard     dashboard
    :card          card
    :dashcard      dashcard
@@ -581,9 +583,9 @@
 (defn process-tiles-query-for-dashcard
   "Runs [[metabase.public-sharing-rest.api/process-tiles-query-for-dashcard]] for the embed tiles endpoints. Callers
   select each entity exactly once and thread it here. Returns a Ring response."
-  [dashboard dashcard card parameters zoom x y lat-field lon-field]
+  [dashboard dashcard card parameters zoom x y lat-field lon-field & [options]]
   (api.public/process-tiles-query-for-dashcard dashboard dashcard card
-                                               parameters zoom x y lat-field lon-field))
+                                               parameters zoom x y lat-field lon-field options))
 
 (defn card-param-values
   "Search for card parameter values. Does security checks to ensure the parameter is on the card and then gets param

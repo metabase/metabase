@@ -151,8 +151,8 @@
   [{:keys [token]} :- [:map {:closed true}
                        [:token api.embed.common/EncodedToken]]]
   (let [unsigned-token (check-and-unsign token)]
-    (api.embed.common/dashboard-for-unsigned-token unsigned-token
-                                                   :embedding-params (token-embedding-params unsigned-token))))
+    (api.embed.common/dashboard-for-unsigned-token
+     unsigned-token :embedding-params (token-embedding-params unsigned-token))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -225,6 +225,7 @@
    query-params :- api.embed.common/QueryParams]
   (api.embed.common/process-query-for-dashcard-context
    (resolve-dashcard-context token dashcard-id card-id query-params)
+   :preview       true
    :export-format :api))
 
 (api.macros/defendpoint :get "/dashboard/:token/dashcard/:dashcard-id/card/:card-id/goal-values"
@@ -258,6 +259,7 @@
    query-params :- api.embed.common/QueryParams]
   (api.embed.common/process-query-for-dashcard-context
    (resolve-dashcard-context token dashcard-id card-id query-params)
+   :preview       true
    :export-format :api
    :qp            qp.pivot/run-pivot-query))
 
@@ -316,4 +318,4 @@
      dashboard dashcard card
      (api.embed.common/tile-parameters-for-dashboard
       dashboard (embed/get-in-unsigned-token-or-throw unsigned-token [:params]) parameters)
-     zoom x y latField lonField)))
+     zoom x y latField lonField {:preview true})))
