@@ -65,7 +65,7 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.staleness.core :as staleness]
-   [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.core :as sync]
    [metabase.util :as u]
    [metabase.util.embed :refer [maybe-populate-initially-published-at]]
    [metabase.util.i18n :refer [tru]]
@@ -1841,7 +1841,7 @@
   [field-ids]
   (when (seq field-ids)
     (log/info "Card references Fields in params:" field-ids)
-    (sync.field-values/update-field-values-for-on-demand-dbs! field-ids)))
+    (sync/update-field-values-for-on-demand-dbs! field-ids)))
 
 (defn- card-sourced-parameter-objects
   "`[id parameters]` of each of `cards` whose parameters take their values from a Card."

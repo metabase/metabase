@@ -5,12 +5,14 @@ import type {
   Collection,
   CollectionId,
   CollectionItem,
+  CollectionNamespace,
   Dashboard,
   DashboardQuestionCandidate,
 } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
+import type { MockResponse } from "./types";
 
 const mockTrashCollection = createMockCollection({
   id: 20000000,
@@ -466,7 +468,7 @@ export function setupStaleItemsEndpoint(
 }
 
 export function setupCreateCollectionEndpoint(
-  collection: Collection = createMockCollection(),
+  collection: MockResponse<Collection> = createMockCollection(),
 ) {
   fetchMock.post("path:/api/collection", collection, {
     name: "create-collection",
@@ -511,9 +513,28 @@ export function setupGetCollectionEndpoint(collection: Collection) {
  * Use this when you need to test components that use useListCollectionsTreeQuery
  * without the complexity of namespace filtering.
  */
-export function setupCollectionTreeEndpoint(collections: Collection[]) {
+export function setupCollectionTreeEndpoint(
+  collections: Collection[],
+  {
+    namespace,
+    delay,
+  }: {
+    /** When set, other namespaces get an empty tree. */
+    namespace?: NonNullable<CollectionNamespace>;
+    delay?: number;
+  } = {},
+) {
   fetchMock.removeRoute("collection-tree-simple");
-  fetchMock.get("path:/api/collection/tree", collections, {
-    name: "collection-tree-simple",
-  });
+  fetchMock.get(
+    "path:/api/collection/tree",
+    (call) => {
+      const requestedNamespace = new URL(call.url).searchParams.get(
+        "namespace",
+      );
+      return namespace == null || requestedNamespace === namespace
+        ? collections
+        : [];
+    },
+    { name: "collection-tree-simple", delay },
+  );
 }

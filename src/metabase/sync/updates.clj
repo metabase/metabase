@@ -100,7 +100,7 @@
 
 (mu/defn update-field-unless-user-set! :- ms/IntGreaterThanOrEqualToZero
   "Apply to `field`, the Field or its id, the `changes` to columns no user set, returning the number updated."
-  [field   :- [:or ::lib.schema.id/field (ms/InstanceOf :model/Field)]
+  [field   :- [:or ::lib.schema.id/field ::warehouse-schema.schema/field]
    changes :- (mut/dissoc ::warehouse-schema.schema/field.update :id)]
   (let [id (u/the-id field)]
     (update-fields-counted! (field-rows-unless-user-set {id (sync.db/field-user-settings id)} {id changes})
@@ -110,7 +110,7 @@
   "Apply to each of `pairs`, a Field instance sync holds and its changes, the changes to columns no user set, in one
   update with the Fields sync holds as the rows before it, the settings of the Fields read once, returning the number of
   Fields updated."
-  [pairs :- [:sequential [:tuple (ms/InstanceOf :model/Field) (mut/dissoc ::warehouse-schema.schema/field.update :id)]]]
+  [pairs :- [:sequential [:tuple ::warehouse-schema.schema/field (mut/dissoc ::warehouse-schema.schema/field.update :id)]]]
   (let [settings (u/index-by :field_id (sync.db/field-user-settings-for-fields (mapv (comp :id first) pairs)))]
     (update-fields-counted! (field-rows-unless-user-set settings (map (fn [[field changes]] [(:id field) changes]) pairs))
                             {:fields (mapv first pairs)})))
@@ -125,13 +125,13 @@
 (mu/defn update-tables-unless-user-set! :- ms/IntGreaterThanOrEqualToZero
   "Apply to each of `pairs`, a Table instance sync holds and its changes, the changes to columns no user set, in one
   update, the settings of the Tables read once, returning the number of Tables updated."
-  [pairs :- [:sequential [:tuple (ms/InstanceOf :model/Table) (mut/dissoc ::warehouse-schema.schema/table.update :id)]]]
+  [pairs :- [:sequential [:tuple ::warehouse-schema.schema/table (mut/dissoc ::warehouse-schema.schema/table.update :id)]]]
   (let [settings (u/index-by :table_id (sync.db/table-user-settings-for-tables (mapv (comp :id first) pairs)))]
     (update-tables-counted! (table-rows-unless-user-set settings (map (fn [[table changes]] [(:id table) changes]) pairs)))))
 
 (mu/defn update-table-unless-user-set! :- ms/IntGreaterThanOrEqualToZero
   "Apply to `table`, the Table or its id, the `changes` to columns no user set, returning the number updated."
-  [table   :- [:or ::lib.schema.id/table (ms/InstanceOf :model/Table)]
+  [table   :- [:or ::lib.schema.id/table ::warehouse-schema.schema/table]
    changes :- (mut/dissoc ::warehouse-schema.schema/table.update :id)]
   (let [id (u/the-id table)]
     (update-tables-counted! (table-rows-unless-user-set {id (sync.db/table-user-settings id)} {id changes}))))

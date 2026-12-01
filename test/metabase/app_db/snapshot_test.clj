@@ -17,6 +17,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
@@ -273,12 +274,25 @@
                                row))
                        rows))])))
 
+;; On Postgres, `v64.2026-07-25T00:39:56` names the first `query_execution` partition after the month after it runs, so
+;; a snapshot dumped in November holds `query_execution_2026_12` while a replay in December creates
+;; `query_execution_2027_01`. Neither is drift.
+(defn- undated-partition-names
+  "Map of each date-named `query_execution` partition in `table-names` to a name holding its position instead."
+  [table-names]
+  (into {}
+        (map-indexed (fn [i table] [table (str "query_execution_partition_" i)]))
+        (sort (filter #(re-matches #"(?i)query_execution_\d{4}_\d{2}" %) table-names))))
+
 (defn- fingerprint [^java.sql.Connection conn db-type]
-  {:schema    (schema-fingerprint conn db-type)
-   :views     (view-fingerprint conn db-type)
-   :database  (database-attributes conn db-type)
-   :changelog (changelog-fingerprint conn)
-   :data      (data-fingerprint conn db-type)})
+  (let [renames (undated-partition-names (table-names conn db-type))]
+    (walk/postwalk
+     #(if (string? %) (get renames % %) %)
+     {:schema    (schema-fingerprint conn db-type)
+      :views     (view-fingerprint conn db-type)
+      :database  (database-attributes conn db-type)
+      :changelog (changelog-fingerprint conn)
+      :data      (data-fingerprint conn db-type)})))
 
 (defn- timed
   "Run `thunk` and return how many milliseconds it took."

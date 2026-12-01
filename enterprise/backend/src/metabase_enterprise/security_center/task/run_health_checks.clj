@@ -35,7 +35,8 @@
 (task/defjob RunHealthChecks
   "Periodically refresh the background health checks and set the health check gauges."
   {:saved-class "metabase_enterprise.security_center.task.run_health_checks.RunHealthChecks"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_]
   (run-health-checks!))
 
