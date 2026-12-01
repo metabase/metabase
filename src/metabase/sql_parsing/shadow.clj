@@ -269,9 +269,9 @@
         (run ctx :replace-names dialect sql [replacements] #(protocol/replace-names % dialect sql replacements)))
       (swap-tables [_ dialect sql replacements]
         (run ctx :swap-tables dialect sql [replacements] #(protocol/swap-tables % dialect sql replacements)))
-      (single-stmt-of-type [_ dialect sql stmt-type check-rebuild]
+      (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
         (run ctx :single-stmt-of-type dialect sql [stmt-type]
-             #(protocol/single-stmt-of-type % dialect sql stmt-type check-rebuild)))
+             #(protocol/single-stmt-of-type % dialect sql stmt-type check-rebuild?)))
       (transpile-sql [_ sql from-dialect to-dialect]
         (run ctx :transpile-sql from-dialect sql [to-dialect]
              #(protocol/transpile-sql % sql from-dialect to-dialect))))))

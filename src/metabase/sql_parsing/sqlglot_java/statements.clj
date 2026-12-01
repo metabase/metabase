@@ -436,7 +436,7 @@
   ;; moves, and a dollar-quoted alias comes back bare.
   (or ;; A rebuild equal to `sql` reads as `sql` did, so it is not parsed again.
    (when (not= rebuilt sql)
-     (let [again (single-stmt-of-type dialect rebuilt stmt-type nil)]
+     (let [again (single-stmt-of-type dialect rebuilt stmt-type false)]
        (when-not (:allowed_stmt_type? again)
          ["rebuild-differs" (:reason again)])))
    (when (and (= dialect "postgres") (> (postgres-statement-count rebuilt true) 1))
@@ -452,12 +452,12 @@
   a statement holding only a comment after the last semicolon. Every mode applies the checks the statement types
   share. `:reason` (and `:reason_detail`) say why a query is refused for what it holds.
 
-  `check-rebuild` is nil or `\"rebuild\"`. With `\"rebuild\"`, the regenerated SQL of a statement of the allowed
-  type must also pass the same checks (`:reason` `\"rebuild-differs\"`, with the regenerated SQL's own reason, when it
-  has one, as `:reason_detail`), and for `\"postgres\"`, Postgres must read it as one statement with
-  `standard_conforming_strings` on (`:reason` `\"rebuild-differs\"`, `:reason_detail` `\"multiple-statements\"`)
-  and with it off (`:reason` `\"backslash-quote\"`). Port of `is_single_stmt_of_type`."
-  [dialect sql stmt-type check-rebuild]
+  With `check-rebuild?`, the regenerated SQL of a statement of the allowed type must also pass the same checks
+  (`:reason` `\"rebuild-differs\"`, with the regenerated SQL's own reason, when it has one, as `:reason_detail`), and
+  for `\"postgres\"`, Postgres must read it as one statement with `standard_conforming_strings` on (`:reason`
+  `\"rebuild-differs\"`, `:reason_detail` `\"multiple-statements\"`) and with it off (`:reason`
+  `\"backslash-quote\"`). Port of `is_single_stmt_of_type`."
+  [dialect sql stmt-type check-rebuild?]
   (let [read-only-type? (= stmt-type "read-only")
         ;; Filled in as it goes, so a failure part way keeps what was found before it.
         result          (volatile! {:is_single_stmt? false, :allowed_stmt_type? false})]
@@ -474,7 +474,7 @@
                          (throw (ex-info "'NoneType' object has no attribute 'sql'" {})))
                        (ast/sql stmt dialect))
             allowed? (and rebuilt (ast/instance-of-any? allowed (unbracketed stmt)))
-            problem  (if (and (nil? problem) check-rebuild allowed?)
+            problem  (if (and (nil? problem) check-rebuild? allowed?)
                        (rebuild-problem dialect sql rebuilt stmt-type)
                        problem)]
         (when problem

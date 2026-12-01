@@ -554,17 +554,15 @@
   {:max-sql-chars        nil
    :literal-list-ceiling executable-literal-list-ceiling
    :require-dialect?     true
-   ;; The caller runs the rebuild, so every type has it checked.
-   :check-rebuild        {"read-only" "rebuild"
-                          "read"      "rebuild"
-                          "write"     "rebuild"}})
+   ;; The caller runs the rebuild.
+   :check-rebuild?       true})
 
 (def ^:private gate-limits
   "Limits for a caller that only reads the verdict and never executes its `:sql` — [[classify-stmt]]."
   {:max-sql-chars        max-gate-sql-chars
    :literal-list-ceiling literal-list-strip-threshold
    :require-dialect?     false
-   :check-rebuild        {}})
+   :check-rebuild?       false})
 
 (defn- unknown
   "A verdict that `sql` could not be checked, for `reason`."
@@ -589,7 +587,7 @@
 (defn- classify-single-stmt
   "Classify `sql` as a single statement of `stmt-type` for `dialect` with `parser`, spending no more than `limits` allow.
    Applies `limits` as given; it does not infer them from `stmt-type`."
-  [parser dialect sql stmt-type {:keys [max-sql-chars literal-list-ceiling require-dialect? check-rebuild]}]
+  [parser dialect sql stmt-type {:keys [max-sql-chars literal-list-ceiling require-dialect? check-rebuild?]}]
   (cond
     ;; The length is checked before anything scans the SQL: stripping literal lists is itself work that
     ;; grows with it.
@@ -607,7 +605,7 @@
     (unknown sql "large-literal-list")
 
     :else
-    (verdict sql (protocol/single-stmt-of-type parser dialect sql stmt-type (get check-rebuild stmt-type)))))
+    (verdict sql (protocol/single-stmt-of-type parser dialect sql stmt-type check-rebuild?))))
 
 (defn validate-executable-stmt
   "Whether `sql` is a single statement of `stmt-type` for `dialect`, for a caller that will **execute** the

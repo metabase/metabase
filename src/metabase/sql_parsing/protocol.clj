@@ -36,11 +36,11 @@
     written as its replacement, and every other character as given, as a keywordized map of `:sql`, or of `:reason`
     and `:reason_detail` when a reference cannot be replaced in the text. Replacement values are written into the SQL
     as identifiers: callers must ensure they are system-generated.")
-  (single-stmt-of-type [parser dialect sql stmt-type check-rebuild]
+  (single-stmt-of-type [parser dialect sql stmt-type check-rebuild?]
     "Whether the SQL is a single statement of `stmt-type`, as a keywordized map that includes the SQL
-    reconstructed from the parsed AST. `check-rebuild` is nil or `\"rebuild\"`. With `\"rebuild\"`, the
-    reconstruction of a statement of the allowed type must also pass the same checks, and for Postgres read as one
-    statement with `standard_conforming_strings` on and with it off.")
+    reconstructed from the parsed AST. With `check-rebuild?`, a boolean, the reconstruction of a statement of the
+    allowed type must also pass the same checks, and for Postgres read as one statement with
+    `standard_conforming_strings` on and with it off.")
   (transpile-sql [parser sql from-dialect to-dialect]
     "Transpile the SQL from one dialect to another, as a keywordized result map."))
 

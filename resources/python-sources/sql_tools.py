@@ -2333,7 +2333,7 @@ def _rebuild_problem(sql: str, rebuilt: str, stmt_type: str, dialect: str):
     return None
 
 
-def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = None, check_rebuild: str = None) -> str:
+def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = None, check_rebuild: bool = False) -> str:
     """Validates that a query is a single read statement (SELECT) or a single write statement (INSERT, UPDATE, DELETE)
     and returns the query reconstructed from the parsed AST.
 
@@ -2342,10 +2342,10 @@ def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = Non
     its tree, and statements holding only a comment after the last semicolon are not counted. When the statement is
     refused for what it holds, `reason` says why, with `reason_detail` for the reasons that have one.
 
-    `check_rebuild` is None or "rebuild". With "rebuild", the reconstruction of a statement of the allowed type must
-    also pass the same checks (reason "rebuild-differs", with the reconstruction's own reason, when it has one, as
-    `reason_detail`), and for "postgres", Postgres must read it as one statement with `standard_conforming_strings` on
-    (reason "rebuild-differs", detail "multiple-statements") and with it off (reason "backslash-quote").
+    With `check_rebuild`, the reconstruction of a statement of the allowed type must also pass the same checks (reason
+    "rebuild-differs", with the reconstruction's own reason, when it has one, as `reason_detail`), and for "postgres",
+    Postgres must read it as one statement with `standard_conforming_strings` on (reason "rebuild-differs", detail
+    "multiple-statements") and with it off (reason "backslash-quote").
     """
     result = {"is_single_stmt?": False, "allowed_stmt_type?": False}
     try:
