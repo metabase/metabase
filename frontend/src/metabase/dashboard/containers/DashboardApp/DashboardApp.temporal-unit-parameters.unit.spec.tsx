@@ -163,6 +163,8 @@ const TEMPORAL_UNIT_PARAMETER = createMockParameter({
   sectionId: "temporal-unit",
 });
 
+// The breakout that a temporal unit filter regroups, with the original unit
+// that the backend replaces
 const CREATED_AT_MONTH_TARGET: DashboardParameterMapping["target"] = [
   "dimension",
   [
@@ -170,7 +172,23 @@ const CREATED_AT_MONTH_TARGET: DashboardParameterMapping["target"] = [
     ORDERS.CREATED_AT,
     { "base-type": "type/DateTime", "temporal-unit": "month" },
   ],
+  { "stage-number": 0 },
 ];
+
+// The category of the product of an order, through the implicit join
+const CATEGORY_TARGET: DashboardParameterMapping["target"] = [
+  "dimension",
+  [
+    "field",
+    PRODUCTS.CATEGORY,
+    { "base-type": "type/Text", "source-field": ORDERS.PRODUCT_ID },
+  ],
+  { "stage-number": 0 },
+];
+
+function isSameTarget(a: unknown, b: unknown) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 const UNIT_LABELS: Record<string, string> = {
   minute: "Minute",
@@ -219,31 +237,41 @@ function hasBreakoutByCreatedAt(card: Card) {
 }
 
 // Like the real API, the breakout of a card changes only when a temporal unit
-// parameter with a value targets the column of that breakout, and the rows
-// are filtered only when a category parameter has a value
+// parameter with a value targets that exact breakout, and the rows are
+// filtered only when a category parameter targets the joined product
+// category. A parameter with any other target gets an error.
 function getDashcardResult(card: Card, parameters: SentParameter[]) {
   const withValue = parameters.filter(({ value }) => value != null);
   const unitParameters = withValue.filter(
     ({ type }) => type === "temporal-unit",
   );
-  const categoryParameter = withValue.find(({ type }) =>
+  const categoryParameters = withValue.filter(({ type }) =>
     type.startsWith("string/"),
   );
+  const hasUnexpectedTarget =
+    categoryParameters.some(
+      ({ target }) => !isSameTarget(target, CATEGORY_TARGET),
+    ) ||
+    unitParameters.some(
+      ({ target }) =>
+        !hasBreakoutByCreatedAt(card) ||
+        !isSameTarget(target, CREATED_AT_MONTH_TARGET),
+    );
+  if (hasUnexpectedTarget) {
+    return "Unexpected target";
+  }
+
+  const [categoryParameter] = categoryParameters;
   const categoryText = Array.isArray(categoryParameter?.value)
     ? categoryParameter.value.join(", ")
     : "All categories";
-
   if (!hasBreakoutByCreatedAt(card)) {
-    return unitParameters.length > 0 ? "Unexpected unit" : categoryText;
+    return categoryText;
   }
 
-  const unitParameter = unitParameters.find(
-    ({ target }) => getTargetFieldId(target) === ORDERS.CREATED_AT,
-  );
+  const [unitParameter] = unitParameters;
   const unit =
-    unitParameter != null && typeof unitParameter.value === "string"
-      ? unitParameter.value
-      : "month";
+    typeof unitParameter?.value === "string" ? unitParameter.value : "month";
   return `Created At: ${UNIT_LABELS[unit] ?? unit}, ${categoryText}`;
 }
 
@@ -413,15 +441,12 @@ function getCreatedParameterId(type: string) {
   return parameter.id;
 }
 
-function createMapping(parameterId: string, card: Card, fieldId: number) {
-  return expect.objectContaining({
-    parameter_id: parameterId,
-    card_id: card.id,
-    target: expect.arrayContaining([
-      "dimension",
-      expect.arrayContaining(["field", fieldId]),
-    ]),
-  });
+function createMapping(
+  parameterId: string,
+  card: Card,
+  target: DashboardParameterMapping["target"],
+) {
+  return { parameter_id: parameterId, card_id: card.id, target };
 }
 
 function createDashcard(id: number, card: Card, col: number) {
@@ -685,7 +710,7 @@ describe("DashboardApp > temporal unit parameters", () => {
             createMapping(
               parameterId,
               SINGLE_BREAKOUT_QUESTION,
-              ORDERS.CREATED_AT,
+              CREATED_AT_MONTH_TARGET,
             ),
           ],
         },
@@ -695,7 +720,7 @@ describe("DashboardApp > temporal unit parameters", () => {
             createMapping(
               parameterId,
               MULTI_BREAKOUT_QUESTION,
-              ORDERS.CREATED_AT,
+              CREATED_AT_MONTH_TARGET,
             ),
           ],
         },
@@ -711,7 +736,11 @@ describe("DashboardApp > temporal unit parameters", () => {
         "Created At: Year",
       );
       expect(getLastDashcardParameters(3)).toEqual([
-        expect.objectContaining({ type: "temporal-unit", value: "year" }),
+        expect.objectContaining({
+          type: "temporal-unit",
+          value: "year",
+          target: CREATED_AT_MONTH_TARGET,
+        }),
       ]);
       expect(getLastDashcardParameters(1)).toEqual([]);
       expect(getDashcardByName(NO_BREAKOUT_QUESTION.name)).toHaveTextContent(
@@ -779,7 +808,7 @@ describe("DashboardApp > temporal unit parameters", () => {
               createMapping(
                 parameterId,
                 SINGLE_BREAKOUT_QUESTION,
-                ORDERS.CREATED_AT,
+                CREATED_AT_MONTH_TARGET,
               ),
             ],
           },
@@ -789,7 +818,7 @@ describe("DashboardApp > temporal unit parameters", () => {
               createMapping(
                 parameterId,
                 MULTI_BREAKOUT_QUESTION,
-                ORDERS.CREATED_AT,
+                CREATED_AT_MONTH_TARGET,
               ),
             ],
           },
@@ -854,7 +883,7 @@ describe("DashboardApp > temporal unit parameters", () => {
         {
           cardId: NO_BREAKOUT_QUESTION.id,
           mappings: [
-            createMapping(categoryId, NO_BREAKOUT_QUESTION, PRODUCTS.CATEGORY),
+            createMapping(categoryId, NO_BREAKOUT_QUESTION, CATEGORY_TARGET),
           ],
         },
         {
@@ -863,20 +892,24 @@ describe("DashboardApp > temporal unit parameters", () => {
             createMapping(
               categoryId,
               SINGLE_BREAKOUT_QUESTION,
-              PRODUCTS.CATEGORY,
+              CATEGORY_TARGET,
             ),
-            createMapping(unitId, SINGLE_BREAKOUT_QUESTION, ORDERS.CREATED_AT),
+            createMapping(
+              unitId,
+              SINGLE_BREAKOUT_QUESTION,
+              CREATED_AT_MONTH_TARGET,
+            ),
           ],
         },
         {
           cardId: MULTI_BREAKOUT_QUESTION.id,
           mappings: [
+            createMapping(categoryId, MULTI_BREAKOUT_QUESTION, CATEGORY_TARGET),
             createMapping(
-              categoryId,
+              unitId,
               MULTI_BREAKOUT_QUESTION,
-              PRODUCTS.CATEGORY,
+              CREATED_AT_MONTH_TARGET,
             ),
-            createMapping(unitId, MULTI_BREAKOUT_QUESTION, ORDERS.CREATED_AT),
           ],
         },
       ]);
@@ -896,6 +929,21 @@ describe("DashboardApp > temporal unit parameters", () => {
         "Created At: Year, Gadget",
       );
       await expectDashcardResult(NO_BREAKOUT_QUESTION.name, "Gadget");
+      expect(getLastDashcardParameters(3)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: categoryId,
+            value: ["Gadget"],
+            target: CATEGORY_TARGET,
+          }),
+          expect.objectContaining({
+            id: unitId,
+            value: "year",
+            target: CREATED_AT_MONTH_TARGET,
+          }),
+        ]),
+      );
+      expect(getLastDashcardParameters(3)).toHaveLength(2);
 
       await userEvent.click(
         within(getFilterWidget("Text")).getByRole("button", {
@@ -911,7 +959,11 @@ describe("DashboardApp > temporal unit parameters", () => {
         "Created At: Year, All categories",
       );
       expect(getLastDashcardParameters(3)).toEqual([
-        expect.objectContaining({ id: unitId, value: "year" }),
+        expect.objectContaining({
+          id: unitId,
+          value: "year",
+          target: CREATED_AT_MONTH_TARGET,
+        }),
       ]);
     });
   });
