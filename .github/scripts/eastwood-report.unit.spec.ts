@@ -287,6 +287,33 @@ describe("formatReport", () => {
       "Direct commit\n\nAuthor: [bob](https://github.com/bob) on GitHub\n\n- ",
     );
   });
+
+  it("mentions nobody under a still-open finding, since the mention went out when it was new", () => {
+    const report = formatReport(
+      [
+        finding({ cause: one, carried: true }),
+        finding({ cause: two, carried: true, line: 40 }),
+      ],
+      {
+        ...context,
+        authors: new Map([
+          [
+            one.sha,
+            {
+              linearUrl: "https://linear.app/metabase/profiles/ada",
+              login: "ada",
+            },
+          ],
+          [two.sha, { linearUrl: "https://linear.app/metabase/profiles/bob" }],
+        ]),
+      },
+    );
+    expect(report).not.toContain("linear.app");
+    expect(report).toContain(
+      "first seen 2026-11-02\n\nAuthor: [ada](https://github.com/ada) on GitHub\n\n- ",
+    );
+    expect(report.match(/Author:/g)).toHaveLength(1);
+  });
 });
 
 describe("reportsByTarget", () => {
@@ -336,6 +363,7 @@ describe("matchAuthor", () => {
       matchAuthor({ user: { ...user, id: 42 }, email }, [bob, ada]),
     ).toEqual({
       linearUrl: ada.url,
+      login: "someone",
     });
   });
 
@@ -344,6 +372,7 @@ describe("matchAuthor", () => {
       matchAuthor({ user, email: "Bob@Metabase.com" }, [ada, bob]),
     ).toEqual({
       linearUrl: bob.url,
+      login: "someone",
     });
   });
 

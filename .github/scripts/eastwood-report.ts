@@ -23,7 +23,8 @@ import { linear, reportIssue } from "./report-issue";
 type Cause = { sha: string; subject: string };
 
 /** Who wrote a cause: a Linear profile URL, which mentions them, or else their GitHub login. */
-export type Author = { linearUrl: string } | { login: string };
+/** A Linear account to mention, with the GitHub login when there is one, or only the login. */
+export type Author = { linearUrl: string; login?: string } | { login: string };
 
 /** What each target lints, as its report names it. */
 export const TARGETS = {
@@ -216,11 +217,15 @@ function causeLink(cause: Cause | undefined, repoUrl: string): string {
     : `[\`${short(cause.sha)}\`](${repoUrl}/commit/${cause.sha}) ${cause.subject}`;
 }
 
-function authorLine(author: Author): string {
+/** The author line under a cause, mentioning them only when asked to, or nothing. */
+function authorLine(author: Author, mention: boolean): string | undefined {
   // A bare profile URL is what Linear turns into a mention.
-  return "linearUrl" in author
-    ? `Author: ${author.linearUrl}`
-    : `Author: [${author.login}](https://github.com/${author.login}) on GitHub`;
+  if (mention && "linearUrl" in author) {
+    return `Author: ${author.linearUrl}`;
+  }
+  return author.login
+    ? `Author: [${author.login}](https://github.com/${author.login}) on GitHub`
+    : undefined;
 }
 
 function message(finding: Finding): string {
@@ -236,11 +241,15 @@ function item(finding: Finding, { repoUrl, headSha }: ReportContext): string {
 /** A cause's heading lines, then one line for each of its findings. */
 type Group = { heading: string[]; items: string[] };
 
-/** Findings grouped under their cause, the biggest group first and no cause last. */
+/**
+ * Findings grouped under their cause, the biggest group first and no cause last.
+ * Carried findings show when they were first seen, and name their author without a mention, which went out when
+ * they were new.
+ */
 function byCause(
   findings: Finding[],
   context: ReportContext,
-  withFirstSeen: boolean,
+  carried: boolean,
 ): Group[] {
   const groups = groupBy(findings, (finding) => finding.cause?.sha ?? "");
   return [...groups.entries()]
@@ -252,14 +261,14 @@ function byCause(
       const firstSeen = group
         .map((finding) => finding.firstSeen ?? "")
         .sort()[0];
-      const seen =
-        withFirstSeen && firstSeen ? `, first seen ${firstSeen}` : "";
+      const seen = carried && firstSeen ? `, first seen ${firstSeen}` : "";
       const cause = group[0].cause;
       const author = cause && context.authors.get(cause.sha);
+      const line = author && authorLine(author, !carried);
       return {
         heading: [
           `### ${causeLink(cause, context.repoUrl)}${seen}`,
-          ...(author ? ["", authorLine(author)] : []),
+          ...(line ? ["", line] : []),
         ],
         items: group.map((finding) => item(finding, context)),
       };
@@ -403,7 +412,7 @@ export type LinearUser = {
 };
 
 /**
- * The author to name for a cause: a Linear mention when an account matches, else their GitHub login.
+ * The author to name for a cause: a Linear account when one matches, with their GitHub login when they have one.
  * Nobody for a bot, or for a commit whose email matches neither a GitHub nor a Linear account.
  */
 export function matchAuthor(
@@ -417,12 +426,13 @@ export function matchAuthor(
     (user && users.find((u) => u.gitHubUserId === String(user.id))) ??
     users.find((u) => u.email.toLowerCase() === email.toLowerCase());
   if (linearUser) {
-    return { linearUrl: linearUser.url };
+    return { linearUrl: linearUser.url, ...(user && { login: user.login }) };
   }
   return user && { login: user.login };
 }
 
-async function github<T>(path: string): Promise<T> {
+/** The REST response for a path in this repository, or undefined when there is nothing there. */
+async function github<T>(path: string): Promise<T | undefined> {
   const response = await fetch(
     `${process.env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${process.env.GITHUB_REPOSITORY}/${path}`,
     {
@@ -432,6 +442,9 @@ async function github<T>(path: string): Promise<T> {
       },
     },
   );
+  if (response.status === 404) {
+    return undefined;
+  }
   if (!response.ok) {
     throw new Error(`GitHub API error ${response.status} for ${path}`);
   }
@@ -443,10 +456,13 @@ async function github<T>(path: string): Promise<T> {
 async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor> {
   const pr = pullRequestOf(cause.subject);
   // A commit's author is null when its email belongs to no GitHub account.
-  const user = pr
-    ? (await github<{ user: GitHubUser | null }>(`pulls/${pr.number}`)).user
+  // A `(#N)` that names an issue rather than a pull request falls back to the commit.
+  const pull =
+    pr && (await github<{ user: GitHubUser | null }>(`pulls/${pr.number}`));
+  const user = pull
+    ? pull.user
     : (await github<{ author: GitHubUser | null }>(`commits/${cause.sha}`))
-        .author;
+        ?.author;
   return {
     user: user ?? undefined,
     email: git("log", "-1", "--format=%ae", cause.sha),
