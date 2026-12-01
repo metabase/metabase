@@ -1307,6 +1307,7 @@
                                   {:dashcards [(assoc (dashcard (:id kept) card-1 0)
                                                       :size_x             6
                                                       :parameter_mappings [])]})
+            (is (= [] (t2/select-one-fn :parameter_mappings :model/DashboardCard :id (:id kept))))
             (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)]
               (is (=? {:revert    {:id int?, :description "reverted to an earlier version."}
                        :dashcards [(dashcard (:id kept) card-1 0) (dissoc (dashcard nil card-2 4) :id)]}
