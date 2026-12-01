@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+
 import { defineConfig } from "../../../src/index";
 import type {
   BaseWidgetProps,
@@ -53,6 +55,11 @@ const StaticVisualization = ({
 }: CustomStaticVisualizationProps<Settings>) => {
   const { threshold } = settings;
   const value = series[0].data.rows[0][0];
+  // A hook fails unless the plugin's own (bundled) React renders this component.
+  const fill = useMemo(
+    () => renderingContext.getColor("core-brand"),
+    [renderingContext],
+  );
 
   if (typeof value !== "number" || typeof threshold !== "number") {
     throw new Error("Value and threshold need to be numbers");
@@ -64,11 +71,7 @@ const StaticVisualization = ({
       height={height ?? 360}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <rect
-        width="100%"
-        height="100%"
-        fill={renderingContext.getColor("core-brand")}
-      />
+      <rect width="100%" height="100%" fill={fill} />
       <text x="10" y="20">
         {value >= threshold ? "above threshold" : "below threshold"}
       </text>
