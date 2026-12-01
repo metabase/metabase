@@ -139,15 +139,28 @@
           (m/update-existing-in [:click_behavior :parameterMapping]
                                 #(walk-import-viz-click-behavior-mappings visit %))))
 
+(defn- walk-pivot-column-split
+  "`columns`, the `:rows` or `:columns` of a pivot table's `column_split`, with `walk` applied to each field ref in it.
+  They hold column names, or the field refs older settings used. Each one is walked on its own, as a list of names
+  that starts with a name like `metric` or `field` would be taken for an MBQL clause (#84710)."
+  [walk columns]
+  (if (sequential? columns)
+    (mapv #(cond-> % (vector? %) walk) columns)
+    columns))
+
 (defn- walk-export-pivot-table [visit settings]
   (some-> settings
-          (m/update-existing-in [:pivot_table.column_split :rows] #(mbql/walk-export visit %))
-          (m/update-existing-in [:pivot_table.column_split :columns] #(mbql/walk-export visit %))))
+          (m/update-existing-in [:pivot_table.column_split :rows]
+                                #(walk-pivot-column-split (partial mbql/walk-export visit) %))
+          (m/update-existing-in [:pivot_table.column_split :columns]
+                                #(walk-pivot-column-split (partial mbql/walk-export visit) %))))
 
 (defn- walk-import-pivot-table [visit settings]
   (some-> settings
-          (m/update-existing-in [:pivot_table.column_split :rows] #(mbql/walk-import visit %))
-          (m/update-existing-in [:pivot_table.column_split :columns] #(mbql/walk-import visit %))))
+          (m/update-existing-in [:pivot_table.column_split :rows]
+                                #(walk-pivot-column-split (partial mbql/walk-import visit) %))
+          (m/update-existing-in [:pivot_table.column_split :columns]
+                                #(walk-pivot-column-split (partial mbql/walk-import visit) %))))
 
 (defn- walk-export-column-settings
   "Column settings use a JSON-encoded string as a map key, and it contains field numbers.
