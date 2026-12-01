@@ -108,31 +108,36 @@
                                                                                                  :details details})))]
                            (some-> (:datasource pool) DataSources/destroy)
                            pool))]
-      (try
-        (driver.operator-supplied/mark-operator-supplied-database! id config-file)
-        (testing "the details the config file wrote are not checked"
-          (is (some? (:datasource (create-pool! config-file)))))
-        (testing "details edited since -- here an auth provider whose response sets a disallowed parameter -- are"
-          (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslfactory "a.b.C"})]
-            (is (thrown-with-msg?
-                 clojure.lang.ExceptionInfo #"dangerous"
-                 (create-pool! (-> config-file
-                                   (dissoc :additional-options)
-                                   (assoc :use-auth-provider true
-                                          :auth-provider     "http"
-                                          :http-auth-url     "https://auth.example.com/token")))))))
-        (testing "an auth provider the config file named is the operator's too"
-          (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslfactory "a.b.C"})]
-            (let [with-auth (assoc config-file
-                                   :use-auth-provider true
-                                   :auth-provider     "http"
-                                   :http-auth-url     "https://auth.example.com/token")]
-              (driver.operator-supplied/mark-operator-supplied-database! id with-auth)
-              (is (some? (:datasource (create-pool! with-auth)))))))
-        (finally
-          (driver.operator-supplied/unmark-operator-supplied-databases! [id])))
-      (testing "once unmarked, the parameter is refused again"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"dangerous" (create-pool! config-file)))))))
+      ;; the spec is built after both checks, and drivers refuse these details there for reasons of their own (Oracle
+      ;; wants a SID, SQLite a file...), so stand in an H2 one. `with-redefs`: it's a multimethod
+      (with-redefs [sql-jdbc.conn/connection-details->spec (constantly {:classname   "org.h2.Driver"
+                                                                        :subprotocol "h2"
+                                                                        :subname     "mem:operator-supplied-test"})]
+        (try
+          (driver.operator-supplied/mark-operator-supplied-database! id config-file)
+          (testing "the details the config file wrote are not checked"
+            (is (some? (:datasource (create-pool! config-file)))))
+          (testing "details edited since -- here an auth provider whose response sets a disallowed parameter -- are"
+            (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslfactory "a.b.C"})]
+              (is (thrown-with-msg?
+                   clojure.lang.ExceptionInfo #"dangerous"
+                   (create-pool! (-> config-file
+                                     (dissoc :additional-options)
+                                     (assoc :use-auth-provider true
+                                            :auth-provider     "http"
+                                            :http-auth-url     "https://auth.example.com/token")))))))
+          (testing "an auth provider the config file named is the operator's too"
+            (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslfactory "a.b.C"})]
+              (let [with-auth (assoc config-file
+                                     :use-auth-provider true
+                                     :auth-provider     "http"
+                                     :http-auth-url     "https://auth.example.com/token")]
+                (driver.operator-supplied/mark-operator-supplied-database! id with-auth)
+                (is (some? (:datasource (create-pool! with-auth)))))))
+          (finally
+            (driver.operator-supplied/unmark-operator-supplied-databases! [id])))
+        (testing "once unmarked, the parameter is refused again"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"dangerous" (create-pool! config-file))))))))
 
 (deftest disallowed-connection-parameters-from-auth-provider-test
   ;; an auth provider's response is merged into the details (see [[driver/incorporate-auth-provider-details]]), so it
