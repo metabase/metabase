@@ -3,8 +3,13 @@ import userEvent from "@testing-library/user-event";
 import {
   setupCardEndpoints,
   setupCardQueryMetadataEndpoint,
+  setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+  setupCollectionsEndpoints,
   setupDashboardEndpoints,
   setupDatabasesEndpoints,
+  setupRecentViewsAndSelectionsEndpoints,
+  setupSearchEndpoints,
 } from "__support__/server-mocks";
 import {
   createMockDashboardState,
@@ -12,15 +17,20 @@ import {
   createMockStoreDashboard,
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   Card,
-  ClickBehavior,
   Dashboard,
   DashboardTabId,
   DatasetColumn,
@@ -29,6 +39,8 @@ import type {
 import {
   createMockCard,
   createMockCardQueryMetadata,
+  createMockCollection,
+  createMockCollectionItem,
   createMockColumn,
   createMockDashboard,
   createMockDashboardCard,
@@ -334,16 +346,51 @@ const SQL_CARD = createMockCard({
   }),
 });
 
+// Listed before the SQL question in the picker, so picking the wrong item
+// links to a question without variables
+const OTHER_CARD = createMockCard({
+  id: 11,
+  name: "Orders question",
+  display: "table",
+});
+
+const PICKER_ROOT_COLLECTION = createMockCollection({
+  ...ROOT_COLLECTION,
+  can_write: true,
+});
+
+function setupQuestionPickerEndpoints() {
+  setupCollectionsEndpoints({ collections: [PICKER_ROOT_COLLECTION] });
+  setupCollectionByIdEndpoint({ collections: [PICKER_ROOT_COLLECTION] });
+  setupCollectionItemsEndpoint({
+    collection: PICKER_ROOT_COLLECTION,
+    collectionItems: [OTHER_CARD, SQL_CARD].map((card) =>
+      createMockCollectionItem({
+        id: card.id,
+        name: card.name,
+        model: "card",
+        display: card.display,
+        collection_id: null,
+      }),
+    ),
+  });
+  setupSearchEndpoints([]);
+  setupRecentViewsAndSelectionsEndpoints([]);
+  setupCardEndpoints(OTHER_CARD);
+  setupCardQueryMetadataEndpoint(
+    OTHER_CARD,
+    createMockCardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+  );
+}
+
 interface TemporalUnitSetupOpts {
   parameters: Parameter[];
   columns: DatasetColumn[];
-  columnClickBehavior?: ClickBehavior;
 }
 
 function setupTemporalUnitDashboard({
   parameters,
   columns,
-  columnClickBehavior,
 }: TemporalUnitSetupOpts) {
   const card: Card = createMockCard({
     id: 3,
@@ -356,15 +403,6 @@ function setupTemporalUnitDashboard({
     dashboard_id: 1,
     card_id: card.id,
     card,
-    visualization_settings: columnClickBehavior
-      ? {
-          column_settings: {
-            [getColumnKey(COUNT_COLUMN)]: {
-              click_behavior: columnClickBehavior,
-            },
-          },
-        }
-      : {},
   });
   const dashboard = createMockDashboard({
     id: 1,
@@ -489,25 +527,37 @@ describe("ClickBehaviorSidebar > temporal unit parameters", () => {
   );
 
   describe("link to a saved SQL question", () => {
-    const columnClickBehavior: ClickBehavior = {
-      type: "link",
-      linkType: "question",
-      targetId: SQL_CARD.id,
-      parameterMapping: {},
-    };
+    beforeEach(() => {
+      // The entity picker only renders the list rows that fit its measured size
+      mockGetBoundingClientRect({ width: 1200, height: 800 });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    async function pickSqlQuestion() {
+      await pickColumnAndBehavior("Count", "Go to a custom destination");
+      await userEvent.click(await screen.findByText("Saved question"));
+      const modal = await screen.findByRole("dialog");
+      await userEvent.click(await within(modal).findByText(SQL_CARD.name));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    }
 
     it("should not offer a temporal unit filter as a source for a text variable", async () => {
+      setupQuestionPickerEndpoints();
       setupTemporalUnitDashboard({
         parameters: [TEMPORAL_UNIT_PARAMETER],
         columns: BREAKOUT_COLUMNS,
-        columnClickBehavior,
       });
 
-      await pickColumnAndBehavior(
-        /Count goes to/,
-        "Go to a custom destination",
-      );
+      await pickSqlQuestion();
 
+      expect(
+        await screen.findByText(new RegExp(SQL_CARD.name)),
+      ).toBeInTheDocument();
       expect(
         await screen.findByText("No available targets"),
       ).toBeInTheDocument();
@@ -515,16 +565,13 @@ describe("ClickBehaviorSidebar > temporal unit parameters", () => {
     });
 
     it("should offer a text filter, but not a temporal unit filter, as a source for a text variable", async () => {
+      setupQuestionPickerEndpoints();
       setupTemporalUnitDashboard({
         parameters: [TEMPORAL_UNIT_PARAMETER, TEXT_PARAMETER],
         columns: BREAKOUT_COLUMNS,
-        columnClickBehavior,
       });
 
-      await pickColumnAndBehavior(
-        /Count goes to/,
-        "Go to a custom destination",
-      );
+      await pickSqlQuestion();
       const targets = await screen.findByTestId("unset-click-mappings");
       await userEvent.click(
         within(targets).getByRole("button", { name: "Category" }),
