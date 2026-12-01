@@ -471,6 +471,32 @@ describe("CleanupCollectionModal", () => {
     expect(lastStaleRequestParams().get("sort_direction")).toBe("asc");
   });
 
+  it("keeps items selected on other pages when toggling all items on current page (#75019)", async () => {
+    setup();
+    await openCleanUpModal();
+    await assertStaleItemCount(TOTAL_STALE_ITEM_COUNT);
+
+    const [firstCell] = within(getModal()).getAllByTestId(
+      "clean-up-table-check",
+    );
+    await userEvent.click(within(firstCell).getByRole("checkbox"));
+    expect(await screen.findByText("1 item selected")).toBeInTheDocument();
+
+    await userEvent.click(within(getPagination()).getByTestId("next-page-btn"));
+    expect(
+      await within(getPagination()).findByText("11 - 14"),
+    ).toBeInTheDocument();
+    const selectAll = within(getModal()).getByRole("checkbox", {
+      name: "Select all items",
+    });
+
+    await userEvent.click(selectAll);
+    expect(await screen.findByText("5 items selected")).toBeInTheDocument();
+
+    await userEvent.click(selectAll);
+    expect(await screen.findByText("1 item selected")).toBeInTheDocument();
+  });
+
   it("moves the selected stale items to the trash, undoes it and closes", async () => {
     const { trackSchemaEvent, getPathname, items } = setup();
     await openCleanUpModal();

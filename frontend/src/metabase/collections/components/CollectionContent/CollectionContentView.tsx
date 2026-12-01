@@ -104,8 +104,14 @@ export const CollectionContentView = ({
   ] = useDisclosure(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
 
-  const { clear, getIsSelected, selected, selectOnlyTheseItems, toggleItem } =
-    useListSelect(itemKeyFn);
+  const {
+    clear,
+    deselectItems,
+    getIsSelected,
+    selected,
+    selectItems,
+    toggleItem,
+  } = useListSelect(itemKeyFn);
   const previousCollection = usePrevious(collection);
   const previousSelectedCount = usePrevious(selected.length);
   // Owned here so the info panel's Contents counts can filter the items table.
@@ -337,7 +343,8 @@ export const CollectionContentView = ({
             collectionId={collectionId}
             collection={collection}
             getIsSelected={getIsSelected}
-            selectOnlyTheseItems={selectOnlyTheseItems}
+            selectItems={selectItems}
+            deselectItems={deselectItems}
             databases={databases}
             bookmarks={bookmarks}
             createBookmark={createBookmark}

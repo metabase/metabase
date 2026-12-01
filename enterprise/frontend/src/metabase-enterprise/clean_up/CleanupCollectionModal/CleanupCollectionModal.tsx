@@ -187,8 +187,8 @@ export const CleanupCollectionModal = ({
                 hasUnselected={hasUnselected}
                 getIsSelected={selection.getIsSelected}
                 onToggleSelected={selection.toggleItem}
-                onSelectAll={() => selection.selectOnlyTheseItems?.(items)}
-                onSelectNone={selection.clear}
+                onSelectAll={() => selection.selectItems(items)}
+                onSelectNone={() => selection.deselectItems(items)}
               />
             )}
           </DelayedLoadingAndErrorWrapper>

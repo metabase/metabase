@@ -3,8 +3,9 @@ import { useCallback, useMemo, useState } from "react";
 export type UseListSelectReturnValue<T> = {
   clear: () => void;
   getIsSelected: (item: T) => boolean;
+  deselectItems: (items: T[]) => void;
   selected: T[];
-  selectOnlyTheseItems: (items: T[]) => void;
+  selectItems: (items: T[]) => void;
   toggleItem: (item: T) => void;
 };
 
@@ -20,9 +21,24 @@ export function useListSelect<T>(
     [keyFn, selectedByKey],
   );
 
-  const selectOnlyTheseItems = useCallback(
+  const selectItems = useCallback(
     (items: T[]) => {
-      setSelectedByKey(new Map(items.map((item) => [keyFn(item), item])));
+      setSelectedByKey((previous) => {
+        const next = new Map(previous);
+        items.forEach((item) => next.set(keyFn(item), item));
+        return next;
+      });
+    },
+    [keyFn],
+  );
+
+  const deselectItems = useCallback(
+    (items: T[]) => {
+      setSelectedByKey((previous) => {
+        const next = new Map(previous);
+        items.forEach((item) => next.delete(keyFn(item)));
+        return next;
+      });
     },
     [keyFn],
   );
@@ -54,9 +70,10 @@ export function useListSelect<T>(
 
   return {
     clear,
+    deselectItems,
     getIsSelected,
     selected,
-    selectOnlyTheseItems,
+    selectItems,
     toggleItem,
   };
 }

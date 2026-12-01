@@ -94,6 +94,7 @@ export type CollectionItemsTableProps = {
   createBookmark: CreateBookmark;
   databases: Database[];
   deleteBookmark: DeleteBookmark;
+  deselectItems: (items: CollectionItem[]) => void;
   EmptyContentComponent?: ComponentType<{
     collection?: Collection;
   }>;
@@ -104,7 +105,7 @@ export type CollectionItemsTableProps = {
   pageSize: number;
   showDashboardQuestions: boolean;
   selected: CollectionItem[];
-  selectOnlyTheseItems: (items: CollectionItem[]) => void;
+  selectItems: (items: CollectionItem[]) => void;
   showFilterBar: boolean;
   toggleItem: (item: CollectionItem) => void;
   /** Pass to control the type filter from outside; otherwise it is internal */
@@ -172,6 +173,7 @@ const CollectionItemsTableForCollection = ({
   createBookmark,
   databases,
   deleteBookmark,
+  deselectItems,
   EmptyContentComponent = DefaultEmptyContentComponent,
   getIsSelected,
   handleCopy,
@@ -181,7 +183,7 @@ const CollectionItemsTableForCollection = ({
   showFilterBar,
   showDashboardQuestions = true,
   selected,
-  selectOnlyTheseItems,
+  selectItems,
   toggleItem,
   typeFilter,
   onTypeFilterChange,
@@ -283,6 +285,7 @@ const CollectionItemsTableForCollection = ({
       createBookmark={createBookmark}
       databases={databases}
       deleteBookmark={deleteBookmark}
+      deselectItems={deselectItems}
       EmptyContentComponent={EmptyContentComponent}
       getIsSelected={getIsSelected}
       handleCopy={handleCopy}
@@ -292,7 +295,7 @@ const CollectionItemsTableForCollection = ({
       searchText={showToolbar ? searchText : ""}
       selectedFilters={appliedFilters}
       selected={selected}
-      selectOnlyTheseItems={selectOnlyTheseItems}
+      selectItems={selectItems}
       showToolbar={showToolbar}
       toggleItem={toggleItem}
       itemsSorting={itemsSorting}
@@ -346,6 +349,7 @@ const CollectionItemsTableContent = ({
   createBookmark,
   databases,
   deleteBookmark,
+  deselectItems,
   EmptyContentComponent = DefaultEmptyContentComponent,
   getIsSelected,
   handleCopy,
@@ -355,7 +359,7 @@ const CollectionItemsTableContent = ({
   searchText,
   selectedFilters,
   selected,
-  selectOnlyTheseItems,
+  selectItems,
   showToolbar,
   availableModels,
   toggleItem,
@@ -389,7 +393,11 @@ const CollectionItemsTableContent = ({
   const hasUnselected = unselected.length > 0;
 
   const handleSelectAll = () => {
-    selectOnlyTheseItems?.(items);
+    selectItems?.(items);
+  };
+
+  const handleSelectNone = () => {
+    deselectItems?.(items);
   };
 
   const hasSearchQuery =
@@ -451,7 +459,7 @@ const CollectionItemsTableContent = ({
               onMove={handleMove}
               onCopy={handleCopy}
               onSelectAll={handleSelectAll}
-              onSelectNone={clear}
+              onSelectNone={handleSelectNone}
               onClick={onClick}
             />
           </DelayedLoadingAndErrorWrapper>

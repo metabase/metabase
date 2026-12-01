@@ -45,7 +45,7 @@ describe("useListSelect", () => {
 
     // select items first
     const itemsToSelect = [OBJECT_LIST[0], OBJECT_LIST[2]];
-    act(() => result.current.selectOnlyTheseItems(itemsToSelect));
+    act(() => result.current.selectItems(itemsToSelect));
     expect(result.current.getIsSelected(OBJECT_LIST[0])).toBeTruthy();
 
     expect(result.current.selected.includes(OBJECT_LIST[0])).toBeTruthy();
@@ -59,29 +59,31 @@ describe("useListSelect", () => {
     expect(result.current.selected).toHaveLength(1);
   });
 
-  it("should select only the items passed when using selectOnlyTheseItems() (clear all items not passed)", () => {
+  it("should keep selected items when using selectItems()", () => {
     const result = setup();
 
-    // select one item
-    const firstSelection = OBJECT_LIST[0];
-    act(() => result.current.toggleItem(firstSelection));
-    expect(result.current.getIsSelected(firstSelection)).toBeTruthy();
+    act(() => result.current.toggleItem(OBJECT_LIST[0]));
+    act(() => result.current.selectItems([OBJECT_LIST[1], OBJECT_LIST[2]]));
 
-    // select all items except item one
-    const itemsToSelect = [OBJECT_LIST[1], OBJECT_LIST[2]];
-    act(() => result.current.selectOnlyTheseItems(itemsToSelect));
-
-    expect(result.current.getIsSelected(firstSelection)).toBeFalsy();
-    itemsToSelect.forEach((item) => {
+    OBJECT_LIST.forEach((item) => {
       expect(result.current.getIsSelected(item)).toBeTruthy();
     });
+  });
+
+  it("should keep other selected items when using deselectItems()", () => {
+    const result = setup();
+
+    act(() => result.current.selectItems(OBJECT_LIST));
+    act(() => result.current.deselectItems([OBJECT_LIST[1], OBJECT_LIST[2]]));
+
+    expect(result.current.selected).toEqual([OBJECT_LIST[0]]);
   });
 
   it("should clear all items when calling clear()", () => {
     const result = setup();
 
     // select all items
-    act(() => result.current.selectOnlyTheseItems(OBJECT_LIST));
+    act(() => result.current.selectItems(OBJECT_LIST));
     expect(result.current.selected).toHaveLength(OBJECT_LIST.length);
 
     // clear items
@@ -113,11 +115,11 @@ describe("useListSelect", () => {
     expect(result.current.getIsSelected(cardCopy)).toBeFalsy();
   });
 
-  it("should deduplicate selectOnlyTheseItems input by key", () => {
+  it("should deduplicate selectItems input by key", () => {
     const result = setup();
 
     act(() =>
-      result.current.selectOnlyTheseItems([
+      result.current.selectItems([
         { ...OBJECT_LIST[0] },
         { ...OBJECT_LIST[0] },
       ]),
@@ -129,9 +131,7 @@ describe("useListSelect", () => {
   it("should clear items after mixed selection operations", () => {
     const result = setup();
 
-    act(() =>
-      result.current.selectOnlyTheseItems([OBJECT_LIST[0], OBJECT_LIST[1]]),
-    );
+    act(() => result.current.selectItems([OBJECT_LIST[0], OBJECT_LIST[1]]));
     act(() => result.current.toggleItem(OBJECT_LIST[2]));
     act(() => result.current.clear());
 
