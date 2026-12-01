@@ -25,12 +25,15 @@
 (defn- do-with-mock-spec
   "Call `thunk` with spec building replaced by `build`, a no-argument fn whose result is ignored, and with
   [[api.docs/cache-spec?]] returning `cache?`.
-  Each build returns [[mock-spec]] unless `build` throws."
+  Each build returns [[mock-spec]] unless `build` throws.
+  The spec file is never read, so `MB_ENABLE_OPENAPI_AUTO_REGEN` does not change the result.
+  Build the handler inside `thunk`, since the handler reads [[api.docs/cache-spec?]] when it is built."
   [cache? build thunk]
-  (mt/with-dynamic-fn-redefs [open-api/root-open-api-object (fn [_root-handler]
-                                                              (build)
-                                                              mock-spec)
-                              api.docs/cache-spec?          (constantly cache?)]
+  (mt/with-dynamic-fn-redefs [open-api/root-open-api-object        (fn [_root-handler]
+                                                                     (build)
+                                                                     mock-spec)
+                              api.docs/cache-spec?                 (constantly cache?)
+                              api.docs/read-openapi-spec-from-file (constantly nil)]
     (thunk)))
 
 (defn- run-requests
@@ -38,9 +41,8 @@
   Entry `i` says whether a build during request `i` throws.
   Returns the number of builds and each request's response, or `:threw` for a request that threw."
   [cache? build-throws]
-  (let [calls   (atom 0)
-        fail?   (atom false)
-        handler (#'api.docs/json-handler ::root-handler)]
+  (let [calls (atom 0)
+        fail? (atom false)]
     (do-with-mock-spec
      cache?
      (fn []
@@ -48,7 +50,8 @@
        (when @fail?
          (throw (ex-info "build failed" {}))))
      (fn []
-       (let [responses (mapv (fn [throws?]
+       (let [handler   (#'api.docs/json-handler ::root-handler)
+             responses (mapv (fn [throws?]
                                (reset! fail? throws?)
                                (try
                                  (handler {})
@@ -95,8 +98,7 @@
     (let [calls   (atom 0)
           started (promise)
           finish  (promise)
-          threads (atom [])
-          handler (#'api.docs/json-handler ::root-handler)]
+          threads (atom [])]
       (do-with-mock-spec
        true
        (fn []
@@ -104,7 +106,8 @@
          (deliver started true)
          (deref finish 10000 ::timeout))
        (fn []
-         (let [first-request (future (handler {}))
+         (let [handler       (#'api.docs/json-handler ::root-handler)
+               first-request (future (handler {}))
                started?      (deref started 10000 ::timeout)
                others        (mapv (fn [_]
                                      (future
@@ -125,14 +128,13 @@
 
 (deftest ^:parallel json-handler-builds-the-cached-spec-in-english-test
   (testing "the first caller's locale does not decide the language of the spec every later caller gets"
-    (let [locales (atom [])
-          handler (#'api.docs/json-handler ::root-handler)]
+    (let [locales (atom [])]
       (do-with-mock-spec
        true
        #(swap! locales conj (i18n/user-locale-string))
        (fn []
          (binding [i18n/*user-locale* "es"]
-           (handler {}))
+           ((#'api.docs/json-handler ::root-handler) {}))
          (is (= ["en"] @locales)))))))
 
 (defn- server-handler
@@ -162,13 +164,13 @@
 
 (deftest openapi-json-serves-the-cached-spec-through-the-middleware-test
   (testing "the cached JSON text goes through the server's middleware unchanged, and later requests reuse it"
-    (let [calls   (atom 0)
-          handler (server-handler)]
+    (let [calls (atom 0)]
       (do-with-mock-spec
        true
        #(swap! calls inc)
        (fn []
-         (let [responses (doall (repeatedly 2 #(get-openapi-json handler)))]
+         (let [handler   (server-handler)
+               responses (doall (repeatedly 2 #(get-openapi-json handler)))]
            (is (=? {:builds    1
                     :responses [{:status  200
                                  :headers {"Content-Type" #"application/json.*"}
@@ -180,13 +182,13 @@
 
 (deftest openapi-json-encodes-the-per-request-spec-through-the-middleware-test
   (testing "from source, the spec map each request builds goes out as JSON"
-    (let [calls   (atom 0)
-          handler (server-handler)]
+    (let [calls (atom 0)]
       (do-with-mock-spec
        false
        #(swap! calls inc)
        (fn []
-         (let [responses (doall (repeatedly 2 #(get-openapi-json handler)))]
+         (let [handler   (server-handler)
+               responses (doall (repeatedly 2 #(get-openapi-json handler)))]
            (is (=? {:builds    2
                     :responses [{:status  200
                                  :headers {"Content-Type" #"application/json.*"}

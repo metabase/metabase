@@ -78,21 +78,26 @@
 (defn- json-handler
   "Given the [[metabase.api-routes.core/routes]] handler, return a Ring handler that returns `openapi.json`.
   Reads the local file when `MB_ENABLE_OPENAPI_AUTO_REGEN` is set and the file is there.
-  Otherwise, when [[cache-spec?]] is true, it serves [[spec-json]], built once per handler.
-  When it is false, it builds a spec per request in the caller's locale."
+  Otherwise, when [[cache-spec?]] was true as the handler was built, it serves [[spec-json]], built once per handler.
+  When it was false, it builds a spec per request in the caller's locale."
   [root-handler]
   ;; `fast-memo` is a `ConcurrentHashMap.computeIfAbsent`: concurrent first requests wait for one build, and a build
   ;; that throws keeps nothing, so the next request tries again.
-  (let [cached-spec-json (u.memo/fast-memo spec-json)]
+  (let [cache?           (cache-spec?)
+        cached-spec-json (u.memo/fast-memo spec-json)]
     (fn handler*
       ([_request]
-       (if-let [spec (when (config/config-bool :mb-enable-openapi-auto-regen)
-                       (read-openapi-spec-from-file))]
-         (response/response spec)
-         (if (cache-spec?)
-           (-> (response/response (cached-spec-json root-handler))
-               (response/content-type "application/json; charset=utf-8"))
-           (response/response (docs.regenerate/generate-openapi-spec root-handler)))))
+       (let [auto-regen? (config/config-bool :mb-enable-openapi-auto-regen)]
+         (if-let [spec (when auto-regen?
+                         (read-openapi-spec-from-file))]
+           (response/response spec)
+           (do
+             (when auto-regen?
+               (log/warn "OpenAPI spec file not found, generating on-the-fly"))
+             (if cache?
+               (-> (response/response (cached-spec-json root-handler))
+                   (response/content-type "application/json; charset=utf-8"))
+               (response/response (docs.regenerate/generate-openapi-spec root-handler)))))))
 
       ([request respond raise]
        (try
