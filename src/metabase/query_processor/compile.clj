@@ -7,6 +7,7 @@
    [metabase.lib.schema :as lib.schema]
    [metabase.query-processor.debug :as qp.debug]
    [metabase.query-processor.error-type :as qp.error-type]
+   [metabase.query-processor.middleware.limit :as limit]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.setup :as qp.setup]
@@ -94,3 +95,17 @@
   (or (:qp/compiled-inline query)
       (binding [driver/*compile-with-inline-parameters* true]
         (compile (dissoc query :qp/compiled)))))
+
+(mu/defn compile-card-reference :- ::compiled
+  "Compile the query of a card referenced by a `{{#123}}` tag, for splicing into the enclosing query's SQL: no row
+  limit, no stage CTEs. `:inline-parameters?` splices parameters in as literals."
+  ([query :- ::qp.schema/any-query]
+   (compile-card-reference query nil))
+  ([query                        :- ::qp.schema/any-query
+    {:keys [inline-parameters?]} :- [:maybe [:map {:closed true} [:inline-parameters? {:optional true} :boolean]]]]
+   (let [query (-> query
+                   limit/disable-max-results
+                   (assoc-in [:middleware :card-reference?] true))]
+     (if inline-parameters?
+       (compile-with-inline-parameters query)
+       (compile query)))))

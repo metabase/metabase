@@ -23,7 +23,6 @@
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
    [metabase.permissions.core :as perms]
    [metabase.query-processor.compile :as qp.compile]
-   [metabase.query-processor.core :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.util.persisted-cache :as qp.persistence]
    [metabase.util :as u]
@@ -268,9 +267,7 @@
             {:keys [query params]} (or (when (and (qp.persistence/can-substitute? card persisted-info)
                                                   (persisted-cache-allowed-for-current-user? database-id))
                                          {:query (qp.persistence/persisted-info-native-query database-id persisted-info)})
-                                       (qp.compile/compile (-> query
-                                                               qp/disable-max-results
-                                                               (assoc-in [:middleware :card-reference?] true))))]
+                                       (qp.compile/compile-card-reference query))]
         (lib/parsed-referenced-card-query-param card-id query params))
       (catch ExceptionInfo e
         (throw (ex-info

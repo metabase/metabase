@@ -50,6 +50,13 @@
    :source-query/model?
    :source-query/native-model?])
 
+(mu/defn clear-qp-owned-keys :- ::lib.schema/query
+  "Remove the keys this middleware adds to stages and joins of `query`."
+  [query :- ::lib.schema/query]
+  (lib.walk/walk query
+                 (fn [_query _path-type _path stage-or-join]
+                   (apply dissoc stage-or-join qp-owned-stage-keys))))
+
 (mu/defn normalize-card-query :- ::lib.schema.metadata/card
   "Convert Card's query (`:dataset-query`) to MBQL 5 as needed; splice in stage metadata and some extra keys."
   [metadata-providerable   :- ::lib.schema.metadata/metadata-providerable
@@ -61,11 +68,7 @@
                  card-id
                  (ddl.i/schema-name {:id (:database-id card)} (system/site-uuid))
                  (:table-name persisted-info)))
-    (letfn [(clear-qp-owned-keys [query]
-              (lib.walk/walk query
-                             (fn [_query _path-type _path stage-or-join]
-                               (apply dissoc stage-or-join qp-owned-stage-keys))))
-            (update-stages [stages]
+    (letfn [(update-stages [stages]
               (if (empty? stages)
                 stages
                 (let [stages        (fix-mongodb-first-stage stages)
