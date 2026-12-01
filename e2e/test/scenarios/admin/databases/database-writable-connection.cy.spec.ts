@@ -64,7 +64,8 @@ describe("scenarios > admin > databases > writable connection", () => {
 
     cy.log("should create and edit a writable connection");
     fillInCredentials(DEFAULT_USER);
-    cy.button("Save").click();
+    // The submit button reads "Failed" for 5 s after the rejected save
+    cy.button("Save", 10_000).click();
     getWritableConnectionInfoSection().should("be.visible");
     updateWritableConnection(READ_ONLY_USER);
 
