@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.app-db.core :as mdb]
    [metabase.models.interface :as mi]
    [metabase.request.core :as request]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -210,9 +211,10 @@
                                                  [:body [:map {:closed true}
                                                          [:message :any]
                                                          [:job_run_id [:maybe pos-int?]]]]]
-  "Run a transform job manually. Returns a 202 with the created `job_run_id`, or a nil `job_run_id`
-  when nothing was run (the job is already running, or has no transforms). By default, fresh
-  pulled-in dependencies are skipped; pass `run_all` to force-refresh the whole plan."
+  "Run a transform job manually. Returns a 403 unless the job's `can_execute` is true, which needs tags and the
+  default remote sync worktree, otherwise a 202 with the created `job_run_id`, or a nil `job_run_id` when nothing was
+  run (the job is already running, or its tags hold no transforms). By default, fresh pulled-in dependencies are
+  skipped; pass `run_all` to force-refresh the whole plan."
   [{:keys [job-id]} :- [:map {:closed true} [:job-id ms/PositiveInt]]
    _query-params
    {:keys [run_all]} :- [:map {:closed true}
@@ -332,6 +334,7 @@
                                [:job-id ms/PositiveInt]
                                [:run-id ms/PositiveInt]]]
   (api/read-check :model/TransformJob job-id)
+  (api/check-403 (not (mdb/non-default-worktree?)))
   (api/check-404 (transforms-rest.db/job-run run-id job-id))
   (api/check-400 (transforms.core/cancel-job-run! run-id))
   nil)

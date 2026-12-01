@@ -308,7 +308,7 @@ type RunDisabledReasonOpts = {
 
 function getRunDisabledReason({ worktree }: RunDisabledReasonOpts) {
   if (worktree != null) {
-    return t`Transforms can't be run in a worktree`;
+    return t`Transforms can't be run in a worktree.`;
   }
 }
 

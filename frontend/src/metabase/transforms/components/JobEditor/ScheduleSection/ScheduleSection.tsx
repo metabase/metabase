@@ -223,7 +223,7 @@ type RunDisabledReasonOpts = {
 
 function getRunDisabledReason({ job, worktree }: RunDisabledReasonOpts) {
   if (worktree != null) {
-    return t`Transform jobs can't be run in a worktree`;
+    return t`Transform jobs can't be run in a worktree.`;
   }
   if (job.tag_ids == null || job.tag_ids.length === 0) {
     return t`This job doesn't have tags to run.`;

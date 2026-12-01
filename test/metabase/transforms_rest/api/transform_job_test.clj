@@ -374,10 +374,6 @@
         (mt/user-http-request :rasta :delete 403 (str "transform-job/" (:id job)))
         (mt/user-http-request :rasta :post 403 (str "transform-job/" (:id job) "/run"))))))
 
-;;; +------------------------------------------------------------------------------------------------------------------+
-;;; |                                       GET /api/transform-job/:job-id/runs                                        |
-;;; +------------------------------------------------------------------------------------------------------------------+
-
 (deftest run-job-in-worktree-test
   (when config/ee-available?
     (worktree.tu/with-worktree [worktree-id]
@@ -386,7 +382,9 @@
           (testing "job in default worktree can be run"
             (mt/with-temp [:model/TransformTag             {main-tag-id :id} {}
                            :model/TransformJob             {main-job-id :id} {}
-                           :model/TransformJobTransformTag _                 {:job_id main-job-id :tag_id main-tag-id :position 0}]
+                           :model/TransformJobTransformTag _                 {:job_id   main-job-id
+                                                                              :tag_id   main-tag-id
+                                                                              :position 0}]
               (is (=? {:id main-job-id :can_execute true}
                       (mt/user-http-request :crowberto :get 200 (str "transform-job/" main-job-id))))))
           (mdb/with-worktree-scope worktree-id
@@ -394,14 +392,29 @@
                            :model/TransformJob             {job-id :id} {}
                            :model/TransformJobTransformTag _            {:job_id job-id :tag_id tag-id :position 0}]
               (let [opts (worktree.tu/worktree-request-options worktree-id)]
-                (testing "worktree job is read and cannot be run"
+                (testing "worktree job can be read but not run"
                   (is (=? {:id job-id :can_execute false}
                           (mt/user-http-request :crowberto :get 200 (str "transform-job/" job-id) opts)))
                   (is (=? [{:id job-id :can_execute false}]
-                          (filter #(= job-id (:id %)) (mt/user-http-request :crowberto :get 200 "transform-job" opts)))))
+                          (filter #(= job-id (:id %))
+                                  (mt/user-http-request :crowberto :get 200 "transform-job" opts)))))
                 (testing "run in worktree is refused and starts nothing"
                   (mt/user-http-request :crowberto :post 403 (str "transform-job/" job-id "/run") opts)
-                  (is (not (t2/exists? :model/TransformJobRun :job_id job-id))))))))))))
+                  (is (not (t2/exists? :model/TransformJobRun :job_id job-id)))))))
+          (testing "cancel in worktree is refused and leaves the run going"
+            (mt/with-temp [:model/TransformJob    {job-id :id} {}
+                           :model/TransformJobRun {run-id :id} {:job_id     job-id
+                                                                :status     "started"
+                                                                :is_active  true
+                                                                :run_method "manual"
+                                                                :start_time (parse-instant "2025-09-01T10:00:00")}]
+              (mt/user-http-request :crowberto :post 403 (str "transform-job/" job-id "/runs/" run-id "/cancel")
+                                    (worktree.tu/worktree-request-options worktree-id))
+              (is (= :started (t2/select-one-fn :status :model/TransformJobRun :id run-id))))))))))
+
+;;; +------------------------------------------------------------------------------------------------------------------+
+;;; |                                       GET /api/transform-job/:job-id/runs                                        |
+;;; +------------------------------------------------------------------------------------------------------------------+
 
 (deftest get-job-runs-test
   (testing "GET /api/transform-job/:job-id/runs"

@@ -120,7 +120,7 @@ describe("ScheduleSection", () => {
     await userEvent.hover(runButton);
     expect(
       await screen.findByRole("tooltip", {
-        name: "Transform jobs can't be run in a worktree",
+        name: "Transform jobs can't be run in a worktree.",
       }),
     ).toBeInTheDocument();
   });

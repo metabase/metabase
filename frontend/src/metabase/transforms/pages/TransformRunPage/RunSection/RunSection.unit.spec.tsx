@@ -136,7 +136,7 @@ describe("RunSection run button", () => {
 
     expect(
       await screen.findByRole("tooltip", {
-        name: "Transforms can't be run in a worktree",
+        name: "Transforms can't be run in a worktree.",
       }),
     ).toBeInTheDocument();
   });
