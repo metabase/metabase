@@ -1,0 +1,17 @@
+## Security Center: the outcome of the last notification of each advisory through each channel (GDGT-3478)
+
+databaseChangeLog:
+  - changeSet:
+      id: rqs06u
+      author: bronsa
+      comment: Add security_advisory.notification_deliveries
+      changes:
+        - addColumn:
+            tableName: security_advisory
+            columns:
+              - column:
+                  name: notification_deliveries
+                  type: ${text.type}
+                  remarks: "JSON map of channel to the outcome of its last notification: {status, at, target}"
+                  constraints:
+                    nullable: true

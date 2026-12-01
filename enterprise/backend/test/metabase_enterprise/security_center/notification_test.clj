@@ -594,3 +594,102 @@
           (is (contains? addresses "crowberto@metabase.com"))
           (is (not (contains? addresses "gone@example.com")))
           (is (not (contains? addresses "not an email"))))))))
+
+;;; ------------------------------------------- Delivery outcomes (GDGT-3478) ------------------------------------------
+
+(defn- deliveries
+  "The `notification_deliveries` of `advisory`, without the times."
+  [advisory]
+  (some-> (t2/select-one-fn :notification_deliveries :model/SecurityAdvisory :id (:id advisory))
+          (update-vals #(dissoc % :at))))
+
+(deftest notify-advisory-records-deliveries-test
+  (mt/with-temporary-setting-values [slack-token-valid? true]
+    (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
+      (testing "a full delivery records every channel as delivered"
+        (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-001", :match_status "active"})]
+          (with-send-redef (constantly nil)
+            (notification/notify-advisory! advisory))
+          (is (= {:email {:status "delivered"}
+                  :slack {:status "delivered", :target "#security-alerts"}}
+                 (deliveries advisory)))))
+      (testing "a partial delivery records the failed channel and sets last_notified_at"
+        (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-002", :match_status "active"})]
+          (with-send-redef (fn [& _] (throw (delivery-failure :channel/slack)))
+            (notification/notify-advisory! advisory))
+          (is (= {:email {:status "delivered"}
+                  :slack {:status "failed", :target "#security-alerts"}}
+                 (deliveries advisory)))
+          (is (some? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))))
+      (testing "a failure on every channel records both and leaves last_notified_at unset"
+        (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-003", :match_status "active"})]
+          (with-send-redef (fn [& _] (throw (delivery-failure :channel/email :channel/slack)))
+            (is (thrown? Exception (notification/notify-advisory! advisory))))
+          (is (= {:email {:status "failed"}
+                  :slack {:status "failed", :target "#security-alerts"}}
+                 (deliveries advisory)))
+          (is (nil? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))))
+      (testing "an error outside delivery records nothing"
+        (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-004", :match_status "active"})]
+          (with-send-redef (fn [& _] (throw (ex-info "boom" {})))
+            (is (thrown? Exception (notification/notify-advisory! advisory))))
+          (is (nil? (deliveries advisory))))))))
+
+(def ^:private slack-failed
+  {:email {:status "delivered", :at "2026-11-30T10:00Z"}
+   :slack {:status "failed", :at "2026-11-30T10:00Z", :target "#security-alerts"}})
+
+(deftest failed-channel-types-test
+  (mt/with-temporary-setting-values [slack-token-valid? true]
+    (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
+      (testing "a failed channel still configured to send to the same place"
+        (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
+          (is (= #{:channel/slack}
+                 (notification/failed-channel-types {:notification_deliveries slack-failed})))))
+      (testing "ignored once the Slack channel changed"
+        (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#other")]
+          (is (= #{} (notification/failed-channel-types {:notification_deliveries slack-failed})))))
+      (testing "ignored once Slack is turned off"
+        (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly nil)]
+          (is (= #{} (notification/failed-channel-types {:notification_deliveries slack-failed}))))))))
+
+(deftest retry-failed-channels-test
+  (mt/with-temporary-setting-values [slack-token-valid? true]
+    (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
+      (let [notified-at (t/minus (t/offset-date-time) (t/hours 1))]
+        (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id             "SC-RETRY-001"
+                                                                           :match_status            "active"
+                                                                           :last_notified_at        notified-at
+                                                                           :notification_deliveries slack-failed})]
+          (let [sent      (atom nil)
+                published (atom [])]
+            (with-redefs [events/publish-event!               (fn [topic _] (swap! published conj topic))
+                          channel.settings/email-configured?   (constantly true)
+                          notification.send/send-notification! (fn [notif & _] (reset! sent notif))]
+              (notification/retry-failed-channels! (t2/select-one :model/SecurityAdvisory :id (:id advisory))))
+            (testing "sends through the failed channel only"
+              (is (= [:channel/slack] (map :channel_type (:handlers @sent)))))
+            (testing "publishes no event"
+              (is (empty? @published)))
+            (testing "records the delivery and leaves last_notified_at alone"
+              (is (= {:email {:status "delivered"}
+                      :slack {:status "delivered", :target "#security-alerts"}}
+                     (deliveries advisory)))
+              (is (= (t/instant notified-at)
+                     (t/instant (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))))))))))
+
+(deftest repeat-notifications-retry-failed-channels-test
+  (with-clean-advisories
+    (fn []
+      (testing "an advisory that isn't due yet is retried on its failed channels"
+        (let [retried (atom [])]
+          (mt/with-temp [:model/SecurityAdvisory _advisory
+                         (advisory-fixture {:advisory_id             "SC-RETRY-002"
+                                            :severity                "critical"
+                                            :match_status            "active"
+                                            :last_notified_at        (t/minus (t/offset-date-time) (t/hours 1))
+                                            :notification_deliveries slack-failed})]
+            (mt/with-dynamic-fn-redefs [notification/notify-advisory!         (fn [_] (throw (ex-info "not due" {})))
+                                        notification/retry-failed-channels! (fn [a] (swap! retried conj (:advisory_id a)))]
+              (task.sync/send-repeat-notifications!)
+              (is (= ["SC-RETRY-002"] @retried)))))))))

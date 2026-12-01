@@ -56,6 +56,17 @@
   "The `:matching_query` column of a SecurityAdvisory, decoded."
   ::matching-query)
 
+(mr/def ::notification-delivery
+  "The outcome of the last notification of an advisory through one channel. `target` is the Slack channel."
+  [:map {:closed true}
+   [:status [:enum "delivered" "failed"]]
+   [:at     :string]
+   [:target {:optional true} [:maybe :string]]])
+
+(mr/def ::notification-deliveries
+  "The `:notification_deliveries` column of a SecurityAdvisory, decoded: per channel, its last notification."
+  [:map-of [:enum :email :slack] ::notification-delivery])
+
 (mr/def ::security-advisory
   "A SecurityAdvisory as selected from the app DB: every column of `:security_advisory`."
   [:merge
@@ -82,7 +93,8 @@
    [:acknowledged_at   {:optional true} [:maybe ms/TemporalInstant]]
    [:last_notified_at  {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:download_jar_urls {:optional true} [:maybe ::download-jar-urls]]])
+   [:download_jar_urls {:optional true} [:maybe ::download-jar-urls]]
+   [:notification_deliveries {:optional true} [:maybe ::notification-deliveries]]])
 
 ;;; Health checks
 
