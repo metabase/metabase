@@ -1530,16 +1530,20 @@
   [[metabase.llm.settings/llm-request-timeout-ms]] settings (read
   at call time). Callers can
   override either timeout per request by passing `:connection-timeout` /
-  `:socket-timeout` in `req`.
+  `:socket-timeout` in `req`. With `:deadline-nanos` in `req`, both are clamped to
+  the time left, and once the deadline has passed nothing is sent (see [[clamp-to-deadline]]).
 
   The connection resolves DNS through a resolver that enforces
   [[metabase.llm.settings/llm-allowed-networks]] on the addresses it actually
   opens; see [[metabase.llm.settings/llm-request-opts]]. Auth returned by
   [[resolve-auth]] may supply `:network-policy-floor` for a
   deployment-controlled service."
-  [{:keys [url headers network-policy-floor]} req]
+  [{:keys [url headers network-policy-floor]} {:keys [deadline-nanos] :as req}]
   (llm/assert-llm-host-allowed! url)
-  (let [policy-opts (llm/llm-request-opts network-policy-floor url)]
+  (let [policy-opts (llm/llm-request-opts network-policy-floor url)
+        ;; here and not earlier, since resolving the auth can take a network round trip of its own
+        req         (cond-> (dissoc req :deadline-nanos)
+                      deadline-nanos (clamp-to-deadline deadline-nanos))]
     (try
       (http/request (-> {:connection-timeout (llm/llm-connection-timeout-ms)
                          :socket-timeout     (llm/llm-request-timeout-ms)}

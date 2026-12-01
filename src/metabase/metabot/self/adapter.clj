@@ -414,7 +414,7 @@
    {:keys [path body headers request-options span-attrs read-stream wrap-stream on-request-error error-msg]
     :or   {wrap-stream identity}}                    :- StreamOpts]
   (let [request-options (cond-> request-options
-                          deadline-nanos (core/clamp-to-deadline deadline-nanos))
+                          deadline-nanos (assoc :deadline-nanos deadline-nanos))
         msg-count   (count input)
         tool-count  (count tools)
         res->msg    (or error-msg (:error-msg p))
