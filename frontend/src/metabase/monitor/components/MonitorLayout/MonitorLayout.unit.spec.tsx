@@ -11,7 +11,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import { PLUGIN_DATA_APPS, reinitialize } from "metabase/plugins";
+import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { EnterpriseSettings } from "metabase-types/api";
@@ -35,10 +35,8 @@ const { trackMonitorSectionClicked } = jest.requireMock(
 interface SetupOpts {
   settings?: EnterpriseSettings;
   isNavbarOpened?: boolean;
-  /** What the data apps plugin sets on an instance with the data-apps feature. */
-  hasDataApps?: boolean;
-  /** Initializes the real data apps plugin, which reads the token, instead of `hasDataApps`. */
   withDataAppsPlugin?: boolean;
+  withRemoteSyncPlugin?: boolean;
   initialRoute?: string;
   user?: ReturnType<typeof createMockUser>;
   children?: ReactNode;
@@ -84,13 +82,12 @@ function TestSidebarToggle({ onRender }: { onRender: () => void }) {
 const setup = ({
   settings = createMockSettings(),
   isNavbarOpened = true,
-  hasDataApps = false,
   withDataAppsPlugin = false,
+  withRemoteSyncPlugin = false,
   initialRoute = "/monitor",
   user = createMockUser({ is_superuser: true }),
   children = <div data-testid="content">{"Content"}</div>,
 }: SetupOpts = {}) => {
-  PLUGIN_DATA_APPS.isEnabled = hasDataApps;
   const state = createMockState({
     currentUser: user,
     settings: mockSettings(settings),
@@ -98,7 +95,7 @@ const setup = ({
   if (withDataAppsPlugin) {
     setupEnterpriseOnlyPlugin("data-apps");
   }
-  if (settings["remote-sync-enabled"]) {
+  if (withRemoteSyncPlugin) {
     setupEnterpriseOnlyPlugin("remote_sync");
     setupRemoteSyncEndpoints();
   }
@@ -430,6 +427,7 @@ describe("MonitorLayout", () => {
         "remote-sync-branch": "feature-branch",
         "remote-sync-type": "read-write",
       }),
+      withRemoteSyncPlugin: true,
     });
 
     const controls = await screen.findByTestId("git-sync-controls");
@@ -745,25 +743,6 @@ describe("MonitorLayout", () => {
     ).toHaveAttribute("href", Urls.monitorTasks());
   });
 
-  it("shows Data app analytics in AI Auditing when the data apps plugin is on", async () => {
-    setup({
-      settings: createMockSettings({
-        "token-features": createMockTokenFeatures({ audit_app: true }),
-      }),
-      hasDataApps: true,
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
-    });
-
-    const link = screen.getByRole("link", { name: "Data app analytics" });
-    expect(link).toHaveAttribute("href", Urls.monitorAiAuditingDataApps());
-    expect(
-      within(link).getByRole("img", { name: "app icon" }),
-    ).toBeInTheDocument();
-  });
-
   it("shows Data app analytics in the monitor nav when the token has the data-apps feature", async () => {
     setup({
       settings: createMockSettings({
@@ -776,9 +755,11 @@ describe("MonitorLayout", () => {
     });
 
     const nav = await screen.findByTestId("monitor-nav");
+    const link = within(nav).getByRole("link", { name: "Data app analytics" });
+    expect(link).toHaveAttribute("href", Urls.monitorAiAuditingDataApps());
     expect(
-      within(nav).getByRole("link", { name: "Data app analytics" }),
-    ).toHaveAttribute("href", Urls.monitorAiAuditingDataApps());
+      within(link).getByRole("img", { name: "app icon" }),
+    ).toBeInTheDocument();
   });
 
   it("hides Data app analytics in the monitor nav when the token lacks the data-apps feature", async () => {
@@ -802,7 +783,7 @@ describe("MonitorLayout", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("hides Data app analytics while the data apps plugin is off, whatever the token says", async () => {
+  it("hides Data app analytics without data apps plugin, whatever token says", async () => {
     setup({
       settings: createMockSettings({
         "token-features": createMockTokenFeatures({
@@ -810,7 +791,6 @@ describe("MonitorLayout", () => {
           "data-apps": true,
         }),
       }),
-      hasDataApps: false,
     });
 
     await waitFor(() => {
@@ -829,9 +809,12 @@ describe("MonitorLayout", () => {
     setup({
       initialRoute: Urls.monitorAiAuditingDataApps(),
       settings: createMockSettings({
-        "token-features": createMockTokenFeatures({ audit_app: true }),
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          "data-apps": true,
+        }),
       }),
-      hasDataApps: true,
+      withDataAppsPlugin: true,
     });
 
     await waitFor(() => {
@@ -848,9 +831,12 @@ describe("MonitorLayout", () => {
     trackMonitorSectionClicked.mockClear();
     setup({
       settings: createMockSettings({
-        "token-features": createMockTokenFeatures({ audit_app: true }),
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          "data-apps": true,
+        }),
       }),
-      hasDataApps: true,
+      withDataAppsPlugin: true,
     });
 
     await userEvent.click(
