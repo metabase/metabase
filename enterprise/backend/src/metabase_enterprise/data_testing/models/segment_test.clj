@@ -102,17 +102,12 @@
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
-(defn- segment-database-id
-  "The id of the Database of the query of `segment`."
-  [segment]
-  (data-testing.models/query-database-id (:definition segment)))
-
 (defmethod data-testing.models/saved-test-spec :model/SegmentTest [_model]
   {:test-type         :segment
    :subject-key       :segment_id
    :subject           data-testing.db/segment
    :subjects          data-testing.db/segments-by-ids
-   :database-id       segment-database-id
+   :database-id       (comp data-testing.models/query-database-id :definition)
    :validate-test     validate-test
    :check-testable    data-testing.subject.segment/check-testable
    :refuses-archived? true})

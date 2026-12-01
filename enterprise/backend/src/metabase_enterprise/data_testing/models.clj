@@ -74,7 +74,7 @@
   (when-not (or (remote-sync/read-only?) (empty? entity-ids))
     (test-suite/delete-test-suite-members-for-tests! test-type (vec entity-ids))))
 
-(defn with-last-runs
+(defn- with-last-runs
   "`tests`, saved tests of `test-type`, each with its newest run, or nil, under `:last_run`."
   [test-type tests]
   (if-not (seq tests)
@@ -116,14 +116,19 @@
   [subject]
   (boolean (some-> subject (t2/hydrate :can_query) mi/can-query?)))
 
+(defn- subject-writable?
+  "Whether the current user may edit `subject`, false when there is none."
+  [subject]
+  (boolean (some-> subject (t2/hydrate :can_write) mi/can-write?)))
+
 (defn- subject-writable-where-read-only?
   "Whether `subject` may take tests on an instance where remote sync keeps synced content read-only, which then needs
   that the current user may edit it, as its `:can_write` says, since that refuses a synced subject there."
   [subject]
-  (boolean (or (not (remote-sync/read-only?))
-               (some-> subject (t2/hydrate :can_write) mi/can-write?))))
+  (or (not (remote-sync/read-only?))
+      (subject-writable? subject)))
 
-(defn can-create-test?
+(defn- can-create-test?
   "Whether the current user may create a test of `subject`: they may run native SQL against its Database, which
   `db-id` gives, run the subject, and edit it on a read-only instance."
   [subject db-id]
@@ -131,7 +136,7 @@
        (subject-can-query? subject)
        (subject-writable-where-read-only? subject)))
 
-(defn can-update-test?
+(defn- can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
   Database of its new subject, which `db-id` gives, and a change of subject needs that they may run the new one and,
@@ -174,7 +179,7 @@
                                                    (or (nil? database-id)
                                                        (contains? viewable database-id))))))))))))
 
-(defn with-readable-subjects
+(defn- with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
   `subjects` of all the tests loaded together, the subject of a test being the one whose id its `subject-key` holds,
   and none, which no one can read, when it has been deleted."
@@ -271,11 +276,6 @@
   [model instance]
   (let [{:keys [subject-key subject database-id]} (saved-test-spec model)]
     (can-create-test? (some-> (subject-key instance) subject) database-id)))
-
-(defn- subject-writable?
-  "Whether the current user may edit `subject`, false when there is none."
-  [subject]
-  (boolean (some-> subject (t2/hydrate :can_write) mi/can-write?)))
 
 (defmethod mi/can-update? ::saved-test
   [instance changes]
@@ -384,12 +384,12 @@
 (def ^:private revision-columns
   [:transform_id :name :description :now :inputs :expectations])
 
-(defn check-revert-available
+(defn- check-revert-available
   "Throw a 402 unless the token has the premium feature that a revert of a saved test needs."
   []
   (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing")))
 
-(defn validates-edit?
+(defn- validates-edit?
   "Whether an edit that sets the keys `edited-keys` of a saved test, whose subject `subject-key` names, is checked as
   a new test would be: it sets the subject, or one of the [[data-testing.runner/definition-keys]]."
   [subject-key edited-keys]
@@ -401,7 +401,7 @@
   (cond-> v
     (instance? java.time.OffsetDateTime v) t/instant))
 
-(defn reverted-keys
+(defn- reverted-keys
   "The keys of `snapshot` whose values a revert of the saved test `current` to `snapshot` changes."
   [current snapshot]
   (into []
@@ -427,7 +427,7 @@
           (check-testable kept))
         (data-testing.subject/check-not-archived test-type kept)))))
 
-(defn check-revert-permission
+(defn- check-revert-permission
   "Throws a 403 unless the current user may make the edit that a revert of the saved test `current` to `snapshot`
   makes: the change of the keys whose values the revert changes, as [[mi/can-update?]] answers for an edit."
   [current snapshot]

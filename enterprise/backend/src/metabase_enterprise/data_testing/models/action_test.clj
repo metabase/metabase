@@ -84,7 +84,7 @@
   [_model k action-tests]
   (assoc-can-save action-tests k))
 
-(defn- filled-query
+(defn- runnable-filled-query
   "The query of `action` with the test's `parameters`, or nil for a non-query action and for `parameters` that do not
   fit the action: a run refuses both before the query compiles."
   [action parameters]
@@ -96,16 +96,14 @@
           (throw e))))))
 
 (defn- included-card-ids
-  "For each of `queries`, in order, the ids of the Cards it includes, all resolved at once. None for no query, and
-  none for a query that cannot be preprocessed, such as one missing a required value."
+  "For each of `queries`, in order, the ids of the Cards it includes, all resolved at once. None for a query that
+  cannot be preprocessed, such as one missing a required value."
   [queries]
-  (let [present   (filterv #(some? (queries %)) (range (count queries)))
-        i->answer (zipmap present (query-perms/resolved-source-ids-answers (mapv queries present)))]
-    (mapv (fn [i]
-            (let [answer (i->answer i)]
-              (when (and answer (not (instance? Throwable answer)))
-                (:card-ids (query-perms/required-perms-for-query (queries i) :resolved-source-ids answer)))))
-          (range (count queries)))))
+  (mapv (fn [query answer]
+          (when (and answer (not (instance? Throwable answer)))
+            (:card-ids (query-perms/required-perms-for-query query :resolved-source-ids answer))))
+        queries
+        (query-perms/resolved-source-ids-answers queries)))
 
 (methodical/defmethod t2/batched-hydrate [:model/ActionTest :can_query]
   "Add whether the current user may run each action test: the answer shared by the saved-test models holds, and they
@@ -113,16 +111,20 @@
   Cards into the SQL it sends. The actions and the cards are loaded at once."
   [model k action-tests]
   (let [answered   (vec (next-method model k action-tests))
-        runnable   (filterv #(some-> (answered %) k) (range (count answered)))
         id->action (u/index-by :id (data-testing.db/actions-by-ids
-                                    (into [] (comp (map #(:action_id (answered %))) (distinct)) runnable)))
-        card-ids   (included-card-ids (mapv #(let [{:keys [action_id parameters]} (answered %)]
-                                               (filled-query (id->action action_id) parameters))
-                                            runnable))
+                                    (into [] (comp (filter k) (map :action_id) (distinct)) answered)))
+        i+queries  (into []
+                         (keep-indexed (fn [i {:keys [action_id parameters] :as action-test}]
+                                         (when-let [query (and (get action-test k)
+                                                               (runnable-filled-query (id->action action_id)
+                                                                                      parameters))]
+                                           [i query])))
+                         answered)
+        card-ids   (included-card-ids (mapv second i+queries))
         readable   (into #{}
                          (comp (filter mi/can-read?) (map :id))
                          (t2/hydrate (data-testing.db/cards-by-ids (into [] (comp cat (distinct)) card-ids)) :can_read))
-        i->allowed (zipmap runnable (map #(every? readable %) card-ids))]
+        i->allowed (zipmap (map first i+queries) (map #(every? readable %) card-ids))]
     (into []
           (map-indexed (fn [i action-test]
                          (cond-> action-test
