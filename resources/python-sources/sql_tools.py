@@ -810,9 +810,10 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
       - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema,
         in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
         `public.order.id` becomes `"order".id`.
-      - A replaced reference that has no alias and stands where it can take none, as the table an INSERT, UPDATE or
-        DELETE writes does, makes its table name a renamed one in its statement. No reference without an alias to
-        a replaced table of that name takes an alias there, and each column qualifier that names such a table,
+      - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE
+        or DELETE writes, is given no alias: not every dialect takes one there. Its table name becomes a renamed
+        one in its statement. No reference without an alias to a replaced table of that name takes an alias
+        there, and each column qualifier that names such a table,
         `orders.id` or `public.orders.id`, becomes the replacement's name: `UPDATE orders SET n = 0 WHERE
         orders.id = 1` becomes `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`. A renamed name is in no alias, so a
         reserved one is not quoted: `UPDATE public.order SET n = 0 WHERE public.order.id = 1` becomes `UPDATE
@@ -848,8 +849,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             if replacement:
                 replaced.append((table, replacement))
         unaliased = [(table, replacement) for table, replacement in replaced if table.args.get("alias") is None]
-        # The table names, folded, of the references that can take no alias. An alias on another reference of that
-        # name would take over the qualifiers that name this one.
+        # The table names, folded, of the references that are given no alias. An alias on another reference of
+        # that name would take over the qualifiers that name this one.
         renamed = {table.name.lower() for table, _ in unaliased if not _query_source(table)}
         for table, replacement in replaced:
             label = ".".join(part for part in table_parts(table) if part)

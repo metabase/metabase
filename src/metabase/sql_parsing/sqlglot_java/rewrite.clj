@@ -455,7 +455,7 @@
                            [table replacement]))
         table-name  #(ast/lower (ast/node-name %))
         unaliased   (filterv (fn [[table _]] (nil? (ast/arg table "alias"))) replaced)
-        ;; The table names, lower-cased, of the references that can take no alias. An alias on another reference of
+        ;; The table names, lower-cased, of the references that are given no alias. An alias on another reference of
         ;; that name would take over the qualifiers that name this one.
         renamed     (into #{} (comp (remove (comp query-source? first)) (map (comp table-name first))) unaliased)
         ;; What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
@@ -515,9 +515,11 @@
   - A column qualifier that names a replaced table with its schema loses the schema.
   - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema, in the
     case the database folds it to.
-  - A replaced reference that has no alias and stands where it can take none, as the table a statement writes does,
-    makes its table name a renamed one in its statement: no reference without an alias to a replaced table of that
-    name takes an alias there, and each column qualifier that names such a table becomes the replacement's name.
+  - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE or
+    DELETE writes, is given no alias: not every dialect takes one there. Its table name becomes a renamed one in its
+    statement: no reference without an alias to a replaced table of that name takes an alias there, and each column
+    qualifier that names such a table becomes the replacement's name. A renamed name is in no alias, so a reserved
+    one is not quoted.
 
   Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
   no position for a name part, the text there is not that name, something other than a dot stands between two parts,
