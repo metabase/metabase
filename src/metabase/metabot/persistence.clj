@@ -7,6 +7,7 @@
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.streaming :as streaming]
+   [metabase.metabot.call-records :as call-records]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot-conversation :as metabot-conversation]
    [metabase.metabot.models.metabot-message :as metabot-message]
@@ -17,7 +18,6 @@
    [metabase.metabot.skills :as skills]
    [metabase.metabot.tools :as metabot.tools]
    [metabase.metabot.tools.error :as tools.error]
-   [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.used-tables :as used-tables]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -49,7 +49,7 @@
   (when (map? structured)
     (not-empty (select-keys structured persisted-structured-output-keys))))
 
-(defn- tool-result->storable-output
+(defn tool-result->storable-output
   "The stored `:output` value for a v2 tool part. A map result is trimmed to
   `:output` (the LLM-facing text adapters read on history replay) plus the
   `persisted-structured-output-keys` subset of structured output, canonicalized
@@ -88,6 +88,12 @@
                (string? errorCode)
                (not (str/blank? errorCode)))
       {:class error-class :code (keyword errorCode)})))
+
+(defn tool-result->error-text
+  "The stored `:errorText` of a v2 tool part, for the `result` of a failed tool call: the text that the model read
+  for the failure, which a replay sends again (see [[self.core/tool-result-text]])."
+  [result]
+  (self.core/tool-result-text result))
 
 (defn- internal-parts->storable
   "Convert internal agent-loop parts to v2 at-rest parts
@@ -132,13 +138,8 @@
                              ;; every replay. One field, two audiences; the model wins, because the
                              ;; live SSE channel has its own and the whole point of the text is that
                              ;; the agent can act on it. It is the text that the adapters send (see
-                             ;; `self.core/tool-result-text`). A failure that no tool declared is the
-                             ;; exception. It is stored as the neutral sentence of
-                             ;; `tools.runtime/replay-text`. Its live text tells the model what to do,
-                             ;; but that turn will have ended.
-                             (assoc :errorText (tools.runtime/replay-text
-                                                (assoc (:result output)
-                                                       :output (self.core/tool-result-text (:result output)))))
+                             ;; `self.core/tool-result-text`).
+                             (assoc :errorText (tool-result->error-text (:result output)))
 
                              (some? error)
                              (merge (storable-error error))))
@@ -430,7 +431,9 @@
   is captured into the `error` column via the `:error` kwarg; why the turn
   stopped early, if it did, is derived from those same parts into the
   `finish_reason` column, and whether a `length` stop filled the context window
-  into `context_window_full`.
+  into `context_window_full`. `finished_at` gets the time of this call, which is when the agent
+  loop ended, and the turn's LLM call and tool call records that are still open are set to
+  `aborted` (see [[metabase.metabot.call-records]]).
 
   Keyword args:
   - `:profile-id` — same value passed to [[start-turn!]]; tags the
@@ -464,6 +467,7 @@
         usage          (extract-usage parts)
         context-tokens (extract-context-tokens parts)
         finish-reason  (self.core/parts->incomplete-finish-reason parts)
+        finished-at    (OffsetDateTime/now)
         ;; used-table extraction needs the raw internal parts before conversion trims
         ;; tool outputs, so it can see keys the stored format discards, e.g. `:transform`
         kept-parts     (->> parts
@@ -475,6 +479,9 @@
     (analytics/observe! :metabase-metabot/message-persist-bytes
                         {:profile-id (or profile-id "unknown")}
                         (u/string-byte-count (json/encode content)))
+    ;; Before the message UPDATE, so a reader that sees `finished_at` set on the message sees no open record that this
+    ;; turn will still close here. A tool that is still running writes its own end later, over `aborted`.
+    (call-records/abort-open-calls! assistant-msg-id finished-at)
     (metabot-message/update-metabot-messages! [(cond-> {:id             assistant-msg-id
                                                         :data           content
                                                         :data_version   schema.v2/current-data-version
@@ -484,6 +491,7 @@
                                                                              (reduce + 0))
                                                         :context_tokens context-tokens
                                                         :finished       (boolean finished?)
+                                                        :finished_at    finished-at
                                                         ;; Recorded whatever else the turn did: a turn the client
                                                         ;; abandoned, or one that also errored, was still truncated
                                                         ;; or filtered, and support and EE analytics read that back.
@@ -539,7 +547,8 @@
   [[metabase.metabot.self.core/tool-result-text]]), so the next turn's request starts with the same bytes. There are
   three exceptions:
   - While query execution is off, a stored query result is replaced with a note that it is hidden.
-  - A failure that no tool declared replays as the neutral sentence of [[metabase.metabot.tools.runtime/replay-text]].
+  - A row stored while persistence kept only the first sentence of an undeclared failure's text, not the text that was
+    sent, replays that stored sentence.
   - A successful result whose `:output` (or the result itself, when it is not a map) is not a string replays as the
     text of its JSON round trip, because the part is stored as JSON. For example, `:ok` is sent as `\":ok\"` and
     replayed as `\"ok\"`."
@@ -1073,7 +1082,12 @@
   returns nil otherwise, creating nothing. Cloned rows share the conversation and
   message insert shapes used by [[start-turn!]] but with fresh `id`/`external_id`s,
   `user-id` attribution, DB-stamped `created_at`, and zeroed token usage. Returns
-  the new conversation id."
+  the new conversation id.
+
+  The LLM call and tool call records of the cloned messages are not copied (see
+  [[metabase.metabot.call-records]]): the fork made none of those calls. A count of tool
+  calls from `metabot_tool_call` is therefore lower for a fork than a count of the tool
+  parts in its message data."
   [conversation-id  :- :string
    fork-external-id :- :string
    user-id          :- pos-int?]

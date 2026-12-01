@@ -402,7 +402,8 @@ jobs:
     needs: determine-driver-skips
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 40
+    # On slow runners MySQL Driver Tests run past 40 minutes and time out a few namespaces short of the end.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
