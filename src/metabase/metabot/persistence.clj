@@ -17,7 +17,6 @@
    [metabase.metabot.skills :as skills]
    [metabase.metabot.tools :as metabot.tools]
    [metabase.metabot.tools.error :as tools.error]
-   [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.used-tables :as used-tables]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -132,13 +131,8 @@
                              ;; every replay. One field, two audiences; the model wins, because the
                              ;; live SSE channel has its own and the whole point of the text is that
                              ;; the agent can act on it. It is the text that the adapters send (see
-                             ;; `self.core/tool-result-text`). A failure that no tool declared is the
-                             ;; exception. It is stored as the neutral sentence of
-                             ;; `tools.runtime/replay-text`. Its live text tells the model what to do,
-                             ;; but that turn will have ended.
-                             (assoc :errorText (tools.runtime/replay-text
-                                                (assoc (:result output)
-                                                       :output (self.core/tool-result-text (:result output)))))
+                             ;; `self.core/tool-result-text`).
+                             (assoc :errorText (self.core/tool-result-text (:result output)))
 
                              (some? error)
                              (merge (storable-error error))))
@@ -539,7 +533,8 @@
   [[metabase.metabot.self.core/tool-result-text]]), so the next turn's request starts with the same bytes. There are
   three exceptions:
   - While query execution is off, a stored query result is replaced with a note that it is hidden.
-  - A failure that no tool declared replays as the neutral sentence of [[metabase.metabot.tools.runtime/replay-text]].
+  - A row stored while persistence kept only the first sentence of an undeclared failure's text, not the text that was
+    sent, replays that stored sentence.
   - A successful result whose `:output` (or the result itself, when it is not a map) is not a string replays as the
     text of its JSON round trip, because the part is stored as JSON. For example, `:ok` is sent as `\":ok\"` and
     replayed as `\"ok\"`."
