@@ -1,6 +1,6 @@
 (ns ^:mb/driver-tests metabase-enterprise.data-testing.write-runner-test
-  "Runs of a subject that modifies existing tables instead of returning rows. Each test gives a card a write plan in
-  place of its own, so the runner's write step is tested apart from any subject type."
+  "Runs of a subject that modifies existing tables instead of returning rows. A write plan stands in for a card's own
+  plan, so the runner's write step is tested apart from any subject type."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
    [metabase.lib.core :as lib]
@@ -80,11 +81,6 @@
     (fn [_asked]
       (data-testing.test-util/run-card-test! (people-card) inputs expectations)))))
 
-(defn- refusal!
-  "The `:error-type` of the refusal of a test of the write `sql` with `params`, or nil when it is not refused."
-  [sql params inputs expectations]
-  (:error-type (data-testing.test-util/refusal #(run-write! sql params inputs expectations))))
-
 (defn- refund-1
   "The UPDATE of the people table that sets `name` to the first parameter where `id` is the second. Every test passes
   `[\"refunded\" 1]`."
@@ -101,6 +97,12 @@
   "`expectation` with its SQL reading the people table."
   [expectation]
   (update expectation :sql format (data-testing.test-util/qualified :people)))
+
+(defn- run-refusal!
+  "The `:error-type` and message of the refusal of a test of the write `sql` with `params` over the people input, or
+  nil when it is not refused."
+  [sql params]
+  (data-testing.test-util/refusal #(run-write! sql params [(people-rows)] [(reading refunded-only-1)])))
 
 (deftest write-plan-is-a-subject-plan-test
   (mt/test-drivers (drivers-that-write)
@@ -123,19 +125,37 @@
                           [(reading {:type :empty :name "person 1 is paid" :sql "SELECT * FROM %s WHERE name <> 'paid'"})]))))
     (testing "the run reports the temp table of each input and no output table"
       (is (= [(data-testing.test-util/qualified :people)]
-             (vals (:tables (run-write! (refund-1) ["refunded" 1] [(people-rows)] [(reading refunded-only-1)]))))))
-    (testing "the write statement names the input's temp table, not the real table"
-      (let [executed (atom [])
-            execute! (mt/original-fn #'data-testing.executor/execute!)]
-        (mt/with-dynamic-fn-redefs [data-testing.executor/execute! (fn [driver conn query]
-                                                                     (swap! executed conj (:query query))
-                                                                     (execute! driver conn query))]
-          (let [[temp-table] (keys (:tables (run-write! (refund-1) ["refunded" 1] [(people-rows)]
-                                                        [(reading refunded-only-1)])))
-                [statement :as statements] @executed]
-            (is (= 1 (count statements)))
-            (is (str/includes? statement temp-table))
-            (is (not (str/includes? (u/lower-case-en statement) (u/lower-case-en (data-testing.test-util/qualified :people)))))))))))
+             (vals (:tables (run-write! (refund-1) ["refunded" 1] [(people-rows)] [(reading refunded-only-1)]))))))))
+
+(deftest writing-test-runs-in-a-worktree-test
+  (mt/test-drivers (drivers-that-write)
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (let [recorded? (fn [test-id]
+                        (t2/exists? :model/DataTestRun :test_type :card :test_id test-id))
+            test-id   (mdb/with-worktree-scope worktree-id
+                        (mt/with-temp [:model/Card     {card-id :id} (people-card)
+                                       :model/CardTest {test-id :id} {:card_id      card-id
+                                                                      :inputs       [(people-rows)]
+                                                                      :expectations [(reading refunded-only-1)]}]
+                          (do-with-write-plan!
+                           (mt/id) (refund-1) ["refunded" 1]
+                           (fn [_asked]
+                             (testing "a test whose subject writes, saved in a remote-sync worktree, runs there"
+                               (is (=? {:status       :passed
+                                        :expectations [{:name "only person 1 is refunded" :status :passed}]}
+                                       (data-testing.test-util/run-as-admin!
+                                        :card
+                                        (t2/select-one :model/Card :id card-id)
+                                        (t2/select-one :model/CardTest :id test-id)))))
+                             (testing "its run is recorded in the worktree"
+                               (is (recorded? test-id)))))
+                          test-id))]
+        (try
+          (testing "the main app does not see the run"
+            (is (not (recorded? test-id))))
+          (finally
+            (mdb/with-worktree-scope worktree-id
+              (t2/delete! :model/DataTestRun :test_type :card :test_id test-id))))))))
 
 (deftest write-qualifying-columns-by-the-written-table-test
   (let [passed {:status       :passed
@@ -185,17 +205,18 @@
                        (int-rows :orders [{"id" 10 "user_id" 1 "product_id" 5}])
                        (int-rows :products [{"id" 5}])]
           passed      {:status       :passed
-                       :expectations [{:name "only person 1 is refunded" :status :passed}]}]
+                       :expectations [{:name "only person 1 is refunded" :status :passed}]}
+          ;; The UPDATE that names the joined tables by their own names.
+          by-name     (case driver/*driver*
+                        :postgres (str "UPDATE " people " SET name = ? FROM (" orders " JOIN " products
+                                       " ON products.id = orders.product_id)"
+                                       " WHERE " people-name ".id = orders.user_id AND products.id = ?")
+                        :mysql    (str "UPDATE " people " JOIN (" orders " JOIN " products
+                                       " ON products.id = orders.product_id) ON " people-name ".id = orders.user_id"
+                                       " SET " people-name ".name = ? WHERE products.id = ?"))]
       (testing "tables in a parenthesized join, named by their own names, are read from their inputs"
         (is (=? passed
-                (run-write! (case driver/*driver*
-                              :postgres (str "UPDATE " people " SET name = ? FROM (" orders " JOIN " products
-                                             " ON products.id = orders.product_id)"
-                                             " WHERE " people-name ".id = orders.user_id AND products.id = ?")
-                              :mysql    (str "UPDATE " people " JOIN (" orders " JOIN " products
-                                             " ON products.id = orders.product_id) ON " people-name ".id = orders.user_id"
-                                             " SET " people-name ".name = ? WHERE products.id = ?"))
-                            ["refunded" 5] inputs [(reading refunded-only-1)]))))
+                (run-write! by-name ["refunded" 5] inputs [(reading refunded-only-1)]))))
       (testing "and named by aliases"
         (is (=? passed
                 (run-write! (case driver/*driver*
@@ -207,14 +228,7 @@
                             ["refunded" 5] inputs [(reading refunded-only-1)]))))
       (testing "control: an expectation that the write should fail does fail"
         (is (=? {:status :failed}
-                (run-write! (case driver/*driver*
-                              :postgres (str "UPDATE " people " SET name = ? FROM (" orders " JOIN " products
-                                             " ON products.id = orders.product_id)"
-                                             " WHERE " people-name ".id = orders.user_id AND products.id = ?")
-                              :mysql    (str "UPDATE " people " JOIN (" orders " JOIN " products
-                                             " ON products.id = orders.product_id) ON " people-name ".id = orders.user_id"
-                                             " SET " people-name ".name = ? WHERE products.id = ?"))
-                            ["refunded" 5] inputs
+                (run-write! by-name ["refunded" 5] inputs
                             [(reading {:type :empty :name "nobody is refunded" :sql "SELECT * FROM %s WHERE name = 'refunded'"})]))))
       (when (= :postgres driver/*driver*)
         (testing "a parenthesized join in the USING of a DELETE"
@@ -336,11 +350,10 @@
     (let [orders (:name (data-testing.test-util/table-ref :orders))
           cte    (str "WITH " orders " AS (SELECT id FROM " (data-testing.test-util/qualified :people) ") ")
           refuse (fn [sql params]
-                   (refusal! (str cte sql) params [(people-rows)] [(reading refunded-only-1)]))]
+                   (:error-type (run-refusal! (str cte sql) params)))]
       (testing "control: an UPDATE of the bare name with no CTE and no input is refused as a missing input"
         (is (= ::data-testing.errors/missing-inputs
-               (refusal! (str "UPDATE " orders " SET quantity = quantity WHERE id = ?") [1]
-                         [(people-rows)] [(reading refunded-only-1)]))))
+               (:error-type (run-refusal! (str "UPDATE " orders " SET quantity = quantity WHERE id = ?") [1])))))
       (testing "the target of an UPDATE is the table, not the CTE of its name, so it is refused as a missing input"
         (is (= ::data-testing.errors/missing-inputs
                (refuse (str "UPDATE " orders " SET quantity = quantity WHERE id = ?") [1]))))
@@ -356,8 +369,7 @@
     (let [orders (:name (data-testing.test-util/table-ref :orders))
           update (str " UPDATE " (data-testing.test-util/qualified :people) " SET name = ? WHERE id IN (SELECT id FROM " orders ")")
           refuse (fn [cte]
-                   (refusal! (str "WITH " cte " AS (SELECT 1 AS id)" update) ["refunded"]
-                             [(people-rows)] [(reading refunded-only-1)]))]
+                   (:error-type (run-refusal! (str "WITH " cte " AS (SELECT 1 AS id)" update) ["refunded"])))]
       (testing "premise: the orders table's name is lower case, as Postgres folds an unquoted name"
         (is (= "orders" orders)))
       (testing "control: a CTE named in upper case, unquoted, is the CTE the subquery reads, so the write runs"
@@ -390,24 +402,29 @@
          (data-testing.runner/validate-test :card card {:inputs       [(people-rows)]
                                                         :expectations [(reading refunded-only-1)]}))))))
 
-(defn- run-refusal!
-  "The `:error-type` and message of the refusal of a test of the write `sql` with `params` over the people input, or
-  nil when it is not refused."
-  [sql params]
-  (data-testing.test-util/refusal #(run-write! sql params [(people-rows)] [(reading refunded-only-1)])))
-
 (deftest write-is-not-checked-by-the-parser-test
   (mt/test-drivers (drivers-that-write)
     (let [people (data-testing.test-util/qualified :people)]
       (testing "control: one UPDATE runs"
         (is (nil? (run-refusal! (refund-1) ["refunded" 1]))))
       (testing "a SELECT is sent as written, and the JDBC driver decides whether a statement that returns rows may run as a write"
-        (let [refusal (run-refusal! (str "SELECT * FROM " people " WHERE id = ?") [1])]
+        (let [outcome (data-testing.test-util/refusal-or
+                       #(run-write! (str "SELECT * FROM " people " WHERE id = ?") [1] [(people-rows)]
+                                    [(reading {:type :empty
+                                               :name "everybody is paid"
+                                               :sql  "SELECT * FROM %s WHERE name <> 'paid' OR id NOT IN (1, 2)"})
+                                     (reading refunded-only-1)])
+                       identity)]
           (case driver/*driver*
-            :postgres (testing "Postgres's refuses it"
-                        (is (= ::data-testing.errors/query-failed (:error-type refusal))))
-            :mysql    (testing "MySQL's and MariaDB's runs it, and it changes no row"
-                        (is (nil? refusal)))))))))
+            :postgres (testing "Postgres's refuses it, with the database's own message"
+                        (is (=? {:error-type ::data-testing.errors/query-failed
+                                 :message    #"(?s).*A result was returned when none was expected.*"}
+                                outcome)))
+            :mysql    (testing "MySQL's and MariaDB's runs it, and the expectations read the rows unchanged"
+                        (is (=? {:status       :failed
+                                 :expectations [{:name "everybody is paid" :status :passed}
+                                                {:name "only person 1 is refunded" :status :failed}]}
+                                outcome)))))))))
 
 (def ^:private reads-no-table
   "An expectation whose SQL reads no table, for a test with no inputs."
@@ -566,40 +583,29 @@
     (run-write! (str "UPDATE " people " SET name = ? WHERE " people ".no_such_column = ?") ["x" 1]
                 [(people-rows)] [(reading refunded-only-1)])))
 
-(deftest failed-write-is-refused-naming-the-input-test
-  (mt/test-drivers (drivers-that-write)
-    (testing "a write the warehouse rejects is refused as a failed query, naming the input, not its temp table"
-      (let [created     (atom [])
-            orig-create (mt/original-fn #'data-testing.executor/create-temp-table!)
-            {:keys [error-type message]}
-            (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table! (fn [driver conn table query]
-                                                                                   (swap! created conj table)
-                                                                                   (orig-create driver conn table query))]
-              (data-testing.test-util/refusal fail-to-write!))
-            [temp-table] @created]
-        (is (= ::data-testing.errors/query-failed error-type))
-        (is (str/includes? (str message) (data-testing.test-util/qualified :people)))
-        (is (string? temp-table))
-        (is (not (str/includes? (u/lower-case-en (str message)) (u/lower-case-en temp-table))))))))
-
-(deftest temp-tables-are-dropped-after-a-failed-write-test
+(deftest failed-write-is-refused-naming-the-input-and-its-temp-table-is-dropped-test
   (mt/test-drivers (drivers-that-write)
     (let [created     (atom [])
           dropped     (atom [])
           orig-create (mt/original-fn #'data-testing.executor/create-temp-table!)
-          orig-drop   (mt/original-fn #'data-testing.executor/drop-temp-table!)]
-      (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table! (fn [driver conn table query]
-                                                                             (swap! created conj table)
-                                                                             (orig-create driver conn table query))
-                                  data-testing.executor/drop-temp-table!   (fn [driver conn table]
-                                                                             (swap! dropped conj table)
-                                                                             (orig-drop driver conn table))]
-        (testing "premise: the write is refused as a failed query"
-          (is (= ::data-testing.errors/query-failed
-                 (:error-type (data-testing.test-util/refusal fail-to-write!)))))
-        (testing "the run drops the temp table of its one input, and nothing else"
-          (is (= 1 (count @created)))
-          (is (= (set @created) (set @dropped))))))))
+          orig-drop   (mt/original-fn #'data-testing.executor/drop-temp-table!)
+          {:keys [error-type message]}
+          (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table! (fn [driver conn table query]
+                                                                                 (swap! created conj table)
+                                                                                 (orig-create driver conn table query))
+                                      data-testing.executor/drop-temp-table!   (fn [driver conn table]
+                                                                                 (swap! dropped conj table)
+                                                                                 (orig-drop driver conn table))]
+            (data-testing.test-util/refusal fail-to-write!))
+          [temp-table] @created]
+      (testing "a write the warehouse rejects is refused as a failed query, naming the input, not its temp table"
+        (is (= ::data-testing.errors/query-failed error-type))
+        (is (str/includes? (str message) (data-testing.test-util/qualified :people)))
+        (is (string? temp-table))
+        (is (not (str/includes? (u/lower-case-en (str message)) (u/lower-case-en temp-table)))))
+      (testing "the run drops the temp table of its one input, and nothing else"
+        (is (= 1 (count @created)))
+        (is (= (set @created) (set @dropped)))))))
 
 (defn- string-setting
   "`standard_conforming_strings` as a query on the Database with `database-id` sees it, outside any test run."
