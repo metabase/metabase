@@ -13,11 +13,3 @@
  {:linter                      :unused-ret-vals-in-try
   :if-inside-macroexpansion-of #{'clojure.test/is}
   :within-depth                10})
-
-;; `metabase.util.cond/cond` expands its `:else` clause to `(if :else ...)`. Eastwood exempts that only inside
-;; `clojure.core/cond`, so this restores the exemption for `:else` alone and keeps other constant tests flagged.
-#_{:clj-kondo/ignore [:unresolved-symbol]}
-(disable-warning
- {:linter                      :constant-test
-  :if-inside-macroexpansion-of #{'metabase.util.cond/cond}
-  :qualifier                   :else})
