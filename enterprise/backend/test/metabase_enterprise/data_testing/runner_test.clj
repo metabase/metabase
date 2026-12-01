@@ -192,6 +192,26 @@
                 (testing "control: an expectation that the input's row violates fails"
                   (is (= :failed (status (str "SELECT * FROM " output " WHERE people_summary.id = 1")))))))))))))
 
+(deftest run-transform-test-reads-a-table-named-by-a-reserved-word-test
+  (testing "a table whose name Postgres reserves, read without an alias, is read once it is a temp table"
+    (mt/test-driver :postgres
+      (let [mp                            (mt/metadata-provider)
+            {schema :schema, table :name} (lib.metadata/table mp (mt/id :people))]
+        (mt/with-temp [:model/Transform transform
+                       {:source {:type  :query
+                                 :query (lib/native-query mp (str "SELECT id, name FROM " schema "." table))}
+                        :target {:type "table" :schema schema :name "order" :database (mt/id)}}]
+          (let [status (fn [expectation-sql]
+                         (-> (run-test! schema table transform one-row [{:type :empty :name "check" :sql expectation-sql}])
+                             (get-in [:expectations 0 :status])))]
+            (testing "the output holds the input's row"
+              (is (= :passed (status (str "SELECT * FROM " schema ".order WHERE id <> 1")))))
+            (testing "the output, named in another case and through qualifiers with and without its schema, holds the row"
+              (is (= :passed (status (str "SELECT * FROM " schema ".Order"
+                                          " WHERE NOT (" schema ".order.id = 1 AND \"order\".name = 'abc')")))))
+            (testing "control: an expectation that the input's row violates fails"
+              (is (= :failed (status (str "SELECT * FROM " schema ".order WHERE " schema ".ORDER.id = 1")))))))))))
+
 (deftest run-transform-test-input-sql-runs-as-written-test
   (testing "an input written in lower case with a comment fills its table with the rows that SQL returns"
     (mt/test-drivers (data-testing.test-util/data-test-drivers)
@@ -674,7 +694,7 @@
   (mt/rows (qp/process-query {:database db-id :type :native :native {:query sql}})))
 
 (deftest run-reads-strings-with-standard-conforming-strings-on-test
-  (testing "with standard_conforming_strings off on the server, input SQL runs as the statement check read it"
+  (testing "with standard_conforming_strings off on the server, a data test reads input SQL with the setting on"
     (mt/test-driver :postgres
       ;; Postgres 19 refuses a connection that turns standard_conforming_strings off.
       (when (some-> (mt/db) :dbms_version :semantic-version first (< 19))

@@ -68,6 +68,63 @@
    :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
    :expected     "select  ID\nfrom\tmb_tmp AS ORDERS\n  where Total>1"}
 
+  ;; Postgres, Redshift and MySQL take a reserved word unquoted as a table name after a schema's dot, and not as an
+  ;; alias or before a dot. Postgres and Redshift fold an unquoted name to lower case, and MySQL keeps it as written.
+  {:name         "a reserved word as table name: the alias is quoted"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT id FROM public.order"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS \"order\""}
+
+  {:name         "a reserved word as table name: the alias is quoted, in backticks"
+   :dialect      "mysql"
+   :sql          "SELECT id FROM public.order"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS `order`"}
+
+  {:name         "a reserved word in another case: the quoted alias is in the case the database folds the name to"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT \"order\".id FROM public.Order JOIN public.USER ON \"user\".id = \"order\".user_id"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_o"}]
+                           [{:schema "public" :table "user"} {:db nil :schema nil :table "mb_u"}]]}
+   :expected     "SELECT \"order\".id FROM mb_o AS \"order\" JOIN mb_u AS \"user\" ON \"user\".id = \"order\".user_id"}
+
+  {:name         "a reserved word in another case: MySQL does not fold names, so the quoted alias is as written"
+   :dialect      "mysql"
+   :sql          "SELECT `Order`.id FROM public.Order"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT `Order`.id FROM mb_tmp AS `Order`"}
+
+  {:name         "a column qualifier that loses its schema is quoted as the alias is"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT public.order.id, PUBLIC.Order.total FROM public.ORDER WHERE public . order . id > 0"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"order\".id, \"order\".total FROM mb_tmp AS \"order\" WHERE \"order\" . id > 0"}
+
+  {:name         "a column qualifier that loses its schema is quoted as the alias is, in backticks"
+   :dialect      "mysql"
+   :sql          "SELECT public.order.id FROM public.order WHERE public.order.id > 0"
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT `order`.id FROM mb_tmp AS `order` WHERE `order`.id > 0"}
+
+  {:name         "control: a word MySQL does not reserve, which Postgres does, is quoted on Postgres only"
+   :dialect      "mysql"
+   :sql          "SELECT public.user.id FROM public.user"
+   :replacements {:tables [[{:schema "public" :table "user"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT user.id FROM mb_tmp AS user"}
+
+  {:name         "a reserved word the author quoted keeps the author's text as alias"
+   :dialects     ["postgres" "redshift"]
+   :sql          "SELECT \"order\".id FROM public.\"order\""
+   :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"order\".id FROM \"mb_tmp\" AS \"order\""}
+
+  {:name         "a control character from U+001C to U+001F between the parts of a name is whitespace"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT id FROM public\u001C.\u001Forders WHERE public\u001D.orders\u001E.id > 0"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT id FROM mb_tmp AS orders WHERE orders\u001E.id > 0"}
+
   {:name         "a reference inside a subquery"
    :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
    :sql          "SELECT * FROM (SELECT id FROM orders WHERE total > 0) AS s WHERE s.id IN (SELECT parent_id FROM orders o)"

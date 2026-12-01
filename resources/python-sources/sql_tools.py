@@ -741,10 +741,47 @@ def _swap_refusal(reason, detail):
     return json.dumps({"reason": reason, "reason_detail": detail})
 
 
+# The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
+# those it allows only as function or type names. SQLGlot's generator knows the reserved words of MySQL and Redshift,
+# and has no list for Postgres.
+_PG_RESERVED_WORDS = frozenset(
+    {
+        "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "authorization", "binary",
+        "both", "case", "cast", "check", "collate", "collation", "column", "concurrently", "constraint", "create",
+        "cross", "current_catalog", "current_date", "current_role", "current_schema", "current_time",
+        "current_timestamp", "current_user", "default", "deferrable", "desc", "distinct", "do", "else", "end",
+        "except", "false", "fetch", "for", "foreign", "freeze", "from", "full", "grant", "group", "having", "ilike",
+        "in", "initially", "inner", "intersect", "into", "is", "isnull", "join", "lateral", "leading", "left", "like",
+        "limit", "localtime", "localtimestamp", "natural", "not", "notnull", "null", "offset", "on", "only", "or",
+        "order", "outer", "overlaps", "placing", "primary", "references", "returning", "right", "select",
+        "session_user", "similar", "some", "symmetric", "system_user", "table", "tablesample", "then", "to",
+        "trailing", "true", "union", "unique", "user", "using", "variadic", "verbose", "when", "where", "window",
+        "with",
+    }
+)
+
+# The dialects whose database folds an unquoted name to lower case and reads a quoted name as written.
+_LOWER_FOLDING_DIALECTS = frozenset({"postgres", "redshift"})
+
+
+def _table_alias(identifier, written, dialect):
+    """The alias that names what the table name `identifier` names, which `sql` holds as `written`: `written`, or,
+    when `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
+    unquoted name to."""
+    if identifier.quoted:
+        return written
+    name = identifier.this
+    folded = name.lower() if dialect in _LOWER_FOLDING_DIALECTS else name
+    reserved = dialect == "postgres" and name.lower() in _PG_RESERVED_WORDS
+    # The generator also quotes a word its own dialect reserves.
+    alias = exp.Identifier(this=folded, quoted=reserved).sql(dialect=dialect)
+    return written if alias == folded else alias
+
+
 def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
-    `sql` with each table reference that the `tables` of `replacements_json` replace (as `replace_names` reads
-    them, and for the same references) written as its replacement, and every other character as given.
+    `sql` with each table reference that `replace_names` would replace under the `tables` of `replacements_json`
+    written as its replacement, and every other character as given.
 
     Returns JSON: `{"sql": ...}`, or `{"reason": ..., "reason_detail": ...}` when a reference cannot be replaced in
     the text. Nothing in `sql` is reconstructed from the parsed tree: the tree only says where each name is.
@@ -754,21 +791,27 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         `replace_names` would give it, written by the dialect's generator.
       - A replaced reference in FROM or a JOIN that has no alias takes its own table name, as written, as its alias:
         `FROM public.orders` becomes `FROM mb_tmp AS orders`. Column qualifiers that name the table, `orders.id`,
-        then resolve as they did, and are not changed. A qualifier that names the table with its schema,
-        `public.orders.id`, loses the schema, since an alias has none.
+        then resolve as they did, and are not changed.
+      - A column qualifier that names a replaced table with its schema, `public.orders.id`, loses the schema, since
+        an alias has none.
+      - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema,
+        in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
+        `public.order.id` becomes `"order".id`.
       - A replaced reference that has no alias and stands where it can take none, as the table an INSERT, UPDATE or
         DELETE writes does, makes its table name a renamed one in its statement. No reference without an alias to
         a replaced table of that name takes an alias there, and each column qualifier that names such a table,
         `orders.id` or `public.orders.id`, becomes the replacement's name: `UPDATE orders SET n = 0 WHERE
-        orders.id = 1` becomes `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
+        orders.id = 1` becomes `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`. A renamed name is in no alias, so a
+        reserved one is not quoted: `UPDATE public.order SET n = 0 WHERE public.order.id = 1` becomes `UPDATE
+        mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
 
     Reasons:
-      - "reference-not-located", detail the table: the parser recorded no position for one of the reference's
-        name parts, the text at that position is not that name, something other than a dot stands between two
-        parts (a comment), or the reference is a T-SQL `#` temp table.
-      - "ambiguous-table-name", detail the table name: two references without an alias have the same table name and
-        different replacements, and one alias cannot stand for both, or a column qualifier without a schema names
-        both.
+      - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
+        position for one of the reference's name parts, the text at that position is not that name, something other
+        than a dot stands between two parts (a comment), or the reference is a T-SQL `#` temp table.
+      - "ambiguous-table-name", detail the table name: two references in FROM or a JOIN without an alias have the
+        same table name and different replacements, so one alias cannot stand for both; or a column qualifier
+        without a schema has a renamed name that two replaced tables with different replacements have.
       - "unaliased-name-reused", detail the table name: a column qualifier without a schema has a renamed name
         that the statement also gives to an alias, a CTE or a table that is not replaced.
 
@@ -807,7 +850,9 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             if table.args.get("alias") is None and table.name.lower() not in renamed:
                 name_start, name_end = spans[-1]
                 # Oracle takes no AS before a table alias.
-                text += (" " if dialect == "oracle" else " AS ") + sql[name_start:name_end]
+                text += (" " if dialect == "oracle" else " AS ") + _table_alias(
+                    table.this, sql[name_start:name_end], dialect
+                )
                 alias_replacements.setdefault(table.name.lower(), set()).add(json.dumps(replacement, sort_keys=True))
             edits.append((spans[0][0], spans[-1][1], text))
         # What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
@@ -842,11 +887,17 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             except _NotLocated:
                 label = ".".join(part for part in (column.catalog, column.db, column.table) if part)
                 return _swap_refusal("reference-not-located", label)
+            name_start, name_end = spans[-1]
             if name in renamed:
-                edits.append((spans[0][0], spans[-1][1], _swapped_name(column, "table", replacement, dialect)))
+                edits.append((spans[0][0], name_end, _swapped_name(column, "table", replacement, dialect)))
             else:
                 # The reference took the table's name as its alias, and an alias has no schema.
-                edits.append((spans[0][0], spans[-1][0], ""))
+                written = sql[name_start:name_end]
+                alias = _table_alias(column.args["table"], written, dialect)
+                if alias == written:
+                    edits.append((spans[0][0], name_start, ""))
+                else:
+                    edits.append((spans[0][0], name_end, alias))
     for name, replaced_by in sorted(alias_replacements.items()):
         if len(replaced_by) > 1:
             return _swap_refusal("ambiguous-table-name", name)
@@ -2244,8 +2295,8 @@ def _pg_quoted_end(sql: str, i: int, quote: str, backslash_escapes: bool):
 
 def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> int:
     """The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a
-    piece between semicolons only when it holds more than whitespace and comments. A literal, quoted name or comment
-    that does not end ends the count, with the piece it started counted."""
+    piece between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does
+    not end ends the count, and its piece counts; a comment that does not end runs to the end of `sql`."""
     count, content, i, n = 0, False, 0, len(sql)
     while i < n:
         c = sql[i]
@@ -2295,7 +2346,8 @@ def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> in
             close = sql.find(dollar.group(), dollar.end())
             end = None if close == -1 else close + len(dollar.group())
         else:
-            # A number runs into a following letter: `1e'...'` is a number and then an E'' literal.
+            # Any other character is one token here. A digit before a letter lets the letter start a word, so `1e'...'`
+            # reads as `1` and an E'' literal, as Postgres before 15 reads it; Postgres 15 and later refuse it.
             i += 1
             continue
         if end is None:
@@ -2357,7 +2409,7 @@ def _rebuild_problem(sql: str, rebuilt: str, stmt_type: str, dialect: str):
     return None
 
 
-def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = None, check_rebuild: str = None) -> str:
+def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = None, check_rebuild: bool = False) -> str:
     """Validates that a query is a single read statement (SELECT) or a single write statement (INSERT, UPDATE, DELETE)
     and returns the query reconstructed from the parsed AST.
 
@@ -2366,10 +2418,10 @@ def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = Non
     its tree, and statements holding only a comment after the last semicolon are not counted. When the statement is
     refused for what it holds, `reason` says why, with `reason_detail` for the reasons that have one.
 
-    `check_rebuild` is None or "rebuild". With "rebuild", the reconstruction of a statement of the allowed type must
-    also pass the same checks (reason "rebuild-differs", with the reconstruction's own reason as `reason_detail`), and
-    for "postgres", Postgres must read it as one statement with `standard_conforming_strings` on (reason
-    "rebuild-differs", detail "multiple-statements") and with it off (reason "backslash-quote").
+    With `check_rebuild`, the reconstruction of a statement of the allowed type must also pass the same checks (reason
+    "rebuild-differs", with the reconstruction's own reason, when it has one, as `reason_detail`), and for "postgres",
+    Postgres must read it as one statement with `standard_conforming_strings` on (reason "rebuild-differs", detail
+    "multiple-statements") and with it off (reason "backslash-quote").
     """
     result = {"is_single_stmt?": False, "allowed_stmt_type?": False}
     try:

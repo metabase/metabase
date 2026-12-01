@@ -519,16 +519,18 @@
   (protocol/replace-names parser dialect sql replacements))
 
 (defn swap-tables
-  "`sql` with each table reference that the `:tables` of `replacements` (a [[replace-names]] map) replace written as
-  its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes its
-  own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. Where a statement names a
-  replaced table with no alias in a place that takes none, as the table it writes, no unaliased reference to a table
-  of that name takes an alias in that statement, and `orders.id` becomes `<replacement>.id`.
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
+  as its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes
+  its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. A name the dialect
+  reserves is quoted in both places. Where a statement names a replaced table with no alias in a place that takes
+  none, as the table it writes, no unaliased reference to a table of that name takes an alias in that statement, and
+  `orders.id` and `public.orders.id` become `<replacement>.id`.
 
   Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
-  `\"reference-not-located\"`; `\"ambiguous-table-name\"` when two unaliased references share a table name and
-  have different replacements; `\"unaliased-name-reused\"` when `orders.id` would become `<replacement>.id` and the
-  statement also has an alias, a CTE or an unreplaced table named `orders`.
+  `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap;
+  `\"ambiguous-table-name\"`, when two unaliased references share a table name and have different replacements, and
+  one alias or one qualifier would have to name both; or `\"unaliased-name-reused\"`, when `orders.id` would become
+  `<replacement>.id` and the statement also has an alias, a CTE or an unreplaced table named `orders`.
 
   SECURITY: as for [[replace-names]], replacement values must be system-generated."
   [parser dialect sql replacements]
@@ -556,17 +558,15 @@
   {:max-sql-chars        nil
    :literal-list-ceiling executable-literal-list-ceiling
    :require-dialect?     true
-   ;; The caller runs the rebuild, so every type has it checked.
-   :check-rebuild        {"read-only" "rebuild"
-                          "read"      "rebuild"
-                          "write"     "rebuild"}})
+   ;; The caller runs the rebuild.
+   :check-rebuild?       true})
 
 (def ^:private gate-limits
   "Limits for a caller that only reads the verdict and never executes its `:sql` — [[classify-stmt]]."
   {:max-sql-chars        max-gate-sql-chars
    :literal-list-ceiling literal-list-strip-threshold
    :require-dialect?     false
-   :check-rebuild        {}})
+   :check-rebuild?       false})
 
 (defn- unknown
   "A verdict that `sql` could not be checked, for `reason`."
@@ -591,7 +591,7 @@
 (defn- classify-single-stmt
   "Classify `sql` as a single statement of `stmt-type` for `dialect` with `parser`, spending no more than `limits` allow.
    Applies `limits` as given; it does not infer them from `stmt-type`."
-  [parser dialect sql stmt-type {:keys [max-sql-chars literal-list-ceiling require-dialect? check-rebuild]}]
+  [parser dialect sql stmt-type {:keys [max-sql-chars literal-list-ceiling require-dialect? check-rebuild?]}]
   (cond
     ;; The length is checked before anything scans the SQL: stripping literal lists is itself work that
     ;; grows with it.
@@ -609,7 +609,7 @@
     (unknown sql "large-literal-list")
 
     :else
-    (verdict sql (protocol/single-stmt-of-type parser dialect sql stmt-type (get check-rebuild stmt-type)))))
+    (verdict sql (protocol/single-stmt-of-type parser dialect sql stmt-type check-rebuild?))))
 
 (defn validate-executable-stmt
   "Whether `sql` is a single statement of `stmt-type` for `dialect`, for a caller that will **execute** the
@@ -622,8 +622,8 @@
   same question asked by a caller that only needs a verdict.
 
   The `:sql` must itself pass the same checks; otherwise the verdict is `:disallowed` with `:reason
-  \"rebuild-differs\"` and the reconstruction's own reason as `:detail`. On Postgres, it must also read as one
-  statement with `standard_conforming_strings` on (else `:reason \"rebuild-differs\"` with `:detail
+  \"rebuild-differs\"`, and with the reconstruction's own reason, when it has one, as `:detail`. On Postgres, it must
+  also read as one statement with `standard_conforming_strings` on (else `:reason \"rebuild-differs\"` with `:detail
   \"multiple-statements\"`) and with it off (else `:reason \"backslash-quote\"`)."
   [parser dialect sql stmt-type]
   (classify-single-stmt parser dialect sql stmt-type executable-limits))

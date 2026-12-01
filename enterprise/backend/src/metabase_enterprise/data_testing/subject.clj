@@ -181,8 +181,7 @@
               ::data-testing.errors/unsupported-driver
               (tru "This database ({0}) does not support tests." (name driver))
               {:driver driver})))
-    ;; H2 has no SQLGlot dialect, so the statement check cannot vouch for its SQL, and a data test runs outside the
-    ;; H2 driver's own checks of native SQL. Enabling data tests on H2 is VER-182.
+    ;; A data test runs outside the H2 driver's own checks of native SQL. Enabling data tests on H2 is VER-182.
     (when (= :h2 driver)
       (throw (data-testing.errors/ex
               ::data-testing.errors/unsupported-driver

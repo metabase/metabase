@@ -80,7 +80,7 @@
 ;;; ----------------------------------------------- probes -----------------------------------------------
 
 (def ^:private checked-query
-  "The SQL a run's plan carries for the expectation: its author's SQL as the statement check returned it."
+  "The SQL a run's plan carries for the expectation: its author's SQL with its tables swapped."
   "SELECT * FROM TMP_IN_1 WHERE ID IS NULL")
 
 (defn- probes []

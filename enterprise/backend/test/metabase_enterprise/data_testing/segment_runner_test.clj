@@ -6,7 +6,6 @@
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
-   [metabase.api.common :as api]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
@@ -108,15 +107,16 @@
                                                       :inputs       inputs
                                                       :expectations expectations}]
     (let [segment (t2/select-one :model/Segment :id segment-id)]
-      (binding [api/*current-user-id* (mt/user->id :crowberto)]
-        (if-let [{:keys [error-type]} (data-testing.test-util/refusal #(data-testing.runner/validate-test :segment segment {:inputs inputs :expectations expectations}))]
-          {:refused error-type}
-          (let [result (atom nil)]
-            (if-let [{:keys [error-type message]}
-                     (data-testing.test-util/refusal #(reset! result (data-testing.runner/run-test!
-                                                                      :segment segment (t2/select-one :model/SegmentTest :id test-id))))]
-              {:run-refused error-type :message message}
-              {:status (:status @result)})))))))
+      (if-let [{:keys [error-type]} (data-testing.test-util/refusal
+                                     #(mt/with-test-user :crowberto
+                                        (data-testing.runner/validate-test :segment segment {:inputs inputs :expectations expectations})))]
+        {:refused error-type}
+        (let [result (atom nil)]
+          (if-let [{:keys [error-type message]}
+                   (data-testing.test-util/refusal #(reset! result (data-testing.test-util/run-as-admin!
+                                                                    :segment segment (t2/select-one :model/SegmentTest :id test-id))))]
+            {:run-refused error-type :message message}
+            {:status (:status @result)}))))))
 
 (defn- runs-once-accepted?
   "Whether `outcome`, a [[validated-outcome!]], is a typed refusal by validation or a run that happened."

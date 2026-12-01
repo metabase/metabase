@@ -17,17 +17,11 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- table-ref
-  "The `{:schema :name}` of the test-data table `table-key`."
-  [table-key]
-  (let [{:keys [schema name]} (lib.metadata/table (mt/metadata-provider) (mt/id table-key))]
-    {:schema schema :name name}))
-
 (defn- qualified
   "`schema.name` of the test-data table `table-key`, for native SQL."
   [table-key]
-  (let [{:keys [schema name]} (table-ref table-key)]
-    (str schema "." name)))
+  (let [{:keys [schema name]} (data-testing.test-util/table-ref table-key)]
+    (data-testing.test-util/qualified schema name)))
 
 (defn- venues-card
   "An MBQL card in the collection `collection-id` selecting the id, name and price of the venues, with `f` applied to
@@ -46,7 +40,7 @@
 (defn- venues-input
   "An input standing in for the venues table with the rows of `sql`."
   [sql]
-  {:table (table-ref :venues) :format :sql :sql sql})
+  {:table (data-testing.test-util/table-ref :venues) :format :sql :sql sql})
 
 (def ^:private every-output-row
   [{:type :empty :name "no rows" :sql "SELECT * FROM {{output}}"}])
@@ -56,10 +50,23 @@
   [x]
   (into #{} (filter string?) (tree-seq coll? seq x)))
 
-(defn- run-response-strings
-  "Every string in the body of `user`'s run of the card test `test-id`, whatever its status: a refusal shows no rows."
+(defn- run-response
+  "The `:status` of `user`'s run of the card test `test-id`, and every string in its body as `:strings`."
   [user test-id]
-  (strings-in (:body (mt/user-http-request-full-response user :post (str "ee/card-test/" test-id "/run")))))
+  (let [{:keys [status body]} (mt/user-http-request-full-response user :post (str "ee/card-test/" test-id "/run"))]
+    {:status status :strings (strings-in body)}))
+
+(defn- run-response-strings
+  "Every string in the body of `user`'s run of the card test `test-id`, whatever its status."
+  [user test-id]
+  (:strings (run-response user test-id)))
+
+(defn- refused-run-strings
+  "Every string in the body of `user`'s run of the card test `test-id`, after asserting that the run is a 403."
+  [user test-id]
+  (let [{:keys [status strings]} (run-response user test-id)]
+    (is (= 403 status))
+    strings))
 
 (defn- create-card-test!
   "Create a card test of `card-id` as crowberto through the API, and return its id."
@@ -80,7 +87,7 @@
                                                    (-> (lib/query mp (lib.metadata/table mp (mt/id table-key)))
                                                        (lib/with-fields [(lib.metadata/field mp (mt/id table-key :name))]))))))))
 
-;;; ------------------------------------------------ Claim 1: a run ------------------------------------------------
+;;; ------------------------------------------ A run shows no hidden data ------------------------------------------
 
 (deftest a-sandboxed-user-s-run-shows-no-row-the-sandbox-hides-test
   (mt/test-driver :postgres
@@ -92,9 +99,8 @@
                          :model/Card       {card-id :id} (venues-card coll-id)]
             (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
             (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
-              ;; The query under test compiles through the query processor as the runner, so a sandboxed runner's output
-              ;; is filtered. The input table is not: it holds what the input SQL read on the default connection, and an
-              ;; expectation may read it. This one checks that every input venue reaches the output.
+              ;; An input table holds what the input SQL read on the default connection, unfiltered, and an expectation
+              ;; may read it. A sandboxed user must not be able to run a test that shows it.
               (let [input   [(venues-input (str "SELECT * FROM " (qualified :venues)))]
                     test-id (create-card-test! card-id input
                                                [{:type :empty
@@ -114,8 +120,8 @@
                   (is (seq (set/intersection hidden (run-response-strings :crowberto probe)))))
                 (testing "premise: the admin's test passes for the admin"
                   (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" test-id "/run"))))))
-                (testing "rasta's run of the admin's test shows no venue the sandbox hides"
-                  (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))))))))))
+                (testing "rasta's run of the admin's test is refused, and the response holds no venue the sandbox hides"
+                  (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))))))))))
 
 (deftest a-run-shows-no-row-of-a-table-the-user-may-not-view-test
   (mt/test-driver :postgres
@@ -144,17 +150,17 @@
                       (let [test-id (create-card-test! card-id [(venues-input users-sql)] every-output-row)]
                         (testing "premise: an admin's run shows user names, so the probe can find them"
                           (is (seq (set/intersection hidden (run-response-strings :crowberto test-id)))))
-                        (testing "rasta's run shows no user name"
-                          (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))))
+                        (testing "rasta's run is refused, and the response holds no user name"
+                          (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))))
                     (testing "an admin's passing test, whose card rasta may edit"
                       (let [test-id (create-card-test! nothing-id [(venues-input users-sql)] every-output-row)]
-                        (testing "premise: before the edit, the test passes and shows no user name"
+                        (testing "premise: before the edit, the test passes for the admin, and rasta's run is refused and holds no user name"
                           (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" test-id "/run")))))
-                          (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))
+                          (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))
                         (mt/user-http-request :rasta :put 200 (str "card/" nothing-id)
                                               {:dataset_query (:dataset_query (venues-card coll-id))})
-                        (testing "after rasta edits the card, rasta's run shows no user name"
-                          (is (empty? (set/intersection hidden (run-response-strings :rasta test-id)))))))))))))))))
+                        (testing "after rasta edits the card, rasta's run is refused, and the response holds no user name"
+                          (is (empty? (set/intersection hidden (refused-run-strings :rasta test-id)))))))))))))))))
 
 ;;; --------------------------------------------- Who may run a saved test ---------------------------------------------
 
@@ -165,7 +171,7 @@
 (defn- venues-rows-input
   "An input standing in for the venues table with one venue."
   []
-  [{:table   (table-ref :venues)
+  [{:table   (data-testing.test-util/table-ref :venues)
     :format  "rows"
     :columns [{:name "id" :cast_type "INTEGER"} {:name "name" :cast_type "VARCHAR"} {:name "price" :cast_type "INTEGER"}]
     :rows    [{"id" 1 "name" "One" "price" 1}]}])
@@ -258,41 +264,68 @@
                  (testing "control: an admin runs them"
                    (runs-every-test :crowberto tests)))))))))))
 
-;;; ------------------------------------------------ Claim 2: a revert ------------------------------------------------
+;;; --------------------------------------------------- A revert ---------------------------------------------------
+
+(defn- check-revert-of-inputs
+  "Asserts, for the test of `model` with id `test-id` at `path`, which reverts as `entity` and which an admin saved as
+  \"Admin's test\" with `old-inputs`: once an admin has changed its inputs to `new-inputs` and then its name, `user` may
+  rename it and revert the rename, and is refused both an edit and a revert to `old-inputs`, which leave the inputs as
+  they are."
+  [user entity model test-id path old-inputs new-inputs]
+  (let [sql-of #(get-in (t2/select-one model :id test-id) [:inputs 0 :sql])]
+    (mt/user-http-request :crowberto :put 200 path {:inputs new-inputs})
+    (mt/user-http-request :crowberto :put 200 path {:name "Renamed"})
+    (let [[_renamed new-inputs-rev creation] (revisions/revisions model test-id)
+          revert! (fn [status revision]
+                    (mt/user-http-request user :post status "revision/revert"
+                                          {:entity entity :id test-id :revision_id (:id revision)}))]
+      (testing "premise: the revisions are the creation, the new inputs, and the rename"
+        (is (= (get-in old-inputs [0 :sql]) (get-in creation [:object :inputs 0 :sql])))
+        (is (= "Admin's test" (get-in new-inputs-rev [:object :name])))
+        (is (= (get-in new-inputs [0 :sql]) (sql-of))))
+      (testing "control: the user may edit the test's name, and reverts a rename"
+        (mt/user-http-request user :put 200 path {:name "The user's name"})
+        (revert! 200 new-inputs-rev)
+        (is (= "Admin's test" (t2/select-one-fn :name model :id test-id))))
+      (testing "control: the user's direct edit of the inputs is refused"
+        (mt/user-http-request user :put 403 path {:inputs old-inputs})
+        (is (= (get-in new-inputs [0 :sql]) (sql-of))))
+      (testing "the user's revert to the old inputs is refused, and the inputs stay"
+        (revert! 403 creation)
+        (is (= (get-in new-inputs [0 :sql]) (sql-of)))))))
 
 (deftest a-revert-cannot-change-inputs-without-native-permission-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (let [old-inputs [(venues-input "SELECT 1 AS id, 'old' AS name, 1 AS price")]
+          new-inputs [(venues-input "SELECT 2 AS id, 'new' AS name, 1 AS price")]]
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                         :perms/create-queries :query-builder}
-            (mt/with-temp [:model/Collection {coll-id :id} {}
-                           :model/Card       {card-id :id} (venues-card coll-id)]
-              (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
-              (mt/with-model-cleanup [:model/CardTest]
-                (let [old-inputs [(venues-input "SELECT 1 AS id, 'old' AS name, 1 AS price")]
-                      new-inputs [(venues-input "SELECT 2 AS id, 'new' AS name, 1 AS price")]
-                      test-id    (create-card-test! card-id old-inputs every-output-row)
-                      path       (str "ee/card-test/" test-id)
-                      sql-of     #(get-in (t2/select-one :model/CardTest :id test-id) [:inputs 0 :sql])]
-                  (mt/user-http-request :crowberto :put 200 path {:inputs new-inputs})
-                  (mt/user-http-request :crowberto :put 200 path {:name "Renamed"})
-                  (let [[_renamed new-inputs-rev creation] (revisions/revisions :model/CardTest test-id)
-                        revert! (fn [status revision]
-                                  (mt/user-http-request :rasta :post status "revision/revert"
-                                                        {:entity "card-test" :id test-id :revision_id (:id revision)}))]
-                    (testing "premise: the revisions are the creation, the new inputs, and the rename"
-                      (is (= "SELECT 1 AS id, 'old' AS name, 1 AS price" (get-in creation [:object :inputs 0 :sql])))
-                      (is (= "Admin's test" (get-in new-inputs-rev [:object :name])))
-                      (is (= "SELECT 2 AS id, 'new' AS name, 1 AS price" (sql-of))))
-                    (testing "control: rasta may edit the test's name, and reverts a rename"
-                      (mt/user-http-request :rasta :put 200 path {:name "Rasta's name"})
-                      (revert! 200 new-inputs-rev)
-                      (is (= "Admin's test" (t2/select-one-fn :name :model/CardTest :id test-id))))
-                    (testing "control: rasta's direct edit of the inputs is refused"
-                      (mt/user-http-request :rasta :put 403 path {:inputs old-inputs})
-                      (is (= "SELECT 2 AS id, 'new' AS name, 1 AS price" (sql-of))))
-                    (testing "rasta's revert to the old inputs is refused, and the inputs stay"
-                      (revert! 403 creation)
-                      (is (= "SELECT 2 AS id, 'new' AS name, 1 AS price" (sql-of))))))))))))))
+            (testing "a card test"
+              (mt/with-premium-features #{:transforms-testing}
+                (mt/with-temp [:model/Collection {coll-id :id} {}
+                               :model/Card       {card-id :id} (venues-card coll-id)]
+                  (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+                  (mt/with-model-cleanup [:model/CardTest]
+                    (let [test-id (create-card-test! card-id old-inputs every-output-row)]
+                      (check-revert-of-inputs :rasta "card-test" :model/CardTest test-id (str "ee/card-test/" test-id)
+                                              old-inputs new-inputs))))))
+            ;; A transform test has no such case: the permission to edit one is granted only with native query
+            ;; permission on the database.
+            (testing "a segment test"
+              (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+                (mt/with-data-analyst-role! (mt/user->id :lucky)
+                  (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/segment-on (mt/id :venues) "Venues")]
+                    (mt/with-model-cleanup [:model/SegmentTest]
+                      (testing "premise: the user may not run native queries on the database"
+                        (is (= 403 (:status (mt/user-http-request-full-response
+                                             :lucky :post "dataset"
+                                             {:database (mt/id) :type "native" :native {:query "SELECT 1"}})))))
+                      (let [test-id (:id (mt/user-http-request :crowberto :post 200 "ee/segment-test"
+                                                               {:segment_id   segment-id
+                                                                :name         "Admin's test"
+                                                                :inputs       old-inputs
+                                                                :expectations every-output-row}))]
+                        (check-revert-of-inputs :lucky "segment-test" :model/SegmentTest test-id
+                                                (str "ee/segment-test/" test-id) old-inputs new-inputs)))))))))))))

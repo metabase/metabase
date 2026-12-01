@@ -110,8 +110,7 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a segment test. Needs read access to the test, permission to run its segment's definition, and unrestricted
-  view-data permission on every table of the segment's database, with no row and column security there. These are
-  checked before any refusal of the test.
+  view-data permission on every table of the segment's database, with no row and column security there.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.

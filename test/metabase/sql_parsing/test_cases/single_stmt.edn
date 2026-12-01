@@ -467,8 +467,8 @@
    :expected   {:verdict :allowed    :single-stmt? true}}
 
   ;; SQLGlot reads `\\` in an E'' string as one backslash and writes it back undoubled, so Postgres reads the rebuilt
-  ;; literal as ending one quote later than SQLGlot did. A caller that executes the rebuild of a "read-only" statement
-  ;; is refused a rebuild that fails the checks. A caller that only reads the verdict runs the original, which
+  ;; literal as ending one quote later than SQLGlot did. For a caller that executes the rebuild, a rebuild that fails
+  ;; the checks is refused, whatever the statement type. A caller that only reads the verdict runs the original, which
   ;; Postgres reads as SQLGlot did.
   {:name              "control: a read-only E'' string with an escaped quote rebuilds to text that reads the same"
    :dialect           "postgres"
