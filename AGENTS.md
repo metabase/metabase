@@ -135,8 +135,8 @@ Leave existing ones alone unless the task is to move them. Store new state as a 
 global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a component started
 through the system is stopped at shutdown.
 
-- Keep the handle private, and give other namespaces functions over it, as `metabase.app-db.connection` does with
-  `current-application-db`, so callers don't depend on how the value is held.
+- Keep the handle private, and give other namespaces functions over it, so callers don't depend on how the value is
+  held. For example, `metabase.change-log.numbering` exposes only `stay-awake!`.
 - For plain state, give the handle its initial value, as in
   `(system/mutable-component-handle ::my-thing (constantly {}))`. Deref it to read, and write with `mc/swap!` and
   `mc/reset!` from `metabase.global-system.mutable-component`.

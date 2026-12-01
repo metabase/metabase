@@ -82,7 +82,7 @@
        ;; the discouragement is for callers of this macro, not for the call it expands to
        #_{:clj-kondo/ignore [:discouraged-var]}
        ~(reduce (fn [inner [handle-sym value-sym]]
-                  `(binding* ~handle-sym ~value-sym (fn [] ~inner)))
+                  `(binding* ~handle-sym ~value-sym (^:once fn* [] ~inner)))
                 `(do ~@body)
                 (reverse symbols)))))
 
