@@ -37,29 +37,15 @@
 
 ;;; ------------------------------------------ evaluation helpers -----------------------------------------
 
-(defn- load-js-string
-  "Load a string literal source into the js context. The script's completion value (and a thrown value) cross to
-  the host unchecked, so untrusted plugin bundles go through [[eval-untrusted!]] instead; this is for trusted js."
-  [^Context context ^String string-src ^String src-name]
-  (.eval context (.buildLiteral (Source/newBuilder "js" string-src src-name))))
-
 (defn load-resource
   "Load a JS classpath resource into `context` as a *literal* `Source` (content, not URL-backed).
-  It's needed for the `SandboxPolicy/UNTRUSTED` context"
+  It's needed for the `SandboxPolicy/UNTRUSTED` context. The script's completion value (and a thrown value) cross
+  to the host unchecked, so untrusted plugin bundles go through [[eval-untrusted!]] instead; this is for trusted js."
   [^Context context ^String source-path]
   (if-let [resource (io/resource source-path)]
-    (load-js-string context (slurp resource) source-path)
+    (.eval context (.buildLiteral (Source/newBuilder "js" ^String (slurp resource) source-path)))
     (throw (ex-info (trs "Javascript resource not found: {0}" source-path)
                     {:source source-path}))))
-
-(defn- execute-fn-name
-  "Execute the global js function named `js-fn-name` in `context` with `args`. Not thread-safe on its own
-  — a context is held exclusively per render by the pool (see [[call-js]]). Both the lookup and the result cross to
-  the host unchecked, so renders go through [[call-string]] / [[call-void]] instead; this is for trusted js."
-  ^Value [^Context context js-fn-name & args]
-  (let [fn-ref (.eval context "js" js-fn-name)]
-    (assert (.canExecute fn-ref) (str "cannot execute " js-fn-name))
-    (.execute fn-ref (into-array Object args))))
 
 (def ^:private max-result-chars
   "Ceiling on the length of a string a render returns from the isolate. The isolate's heap cap bounds what the guest
@@ -169,12 +155,6 @@
   (guard-result (.execute (guard-fn context "evalScript") (object-array [(str source "\n//# sourceURL=" src-name)]))
                 src-name)
   nil)
-
-(defn- execute-fn
-  "fn-ref should be an executable org.graalvm.polyglot.Value returned from a js engine. Invoke it with args."
-  ^Value [^Value fn-ref & args]
-  (assert (.canExecute fn-ref) "cannot execute function reference")
-  (.execute fn-ref (object-array args)))
 
 ;;; ------------------------------------- untrusted isolate engine ----------------------------------------
 
