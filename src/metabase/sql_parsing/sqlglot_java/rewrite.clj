@@ -368,6 +368,16 @@
     "similar" "some" "symmetric" "system_user" "table" "tablesample" "then" "to" "trailing" "true" "union" "unique"
     "user" "using" "variadic" "verbose" "when" "where" "window" "with"})
 
+(def ^:private duckdb-reserved-words
+  "The words DuckDB takes as a table name after a schema's dot and not as a table alias, among those that the port's
+  DuckDB generator leaves bare. Port of `_DUCKDB_RESERVED_WORDS`."
+  #{"asc" "check" "desc" "describe" "end" "false" "group" "lambda" "null" "pivot" "pivot_longer" "pivot_wider" "show"
+    "true" "unpivot"})
+
+(def ^:private reserved-words
+  "Per dialect, the words that its generator leaves bare and that [[table-alias]] quotes. Port of `_RESERVED_WORDS`."
+  {"postgres" pg-reserved-words "duckdb" duckdb-reserved-words})
+
 (def ^:private lower-folding-dialects
   "The dialects whose database folds an unquoted name to lower case and reads a quoted name as written."
   #{"postgres" "redshift"})
@@ -381,7 +391,7 @@
     written
     (let [ident-name (ast/node-name identifier)
           folded     (cond-> ident-name (lower-folding-dialects dialect) ast/lower)
-          reserved?  (and (= dialect "postgres") (contains? pg-reserved-words (ast/lower ident-name)))
+          reserved?  (contains? (get reserved-words dialect #{}) (ast/lower ident-name))
           ;; The generator also quotes a word its own dialect reserves.
           alias      (ast/sql (ast/identifier folded reserved?) dialect)]
       (if (= alias folded) written alias))))

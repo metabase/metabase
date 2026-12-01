@@ -717,6 +717,18 @@ _PG_RESERVED_WORDS = frozenset(
     }
 )
 
+# The words DuckDB takes as a table name after a schema's dot and not as a table alias, among those that SQLGlot's
+# DuckDB generator leaves bare.
+_DUCKDB_RESERVED_WORDS = frozenset(
+    {
+        "asc", "check", "desc", "describe", "end", "false", "group", "lambda", "null", "pivot", "pivot_longer",
+        "pivot_wider", "show", "true", "unpivot",
+    }
+)
+
+# Per dialect, the words that its generator leaves bare and that `_table_alias` quotes.
+_RESERVED_WORDS = {"postgres": _PG_RESERVED_WORDS, "duckdb": _DUCKDB_RESERVED_WORDS}
+
 # The dialects whose database folds an unquoted name to lower case and reads a quoted name as written.
 _LOWER_FOLDING_DIALECTS = frozenset({"postgres", "redshift"})
 
@@ -729,7 +741,7 @@ def _table_alias(identifier, written, dialect):
         return written
     name = identifier.this
     folded = name.lower() if dialect in _LOWER_FOLDING_DIALECTS else name
-    reserved = dialect == "postgres" and name.lower() in _PG_RESERVED_WORDS
+    reserved = name.lower() in _RESERVED_WORDS.get(dialect, ())
     # The generator also quotes a word its own dialect reserves.
     alias = exp.Identifier(this=folded, quoted=reserved).sql(dialect=dialect)
     return written if alias == folded else alias
