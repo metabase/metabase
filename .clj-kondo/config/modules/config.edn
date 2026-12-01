@@ -1362,6 +1362,13 @@
            util}
    :model-imports #{:model/Card}}
 
+  http-request
+  {:team "Data Apps"
+   :api #{metabase.http-request.init}
+   :uses #{settings
+           startup
+           util}}
+
   indexed-entities
   {:team "UX West"
    :api  #{metabase.indexed-entities.api
