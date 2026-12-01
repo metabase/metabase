@@ -1,7 +1,6 @@
 import type {
   EnterpriseSettings,
   RegularCollectionId,
-  TestRemoteSyncConnectionRequest,
   UpdateRemoteSyncSettingsRequest,
 } from "metabase-types/api";
 
@@ -26,21 +25,13 @@ export function getInitialValues(
   };
 }
 
-export function getConnectionRequest(
-  values: SettingsFormValues,
-): TestRemoteSyncConnectionRequest {
-  return {
-    "remote-sync-url": values.url,
-    "remote-sync-token": values.token || undefined,
-  };
-}
-
 export function getSettingsRequest(
   values: SettingsFormValues,
   collections: Record<RegularCollectionId, boolean> | null,
 ): UpdateRemoteSyncSettingsRequest {
   return {
-    ...getConnectionRequest(values),
+    "remote-sync-url": values.url,
+    "remote-sync-token": values.token || undefined,
     "remote-sync-type": values.type,
     "remote-sync-branch": values.branch || null,
     "remote-sync-auto-import": values.autoImport,

@@ -7,7 +7,8 @@ import { Button, Group } from "metabase/ui";
 import { useTestRemoteSyncConnectionMutation } from "metabase-enterprise/api";
 
 import type { SettingsFormValues } from "../../../types";
-import { getConnectionRequest } from "../utils";
+
+import { getConnectionRequest } from "./utils";
 
 export function TestConnectionButton() {
   const { values } = useFormikContext<SettingsFormValues>();
