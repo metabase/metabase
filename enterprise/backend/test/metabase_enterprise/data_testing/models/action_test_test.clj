@@ -96,7 +96,7 @@
                       (testing "the main app reads its own test and not the worktree's"
                         (is (= #{main-test} (mdb/with-default-worktree-scope
                                               (t2/select-pks-set :model/ActionTest :entity_id entity-id)))))
-                      (testing "a test may be created in the worktree of its action only"
+                      (testing "in a worktree, a test may be created of the worktree's actions and not of the main app's"
                         (is (true? (mi/can-create? :model/ActionTest {:action_id worktree-action})))
                         (is (false? (mi/can-create? :model/ActionTest {:action_id main-action}))))
                       (finally

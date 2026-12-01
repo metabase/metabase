@@ -528,13 +528,13 @@
           (perms.tu/with-no-data-perms-for-all-users!
             (mt/with-temp [:model/Collection {coll-id :id} {}]
               (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
-              (let [db-a    (mt/id)
+              (let [db-a   (mt/id)
+                    native {:perms/view-data      :unrestricted
+                            :perms/create-queries :query-builder-and-native}
                     ;; The table is named with its schema: a copy of a Database has no default schema.
                     renames-category
                     #(data-testing.test-util/query-action-with-sql
-                      (str "UPDATE " (data-testing.test-util/qualified :categories) "\n"
-                           "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')\n"
-                           "WHERE id = {{id}}"))
+                      (data-testing.test-util/renames-category-sql (data-testing.test-util/qualified :categories) "\n" ""))
                     create! (fn [action-id]
                               (:id (mt/user-http-request
                                     :crowberto :post 200 "ee/action-test"
@@ -542,17 +542,11 @@
                                      :name         "Admin's test"
                                      :parameters   {"id" 1 "name" "Wood"}
                                      :inputs       [(data-testing.test-util/categories-input)]
-                                     :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]})))
-                    subject #(t2/select-one-fn :action_id :model/ActionTest :id %)
-                    put!    (fn [who status test-id body]
-                              (mt/user-http-request who :put status (str "ee/action-test/" test-id) body))
-                    revert! (fn [who status test-id revision]
-                              (mt/user-http-request who :post status "revision/revert"
-                                                    {:entity "action-test" :id test-id :revision_id (:id revision)}))]
-                (mt/with-actions [_                   {:type          :model
-                                                       :dataset_query (data-testing.test-util/table-query :categories)
-                                                       :collection_id coll-id}
-                                  {on-a :action-id}   (renames-category)]
+                                     :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]})))]
+                (mt/with-actions [_                 {:type          :model
+                                                     :dataset_query (data-testing.test-util/table-query :categories)
+                                                     :collection_id coll-id}
+                                  {on-a :action-id} (renames-category)]
                   ;; Database B is a second Database with the tables of A.
                   (mt/with-temp-copy-of-db
                     (mt/with-actions [_                 {:type          :model
@@ -560,35 +554,22 @@
                                                          :collection_id coll-id}
                                       {on-b :action-id} (renames-category)]
                       (mt/with-model-cleanup [:model/ActionTest]
-                        (doseq [[on-b-queries on-b-status] [[:query-builder 403] [:query-builder-and-native 202]]]
-                          (testing (str "a user who writes the actions' collection, with native queries on A, and on B "
-                                        on-b-queries)
-                            (mt/with-db-perms-for-group! (perms-group/all-users) db-a {:perms/view-data      :unrestricted
-                                                                                       :perms/create-queries :query-builder-and-native}
-                              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                            :perms/create-queries on-b-queries}
-                                (let [test-a (create! on-a)
-                                      test-b (create! on-b)]
-                                  (testing "premise: the user's native query on A runs, and on B answers as the permission says"
-                                    (is (= 202 (native-query-status :rasta db-a)))
-                                    (is (= on-b-status (native-query-status :rasta (mt/id)))))
-                                  (testing "may not rename a test: only a user who may edit the action saves a test of it"
-                                    (put! :rasta 403 test-a {:name "The user's name"}))
-                                  (testing "may not change the subject to the action on B, and the subject stays"
-                                    (put! :rasta 403 test-a {:action_id on-b})
-                                    (is (= on-a (subject test-a))))
-                                  (testing "control: an admin makes the same change"
-                                    (put! :crowberto 200 test-a {:action_id on-b})
-                                    (is (= on-b (subject test-a))))
-                                  (testing "a revert of a test that an admin moved to A, to its first revision, on B"
-                                    (put! :crowberto 200 test-b {:action_id on-a})
-                                    (let [creation (last (revisions/revisions :model/ActionTest test-b))]
-                                      (testing "premise: the first revision has the action on B, and the test now has the one on A"
-                                        (is (= on-b (get-in creation [:object :action_id])))
-                                        (is (= on-a (subject test-b))))
-                                      (testing "is refused for the user, and the subject stays"
-                                        (revert! :rasta 403 test-b creation)
-                                        (is (= on-a (subject test-b))))
-                                      (testing "control: an admin reverts it"
-                                        (revert! :crowberto 200 test-b creation)
-                                        (is (= on-b (subject test-b)))))))))))))))))))))))
+                        (mt/with-db-perms-for-group! (perms-group/all-users) db-a native
+                          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) native
+                            (testing "premise: the user, who writes the actions' collection, may run native queries on A and on B"
+                              (is (= 202 (native-query-status :rasta db-a)))
+                              (is (= 202 (native-query-status :rasta (mt/id)))))
+                            (testing "the user may not rename a test: only a user who may edit the action saves a test of it"
+                              (mt/user-http-request :rasta :put 403 (str "ee/action-test/" (create! on-a))
+                                                    {:name "The user's name"}))
+                            ;; The user has native queries on both Databases, so no refusal below comes from the rule
+                            ;; for a change of subject to another Database: the user may edit no action test.
+                            (check-change-of-subject
+                             :rasta
+                             {:entity            "action-test"
+                              :model             :model/ActionTest
+                              :path              "ee/action-test/"
+                              :subject-key       :action_id
+                              :create!           create!
+                              :skip-input-edits? true}
+                             on-a on-b)))))))))))))))
