@@ -13,6 +13,7 @@
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :test-users))
@@ -385,6 +386,27 @@
           (let [{:keys [checks refreshing]} (mt/user-http-request :crowberto :post 200 "ee/security-center/health-checks/recheck")]
             (is (=? [passing-health-check throwing-health-check] checks))
             (is (false? refreshing))))))))
+
+(deftest list-health-checks-reads-results-stored-by-another-node-test
+  (testing "GET returns a result that another node stored after this node cached the setting"
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-temporary-setting-values [security-center-health-check-results
+                                         {:supported-version {:result     {:message "old"}
+                                                              :checked_at "2026-11-01T00:00:00Z"}}]
+        (with-redefs [health-checks/checks {:supported-version
+                                            (fake-health-check
+                                             :id      :supported-version
+                                             :refresh (constantly {})
+                                             :run     #(vector {:status  :fail
+                                                                :message (:message (health-checks/stored-result :supported-version))}))}]
+          (is (=? {:checks [{:items [{:message "old"}]}]}
+                  (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))
+          ;; past the settings cache, as a write on another node is
+          (t2/update! :model/Setting {:key "security-center-health-check-results"}
+                      {:value (json/encode {:supported-version {:result     {:message "new"}
+                                                                :checked_at "2026-11-02T00:00:00Z"}})})
+          (is (=? {:checks [{:items [{:message "new"}]}]}
+                  (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks"))))))))
 
 (deftest recheck-refreshes-the-background-checks-test
   ;; global: the refresh runs on another thread
