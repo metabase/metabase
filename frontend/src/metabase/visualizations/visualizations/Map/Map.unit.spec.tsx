@@ -155,12 +155,8 @@ describe("Map", () => {
             }),
           ],
           rows,
-          settings: {
-            "map.region": "us_states",
-            "map.type": "pin",
-            "map.latitude_column": "LATITUDE",
-            "map.longitude_column": "LONGITUDE",
-          },
+          // the default map type and coordinate columns depend on the columns
+          settings: {},
         }),
       });
 
