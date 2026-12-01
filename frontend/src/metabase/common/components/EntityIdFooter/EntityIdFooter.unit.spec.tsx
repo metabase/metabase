@@ -92,6 +92,7 @@ describe("EntityIdFooter", () => {
     expect(terms).toHaveLength(ITEMS.length);
     const contentId = getToggle().getAttribute("aria-controls");
     expect(contentId).toBeTruthy();
+    // eslint-disable-next-line testing-library/no-node-access
     expect(document.getElementById(contentId ?? "")).toContainElement(terms[0]);
   });
 
