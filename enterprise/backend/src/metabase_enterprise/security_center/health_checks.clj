@@ -84,7 +84,9 @@
 
 (defn- stored
   [id]
-  (get (settings/security-center-health-check-results) id))
+  ;; another node may have stored a result after this process cached the setting
+  (binding [config/*disable-setting-cache* true]
+    (get (settings/security-center-health-check-results) id)))
 
 (mu/defn stored-result :- [:maybe :map]
   "What the last refresh of the background check `id` returned, read back from JSON: a keyword that the refresh stored
@@ -453,10 +455,8 @@
 
 (defn- refreshed-within?
   [duration]
-  ;; another process may have stored a result after this process cached the setting
-  (binding [config/*disable-setting-cache* true]
-    (when-let [at (last-refreshed-at)]
-      (t/after? at (t/minus (t/offset-date-time) duration)))))
+  (when-let [at (last-refreshed-at)]
+    (t/after? at (t/minus (t/offset-date-time) duration))))
 
 (def ^:private refresh-stale-after
   "How long after its start a refresh that never cleared its start time stops counting as running, as when its process
