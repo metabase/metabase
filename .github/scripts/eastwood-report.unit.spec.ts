@@ -275,13 +275,7 @@ describe("formatReport", () => {
       {
         ...context,
         authors: new Map([
-          [
-            one.sha,
-            {
-              login: "ada",
-              linearUrl: "https://linear.app/metabase/profiles/ada",
-            },
-          ],
+          [one.sha, { linearUrl: "https://linear.app/metabase/profiles/ada" }],
           [two.sha, { login: "bob" }],
         ]),
       },
@@ -334,36 +328,41 @@ describe("matchAuthor", () => {
     email: "bob@metabase.com",
     url: "https://linear.app/metabase/profiles/bob",
   };
-  const author = {
-    login: "someone",
-    id: 7,
-    type: "User",
-    email: "x@example.com",
-  };
+  const user = { login: "someone", id: 7, type: "User" };
+  const email = "x@example.com";
 
-  it("finds the Linear account linked to the GitHub user", () => {
-    expect(matchAuthor({ ...author, id: 42 }, [bob, ada])).toEqual({
-      login: "someone",
+  it("mentions the Linear account linked to the GitHub user", () => {
+    expect(
+      matchAuthor({ user: { ...user, id: 42 }, email }, [bob, ada]),
+    ).toEqual({
       linearUrl: ada.url,
     });
   });
 
   it("falls back to the commit's email, ignoring case", () => {
     expect(
-      matchAuthor({ ...author, email: "Bob@Metabase.com" }, [ada, bob]),
-    ).toEqual({ login: "someone", linearUrl: bob.url });
-  });
-
-  it("keeps the GitHub login when no account matches", () => {
-    expect(matchAuthor(author, [ada, bob])).toEqual({
-      login: "someone",
-      linearUrl: undefined,
+      matchAuthor({ user, email: "Bob@Metabase.com" }, [ada, bob]),
+    ).toEqual({
+      linearUrl: bob.url,
     });
   });
 
-  it("names no bot", () => {
+  it("matches the email of a commit GitHub has no account for", () => {
+    expect(matchAuthor({ email: "bob@metabase.com" }, [ada, bob])).toEqual({
+      linearUrl: bob.url,
+    });
+  });
+
+  it("names the GitHub login when no Linear account matches", () => {
+    expect(matchAuthor({ user, email }, [ada, bob])).toEqual({
+      login: "someone",
+    });
+  });
+
+  it("names nobody for a bot, or for a commit no account matches", () => {
     expect(
-      matchAuthor({ ...author, id: 42, type: "Bot" }, [ada]),
+      matchAuthor({ user: { ...user, id: 42, type: "Bot" }, email }, [ada]),
     ).toBeUndefined();
+    expect(matchAuthor({ email }, [ada, bob])).toBeUndefined();
   });
 });

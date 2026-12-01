@@ -23,7 +23,7 @@ import { linear, reportIssue } from "./report-issue";
 type Cause = { sha: string; subject: string };
 
 /** Who wrote a cause: a Linear profile URL, which mentions them, or else their GitHub login. */
-export type Author = { login: string; linearUrl?: string };
+export type Author = { linearUrl: string } | { login: string };
 
 /** What each target lints, as its report names it. */
 export const TARGETS = {
@@ -37,7 +37,7 @@ const isTarget = (target: string): target is Target =>
   Object.hasOwn(TARGETS, target);
 
 export type Finding = {
-  target: string;
+  target: Target;
   file: string;
   line: number;
   column: number;
@@ -72,7 +72,7 @@ export function namespaceOf(file: string): string | undefined {
 }
 
 /** Warnings from an Eastwood `:out` file. A line that is not a warning continues the previous message. */
-export function parseWarnings(target: string, text: string): Finding[] {
+export function parseWarnings(target: Target, text: string): Finding[] {
   const findings: Finding[] = [];
   for (const line of text.split("\n")) {
     const match = WARNING.exec(line);
@@ -122,8 +122,11 @@ const bisectKey = ({
   target,
   namespace,
   linter,
-}: Pick<Finding, "target" | "namespace" | "linter">) =>
-  `${target} ${namespace} ${linter}`;
+}: {
+  target: string;
+  namespace?: string;
+  linter: string;
+}) => `${target} ${namespace} ${linter}`;
 
 /**
  * The current findings, with those the previous run reported marked as carried and given its cause and
@@ -213,11 +216,11 @@ function causeLink(cause: Cause | undefined, repoUrl: string): string {
     : `[\`${short(cause.sha)}\`](${repoUrl}/commit/${cause.sha}) ${cause.subject}`;
 }
 
-function authorLine({ login, linearUrl }: Author): string {
+function authorLine(author: Author): string {
   // A bare profile URL is what Linear turns into a mention.
-  return linearUrl
-    ? `Author: ${linearUrl}`
-    : `Author: [${login}](https://github.com/${login}) on GitHub`;
+  return "linearUrl" in author
+    ? `Author: ${author.linearUrl}`
+    : `Author: [${author.login}](https://github.com/${author.login}) on GitHub`;
 }
 
 function message(finding: Finding): string {
@@ -384,11 +387,11 @@ function attribute(findings: Finding[], baseSha: string): Finding[] {
   });
 }
 
-/** Who opened a pull request or wrote a commit, as GitHub knows them. */
+export type GitHubUser = { login: string; id: number; type: string };
+
+/** Who opened a pull request or wrote a commit: their GitHub account, if any, and the commit's email. */
 export type GitHubAuthor = {
-  login: string;
-  id: number;
-  type: string;
+  user?: GitHubUser;
   /** The commit's author email, which matches a Linear account that has no GitHub link. */
   email: string;
 };
@@ -399,18 +402,24 @@ export type LinearUser = {
   url: string;
 };
 
-/** The author to name for a cause: nobody for a bot, and a Linear mention when an account matches. */
+/**
+ * The author to name for a cause: a Linear mention when an account matches, else their GitHub login.
+ * Nobody for a bot, or for a commit whose email matches neither a GitHub nor a Linear account.
+ */
 export function matchAuthor(
-  author: GitHubAuthor,
+  { user, email }: GitHubAuthor,
   users: LinearUser[],
 ): Author | undefined {
-  if (author.type === "Bot") {
+  if (user?.type === "Bot") {
     return undefined;
   }
-  const user =
-    users.find((u) => u.gitHubUserId === String(author.id)) ??
-    users.find((u) => u.email.toLowerCase() === author.email.toLowerCase());
-  return { login: author.login, linearUrl: user?.url };
+  const linearUser =
+    (user && users.find((u) => u.gitHubUserId === String(user.id))) ??
+    users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+  if (linearUser) {
+    return { linearUrl: linearUser.url };
+  }
+  return user && { login: user.login };
 }
 
 async function github<T>(path: string): Promise<T> {
@@ -430,19 +439,18 @@ async function github<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-type GitHubUser = { login: string; id: number; type: string };
-
 /** The pull request's author when the subject names one, as a squash merge does, else the commit's. */
-async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor | undefined> {
+async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor> {
   const pr = pullRequestOf(cause.subject);
   // A commit's author is null when its email belongs to no GitHub account.
   const user = pr
     ? (await github<{ user: GitHubUser | null }>(`pulls/${pr.number}`)).user
     : (await github<{ author: GitHubUser | null }>(`commits/${cause.sha}`))
         .author;
-  return user
-    ? { ...user, email: git("log", "-1", "--format=%ae", cause.sha) }
-    : undefined;
+  return {
+    user: user ?? undefined,
+    email: git("log", "-1", "--format=%ae", cause.sha),
+  };
 }
 
 async function linearUsers(): Promise<LinearUser[]> {
@@ -473,7 +481,8 @@ async function linearUsers(): Promise<LinearUser[]> {
 
 /**
  * The author of each cause, by its sha.
- * A failed lookup is logged and leaves out that author, or every author when the Linear users can't be listed.
+ * A failed lookup is logged and leaves out that author.
+ * When the Linear users can't be listed, authors are named by their GitHub login and nobody is mentioned.
  */
 async function authorsOf(findings: Finding[]): Promise<Map<string, Author>> {
   const authors = new Map<string, Author>();
@@ -493,8 +502,7 @@ async function authorsOf(findings: Finding[]): Promise<Map<string, Author>> {
   }
   for (const cause of causes) {
     try {
-      const gh = await gitHubAuthor(cause);
-      const author = gh && matchAuthor(gh, users);
+      const author = matchAuthor(await gitHubAuthor(cause), users);
       if (author) {
         authors.set(cause.sha, author);
       }
@@ -524,6 +532,9 @@ async function main([command, ...args]: string[]) {
       const [out, baseSha, previous, ...inputs] = args;
       const current = inputs.flatMap((input) => {
         const [target, file] = input.split("=");
+        if (!isTarget(target)) {
+          throw new Error(`Unknown target: ${target}`);
+        }
         return parseWarnings(target, readText(file));
       });
       const findings = carryOver(current, readFindings(previous), today);
