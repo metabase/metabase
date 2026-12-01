@@ -626,25 +626,30 @@
   [^javax.mail.Part part]
   (.getBaseType (MimeType. (.getContentType part))))
 
+(defn- mime-tree
+  [^javax.mail.Part part]
+  (let [content (.getContent part)]
+    (if (instance? javax.mail.Multipart content)
+      (into [(content-base-type part)]
+            (map #(mime-tree (.getBodyPart ^javax.mail.Multipart content (int %))))
+            (range (.getCount ^javax.mail.Multipart content)))
+      (content-base-type part))))
+
 (deftest send-message-with-inline-image-is-multipart-related-test
-  (let [image-file (temp-csv "inline-image" "not really a png")
-        html       {:type    "text/html; charset=utf-8"
-                    :content "<img src=\"cid:chart\">"}
-        image      {:type         :inline
-                    :content-id   "chart"
-                    :content-type "image/png"
-                    :content      image-file}]
-    (testing "inline images are sent in multipart/related body with HTML part"
-      (is (= "multipart/related"
-             (content-base-type (sent-jmessage! [html image])))))
-    (testing "file attachments are sent next to multipart/related body"
-      (let [csv-file (temp-csv "result" "a,b")
-            jmessage (sent-jmessage! [html image {:type         :attachment
-                                                  :content-type "text/csv"
-                                                  :file-name    "result.csv"
-                                                  :content      csv-file}])
-            multipart ^javax.mail.Multipart (.getContent jmessage)]
-        (is (= "multipart/mixed" (content-base-type jmessage)))
-        (is (= ["multipart/related" "text/csv"]
-               (mapv #(content-base-type (.getBodyPart multipart (int %)))
-                     (range (.getCount multipart)))))))))
+  (let [html  {:type    "text/html; charset=utf-8"
+               :content "<img src=\"cid:chart\">"}
+        image {:type         :inline
+               :content-id   "chart"
+               :content-type "image/png"
+               :content      (temp-csv "inline-image" "not really a png")}
+        csv   {:type         :attachment
+               :content-type "text/csv"
+               :file-name    "result.csv"
+               :content      (temp-csv "result" "a,b")}]
+    (doseq [[body expected] [[[html image]     ["multipart/related" "text/html" "image/png"]]
+                             [[html image csv] ["multipart/mixed" ["multipart/related" "text/html" "image/png"] "text/csv"]]
+                             [[html]           ["multipart/mixed" "text/html"]]
+                             [[html csv]       ["multipart/mixed" "text/html" "text/csv"]]
+                             [[csv]            ["multipart/mixed" "text/csv"]]]]
+      (testing (mapv :type body)
+        (is (= expected (mime-tree (sent-jmessage! body))))))))

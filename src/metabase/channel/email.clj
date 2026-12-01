@@ -83,9 +83,12 @@
       debug-enabled? (assoc :debug true))))
 
 (defn- nest-related-parts
-  "Puts the body parts other than file attachments into a `multipart/related` part so mail clients show inline images."
+  "Puts the HTML and inline images of a body that has inline images into a `multipart/related` part, next to its file
+  attachments, so mail clients show the images in place."
   [body]
-  (if (sequential? body)
+  (if (and (sequential? body)
+           (not (keyword? (first body)))
+           (some #(= :inline (:type %)) body))
     (let [{attachments true, related false} (group-by #(= :attachment (:type %)) body)
           related                           (into [:related] related)]
       (if (seq attachments)
