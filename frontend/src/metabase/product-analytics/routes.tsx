@@ -5,6 +5,14 @@ const newAnalysisPage = () =>
     Component: NewAnalysisPage,
   }));
 
+const savedAnalysisPage = () =>
+  import("./pages/SavedAnalysisPage").then(({ SavedAnalysisPage }) => ({
+    Component: SavedAnalysisPage,
+  }));
+
 export const getRoutes = () => (
-  <Route path="product-analysis/new" lazy={newAnalysisPage} />
+  <Route path="product-analysis">
+    <Route path="new" lazy={newAnalysisPage} />
+    <Route path=":cardId" lazy={savedAnalysisPage} />
+  </Route>
 );

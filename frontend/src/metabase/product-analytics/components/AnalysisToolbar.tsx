@@ -30,11 +30,15 @@ type AnalysisToolbarProps = {
   baseQuery: Lib.Query | undefined;
   areFiltersExpanded: boolean;
   isSetupOpen: boolean;
-  onTableChange: (tableId: TableId) => void;
+  canSave: boolean;
+  isSaveDisabled: boolean;
+  /** Absent when the table is fixed, as it is for a saved analysis. */
+  onTableChange?: (tableId: TableId) => void;
   onChangeSettings: (changes: Partial<CommonSettings>) => void;
   onToggleFilters: () => void;
   onAddFirstFilter: (baseQuery: Lib.Query) => void;
   onToggleSetup: () => void;
+  onSave: () => void;
 };
 
 /** The controls every analysis shares. */
@@ -50,21 +54,37 @@ export const AnalysisToolbar = ({
   baseQuery,
   areFiltersExpanded,
   isSetupOpen,
+  canSave,
+  isSaveDisabled,
   onTableChange,
   onChangeSettings,
   onToggleFilters,
   onAddFirstFilter,
   onToggleSetup,
+  onSave,
 }: AnalysisToolbarProps) => (
   <Group justify="space-between" gap="sm">
     <Group gap="sm">
       <Button.Group>
-        <EventTablePicker
-          table={table}
-          isLoading={isTableLoading}
-          isInitiallyOpened={isTablePickerInitiallyOpened}
-          onChange={onTableChange}
-        />
+        {onTableChange !== undefined ? (
+          <EventTablePicker
+            table={table}
+            isLoading={isTableLoading}
+            isInitiallyOpened={isTablePickerInitiallyOpened}
+            onChange={onTableChange}
+          />
+        ) : (
+          <Button
+            component="div"
+            variant="default"
+            fw="bold"
+            loading={isTableLoading}
+            leftSection={<Icon name="database" />}
+            style={{ pointerEvents: "none" }}
+          >
+            {table?.display_name}
+          </Button>
+        )}
         <FiltersButton
           query={baseQuery}
           isExpanded={areFiltersExpanded}
@@ -92,7 +112,7 @@ export const AnalysisToolbar = ({
           />
           <GranularityButton
             value={settings.granularity}
-            units={options.granularities}
+            units={options.granularity}
             onChange={(granularity) => onChangeSettings({ granularity })}
           />
         </>
@@ -106,6 +126,11 @@ export const AnalysisToolbar = ({
             vizSettings={vizSettings}
           />
         )}
+      {canSave && (
+        <Button variant="subtle" disabled={isSaveDisabled} onClick={onSave}>
+          {t`Save`}
+        </Button>
+      )}
     </Group>
   </Group>
 );

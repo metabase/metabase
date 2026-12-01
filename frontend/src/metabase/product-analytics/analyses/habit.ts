@@ -2,6 +2,7 @@ import { msgid, ngettext, t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
 import type * as Lib from "metabase-lib";
+import type { HabitAnalysisValues } from "metabase-types/api";
 import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery } from "../base-query";
@@ -15,27 +16,23 @@ import {
   getPercentColumnSettings,
   getSeriesSettings,
 } from "./series-settings";
-import type {
-  AnalysisConfig,
-  CommonSettingsOptions,
-  HabitValues,
-} from "./types";
+import type { AnalysisConfig, CommonSettingsOptions } from "./types";
 import { withWidgetProps } from "./with-widget-props";
 
 /** The planner's result columns. */
 const PERIODS_COLUMN = "periods";
 const PEOPLE_COLUMN = "people";
 
-const HABIT_VALUES: readonly HabitValues[] = ["count", "percent"];
+const HABIT_VALUES: readonly HabitAnalysisValues[] = ["count", "percent"];
 
-const getHabitValuesItems = (): SegmentedControlItem<HabitValues>[] => [
+const getHabitValuesItems = (): SegmentedControlItem<HabitAnalysisValues>[] => [
   { label: t`People`, value: "count" },
   { label: t`Percent of total`, value: "percent" },
 ];
 
 const HABIT_OPTIONS: CommonSettingsOptions = {
-  grains: ["person"],
-  granularities: ["day", "week"],
+  counting: ["person"],
+  granularity: ["day", "week"],
 };
 
 /** A Habit chart's only dimension is the number of periods. */
@@ -66,7 +63,7 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
     "habit.values": withWidgetProps("habit.values", {
       getTitle: () => t`What value do you want to see?`,
       widget: SegmentedControlWidget,
-      getDefault: (): HabitValues => "count",
+      getDefault: (): HabitAnalysisValues => "count",
       isValid: (_context, settings) =>
         isOneOf(HABIT_VALUES, settings["habit.values"]),
       getProps: () => ({ data: getHabitValuesItems() }),

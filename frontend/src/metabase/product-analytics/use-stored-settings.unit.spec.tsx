@@ -9,6 +9,7 @@ import { useStoredSettings } from "./use-stored-settings";
 type TestSettings = {
   granularity: string;
   counting: string;
+  drill: string | null;
 };
 
 const PATH = "/product-analysis/new";
@@ -16,17 +17,20 @@ const SEARCH = "?kind=habit&table=1";
 
 type SetupOpts = {
   hash?: string;
+  savedSettings?: Record<string, unknown>;
 };
 
-const setup = ({ hash = "" }: SetupOpts = {}) => {
+const setup = ({ hash = "", savedSettings }: SetupOpts = {}) => {
   const { result, router } = renderHookWithProviders(
-    () => useStoredSettings<TestSettings>(),
+    () => useStoredSettings<TestSettings>(savedSettings),
     { withRouter: true, initialRoute: `${PATH}${SEARCH}${hash}` },
   );
   const testRouter = checkNotNull(router);
   const getHash = () => testRouter.location.hash.replace(/^#/, "");
   return { result, router: testRouter, getHash };
 };
+
+const SAVED = { granularity: "week", counting: "person" };
 
 describe("useStoredSettings", () => {
   it("has no stored settings without a hash", () => {
@@ -90,5 +94,78 @@ describe("useStoredSettings", () => {
 
     act(() => router.back());
     expect(result.current.storedSettings).toEqual({});
+  });
+
+  describe("with saved settings", () => {
+    it("starts from the saved settings, with no unsaved changes", () => {
+      const { result, getHash } = setup({ savedSettings: SAVED });
+
+      expect(result.current.storedSettings).toEqual(SAVED);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(getHash()).toBe("");
+    });
+
+    it("keeps a change in the hash, on top of the saved settings", () => {
+      const { result, getHash } = setup({ savedSettings: SAVED });
+
+      act(() => result.current.onChangeSettings({ granularity: "month" }));
+
+      const stored = { ...SAVED, granularity: "month" };
+      expect(result.current.storedSettings).toEqual(stored);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      expect(getHash()).toBe(encodeSettings(stored));
+    });
+
+    it("clears the hash when a change goes back to the saved settings", () => {
+      const { result, getHash } = setup({ savedSettings: SAVED });
+
+      act(() => result.current.onChangeSettings({ granularity: "month" }));
+      act(() => result.current.onChangeSettings({ granularity: "week" }));
+
+      expect(result.current.storedSettings).toEqual(SAVED);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(getHash()).toBe("");
+    });
+
+    it("keeps a drill in the hash, without it being an unsaved change", () => {
+      const { result, getHash } = setup({ savedSettings: SAVED });
+
+      act(() => result.current.onChangeSettings({ drill: "a cell" }));
+
+      const stored = { ...SAVED, drill: "a cell" };
+      expect(result.current.storedSettings).toEqual(stored);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(getHash()).toBe(encodeSettings(stored));
+    });
+
+    it("clears the hash when the drill is cleared and the rest is saved", () => {
+      const { result, getHash } = setup({ savedSettings: SAVED });
+
+      act(() => result.current.onChangeSettings({ drill: "a cell" }));
+      act(() => result.current.onChangeSettings({ drill: null }));
+
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(getHash()).toBe("");
+    });
+
+    it("counts a change made alongside a drill", () => {
+      const { result } = setup({ savedSettings: SAVED });
+
+      act(() => result.current.onChangeSettings({ drill: "a cell" }));
+      act(() => result.current.onChangeSettings({ granularity: "month" }));
+
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
+    it("drops a hash that holds the saved settings", () => {
+      const { result, getHash } = setup({
+        savedSettings: SAVED,
+        hash: `#${encodeSettings(SAVED)}`,
+      });
+
+      expect(result.current.storedSettings).toEqual(SAVED);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(getHash()).toBe("");
+    });
   });
 });

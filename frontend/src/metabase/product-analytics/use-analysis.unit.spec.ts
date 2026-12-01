@@ -1,14 +1,18 @@
 import fetchMock from "fetch-mock";
 
-import { setupAdhocQueryEndpoint } from "__support__/server-mocks";
+import {
+  setupAdhocQueryEndpoint,
+  setupCardQueryEndpoints,
+} from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { Dataset, Table } from "metabase-types/api";
+import type { CardId, Dataset, Table } from "metabase-types/api";
 import {
+  createMockCard,
   createMockColumn,
   createMockDataset,
   createMockField,
@@ -20,6 +24,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { getTableQuery } from "./base-query";
 import { getHabitDrill } from "./test-utils";
 import { useAnalysis } from "./use-analysis";
 
@@ -43,22 +48,30 @@ const HABIT_DATASET: Dataset = createMockDataset({
 
 type SetupOpts = {
   table?: Table;
+  isTableLoaded?: boolean;
   dataset?: Dataset;
   storedSettings?: Record<string, unknown>;
+  cardId?: CardId;
 };
 
 const setup = ({
   table = EVENT_TABLE,
+  isTableLoaded = true,
   dataset = HABIT_DATASET,
   storedSettings = {},
+  cardId,
 }: SetupOpts) => {
   setupAdhocQueryEndpoint(dataset);
+  if (cardId !== undefined) {
+    setupCardQueryEndpoints(createMockCard({ id: cardId }), dataset);
+  }
   return renderHookWithProviders(
     (props: { storedSettings: Record<string, unknown> }) =>
       useAnalysis({
         kind: "habit",
-        table,
+        table: isTableLoaded ? table : undefined,
         storedSettings: props.storedSettings,
+        cardId,
       }),
     {
       initialProps: { storedSettings },
@@ -88,6 +101,55 @@ describe("useAnalysis", () => {
       database: EVENT_TABLE.db_id,
       stages: [{ "source-table": ORDERS_ID }, {}],
     });
+  });
+
+  it("gives the analysis to save, with the table's role columns and no drill", () => {
+    const { result } = setup({ storedSettings: { granularity: "week" } });
+
+    const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
+    const getColumnKey = (columnName: string) =>
+      Lib.columnUniqueKey(
+        checkNotNull(
+          Lib.returnedColumns(tableQuery, -1).find(
+            (column) =>
+              Lib.displayInfo(tableQuery, -1, column).name === columnName,
+          ),
+        ),
+      );
+    const { drill: _drill, ...settings } = checkNotNull(
+      result.current.settings,
+    );
+    expect(result.current.productAnalysis).toEqual({
+      kind: "habit",
+      ...settings,
+      "columns.person": getColumnKey("USER_ID"),
+      "columns.timestamp": getColumnKey("CREATED_AT"),
+    });
+  });
+
+  it("runs the card it's given instead, and shows its result as the card", async () => {
+    const { result } = setup({ cardId: 7 });
+
+    await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
+    expect(result.current.rawSeries?.[0]).toMatchObject({
+      card: { id: 7, name: "How many days did people show up?" },
+      data: { rows: [[1, 10]] },
+    });
+    expect(fetchMock.callHistory.calls("path:/api/card/7/query")).toHaveLength(
+      1,
+    );
+    expect(getRunRequests()).toHaveLength(0);
+  });
+
+  it("runs the card it's given before the table loads", async () => {
+    const { result } = setup({ cardId: 7, isTableLoaded: false });
+
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/card/7/query"),
+      ).toHaveLength(1),
+    );
+    expect(result.current.rawSeries).toBeNull();
   });
 
   it("computes the settings from the stored ones, and runs with them", async () => {

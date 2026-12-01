@@ -620,6 +620,7 @@ class Question {
       "name",
       "parameters",
       "parameterValues",
+      "product_analysis",
       "type",
       "visualization_settings",
     ];

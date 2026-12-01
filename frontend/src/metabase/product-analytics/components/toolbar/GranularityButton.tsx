@@ -4,14 +4,13 @@ import { c } from "ttag";
 import { TemporalUnitPicker } from "metabase/querying/common/components/TemporalUnitPicker";
 import { Button, Popover } from "metabase/ui";
 import * as Lib from "metabase-lib";
-
-import type { Granularity } from "../../analyses/types";
+import type { ProductAnalysisGranularity } from "metabase-types/api";
 
 type GranularityButtonProps = {
-  value: Granularity;
+  value: ProductAnalysisGranularity;
   /** The units the analysis can bucket by. */
-  units: readonly Granularity[];
-  onChange: (value: Granularity) => void;
+  units: readonly ProductAnalysisGranularity[];
+  onChange: (value: ProductAnalysisGranularity) => void;
 };
 
 export const GranularityButton = ({

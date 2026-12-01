@@ -18,7 +18,7 @@ const DEFAULT_DATE_RANGE = "past90days";
  * drills it can describe.
  */
 export const getCommonSettings = (
-  { grains, granularities }: CommonSettingsOptions,
+  { counting, granularity }: CommonSettingsOptions,
   isDrillValid: (drill: Lib.AnalysisDrill) => boolean,
 ): AnalysisSettingDefinitions<CommonSettings> => ({
   base_query: {
@@ -33,13 +33,12 @@ export const getCommonSettings = (
       parseDateRange(settings.date_range) !== undefined,
   },
   counting: {
-    getDefault: () => grains[0],
-    isValid: (_context, settings) => isOneOf(grains, settings.counting),
+    getDefault: () => counting[0],
+    isValid: (_context, settings) => isOneOf(counting, settings.counting),
   },
   granularity: {
-    getDefault: () => granularities[0],
-    isValid: (_context, settings) =>
-      isOneOf(granularities, settings.granularity),
+    getDefault: () => granularity[0],
+    isValid: (_context, settings) => isOneOf(granularity, settings.granularity),
   },
   drill: {
     getDefault: () => null,
