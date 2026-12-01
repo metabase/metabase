@@ -3,7 +3,10 @@ import { useMemo } from "react";
 import { useListCollectionItemsQuery } from "metabase/api";
 import { useSelector } from "metabase/redux";
 import { getSettings, useSetting } from "metabase/settings";
-import type { ListCollectionItemsRequest } from "metabase-types/api";
+import type {
+  CollectionItem,
+  ListCollectionItemsRequest,
+} from "metabase-types/api";
 
 import type { SettingsFormValues, SyncableCollection } from "../../types";
 
@@ -23,7 +26,7 @@ const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
 
 export type SyncableCollections = {
   isLoading: boolean;
-  library: SyncableCollection | null;
+  library: CollectionItem | null;
   regularCollections: SyncableCollection[];
   tenantCollections: SyncableCollection[];
 };
@@ -39,16 +42,15 @@ export function useSyncableCollections(): SyncableCollections {
 
   return useMemo(() => {
     const collections = rootItems?.data ?? [];
-    const library = collections.filter(
-      (collection) => collection.type === "library",
-    );
+    const library =
+      collections.find((collection) => collection.type === "library") ?? null;
     const regularCollections = collections.filter(
       (collection) =>
         collection.type !== "library" && collection.personal_owner_id == null,
     );
     return {
       isLoading: isLoadingCollections || isLoadingTenantCollections,
-      library: toSyncableCollections(library)[0] ?? null,
+      library,
       regularCollections: toSyncableCollections(regularCollections),
       tenantCollections: toSyncableCollections(tenantItems?.data ?? []),
     };

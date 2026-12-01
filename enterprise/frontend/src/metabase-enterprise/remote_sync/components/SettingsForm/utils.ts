@@ -1,5 +1,7 @@
 import type {
+  Collection,
   CollectionId,
+  CollectionItem,
   EnterpriseSettings,
   RegularCollectionId,
   UpdateRemoteSyncSettingsRequest,
@@ -45,7 +47,7 @@ export function getInitialValues(
 export function getSettingsRequest(
   values: SettingsFormValues,
   collections: SyncableCollection[],
-  library: SyncableCollection | null,
+  library: Collection | CollectionItem | null,
 ): UpdateRemoteSyncSettingsRequest {
   return {
     "remote-sync-url": values.url,
@@ -63,7 +65,7 @@ export function getSettingsRequest(
 function getCollectionChanges(
   values: SettingsFormValues,
   collections: SyncableCollection[],
-  library: SyncableCollection | null,
+  library: Collection | CollectionItem | null,
 ): Record<RegularCollectionId, boolean> {
   const changes = collections
     .filter(
@@ -76,9 +78,16 @@ function getCollectionChanges(
       values.collections[collection.id] ?? false,
     ]);
 
-  return Object.fromEntries(
-    library != null && !library.isRemoteSynced
-      ? [...changes, [library.id, true]]
-      : changes,
-  );
+  return Object.fromEntries([...changes, ...getLibraryChanges(library)]);
+}
+
+function getLibraryChanges(
+  library: Collection | CollectionItem | null,
+): [RegularCollectionId, boolean][] {
+  const isUnsyncedLibrary =
+    library != null &&
+    typeof library.id === "number" &&
+    !library.is_remote_synced;
+
+  return isUnsyncedLibrary ? [[library.id, true]] : [];
 }

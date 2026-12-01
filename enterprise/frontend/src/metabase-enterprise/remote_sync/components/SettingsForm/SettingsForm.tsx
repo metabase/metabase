@@ -23,7 +23,7 @@ import {
   useCreateLibraryMutation,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
-import type { RemoteSyncItem, RemoteSyncTaskId } from "metabase-types/api";
+import type { RemoteSyncTaskId } from "metabase-types/api";
 import { isRemoteSyncUnsyncedDependenciesError } from "metabase-types/guards";
 
 import {
@@ -49,7 +49,7 @@ import {
   useSettingsFormValues,
   useSyncableCollections,
 } from "./hooks";
-import { getSettingsRequest, toSyncableCollections } from "./utils";
+import { getSettingsRequest } from "./utils";
 
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
@@ -88,12 +88,15 @@ function LoadedSettingsForm({
     [regularCollections, tenantCollections],
   );
   const initialValues = useSettingsFormValues(collections);
-  const [updateSettings] = useUpdateRemoteSyncSettingsMutation();
+  const [updateSettings, { error: updateError, reset: resetUpdate }] =
+    useUpdateRemoteSyncSettingsMutation();
   const [createLibrary] = useCreateLibraryMutation();
   const [taskId, setTaskId] = useState<RemoteSyncTaskId | null>(null);
-  const [unsyncedDependencies, setUnsyncedDependencies] = useState<
-    RemoteSyncItem[] | null
-  >(null);
+  const unsyncedDependencies = isRemoteSyncUnsyncedDependenciesError(
+    updateError,
+  )
+    ? updateError.data.unsynced_dependencies
+    : null;
 
   const [sendToast] = useToast();
 
@@ -101,10 +104,7 @@ function LoadedSettingsForm({
     if (library != null || values.type === "read-only") {
       return library;
     }
-    const [createdLibrary] = toSyncableCollections([
-      await createLibrary().unwrap(),
-    ]);
-    return createdLibrary ?? null;
+    return createLibrary().unwrap();
   };
 
   const handleSubmit = async (values: SettingsFormValues) => {
@@ -113,15 +113,7 @@ function LoadedSettingsForm({
       collections,
       await getLibrary(values),
     );
-    setUnsyncedDependencies(null);
-    const { task_id } = await updateSettings(request)
-      .unwrap()
-      .catch((error: unknown) => {
-        if (isRemoteSyncUnsyncedDependenciesError(error)) {
-          setUnsyncedDependencies(error.data.unsynced_dependencies);
-        }
-        throw error;
-      });
+    const { task_id } = await updateSettings(request).unwrap();
     trackRemoteSyncSettingsChanged({ triggeredFrom });
     if (initialValues.url !== "" && values.branch !== initialValues.branch) {
       trackBranchSwitched({ triggeredFrom: "admin-settings" });
@@ -165,7 +157,7 @@ function LoadedSettingsForm({
           {unsyncedDependencies != null && (
             <UnsyncedDependenciesModal
               dependencies={unsyncedDependencies}
-              onClose={() => setUnsyncedDependencies(null)}
+              onClose={resetUpdate}
             />
           )}
         </>
