@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import type { QueryEditorDataPickerItem } from "metabase/querying/editor/types";
 import { Group, Icon, type SelectProps, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type {
+  DatabaseId,
   DatasetQuery,
   GroupTableAccessPolicyWrite,
   StructuredUserAttributes,
@@ -53,6 +55,26 @@ export const getSandboxQuerySource = (
 /** A query with a native stage under MBQL steps, or in a join, is shown compiled and is not edited. */
 export const isEditableSandboxQuery = (query: Lib.Query) =>
   !Lib.hasNativeStage(query) || Lib.stageCount(query) === 1;
+
+const getPickerItemDatabaseId = (item: QueryEditorDataPickerItem) => {
+  if (item.model === "database") {
+    return item.id;
+  }
+  if ("db_id" in item) {
+    return item.db_id;
+  }
+  if ("database_id" in item) {
+    return item.database_id;
+  }
+  return undefined;
+};
+
+export const isPickerItemOnOtherDatabase =
+  (databaseId: DatabaseId) =>
+  (item: QueryEditorDataPickerItem): boolean => {
+    const itemDatabaseId = getPickerItemDatabaseId(item);
+    return itemDatabaseId != null && itemDatabaseId !== databaseId;
+  };
 
 export const hasAnyRemapping = (remappings: AttributeRemappingsDraft) =>
   Object.keys(remappings).some((attribute) => attribute !== "");

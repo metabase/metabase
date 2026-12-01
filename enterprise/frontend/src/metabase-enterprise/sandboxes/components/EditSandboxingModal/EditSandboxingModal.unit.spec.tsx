@@ -21,6 +21,7 @@ import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
+  Database,
   DatabaseFeature,
   DatasetQuery,
   GroupTableAccessPolicy,
@@ -31,8 +32,10 @@ import {
   createMockCard,
   createMockCardQueryMetadata,
   createMockCollection,
+  createMockDatabase,
   createMockGroup,
   createMockGroupTableAccessPolicy,
+  createMockTable,
 } from "metabase-types/api/mocks";
 import {
   PEOPLE,
@@ -140,6 +143,26 @@ const PENDING_COPY_DRAFT: GroupTableAccessPolicyWrite = {
   attribute_remappings: {},
 };
 
+const OTHER_DATABASE_CARD = createMockCard({
+  id: 2,
+  name: "other database question",
+  collection_id: null,
+  database_id: SAMPLE_DB_ID + 1,
+});
+
+const OTHER_DATABASE = createMockDatabase({
+  id: SAMPLE_DB_ID + 1,
+  name: "Other database",
+  tables: [
+    createMockTable({
+      id: 1001,
+      db_id: SAMPLE_DB_ID + 1,
+      name: "ACCOUNTS",
+      display_name: "Accounts",
+    }),
+  ],
+});
+
 const ATTRIBUTE_ONLY_POLICY = createMockGroupTableAccessPolicy({
   id: 1,
   table_id: PEOPLE_ID,
@@ -159,6 +182,7 @@ interface SetupOpts {
   validationError?: string;
   compiledSql?: string;
   compileError?: string;
+  otherDatabases?: Database[];
 }
 
 const setup = async ({
@@ -169,11 +193,12 @@ const setup = async ({
   validationError,
   compiledSql = "",
   compileError,
+  otherDatabases = [],
 }: SetupOpts = {}) => {
   mockGetBoundingClientRect();
   const database = createSampleDatabase({ features: features });
 
-  setupDatabasesEndpoints([database]);
+  setupDatabasesEndpoints([database, ...otherDatabases]);
   setupCollectionsEndpoints({
     collections: [EDITABLE_ROOT_COLLECTION],
     rootCollection: EDITABLE_ROOT_COLLECTION,
@@ -203,7 +228,12 @@ const setup = async ({
 
   if (shouldMockQuestions) {
     fetchMock.get("path:/api/collection/root/items", {
-      data: [{ id: TEST_CARD.id, name: TEST_CARD.name, model: "card" }],
+      data: [TEST_CARD, OTHER_DATABASE_CARD].map((card) => ({
+        id: card.id,
+        name: card.name,
+        model: "card",
+        database_id: card.database_id,
+      })),
     });
     fetchMock.get("path:/api/collection/1/items", {
       data: [],
@@ -501,6 +531,34 @@ describe("EditSandboxingModal", () => {
       expect(getValidateBodies()).toEqual([
         { table_id: PEOPLE_ID, dataset_query: write.dataset_query },
       ]);
+    });
+
+    it("should not offer a table or question on another database as the notebook's data source", async () => {
+      await setup({
+        policy: QUERY_POLICY,
+        otherDatabases: [OTHER_DATABASE],
+        shouldMockQuestions: true,
+      });
+
+      const editor = await editQuery();
+      const dataStep = await within(editor).findByTestId("step-data-0-0");
+      await userEvent.click(await within(dataStep).findByText("People"));
+      const miniPicker = await screen.findByTestId("mini-picker");
+      await userEvent.click(
+        await within(miniPicker).findByText("Sample Database"),
+      );
+      const ourAnalytics = await within(miniPicker).findByText("Our analytics");
+      expect(
+        within(miniPicker).queryByText("Other database"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(ourAnalytics);
+      expect(
+        await within(miniPicker).findByText("sandbox question"),
+      ).toBeInTheDocument();
+      expect(
+        within(miniPicker).queryByText("other database question"),
+      ).not.toBeInTheDocument();
     });
 
     it("should show a query over a native stage as compiled SQL, and not offer to edit it", async () => {

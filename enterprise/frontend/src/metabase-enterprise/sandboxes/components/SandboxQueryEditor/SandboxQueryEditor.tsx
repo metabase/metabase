@@ -23,9 +23,18 @@ import {
 } from "metabase/ui";
 import type { AttributeRemappingsDraft } from "metabase-enterprise/sandboxes/types";
 import * as Lib from "metabase-lib";
-import type { DatasetQuery, Table, UserAttributeKey } from "metabase-types/api";
+import type {
+  DatabaseId,
+  DatasetQuery,
+  Table,
+  UserAttributeKey,
+} from "metabase-types/api";
 
-import { getSandboxQuerySource, hasAnyRemapping } from "../../utils";
+import {
+  getSandboxQuerySource,
+  hasAnyRemapping,
+  isPickerItemOnOtherDatabase,
+} from "../../utils";
 import {
   AttributeOptionsEmptyState,
   DataAttributeMappingEditor,
@@ -33,7 +42,7 @@ import {
 
 import S from "./SandboxQueryEditor.module.css";
 
-const UI_OPTIONS: QueryEditorUiOptions = {
+const getUiOptions = (databaseId: DatabaseId): QueryEditorUiOptions => ({
   cardType: "question",
   cardDisplay: "table",
   canChangeDatabase: false,
@@ -41,7 +50,9 @@ const UI_OPTIONS: QueryEditorUiOptions = {
   canRunViaHotkey: true,
   shouldShowLibrary: false,
   hideSnippets: true,
-};
+  shouldDisableDataPickerItem: isPickerItemOnOtherDatabase(databaseId),
+  shouldDisableDatabasePickerItem: ({ id }) => id !== databaseId,
+});
 
 export type SandboxQueryEditorProps = {
   query: DatasetQuery;
@@ -76,6 +87,10 @@ export function SandboxQueryEditor({
     [metadataProvider, query],
   );
   const questionSource = useMemo(() => getSandboxQuerySource(query), [query]);
+  const uiOptions = useMemo(
+    () => getUiOptions(policyTable.db_id),
+    [policyTable.db_id],
+  );
   const canEditRemappings =
     attributes.length > 0 || hasAnyRemapping(remappings);
 
@@ -123,7 +138,7 @@ export function SandboxQueryEditor({
               <QueryEditorWithParameters
                 query={libQuery}
                 uiState={uiState}
-                uiOptions={UI_OPTIONS}
+                uiOptions={uiOptions}
                 parametersAreUserVisible={false}
                 parametersCanBeRequired={false}
                 onChangeQuery={(newQuery) => setQuery(Lib.toJsQuery(newQuery))}
