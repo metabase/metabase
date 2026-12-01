@@ -537,7 +537,7 @@
                                       :entity_display_name entity_name
                                       :created_at          entity_created_at
                                       :details             details*
-                                      :can_write           (get can-write [entity_type entity_id] false)
+                                      :can_write_entity    (get can-write [entity_type entity_id] false)
                                       ;; additive flat kind; coalesce pre-migration rows
                                       :entity_kind         (or entity_kind card_type entity_type)
                                       ;; scan-time display name for the collection sort column (root rows

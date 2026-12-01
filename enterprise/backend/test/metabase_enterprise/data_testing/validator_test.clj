@@ -296,8 +296,8 @@
                       :replacements      replacements
                       :output-token      "{{output}}"
                       :default-schema    default-schema}]
-    (or (data-testing.test-util/refusal #(validator/validate driver args) :references :expectation)
-        (get (validator/validate driver args) "check"))))
+    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                       :references :expectation)))
 
 (deftest expectation-sql-reads-only-the-tables-the-test-stands-in-for-test
   (let [people {:schema "public" :name "people"}]
@@ -319,7 +319,7 @@
       (is (=? {:error-type  ::errors/unremapped-reference
                :references  ["analytics.people"]
                :expectation "check"
-               :message     "The SQL of expectation \"check\" reads table(s) this test does not stand in for: analytics.people. An expectation may only read the output of the query under test and its declared inputs."}
+               :message     "The SQL of expectation \"check\" reads table(s) this test does not stand in for: analytics.people. An expectation may only read the declared inputs of its test and, when the query under test has an output, that output."}
               (expectation-refusal :postgres "public" people "SELECT * FROM analytics.people"))))
     (testing "control: an input outside the default schema is not read by a bare name"
       (is (=? {:error-type ::errors/unremapped-reference
@@ -346,8 +346,8 @@
   (let [checked (fn [driver sql]
                   (driver/the-initialized-driver driver)
                   (let [args (assoc complete-test :expectations [{:type :empty :name "check" :sql sql}])]
-                    (or (data-testing.test-util/refusal #(validator/validate driver args) :form :expectation)
-                        (get (validator/validate driver args) "check"))))
+                    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                                       :form :expectation)))
         refused (fn [form]
                   {:error-type ::errors/ambiguous-comment :form form :expectation "check"})]
     (testing "control: on MySQL, a comment that MySQL reads as a comment too is not refused"

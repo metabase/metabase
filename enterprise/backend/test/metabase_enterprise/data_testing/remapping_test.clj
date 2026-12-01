@@ -231,9 +231,9 @@
              (keys (validate inputs expectations "SELECT PEOPLE.ID FROM (PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID)"))))
       (is (= ["none"]
              (keys (validate inputs expectations "SELECT P.ID FROM (PEOPLE P JOIN ORDERS O ON O.ID = P.ID)")))))
-    (testing "a qualifier that names no table or alias of the query is refused, and the refusal says where a table is replaced"
+    (testing "a qualifier that names no table or alias of the query is refused, and the refusal states the rule for a qualifier"
       (is (thrown-with-msg?
-           ExceptionInfo #"these reference\(s\) remain: CUSTOMERS\. The test replaces a table only where the query names it plainly in FROM or a JOIN\. Alias each such table and qualify its columns by the alias"
+           ExceptionInfo #"^The test could not point the query under test at test tables; these reference\(s\) remain: CUSTOMERS\. A column qualifier must name a table or alias that the query reads in FROM or a JOIN\. Give each table an alias and qualify its columns by the alias"
            (validate inputs expectations "SELECT CUSTOMERS.ID FROM PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID"))))))
 
 (deftest same-table-name-in-two-schemas-test

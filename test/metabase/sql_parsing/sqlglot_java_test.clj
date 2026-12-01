@@ -131,6 +131,21 @@
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
 
+(defn- python-word-set
+  "The words of the frozenset that `sql_tools.py` binds to `set-name`."
+  [set-name]
+  (let [source (slurp (io/resource "python-sources/sql_tools.py"))
+        [_ body] (re-find (re-pattern (str "(?s)\\n" set-name " = frozenset\\(\\s*\\{(.*?)\\}\\s*\\)")) source)]
+    (into #{} (map second) (re-seq #"\"([^\"]+)\"" (or body "")))))
+
+(deftest reserved-word-lists-match-python-test
+  (testing "each list of words to quote as a table alias holds the same words in the port as in sql_tools.py"
+    (doseq [[set-name words] {"_PG_RESERVED_WORDS"     @#'sqlglot-java.rewrite/pg-reserved-words
+                              "_DUCKDB_RESERVED_WORDS" @#'sqlglot-java.rewrite/duckdb-reserved-words}]
+      (testing set-name
+        (is (seq (python-word-set set-name)) "premise: the Python list is found")
+        (is (= (python-word-set set-name) words))))))
+
 (deftest ambiguous-comment-matches-graalpy-test
   (testing "both parsers find the same comment form in each ambiguous_comment case, or none"
     (let [graal (sql-parsing/parser :sqlglot)

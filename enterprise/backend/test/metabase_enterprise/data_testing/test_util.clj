@@ -30,8 +30,8 @@
     {:schema schema :name name}))
 
 (defn qualified
-  "`schema.name` for native SQL, or `name` alone when `schema` is blank (a MySQL table has none). With a `table-key`
-  alone, of that test-data table."
+  "`schema.name` for native SQL, or `name` alone when `schema` is blank (a MySQL table has none). With `table-key`
+  alone, the schema and name are those of that test-data table."
   ([table-key]
    (let [{:keys [schema name]} (table-ref table-key)]
      (qualified schema name)))
@@ -100,6 +100,14 @@
     (run-as-admin! :card
                    (t2/select-one :model/Card :id card-id)
                    (t2/select-one :model/CardTest :id test-id))))
+
+(defn refusal-or
+  "The refusal that `thunk` throws, as [[refusal]] gives it with `data-keys`, or, when `thunk` does not throw, what `f`
+  returns for the value of `thunk`. Calls `thunk` once."
+  [thunk f & data-keys]
+  (let [value (volatile! nil)]
+    (or (apply refusal #(vreset! value (thunk)) data-keys)
+        (f @value))))
 
 (defn people-rows-input
   "A rows input standing in for Postgres's `public.people`, declaring `column-names` as text, with no rows."

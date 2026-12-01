@@ -126,6 +126,7 @@ See the `backend-model-rules` skill.
 - [ ] No raw MBQL manipulation outside `lib`, `lib-be`, or `query-processor` modules
 - [ ] Uses Lib and MBQL 5, not legacy MBQL
 - [ ] No new call to `lib/->legacy-MBQL`, in source or tests: it is about to be removed
+- [ ] No additions or changes to the legacy MBQL schema (`metabase.legacy-mbql.schema`): new clauses, options and keys go in `lib.schema` only, and need not convert to legacy MBQL
 
 ### Database
 

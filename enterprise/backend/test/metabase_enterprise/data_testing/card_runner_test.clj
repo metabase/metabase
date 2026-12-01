@@ -425,8 +425,8 @@
   "The `:error-type`, `:form` and `:expectation` of the refusal of the run of `card`'s test, or the [[outcomes]] of
   the run when it is not refused."
   [card expectations]
-  (or (data-testing.test-util/refusal #(run-card-test! card [(venues-input)] expectations) :form :expectation)
-      (outcomes (run-card-test! card [(venues-input)] expectations))))
+  (data-testing.test-util/refusal-or #(run-card-test! card [(venues-input)] expectations) outcomes
+                                     :form :expectation))
 
 (defn- refused-for
   "The refusal of SQL that holds the comment form `form`, in the SQL of the expectation named `expectation-name` when
