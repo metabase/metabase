@@ -439,7 +439,7 @@ jobs:
         if: >-
           ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
           && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
-        run: ./bin/bb bin/cljfmt-ci/test_check.clj
+        run: ./bin/bb -m mage.cljfmt-check-integration
 
   be-tests-result:
     needs:

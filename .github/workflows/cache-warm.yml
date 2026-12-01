@@ -145,7 +145,6 @@ jobs:
           # These commands use nested tools.deps projects; resolving the same alias from the
           # repository root does not warm their dependencies.
           nested_combos=(
-            "bin/cljfmt-ci|"                # backend.yml (cljfmt)
             "bin/lint-migrations-file|:test" # project migration checks
             "bin/load-namespaces|:test"      # build-scripts.yml
           )
@@ -157,8 +156,8 @@ jobs:
             echo "::endgroup::"
           done
 
-          echo "::group::./bin/mage"
-          ./bin/mage
+          echo "::group::./bin/mage -cljfmt-prepare"
+          ./bin/mage -cljfmt-prepare
           echo "::endgroup::"
 
       - name: Save M2 cache
