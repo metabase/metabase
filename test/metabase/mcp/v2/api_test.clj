@@ -642,6 +642,7 @@
    v2.tu/all-scopes
    (fn [auth]
      (testing "clients known to read standard schemas are sent only the required arguments"
+       ;; Cursor initializes as "cursor-vscode": its own name wins over the VS Code it is built on
        (doseq [client-name ["mcs" "claude-code" "codex-mcp-client" "cursor-vscode" "Zed"]]
          (testing client-name
            (is (=? {:required   ["id"]
