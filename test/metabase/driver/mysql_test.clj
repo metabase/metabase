@@ -749,6 +749,28 @@
                        (qp/process-query)
                        (mt/rows))))))))))
 
+(tx/defdataset json-datetime-test
+  [["json_datetime_test"
+    [{:field-name "data", :base-type :type/JSON}]
+    [["{\"created_at\": \"2025-05-19T10:00:00.250Z\"}"]
+     ["{\"created_at\": \"2025-05-20 11:30:00\"}"]]]])
+
+(deftest json-unfolding-returns-datetime-values-test
+  (testing "JSON unfolding parses nested datetime strings in every format sync types as a datetime (#58869)"
+    (mt/test-driver :mysql
+      (when-not (mysql/mariadb? (mt/db))
+        (mt/dataset json-datetime-test
+          (let [mp         (mt/metadata-provider)
+                table      (lib.metadata/table mp (mt/id :json_datetime_test))
+                created-at (lib.metadata/field mp (mt/id :json_datetime_test "data → created_at"))]
+            (is (= [["2025-05-19T10:00:00.25Z"]
+                    ["2025-05-20T11:30:00Z"]]
+                   (-> (lib/query mp table)
+                       (lib/with-fields [created-at])
+                       (lib/order-by created-at)
+                       qp/process-query
+                       mt/rows)))))))))
+
 ;; MariaDB doesn't have support for explicit JSON columns, it does it in a more SQL Server-ish way
 ;; where LONGTEXT columns are the actual JSON columns and there's JSON functions that just work on them,
 ;; construed as text.
