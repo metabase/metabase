@@ -60,8 +60,23 @@ function getPartRow(
 }
 
 /**
+ * The timeline row beside a block that follows `previous` and has no row of
+ * its own, as the fork boundary: no marker and no time. The line passes it
+ * when it joins `previous` to a later marker.
+ */
+export function getTimelinePassRow(previous: TimelineRow): TimelineRow {
+  return {
+    kind: null,
+    time: null,
+    hasLineAbove: previous.hasLineBelow,
+    hasLineBelow: previous.hasLineBelow,
+  };
+}
+
+/**
  * The timeline rows of the displayed `messages`, by `getTimelineRowKey`. The
- * times come from `conversation`: a user message has its `created_at`, a tool
+ * times come from `conversation`: a user message has its `created_at` (none
+ * when a fork copied it), a tool
  * call the submit time of its timing record, and a reply text the submit time
  * of the next tool call of the same reply, or the end of the reply when no
  * tool call follows.

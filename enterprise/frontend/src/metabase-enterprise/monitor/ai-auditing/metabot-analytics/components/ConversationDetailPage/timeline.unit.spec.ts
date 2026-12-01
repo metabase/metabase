@@ -10,7 +10,11 @@ import type {
   ToolCallTiming,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 
-import { getTimelineRowKey, getTimelineRows } from "./timeline";
+import {
+  getTimelinePassRow,
+  getTimelineRowKey,
+  getTimelineRows,
+} from "./timeline";
 
 const USER_TIME = "2026-01-01T00:00:00Z";
 const FIRST_CALL_TIME = "2026-01-01T00:00:05Z";
@@ -226,5 +230,32 @@ describe("getTimelineRows", () => {
 
     expect(rows.has(getTimelineRowKey("a0", "old"))).toBe(false);
     expect(rows.has(getTimelineRowKey("a1", "new"))).toBe(true);
+  });
+});
+
+describe("getTimelinePassRow", () => {
+  it("passes the line through when the row before it has a line below", () => {
+    const reply = message("a1", { parts: [text("t")] });
+    const next = message("u2", { role: "user" });
+    const { getRow } = setup({ messages: [user, reply, next] });
+
+    expect(getTimelinePassRow(getRow("a1")!)).toEqual({
+      kind: null,
+      time: null,
+      hasLineAbove: true,
+      hasLineBelow: true,
+    });
+  });
+
+  it("has no line after the last marker", () => {
+    const reply = message("a1", { parts: [text("t")] });
+    const { getRow } = setup({ messages: [user, reply] });
+
+    expect(getTimelinePassRow(getRow("a1")!)).toEqual({
+      kind: null,
+      time: null,
+      hasLineAbove: false,
+      hasLineBelow: false,
+    });
   });
 });

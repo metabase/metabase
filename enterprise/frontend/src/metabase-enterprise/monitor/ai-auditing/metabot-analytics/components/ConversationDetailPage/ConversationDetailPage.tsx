@@ -69,6 +69,7 @@ import { ForkBoundary } from "./ForkBoundary";
 import { ToolCallDetailsSidebar } from "./ToolCallDetailsSidebar";
 import {
   type TimelineRow,
+  getTimelinePassRow,
   getTimelineRowKey,
   getTimelineRows,
 } from "./timeline";
@@ -283,13 +284,25 @@ export function ConversationDetailPage() {
                     const timing = toolCallTimingByCallId.get(part.id);
                     return timing && <ToolCallRowTiming timing={timing} />;
                   }}
-                  renderAfterMessage={(message) =>
-                    message === forkBoundaryMessage && (
-                      <Box className={TimelineS.content}>
-                        <ForkBoundary href={forkBoundaryHref} />
-                      </Box>
-                    )
-                  }
+                  renderAfterMessage={(message) => {
+                    if (message !== forkBoundaryMessage) {
+                      return null;
+                    }
+                    // The last row of the message, the one before the boundary.
+                    const lastRow = timelineRows.get(
+                      getTimelineRowKey(message.id),
+                    );
+                    return (
+                      <>
+                        {lastRow && (
+                          <TimelineEntry row={getTimelinePassRow(lastRow)} />
+                        )}
+                        <Box className={TimelineS.content}>
+                          <ForkBoundary href={forkBoundaryHref} />
+                        </Box>
+                      </>
+                    );
+                  }}
                 />
               </Card>
             </Stack>
