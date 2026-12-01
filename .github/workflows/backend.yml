@@ -287,7 +287,7 @@ jobs:
         # first attempt. Otherwise run exactly as before. Quote the file so the
         # whole `[ns/var ...]` vector reaches clojure -X as a single argument.
         #
-        # hawk exits 0 when every test passed and 1 when some failed. Any other code means the run
+        # Hawk exits 0 when every test passed and 1 when some failed. Any other code means the run
         # stopped before the end (killed by a signal, or crashed), and only the namespaces that
         # finished have JUnit, so `incomplete` tells the steps below not to read the failures as
         # the whole result.

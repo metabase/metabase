@@ -168,11 +168,11 @@ runs:
       # still record results. GNU timeout signals the whole process group, so the JVM
       # gets the TERM too.
       #
-      # hawk exits 0 when every test passed and 1 when some failed. Any other code means the
+      # Hawk exits 0 when every test passed and 1 when some failed. Any other code means the
       # run stopped before the end: at the deadline (124, or 137 for the KILL that follows
       # it), killed by a signal (128 + its number), or crashed. Only the namespaces that
       # finished have JUnit then, so `incomplete` tells the steps below not to read the
-      # failures as the whole result. An uncaught exception also exits 1, and hawk gives no
+      # failures as the whole result. An uncaught exception also exits 1, and Hawk gives no
       # other sign that a run finished.
       run: |
         run_tests() {
@@ -190,13 +190,12 @@ runs:
             timeout --signal=TERM --kill-after=60 "$remaining" "$@" || rc=$?
           fi
           if [ "$rc" -gt 1 ]; then
-            if [ -z "$TEST_DEADLINE_EPOCH" ]; then
-              echo "::error::The tests exited with code $rc before finishing. Re-run this job to run the full suite again."
-            elif [ "$(date +%s)" -ge "$TEST_DEADLINE_EPOCH" ]; then
-              echo "::error::The tests reached the deadline before the job's timeout and were stopped. Re-run this job to run the tests that have not passed yet."
-            else
-              echo "::error::The tests exited with code $rc before finishing. Re-run this job to run the tests that have not passed yet."
+            local what="exited with code $rc before finishing" rerun="the full suite again"
+            if [ -n "$TEST_DEADLINE_EPOCH" ]; then
+              rerun="the tests that have not passed yet"
+              [ "$(date +%s)" -lt "$TEST_DEADLINE_EPOCH" ] || what="reached the deadline before the job's timeout and were stopped"
             fi
+            echo "::error::The tests $what. Re-run this job to run $rerun."
             echo "incomplete=true" >> "$GITHUB_OUTPUT"
           fi
           return "$rc"
@@ -286,15 +285,13 @@ runs:
       # can't leave the previous attempt's file to be uploaded as this one's.
       run: |
         rm -f target/failed-tests
-        if [ "${{ steps.run-test.outputs.incomplete }}" = "true" ]; then
-          if [ -n "$TEST_DEADLINE_EPOCH" ]; then
-            bun release/ci-conductor/src/collect-passed-backend.ts
-          else
-            rm -f target/passed-tests
-          fi
+        if [ "${{ steps.run-test.outputs.incomplete }}" = "true" ] && [ -n "$TEST_DEADLINE_EPOCH" ]; then
+          bun release/ci-conductor/src/collect-passed-backend.ts
         else
           rm -f target/passed-tests
-          bun release/ci-conductor/src/collect-failed-backend.ts
+          if [ "${{ steps.run-test.outputs.incomplete }}" != "true" ]; then
+            bun release/ci-conductor/src/collect-failed-backend.ts
+          fi
         fi
 
     - name: Upload tests for rerun
