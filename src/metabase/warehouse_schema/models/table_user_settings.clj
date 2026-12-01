@@ -55,17 +55,11 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
-;; The flags are inferred in the model's hooks, which take no arguments, so an import tells them through this var.
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:private ^:dynamic *importing?*
-  "Whether the write is an import's, whose rows state every flag: a flag they leave out is unchanged, not set."
-  false)
-
 (defn- with-set-flags
-  "Set the `_set` flag of every flagged column in `effective`, unless `explicit` sets the flag itself or the write is
-  an import's."
+  "Set the `_set` flag of every flagged column in `effective`.
+  It leaves a flag `explicit` sets itself, and every flag of an import's write, as they are."
   [settings effective explicit]
-  (if *importing?*
+  (if user-settings-writes/*importing?*
     settings
     (reduce-kv (fn [m column flag]
                  (cond-> m
@@ -421,8 +415,8 @@
                          :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
-   :insert!             #(binding [*importing?* true] (create-table-user-settings! %))
-   :update!             #(binding [*importing?* true] (update-table-user-settings! %) %)
+   :insert!             (user-settings-writes/as-import create-table-user-settings!)
+   :update!             (user-settings-writes/as-import #(do (update-table-user-settings! %) %))
    :delete!             delete-table-user-settings!
    :after-load          after-load
    :loaded-entities     loaded-entities

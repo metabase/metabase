@@ -43,17 +43,11 @@
   (derive :hook/worktree-id)
   (derive :hook/timestamped?))
 
-;; The flags are inferred in the model's hooks, which take no arguments, so an import tells them through this var.
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:private ^:dynamic *importing?*
-  "Whether the write is an import's, whose rows state every flag: a flag they leave out is unchanged, not set."
-  false)
-
 (defn- with-set-flags
-  "Set the `_set` flag of every flagged column `effective` writes, unless `effective` sets the flag itself or the write
-  is an import's."
+  "Set the `_set` flag of every flagged column `effective` writes.
+  It leaves a flag `effective` sets itself, and every flag of an import's write, as they are."
   [settings effective]
-  (if *importing?*
+  (if user-settings-writes/*importing?*
     settings
     (reduce-kv (fn [m column flag]
                  (cond-> m
@@ -403,8 +397,8 @@
    :transform     {:fk_target_field_id serialization/field-transform
                    :field_id           serialization/field-transform}
    :storage-paths warehouse-schema.serialization/field-user-settings-storage-paths
-   :insert!       #(binding [*importing?* true] (create-field-user-settings! %))
-   :update!       #(binding [*importing?* true] (update-field-user-settings! %) %)
+   :insert!       (user-settings-writes/as-import create-field-user-settings!)
+   :update!       (user-settings-writes/as-import #(do (update-field-user-settings! %) %))
    :delete!       delete-field-user-settings!
    :rows-by-refs  serialization/field-user-settings-rows-by-refs})
 
