@@ -91,7 +91,6 @@ describe("exportToPdf", () => {
       }),
     );
     const store = getSdkStore();
-    // The SDK has asked for the settings, and the response hasn't arrived yet.
     const settingsRequest = store.dispatch(refetchSiteSettings());
 
     await exportToPdf(store)({ element, fileName: "report.pdf" });

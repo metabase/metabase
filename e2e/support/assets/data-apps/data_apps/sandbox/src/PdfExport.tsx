@@ -3,7 +3,6 @@ import { useRef, useState } from "react";
 
 import { describeError } from "./utils";
 
-// The e2e spec waits for a download with this name.
 const PDF_EXPORT_FILE_NAME = "sandbox-report.pdf";
 
 export function PdfExport() {
