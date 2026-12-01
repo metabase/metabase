@@ -1,5 +1,5 @@
 import { DndContext } from "@dnd-kit/core";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
@@ -56,8 +56,35 @@ function translateSections(
   }));
 }
 
-function getFieldWellId(field: SummaryField): SummaryWellId {
-  return field.kind === "column" ? "columns" : "values";
+/**
+ * The well for a field that is clicked in the field list. In pivot mode, a column goes to the
+ * focused dimension well. When no dimension well has the focus, it goes to the first empty
+ * dimension well, or to `columns` when both have items.
+ */
+function getTargetFieldWellId(
+  field: SummaryField,
+  {
+    isPivotMode,
+    focusedWellId,
+    hasColumnItems,
+    hasRowItems,
+  }: {
+    isPivotMode: boolean;
+    focusedWellId: SummaryWellId | null;
+    hasColumnItems: boolean;
+    hasRowItems: boolean;
+  },
+): SummaryWellId {
+  if (field.kind !== "column") {
+    return "values";
+  }
+  if (!isPivotMode) {
+    return "columns";
+  }
+  if (focusedWellId === "columns" || focusedWellId === "rows") {
+    return focusedWellId;
+  }
+  return hasColumnItems && !hasRowItems ? "rows" : "columns";
 }
 
 type SummarySidebarProps = Omit<UpdateQueryHookProps, "onQueryChange"> & {
@@ -181,8 +208,17 @@ export function SummarySidebar({
   ) =>
     handleFieldAdd(addField(query, stageIndex, wellId, field), wellId, detail);
 
+  const focusedWellIdRef = useRef<SummaryWellId | null>(null);
+  const getFieldListWellId = (field: SummaryField) =>
+    getTargetFieldWellId(field, {
+      isPivotMode,
+      focusedWellId: focusedWellIdRef.current,
+      hasColumnItems: columnItems.length > 0,
+      hasRowItems: rowItems.length > 0,
+    });
+
   const handleFieldSelect = (field: SummaryField) => {
-    const wellId = getFieldWellId(field);
+    const wellId = getFieldListWellId(field);
     const nextQuery = replaceWellWithField(
       query,
       stageIndex,
@@ -241,6 +277,9 @@ export function SummarySidebar({
             onPivotToggle={togglePivotMode}
             onPick={(wellId, field) => handleAdd(wellId, field, "typeahead")}
             onChange={handleQueryChange}
+            onFocusedWellChange={(wellId) => {
+              focusedWellIdRef.current = wellId;
+            }}
           />
           <Flex
             className={S.wellsFooter}
@@ -282,7 +321,11 @@ export function SummarySidebar({
             sections={sections}
             onSelect={handleFieldSelect}
             onAdd={(field) =>
-              handleAdd(getFieldWellId(field), field, "field_list_alt_click")
+              handleAdd(
+                getFieldListWellId(field),
+                field,
+                "field_list_alt_click",
+              )
             }
           />
         </Box>
