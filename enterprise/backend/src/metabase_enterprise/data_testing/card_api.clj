@@ -111,7 +111,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a card test. Needs read access to the test, permission to run its card's query, and unrestricted view-data
-  permission on every table of the database of that query, with no row and column security there.
+  permission on every table of the database of that query, with no row and column security or connection
+  impersonation there.
 
   A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.
@@ -121,8 +122,8 @@
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
   Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is
-  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.
+  `:error-code` naming which refusal it was; a missing test (404), missing read or run permission (403) or missing
+  feature (402) carries none.
 
   A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose
   query cannot be compiled."

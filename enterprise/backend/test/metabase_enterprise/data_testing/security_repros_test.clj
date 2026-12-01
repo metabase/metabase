@@ -173,10 +173,10 @@
                                                                             "RESET ROLE; SELECT * FROM {{output}} WHERE 1 = 0")))]
                  (is (= "card-test.impersonated-user" (:error-code result)) (pr-str result))
                  (is (= [] sent))))
-             (testing "rasta cannot run a data test that an admin saved, and nothing reaches the warehouse"
+             (testing "rasta may not run a data test that an admin saved, and nothing reaches the warehouse"
                (let [{:keys [result sent roles]}
                      (with-recorder! #(mt/user-http-request :rasta :post 403 (str "ee/card-test/" test-id "/run")))]
-                 (is (= "card-test.impersonated-user" (:error-code result)) (pr-str result))
+                 (is (= "You don't have permissions to do that." result))
                  (is (= [] sent))
                  (is (= [] roles))))
              (testing "a user who is not impersonated on the Database saves and runs a data test"
@@ -296,7 +296,11 @@
                        (testing (str (u/upper-case-en (name method)) " " path)
                          (testing "rasta is refused, and nothing reaches the warehouse"
                            (let [{:keys [result sent roles]} (request! model :rasta method path body)]
-                             (is (= (str prefix ".impersonated-user") (:error-code result)) (pr-str result))
+                             ;; The run endpoint refuses in its permission check, before the run starts; a save or
+                             ;; an update refuses with the typed refusal.
+                             (if (str/ends-with? path "/run")
+                               (is (= "You don't have permissions to do that." result))
+                               (is (= (str prefix ".impersonated-user") (:error-code result)) (pr-str result)))
                              (is (= [] sent))
                              (is (= [] roles))))
                          (testing "control: an admin's same request succeeds"
@@ -336,13 +340,12 @@
                  (mt/user-http-request :crowberto :put 200 path {:expectations [(assoc output-expectation :name "changed")]})
                  (data-testing.test-util/add-members! suite-id [[:card eid]])
                  (mt/with-data-analyst-role! (mt/user->id :rasta)
-                   (testing "a suite run by rasta refuses the member as its own run endpoint does, and nothing reaches the warehouse"
+                   (testing "a suite run by rasta finds the member forbidden, with no error, and nothing reaches the warehouse"
                      (let [{:keys [result sent roles]}
                            (with-recorder! #(mt/user-http-request :rasta :post 200 (str "ee/test-suite/" suite-id "/run")))]
-                       (is (=? {:status  "failed"
-                                :members [{:status "refused" :error {:error_code "card-test.impersonated-user"}}]}
-                               result)
-                           (pr-str result))
+                       (is (= ["forbidden"] (map :status (:members result))) (pr-str result))
+                       (is (= "failed" (:status result)))
+                       (is (not-any? :error (:members result)) (pr-str result))
                        (is (= [] sent))
                        (is (= [] roles))
                        (is (zero? (t2/count :model/DataTestRun :test_type "card" :test_id test-id)))))
@@ -365,9 +368,9 @@
                    (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)
                    (t2/delete! :model/CardTest :id test-id)))))))))))
 
-(defn- seen-by
+(defn- seen-by!
   "What `user` gets, with the warehouse replaced by a recorder: whether they may run each of `tests`, `[model id]`
-  pairs, as its `:can_query` answers; the HTTP status and body of each of `run-paths`, and whether the run sent
+  pairs, as their `:can_query` answers; the HTTP status and body of each of `run-paths`, and whether the run sent
   anything; the status and error of each member of a run of the suite `suite-id`, and whether it sent anything; and the
   error of each member of the suite's history entry for the run `history-run-id`."
   [user tests run-paths suite-id history-run-id]
@@ -437,7 +440,7 @@
                       ;; a message.
                       history-run (:id (:result (with-recorder! #(mt/user-http-request :crowberto :post 200
                                                                                        (str "ee/test-suite/" suite-id "/run")))))
-                      seen-by     #(seen-by % tests run-paths suite-id history-run)
+                      observe!    #(seen-by! % tests run-paths suite-id history-run)
                       may-run     {:may-run [true true true]
                                    :runs    (repeat 3 {:status 200 :body {:status "passed"} :sent? true})
                                    :suite   {:members [{:status "passed"} {:status "passed"} {:status "passed"}
@@ -446,7 +449,7 @@
                                    :history [nil nil nil {:error_code "card-test.missing-inputs"}]}]
                   (try
                     (testing "premise: the admin's suite run refused the last member with a message"
-                      (is (=? [nil nil nil {:message string?}] (:history (seen-by :crowberto)))))
+                      (is (=? [nil nil nil {:message string?}] (:history (observe! :crowberto)))))
                     (testing "rasta, with unrestricted view-data and native queries on the Database and no impersonation, may run the tests"
                       (mt/with-no-data-perms-for-all-users!
                         (mt/with-group-for-user [group :rasta]
@@ -454,20 +457,20 @@
                                                                     :perms/create-queries :query-builder-and-native
                                                                     :perms/transforms     :yes}
                             (mt/with-data-analyst-role! (mt/user->id :rasta)
-                              (is (=? may-run (seen-by :rasta))))))))
+                              (is (=? may-run (observe! :rasta))))))))
                     (testing "rasta, impersonated on another Database, may run the tests"
                       (impersonation.util-test/with-impersonations! {:impersonations [{:db-id other-db-id :attribute "role_attr"}]
                                                                      :attributes     {"role_attr" "limited_role"}}
                         (perms/set-database-permission! &group db-id :perms/transforms :yes)
                         (mt/with-data-analyst-role! (mt/user->id :rasta)
-                          (is (=? may-run (seen-by :rasta))))))
+                          (is (=? may-run (observe! :rasta))))))
                     (testing "rasta, impersonated on the Database"
                       (impersonation.util-test/with-impersonations! {:impersonations [{:db-id db-id :attribute "role_attr"}]
                                                                      :attributes     {"role_attr" "limited_role"}}
                         (perms/set-database-permission! &group db-id :perms/transforms :yes)
                         (mt/with-data-analyst-role! (mt/user->id :rasta)
                           (let [runs-before (t2/count :model/DataTestRun)
-                                seen        (seen-by :rasta)]
+                                seen        (observe! :rasta)]
                             (testing "may run none of the tests"
                               (is (= [false false false] (:may-run seen))))
                             (testing "is refused each run with the 403 of missing run permission, and nothing reaches the warehouse"
@@ -480,7 +483,7 @@
                               (is (= [nil nil nil nil] (:history seen))))
                             (is (= runs-before (t2/count :model/DataTestRun)) "no run is recorded")
                             (testing "control: an admin may run the tests, and reads the history's error"
-                              (is (=? may-run (seen-by :crowberto))))))))
+                              (is (=? may-run (observe! :crowberto))))))))
                     (finally
                       (t2/delete! :model/DataTestRun :test_id [:in [card-test-id refused-id segment-test-id
                                                                     transform-test-id]])))))))))))))
