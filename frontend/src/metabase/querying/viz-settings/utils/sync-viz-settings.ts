@@ -87,6 +87,7 @@ export function syncVizSettings(
   );
   nextSettings = syncColumnSettings(nextSettings, matchedColumns, oldColumns);
   nextSettings = syncGraphMetrics(nextSettings, matchedColumns, oldColumns);
+  nextSettings = syncColumnFormatting(nextSettings, matchedColumns, oldColumns);
   // The summary sidebar already accounts for renamed columns when it prepares the pivot split.
   nextSettings = syncPivotColumnSplit(nextSettings, newColumns, oldColumns);
   nextSettings = syncPivotCollapsedRows(nextSettings, newColumns, oldColumns);
@@ -294,6 +295,32 @@ function syncGraphMetrics(
       oldColumns,
       shouldCreateSetting: (column) => column.isAggregation,
     }),
+  };
+}
+
+/** Renames the columns of the conditional formatting rules. A removed column stays in its rule. */
+function syncColumnFormatting(
+  settings: VisualizationSettings,
+  newColumns: ColumnInfo[],
+  oldColumns: ColumnInfo[],
+): VisualizationSettings {
+  const rules = settings["table.column_formatting"];
+  if (!rules) {
+    return settings;
+  }
+
+  const newNameByKey = new Map(
+    newColumns.map((column) => [column.key, column.name]),
+  );
+  const newNameByOldName = new Map(
+    oldColumns.map((column) => [column.name, newNameByKey.get(column.key)]),
+  );
+  return {
+    ...settings,
+    "table.column_formatting": rules.map((rule) => ({
+      ...rule,
+      columns: rule.columns.map((name) => newNameByOldName.get(name) ?? name),
+    })),
   };
 }
 

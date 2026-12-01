@@ -598,6 +598,16 @@ describe("syncVizSettingsWithQuery", () => {
             { name: "Sum(Total * 5)", enabled: true },
           ],
           "graph.metrics": ["Sum(Total * 6)", "Sum(Total * 5)"],
+          "table.column_formatting": [
+            {
+              columns: ["Sum(Total * 5)"],
+              type: "single",
+              operator: ">",
+              value: 1000000,
+              color: "#509EE3",
+              highlight_row: false,
+            },
+          ],
           column_settings: {
             '["name","Sum(Total * 5)"]': { number_style: "currency" },
             '["name","Sum(Total * 6)"]': { decimals: 3 },
@@ -623,6 +633,9 @@ describe("syncVizSettingsWithQuery", () => {
           '["name","Sum(Total * 6)"]': { number_style: "currency" },
           '["name","Sum(Total * 6)_2"]': { decimals: 3 },
         });
+        expect(newSettings["table.column_formatting"]).toMatchObject([
+          { columns: ["Sum(Total * 6)"] },
+        ]);
       },
     );
   });
