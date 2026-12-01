@@ -425,26 +425,21 @@ jobs:
           fetch-depth: ${{ needs.gate.outputs.diff-base != '' && '0' || '2' }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
-      # Run the launcher tests only when formatting inputs or CI tooling change, not on source-only PRs.
-      - name: Set up Babashka for launcher tests
-        if: &test-cljfmt-launcher >-
-          ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
-          && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
-        uses: turtlequeue/setup-babashka@d78ec6570aea3b614bc695cafcceb82eb45c2af9 # v1.8.0
-        with:
-          babashka-version: 1.12.212
-      - name: Test cljfmt CI launcher
-        if: *test-cljfmt-launcher
-        run: bb bin/cljfmt-ci/test_check.clj
       - name: Run cljfmt
         env:
           DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
           CHECK_CHANGED: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
         run: |
           if [[ "$CHECK_CHANGED" == true ]]; then
-            exec bash bin/cljfmt-ci/check --pr "$DIFF_BASE"
+            exec ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
           fi
-          exec bash bin/cljfmt-ci/check
+          exec ./bin/mage cljfmt check
+      # Reuse Mage's Babashka to test the launcher on formatter tooling changes.
+      - name: Test cljfmt CI launcher
+        if: >-
+          ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
+          && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
+        run: ./bin/bb bin/cljfmt-ci/test_check.clj
 
   be-tests-result:
     needs:

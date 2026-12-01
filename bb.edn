@@ -38,6 +38,22 @@
                  [:enum {:name "shell-type"} "bash" "zsh" "fish"]]]
    :task (task! (alias/instructions parsed))}
 
+  cljfmt
+  {:group "Format & lint"
+   :doc "Check Clojure formatting on the JVM. Requires Java and the Clojure CLI."
+   :examples [["./bin/mage cljfmt check" "Check all files in cljfmt scope"]
+              ["./bin/mage cljfmt check --pr --diff-base SHA" "Check committed PR changes, with a full-scan fallback"]]
+   :arg-schema [:tuple [:enum {:name "mode"} "check"]]
+   :options [[nil "--pr" "Check changes against the merge commit's first parent by default"]
+             [nil "--diff-base REF" "Override the base for --pr"]]
+   :requires [[mage.util :as u]]
+   :task (task! (let [{:keys [pr diff-base]} (:options parsed)
+                      args (cond-> ["bash" "bin/cljfmt-ci/check"]
+                             pr (conj "--pr" (or diff-base "")))
+                      {:keys [exit]} (apply shell {:continue true} args)]
+                  (when-not (zero? exit)
+                    (u/exit exit))))}
+
   cljfmt-staged
   {:group "Format & lint"
    :doc "Runs cljfmt on staged files"

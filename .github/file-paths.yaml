@@ -189,6 +189,8 @@ cljfmt_config:
   - "bb.edn"
   - "**/.gitattributes"
   - "bin/cljfmt-ci/**"
+  - "bin/mage"
+  - "bin/mage.bb"
   - ".github/workflows/backend.yml"
 
 # Project checks have narrower triggers than the backend matrix.

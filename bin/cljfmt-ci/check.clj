@@ -24,7 +24,7 @@
 
 (defn- formatter-input? [path]
   (or (contains? #{".cljfmt.edn" "cljfmt.edn" ".cljfmt.clj" "cljfmt.clj"
-                   "bb.edn" ".gitattributes" ".github/workflows/backend.yml"} path)
+                   "bb.edn" "bin/mage" "bin/mage.bb" ".gitattributes" ".github/workflows/backend.yml"} path)
       (str/ends-with? path "/.gitattributes")
       (str/starts-with? path "bin/cljfmt-ci/")))
 

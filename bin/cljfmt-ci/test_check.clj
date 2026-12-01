@@ -7,6 +7,14 @@
 
 (def launcher (str (fs/path (fs/parent (fs/absolutize *file*)) "check")))
 
+(deftest mage-check-from-outside-the-checkout
+  (fs/with-temp-dir [dir {}]
+    (let [mage (str (fs/path (fs/parent (fs/parent launcher)) "mage"))
+          {:keys [exit out]} (process/shell {:dir dir :out :string :err :out :continue true}
+                                            mage "cljfmt" "check" "--pr" "--diff-base" "HEAD")]
+      (is (zero? exit) out)
+      (is (str/includes? out "No changed files in cljfmt scope") out))))
+
 (deftest full-and-changed-checks
   (fs/with-temp-dir [root {}]
     (letfn [(path [name] (fs/path root name))
