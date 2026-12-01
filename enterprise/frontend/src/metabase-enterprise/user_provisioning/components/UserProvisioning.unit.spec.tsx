@@ -184,14 +184,9 @@ describe("SCIM User Provisioning Settings", () => {
       value: finalValue,
     });
     expect(settingsStore["scim-enabled"]).toBe(finalValue);
-    const finalToggle = within(getScimSetting()).getByLabelText(
-      finalValue ? "Enabled" : "Disabled",
-    );
-    if (finalValue) {
-      expect(finalToggle).toBeChecked();
-    } else {
-      expect(finalToggle).not.toBeChecked();
-    }
+    expect(
+      within(getScimSetting()).getByRole("switch", { checked: finalValue }),
+    ).toHaveAccessibleName(finalValue ? "Enabled" : "Disabled");
   });
 
   it("should show admin notification toggle if SSO is enabled", async () => {
