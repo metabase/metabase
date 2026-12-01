@@ -79,9 +79,10 @@ export const ParameterWidget = ({
   const isEmptyValue = parameter.value == null || parameter.value === "";
   const fieldHasValueOrFocus = !isEmptyValue || isFocused;
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    const element = ref.current;
+    const element = buttonRef.current ?? ref.current;
     if (!wasEditingParameter && isEditingParameter && element) {
       if (!isInViewport(element)) {
         element.scrollIntoView({ block: "center" });
@@ -113,6 +114,9 @@ export const ParameterWidget = ({
         role="listitem"
       >
         <Flex
+          component="button"
+          type="button"
+          aria-pressed={isEditingParameter}
           align="center"
           miw="120px"
           p="sm"
@@ -124,7 +128,7 @@ export const ParameterWidget = ({
             setEditingParameter?.(isEditingParameter ? null : parameter.id)
           }
           data-testid={hasTestId ? "editing-parameter-widget" : undefined}
-          ref={ref}
+          ref={buttonRef}
         >
           <Box mx="xxs">{parameter.name}</Box>
           <Box ml="auto" onClick={(e) => e.stopPropagation()}>

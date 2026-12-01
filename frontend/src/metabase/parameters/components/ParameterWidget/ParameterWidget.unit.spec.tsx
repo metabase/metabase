@@ -98,4 +98,27 @@ describe("ParameterWidget", () => {
     });
     expect(setValue).not.toHaveBeenCalled();
   });
+
+  it("should toggle editing filter from keyboard in edit mode", async () => {
+    const parameter = createMockParameter({ id: "1fe8ce3", name: "Category" });
+    const setEditingParameter = jest.fn();
+
+    renderWithProviders(
+      <ParameterWidget
+        parameter={parameter}
+        isEditing
+        editingParameter={null}
+        setEditingParameter={setEditingParameter}
+      />,
+    );
+
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Category" })).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(setEditingParameter).toHaveBeenLastCalledWith("1fe8ce3");
+
+    await userEvent.keyboard(" ");
+    expect(setEditingParameter).toHaveBeenCalledTimes(2);
+  });
 });
