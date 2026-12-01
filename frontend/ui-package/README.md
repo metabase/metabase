@@ -1,26 +1,26 @@
 # @metabase/ui
 
-Metabase's UI components, theme, colors and icons, built from [`frontend/src/metabase/ui`](../src/metabase/ui). For Metabase's own products only. Licensed under AGPL-3.0-or-later. The full license text is included in `LICENSE.txt`.
+Metabase's React components, theme, colors, and icons, built on Mantine. Intended for Metabase's own products. Other uses aren't supported.
 
-## Install
+[Source](https://github.com/metabase/metabase/tree/master/frontend/src/metabase/ui) · [Changelog](https://github.com/metabase/metabase/blob/master/frontend/ui-package/CHANGELOG.md)
 
-With npm:
+## Installation
+
+Requires a React 19 application. Choose your package manager:
 
 ```sh
+# npm
 npm install @metabase/ui
-```
 
-With Bun:
-
-```sh
+# Bun
 bun add @metabase/ui
 ```
 
-Bun and npm 7+ install missing peer dependencies automatically. Add compatible peers directly if your app imports them or your package manager doesn't install them automatically.
+npm 7+ and Bun install missing peer dependencies automatically. If your app already uses these packages, check the [supported versions](#compatibility).
 
-Peer dependencies: `react` and `react-dom` `^19.0.0`, `dayjs` `^1.11.18`, and `@mantine/core`, `@mantine/hooks`, `@mantine/dates` `~8.3.18` (`styles.css` embeds that Mantine version's CSS).
+## Quick start
 
-## Use
+Import the styles once in your app's entry point and wrap your app with `MetabaseUIProvider`. This example assumes your HTML has an element with `id="root"`.
 
 ```tsx
 import "@metabase/ui/styles.css"; // baseline, Mantine core and dates, then Metabase's styles
@@ -35,11 +35,11 @@ createRoot(document.getElementById("root")!).render(
 );
 ```
 
-For a nonce-based `style-src` Content Security Policy, install `get-nonce` in the host and call `setNonce(nonce)` before mounting the provider. Use the same server-generated nonce as the one in your response policy. Mantine and the modal scroll lock use that shared nonce for their generated style tags.
+`styles.css` includes the Mantine and Metabase styles. Import `fonts.css` to load Lato, or omit it and set `fontFamily` to a font your app provides.
 
-The package can be imported in Node.js without browser globals. This does not imply support for server-side rendering or hydration.
+## Provider
 
-The provider sets up the theme, the color variables, the font variable and what overlays (modals, tooltips, popovers) need. Wrap your app in it once.
+Use one `MetabaseUIProvider` at the root of your app. It supplies the theme, color scheme, font, and overlay setup for modals, tooltips, and popovers.
 
 | Prop          | Type                               | Default                     |
 | ------------- | ---------------------------------- | --------------------------- |
@@ -59,17 +59,32 @@ Color names are the ones in Metabase's theme, such as `core-brand` and `text-pri
 <div style={{ color: "var(--mb-color-core-brand)" }} />
 ```
 
-### Limits in 0.1.0
+## Compatibility
 
-- Browser only. No server-side rendering.
+| Peer dependency                                     | Supported version |
+| --------------------------------------------------- | ----------------- |
+| `react`, `react-dom`                                | `^19.0.0`         |
+| `dayjs`                                             | `^1.11.18`        |
+| `@mantine/core`, `@mantine/hooks`, `@mantine/dates` | `~8.3.18`         |
+
+Keep existing dependencies within these ranges. For example, Day.js `1.11.17` needs an update. The Mantine range matches the CSS shipped in `styles.css`.
+
+Declare peers directly if your app imports them or your package manager doesn't install them automatically. TypeScript declarations are included. Importing `@metabase/ui` also loads Metabase's Mantine type augmentation.
+
+For a nonce-based `style-src` Content Security Policy, install `get-nonce` in the host and call `setNonce(nonce)` before mounting the provider. Use the same server-generated nonce as the one in your response policy. Mantine and the modal scroll lock use that shared nonce for their generated style tags.
+
+### Limitations
+
+- You can import the package in Node.js without browser globals. Server-side rendering and hydration are not supported.
 - One provider per page.
 - The stylesheet and the provider affect the whole page. They set variables on `:root`. The baseline sets `box-sizing` on every element, makes form controls inherit the font, and sets the font and colors on `body`. Mantine sets `data-mantine-color-scheme` on `<html>`.
 - The color scheme is controlled only by the `colorScheme` prop. `useColorScheme()` reports it, and its setters do nothing.
-- No CSP nonce support.
 - No custom color palette.
 - Not tested next to the Metabase embedding SDK.
 
-Importing `@metabase/ui` also loads Metabase's Mantine type augmentation.
+## License
+
+AGPL-3.0-or-later. See the included `LICENSE.txt` for the full license.
 
 ## Build
 
