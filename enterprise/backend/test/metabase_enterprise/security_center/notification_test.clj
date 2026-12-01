@@ -656,13 +656,16 @@
 (deftest retry-failed-channels-test
   (mt/with-temporary-setting-values [slack-token-valid? true]
     (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
-      (let [notified-at (t/minus (t/offset-date-time) (t/hours 1))]
+      (let [an-hour-ago (t/minus (t/offset-date-time) (t/hours 1))]
         (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id             "SC-RETRY-001"
                                                                            :match_status            "active"
-                                                                           :last_notified_at        notified-at
+                                                                           :last_notified_at        an-hour-ago
                                                                            :notification_deliveries slack-failed})]
-          (let [sent      (atom nil)
-                published (atom [])]
+          (let [sent          (atom nil)
+                published     (atom [])
+                last-notified #(t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))
+                ;; as stored: the app DB may truncate the precision
+                notified-at   (last-notified)]
             (with-redefs [events/publish-event!               (fn [topic _] (swap! published conj topic))
                           channel.settings/email-configured?   (constantly true)
                           notification.send/send-notification! (fn [notif & _] (reset! sent notif))]
@@ -675,8 +678,7 @@
               (is (= {:email {:status "delivered"}
                       :slack {:status "delivered", :target "#security-alerts"}}
                      (deliveries advisory)))
-              (is (= (t/instant notified-at)
-                     (t/instant (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))))))))))
+              (is (= notified-at (last-notified))))))))))
 
 (deftest repeat-notifications-retry-failed-channels-test
   (with-clean-advisories

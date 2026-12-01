@@ -153,6 +153,7 @@
                                             :matching_query          {:default {:select [1]}}
                                             :match_status            "active"
                                             :published_at            #t "2026-11-01T00:00:00Z"
+                                            :updated_at              #t "2026-11-01T00:00:00Z"
                                             :notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}
                  :model/SecurityAdvisory _ {:advisory_id             "SC-UNDELIV-002"
                                             :severity                "critical"
@@ -164,6 +165,7 @@
                                             :match_status            "active"
                                             :acknowledged_at         #t "2026-11-30T00:00:00Z"
                                             :published_at            #t "2026-11-01T00:00:00Z"
+                                            :updated_at              #t "2026-11-01T00:00:00Z"
                                             :notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}]
     (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
       (testing "counts open advisories only"
