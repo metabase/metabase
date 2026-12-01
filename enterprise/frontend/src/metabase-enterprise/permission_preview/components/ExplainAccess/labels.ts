@@ -70,6 +70,12 @@ export function getDownloadStatus(value: string): ValueStatus {
         icon: "permissions_limited",
         color: "feedback-warning",
       };
+    case "undecided":
+      return {
+        label: t`Can't be decided yet`,
+        icon: "warning",
+        color: "feedback-warning",
+      };
     default:
       return {
         label: t`No downloads`,

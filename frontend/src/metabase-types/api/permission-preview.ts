@@ -29,7 +29,12 @@ export type PermissionDebugRequest = {
   action_type: PermissionDebugAction;
 };
 
-export type PermissionDebugDecision = "allow" | "denied" | "limited";
+export type PermissionDebugDecision =
+  | "allow"
+  | "denied"
+  | "limited"
+  /** What's set can't say whether the query runs */
+  | "undecided";
 
 export type PermissionDebugGroupValue = {
   "group-id": GroupId;

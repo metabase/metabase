@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
+   [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
@@ -122,15 +123,18 @@
                    :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil} (category-sandbox))
                    :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
       (grant-venues! group)
+      (perms/set-database-permission! group (mt/id) :perms/download-results :one-million-rows)
+      (testing "a download that depends on the run is as open as the run"
+        (is (= "undecided" (:decision (debug :card/download-data user-id card-id)))))
       (testing "preparing the query as the person throws"
         (is (re-find #"requires user attribute" (str (run-error user-id card-id)))))
       (let [result (debug :card/query user-id card-id)]
         (testing "and the answer still has the table and its rule, in force, with the attribute not set"
-          (is (= "allow" (:decision result)))
           (is (=? [{:enforced? true
                     :filters   [{:attribute "category" :value nil :column "Venues.Category ID" :missing? true}]}]
                   (:sandboxes (table-entry result "Venues")))))
         (testing "with no word on whether the query works"
+          (is (= "undecided" (:decision result)))
           (is (not (contains? result :outcome)))
           (is (not (contains? (:reasons result) :problems))))))))
 
@@ -181,6 +185,19 @@
           (is (= [{:card-id card-id :name "Venues in SQL" :db-id (mt/id)}]
                  (-> result :reasons :sql-cards))))))))
 
+(deftest runs-that-table-permissions-cannot-answer-are-undecided-test
+  (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+    (testing "a query-builder question on an inactive table, whose run is refused"
+      (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
+        (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))
+    (testing "a SQL question whose database has an inactive table, which the permission checks count and a run doesn't"
+      (mt/with-temp [:model/Card {sql-card-id :id} {:dataset_query (sql-query)}]
+        (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:active false}
+          (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) sql-card-id)))))))
+    (testing "a question on the audit database, which takes access to the analytics collection too"
+      (with-redefs [audit/audit-db-id (mt/id)]
+        (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))))
+
 (deftest query-builder-question-with-a-sql-security-rule-is-not-a-sql-question-test
   (mt/with-no-data-perms-for-all-users!
     (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
@@ -195,6 +212,8 @@
                    :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
       (grant-venues! group)
       (let [result (debug :card/query user-id card-id)]
+        (testing "the SQL of a rule leaves open whether the question runs"
+          (is (= "undecided" (:decision result))))
         (testing "the SQL of the person's rule doesn't make the question a SQL one"
           (is (= [] (-> result :reasons :sql-cards))))
         (testing "so the other tables of the database stay out"

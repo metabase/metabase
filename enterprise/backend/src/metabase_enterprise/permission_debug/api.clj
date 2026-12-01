@@ -19,7 +19,8 @@
   The type of model we are debugging against is inferred by the `action_type`.
 
   It will return:
-  - `decision`: The overall permission decision (\"allow\", \"denied\", or \"limited\")
+  - `decision`: The overall permission decision (\"allow\", \"denied\", \"limited\", or \"undecided\" when it can't be
+    told whether the query runs)
   - `model-type`: The type of model being checked (e.g., \"question\")
   - `model-id`: The ID of the model being checked
   - `segment`: A set of segmentation types applied (e.g., \"sandboxed\", \"impersonated\", \"routed\")
