@@ -812,6 +812,35 @@
           (finally
             (delete-test-rows!)))))))
 
+(deftest startup-survives-a-refused-job-whose-trigger-cannot-be-read-test
+  (testing "a refused job that Quartz cannot delete stays, and the startup pass sets its trigger to ERROR"
+    (with-jdbc-scheduler!
+      (try
+        (let [scheduler ^Scheduler (#'task/scheduler)]
+          (.addJob scheduler (jobs/build (jobs/of-type TestJob)
+                                         (jobs/with-identity (jobs/key "metabase.task-test.job"))
+                                         (jobs/store-durably))
+                   true)
+          (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.unreadable" {"n" 1}))
+          ;; Written after scheduling, which reads the job. Quartz reads each trigger of a job to delete it, and this
+          ;; one's job data cannot be read either.
+          (t2/update! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job"
+                      {(capitalize-if-mysql :job_data) (serialize-job-data {"point" (java.awt.Point. 1 2)})})
+          (set-trigger-job-data! "metabase.task-test.unreadable" (serialize-job-data {"point" (java.awt.Point. 1 2)}))
+          (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
+            (#'task.impl/delete-unreadable-jobs!)
+            (#'task.impl/check-triggers-at-startup! scheduler)
+            (is (= {:job-kept?      true
+                    :trigger        "ERROR"
+                    :delete-logged? true}
+                   {:job-kept?      (t2/exists? (capitalize-if-mysql :qrtz_job_details)
+                                                (capitalize-if-mysql :job_name) "metabase.task-test.job")
+                    :trigger        (trigger-state "metabase.task-test.unreadable")
+                    :delete-logged? (boolean (some #(re-find #"Could not delete Quartz job" (:message %))
+                                                   (messages)))}))))
+        (finally
+          (delete-test-rows!))))))
+
 (deftest init-scheduler-deletes-unreadable-jobs-before-checking-triggers-test
   (testing "init deletes unreadable jobs, and so their triggers, before it checks the remaining triggers"
     (let [quartz (reify Scheduler
@@ -911,6 +940,7 @@
                                      [["waiting-refused"   "DEFAULT"   "WAITING" refused]
                                       ["blocked-refused"   "queue"     "BLOCKED" refused]
                                       ["write-fails"       "queue"     "WAITING" refused]
+                                      ["moved-meanwhile"   "queue"     "WAITING" refused]
                                       ["waiting-readable"  "DEFAULT"   "WAITING" readable]
                                       ["waiting-absent"    "DEFAULT"   "WAITING" absent]
                                       ["errored-refused"   "DEFAULT"   "ERROR"   refused]
@@ -919,15 +949,18 @@
                                   mdb/set-quartz-trigger-error-state!
                                   (fn [_sched-name trigger-name _group]
                                     (swap! writes conj trigger-name)
-                                    (when (= "write-fails" trigger-name)
-                                      (throw (ex-info "lock timeout" {})))
-                                    1)]
-        (mt/with-log-messages-for-level [messages [metabase.task.impl :error]]
+                                    (case trigger-name
+                                      "write-fails"     (throw (ex-info "lock timeout" {}))
+                                      "moved-meanwhile" 0
+                                      1))]
+        (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
           (#'task.impl/check-triggers-at-startup! (fake-scheduler resets))
-          (is (=? {:writes  ["waiting-refused" "blocked-refused" "write-fails"]
+          (is (=? {:writes  ["waiting-refused" "blocked-refused" "write-fails" "moved-meanwhile"]
                    :resets  ["errored-readable" "errored-absent"]
-                   :default [#"Setting Quartz trigger DEFAULT\.waiting-refused to ERROR: .*task waiting-refused\.job.*"
-                             #"Leaving Quartz trigger DEFAULT\.errored-refused in ERROR: .*errored-refused\.job.*"]}
+                   :default [#"Set Quartz trigger DEFAULT\.waiting-refused to ERROR: .*task waiting-refused\.job.*"
+                             #"Leaving Quartz trigger DEFAULT\.errored-refused in ERROR: .*errored-refused\.job.*"]
+                   :left    [#"Quartz trigger queue\.moved-meanwhile .*; left it in its current state"]}
                   {:writes  @writes
                    :resets  @resets
-                   :default (filterv #(re-find #"DEFAULT" %) (map :message (messages)))})))))))
+                   :default (filterv #(re-find #"DEFAULT\.\S+ (to|in) ERROR" %) (map :message (messages)))
+                   :left    (filterv #(re-find #"current state" %) (map :message (messages)))})))))))

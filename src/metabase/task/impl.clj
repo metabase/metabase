@@ -111,8 +111,8 @@
 (defn- corrupt-job-data?
   "Whether `e`, thrown reading job data bytes, says that they do not form a serialized object."
   [^Throwable e]
-  ;; Never with a `SQLException` in the chain: the Postgres driver reports a dropped connection as an `EOFException`
-  ;; inside a `PSQLException`.
+  ;; Never with a `SQLException` in the chain, such as an `EOFException` caused by a dropped connection: that says
+  ;; nothing about the bytes.
   (and (or (instance? StreamCorruptedException e)
            (instance? OptionalDataException e)
            (instance? EOFException e)
@@ -143,9 +143,20 @@
     (catch LinkageError e
       {:verdict :maybe-readable, :error e})))
 
+(defn- delete-job-at-startup!
+  "Delete the job `job-key`, or log why it could not be deleted and leave it."
+  [^Scheduler scheduler job-key]
+  ;; Quartz deletes a job without reading its own job data, but it reads each of its triggers', so an unreadable trigger
+  ;; makes the delete fail. [[check-triggers-at-startup!]] handles that trigger next.
+  (try
+    (qs/delete-job scheduler job-key)
+    (catch Exception e
+      (log/warnf e "Could not delete Quartz job %s at startup; leaving it" job-key))))
+
 (defn- delete-unreadable-jobs!
-  "Delete any jobs in the default group whose class is no longer available, or whose stored job data holds a class the
-  allow-list refuses. [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
+  "Delete any jobs in the default group that this node cannot load: its class, or a class its job data names, is
+  missing, or its job data holds a class the allow-list refuses.
+  [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
   (when-let [scheduler (scheduler)]
     (doseq [job-key (.getJobKeys scheduler nil)]
@@ -156,13 +167,12 @@
             (instance? ClassNotFoundException (ex-cause e))
             (do
               (log/warnf "Deleting Quartz job %s due to class not found (%s)" job-key (ex-message (ex-cause e)))
-              (qs/delete-job scheduler job-key))
+              (delete-job-at-startup! scheduler job-key))
 
-            ;; Quartz deletes a job without reading its job data.
             (refused-job-data? e)
             (do
               (log/errorf e "Deleting Quartz job %s: its job data holds a class the allow-list refuses" job-key)
-              (qs/delete-job scheduler job-key))))))))
+              (delete-job-at-startup! scheduler job-key))))))))
 
 (defn- task-will-not-run-note
   "The end of a log line about the unreadable trigger `trigger-key` of the job `job-name`.
@@ -172,6 +182,19 @@
     (format "; task %s will not run until its trigger's job data can be read" job-name)
     ""))
 
+(defn- set-trigger-to-error!
+  "Set the waiting or blocked trigger `trigger-key`, of the job `job-name`, to `ERROR` because its job data cannot be
+  read, and log what happened."
+  [^Scheduler scheduler ^TriggerKey trigger-key job-name error]
+  (let [updated (mdb/set-quartz-trigger-error-state! (.getSchedulerName scheduler) (.getName trigger-key)
+                                                     (.getGroup trigger-key))]
+    (if (pos? updated)
+      (log/errorf error "Set Quartz trigger %s to ERROR: its job data cannot be read%s"
+                  trigger-key (task-will-not-run-note trigger-key job-name))
+      ;; another node acquired, paused or removed it meanwhile
+      (log/warnf error "Quartz trigger %s has job data that cannot be read; left it in its current state"
+                 trigger-key))))
+
 (defn- check-trigger!
   "Act on one trigger the startup pass found, in `state`, whose job data read as `verdict`."
   [^Scheduler scheduler {:keys [trigger-key job-name state verdict error]}]
@@ -179,11 +202,7 @@
     (try
       (case [state verdict]
         (["WAITING" :unreadable] ["BLOCKED" :unreadable])
-        (do
-          (log/errorf error "Setting Quartz trigger %s to ERROR: its job data cannot be read%s"
-                      trigger-key (task-will-not-run-note trigger-key job-name))
-          (mdb/set-quartz-trigger-error-state! (.getSchedulerName scheduler) (.getName trigger-key)
-                                               (.getGroup trigger-key)))
+        (set-trigger-to-error! scheduler trigger-key job-name error)
 
         ["ERROR" :unreadable]
         (log/errorf error "Leaving Quartz trigger %s in ERROR: its job data still cannot be read%s"
