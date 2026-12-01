@@ -264,7 +264,9 @@
         (testing "a semantic search failure points the model at the keyword search tool"
           (mt/with-dynamic-fn-redefs [search-core/search (fn [_]
                                                            (throw (ex-info "Error executing semantic search"
-                                                                           {:type :semantic-search-error})))]
+                                                                           {:type :semantic-search-error}
+                                                                           (ex-info "pgvector is down" {}))))]
             (is (= {:error  {:class :recoverable :code ::search/semantic-search-failed}
-                    :output "Semantic search isn't working right now.\nUse `fulltext_search` instead, with the likely words."}
+                    :output (str "Semantic search isn't working right now.\nUse `fulltext_search` instead, with the "
+                                 "likely words.\nDo not call `semantic_search` again in this turn.")}
                    (invoke-semantic-search {:query "how much did we make"})))))))))

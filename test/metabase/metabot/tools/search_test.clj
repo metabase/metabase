@@ -954,8 +954,9 @@
                                                                                                                                             :data_layer :internal})])
                       _                (table-user-settings/create-table-user-settings! [{:table_id root-id :is_published true :collection_id nil}])
                       ;; unpublished, but still carrying a collection id it isn't published into. The model refuses
-                      ;; that row now, so write it to the table directly, as data from before that check, and touch
-                      ;; the Table through its write function so the search index picks the row up.
+                      ;; that row and the database has no constraint against it, so write it to the table directly:
+                      ;; deliberately inconsistent data the search guards must survive. Touch the Table through its
+                      ;; write function so the search index picks the row up.
                       _                (t2/insert! :metabase_table_user_settings {:table_id stale-id :is_published false :collection_id data-id})
                       _                (table/update-tables! [{:id stale-id :description "Pb2 stale"}])
                       by-id            (->> (search/search-by-query {:query "Pb2" :entity-types ["table"]})
@@ -1844,19 +1845,29 @@
 
 (deftest search-failure-is-recoverable-only-for-a-missing-index-test
   (mt/with-test-user :crowberto
-    (doseq [[description ex expected-error]
-            [["a missing index" (ex-info "Search Index not found." {:search/index-not-found? true})
+    (doseq [[description tool ex expected-error]
+            [["a missing index" (keyword-tool :general)
+              (ex-info "Search Index not found." {:search/index-not-found? true})
               {:class :recoverable :code ::search/search-failed}]
-             ["a failed semantic search, which names the keyword tool instead"
+             ["a missing index in the cause chain, as an engine that wraps its errors throws it" (keyword-tool :general)
               (ex-info "Error executing semantic search" {:type :semantic-search-error}
                        (ex-info "Search Index not found." {:search/index-not-found? true}))
+              {:class :recoverable :code ::search/search-failed}]
+             ["a semantic engine error reaching a keyword tool" (keyword-tool :general)
+              (ex-info "Error executing semantic search" {:type :semantic-search-error} (ex-info "Boom" {}))
+              {:class :unrecoverable :code :internal}]
+             ["a failure nobody planned for" (keyword-tool :general) (ex-info "Boom" {})
+              {:class :unrecoverable :code :internal}]
+             ["a semantic engine error, for the semantic tool" #'search/semantic-search-tool
+              (ex-info "Error executing semantic search" {:type :semantic-search-error} (ex-info "Boom" {}))
               {:class :recoverable :code ::search/semantic-search-failed}]
-             ["a failure nobody planned for" (ex-info "Boom" {})
+             ["a failure outside the semantic engine, for the semantic tool" #'search/semantic-search-tool
+              (ex-info "Boom" {})
               {:class :unrecoverable :code :internal}]]]
       (testing description
         (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw ex))]
           (is (= expected-error
-                 (:error (invoke-search [(keyword-tool :general)] {:query "orders"})))))))))
+                 (:error (invoke-search [tool] {:query "orders"})))))))))
 
 (deftest search-failure-without-a-scope-test
   (testing "a failed search whose browse scope can't be worked out still fails recoverably, without browse steps"
@@ -2278,5 +2289,6 @@
     (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw (ex-info "pgvector is down"
                                                                                {:type :semantic-search-error})))]
       (is (= {:error  {:class :recoverable :code ::search/semantic-search-failed}
-              :output "Semantic search isn't working right now.\nUse `fulltext_search` instead, with the likely words."}
+              :output (str "Semantic search isn't working right now.\nUse `fulltext_search` instead, with the likely words.\n"
+                           "Do not call `semantic_search` again in this turn.")}
              (invoke-search [#'search/semantic-search-tool #'search/fulltext-search-tool] {:query "revenue"}))))))

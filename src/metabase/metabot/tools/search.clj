@@ -1126,15 +1126,21 @@
       {})))
 
 (tools/defrecoverable semantic-search-failed!
-  "The semantic engine failed. A vector-only search doesn't fall back to a keyword engine, so the model is pointed at
-  the keyword search tool instead."
+  "The semantic engine failed, for `semantic_search`. A vector-only search doesn't fall back to a keyword engine, so the
+  model is pointed at the keyword search tool instead.
+
+  This is recoverable for any failure inside the semantic engine, not only a missing index, on purpose. For every other
+  caller the engine absorbs those failures by falling back to keyword search, and the profiles that must end each turn
+  with a tool call would otherwise end on the first embedding or pgvector outage while a keyword tool still works."
   {:payload [:map {:closed true}]}
   [_]
   {:message  "Semantic search isn't working right now."
    :recovery [{:uses #{"fulltext_search"}
                :text "Use `fulltext_search` instead, with the likely words."}
               {:uses #{"substring_search"}
-               :text "Use `substring_search` instead, with the likely words."}]})
+               :text "Use `substring_search` instead, with the likely words."}
+              {:uses #{}
+               :text "Do not call `semantic_search` again in this turn."}]})
 
 (tools/defrecoverable query-too-large!
   "A structured query has more leaves than [[metabase.search.query-expr/max-leaves]] allows."
@@ -1176,11 +1182,12 @@
                        (catch InterruptedException e
                          (throw e))
                        (catch Exception e
-                         ;; Two failures are recoverable. A failed semantic search names the keyword tool to use
-                         ;; instead. A missing index leaves the agent `read_resource`, which does not use the
-                         ;; index, or telling the user that search failed. Any other failure is not planned for,
-                         ;; so it stays `:internal`.
-                         (let [semantic? (= :semantic-search-error (:type (ex-data e)))]
+                         ;; Two failures are recoverable. A failed `semantic_search` names the keyword tool to use
+                         ;; instead (see [[semantic-search-failed!]]). A missing index leaves the agent
+                         ;; `read_resource`, which does not use the index, or telling the user that search failed.
+                         ;; Any other failure is not planned for, so it stays `:internal`.
+                         (let [semantic? (and (:vector-only? search-opts)
+                                              (= :semantic-search-error (:type (ex-data e))))]
                            (when-not (or semantic? (search/index-not-found? e))
                              (throw e))
                            ;; The runtime logs a recoverable error at debug level, without its cause, so log it here.
@@ -1204,7 +1211,7 @@
 ;;
 ;; One tool per matcher, named for how it matches, because a query is written for a matcher: `cust` is a good
 ;; substring query and a useless full-text one. `semantic_search` matches meaning. `fulltext_search` (app-db on
-;; Postgres) and `substring_search` (in-place, or app-db on H2) take a structured query whose schema lists only the
+;; Postgres) and `substring_search` (in-place, or app-db on H2, MySQL or MariaDB) take a structured query whose schema lists only the
 ;; operators that engine runs, so nothing the model can send is silently reinterpreted. Each tool is offered only while
 ;; its engine serves this instance (`:metabot/available?`), and each profile gets variants that carry its own entity
 ;; types and scope arguments.
@@ -1340,7 +1347,7 @@
                  (catch InterruptedException e
                    (throw e))
                  (catch Exception e
-                   ;; The search runs the same tsquery on the same database, and a failure there is recoverable.
+                   ;; The search runs the same tsquery on the same database, which reports its own failure.
                    (log/warn e "Could not check a full-text query; running it unchecked")
                    nil)))]
     (when (seq empty-leaves)

@@ -362,7 +362,7 @@
             (fn []
               (is (= [semantic-result]
                      (semantic.core/results (assoc search-context :vector-only? true))))))))))
-  (testing "a vector-only search that errors fails instead of falling back, and doesn't count a fallback"
+  (testing "a vector-only search that errors fails instead of falling back, and counts an error, not a fallback"
     (mt/with-premium-features #{:semantic-search}
       (let [metrics (atom {})]
         (with-redefs [semantic.pgvector-api/query (fn [& _] (throw (ex-info "Semantic search unavailable" {})))
@@ -374,6 +374,7 @@
                                                     (swap! metrics update metric (fnil inc 0)))]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error executing semantic search"
                                 (semantic.core/results (assoc search-context :vector-only? true))))
+          (is (=? {:metabase-search/semantic-error 1} @metrics))
           (is (nil? (:metabase-search/semantic-error-fallback @metrics))))))))
 
 (deftest interrupted-semantic-search-is-rethrown-test

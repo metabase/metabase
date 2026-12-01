@@ -1223,8 +1223,9 @@
                                "The index is absent or was abandoned invalid. It will be rebuilt by the next "
                                "maintenance pass; retry shortly, or pass :vector-search-allow-missing-index? true "
                                "to bypass this check.")
-                          {:table-name (:table-name index)
-                           :strategy   (vector-search-strategy search-context)})))
+                          {:table-name              (:table-name index)
+                           :strategy                (vector-search-strategy search-context)
+                           :search/index-not-found? true})))
         (let [timer (u/start-timer)
 
               ;; Warm the pool concurrently with the embedding round-trip: the pool holds zero idle

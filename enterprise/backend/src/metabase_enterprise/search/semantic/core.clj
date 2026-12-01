@@ -156,7 +156,8 @@
           (if fallback
             (log/errorf "Error executing semantic search, falling back to %s: %s" fallback (ex-message e))
             (log/errorf "Error executing semantic search: %s" (ex-message e)))
-          (when-not (:vector-only? search-ctx)
+          (if (:vector-only? search-ctx)
+            (analytics/inc! :metabase-search/semantic-error)
             (analytics/inc! :metabase-search/semantic-error-fallback {:fallback-engine fallback}))
           (if fallback
             (search.engine/results (assoc search-ctx :search-engine fallback))

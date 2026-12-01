@@ -74,8 +74,8 @@
    "minPoolSize"                          [0     parse-long]
    "initialPoolSize"                      [0     parse-long]
    "maxPoolSize"                          [5     parse-long]
-   ;; Fail fast on pool exhaustion (c3p0 default 0 blocks forever); the engine falls back to appdb search
-   ;; on error (see semantic-search.core/results).
+   ;; Fail fast on pool exhaustion (c3p0 default 0 blocks forever). On error the engine falls back to appdb search,
+   ;; or, for a vector-only search, reports the failure to its caller (see semantic-search.core/results).
    "checkoutTimeout"                      [10000 parse-long]
    ;; c3p0's leak detector, off by default: it destroys connections by checkout *duration*, so any value
    ;; low enough to catch leaks also kills slow work (reindex DDL, bulk upserts). Enable with the
