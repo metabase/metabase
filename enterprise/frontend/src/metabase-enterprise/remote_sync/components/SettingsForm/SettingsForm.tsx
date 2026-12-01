@@ -23,11 +23,7 @@ import {
   useCreateLibraryMutation,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
-import type {
-  RegularCollectionId,
-  RemoteSyncItem,
-  RemoteSyncTaskId,
-} from "metabase-types/api";
+import type { RemoteSyncItem, RemoteSyncTaskId } from "metabase-types/api";
 import { isRemoteSyncUnsyncedDependenciesError } from "metabase-types/guards";
 
 import {
@@ -53,7 +49,7 @@ import {
   useSettingsFormValues,
   useSyncableCollections,
 } from "./hooks";
-import { getSettingsRequest } from "./utils";
+import { getSettingsRequest, toSyncableCollections } from "./utils";
 
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
@@ -99,39 +95,26 @@ function LoadedSettingsForm({
     RemoteSyncItem[] | null
   >(null);
 
-  const getLibraryChange = async (): Promise<
-    Record<RegularCollectionId, boolean>
-  > => {
-    if (library) {
-      return library.isRemoteSynced ? {} : { [library.id]: true };
-    }
-    const created = await createLibrary().unwrap();
-    return typeof created.id === "number" ? { [created.id]: true } : {};
-  };
   const [sendToast] = useToast();
 
+  const getLibrary = async (values: SettingsFormValues) => {
+    if (library != null || values.type === "read-only") {
+      return library;
+    }
+    const [createdLibrary] = toSyncableCollections([
+      await createLibrary().unwrap(),
+    ]);
+    return createdLibrary ?? null;
+  };
+
   const handleSubmit = async (values: SettingsFormValues) => {
-    const changedCollections = Object.fromEntries(
-      collections
-        .filter(
-          (collection) =>
-            (values.collections[collection.id] ?? false) !==
-            collection.isRemoteSynced,
-        )
-        .map((collection) => [
-          collection.id,
-          values.collections[collection.id] ?? false,
-        ]),
+    const request = getSettingsRequest(
+      values,
+      collections,
+      await getLibrary(values),
     );
-    const isReadWrite = values.type === "read-write";
-    const libraryChange = isReadWrite ? await getLibraryChange() : {};
     setUnsyncedDependencies(null);
-    const { task_id } = await updateSettings({
-      ...getSettingsRequest(
-        values,
-        isReadWrite ? { ...changedCollections, ...libraryChange } : null,
-      ),
-    })
+    const { task_id } = await updateSettings(request)
       .unwrap()
       .catch((error: unknown) => {
         if (isRemoteSyncUnsyncedDependenciesError(error)) {

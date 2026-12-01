@@ -3,14 +3,11 @@ import { useMemo } from "react";
 import { useListCollectionItemsQuery } from "metabase/api";
 import { useSelector } from "metabase/redux";
 import { getSettings, useSetting } from "metabase/settings";
-import type {
-  CollectionId,
-  ListCollectionItemsRequest,
-} from "metabase-types/api";
+import type { ListCollectionItemsRequest } from "metabase-types/api";
 
 import type { SettingsFormValues, SyncableCollection } from "../../types";
 
-import { getInitialValues } from "./utils";
+import { getInitialValues, toSyncableCollections } from "./utils";
 
 const ROOT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   id: "root",
@@ -23,22 +20,6 @@ const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   namespace: "shared-tenant-collection",
   models: ["collection"],
 };
-
-type CollectionLike = {
-  id: CollectionId;
-  name: string;
-  is_remote_synced?: boolean;
-};
-
-function toSyncableCollections(
-  collections: CollectionLike[],
-): SyncableCollection[] {
-  return collections.flatMap(({ id, name, is_remote_synced }) =>
-    typeof id === "number"
-      ? [{ id, name, isRemoteSynced: Boolean(is_remote_synced) }]
-      : [],
-  );
-}
 
 export type SyncableCollections = {
   isLoading: boolean;
