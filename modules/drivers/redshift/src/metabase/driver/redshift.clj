@@ -1590,6 +1590,44 @@
            "  AND (',' || array_to_string(d.defaclacl, ',')) LIKE ? ESCAPE '|'")
       (str "%," esc "=%")])))
 
+(defn- revoke-read-access-sqls
+  "The statements that revoke every grant `username` holds in `schemas`, found as [[driver/destroy-workspace-isolation!]]
+  finds them, so a schema without a grant, or one that no longer exists, gets none."
+  [conn username schemas]
+  (let [quoted-user (quote-field username)]
+    (concat
+     (for [{:keys [grantor schema]} (default-acl-grants-for-user conn username)
+           :when (contains? schemas schema)]
+       (format "ALTER DEFAULT PRIVILEGES FOR USER %s IN SCHEMA %s REVOKE ALL ON TABLES FROM %s"
+               (quote-field grantor) (quote-schema schema) quoted-user))
+     (for [schema (schemas-with-user-grants conn username)
+           :when  (contains? schemas schema)
+           fmt    ["REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA %s FROM %s"
+                   "REVOKE ALL PRIVILEGES ON SCHEMA %s FROM %s"]]
+       (format fmt (quote-schema schema) quoted-user)))))
+
+(defmethod driver/revoke-workspace-read-access! :redshift
+  [_driver database workspace schemas]
+  (let [username (-> workspace :database_details :user)
+        schemas  (set schemas)
+        spec     (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database (:id database)))]
+    (jdbc/with-db-transaction [t-conn spec]
+      (start-workspace-transaction! t-conn)
+      (with-open [^Statement stmt (.createStatement ^Connection (:connection t-conn))]
+        (doseq [sql (revoke-read-access-sqls t-conn username schemas)]
+          (.addBatch stmt ^String sql))
+        (try
+          (.executeBatch stmt)
+          (catch Throwable t
+            (throw (driver.u/batch-exception t)))))
+      ;; a grant that survived its REVOKE throws and rolls the transaction back, rather than report a schema removed
+      ;; that the user can still read
+      (when-let [left (seq (revoke-read-access-sqls t-conn username schemas))]
+        (throw (ex-info (format "Workspace user %s keeps privileges this login cannot revoke. Have their grantor run: %s"
+                                (quote-field username) (str/join "; " left))
+                        {:status-code 412, :user username}))))
+    nil))
+
 (defmethod driver/destroy-workspace-isolation! :redshift
   [_driver database workspace]
   (let [schema-name   (:schema workspace)

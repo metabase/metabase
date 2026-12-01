@@ -2425,5 +2425,25 @@
                                                         (set schemas))))
      (constantly nil))))
 
+(defmethod driver/revoke-workspace-read-access! :postgres
+  [_driver database workspace schemas]
+  (let [user       (-> workspace :database_details :user)
+        schemas    (set schemas)
+        revokes-in (fn [conn]
+                     (for [grant (grants-to-role conn user)
+                           :when (contains? schemas (:schema grant))]
+                       (revoke-statement user grant)))]
+    ;; revokes only what the user holds, so a schema already revoked or dropped issues nothing
+    (run-workspace-ddl!
+     database []
+     revokes-in
+     ;; a REVOKE of a grant another role made is a warning, not an error, and leaves the grant; roll back rather than
+     ;; report a schema removed that the user can still read
+     (fn [conn]
+       (when-let [left (seq (revokes-in conn))]
+         (throw (ex-info (format "Other roles granted workspace user %s privileges this login cannot revoke. Have them run: %s"
+                                 (quote-field user) (str/join "; " left))
+                         {:status-code 412, :user user})))))))
+
 (defmethod driver/llm-sql-dialect-resource :postgres [_]
   "metabot/prompts/dialects/postgresql.md")

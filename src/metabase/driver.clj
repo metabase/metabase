@@ -2453,6 +2453,21 @@
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
+(defmulti revoke-workspace-read-access!
+  "Revoke the read access that [[grant-workspace-read-access!]] gave the workspace's isolated user/role on each
+   schema in `schemas`, a sequence of schema-name strings (database names on MySQL). The workspace's output schema is
+   never among them, and its privileges there stay.
+
+   Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error. An
+   implementation may refuse with an `ex-info` carrying a `:status-code` when revoking would break something outside
+   the workspace.
+
+   Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
+   bind [[metabase.driver.connection/with-admin-connection]] before invoking."
+  {:added "0.66.0" :arglists '([driver database workspace schemas])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
 (defmulti validate-impersonated-query
   "Validates a query for impersonation. Returns the query if it is valid and throws otherwise."
   {:added "0.60.0" :arglists '([driver query])}

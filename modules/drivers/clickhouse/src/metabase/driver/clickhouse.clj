@@ -938,6 +938,44 @@
              (catch Throwable t
                (throw (driver.u/batch-exception t))))))))))
 
+(defn- output-views-on-schemas
+  "The materialized views in the workspace's output database `output-db` that read a table in `schemas`, as
+  `{:view :table}` maps of qualified names. ClickHouse runs such a view inside every INSERT into its table, with its
+  definer's privileges, the workspace user's."
+  [conn output-db schemas]
+  (for [{:keys [source_db source_table view]}
+        (jdbc/query conn [(str "SELECT t.database AS source_db, t.name AS source_table, v AS view "
+                               "FROM system.tables AS t ARRAY JOIN t.dependencies_database AS d, t.dependencies_table AS v "
+                               "WHERE d = ?")
+                          output-db])
+        :when (contains? schemas source_db)]
+    {:view  (str (quote-schema output-db) "." (quote-field view))
+     :table (str (quote-schema source_db) "." (quote-field source_table))}))
+
+(defmethod driver/revoke-workspace-read-access! :clickhouse
+  [driver database workspace schemas]
+  (let [quoted-user (quote-field (-> workspace :database_details :user))
+        schemas     (set schemas)]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (driver.u/ensure-lib-database database) {:write? true}
+     (fn [^Connection conn]
+       ;; [INFERRED from the 24.3 behavior in [[destroy-workspace-sqls]]] once the definer cannot read the table, every
+       ;; INSERT into it fails, so refuse before revoking anything
+       (when-let [views (seq (output-views-on-schemas {:connection conn} (:schema workspace) schemas))]
+         (throw (ex-info (format (str "Materialized views in the workspace read tables in the schemas to remove, and "
+                                      "ClickHouse runs them inside every INSERT into those tables: %s. Drop them, then "
+                                      "retry.")
+                                 (str/join ", " (map #(str (:view %) " on " (:table %)) views)))
+                         {:status-code 409})))
+       ;; REVOKE of a privilege the user does not hold, or on a database that does not exist, succeeds
+       (with-open [stmt (.createStatement conn)]
+         (doseq [schema schemas]
+           (.addBatch ^Statement stmt ^String (format "REVOKE SELECT ON %s.* FROM %s" (quote-schema schema) quoted-user)))
+         (try
+           (.executeBatch ^Statement stmt)
+           (catch Throwable t
+             (throw (driver.u/batch-exception t)))))))))
+
 (defn- destroy-workspace-sqls
   "The teardown statements, in order. `HOST NONE` refuses every new login of the user, and every HTTP request, which
   logs in each time. A native-protocol session that is already open can still start queries until DROP USER. A query

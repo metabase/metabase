@@ -1650,6 +1650,23 @@
              (catch Throwable t
                (throw (driver.u/batch-exception t))))))))))
 
+(defmethod driver/revoke-workspace-read-access! :sqlserver
+  [driver database workspace schemas]
+  (let [quoted-user (quote-field (-> workspace :database_details :user))
+        schemas     (set schemas)]
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (driver.u/ensure-lib-database database) {:write? true}
+     (fn [^Connection conn]
+       ;; REVOKE on a schema that no longer exists fails (15151), and one the user holds nothing on succeeds
+       (let [existing (filter schemas (map :name (jdbc/query {:connection conn} ["SELECT name FROM sys.schemas"])))]
+         (with-open [^Statement stmt (.createStatement conn)]
+           (doseq [schema existing]
+             (.addBatch stmt ^String (format "REVOKE SELECT ON SCHEMA::%s FROM %s" (quote-schema schema) quoted-user)))
+           (try
+             (.executeBatch stmt)
+             (catch Throwable t
+               (throw (driver.u/batch-exception t))))))))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          Indexes (Index Manager)                                               |
 ;;; +----------------------------------------------------------------------------------------------------------------+

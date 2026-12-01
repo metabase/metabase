@@ -28,6 +28,8 @@
     "Grant read access on `schemas` to the workspace user/role. `schemas` is a
      vector of driver-opaque schema-name strings. 3-slot drivers (SQL Server,
      BigQuery) derive the catalog from `database.details`.")
+  (revoke!  [this driver database workspace schemas]
+    "Revoke the read access [[grant!]] gave on `schemas`. Idempotent.")
   (destroy! [this driver database workspace]
     "Tear down isolated schema + user. Should be idempotent."))
 
@@ -51,6 +53,9 @@
     (grant! [_ driver database workspace schemas]
       (driver.conn/with-admin-connection
         (driver/grant-workspace-read-access! driver database workspace schemas)))
+    (revoke! [_ driver database workspace schemas]
+      (driver.conn/with-admin-connection
+        (driver/revoke-workspace-read-access! driver database workspace schemas)))
     (destroy! [_ driver database workspace]
       (driver.conn/with-admin-connection
         (driver/destroy-workspace-isolation! driver database workspace)))))
