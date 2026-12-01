@@ -702,6 +702,42 @@ describe("syncVizSettingsWithQuery", () => {
       });
     });
   });
+
+  describe("graph.dimensions", () => {
+    it("should drop removed breakout and keep selected metrics when breakout changes (metabase#42540)", () => {
+      const createQuery = (breakoutName: string) =>
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [
+                { type: "operator", operator: "count", args: [] },
+                {
+                  type: "operator",
+                  operator: "sum",
+                  args: [{ type: "column", name: "TOTAL" }],
+                },
+              ],
+              breakouts: [{ type: "column", name: breakoutName }],
+            },
+          ],
+        });
+      const oldSettings = createMockVisualizationSettings({
+        "graph.dimensions": ["CREATED_AT"],
+        "graph.metrics": ["count"],
+      });
+
+      const newSettings = syncVizSettingsWithQuery(
+        oldSettings,
+        createQuery("TAX"),
+        createQuery("CREATED_AT"),
+      );
+      expect(newSettings).toEqual({
+        "graph.dimensions": [],
+        "graph.metrics": ["count"],
+      });
+    });
+  });
 });
 
 describe("syncVizSettingsWithSeries", () => {
