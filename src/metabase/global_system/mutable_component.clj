@@ -2,6 +2,8 @@
   "The protocol for reading, binding and writing one component of the global system."
   (:refer-clojure :exclude [binding reset! reset-vals! swap! swap-vals!]))
 
+(set! *warn-on-reflection* true)
+
 (defprotocol MutableComponentHandle
   "Handle for reading and mutating a single component's stored value.
    Deref the handle to read the value currently visible to this thread."
@@ -70,10 +72,12 @@
    Every handle and value is evaluated, in order, before any of them is bound.
    Returns what `body` returns."
   [bindings & body]
-  (assert (vector? bindings) "binding requires a vector of handle and value pairs")
-  (assert (even? (count bindings)) "binding requires an even number of forms in its vector")
+  (when-not (vector? bindings)
+    (throw (IllegalArgumentException. "binding requires a vector of handle and value pairs")))
+  (when-not (even? (count bindings))
+    (throw (IllegalArgumentException. "binding requires an even number of forms in its vector")))
   (let [pairs   (partition 2 bindings)
-        symbols (map (fn [_] [(gensym "handle") (gensym "value")]) pairs)]
+        symbols (repeatedly (count pairs) #(vector (gensym "handle") (gensym "value")))]
     `(let [~@(mapcat (fn [[handle value] [handle-sym value-sym]] [handle-sym handle value-sym value]) pairs symbols)]
        ;; the discouragement is for callers of this macro, not for the call it expands to
        #_{:clj-kondo/ignore [:discouraged-var]}

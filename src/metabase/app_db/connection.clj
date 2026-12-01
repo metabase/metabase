@@ -127,7 +127,7 @@
 (defn do-with-application-db
   "Impl for [[with-application-db]]."
   [application-db thunk]
-  ;; the accessor for binding the app DB; its production callers, such as the H2 dump, each need a different app DB
+  ;; production callers, app DB setup and the H2 dump, run against an app DB they were handed rather than the root one
   #_{:clj-kondo/ignore [:discouraged-var]}
   (mc/binding* (application-db-handle) application-db thunk))
 

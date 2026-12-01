@@ -142,7 +142,7 @@
    (fn []
      (mc/alter-root db-handle :root-db)
      (mc/alter-root other-handle :root-other)
-     (mc/binding [db-handle :bound-db
+     (mc/binding [db-handle    :bound-db
                   other-handle 0]
        (mc/reset! db-handle :written-db)
        (mc/swap! other-handle inc)
@@ -229,6 +229,8 @@
            (mc/binding [db-handle    :bound-db
                         other-handle @db-handle]
              [@db-handle @other-handle]))))
+  (testing "a handle bound twice reads its last value"
+    (is (= :second (mc/binding [db-handle :first, db-handle :second] @db-handle))))
   (testing "an empty vector just runs the body"
     (is (= :root-db (mc/binding [] @db-handle))))
   (is (= [:root-db :root-other] [@db-handle @other-handle])))
@@ -275,7 +277,7 @@
 (deftest ^:synchronized without-binding-test
   (mc/alter-root db-handle :root-db)
   (mc/alter-root other-handle :root-other)
-  (mc/binding [db-handle :bound-db
+  (mc/binding [db-handle    :bound-db
                other-handle :bound-other]
     (mc/without-binding db-handle
                         (fn []

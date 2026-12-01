@@ -1066,10 +1066,10 @@
      clojure.core/eval        {:message "Don't use eval outside of tests"}
 
      metabase.global-system.mutable-component/binding
-     {:message "Bind components in tests; a production binding is shared with every thread it starts, so say why it is needed"}
+     {:message "Bind components only in tests. A production binding reaches every thread started inside it, so add an ignore with a comment saying why."}
 
      metabase.global-system.mutable-component/binding*
-     {:message "Bind components in tests; a production binding is shared with every thread it starts, so say why it is needed"}}
+     {:message "Bind components only in tests. A production binding reaches every thread started inside it, so add an ignore with a comment saying why."}}
 
     :discouraged-namespace
     {metabase.legacy-mbql.normalize      {:message "Avoid legacy MBQL normalization, use MBQL 5 + lib/normalize instead"}
