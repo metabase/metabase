@@ -22,7 +22,8 @@
 
 (defn- insert-message!
   [{:keys [conversation-id created-at role profile-id total-tokens data data-version
-           deleted-at external-id finished finish-reason context-window-full]
+           deleted-at external-id finished finish-reason context-window-full finished-at
+           forked-from-message-id]
     :as   options
     :or   {data-version 2}}]
   (first (t2/insert-returning-pks!
@@ -36,6 +37,8 @@
                    :external_id     (or external-id (str (random-uuid)))}
             created-at          (assoc :created_at created-at)
             deleted-at          (assoc :deleted_at deleted-at)
+            finished-at         (assoc :finished_at finished-at)
+            forked-from-message-id (assoc :forked_from_message_id forked-from-message-id)
             finish-reason       (assoc :finish_reason finish-reason)
             context-window-full (assoc :context_window_full context-window-full)
             (contains? options :finished) (assoc :finished finished)))))
@@ -626,6 +629,118 @@
           (is (= {:type "in_progress"} (:status (second messages))))
           (is (= [] (:parts (second messages))))
           (is (= 2 message_count)))))))
+
+(deftest get-conversation-detail-message-created-at-test
+  (testing "each message has the insert time of its row"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at      #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              instant (fn [^java.time.OffsetDateTime t] (.toInstant t))]
+          (insert! {:created-at (at "00") :role "user" :profile-id "p" :total-tokens 1
+                    :data [{:type "text" :text "q"}]})
+          (insert! {:created-at (at "01.500") :role "assistant" :profile-id "internal" :total-tokens 1
+                    :data [{:type "text" :text "a"}]})
+          (is (= [["user" (instant (at "00"))]
+                  ["agent" (instant (at "01.500"))]]
+                 ;; the test client parses `:created_at` into an OffsetDateTime
+                 (map (juxt :role #(instant (:created_at %)))
+                      (:messages (fetch))))))))))
+
+(deftest get-conversation-detail-forked-message-created-at-test
+  (testing "a message that a fork copied has no time: the insert time of its row is the time of the fork"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at      #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              instant (fn [^java.time.OffsetDateTime t] (some-> t .toInstant))]
+          (mt/with-temp [:model/MetabotConversation {source-id :id} {:user_id (mt/user->id :crowberto)}
+                         :model/MetabotMessage {source-user :id} {:conversation_id source-id
+                                                                  :role            "user"
+                                                                  :profile_id      "p"
+                                                                  :total_tokens    1
+                                                                  :data            [{:type "text" :text "q"}]}
+                         :model/MetabotMessage {source-reply :id} {:conversation_id source-id
+                                                                   :role            "assistant"
+                                                                   :profile_id      "internal"
+                                                                   :total_tokens    1
+                                                                   :data            [{:type "text" :text "a"}]}]
+            (insert! {:created-at (at "10") :role "user" :profile-id "p" :total-tokens 0
+                      :data [{:type "text" :text "q"}] :forked-from-message-id source-user})
+            (insert! {:created-at (at "10") :role "assistant" :profile-id "internal" :total-tokens 0
+                      :data [{:type "text" :text "a"}] :forked-from-message-id source-reply})
+            (insert! {:created-at (at "20") :role "user" :profile-id "p" :total-tokens 1
+                      :data [{:type "text" :text "q2"}]})
+            (is (= [["user" nil]
+                    ["agent" nil]
+                    ["user" (instant (at "20"))]]
+                   (map (juxt :role #(instant (:created_at %)))
+                        (:messages (fetch)))))))))))
+
+(deftest get-conversation-detail-timings-test
+  (testing "a reply with a recorded end and call records has a timing"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at       #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              _        (insert! {:created-at (at "00") :role "user" :profile-id "p" :total-tokens 1
+                                 :data [{:type "text" :text "q"}]})
+              reply-id (insert! {:created-at (at "01") :finished-at (at "11.500") :role "assistant"
+                                 :profile-id "internal" :total-tokens 1 :external-id "reply-1"
+                                 :data [{:type "text" :text "a"}]})
+              [failed ok] (t2/insert-returning-pks!
+                           :model/MetabotLlmCall
+                           [{:message_id reply-id :iteration 1 :attempt 1 :provider "anthropic" :model "m"
+                             :status "error" :error_class "ExceptionInfo" :retry_delay_ms 500
+                             :started_at (at "01") :finished_at (at "02")}
+                            {:message_id reply-id :iteration 1 :attempt 2 :provider "anthropic" :model "m"
+                             :status "ok" :started_at (at "03") :finished_at (at "07.250")
+                             :trace_id "0af7651916cd43dd8448eb211c80319c"}])]
+          (is (some? failed))
+          (t2/insert! :model/MetabotToolCall
+                      [{:message_id reply-id :llm_call_id ok :tool_call_id "call-1" :tool_name "search"
+                        :status "ok" :created_at (at "07") :started_at (at "07.100") :finished_at (at "09.100")
+                        :trace_id "4bf92f3577b34da6a3ce929d0e0e4736"}
+                       {:message_id reply-id :llm_call_id ok :tool_call_id "call-2" :tool_name "run_query"
+                        :status "skipped" :created_at (at "07") :finished_at (at "07")}])
+          (let [{:keys [timings duration_ms]} (fetch)]
+            (is (= 10500 duration_ms))
+            (is (=? [{:message_id  "reply-1"
+                      :duration_ms 10500
+                      :llm_calls   [{:attempt 1 :status "error" :duration_ms 1000 :error_class "ExceptionInfo"
+                                     :retry_delay_ms 500 :trace_id nil}
+                                    {:attempt 2 :status "ok" :duration_ms 4250 :model "m" :provider "anthropic"
+                                     :trace_id "0af7651916cd43dd8448eb211c80319c"}]
+                      :tool_calls  [{:call_id "call-1" :tool_name "search" :status "ok" :wait_ms 100
+                                     :duration_ms 2000 :trace_id "4bf92f3577b34da6a3ce929d0e0e4736"}
+                                    {:call_id "call-2" :tool_name "run_query" :status "skipped" :wait_ms nil
+                                     :duration_ms nil :trace_id nil}]}]
+                    timings))))))))
+
+(deftest get-conversation-detail-no-timings-test
+  (testing "a reply with no recorded end and no call records has no timing"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (insert! {:role "user" :profile-id "p" :total-tokens 1 :data [{:type "text" :text "q"}]})
+        (insert! {:role "assistant" :profile-id "internal" :total-tokens 1 :data [{:type "text" :text "a"}]})
+        (let [{:keys [timings duration_ms]} (fetch)]
+          (is (= [] timings))
+          (is (nil? duration_ms)))))))
+
+(deftest get-conversation-detail-running-turn-timings-test
+  (testing "a reply whose turn still runs has a timing with no duration"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [reply-id (insert! {:role "assistant" :profile-id "internal" :total-tokens 0 :data []
+                                 :finished nil :external-id "reply-2"})]
+          (t2/insert! :model/MetabotLlmCall
+                      {:message_id reply-id :attempt 1 :status "running"
+                       :started_at (offset-date-time "2026-01-02T00:00:00Z")})
+          (let [{:keys [timings duration_ms]} (fetch)]
+            (is (=? [{:message_id  "reply-2"
+                      :finished_at nil
+                      :duration_ms nil
+                      :llm_calls   [{:attempt 1 :status "running" :duration_ms nil}]
+                      :tool_calls  []}]
+                    timings))
+            (is (nil? duration_ms))))))))
 
 (deftest get-conversation-detail-incomplete-status-test
   (testing "a reply the provider cut off surfaces as an incomplete message"

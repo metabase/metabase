@@ -403,6 +403,6 @@
   (mt/with-premium-features #{:tenants}
     (mt/with-temporary-setting-values [use-tenants true]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-        (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+        (mdb/with-worktree-scope worktree-id
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Tenants can only be created in the default worktree"
                                 (tenants.model/create-tenants! [{:name "Test Tenant" :slug "test-tenant"}]))))))))

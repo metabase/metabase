@@ -3,6 +3,8 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
@@ -12,6 +14,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -2258,6 +2261,44 @@
               (testing "cancelling a transform with no running run is a 404"
                 (mt/user-http-request :crowberto :post 404 (format "transform/%s/cancel" id))))))))))
 
+(deftest force-cancel-transform-run-endpoint-test
+  (testing "POST /api/transform/:id/cancel?force=true"
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      ;; A run that is active and that no process executes: what a process killed while it ran a transform leaves.
+      (mt/with-temp [:model/Transform    {id :id}     {:source {:type  :query
+                                                                :query (lib/query (mt/metadata-provider)
+                                                                                  (lib.metadata/table (mt/metadata-provider)
+                                                                                                      (mt/id :venues)))}}
+                     :model/TransformRun {run-id :id} {:transform_id id
+                                                       :status       :started
+                                                       :is_active    true
+                                                       :run_method   :manual
+                                                       :start_time   (parse-instant "2025-09-01T10:00:00")}]
+        (let [run    #(t2/select-one [:model/TransformRun :status :is_active :message] :id run-id)
+              cancel (fn [user status & params]
+                       (apply mt/user-http-request user :post status (format "transform/%s/cancel" id) params))]
+          (testing "a cancel is only a request, which no process acts on, so the run stays active"
+            (cancel :crowberto 204)
+            (is (true? (:is_active (run))))
+            (is (some? (transforms.core/running-run-for-transform-id id))))
+          ;; Only EE has a user who may cancel a run and is not a superuser: a data analyst reaches the transforms
+          ;; API with `advanced-permissions`, which no OSS build can have.
+          (mt/when-ee-evailable
+           (with-transform-db-perms!
+             (mt/with-data-analyst-role! (mt/user->id :lucky)
+               (testing "a user who may cancel a run may not force it unless they are a superuser"
+                 (cancel :lucky 204)
+                 (cancel :lucky 403 :force true)
+                 (is (true? (:is_active (run))))))))
+          (testing "a forced cancel finishes the run, so the transform can run again"
+            (cancel :crowberto 204 :force true)
+            (is (= {:status :canceled, :is_active nil, :message "Canceled by force"}
+                   (run)))
+            (is (nil? (transforms.core/running-run-for-transform-id id)))
+            (is (not (t2/exists? :model/TransformRunCancelation :run_id run-id))))
+          (testing "with no active run it is a 404, forced or not"
+            (cancel :crowberto 404 :force true)))))))
+
 ;;; ------------------------------------------------------------
 ;;; DELETE /api/transform/collection/:id
 ;;; ------------------------------------------------------------
@@ -2551,3 +2592,19 @@
                                                           :direction "downstream")))
                                #(t2/update! (t2/table-name :model/Transform) {:table_dependencies nil}))]
                (is (= few many))))))))))
+
+(deftest run-transform-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:transforms-basic}
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Transform {transform-id :id} {}]
+                (let [opts (worktree.tu/worktree-request-options worktree-id)]
+                  (testing "worktree transform is read and cannot be run"
+                    (is (=? {:id transform-id :can_execute false}
+                            (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
+                  (testing "run in worktree is refused and starts nothing"
+                    (mt/user-http-request :crowberto :post 403 (format "transform/%d/run" transform-id) opts)
+                    (is (not (t2/exists? :model/TransformRun :transform_id transform-id)))))))))))))
