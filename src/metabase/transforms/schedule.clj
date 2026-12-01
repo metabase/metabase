@@ -108,9 +108,10 @@
        (task/delete-trigger! (-> job-id-or-trigger :key triggers/key))))))
 
 (task/defjob RunTransforms
-  "Run transforms."
-  {:saved-class "metabase.transforms.schedule.RunTransforms"
-   :concurrent? false}
+  "Run transforms, which only the default remote sync worktree allows."
+  {:saved-class    "metabase.transforms.schedule.RunTransforms"
+   :concurrent?    false
+   :worktree-scope :main}
   [context]
   (let [job-id   (-> (conversion/from-job-data context)
                      (get "job-id"))

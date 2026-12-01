@@ -27,6 +27,7 @@
    [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tools :as tools]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared :as shared]
    [metabase.util :as u]
@@ -145,12 +146,16 @@
    [:content :string]])
 
 (mr/def ::tool-message
-  "A tool result message, referencing a previous tool call by ID."
+  "A tool result message, referencing a previous tool call by ID. A failed result has `:is_error true`, and
+  `:error` when history has the class and code of the failure."
   [:map {:closed true}
    [:role [:= :tool]]
    [:tool_call_id :string]
    [:content :string]
-   [:is_error {:optional true} :boolean]])
+   [:is_error {:optional true} :boolean]
+   [:error {:optional true} [:map {:closed true}
+                             [:class ::tools.error/error-class]
+                             [:code :keyword]]]])
 
 (mr/def ::message
   "A single message in the conversation history.
@@ -621,10 +626,10 @@
 
   The system message and the tool declarations are rendered once for the whole turn. Both read settings or status
   that can change mid-turn, and a change would invalidate replayed thinking the same way an edited earlier message
-  does (see [[turn-input-parts]]). So is the `<context>` block of the user's message, which memory keeps. The web
-  chat stores the turn with that block."
+  does (see [[turn-input-parts]]). So are the `<context>` block of the user's message and the SQL dialect preload,
+  which memory keeps. The web chat stores the turn with both."
   [{:keys [messages state metabot profile-id context tracking-opts conversation-id request-canceled-chan
-           full-context-replayed?]
+           full-context-replayed? preloaded-skill-ids]
     external-memory-atom :memory-atom}]
   (let [context      (assign-context-ids context)
         ;; Resolve the profile once (its nlq availability redirect probes the index): reuse it for both the
@@ -652,7 +657,8 @@
                                 :request-canceled-chan request-canceled-chan)
                          (memory/add-client-ids (client-content-ids context))
                          (as-> m (memory/set-context-block
-                                  m (messages/render-context-block context m (not full-context-replayed?)))))
+                                  m (messages/render-context-block context m (not full-context-replayed?))))
+                         (memory/set-dialect-preload (messages/dialect-preload context base-tools preloaded-skill-ids)))
         memory-atom  (doto (or external-memory-atom (atom nil)) (reset! memory))
         ;; `profile->tools` keys by name; `->entries` takes the tools themselves and keys them from
         ;; their declarations, so converted and unconverted ones arrive the same way.
@@ -1035,6 +1041,9 @@
             ;; True when `:messages` replay the full `<context>` block of an earlier turn, so this turn's block holds
             ;; only the time and what the user is viewing (see `metabase.metabot.agent.messages/render-context-block`).
             [:full-context-replayed? {:optional true} [:maybe :boolean]]
+            ;; The ids of the SQL dialect skills that `:messages` already preload, so this turn does not preload them
+            ;; again (see `metabase.metabot.persistence/replayed-skill-preloads`).
+            [:preloaded-skill-ids {:optional true} [:maybe [:set :string]]]
             ;; Receives a value when the request this turn serves is canceled, so a tool can cancel the query it runs.
             [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]]]
   (let [opts               (m/update-existing-in opts [:context :capabilities] capabilities/enforce-permissions)

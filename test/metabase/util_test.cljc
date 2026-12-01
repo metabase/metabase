@@ -694,6 +694,16 @@
       (u/run-count! #(vswap! acc conj %) (eduction (map inc) (range 3)))
       (is (= [1 2 3] @acc)))))
 
+(deftest ^:parallel reduce!-test
+  (testing "each step gets the value of the step before, and the result is nil"
+    (let [seen (volatile! [])]
+      (is (nil? (u/reduce! (fn [acc x] (vswap! seen conj acc) (+ acc x)) 0 [1 2 3])))
+      (is (= [0 1 3] @seen))))
+  (testing "stops at `reduced`"
+    (let [seen (volatile! [])]
+      (u/reduce! (fn [_ x] (vswap! seen conj x) (when (= 2 x) (reduced nil))) nil (range 5))
+      (is (= [0 1 2] @seen)))))
+
 (deftest ^:parallel safe-min-test
   (testing "safe min behaves like clojure.core/min"
     (is (= nil (u/safe-min nil)))
