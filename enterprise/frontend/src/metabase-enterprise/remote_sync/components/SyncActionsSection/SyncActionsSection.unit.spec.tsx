@@ -8,6 +8,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { trackSimpleEvent } from "metabase/analytics";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import type { RemoteSyncType } from "metabase-types/api";
 import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
@@ -107,6 +108,12 @@ describe("SyncActionsSection", () => {
     expect(await getRequestBody("/api/ee/remote-sync/settings")).toEqual({
       "remote-sync-url": null,
     });
+    await waitFor(() =>
+      expect(trackSimpleEvent).toHaveBeenCalledWith({
+        event: "remote_sync_deactivated",
+        triggered_from: "admin-settings",
+      }),
+    );
   });
 
   it("renders nothing until remote sync is set up", () => {

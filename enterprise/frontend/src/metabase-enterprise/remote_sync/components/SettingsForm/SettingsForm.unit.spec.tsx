@@ -94,7 +94,7 @@ type SetupOpts = {
   collections?: CollectionItem[];
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
-  settingsError?: RemoteSyncUnsyncedDependenciesErrorData;
+  settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
 };
 
 function setup({
@@ -147,6 +147,7 @@ function setup({
     <SettingsForm triggeredFrom="admin-settings" onSaved={onSaved} />,
     {
       withRouter: true,
+      withUndos: true,
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: true }),
         settings: mockSettings(settings),
@@ -184,6 +185,9 @@ describe("SettingsForm", () => {
     );
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText("Remote sync settings saved"),
+    ).toBeInTheDocument();
     expect(await getSettingsRequestBody()).toEqual({
       "remote-sync-url": "https://github.com/acme/metabase.git",
       "remote-sync-type": "read-write",
@@ -191,6 +195,69 @@ describe("SettingsForm", () => {
       "remote-sync-auto-import": false,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
+  });
+
+  it("sets up read-write sync after switching back from read-only", async () => {
+    const { onSaved } = setup();
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      "https://github.com/acme/metabase.git",
+    );
+    await userEvent.click(screen.getByLabelText("Read-only"));
+    await userEvent.click(screen.getByLabelText("Read-write"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up remote sync" }),
+    );
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "remote-sync-type": "read-write",
+    });
+  });
+
+  it("disables setup until a repository URL is given (metabase#65653)", async () => {
+    setup();
+
+    const setUpButton = await screen.findByRole("button", {
+      name: "Set up remote sync",
+    });
+    expect(setUpButton).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText("Branch"), "develop");
+    expect(setUpButton).toBeDisabled();
+
+    await userEvent.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/acme/metabase.git",
+    );
+    expect(setUpButton).toBeEnabled();
+  });
+
+  it("shows the error when the repository can't be reached", async () => {
+    const { onSaved } = setup({
+      settingsError: "Couldn't reach the repository",
+    });
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      "file:///tmp/no-such-repository/.git",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up remote sync" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't reach the repository",
+    );
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "remote-sync-url": "file:///tmp/no-such-repository/.git",
+    });
+    expect(
+      screen.queryByText("Remote sync settings saved"),
+    ).not.toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it("pulls read-only instances once saved and shows pull progress", async () => {

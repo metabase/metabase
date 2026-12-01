@@ -97,7 +97,7 @@ export function setupRemoteSyncSettingsEndpoint(
 }
 
 export function setupRemoteSyncSettingsEndpointError(
-  error: RemoteSyncUnsyncedDependenciesErrorData,
+  error: RemoteSyncUnsyncedDependenciesErrorData | string,
 ) {
   fetchMock.removeRoute(REMOTE_SYNC_SETTINGS_ROUTE);
   fetchMock.put(
