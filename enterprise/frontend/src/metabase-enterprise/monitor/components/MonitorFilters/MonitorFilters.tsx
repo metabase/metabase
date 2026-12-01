@@ -34,7 +34,7 @@ const CUSTOM_RANGE_DEFAULT: Record<
   relative: "past30days~",
 };
 
-type ConversationDateFilterProps = {
+type MonitorDateFilterProps = {
   value: string | null;
   onChange: (val: string) => void;
 };
@@ -50,10 +50,7 @@ function getShortcutStartDate(value: string): dayjs.Dayjs | null {
     .startOf(parsed.unit);
 }
 
-function ConversationDateFilter({
-  value,
-  onChange,
-}: ConversationDateFilterProps) {
+function MonitorDateFilter({ value, onChange }: MonitorDateFilterProps) {
   const [activeDropdown, setActiveDropdown] =
     useState<ActiveDropdown>("default");
   const retentionDays = useSetting("ai-usage-max-retention-days");
@@ -178,7 +175,7 @@ function ConversationDateFilter({
           leftSection={<Icon name="calendar" />}
           title={displayLabel}
           styles={{ groupLabel: { display: "none" } }}
-          data-testid="conversation-filters-date-select"
+          data-testid="monitor-filters-date-select"
         />
       </Popover.Target>
       <Popover.Dropdown>
@@ -212,28 +209,32 @@ type GroupFilter = SelectFilter & {
   noFilterValue: string;
 };
 
-type ConversationFiltersProps = {
+type MonitorFiltersProps = {
   date: string | null;
   onDateChange: (val: string) => void;
   // Each filter shows only when it's passed.
   userFilter?: SelectFilter;
   groupFilter?: GroupFilter;
   tenantFilter?: SelectFilter;
+  /** Rendered first, before the Tenant select — for a caller's own filters that lead the bar. */
+  leadingFilter?: ReactNode;
   /** Rendered right after the Group select, before User/Date — for a caller-specific filter that
    * belongs grouped with Group rather than after the rest of this shared bar. */
   extraFilter?: ReactNode;
 };
 
-export function ConversationFilters({
+export function MonitorFilters({
   date,
   onDateChange,
   userFilter,
   groupFilter,
   tenantFilter,
+  leadingFilter,
   extraFilter,
-}: ConversationFiltersProps) {
+}: MonitorFiltersProps) {
   return (
     <Flex gap="sm" wrap="wrap" align="center">
+      {leadingFilter}
       {tenantFilter && (
         <Select
           data={[{ value: "", label: t`All tenants` }, ...tenantFilter.options]}
@@ -242,7 +243,8 @@ export function ConversationFilters({
           searchable
           w={FILTER_WIDTH}
           bdrs="xs"
-          data-testid="conversation-filters-tenant-select"
+          aria-label={t`Tenant`}
+          data-testid="monitor-filters-tenant-select"
         />
       )}
       {groupFilter && (
@@ -256,7 +258,7 @@ export function ConversationFilters({
           searchable
           w={FILTER_WIDTH}
           bdrs="xs"
-          data-testid="conversation-filters-group-select"
+          data-testid="monitor-filters-group-select"
         />
       )}
       {extraFilter}
@@ -268,10 +270,11 @@ export function ConversationFilters({
           searchable
           w={FILTER_WIDTH}
           bdrs="xs"
-          data-testid="conversation-filters-user-select"
+          aria-label={t`User`}
+          data-testid="monitor-filters-user-select"
         />
       )}
-      <ConversationDateFilter value={date} onChange={onDateChange} />
+      <MonitorDateFilter value={date} onChange={onDateChange} />
     </Flex>
   );
 }
