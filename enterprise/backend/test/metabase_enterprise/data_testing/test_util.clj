@@ -82,6 +82,14 @@
               :message    (ex-message e)}
              (select-keys (ex-data e) data-keys)))))
 
+(defn unreadable-statement-message
+  "The message of the `unreadable-statement` refusal of the SQL of `whose`, `the query under test` or
+  `expectation \"<name>\"`, for the command words `words`, a string."
+  [whose words]
+  (str "The SQL of " whose " holds statement(s) that the test cannot read: " words ". The test cannot find the "
+       "tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a "
+       "statement; remove it."))
+
 (defn run-as-admin!
   "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's
   connection is impersonated, so it needs a current user, as every API call has."

@@ -202,7 +202,7 @@
           call    "CALL data_test_no_such_procedure({{id}})"
           refusal {:error-code "action-test.unreadable-statement"
                    :statements ["CALL"]
-                   :message    #"The query under test holds statement\(s\) that the test cannot read: CALL\. The test cannot find the tables that such a statement names.*"}
+                   :message    (data-testing.test-util/unreadable-statement-message "the query under test" "CALL")}
           check!  (fn [sql test-body]
                     (do-with-action!
                      nil #(data-testing.test-util/query-action-with-sql sql)
