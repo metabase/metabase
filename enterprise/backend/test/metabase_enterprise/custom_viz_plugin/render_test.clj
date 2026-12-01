@@ -166,24 +166,22 @@
 ;;; ------------------------------------------------ svg element budget ------------------------------------------------
 
 (def ^:private deep-use-plugin-source
-  "A plugin bundle whose static component returns a few hundred bytes of svg that, through nested `<use>`s, expands
-  to ~2^30 elements. It builds the element the way a React 19 plugin's compiled JSX does, as the plugin brings no
-  React of its own here."
+  "A plugin bundle whose static render returns a few hundred bytes of svg that, through nested `<use>`s, expands
+  to ~2^30 elements. It returns the markup from `renderStatic` directly, as the plugin brings no React of its own
+  here."
   (str "globalThis.__customVizPlugin__ = function () {"
        "  var defs = '<rect id=\"a0\" width=\"1\" height=\"1\"/>';"
        "  for (var i = 1; i < 30; i++) {"
        "    defs += '<g id=\"a' + i + '\"><use xlink:href=\"#a' + (i - 1) + '\"/><use xlink:href=\"#a' + (i - 1) + '\"/></g>';"
        "  }"
-       "  var svg = {$$typeof: Symbol.for('react.transitional.element'), type: 'svg', key: null, ref: null,"
-       "             props: {xmlns: 'http://www.w3.org/2000/svg', xmlnsXlink: 'http://www.w3.org/1999/xlink',"
-       "                     width: 10, height: 10,"
-       "                     dangerouslySetInnerHTML: {__html: '<defs>' + defs + '</defs><use xlink:href=\"#a29\"/>'}}};"
+       "  var svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"'"
+       "          + ' width=\"10\" height=\"10\"><defs>' + defs + '</defs><use xlink:href=\"#a29\"/></svg>';"
        "  return {"
        "    getName: function () { return 'deep-use'; },"
        "    checkRenderable: function () {},"
        "    settings: {},"
        "    VisualizationComponent: function () { return null; },"
-       "    StaticVisualizationComponent: function () { return svg; }"
+       "    renderStatic: function () { return svg; }"
        "  };"
        "};"))
 

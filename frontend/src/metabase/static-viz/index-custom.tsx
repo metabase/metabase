@@ -1,11 +1,9 @@
-import ReactDOMServer from "react-dom/server";
-
-import { CustomStaticVisualization } from "metabase/static-viz/components/StaticVisualization/CustomStaticVisualization";
 import {
   getRawSeriesWithDashcardSettings,
   initializeContext,
   toRenderedChart,
 } from "metabase/static-viz/lib/entrypoint";
+import { renderCustomStaticVisualization } from "metabase/static-viz/lib/render-custom-static-visualization";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
 import { updateStartOfWeek } from "metabase/utils/i18n";
 import { extractRemappings } from "metabase/viz-core";
@@ -47,13 +45,13 @@ function RenderChart(
     rawSeriesWithDashcardSettings,
   );
 
-  return ReactDOMServer.renderToStaticMarkup(
-    <CustomStaticVisualization
-      rawSeries={rawSeriesWithRemappings}
-      renderingContext={renderingContext}
-      width={options.width}
-      height={options.height}
-    />,
+  return (
+    renderCustomStaticVisualization({
+      rawSeries: rawSeriesWithRemappings,
+      renderingContext,
+      width: options.width,
+      height: options.height,
+    }) ?? ""
   );
 }
 

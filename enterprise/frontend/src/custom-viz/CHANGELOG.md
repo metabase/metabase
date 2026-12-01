@@ -6,20 +6,9 @@ This changelog covers the `@metabase/custom-viz` npm package — the API and CLI
 
 ### Features
 
-- New optional `StaticVisualizationComponent` on the visualization definition renders the visualization in email, Slack, and PDF exports. It receives `CustomStaticVisualizationProps` and must return an `<svg>` root element. Without one, the card falls back to a table in those exports, as before ([#78440](https://github.com/metabase/metabase/pull/78440)).
+- New optional `StaticVisualizationComponent` on the visualization definition renders the visualization in email, Slack, and PDF exports. It receives `CustomStaticVisualizationProps` and must return an `<svg>` root element. It renders with the plugin's own React, so React 18 and React 19 projects both work. Without one, the card falls back to a table in those exports, as before ([#78440](https://github.com/metabase/metabase/pull/78440)).
 - Scaffolded projects use React 19 ([#78440](https://github.com/metabase/metabase/pull/78440)).
 - `FormatValueOptions` and `ColumnVisualizationSettings` include the duration options `duration_unit`, `duration_style` and `duration_precision`, used when `number_style` is `"duration"` ([#87151](https://github.com/metabase/metabase/pull/87151)).
-
-### Upgrade existing projects to React 19 before adding a static component
-
-Metabase renders `StaticVisualizationComponent` with its own React 19, and React 19 can't render elements created by React 18. Projects scaffolded before this release depend on React 18, so upgrade them before adding a static component:
-
-```
-npm install react@19.0.0 react-dom@19.0.0
-npm install --save-dev @types/react@19.0.0 @types/react-dom@19.0.0
-```
-
-The interactive `VisualizationComponent` renders with the plugin's own bundled React, so plugins without a static component keep working on React 18.
 
 ## 2.0.1
 

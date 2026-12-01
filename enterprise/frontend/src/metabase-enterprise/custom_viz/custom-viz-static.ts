@@ -2,7 +2,6 @@ import type {
   CreateCustomVisualization,
   CustomVisualization,
 } from "custom-viz";
-import { createElement } from "react";
 
 import {
   type CustomVizHostStaticProps,
@@ -62,26 +61,21 @@ function toStaticPluginRuntime(
   };
 }
 
-function toHostStaticComponent(
+function toHostStaticRenderer(
   vizDef: GenericVizDefinition,
   prefix: string,
-): CustomVizStaticDefinition["StaticVisualizationComponent"] {
-  const { StaticVisualizationComponent } = vizDef;
-  if (!StaticVisualizationComponent) {
+): CustomVizStaticDefinition["renderStatic"] {
+  const { renderStatic } = vizDef;
+  if (!renderStatic) {
     return undefined;
   }
 
-  return function HostStaticVisualization({
-    series,
-    settings,
-    ...props
-  }: CustomVizHostStaticProps) {
-    return createElement(StaticVisualizationComponent, {
+  return ({ series, settings, ...props }: CustomVizHostStaticProps) =>
+    renderStatic({
       ...props,
       series: toPluginSeries(series, prefix),
       settings: toPluginSettings(settings, prefix),
     });
-  };
 }
 
 export function registerCustomVizPlugin(
@@ -105,7 +99,7 @@ export function registerCustomVizPlugin(
   const prefix = getCustomVizSettingKeyPrefix(display);
   customVizRegistry.set(display, {
     ...vizDef,
-    StaticVisualizationComponent: toHostStaticComponent(vizDef, prefix),
+    renderStatic: toHostStaticRenderer(vizDef, prefix),
   });
 
   // Static rendering never mounts the registered component: the registry entry

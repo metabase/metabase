@@ -1,9 +1,11 @@
 import type { ComponentType, ReactNode } from "react";
 import { Component } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import type {
   BaseVisualizationSettings,
+  CustomStaticVisualizationRender,
   CustomVisualization,
   CustomVisualizationMountHandle,
   CustomVisualizationProps,
@@ -11,7 +13,7 @@ import type {
 
 export type CustomVisualizationOpts<
   TSettings extends BaseVisualizationSettings,
-> = Omit<CustomVisualization<TSettings>, "mount"> & {
+> = Omit<CustomVisualization<TSettings>, "mount" | "renderStatic"> & {
   VisualizationComponent: ComponentType<CustomVisualizationProps<TSettings>>;
 };
 
@@ -63,8 +65,16 @@ class PluginErrorBoundary extends Component<
 export function defineConfig<TSettings extends BaseVisualizationSettings>(
   opts: CustomVisualizationOpts<TSettings>,
 ): CustomVisualization<TSettings> {
+  const { StaticVisualizationComponent } = opts;
+  const renderStatic: CustomStaticVisualizationRender<TSettings> | undefined =
+    StaticVisualizationComponent
+      ? (props) =>
+          renderToStaticMarkup(<StaticVisualizationComponent {...props} />)
+      : undefined;
+
   return {
     ...opts,
+    renderStatic,
     mount<P extends object>(
       Component: ComponentType<P>,
       container: Element,

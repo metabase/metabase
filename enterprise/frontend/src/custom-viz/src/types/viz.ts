@@ -94,6 +94,12 @@ export type CustomVisualization<TSettings extends BaseVisualizationSettings> = {
   StaticVisualizationComponent?: ComponentType<
     CustomStaticVisualizationProps<TSettings>
   >;
+
+  /**
+   * Renders `StaticVisualizationComponent` to markup with the plugin's React (because `renderStatic`
+   * is constructed inside the plugin bundle, like `mount`). Set by `defineConfig`.
+   */
+  renderStatic?: CustomStaticVisualizationRender<TSettings>;
 };
 
 export type VisualizationGridSize = {
@@ -165,6 +171,10 @@ export type CustomVisualizationMount = <P extends object>(
   container: Element,
   initialProps: P,
 ) => CustomVisualizationMountHandle<P>;
+
+export type CustomStaticVisualizationRender<
+  TSettings extends Record<string, unknown>,
+> = (props: CustomStaticVisualizationProps<TSettings>) => string;
 
 export type CustomStaticVisualizationProps<
   TSettings extends Record<string, unknown>,

@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins/oss/custom-viz";
-import { CustomStaticVisualization } from "metabase/static-viz/components/StaticVisualization/CustomStaticVisualization";
 import { StaticVisualization } from "metabase/static-viz/components/StaticVisualization/StaticVisualization";
+import { renderCustomStaticVisualization } from "metabase/static-viz/lib/render-custom-static-visualization";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
 import type { StaticVisualizationProps } from "metabase/viz-core";
 import type {
@@ -53,12 +53,10 @@ function setup(
     Pick<StaticVisualizationProps, "rawSeries">,
 ) {
   return {
-    markup: renderToStaticMarkup(
-      <CustomStaticVisualization
-        renderingContext={createStaticRenderingContext()}
-        {...props}
-      />,
-    ),
+    markup: renderCustomStaticVisualization({
+      renderingContext: createStaticRenderingContext(),
+      ...props,
+    }),
   };
 }
 
@@ -70,13 +68,13 @@ beforeAll(() => {
   registerCustomVizPlugin(createExampleVisualization, IDENTIFIER, PLUGIN_ID);
 });
 
-describe("CustomStaticVisualization", () => {
+describe("renderCustomStaticVisualization", () => {
   it("renders nothing for a display with no registered plugin, so the backend falls back to a table", () => {
     const { markup } = setup({
       rawSeries: makeRawSeries(5, "custom:unregistered"),
     });
 
-    expect(markup).toBe("");
+    expect(markup).toBeNull();
   });
 
   it("renders the plugin's SVG at its natural size when the host passes no size", () => {

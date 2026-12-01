@@ -21,8 +21,6 @@ import { SmartScalar } from "../SmartScalar";
 import { TreemapChart } from "../TreemapChart";
 import { WaterfallChart } from "../WaterfallChart/WaterfallChart";
 
-import { CustomStaticVisualization } from "./CustomStaticVisualization";
-
 registerStaticVisualizations();
 
 export const StaticVisualization = ({
@@ -34,7 +32,7 @@ export const StaticVisualization = ({
   height,
   fitWithinBounds,
   gridSize,
-}: StaticVisualizationProps): JSX.Element => {
+}: StaticVisualizationProps): JSX.Element | null => {
   const display = rawSeries[0].card.display;
   const transformedSeries = getVisualizationTransformed(rawSeries).series;
   const settings = resolveGoalSettings(
@@ -82,15 +80,10 @@ export const StaticVisualization = ({
       return <ProgressBar {...props} />;
   }
 
+  // Plugins render only in the custom-viz bundle, so an empty result here
+  // makes the backend fall back to a table.
   if (isCustomVizDisplay(display)) {
-    return (
-      <CustomStaticVisualization
-        rawSeries={rawSeries}
-        renderingContext={renderingContext}
-        width={width}
-        height={height}
-      />
-    );
+    return null;
   }
 
   throw new Error(`Unsupported display type: ${display}`);

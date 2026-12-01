@@ -24,8 +24,8 @@ import { isCustomVizDisplay } from "metabase-types/guards";
 import { definePluginSlot } from "../slot";
 
 /**
- * What `CustomStaticVisualization` passes a registered static component: the
- * host's series and computed (namespaced) settings, not the plugin's view.
+ * What `renderCustomStaticVisualization` passes a registered static renderer:
+ * the host's series and computed (namespaced) settings, not the plugin's view.
  */
 export type CustomVizHostStaticProps = Omit<
   CustomStaticVisualizationProps<Record<string, unknown>>,
@@ -37,9 +37,9 @@ export type CustomVizHostStaticProps = Omit<
 
 export type CustomVizStaticDefinition = Omit<
   CustomVisualization<Record<string, unknown>>,
-  "StaticVisualizationComponent"
+  "StaticVisualizationComponent" | "renderStatic"
 > & {
-  StaticVisualizationComponent?: ComponentType<CustomVizHostStaticProps>;
+  renderStatic?: (props: CustomVizHostStaticProps) => string;
 };
 
 export type LoadCustomVizPluginForDisplayResult =
