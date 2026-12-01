@@ -40,6 +40,7 @@
              (protocol/replace-names java-parser "postgres" "SELECT id FROM orders"
                                      {:tables [[{:table "orders"} "archived_orders"]]})))
       (is (= "executable-comment" (protocol/ambiguous-comment java-parser "mysql" "SELECT id /*! , 1 */ FROM orders")))
+      (is (= ["CALL"] (protocol/unparsed-commands java-parser "postgres" "CALL refund_order(1)")))
       (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read" false))))
       (is (= "success" (:status (protocol/transpile-sql java-parser "SELECT id FROM orders" "postgres" "mysql")))))
     (testing "a parse error is the same call-failed-ex the GraalPy parser throws"
@@ -130,6 +131,30 @@
         (testing (str name ", dialect " (pr-str dialect))
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
+
+(deftest unparsed-commands-matches-graalpy-test
+  (testing "both parsers give the same command words for each unparsed_commands case"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect commands]} (case-files/expanded-cases "unparsed_commands")]
+        (testing (str name ", dialect " (pr-str dialect) ", " (pr-str sql))
+          (is (= commands (protocol/unparsed-commands graal dialect sql)) "GraalPy")
+          (is (= commands (protocol/unparsed-commands java dialect sql)) "Java"))))))
+
+(defn- python-word-set
+  "The words of the frozenset that `sql_tools.py` binds to `set-name`."
+  [set-name]
+  (let [source (slurp (io/resource "python-sources/sql_tools.py"))
+        [_ body] (re-find (re-pattern (str "(?s)\\n" set-name " = frozenset\\(\\s*\\{(.*?)\\}\\s*\\)")) source)]
+    (into #{} (map second) (re-seq #"\"([^\"]+)\"" (or body "")))))
+
+(deftest reserved-word-lists-match-python-test
+  (testing "each list of words to quote as a table alias holds the same words in the port as in sql_tools.py"
+    (doseq [[set-name words] {"_PG_RESERVED_WORDS"     @#'sqlglot-java.rewrite/pg-reserved-words
+                              "_DUCKDB_RESERVED_WORDS" @#'sqlglot-java.rewrite/duckdb-reserved-words}]
+      (testing set-name
+        (is (seq (python-word-set set-name)) "premise: the Python list is found")
+        (is (= (python-word-set set-name) words))))))
 
 (deftest ambiguous-comment-matches-graalpy-test
   (testing "both parsers find the same comment form in each ambiguous_comment case, or none"

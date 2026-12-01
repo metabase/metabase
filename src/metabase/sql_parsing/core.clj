@@ -522,9 +522,10 @@
   "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
   as its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes
   its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. A name the dialect
-  reserves is quoted in both places. Where a statement names a replaced table with no alias in a place that takes
-  none, as the table it writes, no unaliased reference to a table of that name takes an alias in that statement, and
-  `orders.id` and `public.orders.id` become `<replacement>.id`.
+  reserves is quoted in both places. A replaced table with no alias that is not in FROM or a JOIN, such as the table
+  a statement writes, is given no alias, since not every dialect takes one there; no unaliased reference to a table
+  of that name then takes an alias in that statement, and `orders.id` and `public.orders.id` become
+  `<replacement>.id`.
 
   Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
   `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap;
@@ -540,14 +541,26 @@
       {:sql swapped})))
 
 (defn ambiguous-comment
-  "The comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text is a comment to
-  one and SQL to the other, or nil when `sql` holds none: `:lone-carriage-return` in every dialect (a carriage return
-  with no newline after it, where sqlglot ends a `--` or `#` comment and MySQL does not), and in the MySQL family
-  `:executable-comment` (`/*!` or `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything
-  but whitespace or the end of `sql`, which the server does not read as a comment). The tables that sqlglot reads in
-  such SQL may not be those the database reads. A form inside a string literal or a quoted name does not count."
+  "The comment form in `sql` that sqlglot and some database read differently, so that text is a comment to one and SQL
+  to the other, or nil when `sql` holds none. In every dialect, `:lone-carriage-return`: a carriage return with no
+  newline after it, where sqlglot ends a `--` or `#` comment and MySQL does not. It is reported also for a dialect
+  whose database ends the comment there, as Postgres does. In the MySQL family, `:executable-comment` (`/*!` or
+  `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything but ASCII whitespace or the end
+  of `sql`; the server does not read such a `--` as the start of a comment, except before a control character, which
+  is reported too). The tables that sqlglot reads in such SQL may not be those the database reads. A form inside a
+  string literal or a quoted name does not count."
   [parser dialect sql]
   (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
+
+(defn unparsed-commands
+  "The command word of each unparsed command in `sql`, in order, as a vector of strings; empty when `sql` holds none.
+  An unparsed command is a statement, or a part of one, that sqlglot keeps as text and does not read: it lists no
+  table for it, whatever tables the text names. `CALL` is one in every dialect, as are MySQL's `REPLACE INTO`,
+  `RENAME TABLE`, `LOCK TABLES` and `OPTIMIZE TABLE`, and Postgres's `LOCK TABLE`, `REFRESH MATERIALIZED VIEW`,
+  `REINDEX`, `VACUUM` and `DO`. The word is as sqlglot gives it, in upper case: `\"REPLACE\"`, `\"LOCK TABLES\"`.
+  Throws a parse error when `sql` does not parse."
+  [parser dialect sql]
+  (vec (protocol/unparsed-commands parser dialect sql)))
 
 ;;; --------------------------------------- Single-statement classification ----------------------------------------
 

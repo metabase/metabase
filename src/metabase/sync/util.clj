@@ -11,11 +11,11 @@
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.interface :as qp.i]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
    [metabase.task-history.core :as task-history]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -128,7 +128,7 @@
   {:style/indent [:form]}
   ;; we can do everyone a favor and infer the name of the individual begin and sync events
   ([event-name-prefix :- :keyword
-    database    :- i/DatabaseInstance
+    database    :- ::lib.schema.metadata/database
     f                 :- fn?]
    (letfn [(event-keyword [prefix suffix]
              (keyword (or (namespace event-name-prefix) "event")
@@ -141,7 +141,7 @@
 
   ([begin-event-name :- Topic
     end-event-name   :- Topic
-    database   :- i/DatabaseInstance
+    database   :- ::lib.schema.metadata/database
     f                :- fn?]
    (fn []
      (let [start-time    (System/nanoTime)
@@ -320,7 +320,7 @@
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
   Performs no eligibility gating itself — the public wrappers decide whether to call it."
   [operation :- :keyword                ; something like `:sync-metadata` or `:refingerprint`
-   database  :- i/DatabaseInstance
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
   (if-let [busy (external-busy)]
@@ -351,7 +351,7 @@
   [[metabase.warehouses.models.database/should-auto-sync?]]) — i.e. it is suppressed when the
   `disable-auto-sync` setting is on."
   [operation :- :keyword
-   database  :- i/DatabaseInstance
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
   (when (database/should-auto-sync? (u/the-id database))
@@ -363,7 +363,7 @@
   syncable at all (see [[metabase.warehouses.models.database/should-sync?]]), ignoring the
   `disable-auto-sync` setting, which suppresses only automatically-triggered syncs."
   [operation :- :keyword
-   database  :- i/DatabaseInstance
+   database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
   (when (database/should-sync? (u/the-id database))
@@ -484,7 +484,7 @@
   "Returns a reducible of all the Tables that should go through the sync processes for `database`.
 
   Returns tables ordered by `[schema name]` so results match the order expected by [[metabase.driver/describe-fks]]."
-  [database                       :- i/DatabaseInstance
+  [database                       :- ::lib.schema.metadata/database
    & {:keys [schema-names table-names]} :- [:maybe ::driver/describe-fks.options]]
   (eduction (map t2.realize/realize)
             (sync.db/sync-tables-reducible (u/the-id database) schema-names table-names)))
@@ -633,7 +633,7 @@
   takes that metadata and turns it into a string for logging. `:essential?` marks a step whose failure leaves the
   database unusable (e.g. field sync), so initial sync should be reported as failed rather than complete."
   [:map {:closed true}
-   [:sync-fn        [:=> [:cat StepRunMetadata] i/DatabaseInstance]]
+   [:sync-fn        [:=> [:cat StepRunMetadata] ::lib.schema.metadata/database]]
    [:step-name      :string]
    [:log-summary-fn [:maybe LogSummaryFunction]]
    [:essential?     :boolean]])
@@ -653,7 +653,7 @@
 
 (mu/defn- run-step-with-metadata :- StepNameWithMetadata
   "Runs `step` on `database` returning metadata from the run"
-  [database :- i/DatabaseInstance
+  [database :- ::lib.schema.metadata/database
    {:keys [step-name sync-fn log-summary-fn] :as _step} :- StepDefinition]
   (let [start-time (t/zoned-date-time)
         results    (tracing/with-span :sync (str "sync.step." step-name) {:db/id (u/the-id database) :sync/step step-name}
@@ -681,7 +681,7 @@
   "The logging logic from `log-sync-summary`. Separated for testing purposes as the `log/debug` macro won't invoke
   this function unless the logging level is at debug (or higher)."
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    {:keys [start-time end-time steps]} :- SyncOperationMetadata]
   (str
    (apply format
@@ -711,7 +711,7 @@
 (mu/defn- log-sync-summary
   "Log a sync/analyze summary message with info from each step"
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    sync-metadata :- SyncOperationMetadata]
   ;; Note this needs to either stay nested in the `debug` macro call or be guarded by an log/enabled?
   ;; call. Constructing the log below requires some work, no need to incur that cost debug logging isn't enabled
@@ -733,7 +733,7 @@
 (mu/defn run-sync-operation
   "Run `sync-steps` and log a summary message"
   [operation :- :string
-   database :- i/DatabaseInstance
+   database :- ::lib.schema.metadata/database
    sync-steps :- [:maybe [:sequential StepDefinition]]]
   (task-history/with-task-history {:task  operation
                                    :db_id (u/the-id database)}

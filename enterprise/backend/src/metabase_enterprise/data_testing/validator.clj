@@ -16,7 +16,9 @@
     carries the author's own SQL.
 
   The parser reports the table an INSERT, UPDATE or DELETE writes among the tables a query reads, so both guards cover
-  the tables a subject modifies.
+  the tables a subject modifies. The parser keeps some statements as text and reports no table for them, such as
+  `CALL` or MySQL's `REPLACE INTO`; a subject that modifies tables is refused when its SQL holds one
+  ([[check-statements]]).
 
   Both guards and the swap find tables by the SQL parser's reading. SQL of the query under test or of an expectation
   that holds a comment form the database reads differently is refused first ([[check-comments]]): a table named in
@@ -65,6 +67,11 @@
   [{:keys [schema name]} :- ::data-testing.compile/output-table]
   (if schema (str schema \. name) name))
 
+(defn- unmatched
+  "The tables of `refs` that match none of `tables`, as [[table-match?]] matches a reference with a declared table."
+  [refs tables default-schema]
+  (remove (fn [ref] (some #(table-match? ref % default-schema) tables)) refs))
+
 (mu/defn- missing-inputs :- [:sequential ::data-testing.schema/table]
   "The tables in `referenced-tables` with no matching declared input — reads that would fall
   through to a real table. Empty means every read is faked (the safety-critical direction)."
@@ -72,7 +79,7 @@
    referenced-tables :- [:set ::data-testing.schema/table]
    default-schema    :- [:maybe :string]]
   (let [declared (into #{} (map :table) inputs)]
-    (into [] (remove (fn [ref] (some #(table-match? ref % default-schema) declared))) referenced-tables)))
+    (vec (unmatched referenced-tables declared default-schema))))
 
 (mu/defn- unused-inputs :- [:sequential ::data-testing.schema/table]
   "The declared inputs the query under test does not read — a fake for a table the query never touches
@@ -151,8 +158,9 @@
 
 (mu/defn check-comments :- :nil
   "Throw `::data-testing.errors/ambiguous-comment` when `sql`, the SQL of `source`, holds a comment form that the SQL
-  parser and `driver`'s database read differently, so that text is a comment to one and SQL to the other
-  ([[sql-tools/ambiguous-comment]]). The refusal names the form, also under `:form` in its data, and `source`."
+  parser and some database read differently ([[sql-tools/ambiguous-comment]]): a lone carriage return on every
+  database, and the MySQL forms on `driver`'s MySQL-family database. The refusal names the form, and gives it under
+  `:form` in its data, and names `source`."
   [driver :- :keyword
    source :- ::sql-source
    sql    :- :string]
@@ -174,6 +182,25 @@
                        :response/keys #{:form}}
                 source (assoc :expectation (second source))))))))
 
+(mu/defn check-statements :- :nil
+  "Throw `::data-testing.errors/unreadable-statement` when `sql`, the SQL of a query under test that modifies tables,
+  holds a statement, or a part of one, that the SQL parser keeps as text ([[sql-tools/unparsed-commands]]). The parser
+  lists no table for such a statement, so no guard sees the tables it names and the swap does not replace them. The
+  refusal names each such statement by its command word, and gives the words under `:statements` in its data. Throws
+  the parser's own error when `sql` does not parse."
+  [driver :- :keyword
+   sql    :- :string]
+  (when-let [commands (seq (sql-tools/unparsed-commands driver sql))]
+    (let [words (into [] (comp (remove str/blank?) (distinct)) commands)]
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/unreadable-statement
+              (if (seq words)
+                (tru "The query under test holds statement(s) that the test cannot read: {0}. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."
+                     (str/join ", " words))
+                (tru "The query under test holds a statement that the test cannot read. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."))
+              {:statements    words
+               :response/keys #{:statements}})))))
+
 (mu/defn- unremapped-reference :- (ms/InstanceOfClass clojure.lang.ExceptionInfo)
   "The `::data-testing.errors/unremapped-reference` refusal of the SQL of `source`, which reads `references`, labels
   of tables that the test does not stand in for."
@@ -182,9 +209,9 @@
   (data-testing.errors/ex
    ::data-testing.errors/unremapped-reference
    (if source
-     (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the output of the query under test and its declared inputs."
+     (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the declared inputs of its test and, when the query under test has an output, that output."
           (sql-source-label source) (str/join ", " references))
-     (tru "The test could not fully remap the query under test to test tables; these reference(s) remain: {0}. The test replaces a table only where the query names it plainly in FROM or a JOIN. Alias each such table and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
+     (tru "The test could not point the query under test at test tables; these reference(s) remain: {0}. A column qualifier must name a table or alias that the query reads in FROM or a JOIN. Give each table an alias and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
           (str/join ", " references)))
    (cond-> {:references (vec references)}
      source (assoc :expectation (second source)))))
@@ -203,26 +230,24 @@
     (throw (unremapped-reference source (vec surviving)))))
 
 (mu/defn- check-expectation-tables
-  "Throw unless every table that `sql`, the SQL of the expectation named `expectation-name`, reads is one that a key
-  of `replacements` names, as [[table-match?]] matches a reference with a declared table. A key without a schema
-  names a table that only a reference without a schema reads."
+  "Throw unless every table that `sql` reads is one that a key of `replacements` names, as [[table-match?]] matches a
+  reference with a declared table. `sql` is the SQL of the expectation named `expectation-name`. A key without a
+  schema names a table that only a reference without a schema reads."
   [driver           :- :keyword
    expectation-name :- :string
    sql              :- :string
    replacements     :- ::data-testing.compile/table-replacements
    default-schema   :- [:maybe :string]]
   (let [replaced (map (fn [{:keys [schema table]}] {:schema schema :name table}) (keys replacements))]
-    (when-let [others (seq (remove (fn [ref] (some #(table-match? ref % default-schema) replaced))
-                                   (data-testing.compile/referenced-tables driver sql)))]
+    (when-let [others (seq (unmatched (data-testing.compile/referenced-tables driver sql) replaced default-schema))]
       (throw (unremapped-reference [:expectation expectation-name] (vec (sort (map table-label others))))))))
 
 (mu/defn- check-expectation-sql :- :string
   "The SQL the run executes for the expectation named `expectation-name`, whose SQL is `sql`: `sql` reading the temp
-  tables of `replacements` and `output-token`, otherwise as written. Throws when `sql` holds a comment form that the
-  database reads differently ([[check-comments]]), unless every table `sql` reads is one that `replacements` names, a
-  reference without a schema reading the table of that name in `default-schema`, and unless the SQL the run executes
-  reads only `temp-tables`. Its SQL is the author's, so SQL the parser cannot read is a refusal naming the expectation
-  rather than the parser's own escape."
+  tables of `replacements` and `output-token`, otherwise as written. Throws when `sql` holds a comment form that
+  [[check-comments]] refuses, when it reads a table that no key of `replacements` names (matched as [[table-match?]]
+  matches), or when the SQL the run executes reads a table outside `temp-tables`. Its SQL is the author's, so SQL the
+  parser cannot read is a refusal naming the expectation rather than the parser's own escape."
   [driver           :- :keyword
    expectation-name :- :string
    sql              :- :string
@@ -232,14 +257,13 @@
    default-schema   :- [:maybe :string]]
   (try
     (check-comments driver [:expectation expectation-name] sql)
-    (check-expectation-tables driver expectation-name
-                              (cond-> sql
-                                output-token (data-testing.compile/replace-output-token output-token))
-                              replacements default-schema)
-    (let [query (data-testing.compile/replace-tables driver sql replacements output-token
-                                                     (sql-source-label [:expectation expectation-name]))]
-      (check-rewrite driver query temp-tables [:expectation expectation-name])
-      query)
+    (let [sql (cond-> sql
+                output-token (data-testing.compile/replace-output-token output-token))]
+      (check-expectation-tables driver expectation-name sql replacements default-schema)
+      (let [query (data-testing.compile/replace-tables driver sql replacements nil
+                                                       (sql-source-label [:expectation expectation-name]))]
+        (check-rewrite driver query temp-tables [:expectation expectation-name])
+        query))
     (catch Exception e
       (cond
         (sql-parsing/parse-error? e)
@@ -358,14 +382,14 @@
   (when-let [missing (seq (missing-inputs inputs referenced-tables default-schema))]
     (throw (data-testing.errors/ex
             ::data-testing.errors/missing-inputs
-            (tru "The query under test reads table(s) with no declared test input: {0}. Add an input for each."
+            (tru "The query under test reads or modifies table(s) with no declared test input: {0}. Add an input for each."
                  (str/join ", " (map table-label missing)))
             {:tables (mapv table-label missing)
              :response/keys #{:tables}})))
   (when-let [unused (seq (unused-inputs inputs referenced-tables default-schema))]
     (throw (data-testing.errors/ex
             ::data-testing.errors/unused-inputs
-            (tru "Test input(s) declared for table(s) the query under test does not read: {0}. Remove them."
+            (tru "Test input(s) declared for table(s) the query under test neither reads nor modifies: {0}. Remove them."
                  (str/join ", " (map table-label unused)))
             {:tables (mapv table-label unused)
              :response/keys #{:tables}})))

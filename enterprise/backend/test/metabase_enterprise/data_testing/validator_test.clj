@@ -296,8 +296,8 @@
                       :replacements      replacements
                       :output-token      "{{output}}"
                       :default-schema    default-schema}]
-    (or (data-testing.test-util/refusal #(validator/validate driver args) :references :expectation)
-        (get (validator/validate driver args) "check"))))
+    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                       :references :expectation)))
 
 (deftest expectation-sql-reads-only-the-tables-the-test-stands-in-for-test
   (let [people {:schema "public" :name "people"}]
@@ -319,7 +319,7 @@
       (is (=? {:error-type  ::errors/unremapped-reference
                :references  ["analytics.people"]
                :expectation "check"
-               :message     "The SQL of expectation \"check\" reads table(s) this test does not stand in for: analytics.people. An expectation may only read the output of the query under test and its declared inputs."}
+               :message     "The SQL of expectation \"check\" reads table(s) this test does not stand in for: analytics.people. An expectation may only read the declared inputs of its test and, when the query under test has an output, that output."}
               (expectation-refusal :postgres "public" people "SELECT * FROM analytics.people"))))
     (testing "control: an input outside the default schema is not read by a bare name"
       (is (=? {:error-type ::errors/unremapped-reference
@@ -346,8 +346,8 @@
   (let [checked (fn [driver sql]
                   (driver/the-initialized-driver driver)
                   (let [args (assoc complete-test :expectations [{:type :empty :name "check" :sql sql}])]
-                    (or (data-testing.test-util/refusal #(validator/validate driver args) :form :expectation)
-                        (get (validator/validate driver args) "check"))))
+                    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                                       :form :expectation)))
         refused (fn [form]
                   {:error-type ::errors/ambiguous-comment :form form :expectation "check"})]
     (testing "control: on MySQL, a comment that MySQL reads as a comment too is not refused"
@@ -404,3 +404,48 @@
               (checked :mysql "SELECT 'it''s' AS C FROM PEOPLE /*! UNION ALL SELECT 'x' FROM ORDERS */")))
       (is (=? (refused "lone-carriage-return")
               (checked :postgres "SELECT 'a\rb' AS C\rFROM PEOPLE"))))))
+
+(deftest a-statement-the-parser-keeps-as-text-is-refused-test
+  (let [refusal (fn [driver sql]
+                  (data-testing.test-util/refusal #(validator/check-statements driver sql) :statements))]
+    (doseq [[driver statements] {:postgres {"LOCK TABLE orders"                        "LOCK"
+                                            "REFRESH MATERIALIZED VIEW order_totals"   "REFRESH"
+                                            "REINDEX TABLE orders"                     "REINDEX"
+                                            "VACUUM orders"                            "VACUUM"
+                                            "CALL refund_order(1)"                     "CALL"
+                                            "DO $$ BEGIN DELETE FROM orders; END $$"   "DO"}
+                                 :mysql    {"REPLACE INTO orders (id) VALUES (1)"      "REPLACE"
+                                            "RENAME TABLE orders TO orders_old"        "RENAME"
+                                            "LOCK TABLES orders WRITE"                 "LOCK TABLES"
+                                            "OPTIMIZE TABLE orders"                    "OPTIMIZE"
+                                            "CALL refund_order(1)"                     "CALL"}}
+            [sql word]          statements]
+      (testing (str driver ": " sql)
+        (is (= {:error-type ::errors/unreadable-statement
+                :statements [word]
+                :message    (str "The query under test holds statement(s) that the test cannot read: " word ". "
+                                 "The test cannot find the tables that such a statement names, so it cannot put test "
+                                 "tables in their place. A test cannot run such a statement; remove it.")}
+               (refusal driver sql)))))
+    (testing "control: statements whose tables the parser lists are not refused"
+      (doseq [driver [:postgres :mysql]
+              sql    ["INSERT INTO orders (id) VALUES (1)"
+                      "UPDATE orders SET total = 0 WHERE id = 1"
+                      "DELETE FROM orders WHERE id = 1"
+                      "TRUNCATE TABLE orders"
+                      "DROP TABLE orders"
+                      "ALTER TABLE orders ADD COLUMN note INT"
+                      "CREATE TABLE orders_copy AS SELECT * FROM orders"
+                      "UPDATE orders SET total = 0; DELETE FROM orders WHERE id = 1"]]
+        (testing (str driver ": " sql)
+          (is (nil? (refusal driver sql)))))
+      (is (nil? (refusal :postgres "MERGE INTO orders o USING staging s ON o.id = s.id WHEN MATCHED THEN UPDATE SET total = s.total")))
+      (is (nil? (refusal :postgres "COPY orders FROM '/tmp/orders.csv'"))))
+    (testing "several statements, one of them kept as text: the refusal names that one"
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["CALL"]}
+              (refusal :postgres "UPDATE orders SET total = 0 WHERE id = 1; CALL audit()"))))
+    (testing "each kind of statement kept as text is named once"
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["VACUUM" "CALL"]}
+              (refusal :postgres "VACUUM orders; CALL audit(); VACUUM people"))))
+    (testing "the refusal is a 400"
+      (is (= 400 (errors/status-code ::errors/unreadable-statement))))))

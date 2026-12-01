@@ -3,7 +3,6 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
-   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.lib.core :as lib]
@@ -17,12 +16,6 @@
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-(defn- qualified
-  "`schema.name` of the test-data table `table-key`, for native SQL."
-  [table-key]
-  (let [{:keys [schema name]} (data-testing.test-util/table-ref table-key)]
-    (data-testing.test-util/qualified schema name)))
 
 (defn- venues-card
   "An MBQL card in the collection `collection-id` selecting the id, name and price of the venues, with `f` applied to
@@ -102,16 +95,16 @@
             (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
               ;; An input table holds what the input SQL read on the default connection, unfiltered, and an expectation
               ;; may read it. A sandboxed user must not be able to run a test that shows it.
-              (let [input   [(venues-input (str "SELECT * FROM " (qualified :venues)))]
+              (let [input   [(venues-input (str "SELECT * FROM " (data-testing.test-util/qualified :venues)))]
                     test-id (create-card-test! card-id input
                                                [{:type :empty
                                                  :name "every venue reaches the output"
-                                                 :sql  (str "SELECT * FROM " (qualified :venues)
+                                                 :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues)
                                                             " WHERE id NOT IN (SELECT id FROM {{output}})")}])
                     probe   (create-card-test! card-id input
                                                [{:type :empty
                                                  :name "no venue costs more than 1"
-                                                 :sql  (str "SELECT * FROM " (qualified :venues) " WHERE price <> 1")}])
+                                                 :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues) " WHERE price <> 1")}])
                     hidden  (set/difference (admin-names :venues)
                                             (set (map second (card-rows :rasta card-id))))]
                 (testing "premise: the sandbox hides venues from rasta in the ordinary query"
@@ -138,7 +131,7 @@
                                                                               #(lib/filter % (lib/< (lib.metadata/field (mt/metadata-provider) (mt/id :venues :id)) 0)))]
                 (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
                 (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
-                  (let [users-sql (str "SELECT id, name, 1 AS price FROM " (qualified :users))
+                  (let [users-sql (str "SELECT id, name, 1 AS price FROM " (data-testing.test-util/qualified :users))
                         hidden    (admin-names :users)]
                     (testing "premise: rasta may not read the users table through the query processor"
                       (is (not= "completed"
@@ -343,10 +336,10 @@
 ;;; --------------------------------------------------- A revert ---------------------------------------------------
 
 (defn- check-revert-of-inputs
-  "Asserts, for the test of `model` with id `test-id` at `path`, which reverts as `entity` and which an admin saved as
-  \"Admin's test\" with `old-inputs`: once an admin has changed its inputs to `new-inputs` and then its name, `user` may
-  rename it and revert the rename, and is refused both an edit and a revert to `old-inputs`, which leave the inputs as
-  they are."
+  "As an admin, changes the inputs of a test to `new-inputs` and then its name. Then asserts that `user` may rename the
+  test and revert the rename, and is refused both an edit and a revert to `old-inputs`, which leave the inputs as they
+  are. The test is the one of `model` with id `test-id` at `path`, which reverts as `entity` and which an admin saved
+  as \"Admin's test\" with `old-inputs`."
   [user entity model test-id path old-inputs new-inputs]
   (let [sql-of #(get-in (t2/select-one model :id test-id) [:inputs 0 :sql])]
     (mt/user-http-request :crowberto :put 200 path {:inputs new-inputs})
@@ -413,8 +406,8 @@
   are created by `create!` from a subject's id: `user`, who may run native queries on the Database of the subject
   `on-a` and not on the Database of the subject `on-b`, may edit the inputs of a test of `on-a`, and is refused an edit
   of the inputs of a test of `on-b`, a change of a test's subject from `on-a` to `on-b`, and a revert that makes that
-  change; an admin makes both changes."
-  [user {:keys [entity model path subject-key create!]} on-a on-b]
+  change; an admin makes both changes. With `skip-input-edits?`, the two edits of inputs are not made."
+  [user {:keys [entity model path subject-key create! skip-input-edits?]} on-a on-b]
   (let [test-a  (create! on-a)
         test-b  (create! on-b)
         inputs  [(venues-input "SELECT 2 AS id, 'two' AS name, 2 AS price")]
@@ -424,17 +417,18 @@
         revert! (fn [who status test-id revision]
                   (mt/user-http-request who :post status "revision/revert"
                                         {:entity entity :id test-id :revision_id (:id revision)}))]
-    (testing "control: the user edits the inputs of the test whose subject is on A"
-      (put! user 200 test-a {:inputs inputs}))
-    (testing "control: the user's edit of the inputs of the test whose subject is on B is refused"
-      (put! user 403 test-b {:inputs inputs}))
+    (when-not skip-input-edits?
+      (testing "control: the user edits the inputs of the test whose subject is on A"
+        (put! user 200 test-a {:inputs inputs}))
+      (testing "control: the user's edit of the inputs of the test whose subject is on B is refused"
+        (put! user 403 test-b {:inputs inputs})))
     (testing "the user's change of the subject to the one on B is refused, and the subject stays"
       (put! user 403 test-a {subject-key on-b})
       (is (= on-a (subject test-a))))
     (testing "control: an admin makes the same change"
       (put! :crowberto 200 test-a {subject-key on-b})
       (is (= on-b (subject test-a))))
-    (testing "a revert of a test that an admin moved to A, to its first revision, on B"
+    (testing "a revert, to its first revision, which has the subject on B, of a test that an admin moved to the subject on A"
       (put! :crowberto 200 test-b {subject-key on-a})
       (let [creation (last (revisions/revisions model test-b))]
         (testing "premise: the first revision has the subject on B, and the test now has the one on A"
@@ -510,6 +504,9 @@
                               :subject-key :segment_id
                               :create!     (create! "ee/segment-test" :segment_id every-output-row)}
                              segment-a-id segment-b-id))
+                          ;; Of the transform assertions, only the `PUT` depends on the rule for a change of
+                          ;; subject: the user has no transforms permission on B, so the revert is refused with or
+                          ;; without the rule.
                           (testing "a transform test"
                             (check-change-of-subject
                              :lucky
@@ -523,57 +520,6 @@
                                                       :sql  "SELECT * FROM public.venues_summary WHERE id < 0"}])}
                              transform-a-id transform-b-id)))))))))))))))
 
-(deftest a-change-of-subject-of-a-writing-test-to-another-database-needs-native-queries-there-test
-  (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
-      (mt/with-non-admin-groups-no-root-collection-perms
-        (perms.tu/with-no-data-perms-for-all-users!
-          (mt/with-temp [:model/Collection {coll-id :id} {}]
-            (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
-            (let [db-a         (mt/id)
-                  card-a       (venues-card coll-id)
-                  reads-venues [{:type :empty :name "no rows" :sql (str "SELECT * FROM " (qualified :venues) " WHERE id < 0")}]
-                  create!      (fn [card-id]
-                                 (create-card-test! card-id [(venues-input "SELECT 1 AS id, 'one' AS name, 1 AS price")]
-                                                    reads-venues))
-                  update       (str "UPDATE " (qualified :venues) " SET name = ? WHERE id = ?")]
-              (mt/with-db-perms-for-group! (perms-group/all-users) db-a {:perms/view-data      :unrestricted
-                                                                         :perms/create-queries :query-builder-and-native}
-                ;; Database B is a second Database with the tables of A.
-                (mt/with-temp-copy-of-db
-                  (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                :perms/create-queries :query-builder}
-                    (mt/with-temp [:model/Card {card-a-id :id} card-a
-                                   :model/Card {card-b-id :id} (venues-card coll-id)]
-                      (mt/with-model-cleanup [:model/CardTest]
-                        ;; Each card's plan is a write on the card's own Database, in place of its query.
-                        (with-redefs [data-testing.subject/subject-plan
-                                      (fn [_subject-type card _definition]
-                                        {:database (data-testing.subject/testable-database (:database_id card))
-                                         :compiled {:query update :params ["renamed" 1]}
-                                         :native?  true
-                                         :writes?  true})]
-                          (testing "premise: the user may run native queries on A and not on B"
-                            (is (= 202 (native-query-status :rasta db-a)))
-                            (is (= 403 (native-query-status :rasta (mt/id)))))
-                          (testing "premise: the subject of a test of either card writes, so the test has no output to compare"
-                            (doseq [card-id [card-a-id card-b-id]]
-                              (is (=? {:error-code "card-test.no-output"}
-                                      (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" (create! card-id))
-                                                            {:expectations [{:type    :equals
-                                                                             :name    "venue 1"
-                                                                             :format  :rows
-                                                                             :columns [{:name "id" :cast_type "INTEGER"}]
-                                                                             :rows    [{"id" 1}]}]})))))
-                          (check-change-of-subject
-                           :rasta
-                           {:entity      "card-test"
-                            :model       :model/CardTest
-                            :path        "ee/card-test/"
-                            :subject-key :card_id
-                            :create!     create!}
-                           card-a-id card-b-id))))))))))))))
-
 (deftest only-a-user-who-may-edit-the-action-changes-the-subject-of-an-action-test-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
@@ -586,7 +532,7 @@
                     ;; The table is named with its schema: a copy of a Database has no default schema.
                     renames-category
                     #(data-testing.test-util/query-action-with-sql
-                      (str "UPDATE " (qualified :categories) "\n"
+                      (str "UPDATE " (data-testing.test-util/qualified :categories) "\n"
                            "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')\n"
                            "WHERE id = {{id}}"))
                     create! (fn [action-id]

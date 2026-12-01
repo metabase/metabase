@@ -11,8 +11,12 @@
               "SELECT id FROM orders --\nWHERE id > 0"
               "SELECT id FROM orders --"
               "SELECT id FROM orders /* , people */"
-              "SELECT id /* ! */ FROM orders"
-              "SELECT id FROM orders # , people\n"]
+              "SELECT id /* ! */ FROM orders"]
+   :form     nil}
+
+  {:name     "a `#` comment, which the MySQL family reads as a comment, is no such form"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM orders # , people\n"]
    :form     nil}
 
   {:name     "a carriage return before a newline is a line end"
@@ -50,7 +54,7 @@
               "SELECT id FROM people --, orders\n"
               "SELECT id FROM people ---- note\n"
               ;; U+00A0 is not whitespace to MySQL.
-              "SELECT id FROM people -- , orders\n"]
+              "SELECT id FROM people --\u00A0, orders\n"]
    :form     "bare-dash-comment"}
 
   {:name     "the same text opens a comment outside the MySQL family"

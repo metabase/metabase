@@ -6,9 +6,10 @@
    [metabase.sql-parsing.sqlglot-java.ast :as ast]
    [metabase.util :as u])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Anonymous Expressions$Column Expressions$Delete Expressions$Dot
-                             Expressions$DynamicIdentifier Expressions$Func
-                             Expressions$Insert Expressions$Parameter Expressions$PropertyEQ Expressions$Query
+   (com.metabase.sqlglot.ast Expressions$Anonymous Expressions$Column Expressions$Command Expressions$Delete
+                             Expressions$Dot Expressions$DynamicIdentifier Expressions$Func
+                             Expressions$Insert Expressions$Literal Expressions$Parameter Expressions$PropertyEQ
+                             Expressions$Query Expressions$Refresh
                              Expressions$Select Expressions$SetOperation Expressions$Subquery
                              Expressions$Table Expressions$TableAlias Expressions$Update
                              Expressions$WithTableHint)
@@ -287,16 +288,17 @@
   "`[name pattern mysql-family-only?]` of each comment form, in the order [[ambiguous-comment]] reports them."
   [["lone-carriage-return" #"\r(?!\n)" false]
    ["executable-comment" #"/\*M?!" true]
-   ;; MySQL reads `--` as a comment only before ASCII whitespace or a control character, so the characters are spelled
-   ;; out rather than left to `\s`.
+   ;; MySQL reads `--` as a comment before ASCII whitespace or a control character; this reports it before any control
+   ;; character but whitespace. The characters are spelled out rather than left to `\s`.
    ["bare-dash-comment" #"--(?![ \t\n\r\f\x0B]|\z)" true]])
 
 (defn ambiguous-comment
-  "The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text is a
-  comment to one and SQL to the other, else nil: `\"lone-carriage-return\"` in every dialect (a carriage return with no
-  newline after it), and in the MySQL family `\"executable-comment\"` (`/*!` or `/*M!`) and `\"bare-dash-comment\"`
-  (`--` before anything but whitespace or the end of `sql`). A form inside a string literal or a quoted name counts
-  only when `in-quotes?`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
+  "The name of a comment form in `sql` that sqlglot and some database read differently, so that text is a comment to
+  one and SQL to the other, else nil: `\"lone-carriage-return\"` in every dialect (a carriage return with no newline
+  after it), and in the MySQL family `\"executable-comment\"` (`/*!` or `/*M!`) and `\"bare-dash-comment\"` (`--`
+  before anything but ASCII whitespace or the end of `sql`; the server does not read such a `--` as the start of a
+  comment, except before a control character, which is reported too). A form inside a string literal or a quoted name
+  counts only when `in-quotes?`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
   `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does not.
   Port of `_ambiguous_comment`."
   ([dialect sql]
@@ -312,6 +314,29 @@
                  (when (outside? pattern sql spans)
                    form))
                forms))))))
+
+(defn- command-word
+  "The command word of `node` when it is an unparsed command, else nil."
+  [node]
+  (cond
+    (instance? Expressions$Command node)
+    (str (ast/this node))
+
+    ;; Where a dialect has no REFRESH statement, as Postgres has none, Python keeps `REFRESH ...` as a `Command`. The
+    ;; port gives a `Refresh` node whose `this` is the rest of the statement as a string literal.
+    (and (instance? Expressions$Refresh node) (instance? Expressions$Literal (ast/this node)))
+    "REFRESH"))
+
+(defn unparsed-commands
+  "The command word of each unparsed command in `sql`, in order; empty when `sql` holds none. An unparsed command is a
+  statement, or a part of one, that sqlglot keeps as text (`Command`) and lists no table for. Port of
+  `unparsed_commands`."
+  [dialect sql]
+  (into []
+        (comp (remove nil?)
+              (mapcat ast/walk)
+              (keep command-word))
+        (ast/parse sql dialect)))
 
 (defn- hidden-sql
   "`[reason detail]` when `sql` holds text its database would run and sqlglot would not parse as a statement of its

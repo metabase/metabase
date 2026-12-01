@@ -75,7 +75,7 @@
                         {main-action :action-id} {}]
         (let [entity-id (u/generate-nano-id)]
           (mt/with-temp [:model/ActionTest {main-test :id} {:action_id main-action :entity_id entity-id}]
-            (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+            (mdb/with-worktree-scope worktree-id
               (mt/with-actions [_                        {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                                 {worktree-action :action-id} {}]
                 (mt/with-current-user (mt/user->id :crowberto)
@@ -89,12 +89,12 @@
                     (try
                       (testing "a test created in a worktree is stored in it, beside the main app's test with the same entity id"
                         (is (= #{[main-test mdb/default-worktree-id] [worktree-test worktree-id]}
-                               (mdb/with-worktree-scope {:type :all}
+                               (mdb/with-all-worktrees-scope
                                  (t2/select-fn-set (juxt :id :worktree_id) :action_test :entity_id entity-id)))))
                       (testing "the worktree reads its own test and not the main app's"
                         (is (= #{worktree-test} (t2/select-pks-set :model/ActionTest :entity_id entity-id))))
                       (testing "the main app reads its own test and not the worktree's"
-                        (is (= #{main-test} (mdb/with-worktree-scope mdb/default-worktree-scope
+                        (is (= #{main-test} (mdb/with-default-worktree-scope
                                               (t2/select-pks-set :model/ActionTest :entity_id entity-id)))))
                       (testing "a test may be created in the worktree of its action only"
                         (is (true? (mi/can-create? :model/ActionTest {:action_id worktree-action})))

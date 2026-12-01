@@ -713,8 +713,7 @@
 (defmethod perms-group-membership/set-member-flags-of! :model/User
   [_model flag-changes opts]
   (let [stored (users.db/users-by-ids (into [] (comp (mapcat first) (distinct)) flag-changes))]
-    (reduce #(set-member-flag! %1 %2 opts) stored flag-changes)
-    nil))
+    (u/reduce! #(set-member-flag! %1 %2 opts) stored flag-changes)))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

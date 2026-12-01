@@ -3330,7 +3330,7 @@
       },
       "metabase-enterprise.data-testing.schema..expectation.empty" : {
         "additionalProperties" : false,
-        "description" : "A check that a SQL query over the output of the query under test returns no rows.",
+        "description" : "A check that a SQL query returns no rows. The query runs after the query under test. It may read the output of the\n  query under test, when there is one, and the tables the test has inputs for, as the query under test left them.",
         "properties" : {
           "name" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
@@ -3821,7 +3821,7 @@
         }, {
           "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..expectation.empty"
         } ],
-        "description" : "A check on the output of the query under test."
+        "description" : "A check made after the query under test has run: on its output, when there is one, or on the tables the test has\n  inputs for, as the query under test left them."
       },
       "metabase-enterprise.data-testing.schema.expectation-result" : {
         "anyOf" : [ {
@@ -3832,7 +3832,7 @@
         "description" : "What one expectation found. Each type owns the schema of its own result, registered under the key\n  named here."
       },
       "metabase-enterprise.data-testing.schema.expectations" : {
-        "description" : "The checks run against the output of the query under test. Names must be unique within a test,\n  case-sensitively.",
+        "description" : "The checks made after the query under test has run, on its output, when there is one, and on the tables the test\n  has inputs for, as the query under test left them. Names must be unique within a test, case-sensitively.",
         "items" : {
           "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.expectation"
         },
@@ -3885,7 +3885,7 @@
         "description" : "An input table of the query under test, replaced with test data."
       },
       "metabase-enterprise.data-testing.schema.inputs" : {
-        "description" : "Test data for the tables the query under test reads. Every table it reads needs one, and an input for\n  a table it does not read is refused.",
+        "description" : "Test data for the tables the query under test reads or modifies. Every such table needs one, and an input for\n  any other table is refused.",
         "items" : {
           "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.input"
         },
@@ -49202,7 +49202,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -49445,7 +49445,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duplicate_count", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duplicate_count", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -49571,7 +49571,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -49775,7 +49775,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "content_count", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "content_count", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -49960,7 +49960,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -50189,7 +50189,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duration_ms", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duration_ms", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -50308,7 +50308,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -50511,7 +50511,7 @@
                             } ]
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "last_active_at", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "last_active_at", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"

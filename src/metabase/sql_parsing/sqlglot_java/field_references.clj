@@ -322,8 +322,9 @@
 
 (defn- parenthesized-join
   "The node inside the parentheses when `source-expr` is a parenthesized join without an alias, `(a JOIN b ON ...)`,
-  else nil. The node is the join's first item and holds its JOINs. An alias on the parentheses hides the names of the
-  tables inside, so such a join is not one of these. Port of `FieldReferenceWalker._parenthesized_join`."
+  or one table in parentheses, `(a)`, else nil. The node is the first item inside and holds the JOINs. An alias on the
+  parentheses hides the names of the tables inside, so such a join is not one of these.
+  Port of `FieldReferenceWalker._parenthesized_join`."
   [source-expr]
   (when (and (instance? Expressions$Subquery source-expr)
              (empty? (ast/node-alias source-expr))

@@ -761,19 +761,31 @@ _PG_RESERVED_WORDS = frozenset(
     }
 )
 
-# The dialects whose database folds an unquoted name to lower case and reads a quoted name as written.
+# The words DuckDB takes as a table name after a schema's dot and not as a table alias, among those that SQLGlot's
+# DuckDB generator leaves bare.
+_DUCKDB_RESERVED_WORDS = frozenset(
+    {
+        "asc", "check", "desc", "describe", "end", "false", "group", "lambda", "null", "pivot", "pivot_longer",
+        "pivot_wider", "show", "true", "unpivot",
+    }
+)
+
+# Per dialect, the words that its generator leaves bare and that `_table_alias` quotes.
+_RESERVED_WORDS = {"postgres": _PG_RESERVED_WORDS, "duckdb": _DUCKDB_RESERVED_WORDS}
+
+# The dialects whose database folds an unquoted name to lower case.
 _LOWER_FOLDING_DIALECTS = frozenset({"postgres", "redshift"})
 
 
 def _table_alias(identifier, written, dialect):
-    """The alias that names what the table name `identifier` names, which `sql` holds as `written`: `written`, or,
+    """The alias that names what the table name `identifier` names, written in the SQL as `written`: `written`, or,
     when `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
     unquoted name to."""
     if identifier.quoted:
         return written
     name = identifier.this
     folded = name.lower() if dialect in _LOWER_FOLDING_DIALECTS else name
-    reserved = dialect == "postgres" and name.lower() in _PG_RESERVED_WORDS
+    reserved = name.lower() in _RESERVED_WORDS.get(dialect, ())
     # The generator also quotes a word its own dialect reserves.
     alias = exp.Identifier(this=folded, quoted=reserved).sql(dialect=dialect)
     return written if alias == folded else alias
@@ -798,9 +810,10 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
       - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema,
         in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
         `public.order.id` becomes `"order".id`.
-      - A replaced reference that has no alias and stands where it can take none, as the table an INSERT, UPDATE or
-        DELETE writes does, makes its table name a renamed one in its statement. No reference without an alias to
-        a replaced table of that name takes an alias there, and each column qualifier that names such a table,
+      - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE
+        or DELETE writes, is given no alias: not every dialect takes one there. Its table name becomes a renamed
+        one in its statement. No reference without an alias to a replaced table of that name takes an alias
+        there, and each column qualifier that names such a table,
         `orders.id` or `public.orders.id`, becomes the replacement's name: `UPDATE orders SET n = 0 WHERE
         orders.id = 1` becomes `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`. A renamed name is in no alias, so a
         reserved one is not quoted: `UPDATE public.order SET n = 0 WHERE public.order.id = 1` becomes `UPDATE
@@ -836,8 +849,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             if replacement:
                 replaced.append((table, replacement))
         unaliased = [(table, replacement) for table, replacement in replaced if table.args.get("alias") is None]
-        # The table names, folded, of the references that can take no alias. An alias on another reference of that
-        # name would take over the qualifiers that name this one.
+        # The table names, folded, of the references that are given no alias. An alias on another reference of
+        # that name would take over the qualifiers that name this one.
         renamed = {table.name.lower() for table, _ in unaliased if not _query_source(table)}
         for table, replacement in replaced:
             label = ".".join(part for part in table_parts(table) if part)
@@ -1239,8 +1252,9 @@ class FieldReferenceWalker:
     @staticmethod
     def _parenthesized_join(source_expr):
         """The node inside the parentheses when `source_expr` is a parenthesized join without an alias,
-        `(a JOIN b ON ...)`, else None. The node is the join's first item and holds its JOINs. An alias on the
-        parentheses hides the names of the tables inside, so such a join is not one of these."""
+        `(a JOIN b ON ...)`, or one table in parentheses, `(a)`, else None. The node is the first item inside and holds
+        the JOINs. An alias on the parentheses hides the names of the tables inside, so such a join is not one of
+        these."""
         if (
             isinstance(source_expr, exp.Subquery)
             and not source_expr.alias
@@ -2268,7 +2282,7 @@ _TSQL_STATEMENT_WORDS = frozenset(
 )
 
 # Dialects whose server runs the body of a `/*! ... */` comment as SQL, and reads `--` as a comment only when
-# whitespace follows it.
+# whitespace or a control character follows it.
 _MYSQL_FAMILY_DIALECTS = frozenset({"mysql", "mariadb", "singlestore", "starrocks", "doris", "tidb"})
 
 
@@ -2317,16 +2331,18 @@ def _outside(pattern, sql: str, spans) -> bool:
 
 _LONE_CARRIAGE_RETURN = re.compile(r"\r(?!\n)")
 _EXECUTABLE_COMMENT = re.compile(r"/\*M?!")
-# MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also matches
-# non-ASCII spaces such as U+00A0, so the characters are spelled out.
+# MySQL reads `--` as a comment before ASCII whitespace or a control character; this reports it before any control
+# character but whitespace. Python's `\s` also matches non-ASCII spaces such as U+00A0, so the characters are spelled
+# out.
 _BARE_DASH_COMMENT = re.compile(r"--(?![ \t\n\r\f\v]|\Z)")
 
 
 def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
-    """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text
-    is a comment to one and SQL to the other, else None: "lone-carriage-return" in every dialect (a carriage return
-    with no newline after it), and in the MySQL family "executable-comment" (`/*!` or `/*M!`) and "bare-dash-comment"
-    (`--` before anything but whitespace or the end of `sql`). A form inside a string literal or a quoted name counts
+    """The name of a comment form in `sql` that sqlglot and some database read differently, so that text is a comment
+    to one and SQL to the other, else None: "lone-carriage-return" in every dialect (a carriage return with no newline
+    after it), and in the MySQL family "executable-comment" (`/*!` or `/*M!`) and "bare-dash-comment" (`--` before
+    anything but ASCII whitespace or the end of `sql`; the server does not read such a `--` as the start of a comment,
+    except before a control character, which is reported too). A form inside a string literal or a quoted name counts
     only when `in_quotes`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
     `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does
     not."""
@@ -2344,9 +2360,19 @@ def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
 
 
 def ambiguous_comment(sql: str, dialect: str = None) -> str:
-    """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and the
-    database of `dialect` read differently, or null, as JSON. The forms are those of `_ambiguous_comment`."""
+    """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some
+    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`."""
     return json.dumps(_ambiguous_comment(sql, dialect))
+
+
+def unparsed_commands(sql: str, dialect: str = None) -> str:
+    """The command word of each unparsed command in `sql`, in order, as a JSON array; empty when `sql` holds none.
+    An unparsed command is a statement, or a part of one, that sqlglot keeps as text (`exp.Command`) and lists no
+    table for: `CALL`, MySQL's `REPLACE INTO`, Postgres's `VACUUM`. The word is as sqlglot gives it, in upper case:
+    `"LOCK TABLES"` for MySQL's `LOCK TABLES`, `"LOCK"` for Postgres's `LOCK TABLE`."""
+    return json.dumps(
+        [str(command.this) for ast in statements(sql, dialect) for command in ast.find_all(exp.Command)]
+    )
 
 
 def _hidden_sql(sql: str, dialect: str, select: bool):

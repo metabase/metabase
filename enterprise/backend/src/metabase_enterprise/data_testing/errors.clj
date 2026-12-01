@@ -20,11 +20,12 @@
   {;; 400 — authoring
    ::unknown-column             400  ; An expectation names a column the output does not have.
    ::ambiguous-column           400  ; An expectation names a column that matches several, case aside.
-   ::missing-inputs             400  ; The query under test reads a table with no declared input.
-   ::unused-inputs              400  ; An input is declared for a table the query under test never reads.
+   ::missing-inputs             400  ; The query under test reads or modifies a table with no declared input.
+   ::unused-inputs              400  ; An input is declared for a table the query under test neither reads nor modifies.
    ::duplicate-input-table      400  ; Two inputs stand in for the same table.
    ::unparseable-source         400  ; The SQL of the query under test or of an expectation could not be parsed.
-   ::ambiguous-comment          400  ; That SQL holds a comment form that the parser and the database read differently.
+   ::ambiguous-comment          400  ; The SQL of the query under test or of an expectation holds a comment form that the parser and some database read differently.
+   ::unreadable-statement       400  ; The query under test modifies tables and holds a statement that the parser keeps as text, so the test cannot find the tables it names.
    ::unremapped-reference       400  ; A real table survived the rewrite into the test's SQL.
    ::unreplaceable-reference    400  ; A table reference could not be replaced in the text of the test's SQL.
    ::no-expectations            400  ; The test checks nothing.

@@ -117,15 +117,16 @@
            ::rows-data]]])
 
 (mr/def ::expectation.empty
-  "A check that a SQL query over the output of the query under test, or over the tables the query under test
-  modifies, returns no rows."
+  "A check that a SQL query returns no rows. The query runs after the query under test. It may read the output of the
+  query under test, when there is one, and the tables the test has inputs for, as the query under test left them."
   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
    [:type {:decode/normalize lib.schema.common/normalize-keyword} [:= :empty]]
    [:name ::lib.schema.common/non-blank-string]
    [:sql  ::lib.schema.common/non-blank-string]])
 
 (mr/def ::expectation
-  "A check on the output of the query under test, or on the tables it modifies."
+  "A check made after the query under test has run: on its output, when there is one, or on the tables the test has
+  inputs for, as the query under test left them."
   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
            :dispatch         (comp keyword :type)
            :error/fn         (unknown-dispatch :type)}
@@ -133,8 +134,8 @@
    [:empty  ::expectation.empty]])
 
 (mr/def ::expectations
-  "The checks run against the output of the query under test, or against the tables it modifies. Names must be
-  unique within a test, case-sensitively."
+  "The checks made after the query under test has run, on its output, when there is one, and on the tables the test
+  has inputs for, as the query under test left them. Names must be unique within a test, case-sensitively."
   [:and
    [:sequential ::expectation]
    [:fn {:error/message "expectation names must be unique within a test"}
