@@ -6,6 +6,8 @@ import {
   markPasteRule,
 } from "@tiptap/core";
 import { Link } from "@tiptap/extension-link";
+import type { MarkType, Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import cx from "classnames";
 
 import CS from "metabase/css/core/index.css";
@@ -74,6 +76,25 @@ function linkPasteRule(config: Parameters<typeof markPasteRule>[0]) {
   });
 }
 
+function getReplacedLink(
+  doc: ProseMirrorNode,
+  from: number,
+  to: number,
+  type: MarkType,
+) {
+  const link = type.isInSet(doc.resolve(from).nodeAfter?.marks ?? []);
+  if (from === to || !link) {
+    return undefined;
+  }
+  let isCovered = true;
+  doc.nodesBetween(from, to, (node) => {
+    if (node.isInline && !link.isInSet(node.marks)) {
+      isCovered = false;
+    }
+  });
+  return isCovered ? link : undefined;
+}
+
 /**
  * Custom extension that extends the built-in `Link` extension to add additional input and paste
  * rules for converting the Markdown link syntax [Doist](https://doist.com) into links. This
@@ -109,6 +130,28 @@ export const PlainLink = Link.extend({
           return null;
         },
       },
+    ];
+  },
+
+  addProseMirrorPlugins() {
+    const type = this.type;
+    return [
+      ...(this.parent?.() ?? []),
+      new Plugin({
+        key: new PluginKey("plainLinkTextReplacement"),
+        props: {
+          handleTextInput(view, from, to, text, getDefaultTr) {
+            const link = getReplacedLink(view.state.doc, from, to, type);
+            if (!link) {
+              return false;
+            }
+            view.dispatch(
+              getDefaultTr().addMark(from, from + text.length, link),
+            );
+            return true;
+          },
+        },
+      }),
     ];
   },
 
