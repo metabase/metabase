@@ -13,9 +13,10 @@
    [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.deserialization-allowlist :as dal]
    [toucan2.core :as t2])
   (:import
-   (java.io ByteArrayInputStream ByteArrayOutputStream InvalidClassException ObjectOutputStream)
+   (java.io ByteArrayInputStream ByteArrayOutputStream ObjectOutputStream)
    (java.lang.reflect InvocationTargetException Method)
    (java.sql Blob ResultSet)
    (java.time Instant)
@@ -233,7 +234,7 @@
 
 (defn- installed-delegate-reads!
   "Run `set-jdbc-backend-properties!` for `db-type`, then read a blob holding `obj` through the delegate it leaves.
-  Returns the class name and `:read` or `:refused`."
+  Returns the class name and `:read`, or `:refused` when the allow-list refuses a class in it."
   [db-type obj]
   (mdb.quartz/set-jdbc-backend-properties! db-type)
   (let [class-name (System/getProperty secure-delegate/driver-delegate-property)
@@ -246,7 +247,9 @@
                (.invoke method delegate (object-array [(blob-result-set (serialize-bytes obj)) "data"]))
                :read
                (catch InvocationTargetException e
-                 (if (instance? InvalidClassException (.getCause e)) :refused (throw (.getCause e)))))}))
+                 (let [cause (ex-cause e)]
+                   ;; only the allow-list's own refusal counts, not a JVM-wide filter's
+                   (if (dal/refusal? cause) :refused (throw cause)))))}))
 
 (defn- unlisted-object [] (com.mchange.v2.c3p0.PoolBackedDataSource.))
 

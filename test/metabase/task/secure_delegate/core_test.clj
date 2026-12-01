@@ -133,3 +133,17 @@
              {:refuses? (#'secure-delegate/class-refuses-unlisted-classes? java.util.AbstractList)
               :logged?  (boolean (some #(re-find #"Could not build Quartz delegate java.util.AbstractList" (:message %))
                                        (messages)))})))))
+
+(deftest refuses-unlisted-classes?-logs-a-read-that-fails-another-way-test
+  (testing "a delegate whose BLOB read throws something other than the allow-list's refusal is refused, with a log"
+    ;; installing compiles the secure delegate from source; it also sets the property, which this puts back after
+    (mt/with-temp-system-property! [secure-delegate/driver-delegate-property "unset"]
+      (let [klass (Class/forName (secure-delegate/install! :h2) true (classloader/the-classloader))]
+        (mt/with-dynamic-fn-redefs [secure-delegate/object-from-blob-std
+                                    (fn [_rs _col] (throw (java.io.IOException. "disk on fire")))]
+          (mt/with-log-messages-for-level [messages [metabase.task.secure-delegate.core :warn]]
+            (is (= {:refuses? false
+                    :logged?  true}
+                   {:refuses? (#'secure-delegate/class-refuses-unlisted-classes? klass)
+                    :logged?  (boolean (some #(re-find #"failed its allow-list probe" (:message %))
+                                             (messages)))}))))))))
