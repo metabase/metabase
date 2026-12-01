@@ -2,14 +2,14 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.health-checks :as health-checks]
    [metabase-enterprise.security-center.metrics :as metrics]
    [metabase.analytics.core :as analytics.core]
    [metabase.initialization-status.core :as init-status]
    [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util.i18n :refer [deferred-tru]]))
 
 (set! *warn-on-reflection* true)
 
@@ -145,8 +145,8 @@
 
 (def ^:private two-background-checks
   "A registry of two background checks, enough for the last-run gauge."
-  {:read-only-connections {:id :read-only-connections, :severity :high, :refresh (constantly {})}
-   :https-redirect        {:id :https-redirect, :severity :medium, :refresh (constantly {})}})
+  {:supported-version {:id :supported-version, :severity :high, :refresh (constantly {})}
+   :https-redirect    {:id :https-redirect, :severity :medium, :refresh (constantly {})}})
 
 (deftest set-health-checks-last-run!-test
   (mt/with-premium-features #{:admin-security-center}
@@ -158,22 +158,36 @@
             (is (= 0.0 (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds))))))
       (testing "sets the time of the newest stored refresh"
         (mt/with-temporary-setting-values [security-center-health-check-results
-                                           {:read-only-connections {:result {}, :checked_at "2026-11-06T10:00:00Z"}
-                                            :https-redirect        {:result {}, :checked_at "2026-11-06T12:00:00Z"}}]
+                                           {:supported-version {:result {}, :checked_at "2026-11-06T10:00:00Z"}
+                                            :https-redirect    {:result {}, :checked_at "2026-11-06T12:00:00Z"}}]
           (mt/with-prometheus-system! [_ system]
             (metrics/set-health-checks-last-run!)
             (is (= 1793966400.0
                    (mt/metric-value system :metabase-security-center/health-checks-last-run-timestamp-seconds)))))))))
 
 (def ^:private stored-results
-  {:read-only-connections {:result {:databases []}, :checked_at "2026-11-06T10:00:00Z"}})
+  {:supported-version {:result {:status "pass"}, :checked_at "2026-11-06T10:00:00Z"}})
+
+(defn- background-check
+  "A background check for the tests, whose refresh counts its calls in `refreshes`."
+  [refreshes]
+  {:id                :supported-version
+   :severity          :high
+   :title             (deferred-tru "Metabase version should be supported")
+   :description       (deferred-tru "Versions past end of life get no security fixes.")
+   :remediation       (deferred-tru "Upgrade to a supported version.")
+   :docs-page         "installation-and-operation/upgrading-metabase"
+   :requires-restart? false
+   :applicable?       (constantly true)
+   :refresh           #(do (swap! refreshes inc) {:status "pass"})
+   :run               #(if-let [{:keys [status]} (health-checks/stored-result :supported-version)]
+                         [{:status (keyword status)}]
+                         [{:status :unknown}])})
 
 (defn- run-health-check-collector!
   [& {:keys [complete? enabled?]}]
   (mt/with-dynamic-fn-redefs [init-status/complete?                     (constantly complete?)
-                              premium-features/security-center-enabled? (constantly enabled?)
-                              ;; read-only-connections is paused (GDGT-3564, GDGT-3565): run it here anyway
-                              health-checks/applicable?                 (constantly true)]
+                              premium-features/security-center-enabled? (constantly enabled?)]
     ((:f (analytics.core/pull-collector ::metrics/health-check-gauges)))))
 
 (deftest health-check-gauges-pull-collector-test
@@ -182,12 +196,11 @@
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results stored-results]
       (let [status-gauge   #(mt/metric-value % :metabase-security-center/health-checks
-                                             {:check_id "read-only-connections", :severity "high", :status "pass"})
+                                             {:check_id "supported-version", :severity "high", :status "pass"})
             last-run-gauge #(mt/metric-value % :metabase-security-center/health-checks-last-run-timestamp-seconds)]
         (testing "sets the status gauge and the last-run gauge from the stored result, and refreshes nothing"
           (let [refreshes (atom 0)]
-            ;; the refresh of read-only-connections starts with this query
-            (mt/with-dynamic-fn-redefs [security-center.db/databases-with-details #(do (swap! refreshes inc) [])]
+            (with-redefs [health-checks/checks {:supported-version (background-check refreshes)}]
               (mt/with-prometheus-system! [_ system]
                 (run-health-check-collector! :complete? true, :enabled? true)
                 (is (= 1.0 (status-gauge system)))
