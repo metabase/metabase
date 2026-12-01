@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import { Node, type NodeViewProps, mergeAttributes } from "@tiptap/core";
+import { Selection } from "@tiptap/pm/state";
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -72,6 +73,32 @@ export const ResizeNode: Node<{
   },
   addNodeView() {
     return ReactNodeViewRenderer(ResizeNodeView);
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      Backspace: ({ editor }) => {
+        const { selection } = editor.state;
+        const { $from } = selection;
+        if (
+          !selection.empty ||
+          !$from.parent.isTextblock ||
+          $from.parent.content.size > 0
+        ) {
+          return false;
+        }
+        const blockStart = $from.before();
+        const nodeBefore = editor.state.doc.resolve(blockStart).nodeBefore;
+        if (nodeBefore?.type !== this.type) {
+          return false;
+        }
+        return editor.commands.command(({ tr }) => {
+          tr.delete(blockStart, $from.after());
+          tr.setSelection(Selection.near(tr.doc.resolve(blockStart), -1));
+          return true;
+        });
+      },
+    };
   },
 });
 
