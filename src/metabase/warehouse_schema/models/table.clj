@@ -156,6 +156,9 @@
                           (not= (keyword data_layer)
                                 (keyword original-v2)))]
     (cond
+      (and v1-changing? v2-changing? mi/*deserializing?*)
+      changes
+
       ;; Error: don't allow updating both at once
       (and v1-changing? v2-changing?)
       (throw (ex-info "Cannot update both visibility_type and data_layer"
