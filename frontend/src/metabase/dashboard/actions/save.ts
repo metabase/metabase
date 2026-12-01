@@ -48,6 +48,60 @@ function setClickBehavior<T extends StoreDashcard>(
   };
 }
 
+function removeParameterSources(
+  clickBehavior: ClickBehavior,
+  hasParameter: (parameterId: ParameterId) => boolean,
+): ClickBehavior {
+  if (
+    !("parameterMapping" in clickBehavior) ||
+    !clickBehavior.parameterMapping
+  ) {
+    return clickBehavior;
+  }
+  return {
+    ...clickBehavior,
+    parameterMapping: Object.fromEntries(
+      Object.entries(clickBehavior.parameterMapping).filter(
+        ([, { source }]) =>
+          source.type !== "parameter" || hasParameter(source.id),
+      ),
+    ),
+  };
+}
+
+function removeClickBehaviorParameterSources<T extends StoreDashcard>(
+  dashcard: T,
+  hasParameter: (parameterId: ParameterId) => boolean,
+): T {
+  const clickBehavior = getDashcardClickBehavior(dashcard);
+  const columnSettings = dashcard.visualization_settings?.column_settings;
+  if (!clickBehavior && !columnSettings) {
+    return dashcard;
+  }
+  return {
+    ...dashcard,
+    visualization_settings: {
+      ...dashcard.visualization_settings,
+      ...(clickBehavior && {
+        click_behavior: removeParameterSources(clickBehavior, hasParameter),
+      }),
+      ...(columnSettings && {
+        column_settings: _.mapObject(columnSettings, (settings) =>
+          settings.click_behavior
+            ? {
+                ...settings,
+                click_behavior: removeParameterSources(
+                  settings.click_behavior,
+                  hasParameter,
+                ),
+              }
+            : settings,
+        ),
+      }),
+    },
+  };
+}
+
 export const UPDATE_DASHBOARD = "metabase/dashboard/UPDATE_DASHBOARD";
 
 export const updateDashboardAndCards = createThunkAction(
@@ -164,7 +218,10 @@ export const updateDashboardAndCards = createThunkAction(
             );
           },
         );
-        return Object.assign({}, dc, { parameter_mappings });
+        return removeClickBehaviorParameterSources(
+          Object.assign({}, dc, { parameter_mappings }),
+          hasParameter,
+        );
       });
 
       // update modified cards
