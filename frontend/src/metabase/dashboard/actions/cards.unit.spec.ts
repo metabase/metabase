@@ -444,44 +444,62 @@ describe("dashboard/actions/cards", () => {
   });
 
   describe("replaceCardWithVisualization", () => {
-    it("should keep dashcard click behavior (metabase#84706)", async () => {
-      const clickBehavior: ClickBehavior = {
-        type: "crossfilter",
-        parameterMapping: {},
-      };
+    const clickBehavior: ClickBehavior = {
+      type: "crossfilter",
+      parameterMapping: {},
+    };
+    const visualization: VisualizerVizDefinition = {
+      display: "bar",
+      columnValuesMapping: {
+        COLUMN_1: [
+          {
+            sourceId: `card:${ORDERS_TABLE_CARD.id}`,
+            originalName: "ID",
+            name: "COLUMN_1",
+          },
+        ],
+      },
+      settings: { "card.title": "New title" },
+    };
+
+    async function setupReplaceCardWithVisualization(
+      baseDashcard: QuestionDashboardCard,
+    ) {
       const dashcard = createMockDashboardCard({
-        ...TABLE_DASHCARD,
+        ...baseDashcard,
         visualization_settings: {
           "card.title": "Old title",
           click_behavior: clickBehavior,
         },
       });
-      const visualization: VisualizerVizDefinition = {
-        display: "bar",
-        columnValuesMapping: {
-          COLUMN_1: [
-            {
-              sourceId: `card:${ORDERS_TABLE_CARD.id}`,
-              originalName: "ID",
-              name: "COLUMN_1",
-            },
-          ],
-        },
-        settings: { "card.title": "New title" },
-      };
       const { store } = setup({
         dashcards: [dashcard, ...DASHCARDS.slice(1)],
       });
-      setupDashcardQueryEndpoints(DASHBOARD.id, dashcard, createMockDataset());
+      setupDashcardQueryEndpoints(
+        DASHBOARD.id,
+        { ...dashcard, card_id: ORDERS_TABLE_CARD.id },
+        createMockDataset(),
+      );
 
       await replaceCardWithVisualization({
         dashcardId: dashcard.id,
         visualization,
       })(store.dispatch, store.getState);
 
+      return getDashCardById(store.getState(), dashcard.id)
+        .visualization_settings;
+    }
+
+    it("should keep chart dashcard click behavior (metabase#84706)", async () => {
       expect(
-        getDashCardById(store.getState(), dashcard.id).visualization_settings,
+        await setupReplaceCardWithVisualization(PIE_CHART_DASHCARD),
       ).toEqual({ click_behavior: clickBehavior, visualization });
+    });
+
+    it("should not keep unused table dashcard click behavior", async () => {
+      expect(await setupReplaceCardWithVisualization(TABLE_DASHCARD)).toEqual({
+        visualization,
+      });
     });
   });
 
