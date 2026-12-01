@@ -180,9 +180,9 @@ describe("scenarios > admin > permissions > preview access", () => {
       cy.log(
         "Preparing the query fails with no value, and the rules still show",
       );
-      cy.findByText("A member of collection can see this question.").should(
-        "be.visible",
-      );
+      cy.findByText(
+        "Can't be decided yet. The result may be incorrect.",
+      ).should("be.visible");
       cy.findByText("Rows filtered").should("be.visible");
       cy.findByText("user_id").should("be.visible");
       cy.findByText("No value").should("be.visible");

@@ -32,6 +32,7 @@ import {
   getImpersonations,
   getSourceText,
   getTablesWithStatus,
+  getUndecidedText,
   getVerdict,
   shouldWarnAboutSql,
 } from "./explain";
@@ -368,6 +369,7 @@ const DOWNLOAD_VALUES: Record<PermissionDebugDecision, string> = {
   allow: "one-million-rows",
   limited: "ten-thousand-rows",
   denied: "no",
+  undecided: "undecided",
 };
 
 function DownloadCard({ tables, download }: DownloadCardProps) {
@@ -375,6 +377,7 @@ function DownloadCard({ tables, download }: DownloadCardProps) {
     allow: t`They can download the full result.`,
     limited: t`Their downloads are capped below the full result.`,
     denied: t`They can't download these results.`,
+    undecided: getUndecidedText(),
   };
 
   return (

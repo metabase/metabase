@@ -35,6 +35,9 @@ export function getVerdict(
   if (query.decision === "denied") {
     return { kind: "warning", text: sentences.cannotSeeResults };
   }
+  if (query.decision === "undecided") {
+    return { kind: "warning", text: getUndecidedText() };
+  }
   // The segment is empty when the query couldn't be prepared, so the tables' rules count too
   const isFiltered =
     query.segment.length > 0 ||
@@ -43,6 +46,10 @@ export function getVerdict(
     kind: isFiltered ? "filtered" : "success",
     text: sentences.canSee,
   };
+}
+
+export function getUndecidedText() {
+  return t`Can't be decided yet. The result may be incorrect.`;
 }
 
 // Whole sentences per kind: a translator can't fit a name phrase into a shared one

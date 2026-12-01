@@ -261,9 +261,9 @@
                           {:user-id regular-user-id
                            :model-id (:id joined-card)
                            :action-type :card/query})]
-              (is (= "denied" (:decision result)))
+              (is (= "undecided" (:decision result)))
               (is (= #{} (:segment result)))
-              (is (= #{(tru "User does not have permission to query this card")}
+              (is (= #{(tru "Whether the user can query this card can''t be decided yet")}
                      (into #{} (:message result))))
               (is (= {:blocked-tables {"test-data (h2).PUBLIC.CHECKINS" #{"All Users"}}} (:data result)))
               (is (= {} (:suggestions result))))))))))

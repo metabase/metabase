@@ -17,6 +17,7 @@
    [clojure.set :as set]
    [metabase-enterprise.permission-debug.db :as permission-debug.db]
    [metabase-enterprise.permission-debug.reasons :as permission-debug.reasons]
+   [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -42,7 +43,7 @@
              ::perm-debug-info [:map {:closed true}
                                 [:model-type  [:enum "card" "invalid"]]
                                 [:model-id    :string]
-                                [:decision    [:enum "allow" "denied" "limited"]]
+                                [:decision    [:enum "allow" "denied" "limited" "undecided"]]
                                 [:reasons     [:ref ::reasons]]
                                 [:segment     [:set [:enum "sandboxed" "impersonated" "routed"]]]
                                 [:message     [:sequential :string]]
@@ -112,13 +113,13 @@
 
 (mu/defn- merge-permission-check :- DebuggerSchema
   "Merges n permissions responses with right most wins semantics. model-type and model-id must match across
-  permissions responses. If the decision is denied that should take precedence over limited which should be
-  preferred over allowed when merging. The reasons of every response are kept, since a reason explains an answer even
-  when another response wins."
+  permissions responses. If the decision is denied that should take precedence over undecided, then limited, which
+  should be preferred over allowed when merging. The reasons of every response are kept, since a reason explains an
+  answer even when another response wins."
   [& responses :- [:sequential DebuggerSchema]]
   (when (seq responses)
     (let [first-response (first responses)
-          decision-precedence {"denied" 3 "limited" 2 "allow" 1}
+          decision-precedence {"denied" 4 "undecided" 3 "limited" 2 "allow" 1}
           get-highest-precedence-decision (fn [decisions]
                                             (->> decisions
                                                  (map #(vector (decision-precedence %) %))
@@ -183,15 +184,17 @@
                                     (str db-name "." table-name)))))
 
 (defn- expanded-query
-  "The preprocessed query of `card`, as the User with `user-id`, so that row and column security has rewritten it and
-  the Tables its policies join in are part of it. When it can't be prepared for them, as with an attribute they lack,
-  the query without policies still tells which Tables to explain."
+  "`{:query :as-person?}`: the preprocessed query of `card`, as the User with `user-id`, so that row and column security
+  has rewritten it and the Tables its policies join in are part of it. When it can't be prepared for them, as with an
+  attribute they lack, the query without policies still tells which Tables to explain, and `:as-person?` is false."
   [user-id card]
   (try
-    (request/with-current-user user-id
-      (qp.preprocess/preprocess (:dataset_query card)))
+    {:query      (request/with-current-user user-id
+                   (qp.preprocess/preprocess (:dataset_query card)))
+     :as-person? true}
     (catch clojure.lang.ExceptionInfo _
-      (qp.preprocess/preprocess (:dataset_query card)))))
+      {:query      (qp.preprocess/preprocess (:dataset_query card))
+       :as-person? false})))
 
 (defn- native-query?
   [query]
@@ -199,17 +202,19 @@
 
 (defn- card-tables
   "The Tables the query of `card` reads for the User with `user-id`:
-  `{:card :query :native? :sql? :builder-table-ids :sandboxed? :database-id :table-ids}`. `:native?` is true when the
-  query runs SQL for them, the SQL of their policies included, and `:sql?` only when the card's own query does, in which
-  case `:builder-table-ids` are the Tables it also reads through the query builder, as a join does."
+  `{:card :query :as-person? :native? :sql? :builder-table-ids :sandboxed? :database-id :table-ids}`. `:native?` is true
+  when the query runs SQL for them, the SQL of their policies included, and `:sql?` only when the card's own query does,
+  in which case `:builder-table-ids` are the Tables it also reads through the query builder, as a join does. For
+  `:as-person?`, see [[expanded-query]]."
   [user-id card]
-  (let [query     (expanded-query user-id card)
+  (let [{:keys [query as-person?]} (expanded-query user-id card)
         native?   (native-query? query)
         ;; preprocessed as the admin who asks, so none of the person's policies is part of it
         own-query (when native? (qp.preprocess/preprocess (:dataset_query card)))
         sql?      (and native? (native-query? own-query))]
     {:card              card
      :query             query
+     :as-person?        as-person?
      :native?           native?
      ;; the mark row and column security leaves on what it rewrites, which is also what makes results `is_sandboxed`
      :sandboxed?        (boolean (match/match-one query {:query-permissions/sandboxed-table &truthy} true))
@@ -289,6 +294,24 @@
           (assoc entry :sql-only? (and sql? (not (contains? builder-table-ids table-id)))))
         table-entries))
 
+(defn- decidable?
+  "Whether what's set can say if the query of `card-tables` runs. Only a question outside the audit database that could
+  be prepared as the person, uses no other saved question, model or metric anywhere, is written in SQL or runs none, not
+  even from a security rule, and can read no inactive Table gets a yes or no. SQL can read any Table of its Database."
+  [{{query :dataset_query} :card, :keys [as-person? native? database-id table-ids]}]
+  (let [written-in-sql? (lib/native-only-query? query)]
+    (boolean
+     (and as-person?
+          ;; running one also takes access to the analytics Collection, which the Table permissions don't show
+          (not= database-id audit/audit-db-id)
+          (or written-in-sql? (not native?))
+          (let [{:keys [card metric]} (lib/all-referenced-entity-ids-recursive query)]
+            (and (empty? card) (empty? metric)))
+          (every? (set (permission-debug.db/active-table-ids-of-database database-id))
+                  (if written-in-sql?
+                    (permission-debug.db/table-ids-of-database database-id)
+                    table-ids))))))
+
 (mu/defmethod debug-permissions :card/query :- DebuggerSchema
   [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
   (merge-permission-check
@@ -300,15 +323,20 @@
                                                    {:perms/view-data :legacy-no-self-service})
          reasons          (-> (permission-debug.reasons/table-reasons user-id (reason-table-ids user-id tables))
                               (update :tables mark-sql-only tables)
-                              (assoc :sql-cards (sql-cards [tables])))]
-     {:decision    (if (seq blocked-by-group) "denied" "allow")
+                              (assoc :sql-cards (sql-cards [tables])))
+         decision         (cond
+                            (not (decidable? tables)) "undecided"
+                            (seq blocked-by-group)    "denied"
+                            :else                     "allow")]
+     {:decision    decision
       :segment     (segments tables reasons)
       :model-type  "card"
       :model-id    (str model-id)
       :reasons     reasons
-      :message     [(if (seq blocked-by-group)
-                      (tru "User does not have permission to query this card")
-                      (tru "User has permission to query this card"))]
+      :message     [(case decision
+                      "undecided" (tru "Whether the user can query this card can''t be decided yet")
+                      "denied"    (tru "User does not have permission to query this card")
+                      "allow"     (tru "User has permission to query this card"))]
       :data        (cond-> {}
                      (not-empty blocked-by-group) (assoc :blocked-tables (format-blocked blocked-by-group)))
       :suggestions {}})))
@@ -325,9 +353,11 @@
          blocked-by-group (check-table-permissions user-id tables
                                                    {:perms/download-results :no}
                                                    {:perms/download-results :ten-thousand-rows})
-         ;; an export also refuses a Table with no download permission row, which the checks above can't see
+         ;; an export also refuses a Table with no download permission row, which the checks above can't see. When the
+         ;; query is undecided only the export's own level may refuse, since the checks above can count Tables it doesn't
          refused?         (or (= :no (perms/download-perms-level (:query tables) user-id))
-                              (boolean (seq blocked-by-group)))]
+                              (and (decidable? tables)
+                                   (boolean (seq blocked-by-group))))]
      {:decision    (cond
                      refused?               "denied"
                      (seq limited-by-group) "limited"

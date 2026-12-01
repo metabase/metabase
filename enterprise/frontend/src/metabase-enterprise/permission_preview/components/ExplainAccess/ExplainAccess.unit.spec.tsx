@@ -287,6 +287,11 @@ describe("ExplainAccess", () => {
       status: "No downloads",
       explanation: "They can't download these results.",
     },
+    {
+      decision: "undecided",
+      status: "Can't be decided yet",
+      explanation: "Can't be decided yet. The result may be incorrect.",
+    },
   ] as const)(
     "shows the outcome of a download decided $decision, and explains it once opened",
     async ({ decision, status, explanation }) => {
@@ -321,11 +326,18 @@ describe("ExplainAccess", () => {
     });
     setup({
       answers: {
-        "card/query": createAnswer({ reasons: { tables: [table] } }),
+        "card/query": createAnswer({
+          decision: "undecided",
+          reasons: { tables: [table] },
+        }),
       },
     });
 
     expect(await screen.findByText("Rows filtered")).toBeInTheDocument();
+    expect(
+      screen.getByText("Can't be decided yet. The result may be incorrect."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/can see this question/)).not.toBeInTheDocument();
     expect(screen.getByText("state")).toBeInTheDocument();
     expect(screen.getByText("No value")).toBeInTheDocument();
     expect(screen.getByText("Rules set by Sales")).toBeInTheDocument();
