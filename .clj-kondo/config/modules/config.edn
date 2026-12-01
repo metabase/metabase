@@ -4908,7 +4908,6 @@
            app-db
            channel
            core.initialization-status
-           database-routing
            driver
            events
            lib.schema
@@ -4924,10 +4923,7 @@
            util
            util.config}
    :model-exports #{:model/SecurityAdvisory}
-   :model-imports #{:model/ConnectionImpersonation
-                    :model/DataPermissions
-                    :model/Database
-                    :model/User}}
+   :model-imports #{:model/DataPermissions :model/Database :model/User}}
 
   enterprise/serialization
   {:team       "Data Apps"
