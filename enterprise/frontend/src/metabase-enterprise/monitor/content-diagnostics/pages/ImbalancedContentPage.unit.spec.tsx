@@ -178,7 +178,9 @@ describe("ImbalancedContentPage", () => {
       setup({
         mode,
         findings: [
-          createMockContentDiagnosticsImbalancedFinding({ can_write: true }),
+          createMockContentDiagnosticsImbalancedFinding({
+            can_write_entity: true,
+          }),
         ],
       });
 
@@ -198,7 +200,7 @@ describe("ImbalancedContentPage", () => {
         createMockContentDiagnosticsImbalancedFinding({
           id: 11,
           entity_id: 101,
-          can_write: false,
+          can_write_entity: false,
         }),
       ],
     });
@@ -794,7 +796,7 @@ describe("ImbalancedContentPage", () => {
       const server = setupEmptyFindingsServer([
         createEmptyDashboardFinding(30, "E2E trashing writable dashboard"),
         createEmptyDashboardFinding(31, "E2E trashing readable dashboard", {
-          can_write: false,
+          can_write_entity: false,
         }),
       ]);
       setup({ mode: "empty", getResponse: server.getResponse });
