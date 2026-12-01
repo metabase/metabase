@@ -410,7 +410,7 @@
 
 (mu/defn check-edit :- :nil
   "Throws the typed refusal of an edit that sets the keys `edited-keys` of a saved test of `model` and leaves it as
-  `edited`. An edit that sets the subject or what a run reads is refused as a new test like `edited` would be. Any
+  `edited`. An edit that sets the subject or what a run reads is refused when a new test equal to `edited` would be. Any
   other edit is refused when the subject is archived, for a model that refuses tests of an archived subject."
   [model       :- :keyword
    edited      :- :map

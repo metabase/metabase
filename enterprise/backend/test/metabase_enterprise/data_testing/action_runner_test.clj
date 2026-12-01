@@ -12,7 +12,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- drivers
-  "The test drivers that run tests and actions, and whose SQL a write can be checked in. H2 has no such dialect."
+  "The test drivers that run data tests and actions. Data tests are refused on H2."
   []
   (disj (mt/normal-drivers-with-feature :transforms/testing :actions/custom) :h2))
 

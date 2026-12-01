@@ -112,7 +112,9 @@
   and unrestricted view-data permission on every table of the action's database, with no row and column security
   there. A run on a database with actions turned off is refused.
   The action's SQL runs as written against the test's tables, in a transaction that is rolled back, on the database's
-  default connection. A persisted model that the action's SQL includes runs as its query, not from its cache table.
+  default connection. A rollback does not undo every change that SQL can make: where the default connection's login
+  can write to the database, a run can change real data. A persisted model that the action's SQL includes runs as its
+  query, not from its cache table.
   The run is recorded in the test's run history and in the audit log as an action-test run, not as an execution of the
   action.
 

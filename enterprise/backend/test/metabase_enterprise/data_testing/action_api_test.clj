@@ -1,5 +1,5 @@
 (ns ^:mb/driver-tests metabase-enterprise.data-testing.action-api-test
-  "`/api/ee/action-test`. A run modifies tables, and H2 has no dialect to check a write in, so these run on Postgres."
+  "`/api/ee/action-test`. A run modifies tables, and data tests are refused on H2, so these run on Postgres."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]

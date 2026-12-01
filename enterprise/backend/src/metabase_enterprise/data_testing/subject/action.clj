@@ -24,8 +24,8 @@
         (throw e)))))
 
 (mu/defn filled-query :- ::lib.schema/query
-  "The query of the query action `action`, with the values that the test's `parameters` give its parameters. Throws
-  `::data-testing.errors/invalid-parameters` when `parameters` do not fit the action."
+  "The query of the query action `action`, with its parameters given the values in `parameters`, by id or slug, or
+  their defaults. Throws `::data-testing.errors/invalid-parameters` when `parameters` do not fit the action."
   [action     :- ::data-testing.subject/action
    parameters :- [:maybe ::data-testing.schema/parameters]]
   (let [values (refused-with-status-400 #(actions/parameter-values action (or parameters {}))
@@ -43,8 +43,8 @@
             (tru "Only query actions can be tested.")
             {})))
   (let [database (data-testing.subject/testable-database (:database_id action))]
-    ;; Compiling the query of an impersonated user refuses a statement that is not a SELECT, so the user is refused
-    ;; here first, as the user of any other test is.
+    ;; Compiling an impersonated user's query refuses any statement that is not a SELECT, so the user is refused before
+    ;; the compile, with the refusal the user of every other test gets.
     (data-testing.subject/check-not-impersonated database)
     (refused-with-status-400 #(actions/check-actions-enabled action)
                              ::data-testing.errors/actions-disabled

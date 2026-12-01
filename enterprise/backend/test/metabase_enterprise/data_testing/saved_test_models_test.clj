@@ -127,8 +127,8 @@
          (is (false? (mt/with-test-user :rasta (boolean (mi/can-create? model new-test))))))))))
 
 (deftest a-batch-gives-each-test-the-answer-for-its-own-subject-test
-  ;; Card tests only: a non-admin's write on a transform or a segment needs the data analyst role, not a collection,
-  ;; and only a superuser may write an action.
+  ;; Card tests only: a card's permissions come from its collection, so one user can be given a writable, a read-only
+  ;; and a hidden subject.
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection {writable :id}       {}
