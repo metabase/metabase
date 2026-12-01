@@ -379,6 +379,38 @@
               (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
               (test-automagic-analysis (t2/select-one :model/Card :id card-id) 6))))))))
 
+(deftest model-joining-on-deselected-column-generates-runnable-cards-test
+  (testing "X-ray of a model whose join column is not selected only generates queries that run (#46337)"
+    (mt/dataset test-data
+      (let [mp        (mt/metadata-provider)
+            orders    (lib.metadata/table mp (mt/id :orders))
+            people    (lib.metadata/table mp (mt/id :people))
+            user-id   (lib.metadata/field mp (mt/id :orders :user_id))
+            people-id (lib.metadata/field mp (mt/id :people :id))
+            query     (-> (lib/query mp orders)
+                          (lib/join (lib/join-clause people [(lib/= user-id people-id)]))
+                          (lib/with-fields (for [field-name [:id :product_id :subtotal :tax :total :created_at :quantity]]
+                                             (lib.metadata/field mp (mt/id :orders field-name)))))]
+        (mt/with-temp [:model/Collection {collection-id :id} {}
+                       :model/Card {model-id :id} {:type            :model
+                                                   :collection_id   collection-id
+                                                   :dataset_query   (lib/->legacy-MBQL query)
+                                                   :result_metadata (-> query
+                                                                        qp/process-query
+                                                                        (get-in [:data :results_metadata :columns]))}]
+          (let [dashboard (mt/with-test-user :crowberto
+                            (magic/automagic-analysis (t2/select-one :model/Card :id model-id) {}))
+                cards     (into [] (comp (keep :card) (filter :dataset_query)) (:dashcards dashboard))]
+            (is (seq cards))
+            (doseq [card cards]
+              (is (= :completed
+                     (try
+                       (mt/with-test-user :crowberto
+                         (:status (qp/process-query (lib-be/normalize-query (:dataset_query card)))))
+                       (catch Exception e
+                         (ex-message e))))
+                  (:name card)))))))))
+
 (deftest ensure-field-dimension-bindings-test
   (testing "A very simple card with two plain fields should return the singe assigned dimension for each field."
     (mt/dataset test-data

@@ -869,9 +869,9 @@
                                     (let [title (tru "A closer look at {0}" (names/cell-title root cell-query))]
                                       {:transient_name title
                                        :name           title})))))]
-    (-> transient-dash
-        (preserve-joins (:entity root))
-        (preserve-expressions (:entity root)))))
+    (cond-> transient-dash
+      (not= (:type entity) :model) (-> (preserve-joins entity)
+                                       (preserve-expressions entity)))))
 
 (mu/defmethod automagic-analysis-method :model/Card
   [card
