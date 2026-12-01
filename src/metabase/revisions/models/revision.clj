@@ -343,17 +343,14 @@
   through an adjacent revision's diff."
   [model :- [:fn toucan-model?]
    id    :- pos-int?]
-  (when-let [revisions (revisions model id)]
-    (let [visible (t2/hydrate (into []
+  (let [revisions (revisions model id)
+        visible   (t2/hydrate (into []
                                     (comp (filter first) (map second))
                                     (map vector (revisions-readable? model (map :object revisions)) revisions))
                               :user)
-          names   (readable-names (into [] (keep :object) visible))]
-      (loop [acc [], [r1 r2 & more] visible]
-        (if-not r2
-          (conj acc (add-revision-details model r1 nil names))
-          (recur (conj acc (add-revision-details model r1 r2 names))
-                 (conj more r2)))))))
+        names     (readable-names (into [] (keep :object) visible))]
+    (mapv (fn [[r1 r2]] (add-revision-details model r1 r2 names))
+          (partition-all 2 1 visible))))
 
 (def ^:private PushRevisionInput
   [:map {:closed true}
