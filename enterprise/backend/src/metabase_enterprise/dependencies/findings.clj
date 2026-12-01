@@ -25,11 +25,11 @@
   "The jobs' batches, in the order work flows between them. The last two take only what [[failed-entities]] can depend
   on, leaving the rest to their scheduled runs."
   [{:keys [synced-only?] :or {synced-only? false}} :- ::dependencies.schema/findings-opts]
-  [;; of every entity, since dependencies say which cards something depends on, or of the synced ones only, since
-   ;; remote sync refuses to push synced content that depends on content it doesn't sync
+  [;; of every entity, since dependencies say which cards something depends on. With `synced-only?` every batch takes
+   ;; the synced ones only: remote sync refuses to push synced content that depends on content it doesn't sync
    #(task.dependency/run-batch-in-place! {:synced-only? synced-only?})
    ;; an entity's analysis reads its upstreams' result metadata, never its own
-   #(task.result-metadata/run-batch-in-place! {:depended-on-only? true})
+   #(task.result-metadata/run-batch-in-place! {:depended-on-only? true :synced-only? synced-only?})
    #(task.analysis-finding/run-batch-in-place! {:reported-only? true :synced-only? synced-only?})])
 
 (def ^:private jobs-enabled?

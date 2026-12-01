@@ -805,7 +805,7 @@
 (mu/defn take-pending-dependency-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` entities of the type `entity-type` without a DependencyStatus, or whose status counts a write or
   records a version of the dependency logic below `current-version`, outdated ones last, with the `stale` count the job
-  clears afterwards; with `synced-only?`, only the ones remote sync syncs."
+  clears afterwards."
   [entity-type     :- ::deps.dependency-types/dependency-types
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt

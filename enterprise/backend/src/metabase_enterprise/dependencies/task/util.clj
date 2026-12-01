@@ -146,7 +146,7 @@
   (if (enabled? job)
     ;; a caller's metadata provider cache would still hold entities as they were before an earlier batch rewrote them
     (if (some? (lib-be/with-existing-metadata-provider-cache nil
-                 (run-batch-locked! job (assoc opts :threads (deps.settings/dependency-job-threads)))))
+                 (run-batch-locked! job (merge {:threads (deps.settings/dependency-job-threads)} opts))))
       :worked
       :idle)
     :disabled))

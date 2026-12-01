@@ -36,8 +36,7 @@
 
 (mu/defn take-pending-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` entities of `entity-type` whose dependencies a write changed, are not computed yet, or were
-  computed by an older analysis, those last, with the `stale` count the job clears afterwards; with
-  `synced-only?`, only the ones remote sync syncs."
+  computed by an older analysis, those last, with the `stale` count the job clears afterwards."
   [entity-type :- ::deps.dependency-types/dependency-types
    batch-size  :- ms/PositiveInt
    opts        :- ::dependencies.schema/job-opts]

@@ -244,21 +244,35 @@
     (mt/with-temp [:model/Collection synced {:name "Lint synced" :is_remote_synced true :location "/"}]
       (do-with-broken-model!
        (fn [user model-card]
-         [(create-card-filtering-total! user model-card "Lint synced")
-          (create-card-filtering-total! user model-card "Lint unsynced")])
-       (fn [model-card [synced-card unsynced-card]]
+         (let [unsynced-card (create-card-filtering-total! user model-card "Lint unsynced")]
+           [(create-card-filtering-total! user model-card "Lint synced")
+            unsynced-card
+            (create-card! user "Lint unsynced dependent" :question (deps.test/card-query (:id unsynced-card)))]))
+       (fn [model-card [synced-card unsynced-card _unsynced-dependent]]
          (remote-sync.tu/with-remote-sync ["https://github.com/test/repo.git" :read-write]
            (card/update-cards! [{:id (:id model-card) :collection_id (:id synced)}
                                 {:id (:id synced-card) :collection_id (:id synced)}])
-           (let [report (lint-report {:synced_only true})]
+           (let [unsynced {:card #{(:id unsynced-card)}}
+                 stale    (fn [status-model]
+                            (t2/select-one-fn :stale status-model :entity_type "card" :entity_id (:id unsynced-card)))
+                 report   (lint-report {:synced_only true})]
              (is (= ["missing-column"] (map :ruleId (card-results report synced-card))))
              (is (= [] (card-results report unsynced-card)))
              (testing "and leaves unsynced entities to the scheduled jobs"
                (is (not (t2/exists? :model/AnalysisFinding :entity_type "card" :entity_id (:id unsynced-card))))
-               (is (not (t2/exists? :model/DependencyStatus
-                                    :entity_type "card" :entity_id (:id unsynced-card) :stale 0)))))
-           (testing "and reports the unsynced entity without synced_only"
-             (is (= ["missing-column"] (map :ruleId (card-results (lint-report) unsynced-card)))))))))))
+               (is (not= 0 (stale :model/DependencyStatus))))
+             (testing "and reports the unsynced entity without synced_only"
+               (is (= ["missing-column"] (map :ruleId (card-results (lint-report) unsynced-card))))
+               (is (= [0 0 0]
+                      (map stale [:model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus]))))
+             (testing "and with synced_only leaves out an unsynced entity's stored finding and its pending work"
+               (dependencies.db/mark-result-metadata-statuses-stale! unsynced)
+               (dependencies.db/mark-analysis-finding-statuses-stale! unsynced)
+               (let [report (lint-report {:synced_only true})]
+                 (is (= ["missing-column"] (map :ruleId (card-results report synced-card))))
+                 (is (= [] (card-results report unsynced-card)))
+                 (is (not (contains? (:entities report) (keyword (:entity_id unsynced-card)))))
+                 (is (= [1 1] (map stale [:model/ResultMetadataStatus :model/AnalysisFindingStatus]))))))))))))
 
 (deftest ^:synchronized fixed-entity-no-longer-reported-test
   (testing "POST /api/ee/lint stops reporting an entity once it is fixed"

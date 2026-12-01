@@ -233,8 +233,7 @@
    :run-batch!       #'run-batch!})
 
 (mu/defn run-batch-in-place! :- ::task.util/batch-outcome
-  "Run a batch of the UpdateDependencies job now rather than on its schedule; with `synced-only?`, of only the entities
-  remote sync syncs."
+  "Run a batch of the UpdateDependencies job now rather than on its schedule."
   [opts :- ::deps.schema/job-opts]
   (task.util/run-batch-in-place! job opts))
 
