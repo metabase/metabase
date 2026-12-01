@@ -262,3 +262,43 @@
       (mt/repeat-concurrently 4 render)
       (is (= 1 @max-seen)
           "at most one static-viz render should ever be in flight at once"))))
+
+(deftest untrusted-plugin-context-loads-slim-bundle-test
+  (testing "the plugin isolate context loads the slim custom-viz bundle, exposing the interface surface it needs"
+    (graal/do-with-untrusted-plugin-context
+     (fn [^Context ctx]
+       (doseq [fn-name ["renderChartJSON" "initializeContextJSON" "registerCustomVizPlugin"]]
+         (is (= "function" (.asString (.eval ctx "js" (str "typeof MetabaseStaticViz." fn-name))))
+             (str "slim bundle should expose MetabaseStaticViz." fn-name)))
+       ;; getCellBackgroundColorsJSON is only exported by the full bundle (only the builtin pool's table
+       ;; rendering calls it), so its absence proves the slim bundle is what got loaded here.
+       (is (= "undefined" (.asString (.eval ctx "js" "typeof MetabaseStaticViz.getCellBackgroundColorsJSON")))
+           "the full static-viz bundle (getCellBackgroundColorsJSON present) leaked into the plugin context")))))
+
+(deftest untrusted-builtin-context-loads-full-bundle-test
+  (testing "the builtin isolate pool loads the full static-viz bundle, including the table-rendering surface"
+    (graal/do-with-untrusted-builtin-context
+     (fn [^Context ctx]
+       (doseq [fn-name ["renderChartJSON" "getCellBackgroundColorsJSON"]]
+         (is (= "function" (.asString (.eval ctx "js" (str "typeof MetabaseStaticViz." fn-name))))
+             (str "full bundle should expose MetabaseStaticViz." fn-name)))))))
+
+(deftest builtin-and-plugin-pools-are-taint-separated-test
+  (testing "globals set in a plugin context are invisible to builtin contexts (isolated realms on the shared engine)"
+    (graal/do-with-untrusted-plugin-context
+     (fn [^Context ctx]
+       (.eval ctx "js" "globalThis.__taint_marker = 'tainted'")))
+    (graal/do-with-untrusted-builtin-context
+     (fn [^Context ctx]
+       (is (= "undefined" (.asString (.eval ctx "js" "typeof globalThis.__taint_marker")))
+           "plugin-context globals must not leak into builtin contexts")))))
+
+(deftest untrusted-plugin-context-is-fresh-per-render-test
+  (testing "each plugin render gets a fresh context, so what one plugin render leaves behind never reaches the next"
+    (graal/do-with-untrusted-plugin-context
+     (fn [^Context ctx]
+       (.eval ctx "js" "globalThis.__taint_marker = 'tainted'; Array.prototype.__patched = true;")))
+    (graal/do-with-untrusted-plugin-context
+     (fn [^Context ctx]
+       (is (= "undefined" (.asString (.eval ctx "js" "typeof globalThis.__taint_marker"))))
+       (is (= "undefined" (.asString (.eval ctx "js" "typeof Array.prototype.__patched"))))))))

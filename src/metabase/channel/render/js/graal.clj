@@ -190,8 +190,8 @@
   serialized — see [[render-lock]]. If a pooled builtin + live plugin pair still pushes past this, the isolate
   fails closed (a resource-exhausted render → error card), never OOM-kills the pod. Must stay strictly
   above the per-context [[max-heap-memory]] (GraalVM requires it). These caps end once a render's result
-  string crosses to the host: see [[max-result-chars]] and the DOCTYPE/raster-height limits in
-  [[metabase.channel.render.js.svg]] for the host-side bounds."
+  string crosses to the host: see [[max-result-chars]], [[metabase.channel.render.js.svg.checks]], and the
+  raster-height limit in [[metabase.channel.render.js.svg]] for the host-side bounds."
   "512MB")
 
 (def ^:private max-heap-memory

@@ -10,6 +10,7 @@
    [metabase.channel.render.image-buffer :as image-buffer]
    [metabase.channel.render.js.protocol :as js.protocol]
    [metabase.channel.render.js.renderer :as renderer]
+   [metabase.channel.render.js.svg.checks :as svg.checks]
    [metabase.channel.render.style :as style]
    [metabase.lib-be.core :as lib-be]
    [metabase.premium-features.core :as premium-features]
@@ -19,8 +20,6 @@
    (java.io ByteArrayInputStream ByteArrayOutputStream)
    (java.lang.reflect Field)
    (java.nio.charset StandardCharsets)
-   (java.util Base64)
-   (javax.imageio ImageIO ImageReader)
    (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
    (org.apache.batik.bridge Bridge BridgeContext FilterBridge UserAgent)
    (org.apache.batik.bridge.svg12 SVG12BridgeContext)
@@ -28,7 +27,7 @@
    (org.apache.batik.transcoder SVGAbstractTranscoder SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent TranscoderInput TranscoderOutput)
    (org.apache.batik.transcoder.image PNGTranscoder)
    (org.apache.batik.util HaltingThread ParsedURL SVGConstants)
-   (org.w3c.dom Element Node NodeList)))
+   (org.w3c.dom Element Node)))
 
 (set! *warn-on-reflection* true)
 
@@ -89,16 +88,9 @@
                                        "]"))]
     (str/replace svg-string allowed-chars "")))
 
-(defn- refuse-doctype!
-  "Fail the render if the svg declares a DOCTYPE or entity."
-  [^String s]
-  (when (re-find #"(?i)<!(?:DOCTYPE|ENTITY)" s)
-    (throw (ex-info (i18n/tru "SVG documents must not declare a DOCTYPE or entities")
-                    {:type ::doctype-refused}))))
-
 (defn- parse-svg-string [^String s]
   (let [s (sanitize-svg s)
-        _ (refuse-doctype! s)
+        _ (svg.checks/refuse-doctype! s)
         factory (SAXSVGDocumentFactory. "org.apache.xerces.parsers.SAXParser")]
     (with-open [is (ByteArrayInputStream. (.getBytes ^String s StandardCharsets/UTF_8))]
       ;; The document deliberately gets no base URI so that Batik will not fetch any external references or local files
@@ -196,14 +188,9 @@
     (createBridgeContext [^SVGOMDocument doc]
       (filterless-bridge-context (.get user-agent-field this) (.isSVG12 doc)))))
 
-(def ^:private loadable-media-types
-  "The only resources Batik may load: raster images embedded as `data:` URIs, in a format it can decode. Files, URLs,
-  and nested svg documents, whose DOCTYPE would skip [[refuse-doctype!]], are refused however they are referenced."
-  #{"image/png" "image/jpeg"})
-
 (defn- loadable-resource? [^ParsedURL url]
   (and (= "data" (.getProtocol url))
-       (contains? loadable-media-types (some-> (.getContentType url) u/lower-case-en))))
+       (contains? svg.checks/loadable-media-types (some-> (.getContentType url) u/lower-case-en))))
 
 (defn- restrict-resource-loads!
   "Give `transcoder` a user agent that refuses to load anything but [[loadable-resource?]]. Every load Batik makes
@@ -215,130 +202,6 @@
           (checkLoadExternalResource [^ParsedURL resource-url _document-url]
             (when-not (loadable-resource? resource-url)
               (throw (SecurityException. (str "Refused to load " (.getProtocol resource-url) " resource"))))))))
-
-(def ^:private max-embedded-image-pixels
-  "Budget for the decoded size of the raster images an svg embeds as `data:` URIs, summed across the document."
-  25000000)
-
-(defn- data-uri-bytes
-  "The decoded payload of a `data:<mime>;base64,<data>` URI, or nil when `href` is not one."
-  ^bytes [^String href]
-  (when (str/starts-with? href "data:")
-    (let [[header data] (str/split href #"," 2)]
-      (when (and data (str/ends-with? header ";base64"))
-        (.decode (Base64/getMimeDecoder) ^String data)))))
-
-(defn- data-uri-media-type
-  "The media type of a `data:` URI, parameters included, as Batik matches it against [[loadable-media-types]]."
-  [^String href]
-  (some-> (re-find #"^data:([^,]*?)(?:;base64)?," href) second u/lower-case-en))
-
-(defn- image-dimensions
-  "`[width height]` of the PNG or JPEG image encoded in `bytes`, read from its header without decoding pixels, or nil
-  when it is in any other format: Batik can't decode the others, and [[loadable-media-types]] refuses them anyway."
-  [^bytes bytes]
-  (with-open [iis (ImageIO/createImageInputStream (ByteArrayInputStream. bytes))]
-    (let [readers (ImageIO/getImageReaders iis)]
-      (when (.hasNext readers)
-        (let [^ImageReader reader (.next readers)]
-          (try
-            (when (contains? #{"png" "jpeg"} (u/lower-case-en (.getFormatName reader)))
-              (.setInput reader iis)
-              [(.getWidth reader 0) (.getHeight reader 0)])
-            (finally
-              (.dispose reader))))))))
-
-(defn- element-href
-  ^String [^Element el]
-  (let [xlink (.getAttributeNS el "http://www.w3.org/1999/xlink" "href")]
-    (if (str/blank? xlink) (.getAttribute el "href") xlink)))
-
-(def ^:private css-attributes
-  "Attributes Batik interprets as CSS: `style`, and the presentation attributes whose values may carry a `url()`
-  reference."
-  #{"style" "fill" "stroke" "filter" "mask" "clip-path" "marker" "marker-start" "marker-mid" "marker-end" "cursor"})
-
-(defn- check-attribute-references!
-  "Refuse a `url()` reference in any non-href attribute of `el` unless it is a local `#fragment` (Batik resolves
-  `fill=\"url(data:...)\"`, `style`, `filter`, `mask`, `clip-path` etc. through its document loader too), and refuse
-  CSS escapes in [[css-attributes]], which could spell `url(` or `data:` in a way a plain scan would miss."
-  [refuse! ^Element el]
-  (let [attrs (.getAttributes el)]
-    (doseq [i (range (.getLength attrs))
-            :let [^Node attr (.item attrs i)
-                  attr-name  (or (.getLocalName attr) (.getNodeName attr))
-                  value      (.getNodeValue attr)]
-            :when (not= "href" attr-name)]
-      (doseq [[_ target] (re-seq #"(?i)url\s*\(([^)]*)\)" value)
-              :let [target (str/trim (str/replace target #"[\"']" ""))]
-              :when (not (str/starts-with? target "#"))]
-        (refuse! (i18n/tru "url() references must be local (#id), in attribute {0}" attr-name)
-                 {:attribute attr-name}))
-      (when (and (contains? css-attributes attr-name) (str/includes? value "\\"))
-        (refuse! (i18n/tru "CSS escapes are not allowed, in attribute {0}" attr-name)
-                 {:attribute attr-name})))))
-
-(defn- check-embedded-resources!
-  "Fail the render if any element references a `data:` URI other than as a raster image on `<image>`/`<feImage>` — via
-  href or a CSS `url()` (see [[check-attribute-references!]]) — since Batik would load a nested svg, and its DOCTYPE,
-  through its own parser, bypassing [[refuse-doctype!]]; if an embedded image isn't a base64 PNG or JPEG, which Batik
-  would refuse mid-render; or if the embedded images exceed [[max-embedded-image-pixels]]."
-  [^SVGOMDocument svg-document]
-  (let [^NodeList nodes (.getElementsByTagNameNS svg-document "*" "*")
-        elements        (for [i (range (.getLength nodes))] (.item nodes i))
-        refuse!         (fn [message data]
-                          (throw (ex-info message (assoc data :type ::embedded-resource-refused))))
-        total           (reduce (fn [total ^Element el]
-                                  (check-attribute-references! refuse! el)
-                                  (let [href (element-href el)]
-                                    (if-not (str/starts-with? href "data:")
-                                      total
-                                      (let [tag (.getLocalName el)]
-                                        (when-not (contains? #{"image" "feImage"} tag)
-                                          (refuse! (i18n/tru "Only image elements may embed data: URIs, not <{0}>" tag)
-                                                   {:element tag}))
-                                        (let [[w h] (when (contains? loadable-media-types (data-uri-media-type href))
-                                                      (some-> (data-uri-bytes href) image-dimensions))]
-                                          (when-not w
-                                            (refuse! (i18n/tru "Embedded images must be base64 PNG or JPEG data: URIs")
-                                                     {:media-type (data-uri-media-type href)}))
-                                          (+ total (* (long w) (long h))))))))
-                                0
-                                elements)]
-    (when (> total (long max-embedded-image-pixels))
-      (refuse! (i18n/tru "Embedded images would decode to {0} pixels, more than the {1} allowed"
-                         total max-embedded-image-pixels)
-               {:pixels total}))))
-
-(def ^:private max-expanded-elements
-  "Budget for the svg's element count, counting each `<use>` as a copy of what it references."
-  200000)
-
-(defn- check-expanded-size!
-  "Fail the render if the svg's element count, with every `<use>` expanded, exceeds [[max-expanded-elements]]. Nested
-  `<use>`s multiply, so a svg of a few hundred bytes can otherwise expand to billions of elements in Batik."
-  [^SVGOMDocument svg-document]
-  (let [sizes (volatile! {})
-        size  (fn size [^Element el]
-                (or (@sizes el)
-                    (do
-                      ;; seeded so a `<use>` cycle terminates; Batik refuses cycles itself
-                      (vswap! sizes assoc el 0)
-                      (let [href     (when (= "use" (.getLocalName el)) (element-href el))
-                            target   (when (some-> href (str/starts-with? "#"))
-                                       (.getElementById svg-document (subs href 1)))
-                            children (.getChildNodes el)
-                            n        (reduce (fn [n i]
-                                               (let [child (.item children i)]
-                                                 (cond-> n (instance? Element child) (+ (size child)))))
-                                             (inc (if target (size target) 0))
-                                             (range (.getLength children)))]
-                        (when (> n (long max-expanded-elements))
-                          (throw (ex-info (i18n/tru "SVG expands to more than {0} elements" max-expanded-elements)
-                                          {:type ::too-many-elements})))
-                        (vswap! sizes assoc el n)
-                        n))))]
-    (size (.getDocumentElement svg-document))))
 
 (def ^:private max-transcode-ms
   "Deadline for a transcode; past it the transcode is halted and the render fails."
@@ -369,7 +232,7 @@
 (defn- render-svg
   ^bytes [^SVGOMDocument svg-document]
   (style/register-fonts-if-needed!)
-  (check-embedded-resources! svg-document)
+  (svg.checks/check-embedded-resources! svg-document)
   (with-open [os (ByteArrayOutputStream.)]
     (let [^SVGOMDocument fixed-svg-doc (post-process svg-document fix-fill clear-style-node)
           in                           (TranscoderInput. fixed-svg-doc)
@@ -400,7 +263,7 @@
   ([s {:keys [builtin?]}]
    (let [svg-document (parse-svg-string s)]
      (when-not builtin?
-       (check-expanded-size! svg-document))
+       (svg.checks/check-expanded-size! svg-document))
      (render-svg svg-document))))
 
 (defn funnel
