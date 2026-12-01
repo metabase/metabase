@@ -445,6 +445,18 @@
         (is (=? [{:status :fail, :items [{:message "The connection user can write"}]}]
                 (health-checks/refresh-and-run-checks)))))))
 
+(deftest refresh-that-times-out-keeps-the-stored-result-test
+  (mt/with-premium-features #{:admin-security-center}
+    (mt/with-temporary-setting-values [security-center-health-check-results nil]
+      (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh (atom 0)))}]
+        (health-checks/refresh-and-run-checks))
+      (with-redefs [health-checks/refresh-timeout-ms 100
+                    health-checks/checks             {:supported-version
+                                                      (background-check #(do (Thread/sleep 5000)
+                                                                             {:status :pass, :message "Read-only"}))}]
+        (is (=? [{:status :fail, :items [{:message "The connection user can write"}]}]
+                (health-checks/refresh-and-run-checks)))))))
+
 (deftest refresh-skips-a-check-that-does-not-apply-test
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results nil]

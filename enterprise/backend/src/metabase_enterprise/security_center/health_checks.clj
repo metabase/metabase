@@ -19,6 +19,7 @@
    [metabase.session.core :as session]
    [metabase.settings.core :as setting]
    [metabase.system.core :as system]
+   [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]
@@ -419,11 +420,15 @@
   []
   (filter #(and (:refresh %) (applicable? %)) (all-checks)))
 
+(def ^:private refresh-timeout-ms
+  "How long one `:refresh` may run."
+  60000)
+
 (mu/defn- refresh-check!
-  "Runs the `:refresh` of `entry` and stores what it returns. A throw keeps the result stored before."
+  "Runs the `:refresh` of `entry` and stores what it returns. A throw or a timeout keeps the result stored before."
   [{:keys [id refresh]} :- ::entry]
   (try
-    (store-result! id (refresh))
+    (store-result! id (u/with-timeout refresh-timeout-ms (refresh)))
     (catch Exception e
       (log/errorf e "Health check %s could not refresh" (name id)))))
 
@@ -455,8 +460,8 @@
 
 (def ^:private refresh-stale-after
   "How long after its start a refresh that never cleared its start time stops counting as running, as when its process
-  died. Longer than any `:refresh` takes."
-  (t/hours 1))
+  died. Longer than [[refresh-timeout-ms]]."
+  (t/minutes 2))
 
 (defn refreshing?
   "Whether a refresh of the background checks is running on any node."
@@ -469,7 +474,7 @@
 
 (mu/defn refresh-and-run-checks :- [:sequential ::security-center.schema/health-check]
   "Refreshes every background check that applies, then runs every check that applies, as [[run-checks]] does. Blocks
-  until every refresh is done; each `:refresh` caps its own duration.
+  until every refresh is done, at most [[refresh-timeout-ms]] each.
 
   One refresh runs at a time in the cluster. When one is already running, this call does not refresh and does not
   wait: it runs the checks on the results stored before. With `:skip-if-refreshed-within`, a duration, it does not
@@ -478,7 +483,7 @@
    (refresh-and-run-checks {}))
   ([{:keys [skip-if-refreshed-within]} :- [:map [:skip-if-refreshed-within {:optional true} (ms/InstanceOfClass java.time.Duration)]]]
    (try
-     ;; detached: the refresh can take minutes, and the lock must not keep an app-DB transaction open for that long
+     ;; detached: the refresh can take a minute, and the lock must not keep an app-DB transaction open for that long
      (cluster-lock/with-detached-cluster-lock {:lock refresh-lock, :timeout-seconds 1, :retry-config {:max-retries 0}}
        (if (and skip-if-refreshed-within (refreshed-within? skip-if-refreshed-within))
          (log/info "Health checks refreshed recently; using the stored results")
