@@ -214,7 +214,42 @@
       (let [result (debug :card/query user-id card-id)]
         (is (= "allow" (:decision result)))
         (testing "and the rows aren't filtered, so the answer doesn't say they are"
-          (is (= #{} (:segment result))))))))
+          (is (= #{} (:segment result)))
+          (is (true? (:sql-only? (table-entry result "Venues")))))))))
+
+(deftest table-joined-onto-a-sql-source-is-not-read-by-sql-only-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                   :model/User {user-id :id} {:login_attributes {"category" "2"}}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                   :model/Card {sandbox-card-id :id} {:dataset_query (mt/native-query {:query "SELECT * FROM VENUES"})}
+                   :model/Sandbox {sandbox-id :id} (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil}
+                                                          (category-sandbox))
+                   :model/Card source {:dataset_query (mt/native-query {:query "SELECT * FROM CHECKINS"})
+                                       :result_metadata [{:name "VENUE_ID" :display_name "Venue ID" :base_type :type/Integer}]}
+                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues
+                                                               {:source-table (str "card__" (:id source))
+                                                                :joins        [{:source-table $$venues
+                                                                                :alias        "Venues"
+                                                                                :condition    [:= [:field "VENUE_ID" {:base-type :type/Integer}]
+                                                                                               &Venues.venues.id]
+                                                                                :fields       :all}]})}]
+      (grant-venues! group)
+      (perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder-and-native)
+      (let [sql-only (fn []
+                       (let [result (debug :card/query user-id card-id)]
+                         (is (= [card-id] (map :card-id (-> result :reasons :sql-cards))))
+                         (map #(:sql-only? (table-entry result %)) ["Venues" "Checkins"])))]
+        (testing "the joined table takes its rule, the one only the SQL could read doesn't"
+          (is (= [false true] (sql-only))))
+        (testing "also when the rule is a SQL one, which takes the table out of the person's query"
+          (t2/update! :model/Sandbox :id sandbox-id {:card_id sandbox-card-id :attribute_remappings {}})
+          (is (= [false true] (sql-only))))
+        (testing "and when the query can't be prepared for the person"
+          (t2/update! :model/Sandbox :id sandbox-id {:card_id nil :attribute_remappings (:attribute_remappings (category-sandbox))})
+          (t2/update! :model/User :id user-id {:login_attributes {}})
+          (is (= [false true] (sql-only))))))))
 
 (deftest impersonation-reasons-test
   (mt/with-no-data-perms-for-all-users!

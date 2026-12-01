@@ -57,10 +57,19 @@ describe("getTableStatus", () => {
       status: "full-access",
     },
     {
-      case: "a SQL question reads a table with a rule",
-      table: SANDBOXED,
+      case: "only a question's SQL reads a table with a rule",
+      table: createTable({
+        sandboxes: [createSandbox()],
+        "sql-only?": true,
+      }),
       query: { reasons: { "sql-cards": SQL_CARDS } },
       status: "full-access",
+    },
+    {
+      case: "a table with a rule is joined onto a SQL source",
+      table: SANDBOXED,
+      query: { reasons: { "sql-cards": SQL_CARDS } },
+      status: "filtered",
     },
     {
       case: "impersonation is enforced on its database",

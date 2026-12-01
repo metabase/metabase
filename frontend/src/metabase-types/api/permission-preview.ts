@@ -77,6 +77,8 @@ export type PermissionDebugTable = {
   "create-queries": PermissionDebugTablePermission;
   "download-results": PermissionDebugTablePermission;
   sandboxes: PermissionDebugSandbox[];
+  /** Only the question's SQL could read it, so no security rule filters it */
+  "sql-only?": boolean;
 };
 
 export type PermissionDebugImpersonation = {
