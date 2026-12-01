@@ -184,18 +184,21 @@ describe("Remote Sync", () => {
     it("sets up read-write mode", () => {
       H.visitRemoteSyncSettings();
       cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL);
-      cy.findByTestId("admin-layout-content").findByText("Read-write").click();
-      cy.button("Set up remote sync").click();
+      cy.button("Advanced").click();
+      cy.findByRole("switch", { name: /Protect the main branch/ }).uncheck({
+        force: true,
+      });
+      cy.button("Set up git integration").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
-      H.undoToast().should("contain.text", "Remote sync settings saved");
-      cy.button("Turn off remote sync").should("exist");
+      H.undoToast().should("contain.text", "Git integration settings saved");
+      cy.button("Turn off git integration").should("exist");
     });
 
     it("disables setup until repository URL is given (#65653)", () => {
       H.visitRemoteSyncSettings();
-      cy.button("Set up remote sync").should("be.disabled");
+      cy.button("Set up git integration").should("be.disabled");
       cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL);
-      cy.button("Set up remote sync").should("be.enabled");
+      cy.button("Set up git integration").should("be.enabled");
     });
 
     it("shows error when repository can't be reached", () => {
@@ -203,21 +206,22 @@ describe("Remote Sync", () => {
       cy.findByLabelText(/repository url/i).type(
         "file:///tmp/no-such-repository/.git",
       );
-      cy.button("Set up remote sync").click();
+      cy.button("Set up git integration").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 400);
       cy.findByTestId("admin-layout-content")
         .findByRole("alert")
         .should("exist");
     });
 
-    it("turns remote sync off", () => {
+    it("turns git integration off", () => {
       H.configureGit("read-write");
       H.visitRemoteSyncSettings();
-      cy.button("Turn off remote sync").click();
+      cy.button("Advanced").click();
+      cy.button("Turn off git integration").click();
       H.modal().button("Turn off").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
       H.expectUnstructuredSnowplowEvent({ event: "remote_sync_deactivated" });
-      cy.button("Set up remote sync").should("exist");
+      cy.button("Set up git integration").should("exist");
     });
   });
 
@@ -232,8 +236,11 @@ describe("Remote Sync", () => {
       cy.intercept("PUT", "/api/ee/remote-sync/settings").as("saveSettings");
       H.visitRemoteSyncSettings();
       cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL);
-      cy.findByTestId("admin-layout-content").findByText("Read-only").click();
-      cy.button("Set up remote sync").click();
+      cy.button("Advanced").click();
+      cy.findByRole("switch", { name: /Protect the main branch/ }).check({
+        force: true,
+      });
+      cy.button("Set up git integration").click();
       cy.wait("@saveSettings");
       H.pollForTask({ taskName: "import" });
 
@@ -246,6 +253,7 @@ describe("Remote Sync", () => {
       H.updateRemoteQuestion((doc) => ({ ...doc, name: "Test branch name" }));
 
       H.visitRemoteSyncSettings();
+      cy.button("Advanced").click();
       cy.findByLabelText("Branch").clear().type("test");
       cy.button("Save changes").click();
       cy.wait("@saveSettings");
@@ -307,6 +315,7 @@ describe("Remote Sync", () => {
         ({ body: tenantCollection }) => {
           H.visitRemoteSyncSettings();
           cy.findByTestId("admin-layout-content").within(() => {
+            cy.button("Advanced").click();
             cy.findByText("Shared tenant collections to sync").should("exist");
             cy.findByText("Second Tenant Collection").should("exist");
             cy.findByRole("switch", {
@@ -314,7 +323,10 @@ describe("Remote Sync", () => {
             }).click({ force: true });
             cy.button("Save changes").click();
           });
-          H.undoToast().should("contain.text", "Remote sync settings saved");
+          H.undoToast().should(
+            "contain.text",
+            "Git integration settings saved",
+          );
 
           H.createQuestion({
             name: "Tenant Question",

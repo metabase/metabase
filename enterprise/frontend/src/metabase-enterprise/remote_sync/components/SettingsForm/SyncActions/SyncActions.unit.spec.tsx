@@ -12,7 +12,7 @@ import { UndoListing } from "metabase/common/components/UndoListing";
 import type { RemoteSyncType } from "metabase-types/api";
 import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
 
-import { SyncActionsSection } from "./SyncActionsSection";
+import { SyncActions } from "./SyncActions";
 
 type SetupOpts = {
   isEnabled?: boolean;
@@ -31,7 +31,7 @@ function setup({ isEnabled = true, syncType = "read-only" }: SetupOpts = {}) {
 
   renderWithProviders(
     <>
-      <SyncActionsSection />
+      <SyncActions />
       <UndoListing />
     </>,
     {
@@ -51,7 +51,7 @@ async function getRequestBody(path: string): Promise<unknown> {
   return call?.request?.json();
 }
 
-describe("SyncActionsSection", () => {
+describe("SyncActions", () => {
   it("pulls changes on demand when syncing read-only", async () => {
     setup({ syncType: "read-only" });
 
@@ -82,18 +82,18 @@ describe("SyncActionsSection", () => {
     setup({ syncType: "read-write" });
 
     expect(
-      screen.getByRole("button", { name: "Turn off remote sync" }),
+      screen.getByRole("button", { name: "Turn off git integration" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Pull changes now" }),
     ).not.toBeInTheDocument();
   });
 
-  it("turns remote sync off after confirmation", async () => {
+  it("turns git integration off after confirmation", async () => {
     setup();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Turn off remote sync" }),
+      screen.getByRole("button", { name: "Turn off git integration" }),
     );
     expect(
       fetchMock.callHistory.calls("path:/api/ee/remote-sync/settings"),
@@ -109,7 +109,7 @@ describe("SyncActionsSection", () => {
     });
   });
 
-  it("renders nothing until remote sync is set up", () => {
+  it("renders nothing until git integration is set up", () => {
     setup({ isEnabled: false });
 
     expect(screen.queryByRole("button")).not.toBeInTheDocument();

@@ -1,25 +1,25 @@
 import { useFormikContext } from "formik";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { skipToken } from "metabase/api";
-import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import {
   Form,
   FormErrorMessage,
   FormProvider,
-  FormRadioGroup,
   FormSubmitButton,
-  FormSwitch,
-  FormTextInput,
 } from "metabase/forms";
 import { useGetAdminSettingsDetailsQuery, useSetting } from "metabase/settings";
-import { Button, Group, Loader, Radio, Stack } from "metabase/ui";
+import {
+  CollapsibleSettingsSection,
+  SETTINGS_CARD_STACK_PROPS,
+  SETTINGS_CARD_TITLE_PROPS,
+  SettingsSection,
+} from "metabase/settings-components";
+import { Button, Group, Loader, Stack } from "metabase/ui";
 import {
   useCreateLibraryMutation,
-  useGetRemoteSyncIsDirtyQuery,
-  useTestRemoteSyncConnectionMutation,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
 import type {
@@ -36,14 +36,16 @@ import {
 import type { SettingsFormValues, SyncableCollection } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
-import { CollectionsField } from "./CollectionsField";
+import { ConnectionFields } from "./ConnectionFields";
+import { SyncActions } from "./SyncActions";
+import { SyncFields } from "./SyncFields";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import {
   type SyncableCollections,
   useSettingsFormValues,
   useSyncableCollections,
 } from "./hooks";
-import { getConnectionRequest, getSettingsRequest } from "./utils";
+import { getSettingsRequest } from "./utils";
 
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
@@ -133,7 +135,7 @@ function LoadedSettingsForm({
     if (initialValues.url !== "" && values.branch !== initialValues.branch) {
       trackBranchSwitched({ triggeredFrom: "admin-settings" });
     }
-    sendToast({ message: t`Remote sync settings saved`, icon: "check" });
+    sendToast({ message: t`Git integration settings saved`, icon: "check" });
     if (task_id != null) {
       setTaskId(task_id);
     } else {
@@ -154,11 +156,21 @@ function LoadedSettingsForm({
         onSubmit={handleSubmit}
       >
         <>
-          <SettingsFormBody
-            regularCollections={regularCollections}
-            tenantCollections={tenantCollections}
-            onCancel={onCancel}
-          />
+          {match(triggeredFrom)
+            .with("admin-settings", () => (
+              <PageFormBody
+                regularCollections={regularCollections}
+                tenantCollections={tenantCollections}
+              />
+            ))
+            .with("data-studio", () => (
+              <ModalFormBody
+                regularCollections={regularCollections}
+                tenantCollections={tenantCollections}
+                onCancel={onCancel}
+              />
+            ))
+            .exhaustive()}
           {unsyncedDependencies != null && (
             <UnsyncedDependenciesModal
               dependencies={unsyncedDependencies}
@@ -176,134 +188,89 @@ function LoadedSettingsForm({
   );
 }
 
-type SettingsFormBodyProps = {
+type PageFormBodyProps = {
   regularCollections: SyncableCollection[];
   tenantCollections: SyncableCollection[];
-  onCancel?: () => void;
 };
 
-function SettingsFormBody({
+function PageFormBody({
   regularCollections,
   tenantCollections,
-  onCancel,
-}: SettingsFormBodyProps) {
-  const isTenantsEnabled = useSetting("use-tenants");
-  const { values, dirty, setFieldValue } =
-    useFormikContext<SettingsFormValues>();
-  const isEnabled = useSetting("remote-sync-enabled");
-  const savedType = useSetting("remote-sync-type");
-  const isReadWrite = values.type === "read-write";
-  const isDirtyChecked = isEnabled === true && savedType === "read-write";
-  const { data: dirtyState } = useGetRemoteSyncIsDirtyQuery(
-    isDirtyChecked ? undefined : skipToken,
-  );
-  const hasUnpushedChanges = dirtyState?.is_dirty === true;
-  const isReadOnlyBlocked = isDirtyChecked && dirtyState?.is_dirty !== false;
-
-  useEffect(() => {
-    if (isReadOnlyBlocked && values.type === "read-only") {
-      setFieldValue("type", "read-write");
-    }
-  }, [isReadOnlyBlocked, values, setFieldValue]);
-
+}: PageFormBodyProps) {
   return (
     <Form>
-      <Stack gap="lg">
-        <FormTextInput
-          name="url"
-          label={t`Repository URL`}
-          placeholder="https://github.com/your-org/your-repo.git"
-        />
-        <FormTextInput
-          name="token"
-          type="password"
-          label={t`Access token`}
-          description={t`A token with access to the repository. Read-write sync needs write access.`}
-        />
-        <TestConnectionButton />
-        <FormRadioGroup name="type" label={t`Sync mode`}>
-          <Stack gap="sm" mt="xs">
-            <Radio
-              value="read-write"
-              label={t`Read-write`}
-              description={t`Edit content here and push it to the repository.`}
+      <Stack gap="xl">
+        <SettingsSection
+          title={t`Connect to a repository`}
+          titleProps={SETTINGS_CARD_TITLE_PROPS}
+          stackProps={SETTINGS_CARD_STACK_PROPS}
+        >
+          <ConnectionFields />
+        </SettingsSection>
+        <CollapsibleSettingsSection
+          title={t`Advanced`}
+          description={t`By default, this instance will regularly auto-sync with the main branch in git.`}
+        >
+          <Stack gap="xl">
+            <SyncFields
+              regularCollections={regularCollections}
+              tenantCollections={tenantCollections}
             />
-            <Radio
-              value="read-only"
-              label={t`Read-only`}
-              description={
-                hasUnpushedChanges
-                  ? t`Push your changes first: switching to read-only discards changes that aren't pushed yet.`
-                  : t`Pull content from the repository; synced content can't be edited here.`
-              }
-              disabled={isReadOnlyBlocked}
-            />
+            <SyncActions />
           </Stack>
-        </FormRadioGroup>
-        <FormTextInput
-          name="branch"
-          label={t`Branch`}
-          description={t`Leave empty to use the repository's default branch.`}
-        />
-        {isReadWrite ? (
-          <>
-            <CollectionsField
-              title={t`Collections to sync`}
-              description={t`Library and transforms always sync.`}
-              emptyMessage={t`There are no top-level collections yet.`}
-              collections={regularCollections}
-            />
-            {isTenantsEnabled && (
-              <CollectionsField
-                title={t`Shared tenant collections to sync`}
-                emptyMessage={t`There are no shared tenant collections yet.`}
-                collections={tenantCollections}
-              />
-            )}
-          </>
-        ) : (
-          <FormSwitch name="autoImport" label={t`Pull changes automatically`} />
-        )}
-        <FormErrorMessage />
-        <Group justify="flex-end" gap="sm">
-          {onCancel && (
-            <Button variant="subtle" onClick={onCancel}>{t`Cancel`}</Button>
-          )}
-          <FormSubmitButton
-            label={isEnabled ? t`Save changes` : t`Set up remote sync`}
-            variant="filled"
-            disabled={!dirty || values.url.length === 0}
-          />
-        </Group>
+        </CollapsibleSettingsSection>
+        <FormFooter />
       </Stack>
     </Form>
   );
 }
 
-function TestConnectionButton() {
-  const { values } = useFormikContext<SettingsFormValues>();
-  const [testConnection, { isLoading }] = useTestRemoteSyncConnectionMutation();
-  const [sendToast] = useToast();
+type ModalFormBodyProps = {
+  regularCollections: SyncableCollection[];
+  tenantCollections: SyncableCollection[];
+  onCancel?: () => void;
+};
 
-  const handleClick = async () => {
-    try {
-      await testConnection(getConnectionRequest(values)).unwrap();
-      sendToast({ message: t`Connected to the repository`, icon: "check" });
-    } catch (error) {
-      sendToast({
-        message: getErrorMessage(error, t`Couldn't connect to the repository`),
-        variant: "negative",
-      });
-    }
-  };
+function ModalFormBody({
+  regularCollections,
+  tenantCollections,
+  onCancel,
+}: ModalFormBodyProps) {
+  return (
+    <Form>
+      <Stack gap="lg">
+        <ConnectionFields />
+        <SyncFields
+          regularCollections={regularCollections}
+          tenantCollections={tenantCollections}
+        />
+        <FormFooter onCancel={onCancel} />
+      </Stack>
+    </Form>
+  );
+}
+
+type FormFooterProps = {
+  onCancel?: () => void;
+};
+
+function FormFooter({ onCancel }: FormFooterProps) {
+  const { values, dirty } = useFormikContext<SettingsFormValues>();
+  const isEnabled = useSetting("remote-sync-enabled");
 
   return (
-    <Group>
-      <Button
-        loading={isLoading}
-        disabled={values.url.length === 0}
-        onClick={handleClick}
-      >{t`Test connection`}</Button>
-    </Group>
+    <>
+      <FormErrorMessage />
+      <Group justify="flex-end" gap="sm">
+        {onCancel && (
+          <Button variant="subtle" onClick={onCancel}>{t`Cancel`}</Button>
+        )}
+        <FormSubmitButton
+          label={isEnabled ? t`Save changes` : t`Set up git integration`}
+          variant="filled"
+          disabled={!dirty || values.url.length === 0}
+        />
+      </Group>
+    </>
   );
 }

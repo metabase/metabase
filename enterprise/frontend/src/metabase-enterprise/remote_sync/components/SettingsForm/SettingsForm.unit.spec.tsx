@@ -14,6 +14,7 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import type {
   CollectionItem,
+  RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
   RemoteSyncUnsyncedDependenciesErrorData,
@@ -23,6 +24,7 @@ import {
   createMockCollectionItem,
   createMockRemoteSyncCardData,
   createMockRemoteSyncDashboardData,
+  createMockRemoteSyncDirtyItem,
   createMockRemoteSyncItem,
   createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockSettingDefinition,
@@ -79,6 +81,7 @@ type SetupOpts = {
   url?: string;
   syncType?: RemoteSyncType;
   collections?: CollectionItem[];
+  dirty?: RemoteSyncDirtyItem[];
   settingsTaskId?: RemoteSyncTaskId;
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData;
 };
@@ -88,6 +91,7 @@ function setup({
   url = "",
   syncType = "read-write",
   collections = [LIBRARY, MARKETING],
+  dirty = [],
   settingsTaskId,
   settingsError,
 }: SetupOpts = {}) {
@@ -115,7 +119,7 @@ function setup({
     collection: { id: "root" },
     collectionItems: collections,
   });
-  setupRemoteSyncEndpoints({ settingsTaskId });
+  setupRemoteSyncEndpoints({ dirty, settingsTaskId });
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
   }
@@ -148,16 +152,19 @@ async function getSettingsRequestBody() {
 }
 
 describe("SettingsForm", () => {
-  it("sets up remote sync of Library and chosen collections", async () => {
+  it("sets up git integration of Library and chosen collections", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
       "https://github.com/acme/metabase.git",
     );
-    await userEvent.click(screen.getByRole("switch", { name: "Marketing" }));
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
-      screen.getByRole("button", { name: "Set up remote sync" }),
+      await screen.findByRole("switch", { name: "Marketing" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
     );
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -177,7 +184,10 @@ describe("SettingsForm", () => {
       await screen.findByLabelText("Repository URL"),
       "https://github.com/acme/metabase.git",
     );
-    await userEvent.click(screen.getByLabelText("Read-only"));
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    );
 
     expect(
       screen.queryByRole("switch", { name: "Marketing" }),
@@ -187,7 +197,7 @@ describe("SettingsForm", () => {
     ).toBeInTheDocument();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Set up remote sync" }),
+      screen.getByRole("button", { name: "Set up git integration" }),
     );
 
     expect(await screen.findByText("Pulling changes")).toBeInTheDocument();
@@ -196,6 +206,23 @@ describe("SettingsForm", () => {
       "remote-sync-type": "read-only",
       collections: null,
     });
+  });
+
+  it("keeps main branch unprotected while changes aren't pushed", async () => {
+    setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    ).toBeDisabled();
+    expect(screen.getByText(/Push your changes first/)).toBeInTheDocument();
   });
 
   it("tests repository connection", async () => {
@@ -232,6 +259,9 @@ describe("SettingsForm", () => {
       settingsError: UNSYNCED_DEPENDENCIES_ERROR,
     });
 
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
     await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
     );
