@@ -319,7 +319,7 @@
       (is (=? {:error-type  ::errors/unremapped-reference
                :references  ["analytics.people"]
                :expectation "check"
-               :message     "The SQL of expectation \"check\" reads table(s) this test does not stand in for: analytics.people. An expectation may only read the output of the query under test and its declared inputs."}
+               :message     "The SQL of expectation \"check\" reads table(s) this test does not stand in for: analytics.people. An expectation may only read the declared inputs of its test and, when the query under test has an output, that output."}
               (expectation-refusal :postgres "public" people "SELECT * FROM analytics.people"))))
     (testing "control: an input outside the default schema is not read by a bare name"
       (is (=? {:error-type ::errors/unremapped-reference

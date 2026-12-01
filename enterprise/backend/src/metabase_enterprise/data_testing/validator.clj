@@ -185,7 +185,7 @@
   (data-testing.errors/ex
    ::data-testing.errors/unremapped-reference
    (if source
-     (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the output of the query under test and its declared inputs."
+     (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the declared inputs of its test and, when the query under test has an output, that output."
           (sql-source-label source) (str/join ", " references))
      (tru "The test could not point the query under test at test tables; these reference(s) remain: {0}. A column qualifier must name a table or alias that the query reads in FROM or a JOIN. Give each table an alias and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
           (str/join ", " references)))
