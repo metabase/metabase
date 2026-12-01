@@ -20,9 +20,7 @@ export function setupAdhocQueryEndpoint(
   fetchMock.post("path:/api/dataset", response, options);
 }
 
-export function setupAdhocQueryMetadataEndpoint(
-  metadata: MockResponse<CardQueryMetadata>,
-) {
+export function setupAdhocQueryMetadataEndpoint(metadata: CardQueryMetadata) {
   fetchMock.post(`path:/api/dataset/query_metadata`, metadata, {
     name: "dataset-query-metadata",
   });

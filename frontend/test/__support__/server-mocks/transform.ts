@@ -10,7 +10,6 @@ import type {
   ListTransformGraphRunsResponse,
   ListTransformJobRunsResponse,
   ListTransformRunsResponse,
-  PythonLibrary,
   RunTransformDagResponse,
   RunTransformResponse,
   Transform,
@@ -21,13 +20,12 @@ import type {
   TransformJobRunId,
   TransformRunForJobRun,
   TransformTag,
-  TransformTagId,
 } from "metabase-types/api";
 
 import type { MockResponse } from "./types";
 
 export function setupListTransformRunsEndpoint(
-  response: MockResponse<ListTransformRunsResponse>,
+  response: ListTransformRunsResponse,
 ) {
   fetchMock.get(`path:/api/transform/run`, response);
 }
@@ -38,25 +36,15 @@ export function setupListTransformGraphRunsEndpoint(
   fetchMock.get(`path:/api/transform/runs`, response);
 }
 
-export function setupListTransformsEndpoint(
-  transforms: Transform[],
-  { delay }: { delay?: number } = {},
-) {
-  fetchMock.get(`path:/api/transform`, transforms, { delay });
+export function setupListTransformsEndpoint(transforms: Transform[]) {
+  fetchMock.get(`path:/api/transform`, transforms);
 }
 
 export function setupGetTransformEndpoint(
   transform: Transform,
   response: MockResponse<Transform> = transform,
-  { delay }: { delay?: number } = {},
 ) {
-  fetchMock.get(`path:/api/transform/${transform.id}`, response, { delay });
-}
-
-export function setupCreateTransformEndpoint(
-  response: MockResponse<Transform>,
-) {
-  fetchMock.post("path:/api/transform", response);
+  fetchMock.get(`path:/api/transform/${transform.id}`, response);
 }
 
 export function setupUpdateTransformEndpoint(
@@ -77,35 +65,15 @@ export function setupDeleteTransformsFolderEndpoint(
   fetchMock.delete(`path:/api/transform/collection/${collectionId}`, response);
 }
 
-export function setupListTransformTagsEndpoint(
-  tags: MockResponse<TransformTag[]>,
-) {
+export function setupListTransformTagsEndpoint(tags: TransformTag[]) {
   fetchMock.get(`path:/api/transform-tag`, tags);
 }
 
-export function setupCreateTransformTagEndpoint(
-  tag: MockResponse<TransformTag>,
-) {
+export function setupCreateTransformTagEndpoint(tag: TransformTag) {
   fetchMock.post(`path:/api/transform-tag`, tag);
 }
 
-export function setupUpdateTransformTagEndpoint(
-  tagId: TransformTagId,
-  response: RouteResponse,
-) {
-  fetchMock.put(`path:/api/transform-tag/${tagId}`, response);
-}
-
-export function setupDeleteTransformTagEndpoint(
-  tagId: TransformTagId,
-  response: RouteResponse = 204,
-) {
-  fetchMock.delete(`path:/api/transform-tag/${tagId}`, response);
-}
-
-export function setupListTransformJobsEndpoint(
-  jobs: MockResponse<TransformJob[]>,
-) {
+export function setupListTransformJobsEndpoint(jobs: TransformJob[]) {
   fetchMock.get(`path:/api/transform-job`, jobs);
 }
 
@@ -131,11 +99,8 @@ export function setupListTransformJobTransformsEndpointWithError(
   });
 }
 
-export function setupGetTransformJobEndpoint(
-  job: Pick<TransformJob, "id">,
-  response: RouteResponse = job,
-) {
-  fetchMock.get(`path:/api/transform-job/${job.id}`, response);
+export function setupGetTransformJobEndpoint(job: TransformJob) {
+  fetchMock.get(`path:/api/transform-job/${job.id}`, job);
 }
 
 export function setupListTransformJobRunsEndpoint(
@@ -190,32 +155,24 @@ export function setupCancelJobRunEndpoint(
   fetchMock.post(`path:/api/transform-job/${jobId}/runs/${runId}/cancel`, 204);
 }
 
-export function setupCreateTransformJobEndpoint(response: RouteResponse) {
-  fetchMock.post("path:/api/transform-job", response);
+export function setupCreateTransformJobEndpoint(job: TransformJob) {
+  fetchMock.post("path:/api/transform-job", job);
 }
 
-export function setupUpdateTransformJobEndpoint(
-  job: TransformJob,
-  response: RouteResponse = job,
-) {
-  fetchMock.put(`path:/api/transform-job/${job.id}`, response);
+export function setupUpdateTransformJobEndpoint(job: TransformJob) {
+  fetchMock.put(`path:/api/transform-job/${job.id}`, job);
 }
 
-export function setupBulkUpdateTransformJobsActiveEndpoint(
-  response: RouteResponse,
-) {
-  fetchMock.put("path:/api/transform-job/active", response);
+export function setupBulkUpdateTransformJobsActiveEndpoint(updated: number) {
+  fetchMock.put("path:/api/transform-job/active", { updated });
 }
 
 export function setupRunTransformJobEndpoint(jobId: TransformJobId) {
   fetchMock.post(`path:/api/transform-job/${jobId}/run`, 200);
 }
 
-export function setupDeleteTransformJobEndpoint(
-  jobId: TransformJobId,
-  response: RouteResponse = 200,
-) {
-  fetchMock.delete(`path:/api/transform-job/${jobId}`, response);
+export function setupDeleteTransformJobEndpoint(jobId: TransformJobId) {
+  fetchMock.delete(`path:/api/transform-job/${jobId}`, 200);
 }
 
 export function setupDeleteTransformJobEndpointWithError(
@@ -259,12 +216,5 @@ export function setupRunInspectorQueryEndpoint(
     `path:/api/ee/transforms/${transformId}/inspect/${lensId}/query`,
     response,
     { delay: delayMs },
-  );
-}
-
-export function setupGetPythonLibraryEndpoint(library: PythonLibrary) {
-  fetchMock.get(
-    `path:/api/ee/transforms-python/library/${library.path}`,
-    library,
   );
 }
