@@ -43,10 +43,22 @@ describe("mergePassedTests", () => {
     ).toEqual([]);
   });
 
-  it("ignores tests with no namespace", () => {
+  it("ignores passing tests with no namespace", () => {
     expect(mergePassedTests([], [test("", "orphan-test", "passed")])).toEqual(
       [],
     );
+  });
+
+  it("returns null (full rerun) when a failure has no namespace", () => {
+    expect(
+      mergePassedTests(
+        ["metabase.b-test/beta-test"],
+        [
+          test("metabase.a-test", "alpha-test", "passed"),
+          test(undefined, "fixture-error", "failure"),
+        ],
+      ),
+    ).toBeNull();
   });
 
   it("keeps thread-arrow test names intact", () => {

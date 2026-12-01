@@ -182,8 +182,9 @@ runs:
           echo "Tests stop in $((remaining / 60)) minutes if they are still running."
           local rc=0
           timeout --signal=TERM --kill-after=60 "$remaining" "$@" || rc=$?
-          # 124: stopped by TERM; 137: needed the KILL that follows it.
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+          # 124: stopped by TERM; 137: needed the KILL that follows it. A JVM killed earlier, by the OOM killer
+          # say, also exits 137, so the deadline must have passed too.
+          if { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ "$(date +%s)" -ge "$TEST_DEADLINE_EPOCH" ]; then
             echo "::error::The tests reached the deadline before the job's timeout and were stopped. Re-run this job to run the tests that have not passed yet."
             echo "timed-out=true" >> "$GITHUB_OUTPUT"
           fi
@@ -259,10 +260,10 @@ runs:
     # writes nothing unless every failure is attributable to a var, so an
     # unattributable failure falls back to a full rerun.
     #
-    # With a deadline set, also record every test known to have passed, merged
-    # with the restored set from earlier attempts. A run that stopped at the
-    # deadline records only that, since the tests it never started have no JUnit
-    # entry and a failed-only rerun would skip them.
+    # A run that stopped at the deadline records every test known to have passed
+    # instead, merged with the restored set from earlier attempts, since the tests
+    # it never started have no JUnit entry and a failed-only rerun would skip them.
+    # Any other failure drops the restored passed set and is handled as before.
     - name: Collect tests for rerun
       if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
       continue-on-error: true
@@ -271,11 +272,11 @@ runs:
       # can't leave the previous attempt's file to be uploaded as this one's.
       run: |
         rm -f target/failed-tests
-        if [ "${{ steps.run-test.outputs.timed-out }}" != "true" ]; then
-          bun release/ci-conductor/src/collect-failed-backend.ts
-        fi
-        if [ -n "$TEST_DEADLINE_EPOCH" ]; then
+        if [ "${{ steps.run-test.outputs.timed-out }}" = "true" ]; then
           bun release/ci-conductor/src/collect-passed-backend.ts
+        else
+          rm -f target/passed-tests
+          bun release/ci-conductor/src/collect-failed-backend.ts
         fi
 
     - name: Upload tests for rerun

@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 
-// Backend resume collector. Runs as a post-test CI step after a failed
-// backend/driver run, and writes every test var known to have passed, one
-// `ns/var` per line. A rerun passes the file to the test runner as
+// Backend resume collector. Runs as a post-test CI step after a backend/driver
+// run that stopped at its deadline, and writes every test var known to have
+// passed, one `ns/var` per line. A rerun passes the file to the test runner as
 // `:skip-tests-file`, which makes hawk ignore those vars, so the rerun runs the
 // job's own selection minus what already passed.
 //
@@ -16,9 +16,14 @@
 // previous attempt's file first; its names are kept, because the rerun skipped
 // those tests and its own JUnit doesn't mention them.
 //
+// A failure that can't be tied to a var (a fixture or namespace-load error, in
+// `mb_hawk_var_less_errors.xml`) removes the file, so the rerun runs the full
+// suite. Keeping the passes would skip that namespace's tests, and with them
+// the fixture that failed.
+//
 // Run directly with bun (no build step):  bun src/collect-passed-backend.ts
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import { normalizeBackendJunit } from "./adapters/backend.ts";
 import { selector } from "./collect-failed-backend.ts";
@@ -29,19 +34,27 @@ const OUTPUT_FILE = process.env.PASSED_TESTS_FILE || "target/passed-tests";
 
 /**
  * Merge the names that passed in this attempt into those `previous` attempts
- * recorded. A name that failed in this attempt is dropped even if an earlier
- * attempt recorded it, so it runs again. Pure, so it's the unit-tested core.
+ * recorded, or null to signal "rerun the full suite" when a failure can't be
+ * tied to a var. A name that failed in this attempt is dropped even if an
+ * earlier attempt recorded it, so it runs again. Pure, so it's the unit-tested
+ * core.
  */
 export function mergePassedTests(
   previous: string[],
   tests: NormalizedTest[],
-): string[] {
+): string[] | null {
   const passed = new Set(previous.map((s) => s.trim()).filter((s) => s !== ""));
   const failed = new Set<string>();
   for (const test of tests) {
     const name = selector(test);
-    if (name !== null) {
-      (test.status === "passed" ? passed : failed).add(name);
+    if (test.status === "passed") {
+      if (name !== null) {
+        passed.add(name);
+      }
+    } else if (name === null) {
+      return null;
+    } else {
+      failed.add(name);
     }
   }
   return [...passed].filter((name) => !failed.has(name)).sort();
@@ -53,6 +66,13 @@ function main(): void {
     ? readFileSync(OUTPUT_FILE, "utf8").split("\n")
     : [];
   const names = mergePassedTests(previous, normalizeBackendJunit(false));
+  if (names === null) {
+    rmSync(OUTPUT_FILE, { force: true });
+    log(
+      `not writing ${OUTPUT_FILE}: a failure has no test var — caller should rerun the full suite`,
+    );
+    return;
+  }
   writeFileSync(OUTPUT_FILE, names.length > 0 ? `${names.join("\n")}\n` : "");
   log(`wrote ${OUTPUT_FILE}: ${names.length} passed test(s)`);
 }
