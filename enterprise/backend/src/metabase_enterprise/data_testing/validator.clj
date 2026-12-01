@@ -89,8 +89,9 @@
     missed entirely;
   - a *column qualified by a table name* that is no longer a FROM alias (`dangling-qualifiers`,
     from the parser's `:missing-table-alias` errors) — e.g. `people.id` after `FROM (people JOIN
-    orders ...)`, where the swap gives `people` no alias, which the table-level parse does not see
-    as a reference.
+    orders ...)`: the swap gives `people` no alias and writes its temp table's name into the
+    qualifier, and the parser takes no table inside the parentheses for a FROM table. The
+    table-level parse does not see the qualifier as a reference.
 
   Empty means the rewrite was total. Deduplicated, sorted, rendered as names for the 400 message."
   [rewritten-tables    :- [:set ::data-testing.schema/table]

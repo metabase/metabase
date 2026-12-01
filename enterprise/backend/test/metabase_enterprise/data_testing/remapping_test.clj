@@ -227,9 +227,10 @@
     (testing "control: a column qualified by the name of a table read plainly in FROM resolves"
       (is (= ["none"]
              (keys (validate inputs expectations "SELECT PEOPLE.ID FROM PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID")))))
-    (testing "a table in a parenthesized join takes no alias, and the refusal says where a table is replaced"
+    (testing (str "a table in a parenthesized join takes no alias, so the swap writes its temp table's name into the "
+                  "qualifier; the refusal names that temp table and says where a table is replaced")
       (is (thrown-with-msg?
-           ExceptionInfo #"these reference\(s\) remain: PEOPLE\. The test replaces a table only where the query names it plainly in FROM or a JOIN\. Alias each such table and qualify its columns by the alias"
+           ExceptionInfo #"these reference\(s\) remain: TMP_IN_1\. The test replaces a table only where the query names it plainly in FROM or a JOIN\. Alias each such table and qualify its columns by the alias"
            (validate inputs expectations "SELECT PEOPLE.ID FROM (PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID)"))))))
 
 (deftest same-table-name-in-two-schemas-test
