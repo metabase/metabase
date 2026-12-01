@@ -44,6 +44,10 @@ import { createMockComment } from "metabase-types/api/mocks/comment";
 
 import { PublicDocument } from "./PublicDocument";
 
+jest.mock("./PublicDocument.module.css", () => ({
+  img: "img",
+}));
+
 registerVisualizations();
 
 const PUBLIC_UUID = "f7e6d5c4-b3a2-4190-8877-665544332211";
@@ -235,6 +239,28 @@ describe("PublicDocument", () => {
     expect(
       within(documentContent).getByText(METABOT_PROMPT),
     ).toBeInTheDocument();
+  });
+
+  it("constrains width of images in document", async () => {
+    setup({
+      content: createMockDocumentContent({
+        content: [
+          {
+            type: "image",
+            attrs: {
+              src: "https://example.com/large-image.png",
+              alt: "Large image",
+            },
+          },
+        ],
+      }),
+    });
+
+    expect(
+      await within(await getDocumentContent()).findByRole("img", {
+        name: "Large image",
+      }),
+    ).toHaveClass("img");
   });
 
   it("only offers 'Download results' in the card menu", async () => {
