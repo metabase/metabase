@@ -83,7 +83,7 @@ export function setupDataModelBackend({
             (table) =>
               table.db_id === databaseId &&
               table.schema === schema &&
-              (includeHidden || table.visibility_type == null),
+              (includeHidden || table.data_layer !== "hidden"),
           )
           .map((table) => structuredClone(table));
       },

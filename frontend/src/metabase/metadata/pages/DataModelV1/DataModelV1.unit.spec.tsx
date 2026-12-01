@@ -979,7 +979,7 @@ const FULL_SAMPLE_DB = createSampleDatabase({
         schema: "PUBLIC",
         name: displayName.toUpperCase().replace(" ", "_"),
         display_name: displayName,
-        visibility_type: "hidden",
+        data_layer: "hidden",
         fields: [],
       }),
     ),
@@ -1338,13 +1338,13 @@ describe("DataModelV1 (backend that keeps state)", () => {
       );
       await verifyTablesHidden(ALL_TABLE_NAMES);
       expect(getRequestBodies("stateful-tables-put")).toEqual([
-        { ids: visibleTableIds, visibility_type: "hidden" },
+        { ids: visibleTableIds, data_layer: "hidden" },
       ]);
 
       await undo("Tables hidden");
       expect(getRequestBodies("stateful-tables-put")).toEqual([
-        { ids: visibleTableIds, visibility_type: "hidden" },
-        { ids: visibleTableIds, visibility_type: null },
+        { ids: visibleTableIds, data_layer: "hidden" },
+        { ids: visibleTableIds, data_layer: "internal" },
       ]);
       await verifyTablesHidden([...HIDDEN_TABLE_NAMES]);
       await verifyTablesVisible(VISIBLE_TABLE_NAMES);
@@ -1363,7 +1363,7 @@ describe("DataModelV1 (backend that keeps state)", () => {
       await dismissToasts();
       expect(getLastRequestBody("stateful-tables-put")).toEqual({
         ids: allTableIds,
-        visibility_type: null,
+        data_layer: "internal",
       });
       await verifyTablesVisible(ALL_TABLE_NAMES);
     });
@@ -1399,14 +1399,14 @@ describe("DataModelV1 (backend that keeps state)", () => {
       expect(getRequestBodies("stateful-tables-put")).toEqual([
         {
           ids: [WILD_ANIMALS_TABLE.id, WILD_BIRDS_TABLE.id],
-          visibility_type: "hidden",
+          data_layer: "hidden",
         },
       ]);
 
       await undo("Tables hidden");
       expect(getLastRequestBody("stateful-tables-put")).toEqual({
         ids: [WILD_ANIMALS_TABLE.id, WILD_BIRDS_TABLE.id],
-        visibility_type: null,
+        data_layer: "internal",
       });
       await verifyTablesVisible(["Animals", "Birds"]);
     });
@@ -1431,7 +1431,7 @@ describe("DataModelV1 (backend that keeps state)", () => {
       );
       await verifyTablesVisible(["Accounts"]);
       expect(getRequestBodies("stateful-table-100-put")).toEqual([
-        { visibility_type: null },
+        { data_layer: "internal" },
       ]);
 
       await userEvent.click(
@@ -1441,7 +1441,7 @@ describe("DataModelV1 (backend that keeps state)", () => {
       expect(getRequestBodies("stateful-tables-put")).toEqual([
         {
           ids: [100, ORDERS_ID, PEOPLE_ID, PRODUCTS_ID, REVIEWS_ID],
-          visibility_type: "hidden",
+          data_layer: "hidden",
         },
       ]);
       expect(getTableNameInput()).toHaveValue("Birds");
@@ -1598,7 +1598,7 @@ describe("DataModelV1 (backend that keeps state)", () => {
       );
       await findToast("Hid Orders");
       expect(getRequestBodies(`stateful-table-${ORDERS_ID}-put`)).toEqual([
-        { visibility_type: "hidden" },
+        { data_layer: "hidden" },
       ]);
       await waitFor(async () =>
         expect(
@@ -1629,7 +1629,7 @@ describe("DataModelV1 (backend that keeps state)", () => {
         createOrdersTable(),
         createPeopleTable(),
         createProductsTable(),
-        createReviewsTable({ visibility_type: "hidden" }),
+        createReviewsTable({ data_layer: "hidden" }),
       ],
     });
     const { router } = await setupWithBackend({
