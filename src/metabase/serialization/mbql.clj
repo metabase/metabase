@@ -15,7 +15,6 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
-   [metabase.serialization.error-type :as serialization.error-type]
    [metabase.serialization.resolve :as resolve]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -337,8 +336,11 @@
   [query]
   (when (and (mbql-query? query)
              (not (mr/validate ::lib.schema/query query)))
-    (throw (serialization.error-type/query-schema-error
-            (mu.humanize/humanize (mr/explain ::lib.schema/query query)))))
+    (throw (ex-info (str "Refusing to import a query that does not match this Metabase's query schema. It was "
+                         "either exported by a newer Metabase whose query shape this version cannot represent, "
+                         "or stored by an instance that never validated it.")
+                    {:type          :serialization/query-schema-error
+                     :schema-errors (mu.humanize/humanize (mr/explain ::lib.schema/query query))})))
   query)
 
 (defn- normalize-imported

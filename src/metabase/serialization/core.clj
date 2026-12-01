@@ -25,7 +25,6 @@
   (:require
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
-   [metabase.serialization.error-type :as serialization.error-type]
    [metabase.serialization.export :as serialization.export]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
@@ -89,8 +88,6 @@
   storage-default-collection-path
   storage-path-prefixes
   storage-paths]
- [serialization.error-type
-  query-schema-error?]
  [serialization.mbql
   card-entity-id
   card-template-tag-export-rename
