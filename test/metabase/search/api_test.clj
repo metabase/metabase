@@ -610,7 +610,7 @@
         (is (= #{"dashboard" "table" "dataset" "segment" "measure" "collection" "database" "action" "metric" "card"}
                (get-available-models :q search-term))))
       (testing "return a subset of model for created-by filter"
-        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure"}
+        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure" "segment"}
                (get-available-models :q search-term :created_by (mt/user->id :rasta)))))
       (testing "return a subset of model for verified filter"
         (mt/with-model-cleanup [:model/Card]
@@ -2895,3 +2895,23 @@
             (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
           (testing "search in main app finds its content and not worktree's"
             (is (= #{main-id} (found :q search-term :models "card")))))))))
+
+(deftest ^:synchronized segment-created-by-filter-test
+  (testing "Segments are filtered by their creator"
+    (let [segment-name "Creator Filter Segment Probe"
+          search       (fn [engine user-id]
+                         (search-request-data :crowberto :q segment-name :models "segment"
+                                              :created_by user-id :search_engine engine))]
+      (search.tu/with-temp-index-table-if-supported
+        (mt/with-model-cleanup [:model/Segment]
+          (segment/create-segments! [(assoc (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
+                                            :name       segment-name
+                                            :creator_id (mt/user->id :rasta))])
+          (doseq [engine (cond-> ["in-place"] (search/supports-index?) (conj "appdb"))]
+            (testing engine
+              (when (= engine "appdb")
+                (search/reindex! {:async? false :in-place? true}))
+              (is (=? [{:model "segment" :name segment-name}]
+                      (search engine (mt/user->id :rasta))))
+              (is (= []
+                     (search engine (mt/user->id :crowberto)))))))))))
