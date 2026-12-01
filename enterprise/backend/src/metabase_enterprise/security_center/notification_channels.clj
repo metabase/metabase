@@ -3,6 +3,7 @@
   without sending anything, and [[items]] turns the stored result into the items of the check."
   (:require
    [java-time.api :as t]
+   [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.channel.email :as email]
@@ -11,7 +12,7 @@
    [metabase.security-center.schema :as security-center.schema]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]
+   [metabase.util.i18n :refer [tru trun]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr])
@@ -181,15 +182,45 @@
     (escalated? channel-result)             :fail
     :else                                   :unknown))
 
+(defn- probe-item
+  [channel stored]
+  (if-let [channel-result (some #(when (same-channel? channel %) %) (:channels stored))]
+    {:status (status channel-result), :message (str (message channel-result))}
+    {:status  :unknown
+     :message (if stored
+                (tru "Not checked since the notification settings changed")
+                (tru "Not checked yet"))}))
+
+(defn- undelivered-counts
+  "Per channel name, how many open advisories' last notification through it failed."
+  []
+  (->> (security-center.db/unacknowledged-advisories-with-statuses ["active" "error"])
+       (mapcat notification/failed-channel-types)
+       (map name)
+       frequencies))
+
+(defn- delivery-item
+  [{:keys [channel]} undelivered-count]
+  (when (pos? (or undelivered-count 0))
+    {:status  :fail
+     :message (case channel
+                "email" (trun "{0} open advisory couldn''t be delivered by email. Metabase retries on the next sync."
+                              "{0} open advisories couldn''t be delivered by email. Metabase retries on the next sync."
+                              undelivered-count)
+                "slack" (trun "{0} open advisory couldn''t be delivered by Slack. Metabase retries on the next sync."
+                              "{0} open advisories couldn''t be delivered by Slack. Metabase retries on the next sync."
+                              undelivered-count))}))
+
 (mu/defn items :- [:sequential {:min 1} ::security-center.schema/health-check-item]
-  "One item per configured channel from `stored`, the last [[refresh]] result (nil before the first one)."
+  "Per configured channel, the item of `stored`, the last [[refresh]] result (nil before the first one), and a failing
+  item when open advisories couldn't be delivered through it."
   [stored :- [:maybe ::stored]]
   (let [channels (configured-channels)]
-    (cond
-      (empty? channels) [{:status :fail, :message (tru "No notification channel is set up for Security Center")}]
-      (nil? stored)     [{:status :unknown, :message (tru "Not checked yet")}]
-      :else             (mapv (fn [channel]
-                                (if-let [channel-result (some #(when (same-channel? channel %) %) (:channels stored))]
-                                  {:status (status channel-result), :message (str (message channel-result))}
-                                  {:status :unknown, :message (tru "Not checked since the notification settings changed")}))
-                              channels))))
+    (if (empty? channels)
+      [{:status :fail, :message (tru "No notification channel is set up for Security Center")}]
+      (let [undelivered (undelivered-counts)]
+        (into []
+              (mapcat (fn [{:keys [channel] :as c}]
+                        (cons (probe-item c stored)
+                              (some-> (delivery-item c (get undelivered channel)) list))))
+              channels)))))

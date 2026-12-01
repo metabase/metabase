@@ -76,11 +76,16 @@
       (is (mr/validate ::notification-channels/stored stored))
       (is (= stored (json/decode+kw (json/encode stored)))))))
 
+(defn- items
+  [stored & {:keys [email? slack-channel undelivered] :or {email? true}}]
+  (mt/with-dynamic-fn-redefs [channel.settings/email-configured?            (constantly email?)
+                              settings/security-center-slack-channel        (constantly slack-channel)
+                              notification-channels/undelivered-counts      (constantly undelivered)]
+    (notification-channels/items stored)))
+
 (defn- item-statuses
-  [stored & {:keys [email? slack-channel] :or {email? true}}]
-  (mt/with-dynamic-fn-redefs [channel.settings/email-configured?     (constantly email?)
-                              settings/security-center-slack-channel (constantly slack-channel)]
-    (mapv :status (notification-channels/items stored))))
+  [stored & {:as opts}]
+  (mapv :status (items stored opts)))
 
 (deftest transient-failure-test
   (let [unreachable (MessagingException. "Couldn't connect to host")
@@ -124,3 +129,42 @@
            (item-statuses {:channels [{:channel "email", :result "ok"}
                                       {:channel "slack", :target "#old", :result "channel-archived"}]}
                           :slack-channel "#new")))))
+
+(deftest undelivered-advisories-test
+  (let [ok-probe {:channels [{:channel "email", :result "ok"}
+                             {:channel "slack", :target "#security", :result "ok"}]}]
+    (testing "a channel that open advisories couldn't be delivered through gets a failing item, even when its probe passes"
+      (is (= [:pass :pass :fail]
+             (item-statuses ok-probe :slack-channel "#security" :undelivered {"slack" 2})))
+      (is (=? [{} {:message "1 open advisory couldn't be delivered by email. Metabase retries on the next sync."} {}]
+              (items ok-probe :slack-channel "#security" :undelivered {"email" 1}))))
+    (testing "nothing undelivered, nothing added"
+      (is (= [:pass :pass] (item-statuses ok-probe :slack-channel "#security" :undelivered {}))))
+    (testing "shows before the first probe too"
+      (is (= [:unknown :fail] (item-statuses nil :undelivered {"email" 1}))))))
+
+(deftest undelivered-counts-test
+  (mt/with-temp [:model/SecurityAdvisory _ {:advisory_id             "SC-UNDELIV-001"
+                                            :severity                "critical"
+                                            :title                   "t"
+                                            :description             "d"
+                                            :remediation             "r"
+                                            :affected_versions       []
+                                            :matching_query          {:default {:select [1]}}
+                                            :match_status            "active"
+                                            :published_at            #t "2026-11-01T00:00:00Z"
+                                            :notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}
+                 :model/SecurityAdvisory _ {:advisory_id             "SC-UNDELIV-002"
+                                            :severity                "critical"
+                                            :title                   "t"
+                                            :description             "d"
+                                            :remediation             "r"
+                                            :affected_versions       []
+                                            :matching_query          {:default {:select [1]}}
+                                            :match_status            "active"
+                                            :acknowledged_at         #t "2026-11-30T00:00:00Z"
+                                            :published_at            #t "2026-11-01T00:00:00Z"
+                                            :notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}]
+    (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
+      (testing "counts open advisories only"
+        (is (= 1 (get (#'notification-channels/undelivered-counts) "email")))))))
