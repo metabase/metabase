@@ -1781,6 +1781,7 @@
               system
               task
               timeline
+              tracing
               transforms
               util
               util.config
@@ -1790,7 +1791,9 @@
                     :model/Metabot
                     :model/MetabotConversation
                     :model/MetabotFeedback
-                    :model/MetabotMessage}
+                    :model/MetabotLlmCall
+                    :model/MetabotMessage
+                    :model/MetabotToolCall}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -4549,6 +4552,7 @@
                      premium-features
                      settings
                      task
+                     tracing
                      util
                      enterprise/cloud.add-ons}
    :model-imports #{:model/AiUsageLog :model/PermissionsGroup :model/PermissionsGroupMembership}}
@@ -4583,7 +4587,9 @@
    :model-imports #{:model/AiUsageLog
                     :model/MetabotConversation
                     :model/MetabotFeedback
+                    :model/MetabotLlmCall
                     :model/MetabotMessage
+                    :model/MetabotToolCall
                     :model/PermissionsGroupMembership
                     :model/User}}
 

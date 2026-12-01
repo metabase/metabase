@@ -1,0 +1,97 @@
+import { dayjs } from "metabase/dayjs";
+import { useSetting } from "metabase/settings";
+import { Text, Tooltip } from "metabase/ui";
+import {
+  DEFAULT_DATE_STYLE,
+  DEFAULT_TIME_STYLE,
+  getTimeFormatFromStyle,
+} from "metabase/utils/formatting/datetime-utils";
+import type { ToolCallTiming } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
+import type { DateFormattingSettings } from "metabase-types/api";
+
+import S from "./ConversationTimeline.module.css";
+import type { TimelineRow } from "./timeline";
+import {
+  getToolCallTimingDetail,
+  getToolCallTimingSummary,
+} from "./tool-call-timing";
+
+function getClockFormat(formatting?: DateFormattingSettings): string {
+  return getTimeFormatFromStyle(
+    formatting?.time_style ?? DEFAULT_TIME_STYLE,
+    "seconds",
+  );
+}
+
+/** The time of day of `time` with seconds, in the browser time zone. */
+export function formatTimelineTime(
+  time: string,
+  formatting?: DateFormattingSettings,
+): string {
+  return dayjs(time).format(getClockFormat(formatting));
+}
+
+/** The date and the time of day of `time` with seconds, in the browser time zone. */
+export function formatTimelineDateTime(
+  time: string,
+  formatting?: DateFormattingSettings,
+): string {
+  const dateFormat = formatting?.date_style ?? DEFAULT_DATE_STYLE;
+  return dayjs(time).format(`${dateFormat}, ${getClockFormat(formatting)}`);
+}
+
+/**
+ * The timeline cell of one transcript row: the time of the row, its marker,
+ * and the line that joins it to the markers of the rows around it.
+ */
+export function TimelineEntry({ row }: { row: TimelineRow }) {
+  const formatting = useSetting("custom-formatting")?.["type/Temporal"];
+
+  return (
+    <div
+      className={S.entry}
+      data-testid={row.kind ? "conversation-timeline-entry" : undefined}
+      data-kind={row.kind ?? undefined}
+      data-line-above={row.hasLineAbove || undefined}
+      data-line-below={row.hasLineBelow || undefined}
+    >
+      {row.kind && (
+        <div className={S.head}>
+          {row.time && (
+            <time
+              className={S.time}
+              dateTime={row.time}
+              title={formatTimelineDateTime(row.time, formatting)}
+            >
+              {formatTimelineTime(row.time, formatting)}
+            </time>
+          )}
+          <span className={S.marker} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The time a tool call took, for the right edge of its transcript row. */
+export function ToolCallRowTiming({ timing }: { timing: ToolCallTiming }) {
+  const summary = getToolCallTimingSummary(timing);
+  const detail = getToolCallTimingDetail(timing);
+
+  if (summary == null) {
+    return null;
+  }
+
+  return (
+    <Tooltip label={detail} disabled={detail == null || detail === summary}>
+      <Text
+        size="sm"
+        c="text-secondary"
+        className={S.toolCallTiming}
+        data-testid="tool-call-row-timing"
+      >
+        {summary}
+      </Text>
+    </Tooltip>
+  );
+}
