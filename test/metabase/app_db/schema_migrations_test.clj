@@ -5791,20 +5791,20 @@
   (impl/test-migrations ["dsgsuy" "m6suhc"] [migrate!]
     (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Data Authority DB"
                                                                  :engine     "h2"
-                                                                 :created_at :%now
-                                                                 :updated_at :%now
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
                                                                  :details    "{}"})
           table!    (fn [values]
                       (t2/insert-returning-pk! :metabase_table (merge {:active     true
                                                                        :db_id      db-id
                                                                        :name       (mt/random-name)
-                                                                       :created_at :%now
-                                                                       :updated_at :%now}
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
                                                                       values)))
           settings! (fn [table-id values]
                       (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
-                                                                        :created_at :%now
-                                                                        :updated_at :%now}
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
                                                                        values)))
           upload    (table! {:is_upload true :data_authority "authoritative"})
           admin-set (table! {:data_authority "authoritative"})
