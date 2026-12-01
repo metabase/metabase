@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "__support__/ui";
 import type {
   ArbitraryCustomDestinationClickBehavior,
+  CardDisplayType,
   ClickBehavior,
 } from "metabase-types/api";
 import {
@@ -12,7 +13,11 @@ import {
 
 import { CustomURLPicker } from "./CustomURLPicker";
 
-function setup() {
+interface SetupOpts {
+  display?: CardDisplayType;
+}
+
+function setup({ display = "line" }: SetupOpts = {}) {
   const updateSettings = jest.fn<void, [ClickBehavior]>();
   const clickBehavior: ArbitraryCustomDestinationClickBehavior = {
     type: "link",
@@ -23,7 +28,7 @@ function setup() {
   renderWithProviders(
     <CustomURLPicker
       dashcard={createMockDashboardCard({
-        card: createMockCard({ display: "line" }),
+        card: createMockCard({ display }),
       })}
       clickBehavior={clickBehavior}
       parameters={[]}
@@ -71,6 +76,27 @@ describe("CustomURLPicker", () => {
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         linkTemplate: "https://example.com/details",
+      }),
+    );
+  });
+
+  it("submits URL and link text when pressing Enter in link text input", async () => {
+    const { updateSettings } = setup({ display: "table" });
+
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "URL" }),
+      "https://example.com",
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Customize link text (optional)" }),
+      "Details{Enter}",
+    );
+
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        linkTemplate: "https://example.com",
+        linkTextTemplate: "Details",
       }),
     );
   });

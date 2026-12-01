@@ -20,7 +20,6 @@ import type {
 
 import { SidebarItem } from "../SidebarItem";
 
-import { CustomLinkText } from "./CustomLinkText";
 import { ValuesYouCanReference } from "./ValuesYouCanReference";
 
 interface Props {
@@ -91,6 +90,7 @@ export function CustomURLPicker({
 
 interface CustomURLFormValues {
   linkTemplate: string;
+  linkTextTemplate?: string;
 }
 
 interface CustomURLFormProps extends Props {
@@ -105,14 +105,18 @@ function CustomURLForm({
   onClose,
 }: CustomURLFormProps) {
   const initialValues = useMemo(
-    () => getInitialValues(clickBehavior.linkTemplate),
-    [clickBehavior.linkTemplate],
+    () =>
+      getInitialValues(
+        clickBehavior.linkTemplate,
+        clickBehavior.linkTextTemplate,
+      ),
+    [clickBehavior.linkTemplate, clickBehavior.linkTextTemplate],
   );
   const validationSchema = useMemo(getValidationSchema, []);
 
   const handleSubmit = useCallback(
-    ({ linkTemplate }: CustomURLFormValues) => {
-      updateSettings({ ...clickBehavior, linkTemplate });
+    ({ linkTemplate, linkTextTemplate }: CustomURLFormValues) => {
+      updateSettings({ ...clickBehavior, linkTemplate, linkTextTemplate });
       onClose();
     },
     [clickBehavior, onClose, updateSettings],
@@ -136,9 +140,10 @@ function CustomURLForm({
             placeholder={t`e.g. http://acme.com/id/\{\{user_id\}\}`}
           />
           {hasColumnLevelClickBehavior(dashcard) && (
-            <CustomLinkText
-              updateSettings={updateSettings}
-              clickBehavior={clickBehavior}
+            <FormTextInput
+              name="linkTextTemplate"
+              label={t`Customize link text (optional)`}
+              placeholder={t`E.x. Details for {{Column Name}}`}
             />
           )}
           <ValuesYouCanReference dashcard={dashcard} parameters={parameters} />
@@ -153,12 +158,14 @@ function CustomURLForm({
 
 function getInitialValues(
   linkTemplate: ArbitraryCustomDestinationClickBehavior["linkTemplate"],
+  linkTextTemplate: ArbitraryCustomDestinationClickBehavior["linkTextTemplate"],
 ): CustomURLFormValues {
-  return { linkTemplate: linkTemplate ?? "" };
+  return { linkTemplate: linkTemplate ?? "", linkTextTemplate };
 }
 
 function getValidationSchema(): Yup.SchemaOf<CustomURLFormValues> {
   return Yup.object({
     linkTemplate: Yup.string().required(t`URL is required`),
+    linkTextTemplate: Yup.string(),
   });
 }
