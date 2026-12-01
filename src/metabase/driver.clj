@@ -2458,9 +2458,13 @@
    schema in `schemas`, a sequence of schema-name strings (database names on MySQL). The workspace's output schema is
    never among them, and its privileges there stay.
 
-   Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error. An
-   implementation may refuse with an `ex-info` carrying a `:status-code` when revoking would break something outside
-   the workspace.
+   Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error.
+
+   On return the warehouse's grant catalog shows no grant to the user that reads `schemas`, whoever made it. When one
+   survives its REVOKE, for example one another role made, implementations throw an `ex-info` with `:status-code 412`
+   naming it, rather than return. Privileges the user has through a role it is a member of, or through PUBLIC, are out
+   of scope, as they are for [[grant-workspace-read-access!]]. An implementation may also refuse with an `ex-info`
+   carrying a `:status-code` when revoking would break something outside the workspace.
 
    Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
    bind [[metabase.driver.connection/with-admin-connection]] before invoking."

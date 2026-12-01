@@ -7,6 +7,14 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.66.0
 
+- `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
+  inverse of `grant-workspace-read-access!`, used to remove input schemas from a live workspace. It revokes the
+  workspace user's grants in each schema of `schemas`, a sequence of schema-name strings, and skips a schema the user
+  holds nothing on or that no longer exists. Afterwards it reads the grant catalog, and throws an `ex-info` with
+  `:status-code 412` naming any grant to the user in those schemas that survived, such as one another role made. A
+  driver that supports `:workspace` and whose workspaces have input schemas implements it; Postgres, Redshift,
+  ClickHouse and SQL Server do.
+
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
   nested field columns. Each JSON value must come back as JSON text. Override it if the driver reads JSON values as

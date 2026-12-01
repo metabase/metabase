@@ -952,15 +952,28 @@
     {:view  (str (quote-schema output-db) "." (quote-field view))
      :table (str (quote-schema source_db) "." (quote-field source_table))}))
 
+(defn- select-grants-in
+  "The SELECT grants of `user` on a database in `schemas`, or on a table or column in one, as `SELECT ON db.*`,
+  `SELECT ON db.t` or `SELECT(c) ON db.t`. A partial revoke is not a grant."
+  [conn user schemas]
+  (for [{:keys [database table column]}
+        (jdbc/query conn [(str "SELECT database, table, column FROM system.grants "
+                               "WHERE user_name = ? AND access_type = 'SELECT' AND is_partial_revoke = 0")
+                          user])
+        :when (contains? schemas database)]
+    (str (if column (str "SELECT(" (quote-field column) ")") "SELECT")
+         " ON " (quote-schema database) "." (if table (quote-field table) "*"))))
+
 (defmethod driver/revoke-workspace-read-access! :clickhouse
   [driver database workspace schemas]
-  (let [quoted-user (quote-field (-> workspace :database_details :user))
+  (let [user        (-> workspace :database_details :user)
+        quoted-user (quote-field user)
         schemas     (set schemas)]
     (sql-jdbc.execute/do-with-connection-with-options
      driver (driver.u/ensure-lib-database database) {:write? true}
      (fn [^Connection conn]
-       ;; [INFERRED from the 24.3 behavior in [[destroy-workspace-sqls]]] once the definer cannot read the table, every
-       ;; INSERT into it fails, so refuse before revoking anything
+       ;; once the definer of such a view cannot read its table, every INSERT into the table fails with ACCESS_DENIED
+       ;; (seen on 26.10), so refuse before revoking anything
        (when-let [views (seq (output-views-on-schemas {:connection conn} (:schema workspace) schemas))]
          (throw (ex-info (format (str "Materialized views in the workspace read tables in the schemas to remove, and "
                                       "ClickHouse runs them inside every INSERT into those tables: %s. Drop them, then "
@@ -974,7 +987,13 @@
          (try
            (.executeBatch ^Statement stmt)
            (catch Throwable t
-             (throw (driver.u/batch-exception t)))))))))
+             (throw (driver.u/batch-exception t)))))
+       ;; a grant that survived its REVOKE throws rather than report a schema removed that the user can still read
+       (when-let [left (seq (select-grants-in {:connection conn} user schemas))]
+         (throw (ex-info (format "Workspace user %s keeps grants this login could not revoke: %s. Revoke them, then retry."
+                                 quoted-user (str/join ", " left))
+                         {:status-code 412, :user user})))))
+    nil))
 
 (defn- destroy-workspace-sqls
   "The teardown statements, in order. `HOST NONE` refuses every new login of the user, and every HTTP request, which

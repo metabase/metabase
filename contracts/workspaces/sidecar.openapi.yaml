@@ -54,8 +54,9 @@ info:
     `paths` (#86735) need no premium feature.
 
     Contract version (#86790, decision 0021). Every response that the `/api/ee/workspace-instance`
-    routes build carries `X-Metabase-Workspaces-Version: 2`: a 2xx, the 401, and every error that an endpoint
+    routes build carries `X-Metabase-Workspaces-Version: 3`: a 2xx, the 401, and every error that an endpoint
     throws (400, 403, 500). A client can read the version from any of them.
+    The sidecar routes are the same in versions 2 and 3; version 3 adds a parent route (#88664).
     Responses the server builds before a request reaches these routes carry no header and say nothing about the
     version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
     for a body that is not valid JSON.

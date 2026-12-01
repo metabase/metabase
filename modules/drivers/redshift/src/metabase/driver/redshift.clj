@@ -1619,13 +1619,16 @@
         (try
           (.executeBatch stmt)
           (catch Throwable t
-            (throw (driver.u/batch-exception t)))))
-      ;; a grant that survived its REVOKE throws and rolls the transaction back, rather than report a schema removed
-      ;; that the user can still read
-      (when-let [left (seq (revoke-read-access-sqls t-conn username schemas))]
-        (throw (ex-info (format "Workspace user %s keeps privileges this login cannot revoke. Have their grantor run: %s"
-                                (quote-field username) (str/join "; " left))
-                        {:status-code 412, :user username}))))
+            (throw (driver.u/batch-exception t))))))
+    ;; read back after the commit, so the check does not depend on what the svv_ views show of an open transaction. A
+    ;; grant that survived its REVOKE, such as one another user made, throws rather than report a schema removed that the
+    ;; user can still read.
+    (when-let [left (seq (jdbc/with-db-transaction [t-conn spec]
+                           (start-workspace-transaction! t-conn)
+                           (doall (revoke-read-access-sqls t-conn username schemas))))]
+      (throw (ex-info (format "Workspace user %s keeps privileges this login could not revoke. Have their grantor run: %s"
+                              (quote-field username) (str/join "; " left))
+                      {:status-code 412, :user username})))
     nil))
 
 (defmethod driver/destroy-workspace-isolation! :redshift

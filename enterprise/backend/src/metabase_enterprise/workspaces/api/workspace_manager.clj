@@ -177,9 +177,16 @@
   is granted, and each in `remove` revoked, also when `input_schemas` already says so. The request is safe to repeat,
   and repeating one that failed part-way repairs the access it left.
 
-  404 when the workspace does not exist or does not have the database. 400 for a schema in both lists, an added schema
-  without synced tables, a removed schema that is the workspace's output schema, or a change that leaves no schema on
-  a driver with schemas. 409 with error code
+  404 when the workspace does not exist or does not have the database. 400 when the database is no longer eligible for
+  workspaces, for a schema in both lists, an added schema without synced tables, a removed schema the workspace does
+  not read and that has no synced tables, a removed schema that is the workspace's output schema, or a change that
+  leaves no schema on a driver with schemas. 412 when the workspace login still holds a privilege in a removed schema
+  after the revoke, such as one another role granted; the message names what to revoke by hand.
+
+  A remove guarantees that no grant made directly to the workspace login reads the schema. It does not take away what
+  the login can read through PUBLIC or through a role it is a member of, as grant does not police those either.
+
+  409 with error code
   `workspace_busy` while a create or delete is running on the database, and `workspace_database_not_provisioned` in any
   other status but `provisioned`. On ClickHouse, 409 when a materialized view in the workspace reads a table in a
   schema to remove. A failed revoke or grant changes no `input_schemas`."

@@ -727,9 +727,12 @@
   workspace's own. Every schema in `adds` is granted and every one in `removes` revoked, listed or not: a grant or
   revoke that failed part-way on an engine without transactional DDL can leave access that differs from the list, and
   a repeated request repairs it. Refuses (400) a schema in both `adds` and `removes`, an add of a schema not in
-  `synced`, and a remove of `output-schema`, which would revoke the workspace's write access."
+  `synced`, a remove of `output-schema`, which would revoke the workspace's write access, and a remove of a schema in
+  neither `current` nor `synced`. A part-way add left only synced schemas to repair, and on a driver without schemas
+  (MySQL), where both sets are empty, every remove is refused rather than reaching a driver with no revoke."
   [current output-schema synced adds removes]
-  (let [adds    (set adds)
+  (let [current (set current)
+        adds    (set adds)
         removes (set removes)]
     (when-let [both (seq (set/intersection adds removes))]
       (throw (ex-info (str "Schemas both added and removed: " (str/join ", " (sort both)))
@@ -741,9 +744,13 @@
     (when (contains? removes output-schema)
       (throw (ex-info (str "Cannot remove the workspace's output schema " output-schema)
                       {:status-code 400})))
+    (when-let [unknown (seq (remove (set/union current synced) removes))]
+      (throw (ex-info (str "Schemas the workspace does not read and the database has no synced tables in: "
+                           (str/join ", " (sort unknown)))
+                      {:status-code 400})))
     {:grant         (vec (sort adds))
      :revoke        (vec (sort removes))
-     :input_schemas (vec (sort (set/difference (set/union (set current) adds) removes)))}))
+     :input_schemas (vec (sort (set/difference (set/union current adds) removes)))}))
 
 (defn- check-provisioned-workspace-database
   "Return the WorkspaceDatabase `wsd` when it is `:provisioned`. Refuses (404) a nil `wsd`, and (409) any other status:
@@ -776,11 +783,13 @@
   the last sync needs a sync first, and an empty schema cannot be added. Each schema in `add` is granted, and each in
   `remove` revoked, also when the list already says so, so repeating a request that failed part-way repairs it.
 
-  404 when the workspace does not exist or does not have the database. 400 for a schema in both lists, an added schema
-  without synced tables, a removed schema that is the workspace's output schema, or a change that leaves no schema on
-  a driver with schemas. 409 unless the database is `:provisioned`: see [[check-provisioned-workspace-database]]. A
-  failed revoke or grant records nothing. Revoking runs first, so a failed grant never leaves a removed schema
-  readable."
+  404 when the workspace does not exist or does not have the database. 400 when the database is no longer eligible
+  for workspaces (a router's connection would send the grants to another database), for a schema in both lists, an
+  added schema without synced tables, a removed schema the workspace does not read and that has no synced tables, a
+  removed schema that is the workspace's output schema, or a change that leaves no schema on a driver with schemas.
+  Schema names reach the warehouse only when they come from the stored list or from synced tables. 409 unless the
+  database is `:provisioned`: see [[check-provisioned-workspace-database]]. A failed revoke or grant records nothing.
+  Revoking runs first, so a failed grant never leaves a removed schema readable."
   [workspace-id {database-id :database_id, adds :add, removes :remove}]
   (assert-workspace-exists workspace-id)
   (let [;; checked before the lock too, so a request does not wait out the lock of a running create
@@ -788,6 +797,7 @@
                       (some #(when (= database-id (:database_id %)) %))
                       (check-provisioned-workspace-database workspace-id database-id))
         database (ws.db/database database-id)
+        _        (assert-database-eligible-for-workspaces database)
         synced   (set (workspace-database/database-input-schemas database))]
     (provisioning/with-workspace-database-lock (:id wsd)
       (let [wsd (check-provisioned-workspace-database workspace-id database-id (ws.db/workspace-database (:id wsd)))

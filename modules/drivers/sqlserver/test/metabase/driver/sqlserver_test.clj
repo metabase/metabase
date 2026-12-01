@@ -2002,3 +2002,41 @@
               "teardown ended the holder's session, so its commit fails")
           (finally
             (driver/destroy-workspace-isolation! :sqlserver database ws)))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-refuses-a-permission-another-grantor-made-test
+  (mt/test-driver :sqlserver
+    (testing "a SELECT another grantor gave the workspace user survives the admin's REVOKE, so revoke throws a 412 naming it"
+      (let [{:keys [database ws admin-spec user-spec]} (workspace-isolation-fixture)
+            user    (-> ws :database_details :user)
+            run-id  (subs (str (random-uuid)) 0 8)
+            schema  (str "mb_revoke_in_" run-id)
+            grantor (str "mb_revoke_grantor_" run-id)
+            table   (format "[%s].[t]" schema)]
+        (try
+          (jdbc/execute! admin-spec [(format "CREATE SCHEMA [%s]" schema)])
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " table " (id INT)")])
+          (driver/init-workspace-isolation! :sqlserver database ws)
+          (driver/grant-workspace-read-access! :sqlserver database ws [schema])
+          (jdbc/execute! admin-spec [(format "CREATE USER [%s] WITHOUT LOGIN" grantor)])
+          (jdbc/execute! admin-spec [(format "GRANT SELECT ON OBJECT::%s TO [%s] WITH GRANT OPTION" table grantor)])
+          (jdbc/execute! admin-spec [(format "EXECUTE AS USER = '%s'; GRANT SELECT ON OBJECT::%s TO [%s]; REVERT;"
+                                             grantor table user)])
+          (let [e (is (thrown? clojure.lang.ExceptionInfo
+                               (driver/revoke-workspace-read-access! :sqlserver database ws [schema])))]
+            (is (= {:status-code 412, :user user} (ex-data e)))
+            (is (str/includes? (ex-message e) (format "REVOKE SELECT ON OBJECT::\"%s\".\"t\" FROM \"%s\"" schema user))))
+          (testing "the schema-wide SELECT the admin granted is revoked"
+            (is (= [] (jdbc/query admin-spec [(str "SELECT 1 FROM sys.database_permissions "
+                                                   "WHERE grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
+                                                   "AND class = 3 AND major_id = SCHEMA_ID(?)")
+                                              user schema]))))
+          (testing "once the grantor revokes its grant, revoke succeeds and the user cannot read the table"
+            (jdbc/execute! admin-spec [(format "REVOKE SELECT ON OBJECT::%s FROM [%s] AS [%s]" table user grantor)])
+            (driver/revoke-workspace-read-access! :sqlserver database ws [schema])
+            (is (thrown? java.sql.SQLException (jdbc/query user-spec [(str "SELECT id FROM " table)]))))
+          (finally
+            (driver/destroy-workspace-isolation! :sqlserver database ws)
+            (doseq [sql [(str "DROP TABLE IF EXISTS " table)
+                         (format "DROP SCHEMA IF EXISTS [%s]" schema)
+                         (format "DROP USER IF EXISTS [%s]" grantor)]]
+              (try (jdbc/execute! admin-spec [sql]) (catch Exception _ nil)))))))))

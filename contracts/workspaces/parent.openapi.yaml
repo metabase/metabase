@@ -27,7 +27,7 @@ info:
     Tagging:
     - Every operation carries `x-status`: `master`, `hardening` or `proposed`.
     - `master`: on the master branch of metabase/metabase at commit 31cfd83a122.
-    - `hardening`: added by a PR that has not merged, named in `x-pr`. No such PR is open, so no item carries it.
+    - `hardening`: added by a PR that has not merged, named in `x-pr`. Only #88664 (changeWorkspaceSchemas) is open.
     - `proposed`: needed by MB Code, not built; a sketch, not a commitment.
     - A response, parameter or field that an open PR adds carries `x-status: hardening` and `x-pr`.
     - A response or field that is on master but that an open PR changes carries `x-pr`; its description says what
@@ -45,13 +45,14 @@ info:
     the `:workspaces` premium feature (402 otherwise), and a superuser (403 otherwise).
 
     Contract version (#86790, decision 0021). Every response that these routes build carries
-    `X-Metabase-Workspaces-Version: 2`: a 2xx, the 401, and every error that an endpoint throws (400, 403, 404,
+    `X-Metabase-Workspaces-Version: 3`: a 2xx, the 401, and every error that an endpoint throws (400, 403, 404,
     409, 412, 422, 500). A client can read the version from any of them.
     Responses the server builds before a request reaches these routes carry no header and say nothing about the
     version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
     for a body that is not valid JSON.
-    Version 2 is what a server that sends the header implements: the items of this contract tagged `master`,
-    and none tagged `proposed`. #86790 sets the header.
+    Version 3 is what a server with #88664 implements: the items of this contract tagged `master` or `hardening`,
+    and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). #86790 sets the
+    header.
     Any other response without the header comes from a server that predates the header. Read that as version 1.
     A version 1 server can be older than commit 31cfd83a122 and lack some of the behavior tagged `master`. So do
     not assume that behavior from a missing header: read each response by its shape.
@@ -608,14 +609,35 @@ paths:
       - { $ref: "#/components/parameters/WorkspaceId" }
     post:
       operationId: changeWorkspaceSchemas
-      summary: PROPOSED. Add or remove input schemas on a live workspace.
+      summary: Add or remove input schemas on a live workspace.
       description: |
-        Lets an agent read a schema created after the workspace, or narrow what it reads. Adapted to master's
-        model (one output namespace per database), so it only changes read grants and `input_schemas`. Needs a
-        revoke driver method; master has only `grant-workspace-read-access!`. The sidecar reads config.yml only at
-        boot, so a running sidecar must fetch `/{id}/config` again and restart with the new config to pick up the
-        new sync filter. Linear: ENG-14446.
-      x-status: proposed
+        Adds the schemas `add` to the input schemas of one database of the workspace and removes the schemas
+        `remove` (blocking). The parent revokes the workspace user's read access on each removed schema, grants it on
+        each added schema, then records the new `input_schemas`. Output namespaces, workspace users and table
+        remappings do not change. `GET /{id}/config` reflects the new list. A version 3 server has this route; a
+        version 2 server does not.
+
+        A running sidecar keeps working without a restart. To sync the new list there, the caller sets the sidecar
+        database's schema filter (`PUT /api/database/{id}`) and syncs it (`POST /api/database/{id}/sync_schema`).
+
+        An added schema must have tables the parent has synced, as at create. A schema created since the parent's
+        last sync needs a parent sync first (`POST /api/database/{id}/sync_schema` on the parent), and an empty
+        schema cannot be added.
+
+        Each schema in `add` is granted, and each in `remove` revoked, also when `input_schemas` already says so.
+        The request is safe to repeat, and repeating one that failed part-way repairs the access it left. Revoking
+        runs first, so a failed grant never leaves a removed schema readable. A failure records nothing.
+
+        A remove guarantees that no grant made directly to the workspace user reads the schema: the parent reads
+        the warehouse's grant catalog after the revoke, and answers 412 when one is left. It does not take away what
+        the workspace user can read through PUBLIC or through a role it is a member of; grant does not police those
+        either.
+
+        MySQL and MariaDB workspaces have no input schemas (the workspace reads the bound database), so every `add`
+        and `remove` there is a 400.
+      x-status: hardening
+      x-pr: [88664]
+      x-source: EE/core.clj, change-workspace-schemas!
       requestBody:
         required: true
         content:
@@ -623,12 +645,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              description: Unknown keys are ignored.
+              description: Unknown keys are ignored. Omitting both `add` and `remove` changes nothing.
               required: [database_id]
               properties:
-                database_id: { type: integer }
-                add: { type: array, items: { type: string, minLength: 1 } }
-                remove: { type: array, items: { type: string, minLength: 1 } }
+                database_id: { type: integer, description: A database of the workspace. }
+                add: { type: array, items: { type: string, pattern: "\\S" } }
+                remove: { type: array, items: { type: string, pattern: "\\S" } }
       responses:
         "200":
           headers:
@@ -636,6 +658,78 @@ paths:
           content:
             application/json: { schema: { $ref: "#/components/schemas/Workspace" } }
           description: The workspace with its new `input_schemas`.
+        "400":
+          description: |
+            Waiting does not clear it. Plain-text body, or the `Invalid` body for a request that fails validation.
+            Causes:
+            - the database is no longer eligible for workspaces (its `database-enable-workspaces` setting is off, or
+              it became a router or destination database);
+            - a schema is in both `add` and `remove`;
+            - an added schema has no synced tables on the parent: sync the parent's database, then retry;
+            - a removed schema is neither in `input_schemas` nor has synced tables;
+            - a removed schema is the database's `output_namespace`;
+            - the change leaves no input schema on a database that has schemas.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            text/plain: { schema: { type: string } }
+            application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such workspace, or the workspace has no database with `database_id`. Plain-text body.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            text/plain: { schema: { type: string } }
+        "409":
+          description: |
+            `input_schemas` is unchanged. A JSON body with `message` and `error-code`:
+            - `workspace_busy`: a create or delete is running on the database (it is `provisioning` or
+              `deprovisioning`). Retry once it finishes.
+            - `workspace_database_not_provisioned`: the database is `unprovisioned`, `teardown_failed` or
+              `never_started`. Waiting does not clear it; delete the workspace.
+
+            Or a plain-text body from the warehouse step:
+            - ClickHouse: a materialized view in the workspace's output database reads a table in a schema to
+              remove. ClickHouse runs such a view inside every INSERT into that table as the workspace user, so
+              revoking would make those INSERTs fail. Nothing was revoked. The message names each view; drop them,
+              then retry.
+            - Postgres: another session held a lock the revoke or grant needs for more than 30 s. Retry once that
+              session ends.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/WorkspaceBusy"
+                  - type: object
+                    required: [message, error-code]
+                    properties:
+                      message: { type: string }
+                      error-code: { type: string, const: workspace_database_not_provisioned }
+            text/plain: { schema: { type: string } }
+        "412":
+          description: |
+            A revoke or a grant could not finish, and `input_schemas` is unchanged. Plain-text body naming the cause:
+            - after the revoke, the workspace user still holds a grant in a removed schema that the admin login could
+              not revoke, such as one another role or user made. The message lists the statements to run. On
+              Postgres the whole revoke is rolled back; on Redshift, ClickHouse and SQL Server the grants the admin
+              login could revoke stay revoked. Run the statements, then retry.
+            - a grant precondition, as for createWorkspace (Postgres and Redshift).
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            text/plain: { schema: { type: string } }
+        "500":
+          description: |
+            Any other warehouse error, such as a lost connection or a privilege the admin login lacks. `input_schemas`
+            is unchanged; on engines without transactional DDL some grants or revokes may have run. Repeat the
+            request once the cause is fixed: it repairs them.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } }
 
 components:
   securitySchemes:

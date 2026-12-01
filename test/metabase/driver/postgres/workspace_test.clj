@@ -1034,3 +1034,62 @@
              (is (str/includes? (ex-message e) "created before Postgres 15"))
              (is (not (role-exists? spec (-> workspace :database_details :user)))))))
        (jdbc/execute! spec [(str "DROP DATABASE " pre15)] {:transaction? false})))))
+
+(defn- default-acl-schemas
+  "The schemas with a default privilege that names `role` as grantee."
+  [spec role]
+  (map :name (jdbc/query spec [(str "SELECT n.nspname AS name FROM pg_default_acl d "
+                                    "JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a "
+                                    "WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = ?)")
+                               role])))
+
+(deftest revoke-takes-back-what-grant-gave-test
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2120)
+           user      (-> workspace :database_details :user)
+           revoke!   #(provisioning (fn [] (driver/revoke-workspace-read-access! :postgres database workspace ["sales"])))]
+       (provisioned! database workspace)
+       (try
+         (testing "premise: grant gave a default privilege for the owner's future tables in sales"
+           (is (some #{"sales"} (default-acl-schemas spec user))))
+         (testing "revoke leaves the user no grant and no default privilege outside its output schema"
+           (is (nil? (revoke!)))
+           (is (= [{:kind "schema", :name (:schema workspace)}] (distinct (grants-to spec user))))
+           (is (not-any? #{"sales"} (default-acl-schemas spec user)))
+           (is (str/includes? (as-workspace-user workspace "SELECT count(*) FROM sales.orders") "permission denied")))
+         (testing "a table the input owner creates after the revoke is not readable"
+           (exec! spec ["SET ROLE mb_ws_test_etl; CREATE TABLE sales.after_revoke (id int); RESET ROLE"])
+           (is (str/includes? (as-workspace-user workspace "SELECT count(*) FROM sales.after_revoke")
+                              "permission denied")))
+         (testing "the user still writes its output schema"
+           (is (= [0] (as-workspace-user workspace (format "CREATE TABLE \"%s\".t (id int)" (:schema workspace))))))
+         (testing "a second revoke changes nothing"
+           (is (nil? (revoke!))))
+         (finally
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))
+
+(deftest revoke-refuses-and-rolls-back-when-another-role-granted-test
+  ;; the superuser grants as `noselect`'s owner, a role the admin login is not a member of, so the admin login's
+  ;; REVOKE only warns and the grants survive
+  (do-with-warehouse!
+   (fn [spec database]
+     (let [workspace (new-workspace! spec database 2121)
+           user      (-> workspace :database_details :user)
+           others    [(format "USAGE ON SCHEMA noselect TO \"%s\"" user)
+                      (format "SELECT ON noselect.other TO \"%s\"" user)]]
+       (provisioned! database workspace)
+       (exec! spec (map #(str "GRANT " %) others))
+       (try
+         (testing "revoke throws a 412 naming each statement the other role must run"
+           (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                (provisioning #(driver/revoke-workspace-read-access! :postgres database workspace
+                                                                                     ["sales" "noselect"]))))]
+             (is (= {:status-code 412, :user user} (ex-data e)))
+             (is (str/includes? (ex-message e) (format "REVOKE SELECT ON TABLE \"noselect\".\"other\" FROM \"%s\"" user)))
+             (is (str/includes? (ex-message e) (format "REVOKE USAGE ON SCHEMA \"noselect\" FROM \"%s\"" user)))))
+         (testing "and rolls back the whole revoke: sales is still readable"
+           (is (= [{:count 2}] (as-workspace-user workspace "SELECT count(*) FROM sales.orders"))))
+         (finally
+           (exec! spec (map #(str/replace (str "REVOKE " %) " TO " " FROM ") others))
+           (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))))))

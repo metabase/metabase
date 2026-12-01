@@ -19,7 +19,7 @@
   Responses the server builds before a request reaches these routes carry no header and say nothing about the
   version: the 402 for a missing `:workspaces` premium feature, the 404 of a path or method no route matches, and
   the 400 for a body that is not valid JSON."
-  "2")
+  "3")
 
 (defn- add-contract-version-header
   "Add `X-Metabase-Workspaces-Version` to every response of `handler`, error responses included.

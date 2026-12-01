@@ -1,0 +1,7 @@
+# Widen and narrow a live workspace (hardening, #88664)
+// MB Code adds an input schema to one database of a live workspace, downloads the new config, then removes the
+// schema again. A parent sync before the add, and the sidecar's schema filter update and sync after it, are not
+// operations of these specs, so they are not steps.
+mbcode -> parent: changeWorkspaceSchemas {databases.database_id, databases.input_schemas} <- {database_id, add}
+mbcode -> parent: getWorkspaceConfig
+mbcode -> parent: changeWorkspaceSchemas {databases.input_schemas} <- {database_id, remove}

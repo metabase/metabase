@@ -1056,19 +1056,19 @@
         (mt/user-http-request :rasta :delete 403 (str "ee/workspace-manager/" ws-id))))))
 
 (deftest contract-version-header-test
-  (testing "GET /api/ee/workspace-manager/ carries X-Metabase-Workspaces-Version: 2 on a 200 and on the 401, and GET of a missing workspace carries it on its 404"
+  (testing "GET /api/ee/workspace-manager/ carries X-Metabase-Workspaces-Version: 3 on a 200 and on the 401, and GET of a missing workspace carries it on its 404"
     (testing "on success"
-      (is (= "2" (get-in (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-manager/")
+      (is (= "3" (get-in (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-manager/")
                          [:headers "X-Metabase-Workspaces-Version"]))))
     (testing "on the 401 the auth wrapper answers"
-      (is (= "2" (get-in (mt/client-full-response :get 401 "ee/workspace-manager/")
+      (is (= "3" (get-in (mt/client-full-response :get 401 "ee/workspace-manager/")
                          [:headers "X-Metabase-Workspaces-Version"]))))
     (testing "on an error an endpoint throws"
-      (is (= "2" (get-in (mt/user-http-request-full-response :crowberto :get 404 "ee/workspace-manager/13371337")
+      (is (= "3" (get-in (mt/user-http-request-full-response :crowberto :get 404 "ee/workspace-manager/13371337")
                          [:headers "X-Metabase-Workspaces-Version"]))))))
 
 (deftest contract-version-header-every-route-test
-  (testing "every workspace-manager route sends X-Metabase-Workspaces-Version: 2 on its success status"
+  (testing "every workspace-manager route sends X-Metabase-Workspaces-Version: 3 on its success status"
     (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
                                                 :details  {}
                                                 :settings {:database-enable-workspaces true}}
@@ -1080,20 +1080,24 @@
                                                             {:name "Header" :database_ids [db-id]})
                 ws-id   (get-in created [:body :id])]
             (testing "POST / 200"
-              (is (= "2" (version created))))
+              (is (= "3" (version created))))
             (testing "GET /:id 200"
-              (is (= "2" (version (mt/user-http-request-full-response :crowberto :get 200 (str "ee/workspace-manager/" ws-id))))))
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :get 200 (str "ee/workspace-manager/" ws-id))))))
             (testing "PUT /:id 200"
-              (is (= "2" (version (mt/user-http-request-full-response :crowberto :put 200 (str "ee/workspace-manager/" ws-id)
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :put 200 (str "ee/workspace-manager/" ws-id)
                                                                       {:name "Renamed"})))))
             (testing "GET /:id/config 200 keeps the endpoint's own headers and adds the version"
-              (is (=? {"X-Metabase-Workspaces-Version" "2"
+              (is (=? {"X-Metabase-Workspaces-Version" "3"
                        "Content-Type"                  "application/x-yaml"
                        "Content-Disposition"           "attachment; filename=\"config.yml\""}
                       (:headers (mt/user-http-request-full-response :crowberto :get 200
                                                                     (str "ee/workspace-manager/" ws-id "/config"))))))
+            (testing "POST /:id/schemas 200"
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :post 200
+                                                                      (str "ee/workspace-manager/" ws-id "/schemas")
+                                                                      {:database_id db-id :add ["public"]})))))
             (testing "DELETE /:id 204, an endpoint that returns nil"
-              (is (= "2" (version (mt/user-http-request-full-response :crowberto :delete 204
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :delete 204
                                                                       (str "ee/workspace-manager/" ws-id))))))))))))
 
 (deftest contract-version-header-absent-outside-the-routes-test
@@ -1107,21 +1111,21 @@
                                                                "ee/workspace-manager/1/no-such-route"))))))))
 
 (deftest contract-version-header-on-thrown-errors-test
-  (testing "errors a workspace-manager endpoint throws carry X-Metabase-Workspaces-Version: 2, with the status and body they had without it"
+  (testing "errors a workspace-manager endpoint throws carry X-Metabase-Workspaces-Version: 3, with the status and body they had without it"
     (let [version (fn [resp] (get-in resp [:headers "X-Metabase-Workspaces-Version"]))
           get!    (fn [user status url] (mt/user-http-request-full-response user :get status url))]
       (testing "403"
         (let [resp (get! :rasta 403 "ee/workspace-manager/")]
           (is (= "You don't have permissions to do that." (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (testing "400 from request validation"
         (let [resp (mt/user-http-request-full-response :crowberto :post 400 "ee/workspace-manager/" {:name 1})]
           (is (=? {:errors {:name string?}} (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (testing "404 for a missing workspace"
         (let [resp (get! :crowberto 404 "ee/workspace-manager/13371337")]
           (is (= "Not found." (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :details {:additional-options "user=parent_admin"}}
                      :model/Workspace {ws-id :id} {:name "Header errors"}
                      :model/WorkspaceDatabase _ {:workspace_id     ws-id
@@ -1133,17 +1137,17 @@
         (testing "422"
           (let [resp (get! :crowberto 422 (str "ee/workspace-manager/" ws-id "/config"))]
             (is (string? (:body resp)))
-            (is (= "2" (version resp)))))
+            (is (= "3" (version resp)))))
         (testing "409"
           (t2/update! :model/WorkspaceDatabase :workspace_id ws-id {:status :unprovisioned})
           (let [resp (get! :crowberto 409 (str "ee/workspace-manager/" ws-id "/config"))]
             (is (= "Cannot build config while workspace has databases that are not :provisioned" (:body resp)))
-            (is (= "2" (version resp))))))
+            (is (= "3" (version resp))))))
       (testing "500"
         (mt/with-dynamic-fn-redefs [ws/list-workspaces (fn [] (throw (ex-info "boom" {})))]
           (let [resp (get! :crowberto 500 "ee/workspace-manager/")]
             (is (=? {:message "boom"} (:body resp)))
-            (is (= "2" (version resp)))))))))
+            (is (= "3" (version resp)))))))))
 
 (deftest contract-version-header-error-keeps-standard-headers-test
   (testing "a thrown error of a workspace-manager route has the headers of any other thrown API error, CORS headers included, plus the version"
@@ -1153,7 +1157,7 @@
           standard (headers "setting")
           volatile ["Date" "Last-Modified" "Set-Cookie" "X-Metabase-Workspaces-Version"]]
       (is (= "http://localhost:3000" (get standard "Access-Control-Allow-Origin")) "premise: CORS headers are sent")
-      (is (= "2" (get ws "X-Metabase-Workspaces-Version")))
+      (is (= "3" (get ws "X-Metabase-Workspaces-Version")))
       (is (= (apply dissoc standard volatile) (apply dissoc ws volatile)))
       (is (contains? (set (str/split (get ws "Access-Control-Expose-Headers") #",\s*"))
                      "X-Metabase-Workspaces-Version")))))
@@ -1219,7 +1223,12 @@
            (reset! calls [])
            (is (=? {:databases [{:input_schemas ["public"]}]}
                    (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["public"] :remove ["raw"]})))
-           (is (= [[:revoke ["raw"]] [:grant ["public"]]] @calls))))))))
+           (is (= [[:revoke ["raw"]] [:grant ["public"]]] @calls)))
+         (testing "a remove of a synced schema the list does not have still revokes it, which repairs an add that failed part-way"
+           (reset! calls [])
+           (is (=? {:databases [{:input_schemas ["public"]}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["raw"]})))
+           (is (= [[:revoke ["raw"]]] @calls))))))))
 
 (deftest change-workspace-schemas-refusals-test
   (do-with-schemas-workspace!
@@ -1236,6 +1245,13 @@
        (testing "400 for a remove of the workspace's output schema"
          (is (= "Cannot remove the workspace's output schema mb_iso_stub"
                 (post :crowberto 400 {:database_id db-id :remove ["mb_iso_stub"]}))))
+       (testing "400 for a remove of a schema the workspace does not read and that has no synced tables, so a made-up name never reaches the warehouse"
+         (is (= "Schemas the workspace does not read and the database has no synced tables in: nope"
+                (post :crowberto 400 {:database_id db-id :remove ["nope"]}))))
+       (testing "400 when the database is no longer eligible for workspaces"
+         (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-enable-workspaces false}}
+           (is (= "Workspaces are not enabled for this database"
+                  (post :crowberto 400 {:database_id db-id :add ["public"]})))))
        (testing "400 for a change that leaves no input schema"
          (is (= "A workspace database must keep at least one input schema"
                 (post :crowberto 400 {:database_id db-id :remove ["public"]}))))

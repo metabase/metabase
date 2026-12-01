@@ -208,48 +208,48 @@
         (is (some #(= "orders" (:from_table_name %)) result))))))
 
 (deftest contract-version-header-test
-  (testing "GET /api/ee/workspace-instance/current 200 carries X-Metabase-Workspaces-Version: 2"
+  (testing "GET /api/ee/workspace-instance/current 200 carries X-Metabase-Workspaces-Version: 3"
     (mt/with-dynamic-fn-redefs [ws/instance-workspace (constantly nil)]
-      (is (= "2" (get-in (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-instance/current")
+      (is (= "3" (get-in (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-instance/current")
                          [:headers "X-Metabase-Workspaces-Version"]))))))
 
 (deftest contract-version-header-every-route-test
-  (testing "every workspace-instance route sends X-Metabase-Workspaces-Version: 2 on its success status, and on the 401"
+  (testing "every workspace-instance route sends X-Metabase-Workspaces-Version: 3 on its success status, and on the 401"
     (let [version (fn [resp] (get-in resp [:headers "X-Metabase-Workspaces-Version"]))]
       ;; DELETE /current keeps each database's schema, so restore the test database's settings.
       (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {}}
         (testing "POST /current 200"
-          (is (= "2" (version (mt/user-http-request-full-response
+          (is (= "3" (version (mt/user-http-request-full-response
                                :crowberto :post 200 "ee/workspace-instance/current"
                                {:databases [{:database_id (mt/id) :schema "ws_hdr"}]})))))
         (testing "DELETE /current 204"
-          (is (= "2" (version (mt/user-http-request-full-response :crowberto :delete 204 "ee/workspace-instance/current"))))))
+          (is (= "3" (version (mt/user-http-request-full-response :crowberto :delete 204 "ee/workspace-instance/current"))))))
       (testing "GET /table-remappings 200"
-        (is (= "2" (version (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-instance/table-remappings")))))
+        (is (= "3" (version (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-instance/table-remappings")))))
       (testing "401 from the auth wrapper"
-        (is (= "2" (version (mt/client-full-response :get 401 "ee/workspace-instance/current"))))))))
+        (is (= "3" (version (mt/client-full-response :get 401 "ee/workspace-instance/current"))))))))
 
 (deftest contract-version-header-on-thrown-errors-test
-  (testing "errors a workspace-instance endpoint throws carry X-Metabase-Workspaces-Version: 2, with the status and body they had without it"
+  (testing "errors a workspace-instance endpoint throws carry X-Metabase-Workspaces-Version: 3, with the status and body they had without it"
     (let [version (fn [resp] (get-in resp [:headers "X-Metabase-Workspaces-Version"]))]
       (testing "403"
         (let [resp (mt/user-http-request-full-response :rasta :get 403 "ee/workspace-instance/current")]
           (is (= "You don't have permissions to do that." (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (testing "400 from request validation"
         (let [resp (mt/user-http-request-full-response :crowberto :post 400 "ee/workspace-instance/current" {:name 1})]
           (is (=? {:errors map?} (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (testing "400 an endpoint throws"
         (let [resp (mt/user-http-request-full-response :crowberto :post 400 "ee/workspace-instance/current"
                                                        {:databases [{:database_id Integer/MAX_VALUE :schema "ws"}]})]
           (is (= (str "Unknown database ids: [" Integer/MAX_VALUE "]") (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (testing "500"
         (mt/with-dynamic-fn-redefs [ws/instance-workspace (fn [] (throw (ex-info "boom" {})))]
           (let [resp (mt/user-http-request-full-response :crowberto :get 500 "ee/workspace-instance/current")]
             (is (=? {:message "boom"} (:body resp)))
-            (is (= "2" (version resp)))))))))
+            (is (= "3" (version resp)))))))))
 
 (deftest contract-version-header-absent-outside-the-routes-test
   (testing "characterization: responses built outside the workspace-instance routes have no header"
@@ -272,7 +272,7 @@
                        ((wrap handler) request #(deliver result [:respond (stable %)]) #(deliver result [:raise %]))
                        (deref result 5000 :timeout)))
           expected [:respond (-> (mw.exceptions/api-exception-response e request)
-                                 (assoc-in [:headers "X-Metabase-Workspaces-Version"] "2")
+                                 (assoc-in [:headers "X-Metabase-Workspaces-Version"] "3")
                                  stable)]]
       (is (= 409 (:status (second expected))))
       (testing "thrown"

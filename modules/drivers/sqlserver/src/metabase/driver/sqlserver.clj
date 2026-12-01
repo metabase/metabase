@@ -1650,22 +1650,53 @@
              (catch Throwable t
                (throw (driver.u/batch-exception t))))))))))
 
+(defn- workspace-revoke-sqls
+  "The REVOKE for each permission the database user `username` holds, from any grantor, on a schema in `schemas` or on
+  an object in one. Read from the catalog, so a schema that no longer exists, or one the user holds nothing on, gets
+  none. A permission granted WITH GRANT OPTION needs CASCADE."
+  [conn username schemas]
+  (let [quoted-user (quote-field username)]
+    (for [{:keys [permission_name state schema_name object_name]}
+          (jdbc/query conn [(str "SELECT p.permission_name, p.state, COALESCE(s.name, os.name) AS schema_name, "
+                                 "       o.name AS object_name "
+                                 "FROM sys.database_permissions p "
+                                 "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
+                                 "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
+                                 "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
+                                 "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
+                                 "  AND p.class IN (1, 3) AND p.state IN ('G', 'W')")
+                            username])
+          :when (contains? schemas schema_name)]
+      (format "REVOKE %s ON %s FROM %s%s"
+              permission_name
+              (if object_name
+                (str "OBJECT::" (quote-schema schema_name) "." (quote-field object_name))
+                (str "SCHEMA::" (quote-schema schema_name)))
+              quoted-user
+              (if (= "W" state) " CASCADE" "")))))
+
 (defmethod driver/revoke-workspace-read-access! :sqlserver
   [driver database workspace schemas]
-  (let [quoted-user (quote-field (-> workspace :database_details :user))
-        schemas     (set schemas)]
+  (let [username (-> workspace :database_details :user)
+        schemas  (set schemas)]
     (sql-jdbc.execute/do-with-connection-with-options
      driver (driver.u/ensure-lib-database database) {:write? true}
      (fn [^Connection conn]
-       ;; REVOKE on a schema that no longer exists fails (15151), and one the user holds nothing on succeeds
-       (let [existing (filter schemas (map :name (jdbc/query {:connection conn} ["SELECT name FROM sys.schemas"])))]
-         (with-open [^Statement stmt (.createStatement conn)]
-           (doseq [schema existing]
-             (.addBatch stmt ^String (format "REVOKE SELECT ON SCHEMA::%s FROM %s" (quote-schema schema) quoted-user)))
+       (let [conn {:connection conn}]
+         (with-open [^Statement stmt (.createStatement ^Connection (:connection conn))]
+           (doseq [sql (workspace-revoke-sqls conn username schemas)]
+             (.addBatch stmt ^String sql))
            (try
              (.executeBatch stmt)
              (catch Throwable t
-               (throw (driver.u/batch-exception t))))))))))
+               (throw (driver.u/batch-exception t)))))
+         ;; a permission that survived its REVOKE, such as one another grantor made, throws rather than report a schema
+         ;; removed that the user can still read
+         (when-let [left (seq (workspace-revoke-sqls conn username schemas))]
+           (throw (ex-info (format "Workspace user %s keeps permissions this login could not revoke. Have their grantor run: %s"
+                                   (quote-field username) (str/join "; " left))
+                           {:status-code 412, :user username}))))))
+    nil))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          Indexes (Index Manager)                                               |
