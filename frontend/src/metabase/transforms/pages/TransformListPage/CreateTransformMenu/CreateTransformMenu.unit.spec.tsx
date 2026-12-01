@@ -47,6 +47,43 @@ describe("CreateTransformMenu", () => {
     expect(await screen.findByText("SQL query")).toBeInTheDocument();
   });
 
+  it.each([
+    { edition: "OSS", hasTransformFeature: false, showsPython: false },
+    {
+      edition: "Pro self-hosted",
+      hasTransformFeature: true,
+      showsPython: true,
+    },
+  ])(
+    "shows the Python script item only outside OSS ($edition)",
+    async ({ hasTransformFeature, showsPython }) => {
+      setupDatabasesEndpoints([createMockDatabase()]);
+      const state = createMockState({
+        settings: mockSettings({
+          "transforms-enabled": true,
+          "token-features": createMockTokenFeatures({
+            "transforms-basic": hasTransformFeature,
+          }),
+        }),
+      });
+      renderWithProviders(<CreateTransformMenu />, {
+        withRouter: true,
+        storeInitialState: state,
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Create a transform" }),
+      );
+
+      expect(
+        await screen.findByRole("menuitem", { name: /Query builder/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryAllByRole("menuitem", { name: /Python/ }),
+      ).toHaveLength(showsPython ? 1 : 0);
+    },
+  );
+
   it("does not allow copying a question or a model based on the Sample Database", async () => {
     const WRITABLE_DB_ID = 2;
     const transformFeatures = [

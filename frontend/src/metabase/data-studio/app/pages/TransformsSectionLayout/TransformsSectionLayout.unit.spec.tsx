@@ -3,14 +3,11 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  setupCollectionTreeEndpoint,
   setupDatabaseListEndpoint,
   setupEnableTransformsEndpoint,
-  setupListTransformsEndpoint,
   setupPropertiesEndpoints,
   setupStoreEEBillingEndpoint,
   setupStoreEECloudAddOnsEndpoint,
-  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -24,7 +21,6 @@ import {
 import type { DispatchFn } from "metabase/redux/hooks";
 import { Route } from "metabase/router";
 import { refetchSiteSettings } from "metabase/settings";
-import { TransformListPage } from "metabase/transforms/pages/TransformListPage";
 import type { Database } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
@@ -56,7 +52,6 @@ const setup = ({
   canAccessDbDetails = false,
   databases = [],
   databasesError = false,
-  withTransformListPage = false,
 }: {
   isHosted?: boolean;
   hasTransformFeature?: boolean;
@@ -67,7 +62,6 @@ const setup = ({
   canAccessDbDetails?: boolean;
   databases?: Database[];
   databasesError?: boolean;
-  withTransformListPage?: boolean;
 } = {}) => {
   if (databasesError) {
     fetchMock.get("path:/api/database", 500);
@@ -101,12 +95,6 @@ const setup = ({
   setupPropertiesEndpoints(settingsValues);
   setupEnableTransformsEndpoint(settingsValues);
 
-  if (withTransformListPage) {
-    setupCollectionTreeEndpoint([]);
-    setupListTransformsEndpoint([]);
-    setupUserMetabotPermissionsEndpoint();
-  }
-
   if (isHosted || hasTransformFeature) {
     setupEnterpriseOnlyPlugin("transforms");
   }
@@ -115,16 +103,7 @@ const setup = ({
 
   return renderWithProviders(
     <Route path={path} element={<TransformsSectionLayout />}>
-      <Route
-        index
-        element={
-          withTransformListPage ? (
-            <TransformListPage />
-          ) : (
-            <div>List of transforms</div>
-          )
-        }
-      />
+      <Route index element={<div>List of transforms</div>} />
     </Route>,
     {
       storeInitialState: createMockState({
@@ -188,19 +167,14 @@ describe("TransformSectionLayout", () => {
 
   describe("enabling transforms", () => {
     it.each([
-      { edition: "OSS", hasTransformFeature: false, showsPython: false },
-      {
-        edition: "Pro self-hosted",
-        hasTransformFeature: true,
-        showsPython: true,
-      },
+      { edition: "OSS", hasTransformFeature: false },
+      { edition: "Pro self-hosted", hasTransformFeature: true },
     ])(
       "enables transforms and opens the transform list in $edition",
-      async ({ hasTransformFeature, showsPython }) => {
+      async ({ hasTransformFeature }) => {
         const { store } = setup({
           isAdmin: true,
           hasTransformFeature,
-          withTransformListPage: true,
           databases: [
             createTransformSupportedDatabase({
               transforms_permissions: "write",
@@ -237,21 +211,11 @@ describe("TransformSectionLayout", () => {
         expect(body).toEqual({ value: true });
 
         expect(
-          await screen.findByTestId("transforms-list"),
+          await screen.findByText("List of transforms"),
         ).toBeInTheDocument();
         expect(
           screen.queryByTestId("enable-transform-page"),
         ).not.toBeInTheDocument();
-
-        await userEvent.click(
-          await screen.findByRole("button", { name: "Create a transform" }),
-        );
-        expect(
-          await screen.findByRole("menuitem", { name: /Query builder/ }),
-        ).toBeInTheDocument();
-        expect(
-          screen.queryAllByRole("menuitem", { name: /Python/ }),
-        ).toHaveLength(showsPython ? 1 : 0);
       },
     );
   });

@@ -284,7 +284,11 @@ function listRuns(searchParams: URLSearchParams): ListTransformRunsResponse {
   });
 }
 
-function setupWithFilters() {
+type SetupWithFiltersOpts = {
+  search?: string;
+};
+
+function setupWithFilters({ search = "" }: SetupWithFiltersOpts = {}) {
   setupUserMetabotPermissionsEndpoint();
   setupListTransformRunsEndpoint((call) =>
     listRuns(new URL(call.url).searchParams),
@@ -296,7 +300,7 @@ function setupWithFilters() {
   const path = Urls.transformRunList();
   const { router } = renderWithProviders(
     <Route path={path} element={<RunListPage />} />,
-    { withRouter: true, initialRoute: path },
+    { withRouter: true, initialRoute: `${path}${search}` },
   );
   return { router };
 }
@@ -428,6 +432,16 @@ async function expectRunsOrEmptyState(names: string[]) {
 }
 
 describe("RunListPage filtering and sorting", () => {
+  it("applies the transform filter from the URL", async () => {
+    setupWithFilters({ search: `?transform-ids=${SQL_TRANSFORM.id}` });
+
+    await expectLastRunsQuery({ "transform-ids": [String(SQL_TRANSFORM.id)] });
+    await expectRunNames(["SQL transform"]);
+    expect(
+      within(getFilterWidget("Transform")).getByText("SQL transform"),
+    ).toBeInTheDocument();
+  });
+
   it.each(MULTI_SELECT_FILTER_CASES)(
     "adds, updates, extends and removes the $widget filter",
     async ({

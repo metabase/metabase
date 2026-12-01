@@ -4,12 +4,9 @@ import type { ReactNode } from "react";
 
 import {
   setupBulkUpdateTransformJobsActiveEndpoint,
-  setupDatabaseListEndpoint,
   setupDeleteTransformJobEndpoint,
   setupGetTransformJobEndpoint,
-  setupListTransformJobTransformsEndpoint,
   setupListTransformJobsEndpoint,
-  setupListTransformTagsEndpoint,
   setupUpdateTransformJobEndpoint,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
@@ -19,12 +16,9 @@ import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { TransformJob, TransformJobId } from "metabase-types/api";
 import {
-  createMockDatabase,
   createMockTransformJob,
   createMockUser,
 } from "metabase-types/api/mocks";
-
-import { JobPage } from "../JobPage";
 
 import { JobListPage } from "./JobListPage";
 
@@ -287,18 +281,19 @@ function setupJobsServer(initialJobs: TransformJob[]) {
   });
 }
 
-function setupWithJobPage(jobs: TransformJob[]) {
+function setupWithJobsServer(jobs: TransformJob[]) {
   setupUserMetabotPermissionsEndpoint();
-  setupDatabaseListEndpoint([createMockDatabase()]);
-  setupListTransformTagsEndpoint([]);
-  jobs.forEach((job) => setupListTransformJobTransformsEndpoint(job.id, []));
   setupJobsServer(jobs);
 
   const path = Urls.transformJobList();
   const { router } = renderWithProviders(
     <>
       <Route path={path} element={<JobListPage />} />
-      <Route path="/data-studio/transforms/jobs/:jobId" element={<JobPage />} />
+      <Route path={Urls.newTransformJob()} element={<div>New job page</div>} />
+      <Route
+        path="/data-studio/transforms/jobs/:jobId"
+        element={<div>Job page</div>}
+      />
     </>,
     {
       withRouter: true,
@@ -360,13 +355,13 @@ async function openBulkActionsMenu() {
 }
 
 describe("JobListPage active flag", () => {
-  it("disables and re-enables jobs from the list, the detail page, and in bulk", async () => {
-    const jobA = createMockTransformJob({ id: 1, name: "Job A", active: true });
-    const jobB = createMockTransformJob({ id: 2, name: "Job B", active: true });
-    const { router } = setupWithJobPage([jobA, jobB]);
+  const jobA = createMockTransformJob({ id: 1, name: "Job A", active: true });
+  const jobB = createMockTransformJob({ id: 2, name: "Job B", active: true });
+
+  it("disables and re-enables a job from its row menu without leaving the list", async () => {
+    const { router } = setupWithJobsServer([jobA, jobB]);
     await expectDisabledBadges({ [jobA.id]: false, [jobB.id]: false });
 
-    // disable Job B from the row menu, without navigating
     await clickRowMenuItem(jobB.id, "Disable");
     await waitFor(() =>
       expect(getJobUpdateRequests()).toEqual([
@@ -377,7 +372,6 @@ describe("JobListPage active flag", () => {
     expect(router?.location.pathname).toBe(Urls.transformJobList());
     await expectDisabledBadges({ [jobA.id]: false, [jobB.id]: true });
 
-    // re-enable Job B from the row menu
     await clickRowMenuItem(jobB.id, "Re-enable");
     await waitFor(() =>
       expect(getJobUpdateRequests().slice(1)).toEqual([
@@ -385,64 +379,34 @@ describe("JobListPage active flag", () => {
       ]),
     );
     await findToast("Job enabled");
+    expect(router?.location.pathname).toBe(Urls.transformJobList());
     await expectDisabledBadges({ [jobA.id]: false, [jobB.id]: false });
+  });
 
-    // disable Job B from the detail page
+  it("opens the job page when a row is clicked", async () => {
+    const { router } = setupWithJobsServer([jobA, jobB]);
+
     await userEvent.click(await findRow(jobB.id));
+
     await waitFor(() =>
       expect(router?.location.pathname).toBe(Urls.transformJob(jobB.id)),
     );
-    const header = await screen.findByTestId("jobs-header");
-    expect(within(header).getByDisplayValue("Job B")).toBeInTheDocument();
-    await userEvent.click(within(header).getByLabelText("Job options"));
-    await userEvent.click(
-      await screen.findByRole("menuitem", { name: /Disable$/ }),
-    );
-    await waitFor(() =>
-      expect(getJobUpdateRequests().slice(2)).toEqual([
-        { id: jobB.id, body: { active: false } },
-      ]),
-    );
-    await findToast("Job disabled");
-    const editor = screen.getByTestId("transforms-job-editor");
-    expect(await within(editor).findByText("Disabled")).toBeInTheDocument();
+  });
 
-    // re-enable Job B from the detail page
-    await userEvent.click(within(header).getByLabelText("Job options"));
-    await userEvent.click(
-      await screen.findByRole("menuitem", { name: /Re-enable$/ }),
-    );
-    await waitFor(() =>
-      expect(getJobUpdateRequests().slice(3)).toEqual([
-        { id: jobB.id, body: { active: true } },
-      ]),
-    );
-    await waitFor(() =>
-      expect(within(editor).queryByText("Disabled")).not.toBeInTheDocument(),
-    );
+  it("opens the new job page from the New link", async () => {
+    const { router } = setupWithJobsServer([jobA]);
 
-    await userEvent.click(within(header).getByRole("link", { name: "Jobs" }));
-    await waitFor(() =>
-      expect(router?.location.pathname).toBe(Urls.transformJobList()),
-    );
+    await userEvent.click(await screen.findByRole("link", { name: /New/ }));
 
-    // bulk-disable: canceling the modal does not fire the mutation
-    await openBulkActionsMenu();
-    await userEvent.click(
-      await screen.findByRole("menuitem", { name: /Disable all$/ }),
-    );
-    await userEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", {
-        name: "Cancel",
-      }),
-    );
     await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      expect(router?.location.pathname).toBe(Urls.newTransformJob()),
     );
-    expect(getBulkUpdateRequestBodies()).toEqual([]);
+  });
+
+  it("shows the badges of every row after disabling and re-enabling all jobs", async () => {
+    setupWithJobsServer([jobA, jobB]);
     await expectDisabledBadges({ [jobA.id]: false, [jobB.id]: false });
 
-    // bulk-disable: confirming sends { active: false } and badges every row
     await openBulkActionsMenu();
     await userEvent.click(
       await screen.findByRole("menuitem", { name: /Disable all$/ }),
@@ -457,20 +421,9 @@ describe("JobListPage active flag", () => {
     );
     await expectDisabledBadges({ [jobA.id]: true, [jobB.id]: true });
 
-    // mixed state: the bulk menu shows both items, then bulk-re-enable
-    await clickRowMenuItem(jobB.id, "Re-enable");
-    await waitFor(() =>
-      expect(getJobUpdateRequests().slice(4)).toEqual([
-        { id: jobB.id, body: { active: true } },
-      ]),
-    );
-    await expectDisabledBadges({ [jobA.id]: true, [jobB.id]: false });
     await openBulkActionsMenu();
-    expect(
-      await screen.findByRole("menuitem", { name: /Disable all$/ }),
-    ).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole("menuitem", { name: /Re-enable all$/ }),
+      await screen.findByRole("menuitem", { name: /Re-enable all$/ }),
     );
     await waitFor(() =>
       expect(getBulkUpdateRequestBodies().slice(1)).toEqual([{ active: true }]),

@@ -15,7 +15,6 @@ import {
 } from "__support__/server-mocks/transform";
 import {
   act,
-  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
@@ -29,8 +28,6 @@ import {
   createMockTransformJob,
   createMockTransformTag,
 } from "metabase-types/api/mocks";
-
-import { JobListPage } from "../JobListPage";
 
 import { JobPage } from "./JobPage";
 
@@ -136,9 +133,6 @@ const parseBody = (call: CallLog): unknown =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-const getJobId = (call: CallLog) =>
-  Number(new URL(call.url).pathname.split("/").pop());
-
 function toJobPatch(body: unknown): Partial<TransformJob> {
   if (!isRecord(body)) {
     return {};
@@ -158,6 +152,9 @@ function toJobPatch(body: unknown): Partial<TransformJob> {
   }
   if (Array.isArray(body.tag_ids)) {
     patch.tag_ids = body.tag_ids.map(Number);
+  }
+  if (typeof body.active === "boolean") {
+    patch.active = body.active;
   }
   return patch;
 }
@@ -196,30 +193,22 @@ function setupJobsServer(initialJobs: TransformJob[]) {
   });
 }
 
-function setupWithJobList({
-  jobs,
-  jobId,
-}: {
-  jobs: TransformJob[];
-  jobId: TransformJobId;
-}) {
-  // the job list TreeTable virtualizes rows and needs a measurable size
-  mockGetBoundingClientRect({ width: 800, height: 600 });
+function setupWithJobsServer({ job }: { job: TransformJob }) {
   setupDatabaseListEndpoint([createMockDatabase()]);
   setupListTransformTagsEndpoint(BUILT_IN_TAGS);
   setupUserMetabotPermissionsEndpoint();
-  jobs.forEach((job) => setupListTransformJobTransformsEndpoint(job.id, []));
-  setupJobsServer(jobs);
+  setupListTransformJobTransformsEndpoint(job.id, []);
+  setupJobsServer([job]);
 
   const { router } = renderWithProviders(
     <>
-      <Route path={Urls.transformJobList()} element={<JobListPage />} />
+      <Route path={Urls.transformJobList()} element={<div>Job list</div>} />
       <Route path="/data-studio/transforms/jobs/:jobId" element={<JobPage />} />
     </>,
     {
       withRouter: true,
       withUndos: true,
-      initialRoute: Urls.transformJob(jobId),
+      initialRoute: Urls.transformJob(job.id),
     },
   );
   return { router };
@@ -279,6 +268,30 @@ describe("JobPage built-in jobs", () => {
   });
 });
 
+describe("JobPage custom jobs", () => {
+  it("shows the cron schedule and the tags of a job", async () => {
+    setupWithJobsServer({
+      job: createMockTransformJob({
+        id: 8,
+        name: "Job",
+        schedule: "0 0 * * * ? *",
+        ui_display_type: "cron/raw",
+        tag_ids: [2],
+      }),
+    });
+
+    expect(await screen.findByPlaceholderText("Name")).toHaveValue("Job");
+    expect(screen.getByPlaceholderText("For example 5 0 * Aug ?")).toHaveValue(
+      "0 * * * ?",
+    );
+    expect(
+      screen.getByText(/This job will run every hour/),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("daily")).toBeInTheDocument();
+    expect(screen.queryByText("hourly")).not.toBeInTheDocument();
+  });
+});
+
 describe("JobPage editing", () => {
   const job = createMockTransformJob({
     id: 7,
@@ -289,10 +302,7 @@ describe("JobPage editing", () => {
   });
 
   it("edits the schedule, name, and tags of a job and deletes it", async () => {
-    const { router } = setupWithJobList({
-      jobs: [...BUILT_IN_JOBS, job],
-      jobId: job.id,
-    });
+    const { router } = setupWithJobsServer({ job });
 
     // a job without transforms does not render the transforms table
     expect(
@@ -377,12 +387,41 @@ describe("JobPage editing", () => {
       expect(router?.location.pathname).toBe(Urls.transformJobList()),
     );
     expect(
-      fetchMock.callHistory
-        .calls("express:/api/transform-job/:id", { method: "DELETE" })
-        .map(getJobId),
-    ).toEqual([job.id]);
-    const list = await screen.findByTestId("transforms-job-list");
-    expect(await within(list).findByText("Hourly job")).toBeInTheDocument();
-    expect(within(list).queryByText("New name")).not.toBeInTheDocument();
+      fetchMock.callHistory.calls(`path:/api/transform-job/${job.id}`, {
+        method: "DELETE",
+      }),
+    ).toHaveLength(1);
+  });
+
+  it("disables and re-enables the job from the job options menu", async () => {
+    setupWithJobsServer({ job: { ...job, active: true } });
+
+    const header = await screen.findByTestId("jobs-header");
+    const editor = screen.getByTestId("transforms-job-editor");
+    expect(within(editor).queryByText("Disabled")).not.toBeInTheDocument();
+
+    await userEvent.click(within(header).getByLabelText("Job options"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Disable$/ }),
+    );
+    await waitFor(() =>
+      expect(getUpdateRequestBodies(job.id)).toEqual([{ active: false }]),
+    );
+    await findToast("Job disabled");
+    expect(await within(editor).findByText("Disabled")).toBeInTheDocument();
+
+    await userEvent.click(within(header).getByLabelText("Job options"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Re-enable$/ }),
+    );
+    await waitFor(() =>
+      expect(getUpdateRequestBodies(job.id).slice(1)).toEqual([
+        { active: true },
+      ]),
+    );
+    await findToast("Job enabled");
+    await waitFor(() =>
+      expect(within(editor).queryByText("Disabled")).not.toBeInTheDocument(),
+    );
   });
 });
