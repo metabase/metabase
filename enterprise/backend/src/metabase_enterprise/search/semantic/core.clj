@@ -91,8 +91,10 @@
          results)))
 
 (defenterprise results
-  "Enterprise implementation of semantic search results with improved fallback logic. Falls back to appdb search only
-  when semantic search returns too few results and some results were filtered out (e.g. due to permission checks)."
+  "Enterprise implementation of semantic search results.
+  When a search finds some results, but fewer than `semantic-search-min-results-threshold`, appends the fallback
+  engine's results for the same query.
+  Searches in the `:metabot` context, which Metabot and MCP search use, are never topped up."
   :feature :semantic-search
   [search-ctx]
   (tracing/with-span :search "search.semantic.execute" {:search/query-length (count (:search-string search-ctx))}
@@ -102,12 +104,17 @@
                                          (semantic.env/get-index-metadata)
                                          search-ctx)
             final-count (count results)
-            threshold (semantic.settings/semantic-search-min-results-threshold)]
+            threshold   (semantic.settings/semantic-search-min-results-threshold)
+            ;; :search-string is nil when using search to populate the list of tables for a given database in the
+            ;; native query editor. Semantic search doesn't support this, so fallback in this case.
+            blank?      (str/blank? (:search-string search-ctx))]
         (if (or (>= final-count threshold)
-                (and (zero? raw-count)
-                     ;; :search-string is nil when using search to populate the list of tables for a given database in
-                     ;; the native query editor. Semantic search doesn't support this, so fallback in this case.
-                     (not (str/blank? (:search-string search-ctx)))))
+                (and (not blank?)
+                     (or (zero? raw-count)
+                         ;; Metabot and MCP search run their keyword queries on the fallback engine themselves, and an
+                         ;; agent can search again, so a short list stays short rather than mixing in another
+                         ;; engine's matches.
+                         (= :metabot (:context search-ctx)))))
           results
           ;; Fallback: semantic search found results but some were filtered out (e.g. due to permission checks), so try to
           ;; supplement with appdb search.
