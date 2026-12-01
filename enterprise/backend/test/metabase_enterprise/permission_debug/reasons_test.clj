@@ -192,8 +192,24 @@
         (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))
     (testing "a SQL question whose database has an inactive table, which the permission checks count and a run doesn't"
       (mt/with-temp [:model/Card {sql-card-id :id} {:dataset_query (sql-query)}]
-        (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:active false}
-          (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) sql-card-id)))))))
+        (let [categories-id (mt/id :categories)]
+          (mt/with-temp-vals-in-db :model/Table categories-id {:active false}
+            (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) sql-card-id))))
+            (testing "nor is its download refused over that table"
+              (mt/with-no-data-perms-for-all-users!
+                (doseq [[permission value] {:perms/view-data        :unrestricted
+                                            :perms/create-queries   :query-builder-and-native
+                                            :perms/download-results :one-million-rows}]
+                  (perms/set-database-permission! (perms/all-users-group) (mt/id) permission value))
+                (perms/set-table-permission! (perms/all-users-group) categories-id :perms/download-results :no)
+                (is (= "undecided" (:decision (debug :card/download-data (mt/user->id :rasta) sql-card-id))))))))))
+    (testing "a question on a saved question in a collection they can't read, whose run is refused"
+      (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
+                     :model/Card {source-id :id} {:collection_id collection-id :dataset_query (mt/mbql-query venues)}
+                     :model/Card {outer-id :id} {:dataset_query (mt/mbql-query nil {:source-table (str "card__" source-id)})}]
+        (perms/revoke-collection-permissions! (perms/all-users-group) collection)
+        (is (some? (run-error (mt/user->id :rasta) outer-id)))
+        (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) outer-id))))))
     (testing "a question on the audit database, which takes access to the analytics collection too"
       (with-redefs [audit/audit-db-id (mt/id)]
         (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))))
