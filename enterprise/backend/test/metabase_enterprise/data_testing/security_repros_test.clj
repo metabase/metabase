@@ -18,6 +18,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
@@ -363,6 +364,126 @@
                  (finally
                    (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)
                    (t2/delete! :model/CardTest :id test-id)))))))))))
+
+(defn- seen-by
+  "What `user` gets, with the warehouse replaced by a recorder: whether they may run each of `tests`, `[model id]`
+  pairs, as its `:can_query` answers; the HTTP status and body of each of `run-paths`, and whether the run sent
+  anything; the status and error of each member of a run of the suite `suite-id`, and whether it sent anything; and the
+  error of each member of the suite's history entry for the run `history-run-id`."
+  [user tests run-paths suite-id history-run-id]
+  (let [sent?   (comp boolean seq :sent)
+        suite   (with-recorder! #(mt/user-http-request user :post 200 (str "ee/test-suite/" suite-id "/run")))
+        history (->> (mt/user-http-request user :get 200 (str "ee/test-suite/" suite-id "/runs"))
+                     :data
+                     (some #(when (= history-run-id (:id %)) %)))]
+    {:may-run (mt/with-current-user (mt/user->id user)
+                (mapv (fn [[model id]] (mi/can-query? (t2/hydrate (t2/select-one model :id id) :can_query))) tests))
+     :runs    (mapv (fn [path]
+                      (let [recorded (with-recorder! #(mt/user-http-request-full-response user :post path))]
+                        {:status (get-in recorded [:result :status])
+                         :body   (let [body (get-in recorded [:result :body])]
+                                   (if (string? body) body (select-keys body [:status :error-code])))
+                         :sent?  (sent? recorded)}))
+                    run-paths)
+     :suite   {:members (mapv #(select-keys % [:status :error]) (:members (:result suite)))
+               :sent?   (sent? suite)}
+     :history (mapv :error (:members history))}))
+
+(deftest impersonated-user-may-not-run-a-data-test-test
+  (data-testing.test-util/with-transforms-enabled #{:advanced-permissions :transforms-testing :transforms-basic}
+    (do-with-unreachable-postgres
+     (fn [db-id]
+       (do-with-unreachable-postgres
+        (fn [other-db-id]
+          (let [mp       (lib-be/application-database-metadata-provider db-id)
+                table-id (t2/select-one-pk :model/Table :db_id db-id)
+                field-id (t2/select-one-pk :model/Field :table_id table-id)]
+            (mt/with-temp [:model/Card          {card-id :id}           {:dataset_query (lib/native-query mp card-sql)}
+                           :model/CardTest      {card-test-id :id
+                                                 card-test-eid :entity_id} {:card_id      card-id
+                                                                            :inputs       [sql-input]
+                                                                            :expectations [output-expectation]}
+                           ;; A test with no input for the table its card reads: every run of it is refused with a
+                           ;; message, which the suite's history keeps.
+                           :model/CardTest      {refused-id :id
+                                                 refused-eid :entity_id}   {:card_id      card-id
+                                                                            :inputs       []
+                                                                            :expectations [output-expectation]}
+                           :model/Segment       {segment-id :id}        {:name       "positive ids"
+                                                                         :table_id   table-id
+                                                                         :definition (lib/filter (lib/query mp (lib.metadata/table mp table-id))
+                                                                                                 (lib/> (lib.metadata/field mp field-id) 0))}
+                           :model/SegmentTest   {segment-test-id :id
+                                                 segment-test-eid :entity_id} {:segment_id   segment-id
+                                                                               :inputs       [sql-input]
+                                                                               :expectations [output-expectation]}
+                           :model/Transform     {transform-id :id}      {:name   "orders summary"
+                                                                         :source {:type :query :query (lib/native-query mp card-sql)}
+                                                                         :target {:type "table" :schema "public" :name "orders_summary"
+                                                                                  :database db-id}}
+                           :model/TransformTest {transform-test-id :id
+                                                 transform-test-eid :entity_id} {:transform_id transform-id
+                                                                                 :inputs       [sql-input]
+                                                                                 :expectations [transform-expectation]}
+                           :model/TestSuite     {suite-id :id}          {}]
+              (data-testing.test-util/add-members! suite-id [[:card card-test-eid] [:segment segment-test-eid]
+                                                             [:transform transform-test-eid] [:card refused-eid]])
+              (mt/with-db (t2/select-one :model/Database :id db-id)
+                (let [tests       [[:model/CardTest card-test-id] [:model/SegmentTest segment-test-id]
+                                   [:model/TransformTest transform-test-id]]
+                      run-paths   [(str "ee/card-test/" card-test-id "/run") (str "ee/segment-test/" segment-test-id "/run")
+                                   (str "ee/transform-test/" transform-test-id "/run")]
+                      ;; The history entry each reader reads: an admin's run, in which the last member is refused with
+                      ;; a message.
+                      history-run (:id (:result (with-recorder! #(mt/user-http-request :crowberto :post 200
+                                                                                       (str "ee/test-suite/" suite-id "/run")))))
+                      seen-by     #(seen-by % tests run-paths suite-id history-run)
+                      may-run     {:may-run [true true true]
+                                   :runs    (repeat 3 {:status 200 :body {:status "passed"} :sent? true})
+                                   :suite   {:members [{:status "passed"} {:status "passed"} {:status "passed"}
+                                                       {:status "refused" :error {:error_code "card-test.missing-inputs"}}]
+                                             :sent?   true}
+                                   :history [nil nil nil {:error_code "card-test.missing-inputs"}]}]
+                  (try
+                    (testing "premise: the admin's suite run refused the last member with a message"
+                      (is (=? [nil nil nil {:message string?}] (:history (seen-by :crowberto)))))
+                    (testing "rasta, with unrestricted view-data and native queries on the Database and no impersonation, may run the tests"
+                      (mt/with-no-data-perms-for-all-users!
+                        (mt/with-group-for-user [group :rasta]
+                          (mt/with-db-perms-for-group! group db-id {:perms/view-data      :unrestricted
+                                                                    :perms/create-queries :query-builder-and-native
+                                                                    :perms/transforms     :yes}
+                            (mt/with-data-analyst-role! (mt/user->id :rasta)
+                              (is (=? may-run (seen-by :rasta))))))))
+                    (testing "rasta, impersonated on another Database, may run the tests"
+                      (impersonation.util-test/with-impersonations! {:impersonations [{:db-id other-db-id :attribute "role_attr"}]
+                                                                     :attributes     {"role_attr" "limited_role"}}
+                        (perms/set-database-permission! &group db-id :perms/transforms :yes)
+                        (mt/with-data-analyst-role! (mt/user->id :rasta)
+                          (is (=? may-run (seen-by :rasta))))))
+                    (testing "rasta, impersonated on the Database"
+                      (impersonation.util-test/with-impersonations! {:impersonations [{:db-id db-id :attribute "role_attr"}]
+                                                                     :attributes     {"role_attr" "limited_role"}}
+                        (perms/set-database-permission! &group db-id :perms/transforms :yes)
+                        (mt/with-data-analyst-role! (mt/user->id :rasta)
+                          (let [runs-before (t2/count :model/DataTestRun)
+                                seen        (seen-by :rasta)]
+                            (testing "may run none of the tests"
+                              (is (= [false false false] (:may-run seen))))
+                            (testing "is refused each run with the 403 of missing run permission, and nothing reaches the warehouse"
+                              (is (= (repeat 3 {:status 403 :body "You don't have permissions to do that." :sent? false})
+                                     (:runs seen))))
+                            (testing "finds every member of a suite run forbidden, with no error, and nothing reaches the warehouse"
+                              (is (= {:members (repeat 4 {:status "forbidden"}) :sent? false}
+                                     (:suite seen))))
+                            (testing "reads no member's error in the suite's history"
+                              (is (= [nil nil nil nil] (:history seen))))
+                            (is (= runs-before (t2/count :model/DataTestRun)) "no run is recorded")
+                            (testing "control: an admin may run the tests, and reads the history's error"
+                              (is (=? may-run (seen-by :crowberto))))))))
+                    (finally
+                      (t2/delete! :model/DataTestRun :test_id [:in [card-test-id refused-id segment-test-id
+                                                                    transform-test-id]])))))))))))))
 
 (deftest data-test-run-with-no-current-user-is-refused-test
   (mt/with-premium-features #{:transforms-testing :transforms-basic}
