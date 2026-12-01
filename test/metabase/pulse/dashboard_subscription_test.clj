@@ -14,6 +14,7 @@
    [metabase.channel.shared :as channel.shared]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.payload.temp-storage :as notification.temp-storage]
    [metabase.notification.test-util :as notification.tu]
@@ -1127,6 +1128,36 @@
         (is (= [{:text "Card 1 tab-1", :type :text}
                 {:text "Card 2 tab-1", :type :text}]
                (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)))))))
+
+(deftest skip-if-empty-drops-title-of-tab-without-results-test
+  (testing "Tab whose cards have no results gets no title when empty results are skipped (#57098)"
+    (let [mp     (mt/metadata-provider)
+          venues (lib.metadata/table mp (mt/id :venues))
+          id-col (lib.metadata/field mp (mt/id :venues :id))]
+      (mt/with-temp
+        [:model/Card          {empty-card-id :id} {:name          "Empty card"
+                                                   :dataset_query (-> (lib/query mp venues)
+                                                                      (lib/filter (lib/= id-col -1)))}
+         :model/Card          {full-card-id :id}  {:name          "Full card"
+                                                   :dataset_query (lib/query mp venues)}
+         :model/Dashboard     {dashboard-id :id}  {:name "Dashboard"}
+         :model/DashboardTab  {empty-tab-id :id}  {:name "Empty tab" :position 0 :dashboard_id dashboard-id}
+         :model/DashboardTab  {full-tab-id :id}   {:name "Full tab" :position 1 :dashboard_id dashboard-id}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id empty-tab-id
+                                                   :card_id          empty-card-id}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id full-tab-id
+                                                   :card_id          full-card-id}]
+        (is (= [[:tab-title "Full tab"] [:card nil]]
+               (->> (notification.payload/payload
+                     {:payload_type           :notification/dashboard
+                      :creator_id             (mt/user->id :rasta)
+                      :handlers               []
+                      :dashboard_subscription {:dashboard_id  dashboard-id
+                                               :skip_if_empty true}})
+                    :dashboard_parts
+                    (map (juxt :type :text)))))))))
 
 (deftest render-dashboard-with-tabs-test
   (tests!

@@ -41,6 +41,21 @@
        (filter #(or (:include_csv %) (:include_xls %)))
        (into #{} (keep :card_id))))
 
+(defn- remove-empty-parts
+  "Removes cards without rows, then the tab titles no other part follows before the next tab title."
+  [parts]
+  (let [tab-title? #(= :tab-title (:type %))]
+    (->> parts
+         (remove (fn [{part-type :type :as part}]
+                   (and
+                    (= part-type :card)
+                    (zero? (get-in part [:result :row_count] 0)))))
+         (partition-all 2 1)
+         (keep (fn [[part next-part]]
+                 (when-not (and (tab-title? part)
+                                (or (nil? next-part) (tab-title? next-part)))
+                   part))))))
+
 (mu/defmethod notification.payload/payload :notification/dashboard
   [{:keys [creator_id dashboard_subscription handlers] :as _notification-info} :- ::notification.payload/Notification]
   (log/with-context {:dashboard_id (:dashboard_id dashboard_subscription)}
@@ -55,10 +70,7 @@
                                                                             :only-card-ids     only-card-ids
                                                                             :attached-card-ids attached-ids})
                             (:skip_if_empty dashboard_subscription)
-                            (remove (fn [{part-type :type :as part}]
-                                      (and
-                                       (= part-type :card)
-                                       (zero? (get-in part [:result :row_count] 0))))))
+                            remove-empty-parts)
           attachment-parts (vec (email.result-attachment/assoc-attachment-booleans
                                  (:dashboard_subscription_dashcards dashboard_subscription)
                                  dashboard-parts))]
