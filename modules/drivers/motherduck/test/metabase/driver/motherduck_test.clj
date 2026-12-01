@@ -76,6 +76,25 @@
          :database-type "decimal"}
         "CAST(JSON_EXTRACT_STRING(\"boop\".\"bleh\", '/meh') AS double)"
 
+        ;; JSON integers are synced as database type "decimal" and base type :type/Integer.
+        ;; DOUBLE rounds integers above 2^53, so those cast to HUGEINT (#88588).
+        {:nfc-path      [:bleh :meh]
+         :database-type "decimal"
+         :base-type     :type/Integer}
+        "CAST(JSON_EXTRACT_STRING(\"boop\".\"bleh\", '/meh') AS hugeint)"
+
+        ;; :type/BigInteger derives from :type/Integer and does not fit in a DOUBLE either.
+        {:nfc-path      [:bleh :meh]
+         :database-type "decimal"
+         :base-type     :type/BigInteger}
+        "CAST(JSON_EXTRACT_STRING(\"boop\".\"bleh\", '/meh') AS hugeint)"
+
+        ;; A non-integer decimal, and a decimal with no base type, stay DOUBLE.
+        {:nfc-path      [:bleh :meh]
+         :database-type "decimal"
+         :base-type     :type/Float}
+        "CAST(JSON_EXTRACT_STRING(\"boop\".\"bleh\", '/meh') AS double)"
+
         {:nfc-path      [:bleh "boop" :foobar 1234]
          :database-type "boolean"}
         "CAST(JSON_EXTRACT_STRING(\"boop\".\"bleh\", '/boop/foobar/1234') AS boolean)"
