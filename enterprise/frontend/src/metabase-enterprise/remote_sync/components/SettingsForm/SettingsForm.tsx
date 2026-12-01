@@ -187,11 +187,13 @@ function LoadedSettingsForm({
           )}
         </>
       </FormProvider>
-      <SyncTaskModal
-        title={t`Pulling changes`}
-        taskId={taskId}
-        onClose={handleTaskModalClose}
-      />
+      {taskId != null && (
+        <SyncTaskModal
+          title={t`Pulling changes`}
+          taskId={taskId}
+          onClose={handleTaskModalClose}
+        />
+      )}
     </>
   );
 }

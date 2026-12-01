@@ -35,11 +35,13 @@ export function PullChangesButton() {
       <Button flex="none" loading={isLoading} onClick={handleClick}>
         {t`Pull changes now`}
       </Button>
-      <SyncTaskModal
-        title={t`Pulling changes`}
-        taskId={taskId}
-        onClose={() => setTaskId(null)}
-      />
+      {taskId != null && (
+        <SyncTaskModal
+          title={t`Pulling changes`}
+          taskId={taskId}
+          onClose={() => setTaskId(null)}
+        />
+      )}
     </>
   );
 }
