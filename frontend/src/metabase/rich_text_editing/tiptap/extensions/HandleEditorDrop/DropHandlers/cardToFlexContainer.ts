@@ -7,6 +7,7 @@ import {
 } from "../../ResizeNode/ResizeNode";
 import {
   type DroppedCardEmbedNodeData,
+  deleteFlexContainer,
   extractContainerSingleCardNode,
   getCardEmbedDropSide,
   getTargetCardEmbedNode,
@@ -231,10 +232,7 @@ export const handleCardDropToFlexContainer = (
           );
         }
       } else {
-        tr.deleteRange(
-          sourceFlexContainerPos,
-          sourceFlexContainerPos + sourceFlexContainer.nodeSize,
-        );
+        deleteFlexContainer(tr, sourceFlexContainer, sourceFlexContainerPos);
       }
     } else if (sourceNewChildren.length > 1) {
       // Multiple cards left in source, keep as flexContainer
