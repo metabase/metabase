@@ -186,6 +186,6 @@
   [_section-name databases]
   ;; A config file is written by whoever runs Metabase (see [[metabase-enterprise.advanced-config.file/initialize!]]),
   ;; so the connection details in it may set parameters a driver refuses from users.
-  (driver.u/with-operator-supplied-details
+  (driver.operator-supplied/with-operator-supplied-details
     (doseq [database databases]
       (init-from-config-file! database))))

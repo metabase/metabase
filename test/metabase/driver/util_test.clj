@@ -1042,7 +1042,7 @@
 
 (deftest ^:parallel validate-connection-parameters!-operator-supplied-details-test
   (testing "details from the config file or an environment variable are not checked against the disallowed parameters"
-    (driver.u/with-operator-supplied-details
+    (driver.operator-supplied/with-operator-supplied-details
       (is (nil? (validation-error ::denylist-driver {:additional-options "testSetting=x", :otherSetting "y"})))
       (testing "but the URL-separator check still applies"
         (is (=? {:status-code 400 :detail :db}

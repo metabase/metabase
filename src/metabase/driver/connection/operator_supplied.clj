@@ -14,6 +14,34 @@
    [metabase.lib.schema.util :as lib.schema.util]
    [metabase.util.json :as json]))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:private ^:dynamic *operator-supplied-details*
+  "When bound to true, the connection details being validated come from an operator supplied source -- the config file,
+  including values its `{{env ...}}` templates read from environment variables -- so
+  [[metabase.driver/disallowed-connection-parameters]] do not apply to them. Needed only while those details are first
+  loaded: a new Database has no id yet, and its details are validated deep inside each driver's `can-connect?` and the
+  Database model's hooks. A connection to a saved Database asks [[operator-supplied-database-details?]] instead."
+  false)
+
+(defn operator-supplied-details?
+  "Whether the connection details being validated right now come from an operator supplied source (see
+  [[with-operator-supplied-details]])."
+  []
+  *operator-supplied-details*)
+
+(defn do-with-operator-supplied-details
+  "Impl for [[with-operator-supplied-details]]."
+  [thunk]
+  (binding [*operator-supplied-details* true]
+    (thunk)))
+
+(defmacro with-operator-supplied-details
+  "Run `body` treating every set of connection details it validates as supplied by whoever runs the Metabase process
+  (the config file or an environment variable it reads), so [[metabase.driver/disallowed-connection-parameters]] are not
+  enforced on them."
+  [& body]
+  `(do-with-operator-supplied-details (^:once fn* [] ~@body)))
+
 (defonce ^{:private true
            :doc "Database id -> [[details-hash]] of the details this process last wrote to it from an operator supplied source."}
   operator-supplied-details-hashes
