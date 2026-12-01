@@ -17,6 +17,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   `POST /api/ee/security-center/test-notification` take the same `/advisories` prefix. The old paths return
   `404 Not Found`. Request and response bodies are unchanged.
 
+- The `GET` endpoints under `/api/ee/content-diagnostics` that return findings, for example
+  `GET /api/ee/content-diagnostics/stale`, now return `can_write_entity` in each finding. This field replaces
+  `can_write`. The value did not change. It shows if the user can write to the entity of the finding. If the value is
+  `true`, the user can move the entity to the trash. A user can dismiss a finding that they can see, also when the
+  value is `false`.
+
 - Tables no longer have `collection_id` and `is_published` in the responses of the endpoints that return them, such
   as `GET /api/table`, `GET /api/table/:id`, `GET /api/table/:id/query_metadata` and
   `GET /api/database/:id/schema/:schema`. A published table has the collection it is published into as `collection`,
