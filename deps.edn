@@ -676,6 +676,7 @@
                                  "modules/drivers/druid-jdbc/src"
                                  "modules/drivers/hive-like/src"
                                  "modules/drivers/mongo/src"
+                                 "modules/drivers/motherduck/src"
                                  "modules/drivers/oracle/src"
                                  "modules/drivers/presto-jdbc/src"
                                  "modules/drivers/redshift/src"
