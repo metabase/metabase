@@ -41,6 +41,25 @@ export const CustomCodeBlock = CodeBlock.extend<
     return ReactNodeViewRenderer(CodeBlockNodeView);
   },
 
+  addKeyboardShortcuts() {
+    return {
+      ...this.parent?.(),
+      Backspace: () => {
+        const { empty, $anchor } = this.editor.state.selection;
+
+        if (
+          !empty ||
+          $anchor.parent.type !== this.type ||
+          $anchor.parentOffset !== 0
+        ) {
+          return false;
+        }
+
+        return this.editor.commands.clearNodes();
+      },
+    };
+  },
+
   addProseMirrorPlugins() {
     return [
       createProseMirrorPlugin(CodeBlock.name),
