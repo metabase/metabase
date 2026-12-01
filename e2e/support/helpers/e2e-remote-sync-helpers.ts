@@ -1,6 +1,6 @@
 import yaml from "js-yaml";
 
-import type { Collection, RemoteSyncTask } from "metabase-types/api";
+import type { RemoteSyncTask } from "metabase-types/api";
 
 import { openCollectionItemMenu } from "./e2e-collection-helpers";
 import {
@@ -142,26 +142,6 @@ export const wrapSyncedCollectionFiles = (alias = "syncedCollectionFiles") => {
         (file: string) => !file.includes(".git") && file.includes(".yaml"),
       ),
     ).as(alias);
-  });
-};
-
-// Wraps the synced collection for use in tests
-export const wrapSyncedCollection = (alias = "syncedCollection", n = 0) => {
-  if (n > 3) {
-    throw new Error("Could not find Synced Collection");
-  }
-
-  cy.request("/api/collection").then(({ body: collections }) => {
-    const syncedCollection = collections.find(
-      (c: Collection) => c.is_remote_synced && c.location === "/",
-    );
-
-    if (syncedCollection) {
-      cy.wrap(syncedCollection).as(alias);
-    } else {
-      cy.wait(500);
-      wrapSyncedCollection(alias, n + 1);
-    }
   });
 };
 
