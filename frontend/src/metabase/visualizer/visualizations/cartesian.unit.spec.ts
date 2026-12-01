@@ -14,6 +14,7 @@ import {
   copyColumn,
   createDataSource,
   createVisualizerColumnReference,
+  extractReferencedColumns,
 } from "../utils";
 
 import {
@@ -574,6 +575,66 @@ describe("cartesian", () => {
     const dataSource2 = createDataSource("card", 2, "Card 2");
     const metric2 = createMockNumericColumn({ id: 3, name: "avg" });
     const dimension2 = createMockDatetimeColumn({ id: 4, name: "date" });
+
+    it("should drop series and column settings of removed metric so re-added column does not inherit them (metabase#61515)", () => {
+      const settings = {
+        "graph.metrics": ["COLUMN_2", "COLUMN_3"],
+        "graph.dimensions": ["COLUMN_1"],
+      };
+      const state: VisualizerVizDefinitionWithColumns = {
+        display: "line",
+        columns: [
+          { ...dimension1, name: "COLUMN_1" },
+          { ...metric1, name: "COLUMN_2" },
+          { ...metric2, name: "COLUMN_3" },
+        ],
+        columnValuesMapping: {
+          COLUMN_1: [
+            {
+              sourceId: dataSource1.id,
+              name: "COLUMN_1",
+              originalName: "created_at",
+            },
+          ],
+          COLUMN_2: [
+            {
+              sourceId: dataSource1.id,
+              name: "COLUMN_2",
+              originalName: "count",
+            },
+          ],
+          COLUMN_3: [
+            { sourceId: dataSource1.id, name: "COLUMN_3", originalName: "avg" },
+          ],
+        },
+        settings: {
+          ...settings,
+          series_settings: {
+            COLUMN_2: { display: "bar" },
+            COLUMN_3: { title: "Renamed", "line.style": "dashed" },
+          },
+          column_settings: {
+            '["name","COLUMN_2"]': { suffix: "!" },
+            '["name","COLUMN_3"]': { prefix: "$" },
+          },
+        },
+      };
+
+      removeColumnFromCartesianChart(state, settings, "COLUMN_3");
+
+      const readdedRef = createVisualizerColumnReference(
+        dataSource1,
+        createMockNumericColumn({ id: 5, name: "sum" }),
+        extractReferencedColumns(state.columnValuesMapping),
+      );
+      expect(readdedRef.name).toBe("COLUMN_3");
+      expect(state.settings).toEqual({
+        "graph.metrics": ["COLUMN_2"],
+        "graph.dimensions": ["COLUMN_1"],
+        series_settings: { COLUMN_2: { display: "bar" } },
+        column_settings: { '["name","COLUMN_2"]': { suffix: "!" } },
+      });
+    });
 
     it("should remove a metric from a single series chart", () => {
       const settings = {

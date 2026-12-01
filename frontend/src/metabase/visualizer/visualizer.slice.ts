@@ -72,6 +72,7 @@ import {
   pieDropHandler,
   removeColumnFromPieChart,
 } from "./visualizations/pie";
+import { removeColumnsFromState } from "./visualizations/utils";
 
 function getInitialVisualizerHistoryItem(): VisualizerVizDefinitionWithColumns {
   return {
@@ -556,12 +557,7 @@ const visualizerSlice = createSlice({
           },
         );
 
-        state.columns = state.columns.filter(
-          (column) => !columnsToRemove.includes(column.name),
-        );
-        columnsToRemove.forEach((columName) => {
-          delete state.columnValuesMapping[columName];
-        });
+        removeColumnsFromState(state, columnsToRemove);
         columnVizSettings.forEach((setting) => {
           const value = state.settings[setting];
           if (columnsToRemove.includes(value)) {

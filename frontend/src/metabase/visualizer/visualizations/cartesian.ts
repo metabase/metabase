@@ -37,7 +37,10 @@ import type {
   XAxisScale,
 } from "metabase-types/api";
 
-import { removeColumnFromStateUnlessUsedElseWhere } from "./utils";
+import {
+  removeColumnFromStateUnlessUsedElseWhere,
+  removeColumnsFromState,
+} from "./utils";
 
 export const cartesianDropHandler = (
   state:
@@ -146,10 +149,7 @@ export function replaceMetricColumnAsScatterBubbleSize(
     !metrics.includes(currentBubbleName) &&
     !dimensions.includes(currentBubbleName)
   ) {
-    state.columns = state.columns.filter(
-      (col) => col.name !== currentBubbleName,
-    );
-    delete state.columnValuesMapping[currentBubbleName];
+    removeColumnsFromState(state, [currentBubbleName]);
   }
 
   const newColumnName = columnRef.name;
@@ -428,10 +428,7 @@ function removeDimensionFromMultiSeriesChart(
     )
     .map((col) => col.name);
 
-  [...removedColumns, ...orphanedDisplayCols].forEach((name) => {
-    state.columns = state.columns.filter((col) => col.name !== name);
-    delete state.columnValuesMapping[name];
-  });
+  removeColumnsFromState(state, [...removedColumns, ...orphanedDisplayCols]);
 }
 
 // Silently attach a base dim's display-value column (in state.columns/columnValuesMapping
