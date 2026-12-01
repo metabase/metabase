@@ -9,10 +9,10 @@
    [malli.error :as me]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
    [metabase-enterprise.data-testing.util :as data-testing.util]
-   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -45,16 +45,9 @@
 
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
-(defn- may-change-fixtures?
-  "Whether the current user may create, change, or delete test fixtures: they may enter Data Studio, and remote sync,
-  which syncs every fixture, does not keep synced content read-only."
-  []
-  (and (api/entitled-data-analyst?)
-       (not (remote-sync/read-only?))))
-
 (defmethod mi/can-create? :model/TestFixture
   [_model _fixture]
-  (may-change-fixtures?))
+  (data-testing.permissions/may-change?))
 
 (defmethod mi/can-update? :model/TestFixture
   [fixture _changes]
@@ -63,14 +56,12 @@
 (methodical/defmethod t2/batched-hydrate [:model/TestFixture :can_read]
   "Whether the current user may read each fixture: any fixture, when they may enter Data Studio."
   [_model k fixtures]
-  (let [answer (boolean (api/entitled-data-analyst?))]
-    (mapv #(vary-meta % assoc k answer) fixtures)))
+  (data-testing.permissions/hydrate-can-read k fixtures))
 
 (methodical/defmethod t2/batched-hydrate [:model/TestFixture :can_write]
   "Whether the current user may change or delete each fixture."
   [_model k fixtures]
-  (let [answer (may-change-fixtures?)]
-    (mapv #(assoc % k answer) fixtures)))
+  (data-testing.permissions/hydrate-can-write k fixtures))
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -79,29 +70,36 @@
    :update :event/test-fixture-update
    :delete :event/test-fixture-delete})
 
+(defn- check-rows-match-columns!
+  "Throw a 400 unless the rows of `fixture`, a TestFixture with its rows under `:rows`, carry exactly its declared
+  `:columns`. `label`, the fixture's id or name, names it in the message."
+  [label fixture]
+  (when-let [error (mr/explain ::data-testing.schema/fixture-rows (select-keys fixture [:columns :rows]))]
+    (throw (ex-info (tru "Test fixture {0} would have rows that do not carry exactly its columns: {1}"
+                         label (str/join "; " (flatten (me/humanize error))))
+                    {:status-code 400}))))
+
 (mu/defn create-test-fixtures! :- [:sequential ::data-testing.schema/test-fixture]
   "Insert the TestFixtures `fixtures` in one transaction, publishing their create event, and return the inserted
-  fixtures."
+  fixtures. Throws a 400 when a fixture's rows do not carry exactly its declared `:columns`."
   ([fixtures :- [:sequential ::data-testing.schema/test-fixture.create]]
    (create-test-fixtures! fixtures nil))
   ([fixtures :- [:sequential ::data-testing.schema/test-fixture.create]
     opts     :- :metabase.events.schema/write-opts]
+   ;; An import or a pull reaches this without the API's request schema, and production skips `mu/defn` schemas.
+   (doseq [fixture fixtures]
+     (check-rows-match-columns! (:name fixture) fixture))
    (mapv data-testing.fixture/row->fixture
          (mdb/create-batched! :model/TestFixture (mapv data-testing.fixture/fixture->row fixtures)
                               {:after-create #(events/publish-event! (:create topics) (events/create-event % opts))}))))
 
-(defn- check-rows-match-columns!
+(defn- check-updates!
   "Throw a 400 unless each of `updates`, in the table's form, leaves its fixture with rows that carry exactly the
   fixture's declared `:columns`, given `id->stored`, the fixtures as stored."
   [updates id->stored]
   (doseq [{:keys [id] :as update} updates
-          :when (some #(contains? update %) [:columns :fixture_rows])
-          :let  [after (data-testing.fixture/row->fixture (merge (get id->stored id) update))]]
-    (when-let [error (mr/explain ::data-testing.schema/fixture-rows (select-keys after [:columns :rows]))]
-      (throw (ex-info (tru "Test fixture {0} would have rows that do not carry exactly its columns: {1}"
-                           id (str/join "; " (flatten (me/humanize error))))
-                      {:status-code 400}))))
-  nil)
+          :when (some #(contains? update %) [:columns :fixture_rows])]
+    (check-rows-match-columns! id (data-testing.fixture/row->fixture (merge (get id->stored id) update)))))
 
 (mu/defn update-test-fixtures! :- :nil
   "Apply the changes in each of `updates`, the id of a TestFixture and the keys to change, in one transaction,
@@ -112,7 +110,7 @@
   ([updates :- [:sequential ::data-testing.schema/test-fixture.update]
     opts    :- :metabase.events.schema/write-opts]
    (mdb/update-batched! :model/TestFixture (mapv data-testing.fixture/fixture->row updates)
-                        {:before-update (fn [batch id->stored] (check-rows-match-columns! batch id->stored) batch)
+                        {:before-update (fn [batch id->stored] (check-updates! batch id->stored) batch)
                          :reread?      true
                          :after-update (fn [rows id->stored id->updated]
                                          (events/publish-event! (:update topics)

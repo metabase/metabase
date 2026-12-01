@@ -78,17 +78,17 @@
   user can read, and gives the number of the others under `unreadable_test_count`."
   [fixture]
   (when-let [tests (seq (data-testing.fixture/tests-naming (:entity_id fixture)))]
-    (let [readable   (into [] (comp (filter :can_read) (map #(dissoc % :can_read))) tests)
-          unreadable (count (remove :can_read tests))]
-      (throw (ex-info (str/join " " (cond-> [(if (seq readable)
-                                               (tru "Test fixture {0} is used by these tests: {1}. Change their inputs, or delete them, before deleting it."
-                                                    (pr-str (:name fixture)) (str/join ", " (map #(pr-str (:name %)) readable)))
-                                               (tru "Test fixture {0} is used by tests, and cannot be deleted while they use it."
-                                                    (pr-str (:name fixture))))]
-                                      (pos? unreadable)
-                                      (conj (trun "{0} test that you cannot read uses it."
-                                                  "{0} tests that you cannot read use it."
-                                                  unreadable))))
+    (let [fixture-name (pr-str (:name fixture))
+          readable     (into [] (comp (filter :can_read) (map #(dissoc % :can_read))) tests)
+          unreadable   (count (remove :can_read tests))
+          message      (if (seq readable)
+                         (tru "Test fixture {0} is used by these tests: {1}. Change their inputs, or delete them, before deleting it."
+                              fixture-name (str/join ", " (map (comp pr-str :name) readable)))
+                         (tru "Test fixture {0} is used by tests, and cannot be deleted while they use it." fixture-name))]
+      (throw (ex-info (cond-> message
+                        (pos? unreadable) (str " " (trun "{0} test that you cannot read uses it."
+                                                         "{0} tests that you cannot read use it."
+                                                         unreadable)))
                       {:status-code           400
                        :tests                 readable
                        :unreadable_test_count unreadable

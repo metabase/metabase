@@ -165,6 +165,10 @@
                                                (card-test-body card-id [(fixture-input fixture-eid)]))]
             (is (= "card-test.unreadable-fixture" (:error-code response)))
             (is (not (str/includes? (str response) "SECRET-ALICE")))))
+        (testing "rasta gets the same refusal for a fixture that does not exist, so a refusal does not tell which exist"
+          (is (= "card-test.unreadable-fixture"
+                 (:error-code (mt/user-http-request :rasta :post 403 "ee/card-test"
+                                                    (card-test-body card-id [(fixture-input "no-such-fixture-xxxx")]))))))
         (testing "rasta may not run a saved test whose input names a fixture"
           (let [response (mt/user-http-request :rasta :post 403 (str "ee/card-test/" saved-id "/run"))]
             (is (= "card-test.unreadable-fixture" (:error-code response)))

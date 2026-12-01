@@ -183,23 +183,26 @@
   [model ids opts]
   (eduction (mapcat #(export-rows model (assoc opts :ids (vec %)))) (partition-all serialization/batch-size ids)))
 
+(defn- selected-id-batches
+  "The primary keys of the rows of `model` with `ids` that `opts` select, a batch at a time, without empty batches."
+  [model ids opts]
+  (eduction (comp (map #(select/select-ids model (assoc opts :ids (vec %))))
+                  (filter seq))
+            (partition-all serialization/batch-size ids)))
+
 (defn- export-card-tests
   "The CardTests of the Cards with `card-ids` that `opts` select, exported a batch of Cards at a time."
   [card-ids opts]
   ;; `card-ids` holds targeted Cards before the export's filters, which can leave a Card out; its tests stay out too.
-  (eduction (comp (map #(select/select-ids :model/Card (assoc opts :ids (vec %))))
-                  (filter seq)
-                  (mapcat #(export-rows :model/CardTest (assoc opts :card-ids (vec %)))))
-            (partition-all serialization/batch-size card-ids)))
+  (eduction (mapcat #(export-rows :model/CardTest (assoc opts :card-ids (vec %))))
+            (selected-id-batches :model/Card card-ids opts)))
 
 (defn- used-fixture-ids
   "The primary keys of the TestFixtures that the saved tests an export takes depend on: the CardTests of the Cards with
   `card-ids` that `opts` select, and the SegmentTests that each of `segment-test-opts` selects."
   [card-ids segment-test-opts opts]
-  (let [card-tests    (eduction (comp (map #(select/select-ids :model/Card (assoc opts :ids (vec %))))
-                                      (filter seq)
-                                      (mapcat #(select/select-rows :model/CardTest (assoc opts :card-ids (vec %)))))
-                                (partition-all serialization/batch-size card-ids))
+  (let [card-tests    (eduction (mapcat #(select/select-rows :model/CardTest (assoc opts :card-ids (vec %))))
+                                (selected-id-batches :model/Card card-ids opts))
         segment-tests (eduction (mapcat #(select/select-rows :model/SegmentTest %)) segment-test-opts)]
     (into #{}
           (keep (fn [[[model id]]] (when (= :model/TestFixture model) id)))

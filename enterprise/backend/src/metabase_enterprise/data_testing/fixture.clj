@@ -1,14 +1,13 @@
 (ns metabase-enterprise.data-testing.fixture
-  "Test fixtures as tests use them. [[fixture-ids]] reads which fixtures a test's inputs name, [[resolve-inputs]]
-  replaces each such input with the fixture's columns and rows, and [[tests-naming]] finds the saved tests that name a
-  fixture. [[row->fixture]] and [[fixture->row]] convert a fixture to and from its form in the `test_fixture` table,
-  which keeps the fixture's rows in the column `fixture_rows`."
+  "Test fixtures as tests use them: an input names a fixture by entity id, and a run reads the fixture's rows in its
+  place."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
    [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase.models.interface :as mi]
@@ -49,13 +48,12 @@
   (let [ids (fixture-ids inputs)]
     (if (empty? ids)
       inputs
-      (let [stored  (data-testing.db/test-fixtures-by-entity-ids ids)
-            _       (when-not (every? mi/can-read? (t2/hydrate stored :can_read))
+      (let [_       (when-not (data-testing.permissions/may-read?)
                       (throw (data-testing.errors/ex
                               ::data-testing.errors/unreadable-fixture
                               (tru "This test names a test fixture, and you do not have permission to read test fixtures.")
                               {})))
-            by-id   (into {} (map (juxt :entity_id row->fixture)) stored)
+            by-id   (into {} (map (juxt :entity_id row->fixture)) (data-testing.db/test-fixtures-by-entity-ids ids))
             missing (remove by-id ids)]
         (when (seq missing)
           (throw (data-testing.errors/ex
@@ -84,9 +82,9 @@
   [entity-id :- :string]
   (->> test-types
        (mapcat (fn [test-type]
-                 (let [model (:model (data-testing.test-type/spec test-type))]
-                   (for [saved-test (t2/hydrate (filterv #(some #{entity-id} (fixture-ids (:inputs %)))
-                                                         (data-testing.db/saved-tests-with-inputs-containing model entity-id))
+                 (let [model      (:model (data-testing.test-type/spec test-type))
+                       candidates (data-testing.db/saved-tests-with-inputs-containing model entity-id)]
+                   (for [saved-test (t2/hydrate (filterv #(some #{entity-id} (fixture-ids (:inputs %))) candidates)
                                                 :can_read)]
                      {:test_type test-type
                       :id        (:id saved-test)

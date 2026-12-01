@@ -159,19 +159,24 @@
   entity id of an import. Every row carries exactly the declared columns."
   [:and (mut/required-keys (mut/dissoc ::test-fixture.update :id) [:name :columns :rows :creator_id]) rows-match])
 
+(def ^:private fixture-fields
+  "The fields of a saved test fixture that the app DB and serialization share, as `:map` entries. They are schema forms,
+  not schemas, so that `::lib.schema.id/user` resolves in the registry of the schema they go into."
+  [[:entity_id  :string]
+   [:name       ::lib.schema.common/non-blank-string]
+   [:columns    ::fixture-columns]
+   [:rows       ::fixture-row-list]
+   [:creator_id ::lib.schema.id/user]])
+
 (mr/def ::test-fixture
   "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
   the input that uses it does."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:entity_id  :string]
-   [:name       ::lib.schema.common/non-blank-string]
-   [:format     fixture-format]
-   [:columns    ::fixture-columns]
-   [:rows       ::fixture-row-list]
-   [:creator_id ::lib.schema.id/user]
-   [:created_at ms/TemporalInstant]
-   [:updated_at ms/TemporalInstant]])
+  (into [:map {:closed true}
+         [:id         ms/PositiveInt]
+         [:format     fixture-format]
+         [:created_at ms/TemporalInstant]
+         [:updated_at ms/TemporalInstant]]
+        fixture-fields))
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
@@ -182,14 +187,10 @@
 (mr/def ::external-test-fixture
   "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
   [:schema {:registry lib.schema.id/external-registry}
-   [:map {:closed true}
-    [:entity_id   :string]
-    [:name        ::lib.schema.common/non-blank-string]
-    [:format      [:enum :rows "rows"]]
-    [:columns     ::fixture-columns]
-    [:rows        ::fixture-row-list]
-    [:creator_id  ::lib.schema.id/user]
-    [:serdes/meta {:optional true} ::models.schema/external-meta]]])
+   (into [:map {:closed true}
+          [:format      [:enum :rows "rows"]]
+          [:serdes/meta {:optional true} ::models.schema/external-meta]]
+         fixture-fields)])
 
 (mr/def ::expectation.equals
   "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."

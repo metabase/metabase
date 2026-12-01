@@ -17,6 +17,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.malli :as mu]
    [metabase.util.yaml :as yaml]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
@@ -90,6 +91,34 @@
                       (t2/select-one :model/TestFixture :entity_id fixture-eid)))
               (is (= (fixture-inputs fixture-eid)
                      (t2/select-one-fn :inputs :model/CardTest :entity_id test-eid))))))))))
+
+(deftest import-refuses-a-fixture-whose-rows-lack-a-declared-column-test
+  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+    (ts/with-dbs [source-db dest-db control-db]
+      (let [eid    (ts/with-db source-db
+                     (let [creator (ts/create! :model/User :email "creator@example.com")
+                           fixture (ts/create! :model/TestFixture :name "orders" :creator_id (:id creator)
+                                               :columns fixture-columns :fixture_rows [{"ID" 1 "TOTAL" 9.99}])]
+                       (storage/store! (seq (into [] (extract/extract {:include-h2? true})))
+                                       (storage.files/file-writer dump-dir))
+                       (:entity_id fixture)))
+            file   (io/file dump-dir "data_test_fixtures" "orders.yaml")
+            ;; Production does not check `mu/defn` schemas, so the imports run with the checks off, as production runs them.
+            import! #(mu/disable-enforcement
+                      (mt/with-dynamic-fn-redefs [warehouses.serialization/assert-not-h2! (constantly nil)]
+                        (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir))))]
+        (testing "control: the exported file imports"
+          (ts/with-db control-db
+            (import!)
+            (is (t2/exists? :model/TestFixture :entity_id eid))))
+        (spit file (str/replace (slurp file) #"(?m)^\s*TOTAL: 9\.99\n" ""))
+        (testing "premise: the edited file's row lacks the declared column TOTAL"
+          (is (= [{:ID 1}] (:rows (yaml/parse-string (slurp file))))))
+        (testing "an import of a fixture whose row lacks a declared column is refused"
+          (ts/with-db dest-db
+            (is (some #(str/includes? (str (ex-message %)) "do not carry exactly its columns")
+                      (try (import!) nil (catch Exception e (take-while some? (iterate ex-cause e))))))
+            (is (not (t2/exists? :model/TestFixture :entity_id eid)))))))))
 
 (defn- exported-fixture-names
   "The names of the TestFixtures that an export of `opts` from the current app DB takes."

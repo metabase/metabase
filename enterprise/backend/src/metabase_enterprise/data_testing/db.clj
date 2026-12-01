@@ -81,19 +81,17 @@
 (mu/defn test-fixture-ids-named :- [:sequential ms/PositiveInt]
   "The ids of the TestFixtures named `fixture-name`."
   [fixture-name :- :string]
+  ;; `t2/select-pks-vec` returns nil, not [], when nothing matches.
   (vec (t2/select-pks-vec :model/TestFixture :name fixture-name)))
 
 (mu/defn test-fixtures-by-entity-ids :- [:sequential :map]
-  "The TestFixtures with `entity-ids`, as rows of the table."
-  [entity-ids :- [:sequential :string]]
-  (app-db/select-batched #(t2/select :model/TestFixture :entity_id [:in %]) entity-ids))
-
-(mu/defn test-fixture-ids-by-entity-id :- [:map-of :string ms/PositiveInt]
-  "The id of each TestFixture with one of `entity-ids`, by entity id."
-  [entity-ids :- [:sequential :string]]
-  (into {}
-        (map (juxt :entity_id :id))
-        (app-db/select-batched #(t2/select [:model/TestFixture :id :entity_id] :entity_id [:in %]) entity-ids)))
+  "The TestFixtures with `entity-ids`, as rows of the table: whole rows, or only the `columns` given."
+  ([entity-ids :- [:sequential :string]]
+   (test-fixtures-by-entity-ids entity-ids nil))
+  ([entity-ids :- [:sequential :string]
+    columns    :- [:maybe [:sequential :keyword]]]
+   (let [model (if columns (into [:model/TestFixture] columns) :model/TestFixture)]
+     (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))))
 
 (mu/defn synced-test-fixture-items :- [:sequential ::data-testing.schema/test-fixture.synced-item]
   "The TestFixtures with `ids`, as remote sync lists them."
@@ -226,8 +224,9 @@
                                                              [:id ms/PositiveInt]
                                                              [:name :string]
                                                              [:inputs ::data-testing.schema/inputs]]]
-  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more: `_` in `text` matches
-  any one character, and on an app DB whose collation ignores case, so does a letter in the other case."
+  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more: a `_` in `text` matches
+  any one character, and on an app DB whose collation ignores case, a letter also matches the same letter in the
+  other case."
   [model :- saved-test-model
    text  :- :string]
   ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.

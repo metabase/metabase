@@ -97,11 +97,14 @@
         entities))
 
 (defn saved-test-export-dependencies
-  "The TestFixtures that each of the saved tests `rows` names in its inputs, by primary key. A fixture this instance
-  lacks is none."
+  "The TestFixtures that each of the saved tests `rows` names in its inputs, by primary key. A fixture that this
+  instance lacks is left out, so it is no dependency."
   [rows]
-  (let [eid->id (data-testing.db/test-fixture-ids-by-entity-id
-                 (into [] (comp (mapcat (comp data-testing.fixture/fixture-ids :inputs)) (distinct)) rows))]
+  (let [eid->id (into {}
+                      (map (juxt :entity_id :id))
+                      (data-testing.db/test-fixtures-by-entity-ids
+                       (into [] (comp (mapcat (comp data-testing.fixture/fixture-ids :inputs)) (distinct)) rows)
+                       [:id :entity_id]))]
     (mapv (fn [{:keys [inputs]}]
             (into #{}
                   (keep #(some->> (get eid->id %) (vector :model/TestFixture)))
