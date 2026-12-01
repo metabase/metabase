@@ -88,7 +88,11 @@ describe("EntityIdFooter", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(getToggle()).toHaveAttribute("aria-expanded", "true");
-    expect(await screen.findAllByRole("term")).toHaveLength(ITEMS.length);
+    const terms = await screen.findAllByRole("term");
+    expect(terms).toHaveLength(ITEMS.length);
+    const contentId = getToggle().getAttribute("aria-controls");
+    expect(contentId).toBeTruthy();
+    expect(document.getElementById(contentId ?? "")).toContainElement(terms[0]);
   });
 
   it("collapses again on a second click", async () => {
