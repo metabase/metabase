@@ -431,11 +431,11 @@
        flatten))
 
 (def ^:private aggregation->driver-feature
-  (into {} (map (juxt :short :driver-feature)) lib.schema.aggregation/aggregation-operators))
+  (u/index-by :short :driver-feature lib.schema.aggregation/aggregation-operators))
 
 (mu/defn- metric-template-supported? :- :boolean
   "Whether the database supports the aggregation of `metric-template`."
-  [database                                 :- (ms/InstanceOf :model/Database)
+  [database                                  :- (ms/InstanceOf :model/Database)
    {[ag-type] :metric, :as _metric-template} :- ::ads/normalized-metric-template]
   (if-let [feature (aggregation->driver-feature (keyword ag-type))]
     (driver.u/supports? (:engine database) feature database)
