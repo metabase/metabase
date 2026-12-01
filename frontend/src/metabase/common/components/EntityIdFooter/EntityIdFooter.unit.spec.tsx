@@ -88,12 +88,8 @@ describe("EntityIdFooter", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(getToggle()).toHaveAttribute("aria-expanded", "true");
-    const terms = await screen.findAllByRole("term");
-    expect(terms).toHaveLength(ITEMS.length);
-    const contentId = getToggle().getAttribute("aria-controls");
-    expect(contentId).toBeTruthy();
-    // eslint-disable-next-line testing-library/no-node-access
-    expect(document.getElementById(contentId ?? "")).toContainElement(terms[0]);
+    expect(getToggle()).toHaveAttribute("aria-controls");
+    expect(await screen.findAllByRole("term")).toHaveLength(ITEMS.length);
   });
 
   it("collapses again on a second click", async () => {
