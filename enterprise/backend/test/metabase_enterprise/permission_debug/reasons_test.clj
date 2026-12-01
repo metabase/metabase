@@ -212,7 +212,17 @@
         (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) outer-id))))))
     (testing "a question on the audit database, which takes access to the analytics collection too"
       (with-redefs [audit/audit-db-id (mt/id)]
-        (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))))
+        (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))
+    (testing "a SQL question that can't be prepared without a parameter value still lists its tables"
+      (mt/with-temp [:model/Card {sql-card-id :id}
+                     {:dataset_query (mt/native-query
+                                      {:query         "SELECT * FROM VENUES WHERE NAME = {{name}}"
+                                       :template-tags {"name" {:id "name" :name "name" :display-name "Name"
+                                                               :type :text :required true}}})}]
+        (let [result (debug :card/query (mt/user->id :rasta) sql-card-id)]
+          (is (= "undecided" (:decision result)))
+          (is (= [sql-card-id] (map :card-id (-> result :reasons :sql-cards))))
+          (is (some? (table-entry result "Venues"))))))))
 
 (deftest query-builder-question-with-a-sql-security-rule-is-not-a-sql-question-test
   (mt/with-no-data-perms-for-all-users!
