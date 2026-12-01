@@ -12,8 +12,8 @@
 //
 // LIMITATION — full-suite fallback. hawk ties most failures to a test var and
 // writes them as a `<testcase>` carrying the namespace as `classname`. A
-// var-less error (a fixture or namespace-load failure) goes to
-// `mb_hawk_var_less_errors.xml` with no `classname`, so it parses namespace-less
+// var-less error (a fixture that throws) goes to a `mb_hawk_fixture_errors.*.xml`
+// or `mb_hawk_errors_outside_tests.xml` file with no `classname`, so it parses namespace-less
 // and there is no `ns/var` to name it by. A confident, narrow rerun is therefore
 // only possible when every failure is attributable to a var.
 // This collector therefore writes the selector file ONLY when it found at least

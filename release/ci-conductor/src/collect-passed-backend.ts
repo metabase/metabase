@@ -16,9 +16,10 @@
 // previous attempt's file first; its names are kept, because the rerun skipped
 // those tests and its own JUnit doesn't mention them.
 //
-// A failure that can't be tied to a var (a fixture or namespace-load error, in
-// `mb_hawk_var_less_errors.xml`) removes the file, so the rerun runs the full
-// suite. Keeping the passes would skip that namespace's tests, and with them
+// A failure that can't be tied to a var (a fixture error, in hawk's
+// `mb_hawk_fixture_errors.<namespace>.xml`) removes the file, so the rerun runs
+// the full suite. Hawk writes a namespace's fixture errors before its results,
+// so a namespace that finished before the stop has them on disk too. Keeping the passes would skip that namespace's tests, and with them
 // the fixture that failed.
 //
 // Run directly with bun (no build step):  bun src/collect-passed-backend.ts
