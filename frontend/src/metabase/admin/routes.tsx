@@ -1,4 +1,3 @@
-import type { Store } from "@reduxjs/toolkit";
 import { type ComponentProps, Fragment, createElement } from "react";
 
 import { EditUserModal } from "metabase/admin/people/containers/EditUserModal";
@@ -8,6 +7,7 @@ import { UserPasswordResetModal } from "metabase/admin/people/containers/UserPas
 import { UserSuccessModal } from "metabase/admin/people/containers/UserSuccessModal";
 import { getRoutes as getAdminPermissionsRoutes } from "metabase/admin/permissions/routes";
 import { modalRoute } from "metabase/common/components/ModalRoute";
+import { useHasTokenFeature } from "metabase/common/hooks";
 import {
   PLUGIN_ADMIN_USER_MENU_ROUTES,
   PLUGIN_AI_CONTROLS,
@@ -19,7 +19,6 @@ import {
   PLUGIN_WRITABLE_CONNECTION,
   PerformanceTabId,
 } from "metabase/plugins";
-import type { State } from "metabase/redux/store";
 import { Route, type RouteComponent, redirect } from "metabase/router";
 
 import type { MetabotAdminLayout } from "./ai/MetabotAdminLayout";
@@ -126,18 +125,36 @@ const modelPersistence = () =>
     Component: ModelPersistenceConfiguration,
   }));
 
+type MetabotLayoutProps = ComponentProps<typeof MetabotAdminLayout>;
+
 // `route.lazy` supplies a component and no props, so the four routes that
-// share this layout bind theirs here.
+// share this layout bind theirs here. A hook rather than the props themselves,
+// so props that follow a feature are read when the layout renders and change
+// with it.
 const metabotLayout =
-  (props: ComponentProps<typeof MetabotAdminLayout> = {}) =>
+  (useLayoutProps: () => MetabotLayoutProps = () => ({})) =>
   () =>
     import(/* webpackChunkName: "admin" */ "./ai/MetabotAdminLayout").then(
       ({ MetabotAdminLayout }) => ({
         Component: function MetabotAdminLayoutRoute() {
-          return <MetabotAdminLayout {...props} />;
+          return <MetabotAdminLayout {...useLayoutProps()} />;
         },
       }),
     );
+
+const fullWidthLayoutProps = (): MetabotLayoutProps => ({
+  fullWidth: true,
+  innerContentProps: { fullWidth: true, fullHeight: true },
+});
+
+/** The AI controls pages take the full width only for their upsell pages. */
+function useAiControlsLayoutProps(): MetabotLayoutProps {
+  const fullWidth = !useHasTokenFeature("ai_controls");
+  return {
+    fullWidth,
+    innerContentProps: { fullWidth, fullHeight: fullWidth },
+  };
+}
 
 const aiSettings = () =>
   import(/* webpackChunkName: "admin" */ "./ai/AISettingsPage").then(
@@ -164,7 +181,6 @@ const help = () =>
   );
 
 export const getRoutes = (
-  store: Store<State>,
   CanAccessSettings: RouteComponent,
   IsAdmin: RouteComponent,
 ) => {
@@ -344,7 +360,7 @@ export const getRoutes = (
           path="settings"
           element={createElement(createAdminRouteGuard("settings"))}
         >
-          {getSettingsRoutes(store)}
+          {getSettingsRoutes()}
         </Route>
         {/* PERMISSIONS */}
         <Route path="permissions" element={<IsAdmin />}>
@@ -380,59 +396,41 @@ export const getRoutes = (
           </Route>
           <Route
             key="mcp-authorizations-layout"
-            lazy={metabotLayout({
-              fullWidth: true,
-              innerContentProps: { fullWidth: true, fullHeight: true },
-            })}
+            lazy={metabotLayout(fullWidthLayoutProps)}
           >
             <Route path="mcp/authorizations" lazy={oauthAuthorizations} />
           </Route>
           <Route
             key="mcp-tools-access-layout"
-            lazy={metabotLayout({
-              fullWidth: true,
-              innerContentProps: { fullWidth: true, fullHeight: true },
-            })}
+            lazy={metabotLayout(fullWidthLayoutProps)}
           >
             {PLUGIN_AI_CONTROLS.getMcpToolsAccessRoutes()}
           </Route>
-          <Route
-            key="layout"
-            lazy={metabotLayout({
-              fullWidth: !PLUGIN_AI_CONTROLS.isEnabled,
-              innerContentProps: {
-                fullWidth: !PLUGIN_AI_CONTROLS.isEnabled,
-                fullHeight: !PLUGIN_AI_CONTROLS.isEnabled,
-              },
-            })}
-          >
+          <Route key="layout" lazy={metabotLayout(useAiControlsLayoutProps)}>
             {PLUGIN_AI_CONTROLS.getAiControlsRoutes()}
           </Route>
         </Route>
 
-        {PLUGIN_SECURITY_CENTER.isEnabled && (
-          <Route element={<IsAdmin />}>
+        <Route element={<IsAdmin />}>
+          <Route
+            path="security-center"
+            lazy={PLUGIN_SECURITY_CENTER.securityCenterPage}
+          >
+            <Route index element={redirect("advisories")} />
             <Route
-              path="security-center"
-              lazy={PLUGIN_SECURITY_CENTER.securityCenterPage}
-            >
-              <Route index element={redirect("advisories")} />
-              <Route
-                path="advisories"
-                lazy={PLUGIN_SECURITY_CENTER.securityCenterAdvisoriesPage}
-              />
-              <Route
-                path="health-checks"
-                lazy={PLUGIN_SECURITY_CENTER.securityCenterHealthChecksPage}
-              />
-            </Route>
+              path="advisories"
+              lazy={PLUGIN_SECURITY_CENTER.securityCenterAdvisoriesPage}
+            />
+            <Route
+              path="health-checks"
+              lazy={PLUGIN_SECURITY_CENTER.securityCenterHealthChecksPage}
+            />
           </Route>
-        )}
+        </Route>
 
         <Route element={createElement(createAdminRouteGuard("help"))}>
           <Route path="help" lazy={help}>
-            {PLUGIN_SUPPORT.isEnabled &&
-              modalRoute("grant-access", PLUGIN_SUPPORT.GrantAccessModal)}
+            {modalRoute("grant-access", PLUGIN_SUPPORT.GrantAccessModal)}
           </Route>
         </Route>
       </Route>

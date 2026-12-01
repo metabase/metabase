@@ -20,16 +20,14 @@ import {
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
-import { getPythonTransformsRoutes, getPythonUpsellRoutes } from "./routes";
+import { getPythonTransformsRoutes } from "./routes";
 
 describe("python transform routes", () => {
   it("resolves every page", async () => {
-    const loaders = [
-      ...lazyLoaders(getPythonTransformsRoutes()),
-      ...lazyLoaders(getPythonUpsellRoutes()),
-    ];
+    const loaders = lazyLoaders(getPythonTransformsRoutes());
 
-    expect(loaders).toHaveLength(3);
+    // Three gated routes, each carrying its on and off page.
+    expect(loaders).toHaveLength(6);
 
     for (const load of loaders) {
       expect((await load()).Component).toBeDefined();

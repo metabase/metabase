@@ -1,7 +1,7 @@
 import type { ComponentType, Context, ReactNode } from "react";
 import { createContext } from "react";
 
-import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
+import { PluginPlaceholderTab } from "metabase/plugins/components/PluginPlaceholder";
 import type { GetDependencyGraphRequest } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
@@ -14,7 +14,7 @@ export type DependencyGraphPageContextType = {
 
 type DependenciesPlugin = {
   isEnabled: boolean;
-  getDataStudioDependencyRoutes: () => ReactNode;
+  getDataStudioDependencyRoutes?: () => ReactNode;
   DependencyGraphPage: ComponentType;
   DependencyGraphPageContext: Context<DependencyGraphPageContextType>;
   useGetDependenciesCount: (args: GetDependencyGraphRequest) => {
@@ -25,8 +25,7 @@ type DependenciesPlugin = {
 
 const getDefaultPluginDependencies = (): DependenciesPlugin => ({
   isEnabled: false,
-  getDataStudioDependencyRoutes: () => null,
-  DependencyGraphPage: PluginPlaceholder,
+  DependencyGraphPage: PluginPlaceholderTab,
   DependencyGraphPageContext: createContext({}),
   useGetDependenciesCount: () => ({
     dependenciesCount: 0,

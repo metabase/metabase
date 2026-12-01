@@ -8,7 +8,7 @@ import { definePluginSlot } from "../slot";
 export type DataAppsPlugin = {
   isEnabled: boolean;
   getRoutes: () => ReactNode | null;
-  getDataStudioRoutes: (IsAdmin: ComponentType) => ReactNode | null;
+  getDataStudioRoutes?: (IsAdmin: ComponentType) => ReactNode | null;
   EmbedDataAppPicker: ComponentType<{
     value: string | null;
     onChange: (path: string) => void;
@@ -28,7 +28,6 @@ export type DataAppsPlugin = {
 const getDefaultPluginDataApps = (): DataAppsPlugin => ({
   isEnabled: false,
   getRoutes: () => null,
-  getDataStudioRoutes: () => null,
   MainNavbarSection: PluginPlaceholder,
   EmbedDataAppPicker: PluginPlaceholder,
   useDataApps: () => ({ data: undefined, isLoading: false }),

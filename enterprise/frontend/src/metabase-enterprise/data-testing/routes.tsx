@@ -1,4 +1,5 @@
 import { Route } from "metabase/router";
+import { featureGate } from "metabase-enterprise/settings/feature-gated-route";
 
 const testListPage = () =>
   import(
@@ -21,12 +22,17 @@ const testRunsPage = () =>
     Component: TransformTestRunsPage,
   }));
 
+const gated = featureGate("transforms-testing");
+
 export function getTransformTestRoutes() {
   return (
     <>
-      <Route path=":transformId/tests" lazy={testListPage} />
-      <Route path=":transformId/tests/:testId" lazy={testOverviewPage} />
-      <Route path=":transformId/tests/:testId/runs" lazy={testRunsPage} />
+      <Route path=":transformId/tests" lazy={gated(testListPage)} />
+      <Route path=":transformId/tests/:testId" lazy={gated(testOverviewPage)} />
+      <Route
+        path=":transformId/tests/:testId/runs"
+        lazy={gated(testRunsPage)}
+      />
     </>
   );
 }

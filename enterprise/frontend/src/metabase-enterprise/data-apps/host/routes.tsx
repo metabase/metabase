@@ -1,5 +1,9 @@
 import { Outlet, Route, registerPagePrefetch } from "metabase/router";
 import * as Urls from "metabase/urls";
+import {
+  featureGate,
+  featureGatedRoute,
+} from "metabase-enterprise/settings/feature-gated-route";
 
 const dataAppLayout = () =>
   import(
@@ -39,15 +43,21 @@ export function registerDataAppsPagePrefetch(): void {
  * Path can't be `/app/:slug` because the server reserves `/app/*` for static
  * asset serving.
  */
+/** The host view follows the feature its layout is gated on. */
+const gated = featureGate("data-apps");
+
 export function getRoutes() {
   return (
-    <Route path={`${Urls.DATA_APP_URL_SEGMENT}/:slug`} lazy={dataAppLayout}>
-      <Route index lazy={dataAppView} />
+    <Route
+      path={`${Urls.DATA_APP_URL_SEGMENT}/:slug`}
+      lazy={featureGatedRoute("data-apps", dataAppLayout)}
+    >
+      <Route index lazy={gated(dataAppView)} />
       {/* Sub-paths under /apps/:slug are owned by the iframe's router.
           Same component — `DataAppView` just keeps the iframe mounted; the URL
           change is mirrored back from inside the iframe via
           `history.replaceState`. */}
-      <Route path="*" lazy={dataAppView} />
+      <Route path="*" lazy={gated(dataAppView)} />
     </Route>
   );
 }

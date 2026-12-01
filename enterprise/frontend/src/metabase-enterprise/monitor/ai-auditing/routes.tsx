@@ -1,6 +1,15 @@
-import { PLUGIN_DATA_APPS } from "metabase/plugins";
-import { Route, redirect, registerPagePrefetch } from "metabase/router";
+import {
+  notFoundRoute,
+  outletRoute,
+  redirectRoute,
+} from "metabase/plugins/components/PluginPlaceholder";
+import { Outlet, Route, redirect, registerPagePrefetch } from "metabase/router";
 import * as Urls from "metabase/urls";
+import {
+  featureGate,
+  featureGatedComponent,
+  featureGatedRoute,
+} from "metabase-enterprise/settings/feature-gated-route";
 
 import {
   McpAnalyticsAvailabilityLayout,
@@ -129,14 +138,21 @@ function registerDataAppsAnalyticsPagePrefetch() {
   registerPagePrefetch(Urls.monitorAiAuditingDataApps(), dataAppsAnalyticsPage);
 }
 
+/**
+ * The MCP and CLI pages follow `audit_app` themselves, not only through the
+ * section wrapper: the router resolves the `lazy` of every matched route, so
+ * an ungated page would download under the not-found page.
+ */
+const gatedOnAuditApp = featureGate("audit_app");
+
 function getMcpAnalyticsRoutes() {
   return (
     <Route element={<McpAnalyticsAvailabilityLayout />}>
       <Route path="mcp">
         <Route index element={redirect("usage")} />
-        <Route lazy={mcpAnalyticsSectionLayout}>
-          <Route path="usage" lazy={mcpUsagePage} />
-          <Route path="events" lazy={mcpEventsPage} />
+        <Route lazy={gatedOnAuditApp(mcpAnalyticsSectionLayout)}>
+          <Route path="usage" lazy={gatedOnAuditApp(mcpUsagePage)} />
+          <Route path="events" lazy={gatedOnAuditApp(mcpEventsPage)} />
         </Route>
       </Route>
     </Route>
@@ -147,48 +163,62 @@ function getCliAnalyticsRoutes() {
   return (
     <Route path="cli">
       <Route index element={redirect("usage")} />
-      <Route lazy={cliAnalyticsSectionLayout}>
-        <Route path="usage" lazy={cliUsagePage} />
-        <Route path="calls" lazy={cliCallsPage} />
+      <Route lazy={gatedOnAuditApp(cliAnalyticsSectionLayout)}>
+        <Route path="usage" lazy={gatedOnAuditApp(cliUsagePage)} />
+        <Route path="calls" lazy={gatedOnAuditApp(cliCallsPage)} />
       </Route>
     </Route>
   );
 }
 
-function getDataAppsAnalyticsRoutes() {
-  if (!PLUGIN_DATA_APPS.isEnabled) {
-    return null;
-  }
-  return <Route path="data-apps" lazy={dataAppsAnalyticsPage} />;
-}
+const GatedMetabotAnalyticsAvailabilityLayout = featureGatedComponent(
+  "ai_controls",
+  MetabotAnalyticsAvailabilityLayout,
+  Outlet,
+);
 
+const gatedOnAiControls = featureGate(
+  "ai_controls",
+  metabotAnalyticsUpsellPage,
+);
+
+/**
+ * The union of the licensed tree and the upsell tree, mounted on every
+ * instance. `ai_controls` picks the page per leaf, and the pathless wrapper
+ * holds the whole section to what an unknown URL gets when `audit_app` is
+ * absent, which is when nothing here used to mount at all.
+ */
 export function getAiAuditingRoutes() {
   return (
-    <>
+    <Route lazy={featureGatedRoute("audit_app", outletRoute)}>
       <Route index element={redirect("usage")} />
-      <Route element={<MetabotAnalyticsAvailabilityLayout />}>
+      <Route element={<GatedMetabotAnalyticsAvailabilityLayout />}>
         <Route path="usage">
-          <Route index element={redirect("conversations")} />
-          <Route path=":metric" lazy={conversationStatsPage} />
+          <Route
+            index
+            lazy={gatedOnAiControls(redirectRoute("conversations"))}
+          />
+          <Route
+            path=":metric"
+            lazy={gatedOnAiControls(conversationStatsPage)}
+          />
+          <Route path="*" lazy={gatedOnAiControls(notFoundRoute)} />
         </Route>
-        <Route path="conversations" lazy={conversationsPage} />
-        <Route path="conversations/:convoId" lazy={conversationDetailPage} />
+        <Route
+          path="conversations"
+          lazy={featureGatedRoute("ai_controls", conversationsPage)}
+        />
+        <Route
+          path="conversations/:convoId"
+          lazy={featureGatedRoute("ai_controls", conversationDetailPage)}
+        />
       </Route>
       {getMcpAnalyticsRoutes()}
       {getCliAnalyticsRoutes()}
-      {getDataAppsAnalyticsRoutes()}
-    </>
-  );
-}
-
-export function getAiAuditingUpsellRoutes() {
-  return (
-    <>
-      <Route index element={redirect("usage")} />
-      <Route path="usage/*" lazy={metabotAnalyticsUpsellPage} />
-      {getMcpAnalyticsRoutes()}
-      {getCliAnalyticsRoutes()}
-      {getDataAppsAnalyticsRoutes()}
-    </>
+      <Route
+        path="data-apps"
+        lazy={featureGatedRoute("data-apps", dataAppsAnalyticsPage)}
+      />
+    </Route>
   );
 }

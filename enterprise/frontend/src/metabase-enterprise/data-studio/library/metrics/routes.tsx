@@ -1,5 +1,6 @@
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
+import { featureGate } from "metabase-enterprise/settings/feature-gated-route";
 
 /**
  * The Data Studio Library metric pages, in the `metrics` chunk.
@@ -65,20 +66,21 @@ const metricHistoryPage = () =>
     Component: DataStudioMetricHistoryPage,
   }));
 
+/** Each page follows the feature its section is gated on. */
+const gated = featureGate("library");
+
 export function getDataStudioMetricRoutes() {
   return (
     <Route path="metrics">
-      <Route path="new" lazy={newMetricPage} />
-      <Route path=":cardId" lazy={metricAboutPage} />
-      <Route path=":cardId/overview" lazy={metricOverviewPage} />
-      <Route path=":cardId/dimensions" lazy={metricDimensionsPage} />
-      <Route path=":cardId/query" lazy={metricQueryPage} />
-      {PLUGIN_DEPENDENCIES.isEnabled && (
-        <Route path=":cardId/dependencies" lazy={metricDependenciesPage}>
-          <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
-        </Route>
-      )}
-      <Route path=":cardId/history" lazy={metricHistoryPage} />
+      <Route path="new" lazy={gated(newMetricPage)} />
+      <Route path=":cardId" lazy={gated(metricAboutPage)} />
+      <Route path=":cardId/overview" lazy={gated(metricOverviewPage)} />
+      <Route path=":cardId/dimensions" lazy={gated(metricDimensionsPage)} />
+      <Route path=":cardId/query" lazy={gated(metricQueryPage)} />
+      <Route path=":cardId/dependencies" lazy={gated(metricDependenciesPage)}>
+        <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
+      </Route>
+      <Route path=":cardId/history" lazy={gated(metricHistoryPage)} />
     </Route>
   );
 }

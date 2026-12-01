@@ -233,7 +233,7 @@ export const setup = async ({
     setupTokenStatusEndpoint({ valid: hasTokenFeatures });
   }
 
-  const { wrapper, store, router } = getTestStoreAndWrapper({
+  const { wrapper, router } = getTestStoreAndWrapper({
     storeInitialState: initialState,
     withRouter: true,
     initialRoute: withAdminApp ? "/" : `/admin/settings${initialRoute}`,
@@ -244,10 +244,10 @@ export const setup = async ({
       {withAdminApp ? (
         <>
           <Route path="/" element={<AppSwitcher />} />
-          {getAdminRoutes(store, CanAccessSettings, IsAdmin)}
+          {getAdminRoutes(CanAccessSettings, IsAdmin)}
         </>
       ) : (
-        <Route path="admin/settings">{getSettingsRoutes(store)}</Route>
+        <Route path="admin/settings">{getSettingsRoutes()}</Route>
       )}
       <Route
         path="unauthorized"

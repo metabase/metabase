@@ -35,8 +35,7 @@ type AuditPlugin = {
   InsightsMenuItem: ComponentType<InsightsMenuItemProps>;
   AnalyticsExportStatus: ComponentType;
   CollectionExportAnalytics: ComponentType;
-  isAiAuditingEnabled: boolean;
-  getAiAuditingRoutes: () => ReactNode;
+  getAiAuditingRoutes?: () => ReactNode;
 };
 
 const getDefaultPluginAudit = (): AuditPlugin => ({
@@ -46,8 +45,6 @@ const getDefaultPluginAudit = (): AuditPlugin => ({
   InsightsMenuItem: PluginPlaceholder,
   AnalyticsExportStatus: PluginPlaceholder,
   CollectionExportAnalytics: PluginPlaceholder,
-  isAiAuditingEnabled: false,
-  getAiAuditingRoutes: () => null,
 });
 
 export const PLUGIN_AUDIT = definePluginSlot(getDefaultPluginAudit);
