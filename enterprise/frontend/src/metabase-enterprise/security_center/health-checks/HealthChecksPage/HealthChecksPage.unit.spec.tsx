@@ -10,6 +10,7 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -126,6 +127,7 @@ const showDetails = async (checkId: HealthCheckId) => {
 
 describe("HealthChecksPage", () => {
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -515,6 +517,7 @@ describe("HealthChecksPage", () => {
   });
 
   it("shows the background refresh running and picks up its result", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
     setupRecheckHealthChecksEndpoint([FAILING_CHECK], { refreshing: true });
     await setup({ checks: [FAILING_CHECK] });
 
@@ -530,13 +533,10 @@ describe("HealthChecksPage", () => {
     expect(screen.getByText("0 of 1 health checks pass")).toBeInTheDocument();
 
     setupHealthChecksEndpoint([PASSING_CHECK]);
+    act(() => jest.advanceTimersByTime(REFRESH_POLLING_INTERVAL_MS));
 
     expect(
-      await screen.findByText(
-        "All health checks pass",
-        {},
-        { timeout: REFRESH_POLLING_INTERVAL_MS * 2 },
-      ),
+      await screen.findByText("All health checks pass"),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "sync icon Refresh" }),
