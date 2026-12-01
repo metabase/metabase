@@ -27,7 +27,7 @@ export function WorkspaceDatabaseSection({
   const [error, setError] = useState<string | null>(null);
 
   const availability = settingsAvailable?.[WORKSPACES_SETTING];
-  if (availability === undefined) {
+  if (database.is_attached_dwh || availability === undefined) {
     return null;
   }
 
