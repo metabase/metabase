@@ -273,6 +273,25 @@
                         (t2/select-one :model/TaskHistory
                                        :task "unpersist-tables"
                                        {:order-by [[:id :desc]]}))))))))
+(deftest model-moved-to-other-database-is-unpersisted-test
+  (mt/with-model-cleanup [:model/TaskHistory]
+    (mt/with-temp [:model/Database      old-db    {:settings {:persist-models-enabled true}}
+                   :model/Database      new-db    {:settings {:persist-models-enabled true}}
+                   :model/Card          moved     {:type :model :database_id (u/the-id new-db)}
+                   :model/PersistedInfo persisted {:card_id (u/the-id moved) :database_id (u/the-id old-db)}]
+      (testing "refreshing the old Database skips model now in another Database"
+        (let [card-ids       (atom #{})
+              test-refresher (reify task.persist-refresh/Refresher
+                               (refresh! [_ _database _definition card]
+                                 (swap! card-ids conj (:id card))
+                                 {:state :success})
+                               (unpersist! [_ _database _persisted-info]))]
+          (#'task.persist-refresh/refresh-tables! (u/the-id old-db) test-refresher nil)
+          (is (= #{} @card-ids))))
+      (testing "PersistedInfo of model now in another Database is deletable"
+        (is (contains? (into #{} (map :id) (#'task.persist-refresh/deletable-models))
+                       (u/the-id persisted)))))))
+
 (defn- job-context ^JobExecutionContext [job-data]
   (reify JobExecutionContext
     (getMergedJobDataMap [_] (JobDataMap. ^java.util.Map job-data))

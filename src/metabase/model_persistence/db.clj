@@ -52,7 +52,8 @@
 
 (mu/defn deletable-prunable-persisted-infos
   "The PersistedInfos in one of `states` for over an hour, or attached to an archived question, or whose
-  Card has been deleted — the records [[metabase.model-persistence.task.persist-refresh]] may unpersist."
+  Card has been deleted or moved to another Database — the records [[metabase.model-persistence.task.persist-refresh]]
+  may unpersist."
   [states :- [:set :string]]
   (let [hsql {:select    [:p.*]
               :from      [[(t2/table-name :model/PersistedInfo) :p]]
@@ -66,6 +67,7 @@
                            [:< :state_change_at [:date-add [:now] -1 :hour]]]
                           [:= :c.type "question"]
                           [:= :c.archived true]
+                          [:not= :c.database_id :p.database_id]
                           ;; card_id is set to null when the corresponding card is deleted
                           [:= :p.card_id nil]]}]
     (tracing/with-span :tasks "task.persist.find-deletable" {:db/statement (tracing/best-effort-sanitize-sql hsql)}
@@ -73,7 +75,7 @@
 
 (mu/defn refreshable-persisted-infos
   "The PersistedInfos of the Database with `database-id` in one of `states` whose Card is an unarchived
-  model, plus the Card's `:type`, `:archived`, and `:name`."
+  model of that Database, plus the Card's `:type`, `:archived`, and `:name`."
   [database-id :- ::lib.schema.id/database
    states      :- [:set :string]]
   (let [hsql {:select    [:p.* :c.type :c.archived :c.name]
@@ -81,6 +83,7 @@
               :left-join [[(t2/table-name :model/Card) :c] [:= :c.id :p.card_id]]
               :where     [:and
                           [:= :p.database_id database-id]
+                          [:= :c.database_id :p.database_id]
                           [:in :p.state states]
                           [:= :c.archived false]
                           [:= :c.type "model"]]}]
