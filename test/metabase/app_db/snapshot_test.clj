@@ -18,7 +18,6 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [clojure.walk :as walk]
-   [java-time.api :as t]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
@@ -452,11 +451,13 @@
   (testing "a Postgres test app DB loaded from the snapshot accepts query executions dated next month"
     (mt/test-driver :postgres
       (impl/with-temp-empty-app-db [conn :postgres]
-        (#'initialize.db/load-snapshot-if-empty!)
+        ;; a date past every snapshot's partitions, so only the partitions created after the load can hold the row
+        (mt/with-clock #t "2099-07-15T12:00Z[UTC]"
+          (#'initialize.db/load-snapshot-if-empty!))
         (is (=? [{:id pos-int?}]
                 (jdbc/insert! {:connection conn} :query_execution
                               {:hash         (.getBytes "hash")
-                               :started_at   (t/adjust (t/local-date) :first-day-of-next-month)
+                               :started_at   #t "2099-08-01"
                                :running_time 1
                                :result_rows  0
                                :native       false
