@@ -76,9 +76,9 @@
 
   Only query actions can be tested, on a database with actions enabled. A run sends the action's SQL to the database
   as written, with the test's tables in place of the tables it names. An `equals` expectation is refused: an action
-  has no output to compare. An action whose SQL is, or holds, a statement that the SQL parser keeps as text and lists
-  no table for, such as `CALL` or MySQL's `REPLACE INTO`, is refused: the test cannot find the tables that such a
-  statement names."
+  has no output to compare. A test is refused when the action's SQL, or the SQL of an expectation, is or holds a
+  statement that the SQL parser keeps as text and lists no table for, such as `CALL` or MySQL's `REPLACE INTO`: the
+  test cannot find the tables that such a statement names."
   [_route-params
    _query-params
    {:keys [action_id] :as body} :- ::create-request]

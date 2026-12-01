@@ -237,7 +237,34 @@
                         :inputs       []
                         :expectations [{:type "empty" :name "nothing" :sql "SELECT 1 AS x WHERE 1 = 0"}]})))
       (testing "a test of an action whose SQL holds such a statement after an UPDATE"
-        (check! (str (data-testing.test-util/renames-category-sql "categories" "\n" "") ";\n" call) body)))))
+        (check! (str (data-testing.test-util/renames-category-sql "categories" "\n" "") ";\n" call) body))
+      (testing "a test of an action whose SQL is an UPDATE, with an expectation whose SQL"
+        (do-with-action!
+         nil (fn [action-id]
+               (let [expectation-call "CALL data_test_no_such_procedure()"
+                     refusal          {:error-code "action-test.unreadable-statement"
+                                       :statements ["CALL"]
+                                       :message    (data-testing.test-util/unreadable-statement-message
+                                                    "expectation \"1 is Wood Shop and 2 is Food\"" "CALL")}]
+                 (testing "is a SELECT: control, the test is saved and runs"
+                   (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
+                     (try
+                       (is (=? {:status "passed"}
+                               (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" test-id "/run"))))
+                       (finally
+                         (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)
+                         (t2/delete! :model/ActionTest :id test-id)))))
+                 (doseq [[form sql-fn] {"is such a statement"                   (constantly expectation-call)
+                                        "holds such a statement after a SELECT" #(str % "; " expectation-call)}]
+                   (testing form
+                     (let [test-body (update-in (body action-id) [:expectations 0 :sql] sql-fn)]
+                       (testing "is refused when it is saved, and the refusal names the expectation"
+                         (is (=? refusal (mt/user-http-request :crowberto :post 400 "ee/action-test" test-body)))
+                         (is (not (t2/exists? :model/ActionTest :action_id action-id))))
+                       (testing "is refused when it is run"
+                         (mt/with-temp [:model/ActionTest {test-id :id} test-body]
+                           (is (=? refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run"))))
+                           (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id)))))))))))))))
 
 (deftest an-expectation-of-an-action-test-reads-only-the-tables-the-test-stands-in-for-test
   (mt/with-premium-features #{:transforms-testing}

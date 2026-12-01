@@ -125,7 +125,23 @@
         ;; The procedure does not exist: where the statement reaches the database, the run fails there.
         (is (=? {:error-type ::data-testing.errors/unreadable-statement
                  :statements ["CALL"]}
-                (run-refusal-of-sql! "CALL data_test_no_such_procedure({{id}}[[, {{name}}]])" :statements)))))))
+                (run-refusal-of-sql! "CALL data_test_no_such_procedure({{id}}[[, {{name}}]])" :statements))))
+      (testing "an expectation whose SQL is, or holds, a CALL is refused, and the refusal names the expectation"
+        (mt/with-actions [_                   {:type          :model
+                                               :dataset_query (data-testing.test-util/table-query :categories)}
+                          {:keys [action-id]} {}]
+          (let [{:keys [sql] :as renamed} (data-testing.test-util/categories-named "Wood Shop" "Food")
+                call                      "CALL data_test_no_such_procedure()"]
+            (doseq [expectation-sql [call (str sql "; " call)]]
+              (testing expectation-sql
+                (is (= {:error-type  ::data-testing.errors/unreadable-statement
+                        :statements  ["CALL"]
+                        :expectation "calls"
+                        :message     (data-testing.test-util/unreadable-statement-message "expectation \"calls\"" "CALL")}
+                       (data-testing.test-util/refusal
+                        #(run-action-test! action-id {"id" 1 "name" "Wood"}
+                                           [renamed {:type "empty" :name "calls" :sql expectation-sql}])
+                        :statements :expectation)))))))))))
 
 (defn- categories-input-with
   "The categories input with only the columns named `column-names`, its format a keyword as a decoded test has it."
