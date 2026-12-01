@@ -1,6 +1,6 @@
 import { type MouseEvent, useState } from "react";
 
-import { Link } from "metabase/router";
+import { Link, useInRouterContext } from "metabase/router";
 import { Menu } from "metabase/ui";
 import { hasModifierKeys } from "metabase/utils/keyboard";
 
@@ -18,8 +18,9 @@ export const DashCardSeriesMenuItem = ({
   onOpen,
 }: DashCardSeriesMenuItemProps) => {
   const [href, setHref] = useState<string | undefined>(HREF_PLACEHOLDER);
+  const isInRouter = useInRouterContext();
 
-  if (!getHref) {
+  if (!getHref || !isInRouter) {
     return <Menu.Item onClick={onOpen}>{name}</Menu.Item>;
   }
 
