@@ -8,7 +8,7 @@ import CS from "metabase/css/core/index.css";
 import { Box, Code, Image, Stack, Text, Title } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { Snippet } from "./blocks";
+import { Snippet } from "./Snippet";
 
 // PROTOTYPE: hotlinked from the docs site. A promoted page needs its own copy of the image in `assets/img`.
 const EXAMPLE_IMAGE_URL =

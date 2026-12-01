@@ -11,13 +11,12 @@ import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { getSimulatedDataApps } from "./simulated-data-apps";
 import {
   DATA_APPS_GUIDE_URL,
-  useDiscoveryVariant,
   useSimulatedDataApps,
   useSimulatedIsAdmin,
-} from "./use-discovery-variant";
+} from "./prototype-state";
+import { getSimulatedDataApps } from "./simulated-data-apps";
 
 interface DataAppsNavSectionProps {
   isGuideSelected: boolean;
@@ -25,33 +24,24 @@ interface DataAppsNavSectionProps {
 }
 
 /**
- * PROTOTYPE: the "Data apps" side nav section. In the "Side nav" and "Both" variants it points admins to the guide
- * page: with a "Guide" item while there are no data apps, and with a book icon on the heading once there are.
- * Everyone else only sees the section when there are data apps to open. The caller checks the license.
+ * PROTOTYPE: the "Data apps" side nav section. It points admins to the guide page: with a "Guide" item while there
+ * are no data apps, and with a book icon on the heading once there are. Everyone else only sees the section when
+ * there are data apps to open. The caller checks the license.
  */
 export function DataAppsNavSection({
   isGuideSelected,
   onItemSelect,
 }: DataAppsNavSectionProps) {
-  const { variant } = useDiscoveryVariant();
   const { simulation } = useSimulatedDataApps();
   const isAdmin = useSimulatedIsAdmin();
   const { data: realDataApps = [] } = PLUGIN_DATA_APPS.useDataApps({
     skip: simulation !== "real",
   });
-  const hasGuideEntryPoint = variant === "side-nav" || variant === "both";
-
-  // Nothing here differs from the shipped section, so it renders as is.
-  if (simulation === "real" && !hasGuideEntryPoint) {
-    return <PLUGIN_DATA_APPS.MainNavbarSection onItemSelect={onItemSelect} />;
-  }
-
   const dataApps = getSimulatedDataApps(simulation, realDataApps).filter(
     (dataApp) => dataApp.enabled && !dataApp.outdated,
   );
-  const showsGuideEntryPoint = hasGuideEntryPoint && isAdmin;
 
-  if (dataApps.length === 0 && !showsGuideEntryPoint) {
+  if (dataApps.length === 0 && !isAdmin) {
     return null;
   }
 
@@ -64,7 +54,7 @@ export function DataAppsNavSection({
         iconSize={8}
         aria-label={t`Data apps`}
         rightAction={
-          showsGuideEntryPoint && dataApps.length > 0 ? (
+          isAdmin && dataApps.length > 0 ? (
             <Tooltip label={t`How to create a data app`}>
               <ActionIcon
                 component={ForwardRefLink}

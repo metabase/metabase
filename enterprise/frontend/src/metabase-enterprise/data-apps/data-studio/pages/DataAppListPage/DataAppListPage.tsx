@@ -9,10 +9,7 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { SimpleGuideCard } from "metabase/prototypes/data-apps-discoverability/guide/SimpleGuideCard";
 import { getSimulatedDataApps } from "metabase/prototypes/data-apps-discoverability/simulated-data-apps";
-import {
-  useGuideLayout,
-  useSimulatedDataApps,
-} from "metabase/prototypes/data-apps-discoverability/use-discovery-variant";
+import { useSimulatedDataApps } from "metabase/prototypes/data-apps-discoverability/prototype-state";
 import { useNavigate } from "metabase/router";
 import {
   Card,
@@ -34,13 +31,11 @@ import { getDataAppStatusLabel } from "../../../utils";
 import { DataAppMoreMenu } from "../../components/DataAppMoreMenu";
 
 import { DataAppBuildGuide } from "./DataAppBuildGuide";
-import { DataAppListEmptyState } from "./DataAppListEmptyState";
 
 export function DataAppListPage() {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState("");
   const realAppsQuery = useListDataAppsQuery();
-  const { layout: guideLayout } = useGuideLayout();
   // PROTOTYPE: the picker can swap the real list for five fake apps, or for none.
   const { simulation } = useSimulatedDataApps();
   const isSimulated = simulation !== "real";
@@ -122,11 +117,9 @@ export function DataAppListPage() {
           <DataStudioBreadcrumbs>{t`Data apps`}</DataStudioBreadcrumbs>
         }
       />
-      {isEmpty && guideLayout === "simple" ? (
-        // PROTOTYPE: the simple guide stands in for the empty state.
+      {isEmpty ? (
+        // PROTOTYPE: the guide stands in for the empty state.
         <SimpleGuideCard />
-      ) : isEmpty ? (
-        <DataAppListEmptyState />
       ) : (
         <Stack style={{ overflow: "hidden" }}>
           {!isLoading && <DataAppBuildGuide />}

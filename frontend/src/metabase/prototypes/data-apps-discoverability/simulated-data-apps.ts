@@ -1,6 +1,6 @@
 import type { DataApp } from "metabase-types/api";
 
-import type { DataAppSimulation } from "./use-discovery-variant";
+import type { DataAppSimulation } from "./prototype-state";
 
 function createFakeDataApp(
   id: number,

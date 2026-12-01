@@ -35,7 +35,7 @@ import { useSetting, useUserSetting } from "metabase/settings";
 import { ActionIcon, Flex, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { DataAppsNavSection } from "metabase/prototypes/data-apps-discoverability/DataAppsNavSection";
-import { DATA_APPS_GUIDE_URL } from "metabase/prototypes/data-apps-discoverability/use-discovery-variant";
+import { DATA_APPS_GUIDE_URL } from "metabase/prototypes/data-apps-discoverability/prototype-state";
 import { isSmallScreen } from "metabase/utils/dom";
 import type { Bookmark, Collection } from "metabase-types/api";
 

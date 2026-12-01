@@ -45,7 +45,7 @@ import { trackPageView } from "./analytics";
 import { Metabot } from "./metabot/components/Metabot";
 import { NewModals } from "./new/components/NewModals/NewModals";
 import { Palette } from "./palette/components/Palette";
-import { DiscoveryVariantPicker } from "./prototypes/data-apps-discoverability/DiscoveryVariantPicker";
+import { PrototypeControls } from "./prototypes/data-apps-discoverability/PrototypeControls";
 
 const getErrorComponent = ({
   status,
@@ -164,7 +164,7 @@ export function App() {
             </Flex>
           </Flex>
           <Palette />
-          <DiscoveryVariantPicker />
+          <PrototypeControls />
         </AppKBarProvider>
       </ScrollToTop>
     </ErrorBoundary>
