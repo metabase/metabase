@@ -222,6 +222,23 @@
       (throw t)))
   (ws.db/workspace-database workspace-database-id))
 
+(defn change-input-schemas!
+  "Revoke read access on `revoke-schemas`, then grant it on `grant-schemas`, for the user of the provisioned
+  WorkspaceDatabase `wsd`, then set its `input_schemas` to `input-schemas`. Revoking first means a failed grant never
+  leaves a removed schema readable. A failure throws before the row changes. The caller holds the per-row lock."
+  [wsd provisioner revoke-schemas grant-schemas input-schemas]
+  (let [db        (ws.db/database (:database_id wsd))
+        driver    (driver.u/database->driver db)
+        workspace (assoc (wsd-iso-workspace (:id wsd))
+                         :schema           (:output_namespace wsd)
+                         :database_details (:database_details wsd))]
+    (when (seq revoke-schemas)
+      (revoke! provisioner driver db workspace revoke-schemas))
+    (when (seq grant-schemas)
+      (grant! provisioner driver db workspace grant-schemas))
+    (workspace-database/update-workspace-database! (:id wsd) {:input_schemas input-schemas
+                                                              :updated_at    (mi/current-timestamp)})))
+
 ;;; ----------------------------------- High-level entry points (blocking) --------------------------------------------
 
 (defn provision-single!

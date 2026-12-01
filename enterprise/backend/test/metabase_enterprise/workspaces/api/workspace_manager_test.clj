@@ -31,6 +31,7 @@
       {:schema "mb_iso_stub" :database_details {:user "stub_user" :password "stub_pass"}})
     (init! [_ _ _ _] nil)
     (grant! [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ _ _] nil)))
 
 (deftest crud-smoke-test
@@ -88,6 +89,7 @@
                          (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                          (init!    [_ _ _ _]   (deliver started true) (deref release 30000 nil) nil)
                          (grant!   [_ _ _ _ _] nil)
+                         (revoke! [_ _ _ _ _] nil)
                          (destroy! [_ _ _ _]   nil))]
           (with-redefs [provisioning/dispatching-provisioner blocking]
             (let [create (future (mt/user-http-request :crowberto :post 200 "ee/workspace-manager/"
@@ -127,6 +129,7 @@
                               (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                               (init!    [_ _ _ _]   nil)
                               (grant!   [_ _ _ _ _] nil)
+                              (revoke! [_ _ _ _ _] nil)
                               (destroy! [_ _ _ _]
                                 (swap! destroys inc)
                                 (deliver in-destroy true)
@@ -183,6 +186,7 @@
                               (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                               (init!    [_ _ _ _]   nil)
                               (grant!   [_ _ _ _ _] nil)
+                              (revoke! [_ _ _ _ _] nil)
                               (destroy! [_ _ _ _]   (throw (ex-info "Connection refused" {}))))]
             (with-redefs [provisioning/dispatching-provisioner boom]
               (is (=? {:message "Connection refused"}
@@ -214,6 +218,7 @@
                               (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                               (init!    [_ _ _ _]   nil)
                               (grant!   [_ _ _ _ _] nil)
+                              (revoke! [_ _ _ _ _] nil)
                               (destroy! [_ _ _ _]   (swap! destroys inc) (throw (ex-info "Connection refused" {}))))]
             (with-redefs [provisioning/dispatching-provisioner boom]
               (testing "force does not skip the teardown of a database that is not teardown_failed"
@@ -261,6 +266,7 @@
                             (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                             (init!    [_ _ _ _]   nil)
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (swap! destroys inc)))]
             (try
               (with-redefs [provisioning/dispatching-provisioner recording]
@@ -298,6 +304,7 @@
                             {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                           (init!    [_ _ _ _]   nil)
                           (grant!   [_ _ _ _ _] nil)
+                          (revoke! [_ _ _ _ _] nil)
                           (destroy! [_ _ _ _]   (swap! calls conj :destroy)))]
           (with-redefs [provisioning/dispatching-provisioner recording]
             (is (=? {:databases [{:database_id db-id :status "never_started"}]}
@@ -322,6 +329,7 @@
                             (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                             (init!    [_ _ _ _]   nil)
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (throw (ex-info "1 session(s) of the workspace user are still open"
                                                                   {:status-code 409}))))]
           (with-redefs [provisioning/dispatching-provisioner busy]
@@ -344,6 +352,7 @@
                     (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                     (init!    [_ _ _ _]   (throw init-error))
                     (grant!   [_ _ _ _ _] nil)
+                    (revoke! [_ _ _ _ _] nil)
                     (destroy! [_ _ _ _]   (when destroy-error (throw destroy-error)))))
                 (create! [status-code]
                   (mt/user-http-request :crowberto :post status-code "ee/workspace-manager/"
@@ -384,6 +393,7 @@
                         (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                         (init!    [_ _ _ _]   (throw (ex-info "refused" {:status-code 409})))
                         (grant!   [_ _ _ _ _] nil)
+                        (revoke! [_ _ _ _ _] nil)
                         (destroy! [_ _ _ _]   nil))]
           (with-redefs [provisioning/dispatching-provisioner failing
                         workspace/delete-workspace!          (fn [_id] (throw (ex-info "app db down" {})))]
@@ -415,6 +425,7 @@
                               (throw (ex-info "refused" {:status-code 409})))
                             (swap! inited conj (:id db)))
                           (grant!   [_ _ _ _ _] nil)
+                          (revoke! [_ _ _ _ _] nil)
                           (destroy! [_ _ db _]  (swap! destroyed conj (:id db))))]
           (with-redefs [provisioning/dispatching-provisioner failing]
             (is (=? {:message "refused" :cleanup_required false}
@@ -509,6 +520,7 @@
     (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
     (init!    [_ _ _ _]   (swap! inits inc) (on-init) nil)
     (grant!   [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ _ _]   nil)))
 
 (defn- create-with-key [expected-status idempotency-key ws-name db-id]
@@ -611,6 +623,7 @@
                       (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                       (init!    [_ _ _ _]   (swap! inits inc) (throw (ex-info "Connection refused" {})))
                       (grant!   [_ _ _ _ _] nil)
+                      (revoke! [_ _ _ _ _] nil)
                       (destroy! [_ _ _ _]   (throw (ex-info "warehouse down" {}))))]
          (with-redefs [provisioning/dispatching-provisioner wedged]
            (let [{ws-id :workspace_id :as failed} (create-with-key 500 "retry-after-failed-cleanup" "Wedged" db-id)]
@@ -655,6 +668,7 @@
                       (init!    [_ _ db _]  (when (= failing-db-id (:id db))
                                               (throw (ex-info "Connection refused" {}))))
                       (grant!   [_ _ _ _ _] nil)
+                      (revoke! [_ _ _ _ _] nil)
                       (destroy! [_ _ _ _]   nil)))
                   (create! [idempotency-key]
                     (mt/user-http-request-full-response
@@ -1143,3 +1157,120 @@
       (is (= (apply dissoc standard volatile) (apply dissoc ws volatile)))
       (is (contains? (set (str/split (get ws "Access-Control-Expose-Headers") #",\s*"))
                      "X-Metabase-Workspaces-Version")))))
+
+;;; ------------------------------------------ POST /:id/schemas ------------------------------------------
+
+(defn- recording-provisioner
+  "A stub provisioner that appends each grant! and revoke! call to the atom `calls`, as `[:grant schemas]` or
+  `[:revoke schemas]`. Its grant! then throws `grant-error` when that is non-nil."
+  [calls grant-error]
+  (reify provisioning/Provisioner
+    (details [_ _ _ _]
+      {:schema "mb_iso_stub" :database_details {:user "stub_user" :password "stub_pass"}})
+    (init! [_ _ _ _] nil)
+    (grant! [_ _ _ _ schemas]
+      (swap! calls conj [:grant (vec schemas)])
+      (when grant-error (throw grant-error)))
+    (revoke! [_ _ _ _ schemas]
+      (swap! calls conj [:revoke (vec schemas)])
+      nil)
+    (destroy! [_ _ _ _] nil)))
+
+(defn- do-with-schemas-workspace!
+  "Create a workspace on a Postgres Database whose only synced tables are in `public`, and call `(f ws-id db-id calls)`
+  with a [[recording-provisioner]] in place, whose `calls` the create's grant is not in."
+  [f]
+  (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                              :details  {}
+                                              :settings {:database-enable-workspaces true}}
+                 :model/Table _ {:db_id db-id :schema "public" :active true}]
+    (mt/with-model-cleanup [:model/Workspace]
+      (let [calls (atom [])]
+        (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls nil)]
+          (let [{ws-id :id} (mt/user-http-request :crowberto :post 200 "ee/workspace-manager/"
+                                                  {:name "Schemas" :database_ids [db-id]})]
+            (reset! calls [])
+            (f ws-id db-id calls)))))))
+
+(defn- input-schemas-of [ws-id]
+  (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :workspace_id ws-id))
+
+(deftest change-workspace-schemas-test
+  (do-with-schemas-workspace!
+   (fn [ws-id db-id calls]
+     (let [url (str "ee/workspace-manager/" ws-id "/schemas")]
+       (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
+         (testing "an add grants read access on each schema in it, and records the new list"
+           (is (=? {:id        ws-id
+                    :databases [{:database_id db-id :input_schemas ["public" "raw"] :status "provisioned"}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["raw" "public"]})))
+           (is (= [[:grant ["public" "raw"]]] @calls)))
+         (testing "a remove revokes read access, and records the new list"
+           (reset! calls [])
+           (is (=? {:databases [{:input_schemas ["raw"]}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["public"]})))
+           (is (= [[:revoke ["public"]]] @calls)))
+         (testing "a repeated remove revokes again, so it repairs a revoke that failed part-way, and keeps the list"
+           (reset! calls [])
+           (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["public"]})
+           (is (= [[:revoke ["public"]]] @calls))
+           (is (= ["raw"] (input-schemas-of ws-id))))
+         (testing "an add and a remove in one request revoke first"
+           (reset! calls [])
+           (is (=? {:databases [{:input_schemas ["public"]}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["public"] :remove ["raw"]})))
+           (is (= [[:revoke ["raw"]] [:grant ["public"]]] @calls))))))))
+
+(deftest change-workspace-schemas-refusals-test
+  (do-with-schemas-workspace!
+   (fn [ws-id db-id calls]
+     (let [url  (str "ee/workspace-manager/" ws-id "/schemas")
+           wsd  (t2/select-one :model/WorkspaceDatabase :workspace_id ws-id)
+           post (fn [user status body] (mt/user-http-request user :post status url body))]
+       (testing "400 for an added schema without synced tables"
+         (is (= "No synced tables in schemas nope. Sync the database, then retry."
+                (post :crowberto 400 {:database_id db-id :add ["nope"]}))))
+       (testing "400 for a schema both added and removed"
+         (is (= "Schemas both added and removed: public"
+                (post :crowberto 400 {:database_id db-id :add ["public"] :remove ["public"]}))))
+       (testing "400 for a remove of the workspace's output schema"
+         (is (= "Cannot remove the workspace's output schema mb_iso_stub"
+                (post :crowberto 400 {:database_id db-id :remove ["mb_iso_stub"]}))))
+       (testing "400 for a change that leaves no input schema"
+         (is (= "A workspace database must keep at least one input schema"
+                (post :crowberto 400 {:database_id db-id :remove ["public"]}))))
+       (testing "404 for a database the workspace does not have"
+         (is (= "Database not found in this workspace"
+                (post :crowberto 404 {:database_id (mt/id) :add ["public"]}))))
+       (testing "404 for a workspace that does not exist"
+         (mt/user-http-request :crowberto :post 404 (str "ee/workspace-manager/" Integer/MAX_VALUE "/schemas")
+                               {:database_id db-id :add ["public"]}))
+       (testing "403 for a user who is not a superuser"
+         (post :rasta 403 {:database_id db-id :remove ["public"]}))
+       (testing "409 workspace_busy while the database is provisioning or deprovisioning"
+         (doseq [status [:provisioning :deprovisioning]]
+           (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status status})
+           (is (=? {:error-code "workspace_busy"} (post :crowberto 409 {:database_id db-id :remove ["public"]})))))
+       (testing "409 workspace_database_not_provisioned in any other status but provisioned"
+         (doseq [status [:unprovisioned :teardown_failed :never_started]]
+           (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status status})
+           (is (=? {:error-code "workspace_database_not_provisioned"}
+                   (post :crowberto 409 {:database_id db-id :remove ["public"]})))))
+       (testing "no refusal reached the warehouse or changed the list"
+         (is (= [] @calls))
+         (is (= ["public"] (input-schemas-of ws-id))))
+       (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status :provisioned})))))
+
+(deftest change-workspace-schemas-warehouse-failure-test
+  (testing "a failed grant changes no input_schemas, and answers with the driver's status"
+    (do-with-schemas-workspace!
+     (fn [ws-id db-id _calls]
+       (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
+         (let [calls (atom [])]
+           (with-redefs [provisioning/dispatching-provisioner
+                         (recording-provisioner calls (ex-info "Cannot grant" {:status-code 412}))]
+             (is (= "Cannot grant"
+                    (mt/user-http-request :crowberto :post 412 (str "ee/workspace-manager/" ws-id "/schemas")
+                                          {:database_id db-id :add ["raw"]})))
+             (is (= [[:grant ["raw"]]] @calls))
+             (is (= ["public"] (input-schemas-of ws-id))))))))))

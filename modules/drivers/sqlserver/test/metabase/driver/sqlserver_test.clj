@@ -1875,6 +1875,7 @@
                               (ws.provisioning/init! ws.provisioning/dispatching-provisioner driver db workspace))
                             (grant! [_ driver db workspace schemas]
                               (ws.provisioning/grant! ws.provisioning/dispatching-provisioner driver db workspace schemas))
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ driver db workspace]
                               (swap! destroyed inc)
                               (ws.provisioning/destroy! ws.provisioning/dispatching-provisioner driver db workspace)))]

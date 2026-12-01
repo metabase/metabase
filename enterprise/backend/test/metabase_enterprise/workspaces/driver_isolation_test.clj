@@ -765,6 +765,59 @@
                               driver)))
             (maybe-drop-input-namespace! admin-spec driver database in-schema [src-a-name src-b-name])))))))
 
+(deftest ^:synchronized revoke-read-access-test
+  ;; MySQL has no revoke: its workspaces read only the bound database, so `input_schemas` is always empty there
+  (mt/test-drivers (disj (set (filter #(isa? driver/hierarchy % :sql-jdbc) (mt/normal-drivers-with-feature :workspace)))
+                         :mysql)
+    (testing "revoke-workspace-read-access! takes back the read access grant gave on a schema, and only on that one"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-a   (str "mb_iso_in_a_" run-id)
+            schema-b   (str "mb_iso_in_b_" run-id)
+            src-a      (qualify driver schema-a "src")
+            src-b      (qualify driver schema-b "src")
+            later-b    (qualify driver schema-b "later")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-" run-id)})
+            out-table  (qualify driver (:schema workspace) "out")
+            user-spec  (workspace-user-spec driver details workspace)
+            revoke!    #(driver/revoke-workspace-read-access! driver database workspace %)]
+        (try
+          (doseq [[schema src v] [[schema-a src-a "a"] [schema-b src-b "b"]]]
+            (maybe-create-input-namespace! admin-spec driver database schema)
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
+            (jdbc/execute! admin-spec [(str "INSERT INTO " src " VALUES (1, '" v "')")]))
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-a schema-b])
+          (is (= [{:id 1 :v "b"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-b)])))
+          (revoke! [schema-b])
+          (testing "after revoking B, A is still readable and B is not"
+            (is (= [{:id 1 :v "a"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-a)])))
+            (expect-sql-denied! user-spec (str "SELECT id, v FROM " src-b) :select-b-after-revoke))
+          (testing "a table created in B after the revoke is not readable either"
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " later-b " (id INT)" (create-table-tail driver))])
+            (expect-sql-denied! user-spec (str "SELECT id FROM " later-b) :select-later-b-after-revoke))
+          (testing "the workspace user still writes and reads its output schema"
+            (jdbc/execute! user-spec [(str "CREATE TABLE " out-table " (id INT)" (create-table-tail driver))])
+            (jdbc/execute! user-spec [(str "INSERT INTO " out-table " VALUES (7)")])
+            (is (= [{:id 7}] (jdbc/query user-spec [(str "SELECT id FROM " out-table)]))))
+          (testing "revoking B again, or a schema that does not exist, does not throw"
+            (revoke! [schema-b])
+            (revoke! [(str "mb_iso_gone_" run-id)])
+            (expect-sql-denied! user-spec (str "SELECT id, v FROM " src-b) :select-b-after-second-revoke))
+          (testing "granting B again makes it readable again"
+            (driver/grant-workspace-read-access! driver database workspace [schema-b])
+            (is (= [{:id 1 :v "b"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-b)]))))
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-a ["src"])
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["src" "later"])))))))
+
 ;; --- cross-database isolation -----------------------------------------------
 ;; Workspace tests above all live within a single `(mt/db)` database. SQL Server
 ;; and BigQuery host *many* databases/projects on one account/server, and a

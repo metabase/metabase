@@ -44,6 +44,12 @@
   [:map {:closed true}
    [:name {:optional true} WorkspaceName]])
 
+(def ^:private ChangeWorkspaceSchemasParams
+  [:map {:closed true}
+   [:database_id ::lib.schema.id/database]
+   [:add    {:optional true} [:sequential ms/NonBlankString]]
+   [:remove {:optional true} [:sequential ms/NonBlankString]]])
+
 (def ^:private WorkspaceDatabaseResponse
   [:map {:closed true}
    [:database_id      ::lib.schema.id/database]
@@ -160,6 +166,29 @@
   (when (:name params)
     (workspace/update-workspace! id {:name (:name params)}))
   (present-workspace (api/check-404 (ws/get-workspace id))))
+
+(api.macros/defendpoint :post "/:id/schemas" :- WorkspaceResponse
+  "Add the schemas `add` to the input schemas of the workspace's database `database_id`, and remove the schemas
+  `remove` (blocking). The workspace user gets read access on each schema added and loses it on each schema removed.
+  The response is the workspace with the new `input_schemas`, and `GET /:id/config` reflects them.
+
+  An added schema must have tables the parent has synced, as at create. A schema created since the parent's last sync
+  needs a sync first (`POST /api/database/:id/sync_schema`), and an empty schema cannot be added. Each schema in `add`
+  is granted, and each in `remove` revoked, also when `input_schemas` already says so. The request is safe to repeat,
+  and repeating one that failed part-way repairs the access it left.
+
+  404 when the workspace does not exist or does not have the database. 400 for a schema in both lists, an added schema
+  without synced tables, a removed schema that is the workspace's output schema, or a change that leaves no schema on
+  a driver with schemas. 409 with error code
+  `workspace_busy` while a create or delete is running on the database, and `workspace_database_not_provisioned` in any
+  other status but `provisioned`. On ClickHouse, 409 when a materialized view in the workspace reads a table in a
+  schema to remove. A failed revoke or grant changes no `input_schemas`."
+  {:scope api-scope.workspace-manager/workspace-manager}
+  [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
+   _query-params
+   params :- ChangeWorkspaceSchemasParams]
+  (api/write-check :model/Workspace id)
+  (present-workspace (ws/change-workspace-schemas! id params)))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete a Workspace: tear down each database's warehouse isolation (blocking),

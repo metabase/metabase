@@ -63,6 +63,7 @@
    not delete, `never_started`. The warehouse has nothing of such a row, so a delete
    removes it without a warehouse teardown."
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.workspaces.db :as ws.db]
@@ -719,6 +720,84 @@
                                          kept-error (-> (assoc :workspace_id (:id ws))
                                                         (update :response/keys conj :workspace_id)))))))
         (workspace/get-workspace (:id ws))))))
+
+(defn- plan-schema-change
+  "What changing the input schemas `current` of a database by `adds` and `removes` takes, as `{:grant :revoke
+  :input_schemas}`, each sorted. `synced` is the set of schemas an add may name, and `output-schema` is the
+  workspace's own. Every schema in `adds` is granted and every one in `removes` revoked, listed or not: a grant or
+  revoke that failed part-way on an engine without transactional DDL can leave access that differs from the list, and
+  a repeated request repairs it. Refuses (400) a schema in both `adds` and `removes`, an add of a schema not in
+  `synced`, and a remove of `output-schema`, which would revoke the workspace's write access."
+  [current output-schema synced adds removes]
+  (let [adds    (set adds)
+        removes (set removes)]
+    (when-let [both (seq (set/intersection adds removes))]
+      (throw (ex-info (str "Schemas both added and removed: " (str/join ", " (sort both)))
+                      {:status-code 400})))
+    (when-let [unknown (seq (remove synced adds))]
+      (throw (ex-info (str "No synced tables in schemas " (str/join ", " (sort unknown))
+                           ". Sync the database, then retry.")
+                      {:status-code 400})))
+    (when (contains? removes output-schema)
+      (throw (ex-info (str "Cannot remove the workspace's output schema " output-schema)
+                      {:status-code 400})))
+    {:grant         (vec (sort adds))
+     :revoke        (vec (sort removes))
+     :input_schemas (vec (sort (set/difference (set/union (set current) adds) removes)))}))
+
+(defn- check-provisioned-workspace-database
+  "Return the WorkspaceDatabase `wsd` when it is `:provisioned`. Refuses (404) a nil `wsd`, and (409) any other status:
+  error code `workspace_busy` while a create or delete is running on it, else `workspace_database_not_provisioned`."
+  [workspace-id database-id wsd]
+  (case (:status wsd)
+    :provisioned
+    wsd
+
+    nil
+    (throw (ex-info "Database not found in this workspace"
+                    {:status-code 404, :workspace_id workspace-id, :database_id database-id}))
+
+    (:provisioning :deprovisioning)
+    (throw (workspace-busy-exception workspace-id))
+
+    (throw (ex-info (format "The workspace's database %d is %s, not provisioned. Delete the workspace."
+                            database-id (name (:status wsd)))
+                    {:status-code  409
+                     :error-code   "workspace_database_not_provisioned"
+                     :workspace_id workspace-id
+                     :database_id  database-id}))))
+
+(defn change-workspace-schemas!
+  "Add the schemas `add` to the input schemas of the database `database_id` of workspace `workspace-id`, and remove
+  the schemas `remove` (blocking): revoke the workspace user's read access on each schema removed, grant it on each
+  schema added, then record the new list. Returns the workspace, hydrated.
+
+  An added schema must be one the database has synced tables in, as for [[create-workspace!]]. A schema created since
+  the last sync needs a sync first, and an empty schema cannot be added. Each schema in `add` is granted, and each in
+  `remove` revoked, also when the list already says so, so repeating a request that failed part-way repairs it.
+
+  404 when the workspace does not exist or does not have the database. 400 for a schema in both lists, an added schema
+  without synced tables, a removed schema that is the workspace's output schema, or a change that leaves no schema on
+  a driver with schemas. 409 unless the database is `:provisioned`: see [[check-provisioned-workspace-database]]. A
+  failed revoke or grant records nothing. Revoking runs first, so a failed grant never leaves a removed schema
+  readable."
+  [workspace-id {database-id :database_id, adds :add, removes :remove}]
+  (assert-workspace-exists workspace-id)
+  (let [;; checked before the lock too, so a request does not wait out the lock of a running create
+        wsd      (->> (ws.db/workspace-databases workspace-id)
+                      (some #(when (= database-id (:database_id %)) %))
+                      (check-provisioned-workspace-database workspace-id database-id))
+        database (ws.db/database database-id)
+        synced   (set (workspace-database/database-input-schemas database))]
+    (provisioning/with-workspace-database-lock (:id wsd)
+      (let [wsd (check-provisioned-workspace-database workspace-id database-id (ws.db/workspace-database (:id wsd)))
+            {:keys [grant revoke input_schemas]} (plan-schema-change (:input_schemas wsd) (:output_namespace wsd)
+                                                                     synced adds removes)]
+        ;; an empty filter syncs every schema: see [[assert-input-schemas]]
+        (when (and (empty? input_schemas) (driver.u/supports? (:engine database) :schemas database))
+          (throw (ex-info "A workspace database must keep at least one input schema" {:status-code 400})))
+        (provisioning/change-input-schemas! wsd provisioning/dispatching-provisioner revoke grant input_schemas)))
+    (get-workspace workspace-id)))
 
 (defn abandon-teardown-failed-databases!
   "Delete every `:teardown_failed` WorkspaceDatabase of workspace `id` without a
