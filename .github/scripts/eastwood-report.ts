@@ -22,7 +22,6 @@ import { linear, reportIssue } from "./report-issue";
 
 type Cause = { sha: string; subject: string };
 
-/** Who wrote a cause: a Linear profile URL, which mentions them, or else their GitHub login. */
 /** A Linear account to mention, with the GitHub login when there is one, or only the login. */
 export type Author = { linearUrl: string; login?: string } | { login: string };
 
@@ -217,7 +216,10 @@ function causeLink(cause: Cause | undefined, repoUrl: string): string {
     : `[\`${short(cause.sha)}\`](${repoUrl}/commit/${cause.sha}) ${cause.subject}`;
 }
 
-/** The author line under a cause, mentioning them only when asked to, or nothing. */
+/**
+ * The line naming a cause's author: a Linear mention when asked for and they have an account, else their GitHub
+ * login. Nothing when neither applies.
+ */
 function authorLine(author: Author, mention: boolean): string | undefined {
   // A bare profile URL is what Linear turns into a mention.
   if (mention && "linearUrl" in author) {
@@ -243,8 +245,8 @@ type Group = { heading: string[]; items: string[] };
 
 /**
  * Findings grouped under their cause, the biggest group first and no cause last.
- * Carried findings show when they were first seen, and name their author without a mention, which went out when
- * they were new.
+ * Carried findings show when they were first seen, and name their author without a mention, so each weekly
+ * rewrite doesn't ping them again.
  */
 function byCause(
   findings: Finding[],
@@ -425,10 +427,8 @@ export function matchAuthor(
   const linearUser =
     (user && users.find((u) => u.gitHubUserId === String(user.id))) ??
     users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-  if (linearUser) {
-    return { linearUrl: linearUser.url, ...(user && { login: user.login }) };
-  }
-  return user && { login: user.login };
+  const gitHub = user && { login: user.login };
+  return linearUser ? { linearUrl: linearUser.url, ...gitHub } : gitHub;
 }
 
 /** The REST response for a path in this repository, or undefined when there is nothing there. */
@@ -455,10 +455,10 @@ async function github<T>(path: string): Promise<T | undefined> {
 /** The pull request's author when the subject names one, as a squash merge does, else the commit's. */
 async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor> {
   const pr = pullRequestOf(cause.subject);
-  // A commit's author is null when its email belongs to no GitHub account.
   // A `(#N)` that names an issue rather than a pull request falls back to the commit.
   const pull =
     pr && (await github<{ user: GitHubUser | null }>(`pulls/${pr.number}`));
+  // A commit's author is null when its email belongs to no GitHub account.
   const user = pull
     ? pull.user
     : (await github<{ author: GitHubUser | null }>(`commits/${cause.sha}`))
