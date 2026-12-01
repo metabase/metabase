@@ -382,3 +382,100 @@
         (testing "created as the sandboxed user, used as admin"
           (let [reader (perms/data-access-token-reader [target])]
             (is (= admin (request/as-admin (reader target))))))))))
+
+(defn- save-sandbox! [sandbox-id body]
+  (mt/user-http-request :crowberto :put 200 (str "mt/gtap/" sandbox-id) body))
+
+(defn- with-sandbox-query-for-all-users!
+  "`body-fn` is called once the temp copy of the database exists, so it can use `mt/id`."
+  [body-fn f]
+  (met/with-gtaps-for-all-users! {:gtaps {:venues {}}}
+    (let [id (t2/select-one-pk :model/Sandbox :group_id (u/the-id (perms/all-users-group)) :table_id (mt/id :venues))]
+      (save-sandbox! id (body-fn))
+      (f id))))
+
+(defn- lens!
+  [user-kw attributes]
+  (met/with-user-attributes! user-kw attributes
+    (mt/with-test-user user-kw
+      {:fingerprint (ee-params.field-values/sandbox-token-for-table (mt/id :venues))
+       :token       (perms/data-access-token {:database-id (mt/id), :table-ids #{(mt/id :venues)}})})))
+
+(defn- cat-remapping []
+  {"cat" [:dimension [:field (mt/id :venues :category_id) nil]]})
+
+(defn- id-below [n]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/filter (lib/< (lib.metadata/field mp (mt/id :venues :id)) n)))))
+
+(defn- mbql-sandbox []
+  {:dataset_query (id-below 50), :attribute_remappings (cat-remapping)})
+
+(deftest sandbox-query-advanced-field-values-test
+  (testing "Users with the same remapped attribute values under the same sandbox query share advanced FieldValues"
+    (with-sandbox-query-for-all-users! mbql-sandbox
+      (fn [_]
+        (let [field     (assoc (t2/select-one :model/Field :id (mt/id :venues :price)) :has_field_values :list)
+              values-of (fn [user-kw cat]
+                          (met/with-user-attributes! user-kw {"cat" cat, "unrelated" (name user-kw)}
+                            (mt/with-test-user user-kw
+                              (params.field-values/get-or-create-field-values! field))))
+              advanced  #(t2/count :model/FieldValues :field_id (mt/id :venues :price) :type :advanced)
+              rasta     (values-of :rasta "11")]
+          (is (seq (:values rasta)))
+          (is (= (:hash_key rasta) (:hash_key (values-of :lucky "11"))))
+          (is (= 1 (advanced)))
+          (testing "different values do not"
+            (is (not= (:hash_key rasta) (:hash_key (values-of :lucky "2"))))
+            (is (= 2 (advanced)))))))))
+
+(deftest sandbox-query-fingerprint-test
+  (with-sandbox-query-for-all-users! mbql-sandbox
+    (fn [id]
+      (let [attributes {"cat" "11", "unrelated" "1"}
+            before     (lens! :rasta attributes)]
+        (testing "The fingerprint is the sandbox id, the content hash and the remapped attributes"
+          (is (= [id (t2/select-one-fn :content_hash :model/Sandbox :id id) {"cat" "11"}]
+                 (:fingerprint before)))
+          (is (some? (:token before))))
+        (testing "Saving an identical query again keeps the fingerprint and the token"
+          (save-sandbox! id (mbql-sandbox))
+          (is (= before (lens! :rasta attributes))))
+        (testing "Changing a remapping target changes them"
+          (save-sandbox! id {:attribute_remappings {"cat" [:dimension [:field (mt/id :venues :price) nil]]}})
+          (let [after (lens! :rasta attributes)]
+            (is (not= (:fingerprint before) (:fingerprint after)))
+            (is (not= (:token before) (:token after)))))
+        (testing "Replacing the sandbox query changes them"
+          (save-sandbox! id (mbql-sandbox))
+          (is (= before (lens! :rasta attributes)))
+          (save-sandbox! id {:dataset_query (id-below 40), :attribute_remappings (cat-remapping)})
+          (let [after (lens! :rasta attributes)]
+            (is (not= (:fingerprint before) (:fingerprint after)))
+            (is (not= (:token before) (:token after)))))))))
+
+(deftest native-sandbox-query-fingerprint-test
+  (testing "The fingerprint of a native sandbox query holds all login attributes"
+    (with-sandbox-query-for-all-users!
+      (fn []
+        {:dataset_query        (lib/native-query (mt/metadata-provider)
+                                                 "SELECT * FROM VENUES WHERE CATEGORY_ID = {{cat}}")
+         :attribute_remappings {"cat" [:variable [:template-tag "cat"]]}})
+      (fn [_]
+        (let [attributes {"cat" "11", "unrelated" "1"}]
+          (is (= attributes (last (:fingerprint (lens! :rasta attributes)))))
+          (is (not= (lens! :rasta attributes)
+                    (lens! :rasta (assoc attributes "unrelated" "2")))))))))
+
+(deftest sandbox-query-fingerprint-fails-closed-test
+  (testing "An enforced-sandboxed user whose fingerprint cannot be computed gets a user-scoped token"
+    (with-sandbox-query-for-all-users! mbql-sandbox
+      (fn [id]
+        (t2/query-one {:update :sandboxes
+                       :set    {:conversion_state "failed", :dataset_query nil, :content_hash nil}
+                       :where  [:= :id id]})
+        (let [{:keys [fingerprint token]} (lens! :rasta {"cat" "11"})]
+          (is (= [::ee-params.field-values/indeterminate-sandbox (mt/user->id :rasta)] fingerprint))
+          (is (some? token))
+          (is (not= token (:token (lens! :lucky {"cat" "11"})))))))))

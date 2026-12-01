@@ -1004,8 +1004,9 @@
             (let [run (fn [n]
                         (let [[group-id] (groups! "graph" n)]
                           (native! [group-id])
-                          (counted #(sandboxes/upsert-sandboxes-for-graph! (mapv (fn [table-id] {:group_id group-id :table_id table-id})
-                                                                                 (take n table-ids))))))]
+                          (counted #(sandboxes/upsert-sandboxes-for-graph!
+                                     (sandboxes/prepare-sandbox-writes (mapv (fn [table-id] {:group_id group-id :table_id table-id})
+                                                                             (take n table-ids)))))))]
               (run 2)
               (is (= (run 4) (run 16))))))))))
 

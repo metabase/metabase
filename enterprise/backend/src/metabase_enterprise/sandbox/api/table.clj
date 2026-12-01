@@ -20,8 +20,8 @@
   (boolean (seq (sandbox.api.util/enforced-sandboxes-for-tables #{(:id table)}))))
 
 (defn- filter-fields-for-sandboxing [table query-metadata-response]
-  ;; Filter the fields list through the centralized column-filter helper. For tables sandboxed via user attribute
-  ;; only (no card_id) the helper is a pass-through, preserving the original behavior.
+  ;; Filter the fields list through the centralized column-filter helper. For an attribute-only sandbox the helper is
+  ;; a pass-through, preserving the original behavior.
   (update query-metadata-response :fields
           #(col-filter/filter-fields-for-table (u/the-id table) %)))
 

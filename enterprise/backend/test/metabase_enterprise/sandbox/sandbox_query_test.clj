@@ -1,0 +1,388 @@
+(ns metabase-enterprise.sandbox.sandbox-query-test
+  "Tests for sandboxes that store their own query."
+  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query
+                                                            {:namespaces [metabase-enterprise.sandbox.sandbox-query-test]}
+                                                            metabase.test.data/run-mbql-query
+                                                            {:namespaces [metabase-enterprise.sandbox.sandbox-query-test]}}}}}}
+  (:require
+   [clojure.test :refer :all]
+   [metabase-enterprise.sandbox.test-util :as met]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
+   [metabase.permissions.data-permissions :as data-perms]
+   [metabase.query-processor :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.request.core :as request]
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
+
+(defn- save-sandbox! [group table-kw body]
+  (mt/user-http-request :crowberto :post 200 "mt/gtap"
+                        (merge {:group_id (:id group), :table_id (mt/id table-kw)} body)))
+
+(defn- with-sandboxed-rasta! [attributes f]
+  (mt/with-model-cleanup [:model/Sandbox]
+    (met/with-gtaps! {:gtaps {}, :attributes attributes}
+      (data-perms/set-database-permission! &group (mt/id) :perms/view-data :unrestricted)
+      (data-perms/set-database-permission! &group (mt/id) :perms/create-queries :query-builder)
+      (f &group))))
+
+(defn- venues-rows
+  "In a fresh request scope, so sandboxes written since are read again."
+  []
+  (mt/with-test-user :rasta
+    (mt/rows (mt/run-mbql-query venues {:order-by [[:asc $id]]}))))
+
+(deftest mbql-sandbox-query-test
+  (testing "A sandbox saved with an MBQL query restricts a sandboxed user to that query's rows and columns"
+    (with-sandboxed-rasta! {"cat" "11"}
+      (fn [group]
+        (save-sandbox! group :venues
+                       {:dataset_query        (mt/mbql-query venues
+                                                {:fields [$id $name $category_id]
+                                                 :filter [:< $id 5]})
+                        :attribute_remappings {"cat" [:dimension (mt/$ids venues $category_id)]}})
+        (is (= [[2 "Stout Burgers & Beers" 11]
+                [3 "The Apple Pan" 11]]
+               (venues-rows)))))))
+
+(deftest native-sandbox-query-test
+  (testing "A sandbox saved with a native query and a {{variable}} remapping restricts a sandboxed user to its rows"
+    (with-sandboxed-rasta! {"cat" "11"}
+      (fn [group]
+        (save-sandbox! group :venues
+                       {:dataset_query        {:database (mt/id)
+                                               :type     :native
+                                               :native   {:query         (str "SELECT ID, NAME, CATEGORY_ID FROM VENUES"
+                                                                              " WHERE ID < 5 AND CATEGORY_ID = {{cat}}")
+                                                          :template-tags {"cat" {:name         "cat"
+                                                                                 :display-name "Category"
+                                                                                 :type         :number}}}}
+                        :attribute_remappings {"cat" [:variable [:template-tag "cat"]]}})
+        (is (= [[2 "Stout Burgers & Beers" 11]
+                [3 "The Apple Pan" 11]]
+               (venues-rows)))))))
+
+(defn- venues-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+
+(defn- id-above [n]
+  (let [mp (mt/metadata-provider)]
+    (lib/filter (venues-query) (lib/> (lib.metadata/field mp (mt/id :venues :id)) n))))
+
+(defn- question-rows [card-id]
+  (mt/with-test-user :crowberto
+    (mt/rows (qp/process-query (t2/select-one-fn :dataset_query :model/Card :id card-id)))))
+
+(defn- check-edit-does-not-reach-sandbox! [group card-id edit!]
+  (save-sandbox! group :venues {:source_question_id card-id})
+  (let [sandboxed-rows  (venues-rows)
+        question-before (question-rows card-id)]
+    (is (= [96 97 98 99 100] (map first sandboxed-rows)))
+    (request/with-current-user (mt/user->id :lucky)
+      (is (= 1 (edit!))))
+    (is (not= question-before (question-rows card-id)))
+    (is (= sandboxed-rows (venues-rows)))))
+
+(deftest source-question-edits-do-not-reach-sandbox-test
+  (testing "After saving from a source question, a non-admin's edit does not change what the sandboxed user sees"
+    (testing "to the question"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues {:filter [:> $id 95]})}]
+            (check-edit-does-not-reach-sandbox!
+             group card-id
+             #(t2/update! :model/Card :id card-id {:dataset_query (mt/mbql-query venues {:filter [:> $id 90]})}))))))
+    (testing "to a segment it used"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (mt/with-temp [:model/Segment {segment-id :id} {:table_id (mt/id :venues), :definition (id-above 95)}
+                         :model/Card    {card-id :id}    {:dataset_query (lib/filter (venues-query)
+                                                                                     (lib.metadata/segment
+                                                                                      (mt/metadata-provider)
+                                                                                      segment-id))}]
+            (check-edit-does-not-reach-sandbox!
+             group card-id
+             #(t2/update! :model/Segment :id segment-id {:definition (id-above 90)}))))))
+    (testing "to a snippet it used"
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (let [snippet-name (mt/random-name)]
+            (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id} {:name snippet-name, :content "ID > 95"}
+                           :model/Card               {card-id :id}    {:dataset_query
+                                                                       (lib/native-query
+                                                                        (mt/metadata-provider)
+                                                                        (format "SELECT * FROM VENUES WHERE {{snippet: %s}}"
+                                                                                snippet-name))}]
+              (check-edit-does-not-reach-sandbox!
+               group card-id
+               #(t2/update! :model/NativeQuerySnippet :id snippet-id {:content "ID > 90"})))))))))
+
+(defn- id-below-query [n]
+  (mt/mbql-query venues {:fields [$id $name $category_id], :filter [:< $id n]}))
+
+(defn- update-sandbox! [sandbox-id body]
+  (mt/user-http-request :crowberto :put 200 (str "mt/gtap/" sandbox-id) body))
+
+(deftest write-with-neither-form-test
+  (testing "A write with neither a query nor a source question leaves the stored query untouched"
+    (with-sandboxed-rasta! {"cat" "11"}
+      (fn [group]
+        (let [{id :id, :as saved} (save-sandbox! group :venues {:dataset_query (id-below-query 5)})
+              updated             (update-sandbox! id {:attribute_remappings
+                                                       {"cat" [:dimension (mt/$ids venues $category_id)]}})]
+          (is (= (:dataset_query saved) (:dataset_query updated)))
+          (is (= (:query_updated_at saved) (:query_updated_at updated)))
+          (testing "and the remappings it carries take effect"
+            (is (= [[2 "Stout Burgers & Beers" 11]
+                    [3 "The Apple Pan" 11]]
+                   (venues-rows))))
+          (testing "an identical write leaves the content hash untouched"
+            (is (= (:content_hash updated)
+                   (:content_hash (update-sandbox! id {:attribute_remappings
+                                                       {"cat" [:dimension (mt/$ids venues $category_id)]}}))))))))))
+
+(deftest resending-the-stored-card-id-test
+  (testing "A write resending the card_id a sandbox already records is no change to its sandbox query"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
+          (let [{id :id, :as saved} (save-sandbox! group :venues {:source_question_id card-id})]
+            (is (= saved (update-sandbox! id {:card_id card-id})))
+            (let [{id :id, :as saved} (update-sandbox! id {:dataset_query (id-below-query 3)})]
+              (is (= saved (update-sandbox! id {:card_id nil}))))
+            (is (= [1 2] (map first (venues-rows))))))))))
+
+(deftest explicit-empty-query-test
+  (testing "An explicit empty query makes the sandbox attribute-only"
+    (with-sandboxed-rasta! {"cat" "11"}
+      (fn [group]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
+          (let [{id :id} (save-sandbox! group :venues {:source_question_id   card-id
+                                                       :attribute_remappings {"cat" [:dimension
+                                                                                     (mt/$ids venues $category_id)]}})]
+            (is (=? {:dataset_query      nil
+                     :result_metadata    nil
+                     :source_question_id nil
+                     :card_id            nil
+                     :conversion_state   "closed"}
+                    (update-sandbox! id {:dataset_query nil})))
+            (testing "every column and every row of category 11 comes back"
+              (is (= (mt/with-test-user :crowberto
+                       (mt/rows (mt/run-mbql-query venues {:filter [:= $category_id 11], :order-by [[:asc $id]]})))
+                     (venues-rows))))))))))
+
+(deftest content-hash-test
+  (testing "The content hash covers the query and the remappings"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (let [{id :id, hash :content_hash} (save-sandbox! group :venues {:dataset_query (id-below-query 5)})]
+          (is (string? hash))
+          (testing "and is stable across an identical save"
+            (is (= hash (:content_hash (update-sandbox! id {:dataset_query (id-below-query 5)})))))
+          (testing "and changes with the query"
+            (is (not= hash (:content_hash (update-sandbox! id {:dataset_query (id-below-query 6)})))))
+          (testing "and changes with the remappings"
+            (is (not= hash (:content_hash (update-sandbox! id {:dataset_query        (id-below-query 5)
+                                                               :attribute_remappings {"cat" [:dimension
+                                                                                             (mt/$ids venues
+                                                                                               $category_id)]}}))))))))))
+
+(defn- refused [group body]
+  (let [response (mt/user-http-request :crowberto :post 400 "mt/gtap"
+                                       (merge {:group_id (:id group), :table_id (mt/id :venues)} body))]
+    (cond-> response (map? response) :message)))
+
+(deftest save-time-checks-test
+  (with-sandboxed-rasta! {}
+    (fn [group]
+      (testing "A query that cannot be closed is refused, naming what is missing"
+        (let [segment-id (mt/with-temp [:model/Segment {id :id} {:table_id (mt/id :venues), :definition (id-above 95)}]
+                           id)]
+          (is (= (str "Cannot close the query: Segment " segment-id " does not exist.")
+                 (refused group {:dataset_query (mt/mbql-query venues {:filter [:segment segment-id]})})))))
+      (testing "A query on another database is refused"
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2}]
+          (is (= "A sandbox query must use the same database as the table it sandboxes."
+                 (refused group {:dataset_query {:database db-id, :type :native, :native {:query "SELECT 1"}}})))))
+      (testing "A query whose columns have types incompatible with the table's is refused"
+        (is (= "Sandbox Questions can't return columns that have different types than the Table they are sandboxing."
+               (refused group {:dataset_query {:database (mt/id)
+                                               :type     :native
+                                               :native   {:query "SELECT 'not a number' AS ID FROM VENUES"}}}))))
+      (testing "A write carrying more than one policy form is refused"
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
+          (is (= "A sandbox write can carry only one of dataset_query, source_question_id and card_id."
+                 (refused group {:dataset_query (id-below-query 5), :source_question_id card-id})))))
+      (testing "nothing was saved"
+        (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))))))
+
+(deftest source-question-of-another-worktree-test
+  (testing "A source question outside the default worktree is refused, by save and by validate"
+    (worktree.tu/with-worktree [worktree-id]
+      (with-sandboxed-rasta! {}
+        (fn [group]
+          (let [opts          (worktree.tu/worktree-request-options worktree-id)
+                {card-id :id} (mt/user-http-request :crowberto :post 200 "card" opts
+                                                    {:name                   "Worktree card"
+                                                     :display                "table"
+                                                     :visualization_settings {}
+                                                     :dataset_query          (venues-query)})]
+            (is (= "A sandbox can only use a Card of the default worktree."
+                   (mt/user-http-request :crowberto :post 400 "mt/gtap" opts
+                                         {:group_id           (:id group)
+                                          :table_id           (mt/id :venues)
+                                          :source_question_id card-id})))
+            (is (= "A sandbox can only use a Card of the default worktree."
+                   (mt/user-http-request :crowberto :post 400 "mt/gtap/validate" opts
+                                         {:table_id           (mt/id :venues)
+                                          :source_question_id card-id})))
+            (is (nil? (t2/select-one :model/Sandbox :group_id (:id group))))))))))
+
+(defn- graph-write! [group sandbox]
+  (-> (mt/user-http-request :crowberto :put 200 "permissions/graph"
+                            (-> (data-perms.graph/api-graph)
+                                (assoc-in [:groups (:id group) (mt/id) :view-data]
+                                          {"PUBLIC" {(mt/id :venues) :sandboxed}})
+                                (assoc :sandboxes [sandbox])))
+      :sandboxes
+      first))
+
+(deftest permissions-graph-test
+  (testing "The permissions graph endpoint accepts and returns sandboxes in the same shape as the sandbox endpoint"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
+          (let [{id :id, :as written} (graph-write! group {:group_id           (:id group)
+                                                           :table_id           (mt/id :venues)
+                                                           :source_question_id card-id})]
+            (is (=? {:dataset_query      {:database (mt/id), :stages [{:source-table (mt/id :venues)}]}
+                     :result_metadata    [{:name "ID"} {:name "NAME"} {:name "CATEGORY_ID"}]
+                     :content_hash       string?
+                     :conversion_state   "closed"
+                     :source_question_id card-id
+                     :query_updated_at   string?}
+                    written))
+            (is (= written (mt/user-http-request :crowberto :get 200 (str "mt/gtap/" id))))
+            (is (= [1 2 3 4] (map first (venues-rows))))
+            (testing "and a query written through it replaces the stored one and clears the source question"
+              (is (=? {:source_question_id nil, :card_id nil}
+                      (graph-write! group {:id id, :dataset_query (id-below-query 3)})))
+              (is (= [1 2] (map first (venues-rows)))))))))))
+
+(deftest validate-test
+  (testing "Validate accepts either write form and runs the save-time checks without saving"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (id-below-query 5)}]
+          (mt/user-http-request :crowberto :post 204 "mt/gtap/validate"
+                                {:table_id (mt/id :venues), :dataset_query (id-below-query 5)})
+          (mt/user-http-request :crowberto :post 204 "mt/gtap/validate"
+                                {:table_id (mt/id :venues), :source_question_id card-id})
+          (is (= "Sandbox Questions can't return columns that have different types than the Table they are sandboxing."
+                 (:message (mt/user-http-request :crowberto :post 400 "mt/gtap/validate"
+                                                 {:table_id      (mt/id :venues)
+                                                  :dataset_query {:database (mt/id)
+                                                                  :type     :native
+                                                                  :native   {:query "SELECT 'x' AS ID FROM VENUES"}}}))))
+          (is (nil? (t2/select-one :model/Sandbox :group_id (:id group)))))))))
+
+(defn- native-venues-query [sql]
+  (lib/native-query (mt/metadata-provider) sql))
+
+(defn- venues-fields-query [& field-kws]
+  (let [mp (mt/metadata-provider)]
+    (lib/with-fields (venues-query) (for [k field-kws] (lib.metadata/field mp (mt/id :venues k))))))
+
+(defn- with-venues-metric! [f]
+  (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                              :dataset_query (lib/aggregate (venues-query) (lib/count))}]
+    (f metric-id)))
+
+(defn- table-metadata-columns []
+  (->> (mt/user-http-request :rasta :get 200 (str "table/" (mt/id :venues) "/query_metadata"))
+       :fields
+       (into #{} (map :name))))
+
+(defn- database-metadata-columns []
+  (->> (mt/user-http-request :rasta :get 200 (str "database/" (mt/id) "/metadata"))
+       :tables
+       (some #(when (= (mt/id :venues) (:id %)) %))
+       :fields
+       (into #{} (map :name))))
+
+(defn- metric-dimension-columns [metric-id]
+  (into #{}
+        (map :name)
+        (:dimensions (mt/user-http-request :rasta :get 200 (str "metric/" metric-id)))))
+
+(def ^:private all-venues-columns #{"ID" "NAME" "CATEGORY_ID" "LATITUDE" "LONGITUDE" "PRICE"})
+
+(deftest sandbox-query-restricts-table-metadata-test
+  (testing "A sandboxed user's table metadata omits the columns the sandbox query does not return"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (let [{id :id} (save-sandbox! group :venues {:dataset_query (venues-fields-query :id :name :category_id)})]
+          (is (= #{"ID" "NAME" "CATEGORY_ID"} (table-metadata-columns)))
+          (testing "and so does its database metadata"
+            (is (= #{"ID" "NAME" "CATEGORY_ID"} (database-metadata-columns))))
+          (testing "for a native sandbox query"
+            (update-sandbox! id {:dataset_query (native-venues-query "SELECT ID, PRICE FROM VENUES")})
+            (is (= #{"ID" "PRICE"} (table-metadata-columns))))
+          (testing "for an attribute-only sandbox, none"
+            (update-sandbox! id {:dataset_query nil})
+            (is (= all-venues-columns (table-metadata-columns)))))))))
+
+(deftest sandbox-query-restricts-metric-dimensions-test
+  (testing "Metric permission checks treat the columns the sandbox query does not return as restricted"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (with-venues-metric!
+          (fn [metric-id]
+            (let [{id :id} (save-sandbox! group :venues {:dataset_query (venues-fields-query :id :name :category_id)})]
+              (is (= #{"ID" "NAME" "CATEGORY_ID"} (metric-dimension-columns metric-id)))
+              (testing "for a native sandbox query"
+                (update-sandbox! id {:dataset_query (native-venues-query "SELECT ID, PRICE FROM VENUES")})
+                (is (= #{"ID" "PRICE"} (metric-dimension-columns metric-id))))
+              (testing "for an attribute-only sandbox, none"
+                (update-sandbox! id {:dataset_query nil})
+                (is (= all-venues-columns (metric-dimension-columns metric-id)))))))))))
+
+(deftest source-question-changes-do-not-reach-restricted-columns-test
+  (testing "Changing the source question does not change the columns a sandboxed user's metadata restricts"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (with-venues-metric!
+          (fn [metric-id]
+            (mt/with-temp [:model/Card       {card-id :id} {:dataset_query (venues-fields-query :id :name :category_id)}
+                           :model/Collection {coll-id :id} {}]
+              (save-sandbox! group :venues {:source_question_id card-id})
+              (let [restricted #{"ID" "NAME" "CATEGORY_ID"}]
+                (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id)))
+                (testing "when a non-admin edits it to return other columns"
+                  (request/with-current-user (mt/user->id :lucky)
+                    (t2/update! :model/Card :id card-id {:dataset_query (venues-fields-query :id :price)}))
+                  (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))
+                (testing "when it is moved"
+                  (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:collection_id coll-id})
+                  (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))
+                (testing "when it is archived"
+                  (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+                  (is (= restricted (table-metadata-columns) (metric-dimension-columns metric-id))))))))))))
+
+(deftest failed-conversion-sandbox-restricts-every-column-test
+  (testing "A sandbox that failed conversion hides every column, unlike an attribute-only one"
+    (with-sandboxed-rasta! {}
+      (fn [group]
+        (with-venues-metric!
+          (fn [metric-id]
+            (let [{id :id} (save-sandbox! group :venues {:dataset_query (venues-fields-query :id :name :category_id)})]
+              (t2/query-one {:update :sandboxes
+                             :set    {:conversion_state "failed"
+                                      :dataset_query    nil
+                                      :result_metadata  nil
+                                      :content_hash     nil}
+                             :where  [:= :id id]})
+              (is (= #{} (table-metadata-columns) (metric-dimension-columns metric-id))))))))))

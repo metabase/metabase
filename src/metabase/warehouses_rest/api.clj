@@ -460,8 +460,8 @@
              ;; which the *current-user* does not have data model perms
              (check-db-data-model-perms db)
              db)
-        ;; Filter out columns hidden by the current user's column-restricting sandbox source card. No-op for
-        ;; non-sandboxed users.
+        ;; Filter out columns hidden by the current user's column-restricting sandbox. No-op for non-sandboxed
+        ;; users.
         db (if skip-fields?
              db
              (update db :tables apply-sandbox-column-filter))]

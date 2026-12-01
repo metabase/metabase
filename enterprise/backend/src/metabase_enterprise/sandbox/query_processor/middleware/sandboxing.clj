@@ -49,6 +49,11 @@
    [:group_id             {:optional true} [:maybe :int]]
    [:table_id             ::lib.schema.id/table]
    [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
+   [:dataset_query        {:optional true} [:maybe ::lib.schema/query]]
+   [:result_metadata      {:optional true} [:maybe [:sequential ::mbql.s/legacy-column-metadata]]]
+   [:content_hash         {:optional true} [:maybe :string]]
+   [:conversion_state     {:optional true} [:maybe [:enum :closed :failed]]]
+   [:query_updated_at     {:optional true} [:maybe (lib.schema.common/instance-of-class java.time.temporal.Temporal)]]
    [:table                {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]
    [:attribute_remappings {:optional true} [:maybe
                                             [:map-of
@@ -201,6 +206,15 @@
           concat
           (sandbox->parameters metadata-providerable sandbox)))
 
+(mu/defn- stored-sandbox->query :- ::lib.schema/query
+  [metadata-providerable                                       :- ::lib.schema.metadata/metadata-providerable
+   {query :dataset_query, cols :result_metadata, :as sandbox} :- ::sandbox]
+  (let [query (lib/query metadata-providerable (lib/prepare-for-serialization query))]
+    (-> (cond-> query
+          (and (seq cols) (lib/native-only-query? query))
+          (lib/update-query-stage 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols)))
+        (update :parameters concat (sandbox->parameters metadata-providerable sandbox)))))
+
 (mu/defn- table-sandbox->query :- ::lib.schema/query
   [metadata-providerable             :- ::lib.schema.metadata/metadata-providerable
    {table-id :table_id, :as sandbox} :- ::sandbox]
@@ -247,10 +261,11 @@
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (-> ((if card-id
-         card-sandbox->query
-         table-sandbox->query) metadata-providerable sandbox)
-      (ensure-native-queries-have-metadata card-id)
+  (-> ((cond
+         (seq (:dataset_query sandbox)) stored-sandbox->query
+         card-id                        card-sandbox->query
+         :else                          table-sandbox->query) metadata-providerable sandbox)
+      (ensure-native-queries-have-metadata (when-not (seq (:dataset_query sandbox)) card-id))
       (assoc-in [:middleware :disable-remaps?] true)
       preprocess-query))
 

@@ -12,18 +12,18 @@
 
 ;;; -------------------------------- Pure-function tests --------------------------------
 
-(deftest filter-fields-by-card-no-card-test
-  (testing "filter-fields-by-card returns fields unchanged when card is nil"
+(deftest ^:parallel filter-fields-by-source-no-source-test
+  (testing "filter-fields-by-source returns fields unchanged when there is no column source"
     (let [fields [{:id 1 :name "A"} {:id 2 :name "B"}]]
-      (is (= fields (col-filter/filter-fields-by-card nil fields)))))
-  (testing "filter-fields-by-card returns fields unchanged when card has no dataset_query"
+      (is (= fields (col-filter/filter-fields-by-source nil fields)))))
+  (testing "filter-fields-by-source returns NO fields when the source has no dataset_query and no columns"
     (let [fields [{:id 1 :name "A"}]]
-      (is (= fields (col-filter/filter-fields-by-card
-                     {:id 1 :dataset_query nil :result_metadata []}
-                     fields))))))
+      (is (= [] (col-filter/filter-fields-by-source
+                 {:id 1 :dataset_query nil :result_metadata []}
+                 fields))))))
 
-(deftest empty-result-metadata-fails-closed-test
-  (testing "filter-fields-by-card returns NO fields when sandbox card has empty result_metadata.
+(deftest ^:parallel empty-result-metadata-fails-closed-test
+  (testing "filter-fields-by-source returns NO fields when sandbox card has empty result_metadata.
 
            DO NOT FLIP THIS TO FAIL-OPEN WITHOUT A SECURITY REVIEW.
 
@@ -43,13 +43,13 @@
           native-card-nil     {:id 4 :dataset_query native-query :result_metadata nil}
           fields              [{:id 1 :name "A"} {:id 2 :name "B"} {:id 3 :name "C"}]]
       (testing "MBQL card with empty result_metadata filters everything out"
-        (is (= [] (col-filter/filter-fields-by-card mbql-card-empty-md fields))))
+        (is (= [] (col-filter/filter-fields-by-source mbql-card-empty-md fields))))
       (testing "MBQL card with nil result_metadata filters everything out"
-        (is (= [] (col-filter/filter-fields-by-card mbql-card-nil-md fields))))
+        (is (= [] (col-filter/filter-fields-by-source mbql-card-nil-md fields))))
       (testing "Native card with empty result_metadata filters everything out"
-        (is (= [] (col-filter/filter-fields-by-card native-card-empty fields))))
+        (is (= [] (col-filter/filter-fields-by-source native-card-empty fields))))
       (testing "Native card with nil result_metadata filters everything out"
-        (is (= [] (col-filter/filter-fields-by-card native-card-nil fields)))))))
+        (is (= [] (col-filter/filter-fields-by-source native-card-nil fields)))))))
 
 ;;; ----------------------------- Integration tests with a real GTAP -----------------------------
 
@@ -116,18 +116,18 @@
                                                                (mt/id :venues)))]
             (is (= 6 (count fields)))))))))
 
-(deftest find-sandbox-source-cards-batch-test
-  (testing "find-sandbox-source-cards returns a {table-id => card} map for the current user's sandbox cards"
+(deftest find-sandbox-column-sources-batch-test
+  (testing "find-sandbox-column-sources returns a {table-id => source} map for the current user's card-backed sandboxes"
     (met/with-gtaps! {:gtaps      {:venues
                                    {:remappings {:cat [:variable [:field (mt/id :venues :category_id) nil]]}
                                     :query      (mt.tu/restricted-column-query (mt/id))}}
                       :attributes {:cat 50}}
-      (let [result (col-filter/find-sandbox-source-cards
+      (let [result (col-filter/find-sandbox-column-sources
                     #{(mt/id :venues) (mt/id :checkins) (mt/id :categories)})]
         (testing "returns an entry for the sandboxed table"
           (is (contains? result (mt/id :venues))))
         (testing "does not return entries for non-sandboxed tables"
           (is (not (contains? result (mt/id :checkins))))
           (is (not (contains? result (mt/id :categories)))))
-        (testing "the returned card carries the dataset_query needed to determine native vs MBQL"
+        (testing "the returned source carries the dataset_query needed to determine native vs MBQL"
           (is (some? (:dataset_query (get result (mt/id :venues))))))))))

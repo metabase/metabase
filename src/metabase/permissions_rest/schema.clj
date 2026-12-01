@@ -1,5 +1,6 @@
 (ns metabase.permissions-rest.schema
   (:require
+   [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.util :as u]
@@ -166,6 +167,8 @@
     [:group_id             {:optional true} ms/PositiveInt]
     [:table_id             {:optional true} ms/PositiveInt]
     [:card_id              {:optional true} [:maybe ms/PositiveInt]]
+    [:dataset_query        {:optional true} [:or :nil ::lib-be.schema/maybe-legacy-query]]
+    [:source_question_id   {:optional true} ms/PositiveInt]
     [:attribute_remappings {:optional true} [:maybe [:ref ::attribute-remappings]]]
     [:permission_id        {:optional true} [:maybe ms/PositiveInt]]]
    [:fn {:error/fn (fn [_ _] (trs "Invalid sandbox: an update needs an id, and a new sandbox needs a group_id and a table_id."))}
