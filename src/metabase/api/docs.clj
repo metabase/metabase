@@ -70,16 +70,16 @@
   [root-handler]
   ;; The spec holds translated validation text, and the cached copy serves every caller, so it is never built in the
   ;; locale of whoever asked first.
-  (let [spec-json (binding [i18n/*user-locale* "en"]
-                    (json/encode (docs.regenerate/generate-openapi-spec root-handler)))]
+  (let [encoded (binding [i18n/*user-locale* "en"]
+                  (json/encode (docs.regenerate/generate-openapi-spec root-handler)))]
     (log/info "Built the OpenAPI specification")
-    spec-json))
+    encoded))
 
 (defn- json-handler
   "Given the [[metabase.api-routes.core/routes]] handler, return a Ring handler that returns `openapi.json`.
   Reads the local file when `MB_ENABLE_OPENAPI_AUTO_REGEN` is set and the file is there.
-  Otherwise it serves [[spec-json]], built once per handler, when [[cache-spec?]] says so, and a spec built per request
-  in the caller's locale when it does not."
+  Otherwise, when [[cache-spec?]] is true, it serves [[spec-json]], built once per handler.
+  When it is false, it builds a spec per request in the caller's locale."
   [root-handler]
   ;; `fast-memo` is a `ConcurrentHashMap.computeIfAbsent`: concurrent first requests wait for one build, and a build
   ;; that throws keeps nothing, so the next request tries again.

@@ -19,7 +19,7 @@
 (def ^:private mock-spec
   {:openapi "3.1.0", :paths {}})
 
-(def ^:private spec-json
+(def ^:private mock-spec-json
   (json/encode (assoc mock-spec :servers [{:url "", :description "Metabase API"}])))
 
 (defn- do-with-mock-spec
@@ -60,7 +60,7 @@
 (deftest ^:parallel json-handler-builds-the-spec-once-from-a-jar-test
   (let [json-response {:status  200
                        :headers {"Content-Type" "application/json; charset=utf-8"}
-                       :body    spec-json}]
+                       :body    mock-spec-json}]
     (is (= {:builds    1
             :responses [json-response json-response json-response]}
            (run-requests true [false false false])))))
@@ -68,7 +68,7 @@
 (deftest ^:parallel json-handler-retries-a-failed-build-test
   (testing "a build that throws is not kept, so the next request builds again, and that result is kept"
     (is (=? {:builds    2
-             :responses [:threw {:status 200, :body spec-json} {:status 200, :body spec-json}]}
+             :responses [:threw {:status 200, :body mock-spec-json} {:status 200, :body mock-spec-json}]}
             (run-requests true [true false false])))))
 
 (deftest ^:parallel json-handler-rebuilds-each-request-in-development-test
@@ -82,12 +82,13 @@
   [threads n timeout-ms]
   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
     (loop []
-      (let [ts @threads]
+      (let [ts           @threads
+            all-blocked? (and (= n (count ts))
+                              (every? #(= Thread$State/BLOCKED (.getState ^Thread %)) ts))]
         (cond
-          (and (= n (count ts))
-               (every? #(= Thread$State/BLOCKED (.getState ^Thread %)) ts)) true
-          (> (System/currentTimeMillis) deadline)                           false
-          :else                                                             (do (Thread/yield) (recur)))))))
+          all-blocked?                            true
+          (> (System/currentTimeMillis) deadline) false
+          :else                                   (do (Thread/sleep 5) (recur)))))))
 
 (deftest ^:parallel json-handler-builds-once-for-concurrent-first-requests-test
   (testing "requests that arrive while the first build runs wait for it rather than building again"
@@ -116,7 +117,7 @@
            (is (= {:started? true
                    :waited?  true
                    :builds   1
-                   :bodies   (repeat 4 spec-json)}
+                   :bodies   (repeat 4 mock-spec-json)}
                   {:started? started?
                    :waited?  waited?
                    :builds   @calls

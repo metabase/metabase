@@ -1,6 +1,5 @@
 (ns metabase.api.docs.regenerate
-  "Building the OpenAPI spec that `openapi.json` serves, writing it to disk, and the debounced scheduler that requests a
-  rewrite.
+  "Builds the OpenAPI spec that `openapi.json` serves, writes it to disk, and schedules debounced rewrites.
 
   Split out of [[metabase.api.docs]] so that [[metabase.api.macros]] can name
   [[request-spec-regeneration!]] directly: `metabase.api.docs` reaches `metabase.api.macros` through
