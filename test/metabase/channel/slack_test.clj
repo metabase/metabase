@@ -158,6 +158,16 @@
             (is (= expected-result
                    (slack/users-list)))))))))
 
+(deftest users-list-drops-deleted-users-and-bots-test
+  (http-fake/with-fake-routes {users-endpoint (constantly
+                                               (mock-200-response
+                                                {:ok      true
+                                                 :members [{:id "U1" :name "active"}
+                                                           {:id "U2" :name "gone" :deleted true}
+                                                           {:id "U3" :name "robot" :is_bot true}]}))}
+    (mt/with-temporary-setting-values [slack-app-token "test-token"]
+      (is (= ["active"] (map :name (slack/users-list)))))))
+
 (deftest upload-file!-test
   (testing "upload-file!"
     (let [image-bytes (.getBytes "fake-picture")
