@@ -1598,6 +1598,20 @@ describe("editing a formula chip", () => {
     await expectFormula("Sum([Total])");
   });
 
+  it("keeps the bar closed when a unit is picked in the menu of a formula chip", async () => {
+    await setupFormulaQuery();
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Change how Order date: Year is grouped",
+      }),
+    );
+
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Month" }));
+
+    expect(getFormulaChip("Order date: Month")).toBeInTheDocument();
+    await expectClosed();
+  });
+
   it("keeps the bar open, without a rename, when the second click comes after the bar opened", async () => {
     const { onQueryChange } = await setupFormulaQuery();
     const chip = getFormulaChip("Sum total");

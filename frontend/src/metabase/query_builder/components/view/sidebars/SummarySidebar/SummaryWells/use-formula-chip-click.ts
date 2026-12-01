@@ -12,12 +12,17 @@ export function useFormulaChipClick(onEditFormula: (() => void) | undefined) {
   useEffect(() => () => window.clearTimeout(clickTimer.current), []);
 
   const handleClick = (event: MouseEvent<HTMLElement>) => {
-    const control =
-      event.target instanceof Element
-        ? event.target.closest("button, input")
-        : null;
+    const { target, currentTarget } = event;
+    // clicks in the chip's menus bubble here too, through their portals
+    const isOnChip =
+      target instanceof Element && currentTarget.contains(target);
+    const control = isOnChip ? target.closest("button, input") : null;
 
-    if (!onEditFormula || (control && event.currentTarget.contains(control))) {
+    if (
+      !onEditFormula ||
+      !isOnChip ||
+      (control && currentTarget.contains(control))
+    ) {
       return;
     }
 
