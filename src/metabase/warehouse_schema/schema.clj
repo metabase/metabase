@@ -234,7 +234,6 @@
    ::table-user-settings.update
    [:map {:closed true}
     [:id         {:optional true} pos-int?]
-    [:data_layer {:optional true} [:maybe ::lib.schema.common/keyword]]
     [:table      {:optional true} [:maybe [:ref ::table]]]
     [:collection {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]]])
 
@@ -251,7 +250,7 @@
    [:entity_type             {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:caveats                 {:optional true} [:maybe :string]]
    [:points_of_interest      {:optional true} [:maybe :string]]
-   [:data_layer              {:optional true} ::lib.schema.common/keyword]
+   [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:data_source             {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user]]

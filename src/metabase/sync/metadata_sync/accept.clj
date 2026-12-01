@@ -221,37 +221,11 @@
     (when cleaned
       (with-known-user-set cleaned (set tables/field-user-set-columns)))))
 
-(defn- shown-data-layer
-  "The `data_layer` of a Table whose user made it visible on an older sender.
-  It is `data-layer`, but internal in place of none or of one that hides the Table, which that sender did not read."
-  [data-layer]
-  (if (or (nil? data-layer) (#{"hidden" "copper"} data-layer)) "internal" data-layer))
-
-(defn- with-legacy-visibility
-  "The Table entry `entry` with an older sender's `visibility_type` read as `data_layer`.
-  A non-nil one hides the Table, and a user-set one makes `data_layer` user-set, as [[shown-data-layer]] when nil.
-  A user-set `data_layer` the entry has no value for, a NULL an older sender stored, is no longer user-set."
-  [{:keys [visibility_type data_layer user_set] :as entry}]
-  (let [null-choice? (and (nil? data_layer) (some #{"data_layer"} user_set))
-        user-set     (cond->> user_set
-                       null-choice? (into [] (remove #{"data_layer"})))]
-    (cond-> (dissoc entry :visibility_type)
-      null-choice?
-      (assoc :user_set user-set)
-
-      (some? visibility_type)
-      (assoc :data_layer "hidden")
-
-      (some #{"visibility_type"} user-set)
-      (-> (cond-> (nil? visibility_type) (update :data_layer shown-data-layer))
-          (assoc :user_set (into [] (comp (replace {"visibility_type" "data_layer"}) (distinct)) user-set))))))
-
 (defn- accepted-table
   "`[entry dropped]` for the Table entry `entry` as this Metabase takes it for the Database with `database-id`, with
   its Fields, or nil when it takes no row for the Table or one of its Fields."
   [database-id entry]
-  (let [table  (without-unaccepted #(table-accepted? database-id %) (with-legacy-visibility (dissoc entry :fields))
-                                   [:schema :name]
+  (let [table  (without-unaccepted #(table-accepted? database-id %) (dissoc entry :fields) [:schema :name]
                                    table-column-groups)
         fields (map accepted-field (:fields entry))]
     (when (and table (every? some? fields))

@@ -669,22 +669,18 @@
             (some? visibility_type) (assoc :data_layer "hidden")))
         entities))
 
-(defn- imported-updates
-  "The Table `rows` an import updates, with the nil `data_layer` of an export from before `data_layer`, which shows the
-  Table, read as internal over a hidden Table and left out over the others, so they keep their own."
-  [rows]
-  ;; An insert leaves the nil out too, and the column's default applies.
-  (let [unset? #(and (contains? % :data_layer) (nil? (:data_layer %)))
-        hidden (into #{}
-                     (comp (filter #(= :hidden (:data_layer %))) (map :id))
-                     (when-let [ids (not-empty (into [] (comp (filter unset?) (map :id)) rows))]
-                       (vals (warehouse-schema.db/tables-by-ids ids))))]
-    (mapv (fn [row]
-            (cond
-              (not (unset? row)) row
-              (hidden (:id row)) (assoc row :data_layer :internal)
-              :else              (dissoc row :data_layer)))
-          rows)))
+(defn- before-load
+  "The Table load `items` with the nil `data_layer` of an export from before `data_layer` replaced.
+  Such an export shows the Table: a hidden local Table loads as internal, and any other keeps its own `data_layer`."
+  [items]
+  ;; A new Table drops the nil, and the column's default applies.
+  (mapv (fn [{:keys [row local] :as item}]
+          (if (and (contains? row :data_layer) (nil? (:data_layer row)))
+            (assoc item :row (if (= :hidden (:data_layer local))
+                               (assoc row :data_layer :internal)
+                               (m/assoc-some (dissoc row :data_layer) :data_layer (:data_layer local))))
+            item))
+        items))
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
@@ -704,8 +700,9 @@
    :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
    :loaded-entities     loaded-entities
+   :before-load         before-load
    :insert!             create-tables!
-   :update!             #(do (update-tables! (imported-updates %)) %)
+   :update!             #(do (update-tables! %) %)
    :delete!             delete-tables!
    :rows-by-refs        serialization/table-rows-by-refs})
 

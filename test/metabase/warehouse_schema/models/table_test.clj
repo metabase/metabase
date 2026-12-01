@@ -786,33 +786,29 @@
         (serialization/load :model/Table [extracted])
         (is (= :hidden (layer)))))))
 
-(deftest legacy-cruft-table-serdes-import-stays-hidden-test
-  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
-                 :model/Table {table-id :id} {:db_id db-id :data_layer :hidden}
-                 :model/Table {visible-id :id} {:db_id db-id}]
-    (let [export-of #(first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id %)]))
-          legacy    (assoc (export-of table-id) :data_layer "internal" :visibility_type "cruft")
-          layer     #(t2/select-one-fn :data_layer :model/Table :id %)]
-      (testing "export with visibility_type and internal data_layer keeps hidden table hidden"
-        (serialization/load :model/Table [legacy])
-        (is (= :hidden (layer table-id))))
-      (testing "same export hides table that was un-hidden on target"
-        (t2/update! :model/Table :id table-id {:data_layer :internal})
-        (serialization/load :model/Table [legacy])
-        (is (= :hidden (layer table-id))))
-      (testing "export with null visibility_type keeps its data_layer"
-        (serialization/load :model/Table [(assoc (export-of visible-id) :visibility_type nil)])
-        (is (= :internal (layer visible-id))))
-      (testing "export from before data_layer keeps the data_layer of a visible table"
-        (t2/update! :model/Table :id visible-id {:data_layer :final})
-        (serialization/load :model/Table [(dissoc (export-of visible-id) :data_layer)])
-        (is (= :final (layer visible-id))))
-      (testing "export from before data_layer shows a hidden table as internal"
-        (t2/update! :model/Table :id visible-id {:data_layer :hidden})
-        (serialization/load :model/Table [(dissoc (export-of visible-id) :data_layer)])
-        (is (= :internal (layer visible-id))))
-      (testing "export from before data_layer creates a visible table as internal"
-        (serialization/load :model/Table [(-> (export-of visible-id) (dissoc :data_layer) (assoc :name "new_t"))])
+(deftest table-serdes-import-decision-table-test
+  ;; Each row: the newest major release that writes the shape (57 has no data_layer, 65 still has visibility_type),
+  ;; the entity's visibility columns over the export (an entity without `:data_layer` leaves it out), the local
+  ;; data_layer, and the data_layer the import leaves.
+  (doseq [[release columns local expected]
+          [["current"                  {:data_layer "final"}                              :hidden   :final]
+           ["65, cruft over hidden"    {:data_layer "internal", :visibility_type "cruft"} :hidden   :hidden]
+           ["65, cruft over un-hidden" {:data_layer "internal", :visibility_type "cruft"} :internal :hidden]
+           ["65, null visibility_type" {:data_layer "internal", :visibility_type nil}     :internal :internal]
+           ["57, over final"           {}                                                 :final    :final]
+           ["57, over hidden"          {}                                                 :hidden   :internal]
+           ["57, hidden"               {:visibility_type "hidden"}                        :final    :hidden]]]
+    (testing release
+      (mt/with-temp [:model/Database {db-id :id} {}
+                     :model/Table    {table-id :id} {:db_id db-id, :data_layer local}]
+        (let [exported (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
+          (serialization/load :model/Table [(merge (dissoc exported :data_layer) columns)])
+          (is (= expected (t2/select-one-fn :data_layer :model/Table :id table-id)))))))
+  (testing "57, a new Table loads as internal"
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
+      (let [exported (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
+        (serialization/load :model/Table [(-> exported (dissoc :data_layer) (assoc :name "new_t"))])
         (is (= :internal (t2/select-one-fn :data_layer :model/Table :db_id db-id :name "new_t")))))))
 
 (deftest retired-authoritative-data-authority-serdes-import-test

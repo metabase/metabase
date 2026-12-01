@@ -204,28 +204,6 @@
   {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
    :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings :table_id table-id)})
 
-(deftest legacy-hidden-settings-serdes-import-hides-table-test
-  (testing "an older export that hides the Table through a user-set visibility_type hides it"
-    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
-                   :model/Table    {table-id :id} {:db_id db-id}]
-      (serialization/load :model/TableUserSettings [(assoc (export-new-settings! table-id)
-                                                           :visibility_type     "hidden"
-                                                           :visibility_type_set true
-                                                           :data_layer          "internal"
-                                                           :data_layer_set      true)])
-      (is (= {:table :hidden, :settings [:hidden true]}
-             (layer-of-table-and-settings table-id))))))
-
-(deftest null-data-layer-settings-serdes-import-test
-  (testing "an export of a user-set NULL data_layer, which omits the NULL, loads as no user choice"
-    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
-                   :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
-      (serialization/load :model/TableUserSettings [(-> (export-new-settings! table-id)
-                                                        (dissoc :data_layer)
-                                                        (assoc :data_layer_set true))])
-      (is (= {:table :final, :settings [nil false]}
-             (layer-of-table-and-settings table-id))))))
-
 (defn- export-of-settings
   "The serdes export of the TableUserSettings of the Table with `table-id`."
   [table-id]
@@ -248,22 +226,48 @@
         (testing "and exports as it was imported"
           (is (= exported (export-of-settings table-id))))))))
 
-(deftest settings-serdes-import-without-data-layer-over-one-not-user-set-test
-  (testing "an export that leaves data_layer unset clears a local data_layer that is not a user value"
-    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
-                   :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
-      (let [exported (export-new-settings! table-id)]
-        ;; Written past the model, whose hooks would mark the value user-set.
-        (t2/update! :metabase_table_user_settings :table_id table-id {:data_layer "hidden", :data_layer_set false})
-        (serialization/load :model/TableUserSettings [exported])
-        (is (= {:table :final, :settings [nil false]}
-               (layer-of-table-and-settings table-id)))
-        (is (= exported (export-of-settings table-id)))))))
+(deftest settings-serdes-import-decision-table-test
+  ;; Each row: the newest major release that writes the shape, the entity's data_layer columns over an export
+  ;; that leaves data_layer unset, the local settings' data_layer columns (written past the model, whose hooks set
+  ;; flags), and the settings' data_layer and flag the import leaves.
+  (doseq [[release columns local expected]
+          [["current, set"
+            {:data_layer "final", :data_layer_set true} nil [:final true]]
+           ["current, unset over a user value"
+            {} {:data_layer "hidden", :data_layer_set true} [nil false]]
+           ["current, unset over a dormant value"
+            {} {:data_layer "hidden", :data_layer_set false} [nil false]]
+           ["master before #88614, user-set NULL"
+            {:data_layer_set true} {:data_layer "final", :data_layer_set true} [nil false]]
+           ["65, user hid"
+            {:visibility_type "hidden", :visibility_type_set true, :data_layer "hidden", :data_layer_set true} nil
+            [:hidden true]]
+           ["65, user hid over a stale data_layer"
+            {:visibility_type "hidden", :visibility_type_set true, :data_layer "internal", :data_layer_set true} nil
+            [:hidden true]]
+           ["65, user un-hid"
+            {:visibility_type_set true, :data_layer "internal", :data_layer_set true} nil [:internal true]]
+           ;; Not kept: 65 writes an un-hide with its data_layer, so only an older NULL data_layer reaches this.
+           ["65, user un-hid over a NULL data_layer"
+            {:visibility_type_set true} nil [nil false]]]]
+    (testing release
+      (mt/with-temp [:model/Database {db-id :id} {}
+                     :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
+        (let [exported (export-new-settings! table-id)]
+          (when local
+            (t2/update! :metabase_table_user_settings :table_id table-id local))
+          (serialization/load :model/TableUserSettings [(merge exported columns)])
+          (is (= expected (:settings (layer-of-table-and-settings table-id)))))))))
 
-(deftest null-data-layer-refused-test
+(deftest null-data-layer-is-unset-test
   (mt/with-temp [:model/Table {table-id :id :as table} {}]
-    (testing "a Table cannot hold a NULL data_layer, so a user cannot set one"
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input"
-                            (table-user-settings/create-table-user-settings! [{:table_id table-id :data_layer nil}])))
+    (testing "settings take a NULL data_layer as unset, since a Table cannot hold one"
+      (table-user-settings/create-table-user-settings! [{:table_id       table-id
+                                                         :description    "d"
+                                                         :data_layer     nil
+                                                         :data_layer_set true}])
+      (is (= [nil false]
+             (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings :table_id table-id))))
+    (testing "an upsert, which writes onto the Table too, refuses one"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input"
                             (table-user-settings/upsert-table-user-settings! table {:data_layer nil}))))))

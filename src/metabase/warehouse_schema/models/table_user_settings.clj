@@ -8,6 +8,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
@@ -64,6 +65,13 @@
              settings
              user-settings/table-set-flags))
 
+(defn- without-null-data-layer-choice
+  "`settings`, a whole row, with the flag of a nil `data_layer` false: a nil `data_layer` is never a user value, since
+  the Table it would apply to cannot hold one."
+  [settings]
+  (cond-> settings
+    (and (nil? (:data_layer settings)) (:data_layer_set settings)) (assoc :data_layer_set false)))
+
 (defn- check-publication
   "Throws a 400 when `settings` put a Table in a Collection without publishing it."
   [{:keys [is_published collection_id]}]
@@ -73,14 +81,14 @@
 (t2/define-before-insert :model/TableUserSettings
   [settings]
   (check-publication settings)
-  (with-set-flags settings settings settings))
+  (without-null-data-layer-choice (with-set-flags settings settings settings)))
 
 (t2/define-before-update :model/TableUserSettings
   [settings]
   (let [changes (t2/changes settings)]
     (when (some #(contains? changes %) user-settings/settings-only-table-columns)
       (check-publication settings))
-    (with-set-flags settings changes changes)))
+    (without-null-data-layer-choice (with-set-flags settings changes changes))))
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
@@ -226,12 +234,18 @@
           (update-or-insert-settings! table-id stored settings)
           (throw e))))))
 
+(def ^:private upserted-settings
+  "The settings an upsert records. It writes them onto the Table too, which cannot hold a nil `data_layer`."
+  [:merge
+   (mut/dissoc ::warehouse-schema.schema/table-user-settings.update :id)
+   [:map [:data_layer {:optional true} ::lib.schema.common/keyword]]])
+
 (mu/defn upsert-table-user-settings!
   "Record the user-settable Table columns present in `settings` as the user values of `table`: in its settings, and in
   its row outside a remote sync worktree, which reads them through the settings. In a worktree, throws a 400 for a
   change the Table cannot take. A nil for a column without a set flag unsets it."
   [{:keys [id]} :- ::warehouse-schema.schema/table
-   settings     :- (mut/dissoc ::warehouse-schema.schema/table-user-settings.update :id)]
+   settings     :- upserted-settings]
   (let [settings (u/select-keys-when settings :present user-settings/user-settable-table-columns)]
     (when (seq settings)
       (t2/with-transaction [_conn]
@@ -252,7 +266,7 @@
   It inserts the missing settings rows and updates the existing ones, once per distinct change.
   Settings rows the change leaves empty are deleted, and the Tables are updated."
   [table-ids :- [:set ::lib.schema.id/table]
-   settings  :- (mut/dissoc ::warehouse-schema.schema/table-user-settings.update :id)]
+   settings  :- upserted-settings]
   (let [settings (u/select-keys-when settings :present user-settings/user-settable-table-columns)]
     (when (and (seq settings) (seq table-ids))
       (t2/with-transaction [_conn]
@@ -374,46 +388,12 @@
 
 (defn- loaded-entities
   "The TableUserSettings `entities` an import loads, with a user-set `data_layer` of hidden for those an older export
-  hides with a user-set `visibility_type`.
-  Those that set `data_layer` to NULL load without a user-set `data_layer`."
+  hides with a user-set `visibility_type`."
   [entities]
-  (mapv (fn [{:keys [visibility_type visibility_type_set data_layer] :as entity}]
-          (let [loaded (dissoc entity :visibility_type :visibility_type_set)]
-            (cond
-              (and visibility_type_set (some? visibility_type)) (assoc loaded :data_layer "hidden" :data_layer_set true)
-              ;; An import gives the column nil anyway; without the flag, an insert does not mark that nil user-set.
-              (nil? data_layer)                                 (dissoc loaded :data_layer_set)
-              :else                                             loaded)))
+  (mapv (fn [{:keys [visibility_type visibility_type_set] :as entity}]
+          (cond-> (dissoc entity :visibility_type :visibility_type_set)
+            (and visibility_type_set (some? visibility_type)) (assoc :data_layer "hidden" :data_layer_set true)))
         entities))
-
-(defn- unset-data-layer?
-  "Whether the settings `row` of an import holds the nil `data_layer` of an entity that leaves it unset."
-  [row]
-  (and (contains? row :data_layer) (nil? (:data_layer row))))
-
-(defn- clear-data-layers!
-  "Set the `data_layer` that the TableUserSettings with `ids` hold, not as a user value, to nil, deleting the settings
-  this leaves without a user value, and publish the writes."
-  [ids]
-  (when-let [stored (not-empty (into []
-                                     (filter #(and (some? (:data_layer %)) (not (:data_layer_set %))))
-                                     (vals (user-settings-writes/settings-by-id writes-spec ids))))]
-    (warehouse-schema.db/clear-table-user-settings-data-layer! (mapv :id stored))
-    (-> (u/for-map [settings stored]
-          [(:id settings) {:before settings, :after (assoc settings :data_layer nil)}])
-        (user-settings-writes/delete-empty! writes-spec (map :table_id stored))
-        (user-settings-writes/publish-writes! writes-spec))))
-
-(defn- update-imported-settings!
-  "Apply the settings `rows` an import updates, storing a nil `data_layer` for those of entities that leave it unset, so
-  that their next export leaves it out too."
-  [rows]
-  ;; Settings writes refuse a nil `data_layer`, so the first write leaves it out but clears its flag, before any of it
-  ;; reaches the Table, and the nil goes in through a write of its own.
-  (t2/with-transaction [_conn]
-    (update-table-user-settings! (mapv #(cond-> % (unset-data-layer? %) (dissoc :data_layer)) rows))
-    (clear-data-layers! (into [] (comp (filter unset-data-layer?) (map :id)) rows)))
-  rows)
 
 (defmethod serialization/spec :model/TableUserSettings [_]
   {:schema              ::warehouse-schema.schema/external-table-user-settings
@@ -433,7 +413,7 @@
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
    :insert!             create-table-user-settings!
-   :update!             update-imported-settings!
+   :update!             #(do (update-table-user-settings! %) %)
    :delete!             delete-table-user-settings!
    :after-load          after-load
    :loaded-entities     loaded-entities
