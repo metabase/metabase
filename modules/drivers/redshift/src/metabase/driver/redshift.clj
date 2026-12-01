@@ -1591,9 +1591,8 @@
       (str "%," esc "=%")])))
 
 (defn- revoke-read-access-sqls
-  "The statements that revoke every grant `username` holds in `schemas`: default privileges and schema and relation
-  privileges, found as [[driver/destroy-workspace-isolation!]] finds them, and column privileges. A schema without a
-  grant, or one that no longer exists, gets none."
+  "The statements that revoke every grant `username` holds in `schemas`, from its schema, table and column grants and
+  its default privileges. A schema without a grant, or one that no longer exists, gets none."
   [conn username schemas]
   (let [quoted-user (quote-field username)]
     (concat
@@ -1635,7 +1634,9 @@
     (when-let [left (seq (jdbc/with-db-transaction [t-conn spec]
                            (start-workspace-transaction! t-conn)
                            (doall (revoke-read-access-sqls t-conn username schemas))))]
-      (throw (ex-info (format "Workspace user %s keeps privileges this login could not revoke. Have their grantor run: %s"
+      (throw (ex-info (format (str "Workspace user %s keeps privileges that other users granted, and this login cannot "
+                                   "revoke them. The privileges this login could revoke are revoked. Have each "
+                                   "grantor run its statement, then retry: %s")
                               (quote-field username) (str/join "; " left))
                       {:status-code 412, :user username})))
     nil))

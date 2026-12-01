@@ -1713,7 +1713,9 @@
          ;; a permission that survived its REVOKE, such as one another grantor made, throws rather than report a schema
          ;; removed that the user can still read
          (when-let [left (seq (workspace-revoke-sqls spec username schemas))]
-           (throw (ex-info (format "Workspace user %s keeps permissions this login could not revoke. Have their grantor run: %s"
+           (throw (ex-info (format (str "Workspace user %s keeps permissions that other users granted, and this login "
+                                        "cannot revoke them. The permissions this login could revoke are revoked. Have "
+                                        "each grantor run its statement, then retry: %s")
                                    (quote-field username) (str/join "; " left))
                            {:status-code 412, :user username}))))))
     nil))

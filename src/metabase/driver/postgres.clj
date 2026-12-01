@@ -2199,28 +2199,30 @@
 
 (defn- grants-to-role
   "Every privilege `role` holds on a relation, a schema or this database, or through a schema's default privileges, as
-  `{:kind :schema :object :privilege :for_role}` maps, where `:for_role` is the role whose future tables a default
-  privilege covers."
+  `{:kind :schema :object :privilege :for_role :grantor}` maps, where `:for_role` is the role whose future tables a
+  default privilege covers."
   [conn role]
   (jdbc/query
    conn
    [(str "WITH r AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ?::text) "
          "SELECT CASE WHEN c.relkind = 'S' THEN 'sequence' ELSE 'relation' END AS kind, n.nspname AS schema, "
-         "       c.relname AS object, a.privilege_type AS privilege, NULL AS for_role "
+         "       c.relname AS object, a.privilege_type AS privilege, NULL AS for_role, "
+         "       pg_catalog.pg_get_userbyid(a.grantor) AS grantor "
          "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
          "CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) "
          "UNION ALL "
-         "SELECT 'schema', n.nspname, NULL, a.privilege_type, NULL "
+         "SELECT 'schema', n.nspname, NULL, a.privilege_type, NULL, pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL pg_catalog.aclexplode(n.nspacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) "
          "UNION ALL "
-         "SELECT 'default', n.nspname, NULL, a.privilege_type, pg_catalog.pg_get_userbyid(d.defaclrole) "
+         "SELECT 'default', n.nspname, NULL, a.privilege_type, pg_catalog.pg_get_userbyid(d.defaclrole), "
+         "       pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_default_acl d JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace "
          "CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) AND d.defaclobjtype = 'r' "
          "UNION ALL "
-         "SELECT 'database', NULL, d.datname, a.privilege_type, NULL "
+         "SELECT 'database', NULL, d.datname, a.privilege_type, NULL, pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) a "
          "WHERE d.datname = pg_catalog.current_database() AND a.grantee = (SELECT oid FROM r) "
          "ORDER BY 1, 2, 3, 4")
@@ -2428,13 +2430,13 @@
      (constantly nil))))
 
 (defn- column-grants-to-role
-  "Every column privilege `role` holds, as `{:kind \"column\" :schema :object :column :privilege}` maps for
+  "Every column privilege `role` holds, as `{:kind \"column\" :schema :object :column :privilege :grantor}` maps for
   [[revoke-statement]]. A REVOKE on a table reaches only the column privileges the same grantor made."
   [conn role]
   (jdbc/query
    conn
    [(str "SELECT 'column' AS kind, n.nspname AS schema, c.relname AS object, att.attname AS column, "
-         "       a.privilege_type AS privilege "
+         "       a.privilege_type AS privilege, pg_catalog.pg_get_userbyid(a.grantor) AS grantor "
          "FROM pg_catalog.pg_attribute att "
          "JOIN pg_catalog.pg_class c ON c.oid = att.attrelid "
          "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
@@ -2445,22 +2447,26 @@
 
 (defmethod driver/revoke-workspace-read-access! :postgres
   [_driver database workspace schemas]
-  (let [user       (-> workspace :database_details :user)
-        schemas    (set schemas)
-        revokes-in (fn [conn]
-                     (for [grant (concat (grants-to-role conn user) (column-grants-to-role conn user))
-                           :when (contains? schemas (:schema grant))]
-                       (revoke-statement user grant)))]
+  (let [user      (-> workspace :database_details :user)
+        schemas   (set schemas)
+        grants-in (fn [conn]
+                    (for [grant (concat (grants-to-role conn user) (column-grants-to-role conn user))
+                          :when (contains? schemas (:schema grant))]
+                      grant))]
     ;; revokes only what the user holds, so a schema already revoked or dropped issues nothing
     (run-workspace-ddl!
      database []
-     revokes-in
+     (fn [conn] (map #(revoke-statement user %) (grants-in conn)))
      ;; a REVOKE of a grant another role made is a warning, not an error, and leaves the grant; roll back rather than
      ;; report a schema removed that the user can still read
      (fn [conn]
-       (when-let [left (seq (revokes-in conn))]
-         (throw (ex-info (format "Other roles granted workspace user %s privileges this login cannot revoke. Have them run: %s"
-                                 (quote-field user) (str/join "; " left))
+       (when-let [left (seq (grants-in conn))]
+         (throw (ex-info (format (str "Workspace user %s holds privileges that other roles granted, and this login cannot "
+                                      "revoke them, so nothing was revoked. Have each grantor run its statement, then "
+                                      "retry: %s")
+                                 (quote-field user)
+                                 (str/join "; " (map #(str "as " (quote-field (:grantor %)) ": " (revoke-statement user %))
+                                                     left)))
                          {:status-code 412, :user user})))))))
 
 (defmethod driver/llm-sql-dialect-resource :postgres [_]

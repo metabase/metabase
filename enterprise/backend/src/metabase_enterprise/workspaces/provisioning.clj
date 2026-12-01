@@ -227,7 +227,7 @@
   WorkspaceDatabase `wsd`, then set its `input_schemas` to `input-schemas`. Revoking first means a failed grant never
   leaves a removed schema readable. A failed revoke throws before the row changes. When a grant follows a revoke that
   succeeded, the row first drops the revoked schemas, on its own connection, so a failed grant leaves no schema listed
-  that the user can no longer read. The caller holds the per-row lock."
+  that the user can no longer read. The caller must hold the per-row lock ([[with-workspace-database-lock]])."
   [wsd provisioner revoke-schemas grant-schemas input-schemas]
   (let [db        (ws.db/database (:database_id wsd))
         driver    (driver.u/database->driver db)

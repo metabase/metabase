@@ -2463,8 +2463,12 @@
    On return the warehouse's grant catalog shows no grant to the user that reads `schemas`, whoever made it. When one
    survives its REVOKE, for example one another role made, implementations throw an `ex-info` with `:status-code 412`
    naming it, rather than return. Privileges the user has through a role it is a member of, or through PUBLIC, are out
-   of scope, as they are for [[grant-workspace-read-access!]]. An implementation may also refuse with an `ex-info`
-   carrying a `:status-code` when revoking would break something outside the workspace.
+   of scope, as they are for [[grant-workspace-read-access!]].
+
+   An implementation refuses with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should
+   tell the refusal apart, when revoking would break something outside the workspace, or when it cannot revoke every
+   grant on the schemas. Where the engine has transactional DDL it then revokes nothing; elsewhere the revokes that
+   succeeded stay, and a repeated call finishes them.
 
    Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
    bind [[metabase.driver.connection/with-admin-connection]] before invoking."

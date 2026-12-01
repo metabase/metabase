@@ -910,6 +910,12 @@
         (throw (driver.u/scrub-exceptions t [password escaped-password]))))
     nil))
 
+(defn- quote-database
+  "`db` quoted as a database name, always: [[quote-schema]] leaves `*` bare, and `GRANT ... ON *.*` or `REVOKE ... ON *.*`
+  would reach every database on the server. Escapes as [[quote-schema]] does."
+  [db]
+  (str "`" (-> db (str/replace "\\" "\\\\") (str/replace "`" "``")) "`"))
+
 (defmethod driver/grant-workspace-read-access! :clickhouse
   [driver database workspace schemas]
   (let [read-user-name (-> workspace :database_details :user)
@@ -925,7 +931,7 @@
                                (throw (ex-info (tru "Cannot grant workspace read access. Input schema name is blank. Remove the blank entry from the workspace input schemas and retry.")
                                                {:database-id (:id database) :step :grant})))]]
                  (format "GRANT SELECT ON %s.* TO %s"
-                         (quote-schema schema)
+                         (quote-database schema)
                          quoted-user))]
       (sql-jdbc.execute/do-with-connection-with-options
        driver (driver.u/ensure-lib-database database) {:write? true}
@@ -938,19 +944,17 @@
              (catch Throwable t
                (throw (driver.u/batch-exception t))))))))))
 
-(defn- output-views-on-schemas
-  "The materialized views in the workspace's output database `output-db` that read a table in `schemas`, as
-  `{:view :table}` maps of qualified names. ClickHouse runs such a view inside every INSERT into its table, with its
-  definer's privileges, the workspace user's."
-  [conn output-db schemas]
-  (for [{:keys [source_db source_table view]}
-        (jdbc/query conn [(str "SELECT t.database AS source_db, t.name AS source_table, v AS view "
-                               "FROM system.tables AS t ARRAY JOIN t.dependencies_database AS d, t.dependencies_table AS v "
-                               "WHERE d = ?")
-                          output-db])
-        :when (contains? schemas source_db)]
-    {:view  (str (quote-schema output-db) "." (quote-field view))
-     :table (str (quote-schema source_db) "." (quote-field source_table))}))
+(defn- output-materialized-views
+  "The materialized views in the workspace's output database `output-db`, as qualified names. ClickHouse runs a
+  materialized view inside every INSERT into each table it reads. A view with `SQL SECURITY DEFINER` runs with its
+  definer's privileges, here the workspace user's, so a revoke makes those INSERTs fail; a view without one runs with
+  the inserting login's privileges, so it keeps copying what it reads into the workspace's output. A view can read a
+  schema through a join, a subquery or a dictionary, so its text does not tell which schemas it reads."
+  [conn output-db]
+  (for [{:keys [name]} (jdbc/query conn [(str "SELECT name FROM system.tables "
+                                              "WHERE database = ? AND engine = 'MaterializedView' ORDER BY name")
+                                         output-db])]
+    (str (quote-database output-db) "." (quote-field name))))
 
 (defn- select-grants-in
   "The SELECT grants of `user` on a database in `schemas`, or on a table or column in one, as `SELECT ON db.*`,
@@ -962,15 +966,19 @@
                           user])
         :when (contains? schemas database)]
     (str (if column (str "SELECT(" (quote-field column) ")") "SELECT")
-         " ON " (quote-schema database) "." (if table (quote-field table) "*"))))
+         " ON " (quote-database database) "." (if table (quote-field table) "*"))))
 
-(defn- views-on-input-tables-error
-  "The 409 for `views`, from [[output-views-on-schemas]]."
+(defn- materialized-views-error
+  "The 409 for `views`, from [[output-materialized-views]]."
   [views]
-  (ex-info (format (str "Materialized views in the workspace read tables in the schemas to remove, and ClickHouse runs "
-                        "them inside every INSERT into those tables: %s. Drop them, then retry.")
-                   (str/join ", " (map #(str (:view %) " on " (:table %)) views)))
-           {:status-code 409}))
+  (ex-info (format (str "The workspace's output database has materialized views, which ClickHouse runs inside every "
+                        "INSERT into the tables they read, and which may read a schema to remove: %s. Drop them, then "
+                        "retry.")
+                   (str/join ", " views))
+           {:status-code 409
+            :error-code  "workspace_schema_in_use"
+            :views       (vec views)
+            :response/keys #{:views}}))
 
 (defmethod driver/revoke-workspace-read-access! :clickhouse
   [driver database workspace schemas]
@@ -980,27 +988,29 @@
     (sql-jdbc.execute/do-with-connection-with-options
      driver (driver.u/ensure-lib-database database) {:write? true}
      (fn [^Connection conn]
-       ;; once the definer of such a view cannot read its table, every INSERT into the table fails with ACCESS_DENIED
-       ;; (seen on 26.10), so refuse before revoking anything
-       (when-let [views (seq (output-views-on-schemas {:connection conn} (:schema workspace) schemas))]
-         (throw (views-on-input-tables-error views)))
+       ;; any materialized view of the workspace may read a schema to remove: a definer view would then make INSERTs
+       ;; into its tables fail (seen on 26.10), and an invoker view would keep copying that schema's rows. Refuse
+       ;; before revoking anything.
+       (when-let [views (seq (output-materialized-views {:connection conn} (:schema workspace)))]
+         (throw (materialized-views-error views)))
        ;; REVOKE of a privilege the user does not hold, or on a database that does not exist, succeeds
        (with-open [stmt (.createStatement conn)]
          (doseq [schema schemas]
-           (.addBatch ^Statement stmt ^String (format "REVOKE SELECT ON %s.* FROM %s" (quote-schema schema) quoted-user)))
+           (.addBatch ^Statement stmt ^String (format "REVOKE SELECT ON %s.* FROM %s" (quote-database schema) quoted-user)))
          (try
            (.executeBatch ^Statement stmt)
            (catch Throwable t
              (throw (driver.u/batch-exception t))))
          ;; the workspace user may have made such a view between the check and the REVOKE: grant back at once, so
-         ;; INSERTs into its table work again, and refuse
-         (when-let [views (seq (output-views-on-schemas {:connection conn} (:schema workspace) schemas))]
+         ;; INSERTs into the tables it reads work again, and refuse
+         (when-let [views (seq (output-materialized-views {:connection conn} (:schema workspace)))]
            (doseq [schema schemas]
-             (.execute ^Statement stmt (format "GRANT SELECT ON %s.* TO %s" (quote-schema schema) quoted-user)))
-           (throw (views-on-input-tables-error views))))
+             (.execute ^Statement stmt (format "GRANT SELECT ON %s.* TO %s" (quote-database schema) quoted-user)))
+           (throw (materialized-views-error views))))
        ;; a grant that survived its REVOKE throws rather than report a schema removed that the user can still read
        (when-let [left (seq (select-grants-in {:connection conn} user schemas))]
-         (throw (ex-info (format "Workspace user %s keeps grants this login could not revoke: %s. Revoke them, then retry."
+         (throw (ex-info (format (str "Workspace user %s keeps grants this login could not revoke: %s. The other grants "
+                                      "are revoked. Revoke these, then retry.")
                                  quoted-user (str/join ", " left))
                          {:status-code 412, :user user})))))
     nil))

@@ -172,30 +172,43 @@
   `remove` (blocking). The workspace user gets read access on each schema added and loses it on each schema removed.
   The response is the workspace with the new `input_schemas`, and `GET /:id/config` reflects them.
 
-  An added schema must have tables the parent has synced, as at create. A schema created since the parent's last sync
-  needs a sync first (`POST /api/database/:id/sync_schema`), and an empty schema cannot be added. Each schema in `add`
-  is granted, and each in `remove` revoked, also when `input_schemas` already says so. The request is safe to repeat,
-  and repeating one that failed part-way repairs the access it left.
+  An added schema must have tables that Metabase has synced from the database, as at create, and must not be a
+  workspace output schema (`mb__isolation_*`). A schema created since the last sync needs a sync first
+  (`POST /api/database/:id/sync_schema`), and an empty schema cannot be added. Each schema in `add` is granted, and
+  each in `remove` revoked, also when `input_schemas` already says so, so the request is safe to repeat.
 
-  404 when the workspace does not exist or does not have the database. 400 when the database is no longer eligible for
-  workspaces, for a schema in both lists, an added schema without synced tables, a removed schema the workspace does
-  not read and that has no synced tables, a removed schema that is the workspace's output schema, or a change that
-  leaves no schema on a driver with schemas. 412 when the workspace login still holds a privilege in a removed schema
-  after the revoke, such as one another role granted; the message names what to revoke by hand.
+  Refusals:
+  - 400 when the database is no longer eligible for workspaces; for a schema in both lists; an added schema that is a
+    workspace output schema or has no synced tables; a removed schema the workspace does not read and that has no
+    synced tables; a removed schema that is the workspace's output schema; a change that leaves no schema on a driver
+    with schemas; and for a `dry_run` query parameter, whatever its value: there is no dry run, so a client that
+    expects one never changes grants by mistake.
+  - 404 when the workspace does not exist or does not have the database.
+  - 409 `workspace_busy` while a create or delete is running on the workspace, by the rule DELETE uses; 409
+    `workspace_database_not_provisioned` when the database is in any other status but `provisioned`, a row a crashed
+    create left behind included; and on ClickHouse, 409 `workspace_schema_in_use`, with the views under `views`, while
+    the workspace's output database holds a materialized view. ClickHouse runs such a view inside INSERTs into the
+    tables it reads, and the view may read a schema to remove. Nothing is revoked.
+  - 412 when the workspace user still holds a grant in a removed schema after the revoke, such as one another role
+    made; the message names the statements each grantor must run.
 
-  A remove guarantees that no grant made directly to the workspace login reads the schema. It does not take away what
-  the login can read through PUBLIC or through a role it is a member of, as grant does not police those either.
+  A request that fails leaves `input_schemas` unchanged, except that when the revoke succeeds and a grant then fails,
+  `input_schemas` drops the removed schemas, so it never names a schema whose revoke completed. The warehouse may
+  already have revoked or granted part of the change. Repeat the same request once the cause is fixed: that brings the
+  workspace user's access back in line with `input_schemas`.
 
-  409 with error code
-  `workspace_busy` while a create or delete is running on the database, and `workspace_database_not_provisioned` in any
-  other status but `provisioned`. On ClickHouse, 409 when a materialized view in the workspace reads a table in a
-  schema to remove. A failed revoke changes no `input_schemas`. When the revoke succeeds and a grant then fails,
-  `input_schemas` drops the removed schemas and keeps the old ones, so it never names a schema whose revoke completed."
+  A remove guarantees that no grant made directly to the workspace user reads the schema. It does not take away what
+  the user can read through PUBLIC or through a role it is a member of, as grant does not police those either."
   {:scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
-   params :- ChangeWorkspaceSchemasParams]
+   params :- ChangeWorkspaceSchemasParams
+   request]
   (api/write-check :model/Workspace id)
+  ;; read from the raw request: the endpoint's query schema strips keys it does not declare, and clients send the
+  ;; snake_case `dry_run`
+  (api/check-400 (not (contains? (:query-params request) "dry_run"))
+                 "This server has no dry run for schema changes, so nothing was changed. Send the request without dry_run to change the grants.")
   (present-workspace (ws/change-workspace-schemas! id params)))
 
 (api.macros/defendpoint :delete "/:id" :- :nil

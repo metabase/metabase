@@ -765,6 +765,30 @@
                               driver)))
             (maybe-drop-input-namespace! admin-spec driver database in-schema [src-a-name src-b-name])))))))
 
+(defn- permission-error?
+  "True when `sqle` is the engine's error for a missing privilege, as opposed to any other SQL error such as a
+  missing table."
+  [driver ^java.sql.SQLException sqle]
+  (case driver
+    (:postgres :redshift) (= "42501" (.getSQLState sqle))
+    :sqlserver            (= 229 (.getErrorCode sqle))
+    :clickhouse           (= 497 (.getErrorCode sqle))))
+
+(defn- expect-select-denied!
+  "Assert that the query `sql`, run with `jdbc/query` as `user-spec`, fails with the engine's permission error.
+  [[expect-sql-denied!]] runs statements with `jdbc/execute!`, which throws on any SELECT on some drivers, so it proves
+  nothing about a read."
+  [driver user-spec sql label]
+  (testing (format "%s is denied" label)
+    (try
+      (jdbc/query user-spec [sql])
+      (is false (format "%s unexpectedly succeeded" label))
+      (catch Throwable t
+        (let [sqle (find-sql-exception t)]
+          (is (and (some? sqle) (permission-error? driver sqle))
+              (format "expected a permission error for %s; got %s: %s" label (class (or sqle t))
+                      (ex-message (or sqle t)))))))))
+
 (deftest ^:synchronized revoke-read-access-test
   ;; MySQL has no revoke: its workspaces read only the bound database, so `input_schemas` is always empty there
   (mt/test-drivers (disj (set (filter #(isa? driver/hierarchy % :sql-jdbc) (mt/normal-drivers-with-feature :workspace)))
@@ -796,10 +820,10 @@
           (revoke! [schema-b])
           (testing "after revoking B, A is still readable and B is not"
             (is (= [{:id 1 :v "a"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-a)])))
-            (expect-sql-denied! user-spec (str "SELECT id, v FROM " src-b) :select-b-after-revoke))
+            (expect-select-denied! driver user-spec (str "SELECT id, v FROM " src-b) :select-b-after-revoke))
           (testing "a table created in B after the revoke is not readable either"
             (jdbc/execute! admin-spec [(str "CREATE TABLE " later-b " (id INT)" (create-table-tail driver))])
-            (expect-sql-denied! user-spec (str "SELECT id FROM " later-b) :select-later-b-after-revoke))
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " later-b) :select-later-b-after-revoke))
           (testing "the workspace user still writes and reads its output schema"
             (jdbc/execute! user-spec [(str "CREATE TABLE " out-table " (id INT)" (create-table-tail driver))])
             (jdbc/execute! user-spec [(str "INSERT INTO " out-table " VALUES (7)")])
@@ -807,7 +831,7 @@
           (testing "revoking B again, or a schema that does not exist, does not throw"
             (revoke! [schema-b])
             (revoke! [(str "mb_iso_gone_" run-id)])
-            (expect-sql-denied! user-spec (str "SELECT id, v FROM " src-b) :select-b-after-second-revoke))
+            (expect-select-denied! driver user-spec (str "SELECT id, v FROM " src-b) :select-b-after-second-revoke))
           (testing "granting B again makes it readable again"
             (driver/grant-workspace-read-access! driver database workspace [schema-b])
             (is (= [{:id 1 :v "b"}] (jdbc/query user-spec [(str "SELECT id, v FROM " src-b)]))))
@@ -817,6 +841,77 @@
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
             (maybe-drop-input-namespace! admin-spec driver database schema-a ["src"])
             (maybe-drop-input-namespace! admin-spec driver database schema-b ["src" "later"])))))))
+
+(deftest ^:synchronized revoke-read-access-removes-default-privileges-test
+  (mt/test-drivers (filter #{:postgres} (mt/normal-drivers-with-feature :workspace))
+    (testing "in a schema where PUBLIC holds USAGE, a table created after the revoke is not readable"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_pub_t2_" run-id)
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-default-" run-id)})
+            user-spec  (workspace-user-spec driver details workspace)]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (jdbc/execute! admin-spec [(format "GRANT USAGE ON SCHEMA \"%s\" TO PUBLIC" schema-b)])
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (testing "before the revoke, a table created after the grant is readable"
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " (qualify driver schema-b "early") " (id INT)")])
+            (is (= [] (jdbc/query user-spec [(str "SELECT id FROM " (qualify driver schema-b "early"))]))))
+          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " (qualify driver schema-b "later") " (id INT)")])
+          (expect-select-denied! driver user-spec (str "SELECT id FROM " (qualify driver schema-b "later"))
+                                 :select-later-after-revoke)
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b [])))))))
+
+(deftest ^:synchronized revoke-read-access-leaves-no-table-readable-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "a revoke that returns leaves no table in the schema readable, even one granted at table level"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_b_t2_" run-id)
+            t-b        (qualify driver schema-b "t")
+            t2-b       (qualify driver schema-b "t2")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-table-" run-id)})
+            user       (-> workspace :database_details :user)
+            user-spec  (workspace-user-spec driver details workspace)]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (doseq [t [t-b t2-b]]
+            (jdbc/execute! admin-spec [(str "CREATE TABLE " t " (id INT)")])
+            (jdbc/execute! admin-spec [(str "INSERT INTO " t " VALUES (1)")]))
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(format "GRANT SELECT ON %s TO [%s]" t2-b user)])
+          (testing "before the revoke, B.t2 is readable"
+            (is (= [{:id 1}] (jdbc/query user-spec [(str "SELECT id FROM " t2-b)]))))
+          (let [thrown (try
+                         (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+            (if thrown
+              (testing "a refused revoke carries a status code"
+                (is (some? (:status-code (ex-data thrown)))))
+              (do
+                (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
+                (expect-select-denied! driver user-spec (str "SELECT id FROM " t2-b) :select-t2-after-revoke))))
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t" "t2"])))))))
 
 ;; --- cross-database isolation -----------------------------------------------
 ;; Workspace tests above all live within a single `(mt/db)` database. SQL Server

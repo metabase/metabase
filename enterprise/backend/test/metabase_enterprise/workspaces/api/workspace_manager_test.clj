@@ -1182,7 +1182,7 @@
 
 (defn- do-with-schemas-workspace!
   "Create a workspace on a Postgres Database whose only synced tables are in `public`, and call `(f ws-id db-id calls)`
-  with a [[recording-provisioner]] in place, whose `calls` the create's grant is not in."
+  with a [[recording-provisioner]] in place. `calls` starts empty: it does not hold the create's grant."
   [f]
   (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
                                               :details  {}
@@ -1214,7 +1214,7 @@
            (is (=? {:databases [{:input_schemas ["raw"]}]}
                    (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["public"]})))
            (is (= [[:revoke ["public"]]] @calls)))
-         (testing "a repeated remove revokes again, so it repairs a revoke that failed part-way, and keeps the list"
+         (testing "a repeated remove calls revoke again, and keeps the list"
            (reset! calls [])
            (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["public"]})
            (is (= [[:revoke ["public"]]] @calls))
@@ -1237,8 +1237,13 @@
            wsd  (t2/select-one :model/WorkspaceDatabase :workspace_id ws-id)
            post (fn [user status body] (mt/user-http-request user :post status url body))]
        (testing "400 for an added schema without synced tables"
-         (is (= "No synced tables in schemas nope. Sync the database, then retry."
+         (is (= (str "No synced tables in schema(s) nope. Check the name. A schema needs at least one table, synced in "
+                     "Metabase: if its tables were created since the last sync, sync the database, then retry.")
                 (post :crowberto 400 {:database_id db-id :add ["nope"]}))))
+       (testing "400 for an added workspace output schema, even one with an active Table row"
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "mb__isolation_other_1" :active true}]
+           (is (= "Workspace output schemas cannot be added: mb__isolation_other_1"
+                  (post :crowberto 400 {:database_id db-id :add ["mb__isolation_other_1"]})))))
        (testing "400 for a schema both added and removed"
          (is (= "Schemas both added and removed: public"
                 (post :crowberto 400 {:database_id db-id :add ["public"] :remove ["public"]}))))
@@ -1248,6 +1253,10 @@
        (testing "400 for a remove of a schema the workspace does not read and that has no synced tables, so a made-up name never reaches the warehouse"
          (is (= "Schemas the workspace does not read and the database has no synced tables in: nope"
                 (post :crowberto 400 {:database_id db-id :remove ["nope"]}))))
+       (testing "400 for a dry_run query parameter, whatever its value: there is no dry run, so nothing may change"
+         (doseq [value ["true" "false" ""]]
+           (is (= "This server has no dry run for schema changes, so nothing was changed. Send the request without dry_run to change the grants."
+                  (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["public"]} :dry_run value)))))
        (testing "400 when the database is no longer eligible for workspaces"
          (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-enable-workspaces false}}
            (is (= "Workspaces are not enabled for this database"

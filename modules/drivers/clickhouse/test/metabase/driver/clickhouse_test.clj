@@ -1509,19 +1509,21 @@
            (driver/grant-workspace-read-access! :clickhouse (mt/db) workspace [input])
            ;; 23.3 has no DEFINER syntax, so the view part runs on newer servers only
            (when (create-workspace-view! :definer workspace input)
-             (testing "with a materialized view of the workspace user on an input table, the revoke refuses (409)"
+             (testing "with a materialized view in the output database, the revoke refuses (409) and names it"
                (let [e (is (thrown? clojure.lang.ExceptionInfo
                                     (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])))]
-                 (is (= 409 (:status-code (ex-data e))))
-                 (is (str/includes? (ex-message e) (format "`%s`.`mv` on `%s`.`src`" (:schema workspace) input)))))
+                 (is (=? {:status-code 409
+                          :error-code  "workspace_schema_in_use"
+                          :views       [(format "`%s`.`mv`" (:schema workspace))]}
+                         (ex-data e)))))
              (testing "and revokes nothing: the user still reads the table, and an INSERT into it succeeds"
                (is (nil? (read-src)))
                (is (nil? (insert! "a"))))
              (testing "a view made between the check and the REVOKE: the revoke grants SELECT back and refuses (409)"
                (let [checks (atom 0)
-                     real   @#'clickhouse/output-views-on-schemas]
+                     real   @#'clickhouse/output-materialized-views]
                  ;; the first check misses the view, as it would when the view comes after it
-                 (with-redefs-fn {#'clickhouse/output-views-on-schemas
+                 (with-redefs-fn {#'clickhouse/output-materialized-views
                                   (fn [& args] (if (= 1 (swap! checks inc)) [] (apply real args)))}
                    (fn []
                      (let [e (is (thrown? clojure.lang.ExceptionInfo
