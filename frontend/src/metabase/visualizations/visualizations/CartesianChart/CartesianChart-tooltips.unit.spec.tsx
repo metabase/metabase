@@ -1,5 +1,6 @@
 import {
   expectTooltip,
+  findShownTooltip,
   getChartElementPoint,
   getTooltipContent,
   getTooltipPlacement,
@@ -388,13 +389,13 @@ describe("CartesianChart tooltips", () => {
         const chart = await setupChart({ rawSeries: [series] });
 
         for (const [index, row] of rows.entries()) {
-          await hoverChartElement(chart, point(GREEN, index));
-          await waitFor(() => {
-            const [tooltip] = queryShownTooltips();
+          await hoverChartElement(chart, { seriesIndex: 0, dataIndex: index });
+          const tooltip = await findShownTooltip();
+          await waitFor(() =>
             expect(getTooltipContent(tooltip).rows).toEqual([
               `${GREEN} | Sum of Total | ${row}`,
-            ]);
-          });
+            ]),
+          );
         }
       },
     );

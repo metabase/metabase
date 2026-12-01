@@ -1,4 +1,5 @@
 import { color as echartsColor, getInstanceByDom } from "echarts/core";
+import type GlobalModel from "echarts/types/src/model/Global";
 
 import { fireEvent, screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
@@ -139,21 +140,87 @@ export async function blurChart(chartRoot: HTMLElement) {
 }
 
 /**
- * Moves the mouse over a chart element, as a user does, and waits for the
- * tooltip. ECharts draws a hovered element in another style, so this finds the
- * element once nothing is hovered. A move can miss when ECharts throttles the
- * tooltip or the chart lays itself out again, so the move is repeated until a
- * tooltip shows.
+ * A data point of a series, by its position in the series data. Use it for
+ * points that have no unique color, or on a time axis: the chart keeps its own
+ * x values, so a date value given by the test can resolve to another pixel in
+ * another time zone.
+ */
+export type SeriesPointTarget = {
+  seriesIndex: number;
+  dataIndex: number;
+};
+
+/** The pixel at the center of a data point that the chart drew */
+export function getSeriesPointPosition(
+  chartRoot: HTMLElement,
+  { seriesIndex, dataIndex }: SeriesPointTarget,
+) {
+  const chart = checkNotNull(getInstanceByDom(chartRoot));
+  // @ts-expect-error -- getModel is private in ECharts' public types
+  const model: GlobalModel = chart.getModel();
+  const series = model.getSeriesByIndex(seriesIndex);
+  if (series == null) {
+    throw new Error(`The chart has no series at ${seriesIndex}`);
+  }
+  const data = series.getData();
+  // a line series keeps the centers of all its points in one flat list
+  const linePoints: unknown = data.getLayout("points");
+  if (linePoints instanceof Float32Array) {
+    const [x, y] = [linePoints[dataIndex * 2], linePoints[dataIndex * 2 + 1]];
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      return { x, y };
+    }
+  }
+  const layout: unknown = data.getItemLayout(dataIndex);
+  // a scatter point has its center, a bar has its rectangle
+  if (
+    Array.isArray(layout) &&
+    typeof layout[0] === "number" &&
+    typeof layout[1] === "number"
+  ) {
+    return { x: layout[0], y: layout[1] };
+  }
+  if (
+    isObject(layout) &&
+    typeof layout.x === "number" &&
+    typeof layout.y === "number" &&
+    typeof layout.width === "number" &&
+    typeof layout.height === "number"
+  ) {
+    return {
+      x: layout.x + layout.width / 2,
+      y: layout.y + layout.height / 2,
+    };
+  }
+  throw new Error(
+    `The series at ${seriesIndex} has no point at ${dataIndex} on the chart`,
+  );
+}
+
+function isSeriesPointTarget(
+  target: ChartElementTarget | SeriesPointTarget,
+): target is SeriesPointTarget {
+  return "seriesIndex" in target;
+}
+
+/**
+ * Moves the mouse over a chart element or a data point, as a user does, and
+ * waits for the tooltip. ECharts draws a hovered element in another style, so
+ * this finds the element once nothing is hovered. A move can miss when ECharts
+ * throttles the tooltip or the chart lays itself out again, so the move is
+ * repeated until a tooltip shows.
  */
 export async function hoverChartElement(
   chartRoot: HTMLElement,
-  target: ChartElementTarget,
+  target: ChartElementTarget | SeriesPointTarget,
 ) {
   await waitForPointerEvents(chartRoot);
   await blurChart(chartRoot);
   await waitFor(() => {
     // the chart can lay itself out again, so find the element on each try
-    const { x, y } = getChartElementPoint(chartRoot, target);
+    const { x, y } = isSeriesPointTarget(target)
+      ? getSeriesPointPosition(chartRoot, target)
+      : getChartElementPoint(chartRoot, target);
     fireEvent.mouseMove(getChartSurface(chartRoot), {
       clientX: x,
       clientY: y,
@@ -210,11 +277,48 @@ export function getTooltipContent(tooltip: HTMLElement): TooltipContent {
   };
 }
 
-/** Waits until the shown tooltip has exactly this content */
+/**
+ * Checks where a tooltip renders. Its container is a direct child of the page
+ * body, outside every chart, so a chart that clips its content cannot clip the
+ * tooltip. The container is fixed, so the tooltip shows above the fold in the
+ * Embedding SDK (metabase#51904), and it is one layer above overlays, so it
+ * shows above charts in modals (metabase#52732). jsdom resolves no CSS
+ * variables, so the z-index is checked as declared.
+ */
+export function expectTooltipContainer(tooltip: HTMLElement) {
+  const container = tooltip.closest<HTMLElement>(".echarts-tooltip-container");
+  expect(container).not.toBeNull();
+  expect(container?.parentElement).toBe(document.body);
+  expect(container?.closest("[data-testid='chart-container']")).toBeNull();
+  expect(container?.style.position).toBe("fixed");
+  expect(getComputedStyle(checkNotNull(container)).position).toBe("fixed");
+  expect(container?.style.zIndex).toBe("calc(var(--mb-overlay-z-index) + 1)");
+}
+
+/**
+ * Waits for the one shown tooltip, checks where it renders and returns it.
+ * Use it for tooltips that `expectTooltip` cannot describe.
+ */
+export async function findShownTooltip() {
+  return waitFor(() => {
+    const tooltips = queryShownTooltips();
+    expect(tooltips).toHaveLength(1);
+    const [tooltip] = tooltips;
+    expectTooltipContainer(tooltip);
+    return tooltip;
+  });
+}
+
+/**
+ * Waits until exactly one tooltip shows, with exactly this content, and checks
+ * where it renders
+ */
 export async function expectTooltip(expected: Partial<TooltipContent>) {
   await waitFor(() => {
-    const [tooltip] = queryShownTooltips();
-    expect(tooltip).toBeDefined();
+    const tooltips = queryShownTooltips();
+    expect(tooltips).toHaveLength(1);
+    const [tooltip] = tooltips;
+    expectTooltipContainer(tooltip);
     expect(getTooltipContent(tooltip)).toEqual({
       header: null,
       footer: null,

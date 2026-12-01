@@ -4,8 +4,8 @@ import fetchMock from "fetch-mock";
 
 import {
   countChartElements,
+  expectTooltip,
   getChartRoot,
-  getTooltipContent,
   hoverChartElement,
   queryShownTooltips,
 } from "__support__/echarts-interaction";
@@ -3789,14 +3789,7 @@ describe("DashboardApp > visualizer", () => {
 
         const chart = getChartRoot(await findDashcard(dashcard.id));
         await hoverChartElement(chart, target);
-        await waitFor(() => {
-          const [tooltip] = queryShownTooltips();
-          expect(getTooltipContent(tooltip)).toEqual({
-            header: "2026",
-            rows,
-            footer: null,
-          });
-        });
+        await expectTooltip({ header: "2026", rows });
         expect(getSavedVisualization(dashcard.id)).toMatchObject({
           settings: { series_settings: seriesSettings },
         });
