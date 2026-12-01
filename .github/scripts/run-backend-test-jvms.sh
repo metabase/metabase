@@ -168,8 +168,9 @@ wait
 
 overall=0
 for idx in "${INDEXES[@]}"; do
-  # A missing status means the partition never reported, which is not a finished run.
-  rc="$(cat "$STATUS_DIR/p$idx" 2>/dev/null || echo 255)"
+  # A missing or unreadable status means the partition never reported, which is not a finished run.
+  rc="$(cat "$STATUS_DIR/p$idx" 2>/dev/null)"
+  [[ "$rc" =~ ^[0-9]+$ ]] || rc=255
   echo "partition $idx exited $rc"
   if [ "$rc" -gt 1 ]; then
     [ "$overall" -gt 1 ] || overall="$rc"
