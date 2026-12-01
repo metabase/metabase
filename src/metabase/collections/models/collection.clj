@@ -1730,7 +1730,8 @@
 
 (defn- inherited-columns
   "The `namespace`, `type` and `is_remote_synced` `row` takes from `parent`, where it leaves them unset; `type` only
-  when `parent` is a section of the library."
+  when `parent` is a section of the library, and `is_remote_synced` true at the root of the default namespace in a
+  remote sync worktree other than the default one."
   [row parent]
   (cond-> {}
     (and parent (nil? (:namespace row)) (:namespace parent))
@@ -1740,7 +1741,10 @@
     (assoc :type (:type parent))
 
     (and parent (nil? (:is_remote_synced row)))
-    (assoc :is_remote_synced (boolean (:is_remote_synced parent)))))
+    (assoc :is_remote_synced (boolean (:is_remote_synced parent)))
+
+    (and (nil? parent) (nil? (:is_remote_synced row)) (nil? (:namespace row)) (mdb/non-default-worktree?))
+    (assoc :is_remote_synced true)))
 
 (defn- check-namespace-columns
   "Throws a 400 for a tenant Collection when tenants are off, and for a Personal Collection outside the default

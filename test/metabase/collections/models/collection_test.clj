@@ -2496,6 +2496,33 @@
           (is (= 3 (count ids)))
           (is (not (t2/exists? :model/Permissions :collection_id [:in ids]))))))))
 
+(deftest worktree-root-collections-are-synced-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (testing "root collection in default namespace and its child are synced"
+          (let [[root]  (collection/create-collections! [{:name "Root" :location "/"}])
+                [child] (collection/create-collections! [{:name "Child" :location (collection/children-location root)}])]
+            (is (true? (:is_remote_synced root)))
+            (is (true? (:is_remote_synced child)))))
+        (testing "root collection in another namespace keeps its default"
+          (let [[snippets] (collection/create-collections! [{:name "Snippets" :location "/" :namespace "snippets"}])]
+            (is (false? (:is_remote_synced snippets)))))
+        (testing "explicit is_remote_synced is kept"
+          (let [[unsynced] (collection/create-collections! [{:name "Unsynced" :location "/" :is_remote_synced false}])]
+            (is (false? (:is_remote_synced unsynced))))))
+      (testing "root collection in main app is not synced"
+        (mt/with-model-cleanup [:model/Collection]
+          (let [[main] (collection/create-collections! [{:name "Main" :location "/"}])]
+            (is (false? (:is_remote_synced main)))))))))
+
+(deftest worktree-trash-collection-is-not-synced-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (collection/ensure-trash-collection!)
+        (is (false? (:is_remote_synced (collection/trash-collection))))))))
+
 (deftest worktree-collections-get-no-permissions-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
