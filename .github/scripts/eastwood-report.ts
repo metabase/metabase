@@ -421,7 +421,7 @@ async function github<T>(path: string): Promise<T> {
   if (!response.ok) {
     throw new Error(`GitHub API error ${response.status} for ${path}`);
   }
-  // The REST API's documented shape for the path, of which callers name the fields they read.
+  // The documented REST response; callers read only the fields they name.
   return (await response.json()) as T;
 }
 
@@ -467,8 +467,8 @@ async function linearUsers(): Promise<LinearUser[]> {
 }
 
 /**
- * The author of each cause, by its sha. A report without them still helps, so a failed lookup is logged and
- * leaves that author, or all of them, out.
+ * The author of each cause, by its sha.
+ * A failed lookup is logged and leaves out that author, or every author when the Linear users can't be listed.
  */
 async function authorsOf(findings: Finding[]): Promise<Map<string, Author>> {
   const authors = new Map<string, Author>();
@@ -481,6 +481,7 @@ async function authorsOf(findings: Finding[]): Promise<Map<string, Author>> {
   try {
     users = process.env.LINEAR_API_KEY ? await linearUsers() : [];
   } catch (error) {
+    // A report without mentions still helps, so the lookups don't fail the run.
     console.warn(
       `Couldn't list Linear users, so no author is mentioned: ${error}`,
     );
