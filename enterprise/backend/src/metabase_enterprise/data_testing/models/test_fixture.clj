@@ -5,7 +5,6 @@
   The table holds the rows in `fixture_rows`, since `ROWS` is a reserved word in MySQL; the write functions here take
   and return them under `:rows`."
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [malli.error :as me]
    [metabase-enterprise.data-testing.db :as data-testing.db]
@@ -43,13 +42,6 @@
   {:format       mi/transform-keyword
    :columns      (data-testing.util/json-column ::data-testing.schema/fixture-columns)
    :fixture_rows (data-testing.util/json-column ::data-testing.schema/fixture-row-list)})
-
-(def ^:private row->fixture data-testing.fixture/row->fixture)
-
-(defn- fixture->row
-  "`fixture`, a TestFixture or the columns to write of one, as a row of the table."
-  [fixture]
-  (set/rename-keys fixture (set/map-invert data-testing.fixture/column->key)))
 
 ;;; ------------------------------------------------- Permissions --------------------------------------------------
 
@@ -94,17 +86,17 @@
    (create-test-fixtures! fixtures nil))
   ([fixtures :- [:sequential ::data-testing.schema/test-fixture.create]
     opts     :- :metabase.events.schema/write-opts]
-   (mapv row->fixture
-         (mdb/create-batched! :model/TestFixture (mapv fixture->row fixtures)
+   (mapv data-testing.fixture/row->fixture
+         (mdb/create-batched! :model/TestFixture (mapv data-testing.fixture/fixture->row fixtures)
                               {:after-create #(events/publish-event! (:create topics) (events/create-event % opts))}))))
 
 (defn- check-rows-match-columns!
-  "Throw a 400 unless each of `updates`, rows of the table, leaves its fixture with rows that carry exactly its
-  columns, given `id->stored`, the fixtures as stored."
+  "Throw a 400 unless each of `updates`, in the table's form, leaves its fixture with rows that carry exactly the
+  fixture's declared `:columns`, given `id->stored`, the fixtures as stored."
   [updates id->stored]
   (doseq [{:keys [id] :as update} updates
           :when (some #(contains? update %) [:columns :fixture_rows])
-          :let  [after (row->fixture (merge (get id->stored id) update))]]
+          :let  [after (data-testing.fixture/row->fixture (merge (get id->stored id) update))]]
     (when-let [error (mr/explain ::data-testing.schema/fixture-rows (select-keys after [:columns :rows]))]
       (throw (ex-info (tru "Test fixture {0} would have rows that do not carry exactly its columns: {1}"
                            id (str/join "; " (flatten (me/humanize error))))
@@ -112,14 +104,14 @@
   nil)
 
 (mu/defn update-test-fixtures! :- :nil
-  "Apply the changes in each of `updates`, the id of a TestFixture and the columns to change, in one transaction,
+  "Apply the changes in each of `updates`, the id of a TestFixture and the keys to change, in one transaction,
   publishing their update event. Throws a 400 when an update leaves a fixture with rows that do not carry exactly its
-  columns."
+  declared `:columns`."
   ([updates :- [:sequential ::data-testing.schema/test-fixture.update]]
    (update-test-fixtures! updates nil))
   ([updates :- [:sequential ::data-testing.schema/test-fixture.update]
     opts    :- :metabase.events.schema/write-opts]
-   (mdb/update-batched! :model/TestFixture (mapv fixture->row updates)
+   (mdb/update-batched! :model/TestFixture (mapv data-testing.fixture/fixture->row updates)
                         {:before-update (fn [batch id->stored] (check-rows-match-columns! batch id->stored) batch)
                          :reread?      true
                          :after-update (fn [rows id->stored id->updated]
@@ -148,7 +140,7 @@
 (defn- import-rows
   "The TestFixtures that an import writes, `rows` of the table, as the write functions take them."
   [rows]
-  (mapv row->fixture rows))
+  (mapv data-testing.fixture/row->fixture rows))
 
 (defmethod serialization/spec :model/TestFixture [_]
   {:schema        ::data-testing.schema/external-test-fixture

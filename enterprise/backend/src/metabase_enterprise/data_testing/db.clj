@@ -78,6 +78,11 @@
   [id :- ms/PositiveInt]
   (t2/select-one :model/TestFixture :id id))
 
+(mu/defn test-fixture-ids-named :- [:sequential ms/PositiveInt]
+  "The ids of the TestFixtures named `fixture-name`."
+  [fixture-name :- :string]
+  (vec (t2/select-pks-vec :model/TestFixture :name fixture-name)))
+
 (mu/defn test-fixtures-by-entity-ids :- [:sequential :map]
   "The TestFixtures with `entity-ids`, as rows of the table."
   [entity-ids :- [:sequential :string]]
@@ -214,8 +219,9 @@
                                                              [:id ms/PositiveInt]
                                                              [:name :string]
                                                              [:inputs ::data-testing.schema/inputs]]]
-  "The id, name and inputs of each saved test of `model` whose stored inputs contain the text `text`. In `text`, `_`
-  matches any one character, so the result can hold tests that do not contain `text` itself."
+  "The id, name and inputs of each saved test of `model` whose stored inputs contain the text `text`, and possibly
+  more: `_` in `text` matches any one character, and on an app DB whose collation ignores case, so does a letter in
+  the other case."
   [model :- saved-test-model
    text  :- :string]
   ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.

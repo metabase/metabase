@@ -25,10 +25,9 @@
       (select-keys [:id :entity_id :name :format :columns :rows :creator_id :created_at :updated_at])))
 
 (defn- check-name-free
-  "Throw a 400 when a TestFixture other than the one with `id` has the name `fixture-name`: the name names the
-  fixture's file."
+  "Throw a 400 when a TestFixture other than the one with `id` has the name `fixture-name`."
   [fixture-name id]
-  (when (some #(and (= fixture-name (:name %)) (not= id (:id %))) (data-testing.db/test-fixtures))
+  (when (some #(not= id %) (data-testing.db/test-fixture-ids-named fixture-name))
     (throw (ex-info (tru "A test fixture named {0} already exists." (pr-str fixture-name))
                     {:status-code 400}))))
 
@@ -46,9 +45,10 @@
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/test-fixture
   "Create a test fixture: rows for one table, with the columns they carry and the type each column's cells are cast
-  to. Every row carries exactly the declared columns. The fixture names no table: a test's input names the table and
-  the fixture, as `{\"table\": {...}, \"format\": \"fixture\", \"fixture_id\": \"<the fixture's entity_id>\"}`, and a
-  run reads the fixture's rows as the same rows written in the input. The name is unique."
+  to. The fixture names no table: a test's input names the table and the fixture, as `{\"table\": {...}, \"format\":
+  \"fixture\", \"fixture_id\": \"<the fixture's entity_id>\"}`, and a run reads the fixture's rows as the same rows
+  written in the input. Refused with a 400 when a row does not carry exactly the declared columns, or when another
+  fixture has the name."
   [_route-params
    _query-params
    body :- ::data-testing.schema/test-fixture.request]
@@ -59,9 +59,9 @@
     (fixture-response (data-testing.db/test-fixture id))))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/test-fixture
-  "Update a test fixture. Omitted fields are left unchanged. The rows must carry exactly the columns the fixture has
-  after the update. The tests that use the fixture are not checked against the new rows; a test that no longer fits
-  them is refused when it runs."
+  "Update a test fixture. Omitted fields are left unchanged. Refused with a 400 when the fixture's rows would not carry
+  exactly its declared columns after the update, or when another fixture has the new name. The tests that use the
+  fixture are not checked against the new rows; a test that no longer fits them is refused when it runs."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -77,16 +77,16 @@
   "Throw a 400 that names the saved tests whose inputs name `fixture`, when there are any."
   [fixture]
   (when-let [tests (seq (data-testing.fixture/tests-naming (:entity_id fixture)))]
-    (throw (ex-info (tru "Test fixture {0} is used by these tests: {1}. Change their inputs before deleting it."
+    (throw (ex-info (tru "Test fixture {0} is used by these tests: {1}. Change their inputs, or delete them, before deleting it."
                          (pr-str (:name fixture)) (str/join ", " (map #(pr-str (:name %)) tests)))
                     {:status-code   400
                      :tests         (vec tests)
                      :response/keys #{:tests}}))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
-  "Delete a test fixture. Refused, naming the tests, while any saved test has an input that names the fixture. A
-  remote-sync pull or an import that removes the fixture deletes it all the same, and a run of such a test is then
-  refused for the missing fixture."
+  "Delete a test fixture. Refused with a 400, naming the tests, while any saved test has an input that names the
+  fixture. A remote-sync pull that removes the fixture's file deletes it all the same, and a run of such a test is
+  then refused for the missing fixture."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [fixture (api/write-check (data-testing.db/test-fixture id))]

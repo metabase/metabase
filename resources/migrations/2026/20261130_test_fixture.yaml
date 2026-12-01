@@ -1,7 +1,7 @@
 ## Adds test_fixture, a saved set of rows that any number of data tests use as the data of an input. A test's input names
 ## its fixture by the fixture's entity id, with no foreign key: a test pulled from git can name a fixture this instance
 ## lacks, and a run then refuses the test. A fixture syncs with remote sync, so it has worktree_id, and its entity id
-## and its name, which names its file, are unique per worktree.
+## is unique per worktree. Its name is not unique here: a remote-sync pull may swap two fixtures' names.
 
 databaseChangeLog:
   - changeSet:
@@ -30,7 +30,7 @@ databaseChangeLog:
               - column:
                   name: name
                   type: varchar(254)
-                  remarks: The name of the fixture, which names its file
+                  remarks: The name of the fixture, which names its file in serialization
                   constraints:
                     nullable: false
               - column:
@@ -139,13 +139,3 @@ databaseChangeLog:
             tableName: test_fixture
             columnNames: entity_id, worktree_id
             constraintName: uq_test_fixture_entity_id_worktree_id
-
-  - changeSet:
-      id: kmq5dg
-      author: galdre
-      comment: A fixture's name, which names its file, is unique per worktree
-      changes:
-        - addUniqueConstraint:
-            tableName: test_fixture
-            columnNames: name, worktree_id
-            constraintName: uq_test_fixture_name_worktree_id

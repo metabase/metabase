@@ -170,7 +170,7 @@
                    :model    "TestFixture"}
                   (mt/latest-audit-log-entry :test-fixture-create id)))
           (is (not (str/includes? (str (mt/latest-audit-log-entry :test-fixture-create id)) "9.99"))))
-        (testing "update names the changed columns"
+        (testing "update names the changed fields"
           (mt/user-http-request :crowberto :put 200 (str "ee/test-fixture/" id) {:name "Renamed"})
           (is (=? {:details {:previous {:name "Audited"} :new {:name "Renamed"}}
                    :topic   :test-fixture-update}

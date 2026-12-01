@@ -1,6 +1,6 @@
 (ns metabase-enterprise.data-testing.fixture-serialization-test
-  "Serialization and remote sync of test fixtures: a fixture is a file of its own in `data_test_fixtures/`, and a test
-  that names a fixture loads after it."
+  "Serialization and remote sync of test fixtures: a fixture is a file of its own in `data_test_fixtures/`, and a pull
+  loads and deletes fixtures whatever the tests that name them."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -14,10 +14,7 @@
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.serialization.core :as serialization]
-   [metabase.serialization.load :as serialization.load]
    [metabase.test :as mt]
-   [metabase.util :as u]
    [metabase.util.yaml :as yaml]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
@@ -32,29 +29,6 @@
   "Inputs of a test that read the fixture with `entity-id` for the table `ORDERS`."
   [entity-id]
   [{:table {:schema "PUBLIC" :name "ORDERS"} :format :fixture :fixture_id entity-id}])
-
-(deftest load-order-test
-  (testing "an import loads a fixture before a test whose input names it"
-    (let [fixture-eid (u/generate-nano-id)
-          entities    {[:model/CardTest "T"]           {:entity_id   "T"
-                                                        :card_id     "C"
-                                                        :inputs      [{:table      {:name "ORDERS"}
-                                                                       :format     "fixture"
-                                                                       :fixture_id fixture-eid}]
-                                                        :serdes/meta [{:model "CardTest" :id "T"}]}
-                       [:model/TestFixture fixture-eid] {:entity_id   fixture-eid
-                                                         :serdes/meta [{:model "TestFixture" :id fixture-eid}]}}]
-      (is (= [:model/TestFixture :model/CardTest]
-             (mapv :model (serialization.load/load-order (keys entities) #(mapv entities %))))))))
-
-(deftest import-deletes-a-fixture-in-use-test
-  (testing "an import that removes a fixture deletes it even while a test names it: an import cannot stop to ask"
-    (mt/with-temp [:model/TestFixture {fixture-id :id fixture-eid :entity_id} {}
-                   :model/Card        {card-id :id}                           {}
-                   :model/CardTest    _                                       {:card_id card-id
-                                                                               :inputs  (fixture-inputs fixture-eid)}]
-      ((:delete! (serialization/spec :model/TestFixture)) [fixture-id])
-      (is (not (t2/exists? :model/TestFixture :id fixture-id))))))
 
 (deftest export-import-round-trip-test
   (testing "a fixture is exported to a file of its own, and imported with the test that names it"
@@ -86,7 +60,7 @@
                                           :expectations [{:type :empty :name "n" :sql "SELECT * FROM {{output}} WHERE ID < 0"}])]
                   (storage/store! (seq (into [] (extract/extract {:include-h2? true}))) (storage.files/file-writer dump-dir))
                   [(:entity_id fixture) (:entity_id test)]))]
-          (testing "the fixture's file is in data_test_fixtures, named after the fixture, in the ticket's shape"
+          (testing "the fixture's file is in data_test_fixtures, named after the fixture, with its columns and rows"
             (is (= {:name        "orders two rows"
                     :entity_id   fixture-eid
                     :format      "rows"
@@ -134,3 +108,63 @@
                   (remote-sync.tu/commit! url "main" {path nil})
                   (is (=? {:status :success} (remote-sync.tu/pull! url v2)))
                   (is (not (t2/exists? :model/TestFixture :id (:id fixture)))))))))))))
+
+(defn- renamed!
+  "The content of the fixture file at `path` in the repository at `url`, with the fixture's name `from` changed to `to`."
+  [url path from to]
+  (str/replace (remote-sync.tu/read-file! url "main" path) (str "name: " from "\n") (str "name: " to "\n")))
+
+(deftest push-after-a-pull-that-removes-a-used-fixture-test
+  (testing "after a pull deletes a fixture that a synced test names, the instance still pushes"
+    (mt/with-premium-features #{:transforms-testing}
+      (remote-sync.tu/with-repository [url]
+        (remote-sync.tu/with-remote-sync [url :read-write]
+          (mt/with-model-cleanup [:model/TestFixture :model/CardTest :model/Card]
+            (mt/with-temp [:model/Collection  synced  {:name "Synced" :is_remote_synced true :location "/"}
+                           :model/Card        card    {:name "Synced card" :collection_id (:id synced)}
+                           :model/TestFixture fixture {:name "orders"}
+                           :model/CardTest    saved   {:card_id (:id card) :name "Uses orders"
+                                                       :inputs  (fixture-inputs (:entity_id fixture))}]
+              (let [{v1 :version :as pushed} (remote-sync.tu/push! url nil)]
+                (is (=? {:status :success} pushed) "control: the first push, with the fixture, succeeds")
+                (remote-sync.tu/commit! url "main" {(remote-sync.tu/entity-path! url "main" fixture) nil})
+                (let [{v2 :version :as pulled} (remote-sync.tu/pull! url v1)]
+                  (testing "the pull deletes the fixture and keeps the test that names it"
+                    (is (=? {:status :success} pulled))
+                    (is (not (t2/exists? :model/TestFixture :id (:id fixture))))
+                    (is (t2/exists? :model/CardTest :id (:id saved))))
+                  (is (=? {:status :success} (remote-sync.tu/push! url v2))))))))))))
+
+(deftest pull-that-swaps-two-fixture-names-test
+  (testing "a pull that swaps the names of two fixtures loads"
+    (mt/with-premium-features #{:transforms-testing}
+      (remote-sync.tu/with-repository [url]
+        (remote-sync.tu/with-remote-sync [url :read-write]
+          (mt/with-model-cleanup [:model/TestFixture]
+            (mt/with-temp [:model/TestFixture a {:name "alpha"}
+                           :model/TestFixture b {:name "beta"}]
+              (let [{v1 :version} (remote-sync.tu/push! url nil)
+                    path-a        (remote-sync.tu/entity-path! url "main" a)
+                    path-b        (remote-sync.tu/entity-path! url "main" b)]
+                (remote-sync.tu/commit! url "main" {path-a (renamed! url path-a "alpha" "beta")
+                                                    path-b (renamed! url path-b "beta" "alpha")})
+                (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+                (is (= {(:id a) "beta" (:id b) "alpha"}
+                       (t2/select-fn->fn :id :name :model/TestFixture :id [:in [(:id a) (:id b)]])))))))))))
+
+(deftest pull-that-deletes-a-fixture-and-gives-its-name-to-another-test
+  (testing "a pull that deletes one fixture and gives its name to another loads"
+    (mt/with-premium-features #{:transforms-testing}
+      (remote-sync.tu/with-repository [url]
+        (remote-sync.tu/with-remote-sync [url :read-write]
+          (mt/with-model-cleanup [:model/TestFixture]
+            (mt/with-temp [:model/TestFixture a {:name "alpha"}
+                           :model/TestFixture b {:name "beta"}]
+              (let [{v1 :version} (remote-sync.tu/push! url nil)
+                    path-a        (remote-sync.tu/entity-path! url "main" a)
+                    path-b        (remote-sync.tu/entity-path! url "main" b)]
+                (remote-sync.tu/commit! url "main" {path-a nil
+                                                    path-b (renamed! url path-b "beta" "alpha")})
+                (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+                (is (not (t2/exists? :model/TestFixture :id (:id a))))
+                (is (= "alpha" (t2/select-one-fn :name :model/TestFixture :id (:id b))))))))))))

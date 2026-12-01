@@ -102,7 +102,7 @@
                                                      :name         "Fixture test"
                                                      :inputs       [(fixture-input fixture-eid)]
                                                      :expectations data-testing.test-util/google-segment-expectations})]
-            (testing "a segment test whose input names a fixture passes, as with the same rows written in the test"
+            (testing "a segment test whose input names a fixture passes"
               (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
                                                              (str "ee/segment-test/" test-id "/run"))))))))))))
 
@@ -145,3 +145,29 @@
                     (mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run")))))
           (finally
             (t2/delete! :model/DataTestRun :test_type "card" :test_id [:in [pass-id broken-id]])))))))
+
+(deftest fixture-read-access-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Card        {card-id :id}                      (native-card)
+                   :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "secret people"
+                                                                               :columns      people-columns
+                                                                               :fixture_rows [{"ID" 1 "NAME" "SECRET-ALICE"}]}
+                   :model/CardTest    {saved-id :id}                     (card-test-body card-id [(fixture-input fixture-eid)])]
+      (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
+        (testing "premise: rasta, who cannot enter Data Studio, is refused the fixture by its API"
+          (mt/user-http-request :rasta :get 403 (str "ee/test-fixture/" fixture-id)))
+        (testing "control: rasta saves and runs a test with the same rows written in it"
+          (let [{test-id :id} (mt/user-http-request :rasta :post 200 "ee/card-test"
+                                                    (card-test-body card-id [(inline-input)]))]
+            (mt/user-http-request :rasta :post 200 (str "ee/card-test/" test-id "/run"))))
+        (testing "rasta may not save a test whose input names a fixture"
+          (let [response (mt/user-http-request :rasta :post 403 "ee/card-test"
+                                               (card-test-body card-id [(fixture-input fixture-eid)]))]
+            (is (= "card-test.unreadable-fixture" (:error-code response)))
+            (is (not (str/includes? (str response) "SECRET-ALICE")))))
+        (testing "rasta may not run a saved test whose input names a fixture"
+          (let [response (mt/user-http-request :rasta :post 403 (str "ee/card-test/" saved-id "/run"))]
+            (is (= "card-test.unreadable-fixture" (:error-code response)))
+            (is (not (str/includes? (str response) "SECRET-ALICE")))))
+        (testing "control: crowberto, who reads fixtures, runs the same saved test"
+          (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" saved-id "/run"))))))))))

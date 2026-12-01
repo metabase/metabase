@@ -14,6 +14,7 @@
   "Every `:error-type` a test run can throw, and the HTTP status it carries.
 
   400 — the test is wrong, and its author can fix it.
+  403 — the test reads something the caller may not read.
   422 — the test is fine; the subject or its database prevents a run here.
   501 — the test asks for something not built yet."
   {;; 400 — authoring
@@ -29,6 +30,9 @@
    ::missing-input-columns      400  ; A rows input lacks a column the query under test reads.
    ::colliding-columns          400  ; An expectation compares one output column twice, or one the comparison names itself.
    ::missing-fixture            400  ; An input names a test fixture this instance does not have.
+
+   ;; 403 — the caller
+   ::unreadable-fixture         403  ; An input names a test fixture, and the caller may not read test fixtures.
 
    ;; 422 — the subject or its environment
    ::unsupported-transform      422  ; Not a query transform (Python, say).

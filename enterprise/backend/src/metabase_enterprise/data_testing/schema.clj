@@ -117,7 +117,7 @@
   [:sequential ::row])
 
 (def ^:private rows-match
-  "The check that every row carries exactly the declared columns, as [[::rows-data]] makes it."
+  "The check that every row carries exactly the declared columns."
   [:fn {:error/fn rows-match-columns-message} rows-match-columns?])
 
 (mr/def ::fixture-rows
@@ -132,21 +132,9 @@
   "The format of a test fixture: rows, the only one."
   [:= {:decode/normalize lib.schema.common/normalize-keyword} :rows])
 
-(mr/def ::test-fixture.create
-  "What creating a test fixture takes: its name, columns, rows and creator, and the entity id of an import."
-  [:and
-   [:map {:closed true}
-    [:name       ::lib.schema.common/non-blank-string]
-    [:format     {:optional true} fixture-format]
-    [:columns    ::fixture-columns]
-    [:rows       ::fixture-row-list]
-    [:creator_id ::lib.schema.id/user]
-    [:entity_id  {:optional true} [:maybe :string]]]
-   rows-match])
-
 (mr/def ::test-fixture.update
-  "What an update of a test fixture takes: its `:id` and the columns to change. The write checks the rows against the
-  columns that the fixture has after the update."
+  "What an update of a test fixture takes: its `:id` and the keys to change. The write checks the rows against the
+  fixture's declared `:columns` after the update."
   [:map {:closed true}
    [:id         ms/PositiveInt]
    [:name       {:optional true} ::lib.schema.common/non-blank-string]
@@ -156,6 +144,21 @@
    [:creator_id {:optional true} ::lib.schema.id/user]
    [:entity_id  {:optional true} [:maybe :string]]])
 
+(mr/def ::test-fixture.update-request
+  "What a client sends to update a test fixture: an update without the `:id`, the creator or the entity id. Omitted
+  fields are left unchanged."
+  (-> ::test-fixture.update (mut/dissoc :id) (mut/dissoc :creator_id) (mut/dissoc :entity_id)))
+
+(mr/def ::test-fixture.request
+  "What a client sends to create a test fixture: an update request with its name, columns and rows. Every row carries
+  exactly the declared columns."
+  [:and (mut/required-keys ::test-fixture.update-request [:name :columns :rows]) rows-match])
+
+(mr/def ::test-fixture.create
+  "What creating a test fixture takes: an update without the `:id`, with its name, columns, rows and creator, and the
+  entity id of an import. Every row carries exactly the declared columns."
+  [:and (mut/required-keys (mut/dissoc ::test-fixture.update :id) [:name :columns :rows :creator_id]) rows-match])
+
 (mr/def ::test-fixture
   "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
   the input that uses it does."
@@ -163,30 +166,12 @@
    [:id         ms/PositiveInt]
    [:entity_id  :string]
    [:name       ::lib.schema.common/non-blank-string]
-   [:format     [:= :rows]]
+   [:format     fixture-format]
    [:columns    ::fixture-columns]
    [:rows       ::fixture-row-list]
    [:creator_id ::lib.schema.id/user]
    [:created_at ms/TemporalInstant]
    [:updated_at ms/TemporalInstant]])
-
-(mr/def ::test-fixture.request
-  "What a client sends to create a test fixture."
-  [:and
-   [:map {:closed true}
-    [:name    ::lib.schema.common/non-blank-string]
-    [:format  {:optional true} fixture-format]
-    [:columns ::fixture-columns]
-    [:rows    ::fixture-row-list]]
-   rows-match])
-
-(mr/def ::test-fixture.update-request
-  "What a client sends to update a test fixture. Omitted fields are left unchanged."
-  [:map {:closed true}
-   [:name    {:optional true} ::lib.schema.common/non-blank-string]
-   [:format  {:optional true} fixture-format]
-   [:columns {:optional true} ::fixture-columns]
-   [:rows    {:optional true} ::fixture-row-list]])
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
