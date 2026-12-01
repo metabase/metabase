@@ -7,7 +7,6 @@
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
-   [metabase.events.core :as events]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -16,12 +15,15 @@
    [metabase.sync.interface :as i]
    [metabase.sync.sync-metadata.crufty :as crufty]
    [metabase.sync.sync-metadata.metabase-metadata :as metabase-metadata]
+   [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.humanization :as warehouse-schema.humanization]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [metabase.workspaces.table-remapping :as ws.table-remapping])
   (:import
    (clojure.lang ITransientSet)))
@@ -30,12 +32,9 @@
 
 ;;; ------------------------------------------------ "Crufty" Tables -------------------------------------------------
 
-;; Crufty tables are ones we know are from frameworks like Rails or Django and thus automatically mark as `:cruft`
-
 (def ^:private crufty-table-patterns
-  "Regular expressions that match Tables that should automatically given the `visibility-type` of `:cruft`.
-   This means they are automatically hidden to users (but can be unhidden in the admin panel).
-   These `Tables` are known to not contain useful data, such as migration or web framework internal tables."
+  "Regular expressions that match Tables that sync hides, such as migration or web framework internal tables, which
+  hold no useful data."
   #{;; Django
     #"^auth_group$"
     #"^auth_group_permissions$"
@@ -106,7 +105,6 @@
    [:estimated_row_count      {:optional true} [:maybe :int]]
    [:database_require_filter {:optional true} [:maybe :boolean]]
    [:description             {:optional true} [:maybe :string]]
-   [:visibility_type         {:optional true} [:maybe [:or :keyword :string]]]
    [:display_name            {:optional true} [:maybe :string]]
    [:initial_sync_status     {:optional true} [:maybe :string]]
    [:field_order             {:optional true} [:maybe :keyword]]
@@ -122,8 +120,7 @@
   [database    :- i/DatabaseInstance
    db-metadata :- i/DatabaseMetadata]
   (log/infof "Found new version for DB: %s" (:version db-metadata))
-  (sync.db/update-database! (u/the-id database)
-                            {:details (assoc (:details database) :version (:version db-metadata))}))
+  (database/update-databases! [{:id (u/the-id database) :details (assoc (:details database) :version (:version db-metadata))}]))
 
 (mu/defn- cruft-dependent-cols :- :map
   [{table-name :name :as table} :- TableMetadataOrInstance
@@ -132,7 +129,7 @@
   (let [is-crufty? (if (and (= sync-stage ::update)
                             (not (:is-attached-dwh database)))
                      ;; TODO: we should add an updated_by column to metabase_table in
-                     ;; [[metabase.warehouse-schema-rest.api.table/update-table!*]] to track occasions where the table
+                     ;; [[metabase.warehouse-schema-rest.api.table/update-existing-tables!]] to track occasions where the table
                      ;; was updated by an admin, and respect their choices during an update.
                      ;;
                      ;; This will fix the issue where a table is marked as visible, but cruftiness settings keep re-hiding it
@@ -144,40 +141,46 @@
                      false
                      (crufty/name? table-name (into crufty-table-patterns
                                                     (some-> database :settings :auto-cruft-tables))))]
-    {:initial_sync_status (cond
-                            ;; if we're updating a table, we don't overwrite the initial sync status, so that it remain
-                            ;; "complete" during the sync. See:
-                            ;; [[metabase.sync.util-test/initial-sync-status-table-only-test]]
-                            (= sync-stage ::update) (:initial_sync_status table)
-                            is-crufty?              "complete"
-                            :else                   "incomplete")
-     :visibility_type     (when is-crufty? :cruft)}))
+    (cond-> {:initial_sync_status (cond
+                                    ;; if we're updating a table, we don't overwrite the initial sync status, so that it remain
+                                    ;; "complete" during the sync. See:
+                                    ;; [[metabase.sync.util-test/initial-sync-status-table-only-test]]
+                                    (= sync-stage ::update) (:initial_sync_status table)
+                                    is-crufty?              "complete"
+                                    :else                   "incomplete")}
+      is-crufty? (assoc :data_layer :hidden))))
 
-(mu/defn- insert-table! :- (ms/InstanceOf :model/Table)
-  "Inserts a new table in `database`, ready to be synced; `:sample?` is whether `database` is the Sample Database."
+(mu/defn- new-table-row :- :map
+  "The row of a new table in `database`, ready to be synced; `:sample?` is whether `database` is the Sample Database."
   [database          :- i/DatabaseInstance
    table             :- TableMetadata
    {:keys [sample?]} :- [:map {:closed true} [:sample? :boolean]]]
-  (sync.db/insert-table!
-   (merge (cruft-dependent-cols table database ::create)
-          {:active                  true
-           :db_id                   (:id database)
-           :schema                  (:schema table)
-           :description             (:description table)
-           :database_require_filter (:database_require_filter table)
-           :display_name            (or (:display_name table)
-                                        (warehouse-schema.humanization/name->human-readable-name (:name table)))
-           :name                    (:name table)
-           :is_writable             (:is_writable table)}
-          (when (:field_order table)
-            {:field_order (:field_order table)})
-          (when (:data_source table)
-            {:data_source (:data_source table)})
-          (when (:data_authority table)
-            {:data_authority (:data_authority table)})
-          (when sample?
-            {:data_authority :ingested
-             :data_source    :ingested}))))
+  (merge (cruft-dependent-cols table database ::create)
+         {:active                  true
+          :db_id                   (:id database)
+          :schema                  (:schema table)
+          :description             (:description table)
+          :database_require_filter (:database_require_filter table)
+          :display_name            (or (:display_name table)
+                                       (warehouse-schema.humanization/name->human-readable-name (:name table)))
+          :name                    (:name table)
+          :is_writable             (:is_writable table)}
+         (when (:field_order table)
+           {:field_order (:field_order table)})
+         (when (:data_source table)
+           {:data_source (:data_source table)})
+         (when (:data_authority table)
+           {:data_authority (:data_authority table)})
+         (when sample?
+           {:data_authority :ingested
+            :data_source    :ingested})))
+
+(mu/defn- insert-table! :- (ms/InstanceOf :model/Table)
+  "Inserts a new table in `database`, ready to be synced; `:sample?` is whether `database` is the Sample Database."
+  [database :- i/DatabaseInstance
+   table    :- TableMetadata
+   options  :- [:map {:closed true} [:sample? :boolean]]]
+  (first (table/create-tables! [(new-table-row database table options)])))
 
 (mu/defn create-table! :- (ms/InstanceOf :model/Table)
   "Creates a new table in the database, ready to be synced.
@@ -186,27 +189,32 @@
    table    :- TableMetadata]
   (insert-table! database table {:sample? (sync.db/database-sample? (:id database))}))
 
-(mu/defn- reactivate-table!
-  "Mark an existing inactive Table active again, refreshing its cruft-dependent columns. `existing`
-  is the app-DB Table instance we already hold, so we don't re-select it; `:sample?` is whether `database` is the Sample
-  Database."
+(mu/defn- reactivation-changes :- :map
+  "The changes that mark `existing`, an inactive Table instance we already hold, active again and refresh its
+  cruft-dependent columns, where `:sample?` is whether `database` is the Sample Database."
   [database          :- i/DatabaseInstance
    existing          :- (ms/InstanceOf :model/Table)
    {:keys [sample?]} :- [:map {:closed true} [:sample? :boolean]]]
-  (sync-util/update-table-unless-user-set! (:id existing)
-                                           (cond-> (cruft-dependent-cols existing database ::reactivate)
-                                             ;; do not unhide tables w/ cruft settings
-                                             (some? (:visibility_type existing)) (dissoc :visibility_type)
-                                             true                                (assoc :active true)
-                                             sample?                             (assoc :data_authority :ingested
-                                                                                        :data_source    :ingested))))
+  (cond-> (assoc (cruft-dependent-cols existing database ::reactivate) :active true)
+    sample? (assoc :data_authority :ingested
+                   :data_source    :ingested)))
+
+(mu/defn- reactivate-tables!
+  "Mark the existing inactive Tables `existing`, Table instances we already hold, active again with one call,
+  refreshing their cruft-dependent columns, where `:sample?` is whether `database` is the Sample Database."
+  [database :- i/DatabaseInstance
+   existing :- [:sequential (ms/InstanceOf :model/Table)]
+   options  :- [:map {:closed true} [:sample? :boolean]]]
+  (when (seq existing)
+    (sync.updates/update-tables-unless-user-set! (mapv (fn [table] [table (reactivation-changes database table options)])
+                                                       existing))))
 
 (mu/defn create-or-reactivate-table!
   "Create a single new table in the database, or mark it as active if a matching inactive one exists."
   [database :- i/DatabaseInstance
    {schema :schema table-name :name :as table} :- TableMetadata]
   (if-let [existing (sync.db/inactive-table-by-schema-and-name (u/the-id database) schema table-name)]
-    (reactivate-table! database existing {:sample? (sync.db/database-sample? (u/the-id database))})
+    (reactivate-tables! database [existing] {:sample? (sync.db/database-sample? (u/the-id database))})
     (create-table! database table)))
 
 ;; TODO - should we make this logic case-insensitive like it is for fields?
@@ -259,23 +267,23 @@
     (log/info "Found new table:"
               (sync-util/name-for-logging (mi/instance :model/Table table-metadata))))
   (let [field-order (some-> (:engine database) driver/default-field-order)]
-    (events/with-batched-events
-      (mapv (fn [table-metadata]
-              (insert-table! database (m/assoc-some table-metadata :field_order field-order) options))
-            (sort-by (juxt :schema :name) new-table-metadatas)))))
+    (table/create-tables! (mapv (fn [table-metadata]
+                                  (new-table-row database (m/assoc-some table-metadata :field_order field-order) options))
+                                (sort-by (juxt :schema :name) new-table-metadatas)))))
 
 (mu/defn- retire-tables!
   "Mark the active Tables with `table-ids` as inactive."
   [table-ids :- [:set ::lib.schema.id/table]]
   (when (seq table-ids)
     (log/info "Marking tables as inactive:" (pr-str table-ids))
-    (sync.db/deactivate-tables! table-ids)))
+    (table/update-tables! (for [id (vec table-ids)] {:id id :active false}))))
 
 (def ^:private keys-to-update
-  [:description :database_require_filter :estimated_row_count :visibility_type :initial_sync_status :is_writable])
+  [:description :database_require_filter :estimated_row_count :data_layer :initial_sync_status :is_writable])
 
-(mu/defn- update-table-metadata-if-needed!
-  "Update the table metadata if it has changed. Returns true if a row was updated."
+(mu/defn- table-metadata-changes
+  "The changes to make to the table metadata if it has changed, as a pair of `metabase-table` and its changes, or nil
+  when nothing changes, without writing them. The changes hold `data_layer` only when they hide the Table."
   [table-metadata :- i/DatabaseMetadataTable
    metabase-table :- (ms/InstanceOf :model/Table)
    metabase-database :- i/DatabaseInstance]
@@ -292,12 +300,8 @@
                                   (some? (:description old-table))
                                   (dissoc changes :description)
 
-                                  (or
-                                   ;; don't unhide tables that were hidden w/ cruft settings
-                                   (some? (:visibility_type old-table))
-                                   ;; noop
-                                   (= (:visibility_type new-table) (:visibility_type old-table)))
-                                  (dissoc changes :visibility_type)
+                                  (not= :hidden (:data_layer new-table))
+                                  (dissoc :data_layer)
 
                                   ;; don't mark computed tables as writable — they are derived
                                   ;; and should never be editable, regardless of what the driver reports
@@ -309,10 +313,8 @@
                  (sync-util/name-for-logging metabase-table)
                  (get metabase-table k)
                  v))
-    (boolean
-     (when (seq changes)
-       (sync-util/update-table-unless-user-set! (:id metabase-table) changes)
-       true))))
+    (when (seq changes)
+      [metabase-table changes])))
 
 (mu/defn- update-tables-metadata-if-needed! :- :int
   "Update metadata for the tables present in both `table-metadatas` and `metabase-tables`. Returns
@@ -321,16 +323,17 @@
    metabase-tables :- [:set (ms/InstanceOf :model/Table)]
    metabase-database :- i/DatabaseInstance]
   (let [name+schema->table-metadata (m/index-by (juxt :name :schema) table-metadatas)
-        name+schema->metabase-table (m/index-by (juxt :name :schema) metabase-tables)]
-    (reduce (fn [updated name+schema]
-              (cond-> updated
-                (update-table-metadata-if-needed! (name+schema->table-metadata name+schema)
-                                                  (name+schema->metabase-table name+schema)
-                                                  metabase-database)
-                inc))
-            0
-            (set/intersection (set (keys name+schema->table-metadata))
-                              (set (keys name+schema->metabase-table))))))
+        name+schema->metabase-table (m/index-by (juxt :name :schema) metabase-tables)
+        pairs                       (into []
+                                          (keep (fn [name+schema]
+                                                  (table-metadata-changes (name+schema->table-metadata name+schema)
+                                                                          (name+schema->metabase-table name+schema)
+                                                                          metabase-database)))
+                                          (set/intersection (set (keys name+schema->table-metadata))
+                                                            (set (keys name+schema->metabase-table))))]
+    (when (seq pairs)
+      (sync.updates/update-tables-unless-user-set! pairs))
+    (count pairs)))
 
 (def ^:private table-sync-batch-size
   "How many warehouse tables to reconcile against the app DB at a time. Bounds peak memory so a
@@ -386,18 +389,19 @@
    schemas-to-update :- [:maybe [:map-of :string :string]]]
   (when schemas-to-update
     (log/infof "Renaming schemas: %s" (pr-str schemas-to-update)))
-  (doseq [[schema new-schema] schemas-to-update]
-    (sync.db/rename-table-schema! (:id database) schema new-schema)))
+  (when (seq schemas-to-update)
+    (table/update-tables! (for [[schema new-schema] schemas-to-update
+                                id                  (sync.db/table-ids-with-schema (:id database) schema)]
+                            {:id id :schema new-schema}))))
 
 (def ^:private
   ^{:doc "threshold after which deactivated tables will be archived"}
   archive-tables-threshold [-14 :day])
 
 (mu/defn- archive-tables! :- :int
-  "Mark tables that have been deactivated for longer than the configured threshold as archived
-  and suffixes their names. Skips tables with `transform_target = true` (provisional transform
-  output entries) since transforms still reference them by their original name. Returns the number
-  of tables archived."
+  "Archive the Tables deactivated for longer than the configured threshold, suffixing their names and skipping
+  provisional transform targets, with one update call, or one Table at a time when it fails so that a name clash fails
+  only its own Table, and return the number archived."
   [database :- i/DatabaseInstance]
   (let [;; we use UTC offset time for suffix, may not match db time but
         ;; it doesn't matter much, the source of time truth is `archived_at`,
@@ -405,30 +409,36 @@
         suffix (str "__mbarchiv__" (.toEpochSecond (t/offset-date-time)))
         [amount unit] archive-tables-threshold
         tables-to-archive (sync.db/tables-to-archive (u/the-id database) amount unit)
-        archived (atom 0)]
-    (doseq [table tables-to-archive
-            :let [new-name (str (:name table) suffix)]]
-      (if (> (count new-name) 256)
-        (log/warnf "Cannot archive table %s, name too long" (:name table))
-        (do
-          (log/infof "Archiving table %s (deactivated at %s, new-name %s)"
-                     (sync-util/name-for-logging table)
-                     (:deactivated_at table)
-                     new-name)
-          (let [[did-update err]
-                (try
-                  ;; in the extremely unlikely case that there already exists a table with our
-                  ;; archived name, we let it fail from hitting the unique constraints violation
-                  ;; and just report the failure
-                  [(sync.db/archive-inactive-table! (:id table) new-name)]
-                  (catch Throwable t
-                    [0 t]))]
-            (when (zero? did-update)
-              (if err
-                (log/errorf "Failed archiving table %s: %s" (sync-util/name-for-logging table) (ex-message err))
-                (log/warnf "Did not archive table %s" (sync-util/name-for-logging table))))
-            (swap! archived + did-update)))))
-    @archived))
+        archive-row       (fn [table] {:id (:id table) :archived_at (t/offset-date-time) :name (str (:name table) suffix)})
+        rows              (into []
+                                (keep (fn [table]
+                                        (let [{new-name :name :as row} (archive-row table)]
+                                          (if (> (count new-name) 256)
+                                            (log/warnf "Cannot archive table %s, name too long" (:name table))
+                                            (do
+                                              (log/infof "Archiving table %s (deactivated at %s, new-name %s)"
+                                                         (sync-util/name-for-logging table)
+                                                         (:deactivated_at table)
+                                                         new-name)
+                                              [table row])))))
+                                tables-to-archive)
+        archive-one!      (fn [[table row]]
+                            (try
+                              ;; in the extremely unlikely case that there already exists a table with our
+                              ;; archived name, we let it fail from hitting the unique constraints violation
+                              ;; and just report the failure
+                              (table/update-tables! [row])
+                              1
+                              (catch Throwable t
+                                (log/errorf "Failed archiving table %s: %s" (sync-util/name-for-logging table) (ex-message t))
+                                0)))]
+    (if (empty? rows)
+      0
+      (try
+        (table/update-tables! (mapv second rows))
+        (count rows)
+        (catch Throwable _
+          (transduce (map archive-one!) + 0 rows))))))
 
 (def ^:private SyncContext
   "State threaded through [[sync-table-batch!]] across the single reconcile pass."
@@ -465,8 +475,7 @@
                   to-reactivate  (into #{} (filter #(and (existing-row %) (not (:active (existing-row %))))) tables)
                   created        (when (seq to-create)
                                    (create-tables! database to-create (select-keys context [:sample?])))]
-              (doseq [table-metadata to-reactivate]
-                (reactivate-table! database (existing-row table-metadata) (select-keys context [:sample?])))
+              (reactivate-tables! database (mapv existing-row to-reactivate) (select-keys context [:sample?]))
               (when (seq to-reactivate)
                 (let [rows (existing-tables-by-name+schema database to-reactivate)]
                   (update-tables-metadata-if-needed! to-reactivate

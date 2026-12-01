@@ -316,8 +316,6 @@
                        {:description "Number of queries cached in lib.computed/weak-map."})
    (prometheus/gauge   :metabase-card/unique-cards-failed-conversion
                        {:description "Number of distinct cards which have :dataset_query {}, meaning MBQL 4 to 5 conversion failed."})
-   (prometheus/counter :metabase-card/conversions-requiring-cleaning
-                       {:description "Number of times this instance converted a card's MBQL 4 to 5 and `clean` made a real change"})
    (prometheus/gauge :metabase-database/status
                      {:description "Does a given database using driver pass a health check."
                       :labels [:driver :healthy :reason :connection-type]})
@@ -847,6 +845,12 @@
    (prometheus/counter :metabase-metabot/turn-started
                        {:description "A metabot turn was started (user row + assistant placeholder inserted)"
                         :labels [:profile-id]})
+   (prometheus/counter :metabase-metabot/custom-expression-generate-requests
+                       {:description "Custom expression generation requests"
+                        :labels [:mode]})
+   (prometheus/counter :metabase-metabot/custom-expression-generate-errors
+                       {:description "Custom expression generation requests that returned an error"
+                        :labels [:mode :reason]})
    (prometheus/counter :metabase-metabot/used-tables-extraction-total
                        {:description "Number of used-tables extractions attempted."})
    (prometheus/counter :metabase-metabot/used-tables-extraction-errors

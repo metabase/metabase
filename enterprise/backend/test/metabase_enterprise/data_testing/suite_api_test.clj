@@ -3,7 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.app-db.core :as mdb]
    [metabase.permissions.core :as perms]
@@ -82,7 +82,7 @@
                    :model/CardTest  {test-id :id
                                      eid     :entity_id}      {:card_id card-id}
                    :model/TestSuite {suite-id :id}            {}]
-      (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [:%max.id :max-id]]))
+      (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [[:max :id] :max-id]]))
             path       (str "ee/test-suite/" suite-id)
             suites     (t2/count :model/TestSuite)]
         (testing "a test id that names no test is refused"
@@ -155,7 +155,7 @@
                           (filter #(= suite-id (:id %)))
                           first :members (keep #(when (= hidden-eid (:test_entity_id %)) (:status %)))))))
             (testing "a test the user cannot read cannot be added by id, and the refusal does not say it exists"
-              (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [:%max.id :max-id]]))]
+              (let [missing-id (inc (t2/select-one-fn :max-id [:model/CardTest [[:max :id] :max-id]]))]
                 (is (= (mt/user-http-request :lucky :put 400 path {:members [{:test_type "card" :test_id missing-id}]})
                        (-> (mt/user-http-request :lucky :put 400 path {:members [{:test_type "card" :test_id hidden-id}]})
                            (str/replace (str hidden-id) (str missing-id)))))))
@@ -174,14 +174,14 @@
   until the second request has waited a second inside `update-test-suite!`. Returns the status and error message of
   both responses, and whether the second request was still waiting when the first was released."
   [path first-members second-members]
-  (let [original       (mt/original-fn #'data-testing.db/update-test-suite!)
+  (let [original       (mt/original-fn #'test-suite/update-test-suite!)
         calls          (atom 0)
         first-wrote    (promise)
         second-entered (promise)
         release        (promise)
         put!           #(let [{:keys [status body]} (mt/user-http-request-full-response :crowberto :put path {:members %})]
                           {:status status :message (:message body)})]
-    (mt/with-dynamic-fn-redefs [data-testing.db/update-test-suite!
+    (mt/with-dynamic-fn-redefs [test-suite/update-test-suite!
                                 (fn [& args]
                                   (if (= 1 (swap! calls inc))
                                     (t2/with-transaction [_conn]

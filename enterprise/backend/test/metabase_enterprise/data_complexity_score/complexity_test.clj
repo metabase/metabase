@@ -317,7 +317,7 @@
           (is (= 1.0 (get-in metabot [:components :size :components :entity-count :measurement])))))))
   (testing "empty scope (or no :metabot-scope opt) still runs enumerate-catalogs with that scope so metabot's table-visibility filter still narrows the catalog"
     ;; Regression: we used to reuse the :universe score verbatim when scope was empty. That hid the
-    ;; fact that Metabot's table visibility (`:visibility_type nil`, non-routed DB) already narrows
+    ;; fact that Metabot's table visibility (not hidden, non-routed DB) already narrows
     ;; the catalog even before Card scoping kicks in.
     (doseq [scope [nil {} {:curated-only? false :collection-id nil}]]
       (let [captured-scope (atom ::not-called)]
@@ -337,7 +337,7 @@
             (is (= 2.0 (get-in universe [:components :size :components :entity-count :measurement])))))))))
 
 (deftest ^:synchronized metabot-catalog-excludes-hidden-tables-test
-  (testing ":metabot tables filter out hidden (`visibility_type` non-nil) and routed-DB tables so the
+  (testing ":metabot tables filter out hidden and routed-DB tables so the
            catalog matches what Metabot/search can actually surface"
     ;; Regression: `:metabot` used to count every active non-audit table, which overcounted on
     ;; instances with hidden tables or routed-database tables — Metabot never surfaces those.
@@ -346,11 +346,9 @@
        :model/Database {routed-db :id} {:name "Routed DB" :router_database_id router-db}
        :model/Database {plain-db :id}  {:name "Plain DB"}
        :model/Table    {visible :id}   {:db_id plain-db  :name "visible_table"
-                                        :active true :visibility_type nil}
+                                        :active true}
        :model/Table    {hidden :id}    {:db_id plain-db  :name "hidden_table"
-                                        :active true :visibility_type "hidden"}
-       :model/Table    {technical :id} {:db_id plain-db  :name "technical_table"
-                                        :active true :visibility_type "technical"}]
+                                        :active true :data_layer :hidden}]
       ;; A table can't exist on a routed (destination) db in production (destinations aren't synced),
       ;; so a normal `with-temp :model/Table` trips the destination-permission guard. Insert it
       ;; directly to fabricate the routed table this exclusion test needs.
@@ -358,17 +356,15 @@
                                                       {:db_id      routed-db
                                                        :name       "routed_table"
                                                        :active     true
-                                                       :created_at :%now
-                                                       :updated_at :%now})
+                                                       :created_at [:now]
+                                                       :updated_at [:now]})
             metabot-entities (:metabot (#'complexity/enumerate-catalogs nil))
             ids              (into #{} (comp (filter #(= :table (:kind %))) (map :id)) metabot-entities)]
         (testing "visible non-routed table is included"
           (is (contains? ids visible)))
-        (testing "hidden and technical tables are excluded"
+        (testing "hidden tables are excluded"
           (is (not (contains? ids hidden))
-              "tables with visibility_type=hidden are filtered out")
-          (is (not (contains? ids technical))
-              "tables with visibility_type=technical are filtered out"))
+              "tables with data_layer=hidden are filtered out"))
         (testing "tables on a routed database are excluded"
           (is (not (contains? ids routed))
               "tables whose db has router_database_id are filtered out"))))))
@@ -398,12 +394,14 @@
          :model/Table {authoritative :id} {:db_id db-id :active true :name "curated_scope_authoritative"
                                            :data_authority :authoritative}
          :model/Table {pub-final :id}     {:db_id db-id :active true :name "curated_scope_published_final"
-                                           :is_published true :data_layer :final}
+                                           :data_layer :final}
+         :model/TableUserSettings _ {:table_id pub-final :is_published true}
          :model/Table {pub-internal :id}  {:db_id db-id :active true :name "curated_scope_published_internal"
-                                           :is_published true :data_layer :internal}
+                                           :data_layer :internal}
+         :model/TableUserSettings _ {:table_id pub-internal :is_published true}
          :model/Table {plain-table :id}   {:db_id db-id :active true :name "curated_scope_plain_table"}
          :model/Table {hidden-auth :id}   {:db_id db-id :active true :name "curated_scope_hidden_authoritative"
-                                           :visibility_type "hidden" :data_authority :authoritative}]
+                                           :data_layer :hidden :data_authority :authoritative}]
         (let [metabot (:metabot (#'complexity/enumerate-catalogs {:curated-only? true :collection-id nil}))
               in?     (comp boolean (into #{} (map (juxt :kind :id)) metabot) vector)]
           (is (= {:verified-card       true
@@ -495,16 +493,16 @@
                    :model/Database   {audit-db :id} {:name "Fake Audit DB"}
                    :model/Database   {real-db :id}  {:name "Non-audit DB"}
                    ;; Audit-db tables published into the Library tree — MUST be excluded.
-                   :model/Table      _              {:db_id        audit-db :name "audit_events"
-                                                     :active       true     :is_published true
-                                                     :collection_id data-id}
+                   :model/Table      {audit-table :id} {:db_id        audit-db :name "audit_events"
+                                                        :active       true}
+                   :model/TableUserSettings _ {:table_id audit-table :is_published true :collection_id data-id}
                    ;; Audit-db metric card in the Library — MUST be excluded.
                    :model/Card       _              {:database_id  audit-db :type :metric :name "Audit Revenue"
                                                      :archived     false    :collection_id mets-id}
                    ;; Non-audit table in the Library — must still count.
-                   :model/Table      _              {:db_id        real-db  :name "orders"
-                                                     :active       true     :is_published true
-                                                     :collection_id data-id}
+                   :model/Table      {real-table :id} {:db_id        real-db  :name "orders"
+                                                       :active       true}
+                   :model/TableUserSettings _ {:table_id real-table :is_published true :collection_id data-id}
                    ;; Non-audit metric card in the Library — must still count.
                    :model/Card       _              {:database_id  real-db  :type :metric :name "Real Revenue"
                                                      :archived     false    :collection_id mets-id}]
@@ -1082,19 +1080,23 @@
        :model/Database {db-id :id}        {:name "Hermetic Library DB"}
        ;; Library tables. clients + customers are a synonym pair for the mock embedder below.
        :model/Table    {t1 :id}           {:db_id db-id :name "orders"
-                                           :active true :is_published true :collection_id data-id}
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t1 :is_published true :collection_id data-id}
        :model/Table    {t2 :id}           {:db_id db-id :name "subscriptions"
-                                           :active true :is_published true :collection_id data-id}
-       :model/Table    _                  {:db_id db-id :name "clients"
-                                           :active true :is_published true :collection_id data-id}
-       :model/Table    _                  {:db_id db-id :name "customers"
-                                           :active true :is_published true :collection_id data-id}
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t2 :is_published true :collection_id data-id}
+       :model/Table    {t3 :id}           {:db_id db-id :name "clients"
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t3 :is_published true :collection_id data-id}
+       :model/Table    {t4 :id}           {:db_id db-id :name "customers"
+                                           :active true}
+       :model/TableUserSettings _ {:table_id t4 :is_published true :collection_id data-id}
        ;; Non-library tables: active (→ in universe) but not published into the library tree.
        ;; audit_events + audit_log are another synonym pair via the mock embedder.
        :model/Table    {t-audit :id}      {:db_id db-id :name "audit_events"
-                                           :active true :is_published false}
+                                           :active true}
        :model/Table    _                  {:db_id db-id :name "audit_log"
-                                           :active true :is_published false}
+                                           :active true}
        ;; Library fields: 2 on orders, 1 on subscriptions.
        :model/Field _                     {:table_id t1 :name "id"    :active true :base_type :type/Integer}
        :model/Field _                     {:table_id t1 :name "total" :active true :base_type :type/Float}

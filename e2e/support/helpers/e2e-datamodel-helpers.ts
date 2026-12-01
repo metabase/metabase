@@ -52,7 +52,6 @@ export const DataModel = {
   TableSection: {
     get: getTableSection,
     clickFieldsTab,
-    clickDetailsTab,
     getNameInput: getTableNameInput,
     getDescriptionInput: getTableDescriptionInput,
     getQueryBuilderLink: getTableQueryBuilderLink,
@@ -67,9 +66,7 @@ export const DataModel = {
     getFieldDescriptionInput: getTableSectionFieldDescriptionInput,
     getSortableField: getTableSectionSortableField,
     getSortableFields: getTableSectionSortableFields,
-    getVisibilityTypeInput: getTableSectionVisibilityTypeInput,
     clickField: clickTableSectionField,
-    getCloseButton: getTableSectionCloseButton,
   },
   FieldSection: {
     get: getFieldSection,
@@ -145,8 +142,6 @@ export const DataModel = {
   SourceReplacement: {
     getModal: getSourceReplacementModal,
     getConfirmationModal: getSourceReplacementConfirmationModal,
-    getReplaceButton: getSourceReplacementReplaceButton,
-    getCancelButton: getSourceReplacementCancelButton,
     getTargetPickerButton: getSourceReplacementTargetPickerButton,
     getFindAndReplaceButton: getSourceReplacementFindAndReplaceButton,
   },
@@ -399,16 +394,8 @@ function clickFieldsTab() {
   cy.findByRole("tab", { name: /Fields/ }).click();
 }
 
-function clickDetailsTab() {
-  cy.findByRole("tab", { name: /Details/ }).click();
-}
-
 function getTableSection() {
   return cy.findByTestId("table-section");
-}
-
-function getTableSectionHeader() {
-  return cy.findByTestId("table-section-header");
 }
 
 function getTableNameInput() {
@@ -461,10 +448,6 @@ function getTableSectionSortableFields() {
   return getTableSection().findAllByRole("listitem");
 }
 
-function getTableSectionVisibilityTypeInput() {
-  return getTableSection().findByRole("textbox", { name: "Visibility layer" });
-}
-
 function getTableSectionFieldNameInput(name: string) {
   return getTableSectionField(name).findByPlaceholderText(
     "Give this field a name",
@@ -485,10 +468,6 @@ function clickTableSectionField(name: string) {
     .findByRole("img")
     .scrollIntoView()
     .click();
-}
-
-function getTableSectionCloseButton() {
-  return getTableSectionHeader().findByRole("link", { name: /close/ });
 }
 
 /** field section helpers */
@@ -925,16 +904,6 @@ function getSourceReplacementModal() {
 
 function getSourceReplacementConfirmationModal() {
   return modal().should("have.length", 2).last();
-}
-
-function getSourceReplacementReplaceButton() {
-  return getSourceReplacementModal().findByRole("button", {
-    name: /Replace data source/,
-  });
-}
-
-function getSourceReplacementCancelButton() {
-  return getSourceReplacementModal().findByRole("button", { name: "Cancel" });
 }
 
 function getSourceReplacementTargetPickerButton() {

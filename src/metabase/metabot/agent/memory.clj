@@ -142,3 +142,44 @@
   (if (= (get-in memory [:state :link-registry] {}) link-registry)
     memory
     (record memory [:link-registry] link-registry)))
+
+(defn set-context-block
+  "Keep `block`, the `<context>` block rendered for this turn's user message, or nil when the message gets none.
+  The turn sends it with the message. The web chat also stores it, so that later turns send the same bytes. `full?`
+  tells whether the block holds all of the context, so that later web chat turns can send less. Slack Metabot does
+  not store the block."
+  [memory {:keys [block full?]}]
+  (assoc memory
+         :context-block       block
+         :context-block-full? (boolean full?)))
+
+(defn context-block
+  "The `<context>` block kept with [[set-context-block]], or nil."
+  [memory]
+  (:context-block memory))
+
+(defn context-block-full?
+  "Whether the `<context>` block kept with [[set-context-block]] holds all of the context."
+  [memory]
+  (boolean (:context-block-full? memory)))
+
+(defn context-block-rendered?
+  "Whether [[set-context-block]] has kept this turn's block, even a nil one."
+  [memory]
+  (contains? memory :context-block))
+
+(defn set-dialect-preload
+  "Keep `parts`, the SQL dialect preload this turn sends after its user message, or [] when it sends none.
+  The web chat stores them with the turn, so that later turns replay the same bytes."
+  [memory parts]
+  (assoc memory :dialect-preload (vec parts)))
+
+(defn dialect-preload
+  "The parts kept with [[set-dialect-preload]], or nil."
+  [memory]
+  (:dialect-preload memory))
+
+(defn dialect-preload-rendered?
+  "Whether [[set-dialect-preload]] has kept this turn's preload, even an empty one."
+  [memory]
+  (contains? memory :dialect-preload))
