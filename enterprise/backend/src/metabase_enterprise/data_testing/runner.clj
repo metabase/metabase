@@ -6,7 +6,7 @@
     subject      — app-db: the subject's database and its query compiled to SQL, one method per subject type
     compile      — pure: referenced tables (once), then rewrites to temp tables
     validator    — pure: may this test run? every read faked, every rewritten query on temp tables
-    executor     — the one place warehouse I/O lives: create/drop temp tables, run read-backs
+    executor     — the one place warehouse I/O lives: create/drop temp tables, run a write, run read-backs
     expectations — check each expectation against the output temp table, or the input temp tables after a write
                    (via executor)
 
@@ -365,12 +365,12 @@
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
   read them, and the labels a message renders them as.
 
-  Throws the run's typed refusals — an archived subject, a current user whose connection to the database is
-  impersonated, an untestable subject or driver, SQL that holds a comment form the database reads differently, SQL
-  that will not parse, a subject that modifies tables and holds a statement the parser keeps as text, a table
-  reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller that only wants the
-  answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403 when no current user is
-  bound."
+  Throws the run's typed refusals — an archived subject, parameter values that the subject does not take, a `now` on
+  SQL written by hand, a current user whose connection to the database is impersonated, an untestable subject or
+  driver, SQL that holds a comment form the database reads differently, SQL that will not parse, a subject that
+  modifies tables and holds a statement the parser keeps as text, a table reference that cannot be replaced in the
+  SQL's text, a test the validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by
+  asking for the plan and discarding it. Throws a 403 when no current user is bound."
   [subject-type                                 :- ::data-testing.subject/subject-type
    subject                                      :- ::data-testing.subject/subject
    {:keys [inputs expectations] :as definition} :- ::definition]
