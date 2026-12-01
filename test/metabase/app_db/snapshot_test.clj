@@ -18,6 +18,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [clojure.walk :as walk]
+   [java-time.api :as t]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
@@ -447,20 +448,24 @@
         (is (= (set (snapshot/changesets conn))
                (set/union recorded (recorded-changesets conn))))))))
 
-(deftest snapshot-loaded-db-accepts-next-month-test
-  (testing "a Postgres test app DB loaded from the snapshot accepts query executions dated next month"
+(deftest snapshot-loaded-db-accepts-query-executions-test
+  (testing "a Postgres test app DB loaded from the snapshot accepts query executions from every month since the snapshot"
     (mt/test-driver :postgres
       ;; with an encryption key set, test setup never loads a snapshot, so there is nothing to check
       (when (snapshot/matches-environment?)
         (impl/with-temp-empty-app-db [conn :postgres]
-          ;; a date past every snapshot's partitions, so only the partitions created after the load can hold the row
-          (mt/with-clock #t "2099-07-15T12:00Z[UTC]"
-            (#'initialize.db/load-snapshot-if-empty!))
-          (is (=? [{:id pos-int?}]
-                  (jdbc/insert! {:connection conn} :query_execution
-                                {:hash         (.getBytes "hash")
-                                 :started_at   #t "2099-08-01"
-                                 :running_time 1
-                                 :result_rows  0
-                                 :native       false
-                                 :context      "ad-hoc"}))))))))
+          ;; three months on is past every checked-in snapshot's partitions, with at least a month between
+          (let [this-month (t/adjust (t/plus (t/local-date) (t/months 3)) :first-day-of-month)]
+            (mt/with-clock (t/zoned-date-time this-month (t/local-time 12) (t/zone-id "UTC"))
+              (#'initialize.db/load-snapshot-if-empty!))
+            (doseq [started-at [(t/minus this-month (t/months 1))
+                                (t/plus this-month (t/months 1))]]
+              (testing (str "started at " started-at)
+                (is (=? [{:id pos-int?}]
+                        (jdbc/insert! {:connection conn} :query_execution
+                                      {:hash         (.getBytes "hash")
+                                       :started_at   started-at
+                                       :running_time 1
+                                       :result_rows  0
+                                       :native       false
+                                       :context      "ad-hoc"})))))))))))

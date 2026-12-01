@@ -17,11 +17,15 @@
 ;; only the Quartz job creates later ones, which tests never run. Without this, a DB loaded from a snapshot refuses
 ;; every query execution dated past the snapshot's last partition.
 (defn- create-current-partitions!
-  "Create the `query_execution` partitions for this month and next that a Postgres app DB behind `conn` lacks."
+  "Create each monthly `query_execution` partition after the newest one through next month, on Postgres only."
   [conn db-type]
   (when (= db-type :postgres)
-    ;; no retention period, so nothing is dropped
-    (partitions/manage-partitions conn (t/local-date) nil)))
+    (let [newest (apply t/max (map #'partitions/start-date-for-partition (partitions/current-partitions conn)))]
+      ;; `manage-partitions` adds only the month it is given and the next, so step it through every month since the
+      ;; newest partition, or the months between would have none. No retention period, so nothing is dropped.
+      (doseq [month (take-while #(not (t/after? % (t/local-date)))
+                                (iterate #(t/plus % (t/months 1)) newest))]
+        (partitions/manage-partitions conn month nil)))))
 
 (defn- load-snapshot-if-empty!
   "Seed a not-yet-migrated test app DB from the pinned snapshot, so the Liquibase run that follows only applies
@@ -29,7 +33,7 @@
   It does nothing when the DB already has tables (a reused app DB), when no snapshot is checked in for this server's
   dialect, or when this JVM does not set up an app DB the way the snapshot was made (see
   [[snapshot/matches-environment?]]).
-  On Postgres it then creates the `query_execution` partitions for this month and next that the snapshot lacks."
+  On Postgres it then creates the `query_execution` partitions from the snapshot's newest one through next month."
   []
   (let [db-type (mdb/db-type)]
     (with-open [conn (.getConnection (mdb/data-source))]
