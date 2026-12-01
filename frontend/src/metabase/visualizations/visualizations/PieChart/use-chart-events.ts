@@ -195,21 +195,18 @@ function handleClick(
     return;
   }
 
+  const { metricDesc } = chartModel.colDescs;
   const data =
     row != null
       ? row.map((value, index) => ({
-          value,
+          value: index === metricDesc.index ? sliceTreeNode.rawValue : value,
           col: dataProp.cols[index],
         }))
-      : undefined;
-
-  if (data != null) {
-    data[chartModel.colDescs.metricDesc.index].value = sliceTreeNode.rawValue;
-  }
+      : [{ value: sliceTreeNode.rawValue, col: metricDesc.column }];
 
   const clickObject: ClickObject = {
     value: sliceTreeNode.value,
-    column: chartModel.colDescs.metricDesc.column,
+    column: metricDesc.column,
     data,
     dimensions: getClickObjectDimensions(nodes),
     settings,

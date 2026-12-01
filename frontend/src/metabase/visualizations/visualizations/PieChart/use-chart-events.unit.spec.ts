@@ -172,4 +172,34 @@ describe("useChartEvents", () => {
       }),
     );
   });
+
+  it("passes metric value as data when Other slice is clicked (#14760)", () => {
+    const onVisualizationClick = jest.fn();
+    const chartRef: MutableRefObject<EChartsType | undefined> = {
+      current: undefined,
+    };
+
+    const { result } = renderHook(() =>
+      useChartEvents(
+        createVisualizationProps(onVisualizationClick),
+        chartRef,
+        createChartModel(),
+      ),
+    );
+
+    const clickHandler = result.current.find(
+      (handler) => handler.eventName === "click",
+    );
+
+    clickHandler?.handler({
+      name: OTHER_SLICE_KEY,
+      event: { event: new MouseEvent("click") },
+    });
+
+    expect(onVisualizationClick).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [{ value: 93, col: countColumn }],
+      }),
+    );
+  });
 });
