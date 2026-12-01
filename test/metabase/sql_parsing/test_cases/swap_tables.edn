@@ -119,6 +119,46 @@
    :replacements {:tables [[{:schema "public" :table "order"} {:db nil :schema nil :table "mb_tmp"}]]}
    :expected     "SELECT \"order\".id FROM \"mb_tmp\" AS \"order\""}
 
+  ;; DuckDB takes these words unquoted as a table name after a schema's dot, and not as an alias. It keeps the case of
+  ;; a name as written.
+  {:name         "each word DuckDB reserves that its generator leaves bare: the alias is quoted"
+   :dialect      "duckdb"
+   :sql          "SELECT 1 FROM main.asc, main.check, main.desc, main.describe, main.end, main.false, main.group, main.lambda, main.null, main.pivot, main.pivot_longer, main.pivot_wider, main.show, main.true, main.unpivot"
+   :replacements {:tables [[{:schema "main" :table "asc"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "check"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "desc"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "describe"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "end"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "false"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "group"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "lambda"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "null"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "pivot"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "pivot_longer"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "pivot_wider"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "show"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "true"} {:db nil :schema nil :table "mb_tmp"}]
+                           [{:schema "main" :table "unpivot"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT 1 FROM mb_tmp AS \"asc\", mb_tmp AS \"check\", mb_tmp AS \"desc\", mb_tmp AS \"describe\", mb_tmp AS \"end\", mb_tmp AS \"false\", mb_tmp AS \"group\", mb_tmp AS \"lambda\", mb_tmp AS \"null\", mb_tmp AS \"pivot\", mb_tmp AS \"pivot_longer\", mb_tmp AS \"pivot_wider\", mb_tmp AS \"show\", mb_tmp AS \"true\", mb_tmp AS \"unpivot\""}
+
+  {:name         "a word DuckDB reserves, in another case: the quoted alias is as written"
+   :dialect      "duckdb"
+   :sql          "SELECT \"Group\".id FROM main.Group"
+   :replacements {:tables [[{:schema "main" :table "group"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"Group\".id FROM mb_tmp AS \"Group\""}
+
+  {:name         "a column qualifier that loses its schema is quoted as the alias is, on DuckDB"
+   :dialect      "duckdb"
+   :sql          "SELECT main.group.id FROM main.group"
+   :replacements {:tables [[{:schema "main" :table "group"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT \"group\".id FROM mb_tmp AS \"group\""}
+
+  {:name         "control: a name DuckDB does not reserve takes a bare alias"
+   :dialect      "duckdb"
+   :sql          "SELECT main.orders.id FROM main.orders"
+   :replacements {:tables [[{:schema "main" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT orders.id FROM mb_tmp AS orders"}
+
   {:name         "a control character from U+001C to U+001F between the parts of a name is whitespace"
    :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
    :sql          "SELECT id FROM public\u001C.\u001Forders WHERE public\u001D.orders\u001E.id > 0"
