@@ -482,3 +482,10 @@
       (testing "an unknown entity id is a 404"
         (is (= "Not found."
                (mt/user-http-request :crowberto :get 404 "measure/aaaaaaaaaaaaaaaaaaaaa")))))))
+
+(deftest fetch-measure-table-test
+  (testing "GET /api/measure/:id includes the Table of the Measure, with what its address needs"
+    (mt/with-temp [:model/Measure {measure-id :id table-id :table_id} {}]
+      (let [{:keys [db_id schema name]} (t2/select-one :model/Table :id table-id)]
+        (is (=? {:table {:id table-id :db_id db_id :schema schema :name name}}
+                (mt/user-http-request :crowberto :get 200 (str "measure/" measure-id))))))))

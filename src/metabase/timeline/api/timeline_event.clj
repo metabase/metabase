@@ -5,6 +5,7 @@
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.collections.models.collection.root :as collection.root]
    [metabase.eid-translation.core :as eid-translation]
    [metabase.events.core :as events]
    [metabase.timeline.db :as timeline.db]
@@ -13,7 +14,8 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
 
 (events/derive! :event/timeline-create :metabase/event)
 (events/derive! :event/timeline-update :metabase/event)
@@ -62,10 +64,14 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
-  "Fetch the [[TimelineEvent]] with `id`, a numeric id or an entity id."
+  "Fetch the [[TimelineEvent]] with `id`, a numeric id or an entity id, with its `timeline`, which has its `collection`
+  and whether the current user can write that, as the address of the event needs."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
-  (api/read-check :model/TimelineEvent (eid-translation/->id-or-404 :model/TimelineEvent id)))
+  (-> (api/read-check :model/TimelineEvent (eid-translation/->id-or-404 :model/TimelineEvent id))
+      (t2/hydrate [:timeline [:collection :can_write]])
+      ;; a timeline in the root Collection has a nil `collection_id`, which `:collection` cannot hydrate
+      (update :timeline collection.root/hydrate-root-collection)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

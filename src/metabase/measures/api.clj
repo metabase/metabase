@@ -31,6 +31,11 @@
    [:updated_at          :any]
    [:entity_id           {:optional true} [:maybe :string]]
    [:creator             {:optional true} [:maybe :map]]
+   [:table               {:optional true} [:maybe [:map
+                                                   [:id     ms/PositiveInt]
+                                                   [:db_id  ms/PositiveInt]
+                                                   [:schema [:maybe :string]]
+                                                   [:name   :string]]]]
    [:dimensions          {:optional true} [:maybe [:sequential :map]]]
    [:dimension_mappings  {:optional true} [:maybe [:sequential :map]]]
    [:result_column_name  {:optional true} [:maybe :string]]])
@@ -65,7 +70,7 @@
                             include-orphaned? :- :boolean]
   (api/read-check (measures.db/measure id))
   (metrics/sync-dimensions! :metadata/measure [id])
-  (cond-> (-> (t2/hydrate (measures.db/measure id) :creator)
+  (cond-> (-> (t2/hydrate (measures.db/measure id) :creator :table)
               metrics/filter-dimensions-for-user)
     (not include-orphaned?) metrics/without-orphaned-dimensions))
 
