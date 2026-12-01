@@ -167,6 +167,13 @@
       (is (=? {:type :metabot/structured-output-invalid}
               (error-data #(metabot.ai/call-llm! :filters/ask-ai (opts))))))))
 
+(deftest usage-log-carries-conversation-and-profile-test
+  (let [logged (atom [])]
+    (mut/with-fake-llm! [_ good-answer]
+      (mt/with-dynamic-fn-redefs [usage/log-ai-usage! #(swap! logged conj %)]
+        (metabot.ai/call-llm! :filters/ask-ai (opts :conversation-id "c-1", :profile-id :internal))))
+    (is (=? [{:source "filters_ask_ai", :conversation-id "c-1", :profile-id :internal}] @logged))))
+
 (deftest role-resolution-test
   (mut/with-fake-llm! [sent good-answer]
     (mt/with-temporary-setting-values [llm-metabot-provider "openrouter/anthropic/claude-sonnet-4-5"

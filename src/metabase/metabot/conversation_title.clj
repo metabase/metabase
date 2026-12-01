@@ -110,9 +110,9 @@
       (some-> (u/not-blank cleaned) (u/truncate title-max-chars)))))
 
 (defn- request-title
-  "Ask the mini model for a title for `message`, for a conversation serving `audience`, or nil when the usage limit has
-  been reached."
-  [conversation-id audience message]
+  "Ask the mini model for a title for `message`, for the conversation's `caller` (see [[submit!]]), or nil when the
+  usage limit has been reached."
+  [conversation-id {:keys [audience profile-id]} message]
   (try
     (:title (metabot.ai/call-llm! :metabot/conversation-title
                                   {:audience        audience
@@ -122,6 +122,7 @@
                                    :response        {:schema     title-schema
                                                      :max-tokens title-max-tokens}
                                    :conversation-id conversation-id
+                                   :profile-id      profile-id
                                    ;; the job's own timeout, so the provider request gives up soon after the job
                                    ;; does; it starts after the job's title lookup, which the job's cancel counts
                                    :timeout-ms      title-timeout-ms}))
@@ -132,9 +133,9 @@
 
 (defn- generate!
   "Generate and persist a title for `conversation-id`, returning it only if it was saved."
-  [conversation-id audience message]
+  [conversation-id caller message]
   (when (and conversation-id (not (str/blank? message)) (nil? (current-title conversation-id)))
-    (when-let [title (clean-title (request-title conversation-id audience message))]
+    (when-let [title (clean-title (request-title conversation-id caller message))]
       (when (pos? (long (or (metabot.persistence/set-conversation-title-if-missing! conversation-id title)
                             0)))
         title))))
@@ -163,10 +164,10 @@
              :queue-capacity  executor-queue-capacity}))
 
 (defn- generate-with-timeout!
-  [conversation-id audience message]
+  [conversation-id caller message]
   (try
     (let [worker-future (.submit ^ExecutorService @title-worker-executor
-                                 ^Callable (bound-fn* #(generate! conversation-id audience message)))]
+                                 ^Callable (bound-fn* #(generate! conversation-id caller message)))]
       (try
         (.get ^Future worker-future (long title-timeout-ms) TimeUnit/MILLISECONDS)
         (catch TimeoutException _
@@ -194,9 +195,10 @@
   the real generation work and completes after the title succeeds, fails, or
   times out; the SSE stream must never block on it.
 
-  `audience` is the conversation's, one of `metabot.config/audiences`: the title follows the Metabot setting its
-  turn was checked against."
-  ^Future [conversation-id audience message]
+  `caller` is `{:audience :profile-id}`, from the conversation.
+  The `:audience` is one of `metabot.config/audiences`: the title follows the Metabot setting its turn was checked against.
+  The `:profile-id` is the one usage logging accepts, or nil."
+  ^Future [conversation-id caller message]
   (when (and conversation-id (not (str/blank? message)) (nil? (current-title conversation-id)))
     (locking in-flight-title-jobs
       (or (running-job conversation-id)
@@ -204,7 +206,7 @@
                 task     (FutureTask.
                           ^Callable
                           (bound-fn* #(try
-                                        (generate-with-timeout! conversation-id audience message)
+                                        (generate-with-timeout! conversation-id caller message)
                                         (catch Throwable t
                                           (log/warn "Failed to generate Metabot conversation title"
                                                     {:conversation-id conversation-id
@@ -224,12 +226,12 @@
                 nil)))))))
 
 (defn ensure-title!
-  "Ensure title generation is running when the conversation row has no title. See [[submit!]] for `audience`."
-  [conversation-id audience message]
+  "Ensure title generation is running when the conversation row has no title. See [[submit!]] for `caller`."
+  [conversation-id caller message]
   (if-let [title (current-title conversation-id)]
     {:status :ready :title title}
     (if-let [future (or (running-job conversation-id)
-                        (submit! conversation-id audience message))]
+                        (submit! conversation-id caller message))]
       {:status :pending :future future}
       {:status :missing})))
 

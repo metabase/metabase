@@ -140,7 +140,8 @@
   - `:timeout-ms`: the deadline from entry for the wait on the provider, retries and backoff included.
   - `:max-attempts`: attempts for transient provider failures, 3 when absent.
   - `:request-id`: groups calls into one message for a message limit; made on the server, never from the client.
-  - `:conversation-id`: the Metabot conversation the call belongs to, in usage logs."
+  - `:conversation-id`: the Metabot conversation the call belongs to, in usage logs.
+  - `:profile-id`: the Metabot profile of that conversation, in usage logs."
   [:map {:closed true}
    [:audience        ::audience]
    [:prompt          ::prompt]
@@ -148,7 +149,8 @@
    [:timeout-ms      {:optional true} pos-int?]
    [:max-attempts    {:optional true} [:int {:min 1, :max 5}]]
    [:request-id      {:optional true} :string]
-   [:conversation-id {:optional true} :string]])
+   [:conversation-id {:optional true} :string]
+   [:profile-id      {:optional true} [:maybe :keyword]]])
 
 ;;; -------------------------------------------------- Errors --------------------------------------------------------
 
@@ -560,7 +562,7 @@
   (let [start-nanos               (System/nanoTime)
         ;; destructured only once checked, since a key-value seq would destructure as a map
         {:keys [entry model-ref]} (check-call! feature-id (:audience opts) opts)
-        {:keys [prompt timeout-ms max-attempts request-id conversation-id]
+        {:keys [prompt timeout-ms max-attempts request-id conversation-id profile-id]
          {:keys [schema max-tokens temperature]} :response} opts
         ;; from entry, so the checks against the app DB count towards it
         deadline-nanos            (when timeout-ms
@@ -576,6 +578,7 @@
                                            :request-id    (or request-id (str (random-uuid)))
                                            :answer-valid? (partial answer-valid? schema)}
                                     conversation-id (assoc :session-id conversation-id)
+                                    profile-id      (assoc :profile-id profile-id)
                                     max-attempts    (assoc :max-attempts max-attempts)
                                     deadline-nanos  (assoc :deadline-nanos deadline-nanos)
                                     ;; Fast mode costs more per token, so only a user waiting on the answer gets it.

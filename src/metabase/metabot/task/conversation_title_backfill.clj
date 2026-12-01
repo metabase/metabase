@@ -74,12 +74,13 @@
    (metabot.persistence/opening-messages conversation-id)))
 
 (defn- generate-title!
-  [conversation-id {:keys [content]}]
+  [conversation-id {:keys [content profile-id]}]
   (try
     (let [{:keys [status future]} (conversation-title/ensure-title!
                                    conversation-id
                                    ;; the backfill serves no one audience, so either Metabot setting will do
-                                   :any
+                                   {:audience   :any
+                                    :profile-id (some-> (metabot.usage/valid-usage-profile-id profile-id) keyword)}
                                    content)]
       (case status
         :ready   :already-titled
