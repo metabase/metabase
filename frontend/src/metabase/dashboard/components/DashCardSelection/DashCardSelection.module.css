@@ -14,6 +14,15 @@
 }
 
 /*
+ * A card under the mouse: its 1px border gets darker, to show it can be
+ * clicked. For an even darker one, use --mb-color-border-neutral-strongest.
+ * The card whose editor is open keeps its blue border (the rule below).
+ */
+.root .item:hover .card {
+  border-color: var(--mb-color-border-neutral-strong);
+}
+
+/*
  * The card whose editor is open: blue border, same background as before.
  * The border is 2px in total: the card's own 1px border turns blue, and the
  * outline adds 1px around it without moving the card's content.

@@ -65,7 +65,7 @@ import type {
 } from "metabase-types/api";
 
 import S from "./VisualizationEditor.module.css";
-import { SeriesSettings, useUpdateSeriesSettings } from "./settings";
+import { SeriesSettings, asString, useUpdateSeriesSettings } from "./settings";
 
 const getTemporalUnits = () => [
   { value: "day", label: t`Day` },
@@ -226,10 +226,12 @@ export function useSeriesBySource() {
   return useMemo(() => {
     const result: Partial<Record<VisualizerDataSourceId, SeriesItem[]>> = {};
     const hasMultipleCards = rawSeries.length > 1;
-    const colors =
-      // The computed settings have no type for this key. viz-core computes
-      // it as a map from the series key to its color.
-      (computedSettings["series_settings.colors"] as SeriesColors) ?? {};
+    const storedColors: unknown = computedSettings["series_settings.colors"];
+    const colors = new Map<string, unknown>(
+      typeof storedColors === "object" && storedColors != null
+        ? Object.entries(storedColors)
+        : [],
+    );
     rawSeries.forEach(({ card, data }, index) => {
       const metrics = (card.visualization_settings["graph.metrics"] ?? [])
         .filter((name): name is string => name != null)
@@ -260,7 +262,7 @@ export function useSeriesBySource() {
           key,
           defaultName,
           name: rawSettings[SERIES_SETTING_KEY]?.[key]?.title ?? defaultName,
-          color: colors[key],
+          color: asString(colors.get(key)),
         });
       });
     });
@@ -785,9 +787,6 @@ function SourceRow({
     </Stack>
   );
 }
-
-// The colors of the series, by series key
-type SeriesColors = Record<string, string> | undefined;
 
 type PickerItem = {
   id: number;

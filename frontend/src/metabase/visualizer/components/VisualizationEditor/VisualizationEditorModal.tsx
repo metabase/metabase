@@ -57,6 +57,7 @@ import {
   type SettingsTab,
   X_AXIS_TAB,
   Y_AXIS_TAB,
+  asString,
   useSettingsTabs,
 } from "./settings";
 
@@ -65,6 +66,7 @@ const SERIES_TAB = "series";
 export type VisualizationEditorMode = "series" | "appearance";
 
 interface VisualizationEditorModalProps {
+  /** PROTOTYPE: not used any more: the editor always opens on "Display". */
   mode: VisualizationEditorMode;
   initialState: VisualizerVizDefinition;
   dashboardId: DashboardId | undefined;
@@ -78,10 +80,9 @@ interface VisualizationEditorModalProps {
 /**
  * Edits a visualization of a dashboard card: the questions that give its
  * series, the settings of each series, and the general chart settings.
- * `mode` selects the tab that opens first.
+ * It opens on the "Display" tab.
  */
 export function VisualizationEditorModal({
-  mode,
   initialState,
   dashboardId,
   dashcardId,
@@ -92,7 +93,7 @@ export function VisualizationEditorModal({
   const dispatch = useDispatch();
   const [layout] = usePrototypeSetting(VISUALIZATION_EDITOR_LAYOUT);
   const isDirty = useSelector(getIsDirty);
-  const title = useSelector(getVisualizationTitle);
+  const title = asString(useSelector(getVisualizationTitle));
   const mainSourceName = useSelector(getDataSources)[0]?.name;
   const { modalContent, show: askConfirmation } = useConfirmation();
 
@@ -138,7 +139,9 @@ export function VisualizationEditorModal({
       settings: {
         ...visualization.settings,
         "card.title":
-          visualization.settings["card.title"] ?? title ?? mainSourceName,
+          asString(visualization.settings["card.title"]) ??
+          title ??
+          mainSourceName,
       },
     }),
     [title, mainSourceName],
@@ -182,7 +185,9 @@ export function VisualizationEditorModal({
     <EditorPanel
       // the tab changes when the popover's buttons open the sidebar
       key={directSidebarMode}
-      mode={directSidebarMode ?? mode}
+      // PROTOTYPE: the panel opens on "Display". Only the popover's "Edit
+      // data" button opens it on "Data".
+      mode={directSidebarMode ?? "appearance"}
       dashboardId={dashboardId}
       hasNewStyle={layout !== "modal"}
       dataView={dataView}
@@ -378,10 +383,6 @@ function EditorPanel({
   const isSubView =
     hasNewStyle && isSeriesTabSelected && dataView !== "default";
 
-  const seriesTab = hasSeriesTab && (
-    <Tabs.Tab value={SERIES_TAB}>{t`Data`}</Tabs.Tab>
-  );
-
   return (
     <>
       {!isSubView && (
@@ -400,14 +401,13 @@ function EditorPanel({
             : { px: "lg", pt: "md" })}
         >
           <Tabs.List>
-            {/* In the new design "Data" is the last tab */}
-            {!hasNewStyle && seriesTab}
             {settingsTabs.map(({ value, label }) => (
               <Tabs.Tab key={value} value={value}>
                 {label}
               </Tabs.Tab>
             ))}
-            {hasNewStyle && seriesTab}
+            {/* "Display" is the first tab and "Data" the last */}
+            {hasSeriesTab && <Tabs.Tab value={SERIES_TAB}>{t`Data`}</Tabs.Tab>}
           </Tabs.List>
         </Tabs>
       )}
