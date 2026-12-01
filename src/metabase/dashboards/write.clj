@@ -31,7 +31,7 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.metadata :as qp.metadata]
-   [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.core :as sync]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -216,7 +216,7 @@
       (log/info "Referenced Fields in Dashboard params have changed: Was:" old-param-field-ids
                 "Is Now:" new-param-field-ids
                 "Newly Added:" newly-added-param-field-ids)
-      (sync.field-values/update-field-values-for-on-demand-dbs! newly-added-param-field-ids))))
+      (sync/update-field-values-for-on-demand-dbs! newly-added-param-field-ids))))
 
 (defn- update-on-demand-field-values-of-new-dashboard!
   "Update the FieldValues of the Fields that the parameters of the new Dashboard with `dashboard-id` use, for those that

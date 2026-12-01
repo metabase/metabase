@@ -9,7 +9,10 @@ import { createMockTransformJob } from "metabase-types/api/mocks";
 import { JobListMoreMenu } from "./JobListMoreMenu";
 
 function setup({ jobs }: { jobs: TransformJob[] }) {
-  setupBulkUpdateTransformJobsActiveEndpoint(jobs.length);
+  setupBulkUpdateTransformJobsActiveEndpoint({
+    updated: jobs.length,
+    failed: 0,
+  });
   renderWithProviders(<JobListMoreMenu jobs={jobs} />);
 }
 

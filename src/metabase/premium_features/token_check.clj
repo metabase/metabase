@@ -141,7 +141,7 @@
   []
   ;; NOTE: beware, if you use `defenterprise` here which uses any other `:feature` other than `:none`, it will
   ;; recursively trigger token check and will die
-  (app-db/with-worktree-scope {:type :all}
+  (app-db/with-all-worktrees-scope
     (let [users                     (premium-features.settings/active-users-count)
           ext-users                 (internal-stats/external-users-count)
           embedding-dashboard-count (internal-stats/embedding-dashboard-count)
