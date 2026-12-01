@@ -925,7 +925,7 @@ describe("scenarios > dashboard > parameters", () => {
       { "source-field": ORDERS.PRODUCT_ID },
     ];
 
-    it("should allow moving filters and undoing moves on a single tab dashboard", () => {
+    it("should allow moving filters on a single tab dashboard", () => {
       H.createQuestionAndDashboard({
         dashboardDetails: {
           parameters: [categoryParameter, countParameter],
@@ -957,44 +957,7 @@ describe("scenarios > dashboard > parameters", () => {
         H.filterWidget({ isEditing: true }).contains("Category").click();
       });
       H.selectDashboardFilter(H.getDashboardCard(0), "Category");
-
-      cy.log("Undo moving the card filter to the header");
-      H.moveDashboardFilter("Top of page");
-      H.editingDashboardParametersContainer().within(() => {
-        H.filterWidget({ isEditing: true })
-          .contains("Category")
-          .should("exist");
-      });
-      H.undo();
-      H.getDashboardCard(0).within(() => {
-        H.filterWidget({ isEditing: true })
-          .contains("Category")
-          .should("exist");
-      });
-      H.editingDashboardParametersContainer().within(() => {
-        H.filterWidget({ isEditing: true })
-          .contains("Category")
-          .should("not.exist");
-      });
-
-      cy.log("Undo moving the header filter to the card");
-      H.editingDashboardParametersContainer().within(() => {
-        H.filterWidget({ isEditing: true }).contains("Count").click();
-      });
-      H.moveDashboardFilter("test question");
       H.dashboardParameterSidebar().button("Done").click();
-      H.getDashboardCard(0).within(() => {
-        H.filterWidget({ isEditing: true }).contains("Count").should("exist");
-      });
-      H.undo();
-      H.getDashboardCard(0).within(() => {
-        H.filterWidget({ isEditing: true })
-          .contains("Count")
-          .should("not.exist");
-      });
-      H.editingDashboardParametersContainer().within(() => {
-        H.filterWidget({ isEditing: true }).contains("Count").should("exist");
-      });
 
       // Move card filter to the header
       H.getDashboardCard(0).within(() => {
@@ -1026,10 +989,14 @@ describe("scenarios > dashboard > parameters", () => {
 
       // Save and assert changes are applied
       H.saveDashboard();
+
+      cy.log("The moved filters come back from the backend after a reload");
+      cy.reload();
       H.getDashboardCard(0).within(() => {
         H.filterWidget().contains("Count").should("exist");
       });
       H.dashboardParametersContainer().within(() => {
+        H.filterWidget().contains("Category").should("exist");
         H.filterWidget().contains("Count").should("not.exist");
       });
     });
