@@ -126,9 +126,8 @@
 (defn parse-options
   "Merge `options` into the defaults and expand the Metabase-only options.
 
-  `:module` or `:modules` select the test directories of those modules.
-  `:skip-tests-file` names a file of `ns/var` names, one per line, which hawk ignores. CI uses it to resume a run
-  that stopped at its deadline without repeating the tests that already passed."
+  The `:module` or `:modules` option selects the test directories of those modules.
+  The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores."
   [options]
   (let [base (merge (default-options) options)]
     (cond-> base
@@ -139,6 +138,7 @@
                          (module-folders modules)))
           (dissoc :modules))
 
+      ;; CI resumes a run that stopped at its deadline this way, without repeating the tests that already passed.
       (:skip-tests-file options)
       (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
           (dissoc :skip-tests-file)))))

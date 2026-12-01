@@ -49,8 +49,10 @@ inputs:
     default: "true"
     description: >-
       When "true" (default), a re-run of a failed job runs only the tests that failed on the
-      previous attempt (hawk `:only`). Stress workflows set this to "false": they intentionally
-      run a fixed test set `:times N`, and narrowing to failures would drop that repetition.
+      previous attempt (hawk `:only`). With `job-timeout-minutes` set, a re-run after the tests
+      stopped at the deadline runs every test that has not passed yet. Stress workflows set this
+      to "false": they intentionally run a fixed test set `:times N`, and narrowing to failures
+      would drop that repetition.
   job-timeout-minutes:
     required: false
     description: >-
@@ -150,13 +152,16 @@ runs:
         path: target
 
     - name: Test database driver
-      # On a rerun with a non-empty failed-tests file, target only those vars via
-      # hawk `:only` (a var-level selector bypasses `:only-tags`, which is fine —
-      # every listed var already passed that filter on the first attempt).
-      # Otherwise, on a rerun with a passed-tests file (the previous attempt stopped at
-      # its deadline), run the job's own selection minus those tests. Otherwise run
-      # exactly as before. Quote the file so the whole `[ns/var ...]` vector reaches
-      # clojure -X as a single argument.
+      # The branches, in order:
+      # - An explicit selection from test.profile-backend.yml runs as given.
+      # - On a rerun with a non-empty failed-tests file, target only those vars via
+      #   hawk `:only` (a var-level selector bypasses `:only-tags`, which is fine —
+      #   every listed var already passed that filter on the first attempt). Quote the
+      #   file so the whole `[ns/var ...]` vector reaches clojure -X as a single argument.
+      # - A multi-JVM run goes through run-backend-test-jvms.sh.
+      # - On a rerun with a passed-tests file (the previous attempt stopped at its
+      #   deadline), run the job's own selection minus those tests.
+      # - Otherwise run the job's own selection.
       #
       # With a deadline set (see "Set the test deadline"), `timeout` stops the tests at
       # it. The step then fails instead of GitHub cancelling the job, so the steps below
@@ -288,7 +293,8 @@ runs:
       uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
       # As per the documentation: https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#steps-context
       # test.outcome gives us access to the result before `continue-on-error` overrides it and sets it to 'success'.
-      # We want test reports even if the test step gets cancelled (e.g. times out), hence we match anything that is not a 'success'.
+      # With no status function in the `if`, GitHub adds `success()`, so a cancelled job (one that hit its timeout)
+      # publishes no report. Tests stopped at the deadline (`job-timeout-minutes`) fail the step instead, so they do.
       if: ${{ steps.run-test.outcome != 'success' }}
       with:
         path: "target/junit/**/*.xml"
