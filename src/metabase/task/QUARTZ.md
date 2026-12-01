@@ -20,12 +20,13 @@ Define a job with `task/defjob`. It takes a type name, an optional docstring, an
 ```clojure
 (task/defjob MyJob
   "What the job does."
-  {:saved-class "metabase.my_module.task.my_job.MyJob"}
+  {:saved-class "metabase.my_module.task.my_job.MyJob"
+   :worktree-scope :main}
   [job-context]
   (do-the-work!))
 ```
 
-Every job needs a `:saved-class`. It's the exact name of the job's class, which Quartz stores in the app DB and uses to find the job's code. For a new job, leave it out and compile: the error prints the entry to paste, with the name the job's namespace gives it.
+Every job needs a `:saved-class` and a `:worktree-scope`. The `:worktree-scope` says which remote sync worktrees the job runs in: `:main` runs it in the main app, the default worktree, and `:each` runs it once in each worktree, for a sweep of rows every worktree keeps for itself. The `:saved-class` is the exact name of the job's class, which Quartz stores in the app DB and uses to find the job's code. For a new job, leave it out and compile: the error prints the entry to paste, with the name the job's namespace gives it.
 
 Once a job has shipped, keep its `:saved-class` the same, even when you move its namespace or rename its type. During a rolling upgrade, old and new nodes share the Quartz tables, and a node that can't load a stored class name deletes the job and its triggers at startup.
 
@@ -56,7 +57,8 @@ These tasks execute once when Metabase starts up. They're useful for initializat
 
 (task/defjob StartupTask
   "Runs the startup initialization."
-  {:saved-class "my.startup.task.StartupTask"}
+  {:saved-class "my.startup.task.StartupTask"
+   :worktree-scope :main}
   [_]
   (println "Running startup initialization task"))
 
@@ -82,7 +84,8 @@ These tasks run on a recurring schedule defined by a cron expression.
 
 (task/defjob DailyTask
   "Runs the daily scheduled task."
-  {:saved-class "my.scheduled.task.DailyTask"}
+  {:saved-class "my.scheduled.task.DailyTask"
+   :worktree-scope :main}
   [_]
   (println "Running daily scheduled task"))
 
@@ -130,7 +133,8 @@ Inside the job, you can access this data:
 
 ```clojure
 (task/defjob MyJob
-  {:saved-class "my.task.MyJob"}
+  {:saved-class "my.task.MyJob"
+   :worktree-scope :main}
   [job-context]
   (let [data-map (qc/from-job-data job-context)
         db-id (get data-map "db-id")]
@@ -157,7 +161,8 @@ By default, Quartz allows multiple instances of the same job to run concurrently
 ```clojure
 (task/defjob MyNonConcurrentJob
   {:saved-class "my.task.MyNonConcurrentJob"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [job-context]
   (println "This job will not run concurrently with itself"))
 ```
@@ -173,7 +178,8 @@ Metabase provides a `rerun-on-error` macro to automatically retry a job if it fa
 
 ```clojure
 (task/defjob MyJob
-  {:saved-class "my.task.MyJob"}
+  {:saved-class "my.task.MyJob"
+   :worktree-scope :main}
   [job-context]
   (task/rerun-on-error job-context
     ;; Your job code here
