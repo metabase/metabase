@@ -547,6 +547,20 @@
                    :when                      (not (free? schema))]
                tool-name))))))
 
+(deftest ^:parallel standard-schemas-drop-null-from-optional-arguments-test
+  (testing "an optional argument in a standard schema accepts no `null`, so a client leaves it unset by omitting it"
+    (let [null? (fn [{:keys [type anyOf]}]
+                  (boolean (or (= "null" type)
+                               (and (sequential? type) (some #{"null"} type))
+                               (some #{{:type "null"}} anyOf))))]
+      (is (= []
+             (for [{tool-name :name :as tool} (@#'registry/manifest)
+                   :let                       [{:keys [properties required]} (::registry/standard-input-schema tool)]
+                   [arg-name arg-schema]      properties
+                   :when                      (and (not (some #{(name arg-name)} (map name required)))
+                                                   (null? arg-schema))]
+               [tool-name arg-name]))))))
+
 ;; not ^:parallel: flushes the shared manifest cache
 (deftest description-permission-text-ignores-caller-locale-test
   (testing "GHY-4543: the manifest is cached once for every caller, so the permission text must not take the locale
