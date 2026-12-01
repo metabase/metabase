@@ -1285,7 +1285,10 @@
                                                                    :name "Category"
                                                                    :slug "cat"
                                                                    :type "category"}]})
-                target        [:dimension [:field (mt/id :venues :category_id) nil]]
+                mapping       (fn [card-id]
+                                {:parameter_id "cat"
+                                 :card_id      card-id
+                                 :target       [:dimension [:field (mt/id :venues :category_id) nil]]})
                 dashcard      (fn [id card-id col]
                                 {:id                 id
                                  :card_id            card-id
@@ -1293,7 +1296,7 @@
                                  :col                col
                                  :size_x             4
                                  :size_y             4
-                                 :parameter_mappings [{:parameter_id "cat", :card_id card-id, :target target}]})
+                                 :parameter_mappings [(mapping card-id)]})
                 saved         (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
                                                     {:dashcards [(dashcard -1 card-1 0) (dashcard -2 card-2 4)]})
                 kept          (first (filter #(= card-1 (:card_id %)) (:dashcards saved)))]
@@ -1301,14 +1304,12 @@
             (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
                                   {:dashcards [(assoc (dashcard (:id kept) card-1 0) :size_x 6)]})
             (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)
-                  mapped               (fn [card-id]
+                  expected-dashcard    (fn [card-id]
                                          {:card_id            card-id
                                           :size_x             4
-                                          :parameter_mappings [{:parameter_id "cat"
-                                                                :card_id      card-id
-                                                                :target       target}]})]
+                                          :parameter_mappings [(mapping card-id)]})]
               (is (=? {:revert    {:id int?, :description "reverted to an earlier version."}
-                       :dashcards [(assoc (mapped card-1) :id (:id kept)) (mapped card-2)]}
+                       :dashcards [(assoc (expected-dashcard card-1) :id (:id kept)) (expected-dashcard card-2)]}
                       {:revert    (mt/user-http-request :crowberto :post 200 "revision/revert"
                                                         {:entity :dashboard, :id dash-id, :revision_id earlier-id})
                        :dashcards (t2/select :model/DashboardCard :dashboard_id dash-id
