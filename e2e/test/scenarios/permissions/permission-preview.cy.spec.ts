@@ -177,12 +177,17 @@ describe("scenarios > admin > permissions > preview access", () => {
     cy.findByRole("button", { name: "state: No value" }).should("not.exist");
     cy.findByRole("button", { name: "Explain access" }).click();
     cy.findByRole("complementary", { name: "Explain access" }).within(() => {
-      cy.findByText("Queries fail for a member of collection.").should(
+      cy.log(
+        "Preparing the query fails with no value, and the rules still show",
+      );
+      cy.findByText("A member of collection can see this question.").should(
         "be.visible",
       );
-      cy.findByText(
-        "Members of collection need the attribute user_id (rule set by collection). Pick a value for it in the preview to see their view.",
-      ).should("be.visible");
+      cy.findByText("Rows filtered").should("be.visible");
+      cy.findByText("user_id").should("be.visible");
+      cy.findByText("No value").should("be.visible");
+      cy.findByText("→ Orders.User ID").should("be.visible");
+      cy.findByText("Rules set by collection").should("be.visible");
     });
 
     cy.findByRole("button", { name: "user_id: No value" }).click();

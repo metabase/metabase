@@ -26,12 +26,6 @@ export function getTableStatusDisplay(status: TableStatus): ValueStatus {
   switch (status) {
     case "blocked":
       return { label: t`Blocked`, icon: "close", color: "feedback-negative" };
-    case "cant-load":
-      return {
-        label: t`Can't load`,
-        icon: "warning",
-        color: "feedback-warning",
-      };
     case "filtered":
       return {
         label: t`Rows filtered`,

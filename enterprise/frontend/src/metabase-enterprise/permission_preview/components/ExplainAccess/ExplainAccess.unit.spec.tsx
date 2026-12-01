@@ -91,6 +91,12 @@ function sentence(text: string) {
     element.querySelector("p, div") == null;
 }
 
+/** A connection line that is a prefix and an attribute chip */
+function chipLine(text: string) {
+  return (_content: string, element: Element | null) =>
+    element?.textContent === text && element.querySelector("p, div") == null;
+}
+
 const SANDBOXED = createTable({ sandboxes: [createSandbox()] });
 
 describe("ExplainAccess", () => {
@@ -143,7 +149,6 @@ describe("ExplainAccess", () => {
   it("says only that the person can't open the question, and names the collection with No access", async () => {
     const denied = createAnswer({
       decision: "denied",
-      outcome: "denied",
       reasons: { collection: createCollection({ value: "none" }) },
     });
     setup({ answers: { "card/read": denied } });
@@ -163,7 +168,6 @@ describe("ExplainAccess", () => {
       answers: {
         "card/query": createAnswer({
           decision: "denied",
-          outcome: "denied",
           reasons: { tables: [blocked] },
         }),
       },
@@ -181,7 +185,6 @@ describe("ExplainAccess", () => {
     setup({
       answers: {
         "card/query": createAnswer({
-          outcome: "reshaped",
           segment: ["sandboxed"],
           reasons: { tables: [SANDBOXED] },
         }),
@@ -206,8 +209,43 @@ describe("ExplainAccess", () => {
       reasons: { routes: [createRoute()] },
       text: "Database routing: queries go to East warehouse, picked by region = east.",
     },
+  ])("names $rule", async ({ reasons, text }) => {
+    setup({ answers: { "card/query": withTables(reasons) } });
+
+    expect(await screen.findByText(sentence(text))).toBeInTheDocument();
+  });
+
+  it.each<{ line: string; reasons: PermissionDebugReasons; text: string }>([
     {
-      rule: "that a database named by no destination fails every query",
+      line: "an impersonation whose attribute isn't set",
+      reasons: {
+        impersonations: [
+          createImpersonation({ value: null, "missing?": true }),
+        ],
+      },
+      text: "Impersonation: db_roleNo value",
+    },
+    {
+      line: "an impersonation whose attribute is blank",
+      reasons: { impersonations: [createImpersonation({ value: " " })] },
+      text: "Impersonation: db_roleNo value",
+    },
+    {
+      line: "a route whose attribute isn't set",
+      reasons: {
+        routes: [
+          createRoute({
+            value: null,
+            status: "missing-value",
+            "destination-id": null,
+            "destination-name": null,
+          }),
+        ],
+      },
+      text: "Database routing: regionNo value",
+    },
+    {
+      line: "a route whose value names no destination",
       reasons: {
         routes: [
           createRoute({
@@ -218,39 +256,16 @@ describe("ExplainAccess", () => {
           }),
         ],
       },
-      text: "Database routing: every query fails, because no database is named west.",
+      text: "Database routing: regionwest",
     },
-  ])("names $rule", async ({ reasons, text }) => {
-    setup({ answers: { "card/query": withTables(reasons) } });
+  ])(
+    "shows only the attribute and its value for $line",
+    async ({ reasons, text }) => {
+      setup({ answers: { "card/query": withTables(reasons) } });
 
-    expect(await screen.findByText(sentence(text))).toBeInTheDocument();
-  });
-
-  it("doesn't say it connects as a role when a problem on that database fails the query", async () => {
-    setup({
-      answers: {
-        "card/query": withTables(
-          {
-            impersonations: [createImpersonation()],
-            problems: [
-              {
-                type: "sandbox-and-impersonation",
-                "db-id": 1,
-                "sandbox-group-names": ["Sales"],
-                "impersonation-group-names": ["Support"],
-              },
-            ],
-          },
-          { outcome: "broken" },
-        ),
-      },
-    });
-
-    expect(
-      await screen.findByText(/Keep one of the two policies\./),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/connects as the role/)).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(chipLine(text))).toBeInTheDocument();
+    },
+  );
 
   it.each([
     {
@@ -285,7 +300,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("says queries fail and names the missing attribute and the fix", async () => {
+  it("shows a rule whose attribute isn't set as filtering rows, though the query couldn't be prepared", async () => {
     const table = createTable({
       sandboxes: [
         createSandbox({
@@ -302,64 +317,15 @@ describe("ExplainAccess", () => {
     });
     setup({
       answers: {
-        "card/query": createAnswer({
-          outcome: "broken",
-          reasons: {
-            tables: [table],
-            problems: [
-              { type: "missing-attribute", attribute: "state", "table-id": 1 },
-            ],
-          },
-        }),
+        "card/query": createAnswer({ reasons: { tables: [table] } }),
       },
     });
 
-    expect(
-      await screen.findByText("Queries fail for Sandy Sales."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Can't load")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Sales needs the attribute state, which Sandy Sales doesn't have. Set it on Sandy Sales in Admin › People, or in their sign-in provider.",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Rows filtered")).toBeInTheDocument();
+    expect(screen.getByText("state")).toBeInTheDocument();
     expect(screen.getByText("No value")).toBeInTheDocument();
-  });
-
-  it("says every query fails for a route with no value", async () => {
-    setup({
-      answers: {
-        "card/query": withTables(
-          {
-            routes: [
-              createRoute({
-                value: null,
-                status: "missing-value",
-                "destination-id": null,
-                "destination-name": null,
-              }),
-            ],
-            problems: [
-              {
-                type: "routing-missing-value",
-                attribute: "region",
-                "db-id": 1,
-              },
-            ],
-          },
-          { outcome: "broken" },
-        ),
-      },
-    });
-
-    expect(
-      await screen.findByText(
-        sentence(
-          "Database routing: every query fails, because there is no value for region.",
-        ),
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Can't load")).toBeInTheDocument();
+    expect(screen.getByText("Rules set by Sales")).toBeInTheDocument();
+    expect(screen.queryByText("Full access")).not.toBeInTheDocument();
   });
 
   it("says Create queries varies by table when the tables differ", async () => {

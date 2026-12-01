@@ -114,8 +114,7 @@
           (is (= (category-venue-count 2) (preview-venue-count (:token first-preview)))))
         (testing "explaining a question as the returned person reads the picked value, though the stand-in is inactive"
           (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-count-query nil)}]
-            (is (=? {:outcome "reshaped"
-                     :segment ["sandboxed"]
+            (is (=? {:segment ["sandboxed"]
                      :reasons {:tables [{:sandboxes [{:filters [{:attribute "category" :value "2"}]}]}]}}
                     (mt/user-http-request :crowberto :get 200 "ee/permission_debug"
                                           :user_id (:user_id first-preview)

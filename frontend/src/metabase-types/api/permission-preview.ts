@@ -31,13 +31,6 @@ export type PermissionDebugRequest = {
 
 export type PermissionDebugDecision = "allow" | "denied" | "limited";
 
-export type PermissionDebugOutcome =
-  | "allowed"
-  | "reshaped"
-  | "limited"
-  | "denied"
-  | "broken";
-
 export type PermissionDebugGroupValue = {
   "group-id": GroupId;
   "group-name": string;
@@ -107,28 +100,6 @@ export type PermissionDebugRoute = {
   "destination-name": string | null;
 };
 
-/** Why the query can't run */
-export type PermissionDebugProblem =
-  | { type: "missing-attribute"; attribute: string; "table-id": TableId }
-  | { type: "missing-attribute"; attribute: string; "db-id": DatabaseId }
-  | {
-      type: "conflicting-sandboxes";
-      "table-id": TableId;
-      "group-ids": GroupId[];
-    }
-  | {
-      type: "sandbox-and-impersonation";
-      "db-id": DatabaseId;
-      "sandbox-group-names": string[];
-      "impersonation-group-names": string[];
-    }
-  | {
-      type: "routing-missing-value" | "routing-no-destination";
-      attribute: string;
-      "db-id": DatabaseId;
-    }
-  | { type: "query-error"; "db-id": DatabaseId; message: string };
-
 export type PermissionDebugReasons = {
   collection?: PermissionDebugCollection;
   /** A query check only: the question, when its query uses SQL */
@@ -136,12 +107,10 @@ export type PermissionDebugReasons = {
   tables?: PermissionDebugTable[];
   impersonations?: PermissionDebugImpersonation[];
   routes?: PermissionDebugRoute[];
-  problems?: PermissionDebugProblem[];
 };
 
 export type PermissionDebugAnswer = {
   decision: PermissionDebugDecision;
-  outcome: PermissionDebugOutcome;
   segment: ("sandboxed" | "impersonated" | "routed")[];
   reasons: PermissionDebugReasons;
 };

@@ -10,15 +10,13 @@
   | `:card/query` | run the query associated with the card | card → tables used in query | perms/view-data perms/collection-access |
   | `:card/download-data` | download data from the card query | card → tables used in query | perms/download-results perms/collection-access |
 
-  Every answer carries the reasons per group (see [[metabase-enterprise.permission-debug.reasons]]) and the outcome
-  the permissions model names: allowed, reshaped, limited, denied or broken.
+  Every answer carries the reasons per group (see [[metabase-enterprise.permission-debug.reasons]]). It says what is
+  set, not whether a query will work.
   "
   (:require
    [clojure.set :as set]
    [metabase-enterprise.permission-debug.db :as permission-debug.db]
    [metabase-enterprise.permission-debug.reasons :as permission-debug.reasons]
-   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
-   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -40,13 +38,11 @@
                         [:sql-cards      {:optional true} [:sequential :map]]
                         [:tables         {:optional true} [:sequential :map]]
                         [:impersonations {:optional true} [:sequential :map]]
-                        [:routes         {:optional true} [:sequential :map]]
-                        [:problems       {:optional true} [:sequential :map]]]
+                        [:routes         {:optional true} [:sequential :map]]]
              ::perm-debug-info [:map {:closed true}
                                 [:model-type  [:enum "card" "invalid"]]
                                 [:model-id    :string]
                                 [:decision    [:enum "allow" "denied" "limited"]]
-                                [:outcome     [:enum "allowed" "reshaped" "limited" "denied" "broken"]]
                                 [:reasons     [:ref ::reasons]]
                                 [:segment     [:set [:enum "sandboxed" "impersonated" "routed"]]]
                                 [:message     [:sequential :string]]
@@ -91,7 +87,6 @@
   {:decision    "denied"
    :model-type  "invalid"
    :model-id    ""
-   :outcome     "denied"
    :reasons     {}
    :segment     #{}
    :message     [(tru "Unknown permission type")]
@@ -103,7 +98,6 @@
   {:decision    "allow"
    :model-type  (namespace action-type)
    :model-id    (str model-id)
-   :outcome     "allowed"
    :reasons     {}
    :segment     #{}
    :message     [(tru "Superuser is allowed full access")]
@@ -115,20 +109,6 @@
   [user-id entity]
   (request/with-current-user user-id
     (boolean (some-> entity (t2/hydrate :can_read) mi/can-read?))))
-
-(defn- response-outcome
-  "The outcome of `response`: denied, else broken when a policy can't work, else limited, reshaped or allowed."
-  [{:keys [decision segment reasons]}]
-  (cond
-    (= "denied" decision)       "denied"
-    (seq (:problems reasons))   "broken"
-    (= "limited" decision)      "limited"
-    (seq segment)               "reshaped"
-    :else                       "allowed"))
-
-(defn- with-outcome
-  [response]
-  (assoc response :outcome (response-outcome response)))
 
 (mu/defn- merge-permission-check :- DebuggerSchema
   "Merges n permissions responses with right most wins semantics. model-type and model-id must match across
@@ -145,35 +125,34 @@
                                                  (sort-by first >)
                                                  first
                                                  second))]
-      (with-outcome
-        (reduce (fn [acc response]
-                  ;; Verify model-type and model-id match
-                  (when (or (not= (:model-type acc) (:model-type response))
-                            (not= (:model-id acc) (:model-id response)))
-                    (throw (ex-info "model-type and model-id must match across permission responses"
-                                    {:acc acc :response response})))
+      (reduce (fn [acc response]
+                ;; Verify model-type and model-id match
+                (when (or (not= (:model-type acc) (:model-type response))
+                          (not= (:model-id acc) (:model-id response)))
+                  (throw (ex-info "model-type and model-id must match across permission responses"
+                                  {:acc acc :response response})))
 
-                  ;; Determine the winning decision
-                  (let [winning-decision (get-highest-precedence-decision [(:decision acc) (:decision response)])
-                        acc-precedence (decision-precedence (:decision acc))
-                        response-precedence (decision-precedence (:decision response))
-                        ;; Only include fields from responses that have the winning decision precedence
-                        acc-contributes? (= acc-precedence (decision-precedence winning-decision))
-                        response-contributes? (= response-precedence (decision-precedence winning-decision))]
-                    {:decision    winning-decision
-                     :model-type  (:model-type response)
-                     :model-id    (:model-id response)
-                     :reasons     (merge (:reasons acc) (:reasons response))
-                     :segment     (set/union (if acc-contributes? (:segment acc) #{})
-                                             (if response-contributes? (:segment response) #{}))
-                     :message     (into (if acc-contributes? (:message acc) [])
-                                        (if response-contributes? (:message response) []))
-                     :data        (merge (if acc-contributes? (:data acc) {})
-                                         (if response-contributes? (:data response) {}))
-                     :suggestions (merge (if acc-contributes? (:suggestions acc) {})
-                                         (if response-contributes? (:suggestions response) {}))}))
-                first-response
-                (rest responses))))))
+                ;; Determine the winning decision
+                (let [winning-decision (get-highest-precedence-decision [(:decision acc) (:decision response)])
+                      acc-precedence (decision-precedence (:decision acc))
+                      response-precedence (decision-precedence (:decision response))
+                      ;; Only include fields from responses that have the winning decision precedence
+                      acc-contributes? (= acc-precedence (decision-precedence winning-decision))
+                      response-contributes? (= response-precedence (decision-precedence winning-decision))]
+                  {:decision    winning-decision
+                   :model-type  (:model-type response)
+                   :model-id    (:model-id response)
+                   :reasons     (merge (:reasons acc) (:reasons response))
+                   :segment     (set/union (if acc-contributes? (:segment acc) #{})
+                                           (if response-contributes? (:segment response) #{}))
+                   :message     (into (if acc-contributes? (:message acc) [])
+                                      (if response-contributes? (:message response) []))
+                   :data        (merge (if acc-contributes? (:data acc) {})
+                                       (if response-contributes? (:data response) {}))
+                   :suggestions (merge (if acc-contributes? (:suggestions acc) {})
+                                       (if response-contributes? (:suggestions response) {}))}))
+              first-response
+              (rest responses)))))
 
 (defn- collection-id-reasons
   [user-id collection-id]
@@ -183,17 +162,16 @@
   [{:keys [user-id model-id] :as _debug-info} :- DebuggerArguments]
   (let [card      (permission-debug.db/card model-id)
         can-read? (user-can-read? user-id card)]
-    (with-outcome
-      {:decision    (if can-read? "allow" "denied")
-       :model-type  "card"
-       :model-id    (str model-id)
-       :reasons     (if card (collection-id-reasons user-id (:collection_id card)) {})
-       :segment     #{}
-       :message     [(if can-read?
-                       (tru "User has permission to read this card")
-                       (tru "User does not have permission to read this card"))]
-       :data        {}
-       :suggestions {}})))
+    {:decision    (if can-read? "allow" "denied")
+     :model-type  "card"
+     :model-id    (str model-id)
+     :reasons     (if card (collection-id-reasons user-id (:collection_id card)) {})
+     :segment     #{}
+     :message     [(if can-read?
+                     (tru "User has permission to read this card")
+                     (tru "User does not have permission to read this card"))]
+     :data        {}
+     :suggestions {}}))
 
 (defn- format-blocked
   "Formats a map of [:db_name :schema :table_name] -> #{:group_name} into a translatable string like:
@@ -205,32 +183,15 @@
                                     (str db-name "." table-name)))))
 
 (defn- expanded-query
-  "The preprocessed `:query` of `card`, as the User with `user-id`, so that row and column security has rewritten it
-  and the Tables its policies join in are part of it. Preprocessing is also where row and column security, connection
-  impersonation and database routing refuse a query: then `:error` is what they threw, and `:query` is the query
-  without policies, which still tells which Tables to explain."
+  "The preprocessed query of `card`, as the User with `user-id`, so that row and column security has rewritten it and
+  the Tables its policies join in are part of it. When it can't be prepared for them, as with an attribute they lack,
+  the query without policies still tells which Tables to explain."
   [user-id card]
   (try
-    {:query (request/with-current-user user-id
-              (qp.preprocess/preprocess (:dataset_query card)))}
-    (catch clojure.lang.ExceptionInfo error
-      {:query (qp.preprocess/preprocess (:dataset_query card))
-       :error error})))
-
-(defn- connection-error
-  "What connecting to the Database with `database-id` as the User with `user-id` throws, where connection impersonation
-  applies to them. A warehouse only refuses a role when a connection sets it, which preprocessing never does."
-  [user-id database-id]
-  (request/with-current-user user-id
-    (when (perms/impersonation-enforced-for-db? database-id)
-      (let [database (driver.u/lib-database database-id)
-            driver   (driver.u/database->driver database)]
-        (when (driver.u/supports? driver :connection-impersonation database)
-          (try
-            (sql-jdbc.execute/do-with-connection-with-options driver database-id {} (constantly nil))
-            nil
-            (catch Exception error
-              error)))))))
+    (request/with-current-user user-id
+      (qp.preprocess/preprocess (:dataset_query card)))
+    (catch clojure.lang.ExceptionInfo _
+      (qp.preprocess/preprocess (:dataset_query card)))))
 
 (defn- native-query?
   [query]
@@ -238,15 +199,13 @@
 
 (defn- card-tables
   "The Tables the query of `card` reads for the User with `user-id`:
-  `{:card :native? :sql? :sandboxed? :database-id :table-ids :error}`. `:native?` is true when the query runs SQL for
-  them, the SQL of their policies included, and `:sql?` only when the card's own query does. `:error` is what keeps
-  the query from running for them."
+  `{:card :query :native? :sql? :sandboxed? :database-id :table-ids}`. `:native?` is true when the query runs SQL for
+  them, the SQL of their policies included, and `:sql?` only when the card's own query does."
   [user-id card]
-  (let [{:keys [query error]} (expanded-query user-id card)
-        native?               (native-query? query)]
+  (let [query   (expanded-query user-id card)
+        native? (native-query? query)]
     {:card        card
      :query       query
-     :error       error
      :native?     native?
      ;; the mark row and column security leaves on what it rewrites, which is also what makes results `is_sandboxed`
      :sandboxed?  (boolean (match/match-one query {:query-permissions/sandboxed-table &truthy} true))
@@ -327,24 +286,19 @@
          blocked-by-group (check-table-permissions user-id tables
                                                    {:perms/view-data :blocked}
                                                    {:perms/view-data :legacy-no-self-service})
-         {:keys [database-id]}            tables
-         error            (or (:error tables) (connection-error user-id database-id))
-         reasons          (assoc (permission-debug.reasons/table-reasons
-                                  user-id (reason-table-ids user-id tables)
-                                  {:database-id database-id :error error})
+         reasons          (assoc (permission-debug.reasons/table-reasons user-id (reason-table-ids user-id tables))
                                  :sql-cards (sql-cards [tables]))]
-     (with-outcome
-       {:decision    (if (seq blocked-by-group) "denied" "allow")
-        :segment     (segments tables reasons)
-        :model-type  "card"
-        :model-id    (str model-id)
-        :reasons     reasons
-        :message     [(if (seq blocked-by-group)
-                        (tru "User does not have permission to query this card")
-                        (tru "User has permission to query this card"))]
-        :data        (cond-> {}
-                       (not-empty blocked-by-group) (assoc :blocked-tables (format-blocked blocked-by-group)))
-        :suggestions {}}))))
+     {:decision    (if (seq blocked-by-group) "denied" "allow")
+      :segment     (segments tables reasons)
+      :model-type  "card"
+      :model-id    (str model-id)
+      :reasons     reasons
+      :message     [(if (seq blocked-by-group)
+                      (tru "User does not have permission to query this card")
+                      (tru "User has permission to query this card"))]
+      :data        (cond-> {}
+                     (not-empty blocked-by-group) (assoc :blocked-tables (format-blocked blocked-by-group)))
+      :suggestions {}})))
 
 (mu/defmethod debug-permissions :card/download-data :- DebuggerSchema
   [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
@@ -361,20 +315,19 @@
          ;; an export also refuses a Table with no download permission row, which the checks above can't see
          refused?         (or (= :no (perms/download-perms-level (:query tables) user-id))
                               (boolean (seq blocked-by-group)))]
-     (with-outcome
-       {:decision    (cond
-                       refused?               "denied"
-                       (seq limited-by-group) "limited"
-                       :else "allow")
-        :model-type  "card"
-        :model-id    (str model-id)
-        :reasons     {}
-        :segment     #{}
-        :message     [(cond
-                        refused?               (tru "User does not have permission to download data from this card")
-                        (seq limited-by-group) (tru "User has permission to download some data from this card")
-                        :else (tru "User has permission to download data from this card"))]
-        :data        (cond-> {}
-                       (not-empty limited-by-group) (assoc :download-limited-tables (format-blocked limited-by-group))
-                       (not-empty blocked-by-group) (assoc :download-no-tables (format-blocked blocked-by-group)))
-        :suggestions {}}))))
+     {:decision    (cond
+                     refused?               "denied"
+                     (seq limited-by-group) "limited"
+                     :else "allow")
+      :model-type  "card"
+      :model-id    (str model-id)
+      :reasons     {}
+      :segment     #{}
+      :message     [(cond
+                      refused?               (tru "User does not have permission to download data from this card")
+                      (seq limited-by-group) (tru "User has permission to download some data from this card")
+                      :else (tru "User has permission to download data from this card"))]
+      :data        (cond-> {}
+                     (not-empty limited-by-group) (assoc :download-limited-tables (format-blocked limited-by-group))
+                     (not-empty blocked-by-group) (assoc :download-no-tables (format-blocked blocked-by-group)))
+      :suggestions {}})))
