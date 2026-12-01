@@ -4,6 +4,7 @@ import { type ReactNode, memo, useState } from "react";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupPropertiesEndpoints,
+  setupRemoteSyncEndpoints,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -41,6 +42,7 @@ interface SetupOpts {
   hasDataApps?: boolean;
   /** Initializes the real data apps plugin, which reads the token, instead of `hasDataApps`. */
   withDataAppsPlugin?: boolean;
+  remoteSyncBranch?: string | null;
   initialRoute?: string;
   user?: ReturnType<typeof createMockUser>;
   children?: ReactNode;
@@ -91,30 +93,32 @@ const setup = ({
   mcpEnabled = true,
   hasDataApps = false,
   withDataAppsPlugin = false,
+  remoteSyncBranch = null,
   initialRoute = "/monitor",
   user = createMockUser({ is_superuser: true }),
   children = <div data-testid="content">{"Content"}</div>,
 }: SetupOpts = {}) => {
   PLUGIN_DATA_APPS.isEnabled = hasDataApps;
-  const settings = mockSettings({
+  const settingValues = createMockSettings({
     "token-features": createMockTokenFeatures(tokenFeatures),
     "ai-features-enabled?": aiFeaturesEnabled,
     "llm-metabot-configured?": isConfigured,
     "mcp-enabled?": mcpEnabled,
+    "remote-sync-enabled": remoteSyncBranch != null,
+    "remote-sync-branch": remoteSyncBranch,
+    "remote-sync-type": "read-write",
   });
+  const settings = mockSettings(settingValues);
   if (withDataAppsPlugin) {
     setupEnterpriseOnlyPlugin("data-apps");
   }
+  if (remoteSyncBranch != null) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+    setupRemoteSyncEndpoints();
+  }
 
   setupSettingsEndpoints([]);
-  setupPropertiesEndpoints(
-    createMockSettings({
-      "token-features": createMockTokenFeatures(tokenFeatures),
-      "ai-features-enabled?": aiFeaturesEnabled,
-      "llm-metabot-configured?": isConfigured,
-      "mcp-enabled?": mcpEnabled,
-    }),
-  );
+  setupPropertiesEndpoints(settingValues);
   setupUserKeyValueEndpoints({
     namespace: "monitor",
     key: "isNavbarOpened",
@@ -415,6 +419,16 @@ describe("MonitorLayout", () => {
     });
 
     expect(screen.getByTestId("content")).toBeInTheDocument();
+  });
+
+  it("shows remote sync branch in header", async () => {
+    setup({
+      tokenFeatures: { remote_sync: true },
+      remoteSyncBranch: "feature-branch",
+    });
+
+    const controls = await screen.findByTestId("git-sync-controls");
+    expect(within(controls).getByText("feature-branch")).toBeInTheDocument();
   });
 
   it("renders the AppSwitcher in Monitor view", async () => {
