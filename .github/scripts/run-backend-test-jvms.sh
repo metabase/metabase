@@ -24,7 +24,9 @@
 #   TEST_JVMS_PER_RUNNER   concurrent JVMs per runner (default 1)
 #   TEST_HEAP_PER_JVM      -Xmx per JVM, applied only when running more than one
 #
-# Exits non-zero if any JVM fails.
+# Exits 0 when every JVM passed and 1 when any had failing tests. When a JVM stopped before the
+# end (killed, crashed, or with no recorded status), exits with that JVM's code instead, so the
+# caller can tell a partial run from a finished one.
 
 set -uo pipefail
 
@@ -166,8 +168,13 @@ wait
 
 overall=0
 for idx in "${INDEXES[@]}"; do
-  rc="$(cat "$STATUS_DIR/p$idx" 2>/dev/null || echo 1)"
+  # A missing status means the partition never reported, which is not a finished run.
+  rc="$(cat "$STATUS_DIR/p$idx" 2>/dev/null || echo 255)"
   echo "partition $idx exited $rc"
-  [ "$rc" -eq 0 ] || overall=1
+  if [ "$rc" -gt 1 ]; then
+    [ "$overall" -gt 1 ] || overall="$rc"
+  elif [ "$rc" -eq 1 ] && [ "$overall" -eq 0 ]; then
+    overall=1
+  fi
 done
 exit "$overall"

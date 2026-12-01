@@ -138,7 +138,7 @@
                          (module-folders modules)))
           (dissoc :modules))
 
-      ;; CI resumes a run that stopped at its deadline this way, without repeating the tests that already passed.
+      ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
       (:skip-tests-file options)
       (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
           (dissoc :skip-tests-file)))))

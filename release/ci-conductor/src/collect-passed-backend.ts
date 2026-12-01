@@ -1,16 +1,16 @@
 #!/usr/bin/env bun
 
 // Backend resume collector. Runs as a post-test CI step after a backend/driver
-// run that stopped at its deadline, and writes every test var known to have
-// passed, one `ns/var` per line. A rerun passes the file to the test runner as
+// run that stopped before the end, at its deadline or killed, and writes every
+// test var known to have passed, one `ns/var` per line. A rerun passes the file to the test runner as
 // `:skip-tests-file`, which makes hawk ignore those vars, so the rerun runs the
 // job's own selection minus what already passed.
 //
-// This is what lets a run that stopped at its deadline resume. The failed-test
-// selector (`collect-failed-backend.ts`) can't describe such a run: the tests
-// that never started have no JUnit entry at all. hawk writes one JUnit file per
-// namespace when the namespace finishes, so after a deadline the files cover
-// every namespace that finished, and the rest run again.
+// This is what lets a run that stopped early resume. The failed-test selector
+// (`collect-failed-backend.ts`) can't describe such a run: the tests that never
+// started have no JUnit entry at all. hawk writes one JUnit file per namespace
+// when the namespace finishes, so after a stop the files cover every namespace
+// that finished, and the rest run again.
 //
 // The file accumulates across attempts. On a rerun the caller restores the
 // previous attempt's file first; its names are kept, because the rerun skipped
