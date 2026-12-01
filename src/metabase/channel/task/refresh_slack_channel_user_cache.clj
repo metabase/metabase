@@ -29,13 +29,15 @@
 
 (task/defjob RefreshCache
   "General slack cache refresh job"
-  {:saved-class "metabase.channel.task.refresh_slack_channel_user_cache.RefreshCache"}
+  {:saved-class "metabase.channel.task.refresh_slack_channel_user_cache.RefreshCache"
+   :worktree-scope :main}
   [_]
   (job))
 
 (task/defjob RefreshCacheOnStartup
   "Startup cache refresh, with cleanup on failure."
-  {:saved-class "metabase.channel.task.refresh_slack_channel_user_cache.RefreshCacheOnStartup"}
+  {:saved-class "metabase.channel.task.refresh_slack_channel_user_cache.RefreshCacheOnStartup"
+   :worktree-scope :main}
   [_]
   (try (job)
        (finally

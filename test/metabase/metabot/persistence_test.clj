@@ -2,11 +2,18 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
+   [malli.core :as mc]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.persistence :as metabot-persistence]
    [metabase.metabot.schema :as metabot.schema]
+   [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.self.core :as self.core]
+   [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools.error :as tools.error]
+   [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.used-tables :as used-tables]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -101,6 +108,25 @@
                                            :data [{:type "data-context"
                                                    :data {:block "<context>\nCurrent date: x\n</context>\n" :full true}}
                                                   {:type "text" :text "hi there"}]}))))))
+
+(deftest ^:parallel messages->client-messages-dialect-preload-part-test
+  (let [row      {:role :assistant
+                  :data [{:type "tool-load_skill" :toolCallId "skill_preload_sql-dialect-sqlite"
+                          :state "output-available" :input {:ids ["sql-dialect-sqlite"]}
+                          :output {:output "SQL rules for the **sqlite** SQL dialect."}}
+                         {:type "step-start"}
+                         {:type "tool-load_skill" :toolCallId "call-1"
+                          :state "output-available" :input {:ids ["create-sql-query"]}
+                          :output {:output "skill body"}}
+                         {:type "text" :text "hi there"}]}
+        tool-ids (fn [message] (keep #(when (= "tool_call" (:type %)) (:id %)) (:parts message)))]
+    (testing "the stored SQL dialect preload is what the model read, so the chat does not show it"
+      (is (= ["call-1"] (tool-ids (client-message row)))))
+    (testing "the admin conversation page does not show it either"
+      (is (= [[] ["call-1"]]
+             (mapv tool-ids (metabot-persistence/messages->threaded-client-messages
+                             [{:id 1 :external_id "u1" :role :user :data [{:type "text" :text "q"}]}
+                              (merge {:id 2 :external_id "a1"} row)])))))))
 
 (deftest ^:parallel messages->client-messages-resolved-tool-part-test
   (testing "resolved tool part carries args and result"
@@ -323,6 +349,35 @@
            (metabot-persistence/parts->storable-content
             [{:type :tool-input :id "c1" :function "search" :arguments {}}
              {:type :tool-output :id "c1" :result nil}])))))
+
+(deftest ^:parallel parts->storable-content-stores-the-failure-class-and-code-test
+  (testing "a failed call stores its text, class and code, and not the message for the user"
+    (is (= [{:type       "tool-search"
+             :toolCallId "c1"
+             :state      "output-error"
+             :input      {:q "x"}
+             :errorText  "Table 7 was not found."
+             :errorClass "recoverable"
+             :errorCode  "metabase.metabot.tools.recoverable.common/not-found"}]
+           (metabot-persistence/parts->storable-content
+            [{:type :tool-input :id "c1" :function "search" :arguments {:q "x"}}
+             {:type   :tool-output :id "c1"
+              :result {:output "Table 7 was not found."
+                       :error  {:class        :recoverable
+                                :code         :metabase.metabot.tools.recoverable.common/not-found
+                                :user-message "That table does not exist."}}}]))))
+  (testing "a failure with an unknown class or a code that is not a keyword stores only its text"
+    (doseq [error [{:class :fatal :code :x}
+                   {:class :recoverable :code "x"}]]
+      (testing (pr-str error)
+        (is (= [{:type       "tool-search"
+                 :toolCallId "c1"
+                 :state      "output-error"
+                 :input      {:q "x"}
+                 :errorText  "Table 7 was not found."}]
+               (metabot-persistence/parts->storable-content
+                [{:type :tool-input :id "c1" :function "search" :arguments {:q "x"}}
+                 {:type :tool-output :id "c1" :result {:output "Table 7 was not found." :error error}}])))))))
 
 (deftest ^:parallel parts->storable-content-drops-reasoning-test
   (testing "reasoning parts are dropped and don't warn as unknown"
@@ -1469,6 +1524,90 @@
       (testing "a failed turn is not replayed, so its full block is not either"
         (is (false? (replays? (into full [:error {:message "boom"}]))))))))
 
+(def ^:private preload-call-id "skill_preload_sql-dialect-postgresql")
+
+(def ^:private dialect-preload
+  "The internal parts of a SQL dialect preload, as [[metabase.metabot.skills/dialect-preload-parts]] makes them."
+  [{:type :tool-input :id preload-call-id :function "load_skill" :arguments {:ids ["sql-dialect-postgresql"]}}
+   {:type :tool-output :id preload-call-id :result {:output "SQL rules for the **postgres** engine."}}])
+
+(deftest finalize-stores-the-preload-before-the-first-step-test
+  (with-rasta-tx
+    (let [conversation-id (str (random-uuid))
+          block           "<context>\n\nThe user is in the SQL editor.\n</context>\n"
+          assistant-id    (seed-turn! conversation-id "How many orders?"
+                                      [{:type :start :id "msg-1"} {:type :text :text "There are 5."}]
+                                      :context-block block :preload-parts dialect-preload)
+          data            (:data (t2/select-one :model/MetabotMessage :id assistant-id))]
+      (testing "the preload is stored after the <context> part and before the first step"
+        (is (= ["data-context" "tool-load_skill" "step-start" "text"] (map :type data)))
+        (is (=? {:toolCallId preload-call-id
+                 :state      "output-available"
+                 :input      {:ids ["sql-dialect-postgresql"]}
+                 :output     {:output "SQL rules for the **postgres** engine."}}
+                (second data))))
+      (testing "history replays the preload right after the user message, before the first step"
+        (is (= [{:role :user :content (str block "How many orders?")}
+                {:role       :assistant
+                 :tool_calls [{:id        preload-call-id
+                               :name      "load_skill"
+                               :arguments (json/encode {:ids ["sql-dialect-postgresql"]})}]}
+                {:role :tool :tool_call_id preload-call-id :content "SQL rules for the **postgres** engine."}
+                {:role :assistant :content "There are 5."}]
+               (metabot-persistence/history (metabot-persistence/live-messages conversation-id)))))
+      (testing "a reloaded conversation does not show the preload, and the next turn still knows it is replayed"
+        (is (= [[{:type "text" :message "How many orders?"}]
+                [{:type "text" :message "There are 5."}]]
+               (mapv #(mapv (fn [part] (select-keys part [:type :message])) (:parts %))
+                     (:messages (metabot-persistence/conversation-detail conversation-id)))))
+        (is (= #{"sql-dialect-postgresql"}
+               (metabot-persistence/replayed-skill-preloads
+                (metabot-persistence/live-messages conversation-id))))))))
+
+(defn- replayed-skill-preloads
+  "Calls [[metabase.metabot.persistence/replayed-skill-preloads]], or returns `::undefined` when that var is missing.
+
+  The var is resolved when the test runs, so this namespace also loads at a commit without it."
+  [messages]
+  (if-let [f (ns-resolve 'metabase.metabot.persistence 'replayed-skill-preloads)]
+    (f messages)
+    ::undefined))
+
+(deftest replayed-skill-preloads-test
+  (with-rasta-tx
+    (let [preloads (fn [& turns]
+                     (let [conversation-id (str (random-uuid))]
+                       (doseq [[parts & finalize-opts] turns]
+                         (apply seed-turn! conversation-id "hi" parts finalize-opts))
+                       (metabot-persistence/live-messages conversation-id)))
+          answer   [{:type :start :id "msg"} {:type :text :text "hello"}]]
+      (testing "a stored preload gives its dialect skill id"
+        (is (= #{"sql-dialect-postgresql"}
+               (replayed-skill-preloads (preloads [answer :preload-parts dialect-preload])))))
+      (testing "a failed turn is not replayed, so its preload does not count"
+        (is (= #{} (replayed-skill-preloads
+                    (preloads [answer :preload-parts dialect-preload :error {:message "boom"}])))))
+      (testing "a deleted answer is not replayed, so its preload does not count"
+        (is (= #{} (replayed-skill-preloads
+                    (map #(cond-> % (= :assistant (:role %)) (assoc :deleted_at (t/offset-date-time)))
+                         (preloads [answer :preload-parts dialect-preload]))))))
+      (testing "an older row stored with no preload gives nothing"
+        (is (= #{} (replayed-skill-preloads (preloads [answer])))))
+      (testing "the model's own load_skill call is not a preload"
+        (is (= #{} (replayed-skill-preloads
+                    (preloads [[{:type :start :id "msg"}
+                                {:type :tool-input :id "call-1" :function "load_skill"
+                                 :arguments {:ids ["sql-dialect-postgresql"]}}
+                                {:type :tool-output :id "call-1" :result {:output "rules"}}]])))))
+      (testing "the preloads of every replayed turn count"
+        (is (= #{"sql-dialect-postgresql" "sql-dialect-mysql"}
+               (replayed-skill-preloads
+                (preloads [answer :preload-parts dialect-preload]
+                          [answer :preload-parts [{:type :tool-input :id "skill_preload_sql-dialect-mysql"
+                                                   :function "load_skill" :arguments {:ids ["sql-dialect-mysql"]}}
+                                                  {:type :tool-output :id "skill_preload_sql-dialect-mysql"
+                                                   :result {:output "rules"}}]]))))))))
+
 (deftest history-tool-call-conversion-test
   (testing "text and tool parts interleave; tool calls become an assistant call + tool result pair"
     (with-rasta-tx
@@ -1534,7 +1673,8 @@
         (is (= [{:role :assistant :content "on it"}
                 (call "c1") (result "c1")
                 {:role :assistant :tool_calls [{:id "c2" :name "search" :arguments (json/encode {:q "c2"})}]}
-                {:role :tool :tool_call_id "c2" :content "You don't have access to that table." :is_error true}
+                {:role :tool :tool_call_id "c2" :content "You don't have access to that table." :is_error true
+                 :error {:class :unrecoverable :code :permission-denied}}
                 {:role :assistant :content "You don't have permission to see that table."}]
                (replay (concat [{:type :start} {:type :text :text "on it"}]
                                (parts "c1")
@@ -1612,14 +1752,20 @@
                                  :result {:output "Table 7 was not found. Call `search` for a table id."
                                           :error  {:class :recoverable
                                                    :code  :metabase.metabot.tools.recoverable.common/not-found}}}]))))
-        (testing (str "a call that failed with an exception no tool declared replays one neutral sentence, "
-                      "because the live text's instruction not to retry was for the turn that failed")
-          (is (= "This call failed with an unexpected error."
+        (testing (str "a call that failed with an exception no tool declared replays the text the model read, "
+                      "because its instruction not to retry ends at the user's next message")
+          (is (= (:output mut/internal-failure)
                  (tool-content [{:type :tool-input :id "c1" :function "search" :arguments {}}
-                                {:type   :tool-output :id "c1"
-                                 :result {:output (str "This call failed with an unexpected error. Don't retry the "
-                                                       "same call. Try another approach, or tell the user it failed.")
-                                          :error  {:class :unrecoverable :code :internal}}}]))))
+                                {:type :tool-output :id "c1" :result mut/internal-failure}]))))
+        (testing (str "a row stored before the live text was stored holds the short sentence for a failure that no "
+                      "tool declared, and replays exactly that sentence")
+          (is (= "This call failed with an unexpected error."
+                 (:content (last (metabot-persistence/tool-part->llm-messages
+                                  {:type       "tool-search"
+                                   :toolCallId "c1"
+                                   :state      "output-error"
+                                   :input      {}
+                                   :errorText  "This call failed with an unexpected error."}))))))
         (testing (str "a failed call with no output replays the fallback text that the adapters send, "
                       "not an empty string")
           (is (= "Tool execution failed"
@@ -1682,6 +1828,74 @@
       (is (= [call result {:role :assistant :content "\n\n"}]
              (replay {:finish_reason "tool-calls"
                       :data          [{:type "step-start"} part {:type "text" :text "\n\n"}]}))))))
+
+(deftest failed-tool-part-stores-and-replays-qualified-code-test
+  (testing "a failed call stores its class and code in the app DB, and history replays them as keywords"
+    (with-rasta-tx
+      (let [conversation-id (str (random-uuid))
+            failures        {"c1" {:class :recoverable :code :metabase.metabot.tools.recoverable.common/not-found}
+                             "c2" {:class :unrecoverable :code :internal}
+                             "c3" {:class :validation :code :invalid-arguments}}
+            msg-id          (seed-turn! conversation-id "look it up"
+                                        (into []
+                                              (mapcat (fn [[id error]]
+                                                        [{:type :tool-input :id id :function "search" :arguments {}}
+                                                         {:type   :tool-output :id id
+                                                          :result {:output "failed" :error error}}]))
+                                              failures))]
+        (testing "the stored parts hold the class and the code as strings"
+          (is (= [{:toolCallId "c1" :errorClass "recoverable"
+                   :errorCode "metabase.metabot.tools.recoverable.common/not-found"}
+                  {:toolCallId "c2" :errorClass "unrecoverable" :errorCode "internal"}
+                  {:toolCallId "c3" :errorClass "validation" :errorCode "invalid-arguments"}]
+                 (->> (:data (t2/select-one :model/MetabotMessage :id msg-id))
+                      (filter :toolCallId)
+                      (map #(select-keys % [:toolCallId :errorClass :errorCode]))))))
+        (testing "history replays each class and code as the keywords that the turn stored"
+          (is (= failures
+                 (into {}
+                       (comp (filter #(= :tool (:role %)))
+                             (map (juxt :tool_call_id :error)))
+                       (metabot-persistence/history (metabot-persistence/live-messages conversation-id))))))))))
+
+(deftest ^:parallel every-tool-error-class-is-stored-and-replayed-test
+  (testing "each class of a ToolError is stored, replayed, and accepted by every schema on the way"
+    (doseq [class (map first (mc/children (mr/resolve-schema ::tools.error/tool-error)))]
+      (testing class
+        (let [error        {:class class :code :some-code}
+              outcome      {:output "failed" :error error}
+              stored       (#'metabot-persistence/storable-error error)
+              part         (merge {:type "tool-search" :toolCallId "c1" :state "output-error" :input {}
+                                   :errorText "failed"}
+                                  stored)
+              tool-message (second (metabot-persistence/tool-part->llm-messages part))]
+          (is (= {:errorClass (name class) :errorCode "some-code"} stored))
+          (is (nil? (mr/explain ::schema.v2/ui-message-part part)))
+          (is (= error (:error tool-message)))
+          (is (nil? (mr/explain ::agent/tool-message tool-message)))
+          (is (nil? (mr/explain ::tools.runtime/outcome outcome)))
+          (is (nil? (mr/explain @#'self.core/ToolResult outcome))))))))
+
+(deftest ^:parallel history-replays-invalid-stored-failure-as-the-fixed-failure-test
+  (testing "a stored failure without a valid class and code replays no :error, so the agent uses its fixed one"
+    (let [tool-result-schema @#'self.core/ToolResult
+          part               {:type "tool-search" :toolCallId "c1" :state "output-error" :input {}
+                              :errorText "failed"}]
+      (doseq [[label extra] [["an old row with neither key" {}]
+                             ["a class outside the three classes" {:errorClass "fatal" :errorCode "x"}]
+                             ["a number as the code" {:errorClass "recoverable" :errorCode 42}]
+                             ["a JSON object as the code" {:errorClass "recoverable" :errorCode {:a 1}}]
+                             ["an empty code" {:errorClass "recoverable" :errorCode ""}]
+                             ["a class and no code" {:errorClass "recoverable"}]
+                             ["a code and no class" {:errorCode "x"}]]]
+        (testing label
+          (let [tool-message (second (metabot-persistence/tool-part->llm-messages (merge part extra)))
+                [output]     (messages/input-message->parts tool-message)]
+            (is (=? {:is_error true} tool-message))
+            (is (not (contains? tool-message :error)))
+            (is (= {:class :recoverable :code ::messages/replayed-failure}
+                   (get-in output [:result :error])))
+            (is (mr/validate tool-result-schema (:result output)))))))))
 
 (deftest history-hides-query-results-while-query-execution-is-off-test
   (testing "a stored run_query result is replayed only while query execution is on, and nothing stored changes"

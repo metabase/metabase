@@ -11,6 +11,7 @@
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
+   [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -355,7 +356,7 @@
 (api.macros/defendpoint :get "/worktree/:id" :- ::remote-sync.schema/worktree
   "The worktree with `id`, with the user who created it and the users working in it."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (present-worktree (t2/hydrate (api/read-check (remote-sync.db/worktree id)) :creator :users)))
+  (present-worktree (t2/hydrate (api/read-check (remote-sync.db/worktree-by-id id)) :creator :users)))
 
 (api.macros/defendpoint :post "/worktree" :- ::remote-sync.schema/worktree
   "Create a worktree checking out `branch`, a branch of the repository, empty until someone working in it pulls."
@@ -369,12 +370,18 @@
     (let [repo (remote-sync.settings/repository)]
       (protocol/fetch! repo)
       (api/check-400 (protocol/version repo branch) (tru "The branch {0} doesn''t exist in the repository." branch))
-      (present-worktree (t2/hydrate (remote-sync-worktree/create-remote-sync-worktree! worktree) :creator :users)))))
+      (let [created (remote-sync-worktree/create-remote-sync-worktree! worktree)]
+        (analytics/track-event! :snowplow/simple_event
+                                {:event        "remote_sync_worktree_created"
+                                 :target_id    (:id created)
+                                 :event_detail (name (remote-sync.settings/remote-sync-type))})
+        (present-worktree (t2/hydrate created :creator :users))))))
 
 (api.macros/defendpoint :delete "/worktree/:id" :- ::api/generic-204-no-content
   "Delete the worktree with `id` and its content, moving the users working in it to the main app."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (remote-sync-worktree/delete-remote-sync-worktree! (:id (api/write-check (remote-sync.db/worktree id))))
+  (remote-sync-worktree/delete-remote-sync-worktree! (:id (api/write-check (remote-sync.db/worktree-by-id id))))
+  (analytics/track-event! :snowplow/simple_event {:event "remote_sync_worktree_deleted" :target_id id})
   api/generic-204-no-content)
 
 (api.macros/defendpoint :put "/checkout" :- ::api/generic-204-no-content
@@ -385,10 +392,13 @@
                              [:worktree_id [:maybe ms/PositiveInt]]]]
   (api/check-superuser)
   (when worktree_id
-    (api/check-404 (remote-sync.db/worktree worktree_id))
+    (api/check-404 (remote-sync.db/worktree-by-id worktree_id))
     (api/check-400 (not= mdb/default-worktree-id worktree_id)
                    (tru "The main app is not a worktree to check out.")))
   (remote-sync-worktree/check-out-worktree! api/*current-user-id* worktree_id)
+  (analytics/track-event! :snowplow/simple_event (if worktree_id
+                                                   {:event "remote_sync_worktree_checked_out" :target_id worktree_id}
+                                                   {:event "remote_sync_worktree_checked_out" :event_detail "main"}))
   api/generic-204-no-content)
 
 (api.macros/defendpoint :post "/create-branch" :- [:map {:closed true}

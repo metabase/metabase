@@ -565,7 +565,8 @@
 
 (def ^:private model->deleted-descendants
   ;; Note that these refer to the table names, not the search-model names.
-  {"core_user"          #{"action" "collection" "document" "exploration" "measure" "model_index_value" "report_card" "report_dashboard" "segment" "transform"}
+  {"collection"         #{"action" "document" "exploration" "model_index_value" "report_card" "report_dashboard" "transform"}
+   "core_user"          #{"action" "collection" "document" "exploration" "measure" "model_index_value" "report_card" "report_dashboard" "segment" "transform"}
    "model_index"        #{"model_index_value"}
    "metabase_database"  #{"action" "measure" "metabase_table" "model_index_value" "report_card" "segment" "transform"}
    "metabase_table"     #{"action" "measure" "model_index_value" "report_card" "segment"}
@@ -771,7 +772,7 @@
                                                :is_creation false
                                                :is_reversion false
                                                :most_recent true
-                                               :timestamp :%now}]}))]
+                                               :timestamp [:now]}]}))]
         (insert-rev!)
         (insert-rev!)
         (testing "two revision rows with most_recent=true exist for the card"

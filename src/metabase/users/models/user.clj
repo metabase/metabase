@@ -15,6 +15,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
    [metabase.settings.models.setting :as settings.models]
@@ -108,7 +109,7 @@
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
 (def ^:private insert-default-values
-  {:date_joined     :%now
+  {:date_joined     [:now]
    :last_login      nil
    :is_active       true
    :is_superuser    false
@@ -153,6 +154,7 @@
 
 (t2/define-before-insert :model/User
   [user]
+  (app-db/check-default-worktree (tru "Users can only be added in the default worktree."))
   (check-superuser-has-no-tenant user)
   (-> (merge insert-default-values user)
       assoc-acknowledged-version
@@ -635,11 +637,13 @@
      :id->updated (users.db/users-by-ids (mapv :id updates))}))
 
 (defn- cascade-user-updates!
-  "Keep the Administrators memberships and subscriptions of the Users of `updates` in step with them, one write per kind
-  for the whole call, with `admin-ids` the Administrators members among them, publishing the events of the writes with
-  `opts`."
+  "Keep the Administrators memberships, worktree checkouts and subscriptions of the Users of `updates` in step with
+  them, one write per kind for the whole call, with `admin-ids` the Administrators members among them, publishing the
+  events of the writes with `opts`; a demoted User works in the default worktree again."
   [updates admin-ids opts]
   (set-admin-memberships! updates admin-ids opts)
+  (when-let [demoted (not-empty (ids-of-rows #(false? (:is_superuser %)) updates))]
+    (remote-sync/delete-checkouts! demoted))
   (when-let [deactivated (not-empty (ids-of-rows #(false? (:is_active %)) updates))]
     (delete-subscriptions! deactivated opts)))
 
@@ -680,7 +684,7 @@
   (t2/with-transaction [_conn]
     (u/prog1 (users.db/set-user-last-login-now! user-id)
       (when (pos? <>)
-        (publish-own-write! user-id {:last_login :%now})))))
+        (publish-own-write! user-id {:last_login [:now]})))))
 
 (mu/defn set-settings! :- :int
   "Store `settings-json` as the user-local setting values of the User with `user-id` in one statement, publishing the
@@ -709,8 +713,7 @@
 (defmethod perms-group-membership/set-member-flags-of! :model/User
   [_model flag-changes opts]
   (let [stored (users.db/users-by-ids (into [] (comp (mapcat first) (distinct)) flag-changes))]
-    (reduce #(set-member-flag! %1 %2 opts) stored flag-changes)
-    nil))
+    (u/reduce! #(set-member-flag! %1 %2 opts) stored flag-changes)))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

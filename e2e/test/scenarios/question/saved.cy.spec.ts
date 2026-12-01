@@ -69,10 +69,8 @@ describe("scenarios > question > saved", () => {
     cy.findByText("Quantity is equal to 100").should("not.exist");
 
     H.summarize();
-    H.rightSidebar().within(() => {
-      cy.findByText("Quantity").click();
-      cy.button("Done").click();
-    });
+
+    H.clickSummaryField("Quantity", { section: "Orders" });
 
     H.appBar().within(() => {
       cy.findByText("Started from").should("be.visible");
@@ -312,8 +310,6 @@ describe("scenarios > question > saved", () => {
       cy.signInAsAdmin();
     });
 
-    // The `technical` and `cruft` visibility types, which only the API can
-    // set since v56, are covered in ViewOnly.unit.spec.tsx.
     function hideTable(name: string) {
       H.DataModel.visit();
       H.DataModel.TablePicker.getTable(name).click();

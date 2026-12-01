@@ -1700,7 +1700,8 @@
   field-ref-id
   field-ref-name
   ref
-  with-field-ref-id]
+  with-field-ref-id
+  with-field-ref-name]
  [lib.referenced-columns
   referenced-columns]
  [lib.remove-replace
@@ -1774,6 +1775,7 @@
   syntax-error
   validation-exception-error]
  [metabase.lib.walk
+  walk-clauses
   walk-stages]
  [metabase.lib.walk.util
   all-field-ids

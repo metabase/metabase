@@ -251,6 +251,7 @@
      metabase.workspaces.core/set-instance-workspace!
      ;; Safe in tests, where we typically use a private, temporary index per thread.
      metabase.search.core/reindex!
+     metabase.util/reduce!
      metabase.util/run-count!
      next.jdbc/execute!
      ;; pure validator: parses a keyword and throws on a bad one, touches no state
@@ -485,7 +486,7 @@
     metabase.util.malli                       mu
     metabase.util.malli.schema                ms
     metabase.util.password                    u.password
-    metabase.util.ui-logic                    ui-logic
+    metabase.visualization-settings.ui-logic  ui-logic
     metabase.xrays.core                       xrays
     monger.collection                         mcoll
     ring.mock.request                         ring.mock
@@ -772,6 +773,7 @@
    metabase.query-processor.expressions-test/calculate-bird-scarcity                                                         hooks.metabase.query-processor.expressions-test/calculate-bird-scarcity
    metabase.query-processor.filter-test/count-with-filter-clause                                                             hooks.metabase.test.data/$ids
    metabase.query-processor.middleware.cache-test/with-mock-cache!                                                           hooks.common/with-two-bindings
+   metabase.remote-sync.worktree-test-util/with-worktree                                                                     hooks.common/with-one-binding
    metabase.request.core/with-current-request                                                                                hooks.common/with-used-first-arg
    metabase.request.core/with-current-user                                                                                   hooks.common/with-used-first-arg
    metabase.request.core/with-limit-and-offset                                                                               hooks.common/with-used-first-two-args
@@ -897,6 +899,7 @@
    metabase.test/with-temp-env-var-value!                                                       macros.metabase.test.util/with-temp-env-var-value!
    metabase.test/with-temporary-raw-setting-values                                              macros.metabase.test.util/with-temporary-raw-setting-values
    metabase.users.models.user-test/with-groups!                                                 macros.metabase.users.models.user-test/with-groups!
+   metabase.util.cond/cond                                                                      macros.metabase.util.cond/cond
    metabase.util.namespaces/import-fn                                                           macros.metabase.util.namespaces/import-fn
    metabase.util.namespaces/import-macro                                                        macros.metabase.util.namespaces/import-macro
    metabase.xrays.related-test/with-world                                                       macros.metabase.xrays.related-test/with-world

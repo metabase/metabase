@@ -119,7 +119,7 @@
   to `f`, then let `mt/with-temp` clean them up."
   [f]
   (mt/with-temp [:model/User admin {:is_superuser true, :email "accepted-admin@example.com"}]
-    (t2/update! :model/User :id (:id admin) {:last_login :%now})
+    (t2/update! :model/User :id (:id admin) {:last_login [:now]})
     (f admin)))
 
 (deftest new-user-invite-email-test
@@ -182,8 +182,8 @@
       (mt/with-temporary-raw-setting-values [send-new-sso-user-admin-email? "true"]
         (mt/with-temp [:model/User admin-1 {:is_superuser true, :email "accepted-admin-1@example.com"}
                        :model/User admin-2 {:is_superuser true, :email "accepted-admin-2@example.com"}]
-          (t2/update! :model/User :id (:id admin-1) {:last_login :%now})
-          (t2/update! :model/User :id (:id admin-2) {:last_login :%now})
+          (t2/update! :model/User :id (:id admin-1) {:last_login [:now]})
+          (t2/update! :model/User :id (:id admin-2) {:last_login [:now]})
           (is (= {(:email admin-1) ["<New User> created a Metabase account"]
                   (:email admin-2) ["<New User> created a Metabase account"]}
                  (-> (invite-user-accept-and-check-inboxes! :sso-auth? true)
@@ -1081,3 +1081,18 @@
                     object)]
       (is (seq objects))
       (is (every? #(empty? (select-keys % [:password :password_salt :reset_token :reset_triggered :settings])) objects)))))
+
+(deftest users-are-not-added-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Users can only be added in the default worktree"
+                              (mt/with-temp [:model/User _ {}])))))))
+
+(deftest demoted-admin-loses-worktree-checkout-test
+  (when config/ee-available?
+    (mt/with-temp [:model/User                   {user-id :id}     {:is_superuser true}
+                   :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                   :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+      (user/update-users! [{:id user-id :is_superuser false}])
+      (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id))))))

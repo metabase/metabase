@@ -23,6 +23,7 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -73,6 +74,21 @@
   (-> dashcard
       validate-link-card-entity-id
       validate-click-behavior-target-ids))
+
+(defn check-new-goal-references
+  "Throws what [[card/check-new-goal-references]] throws for the goals that `new-dashcards`, about to be written to a
+  Dashboard whose dashcards are `existing-dashcards`, newly reference. A dashcard written in place is compared with its
+  stored self; a new one with every existing dashcard, whose goals were checked when saved, so that an editor
+  duplicate needs no fresh check."
+  [existing-dashcards new-dashcards]
+  (let [id->existing (u/index-by :id (filter :id existing-dashcards))
+        existing-viz (mapv :visualization_settings existing-dashcards)]
+    (card/check-new-goal-references
+     (mapv (fn [{:keys [id visualization_settings]}]
+             [visualization_settings (if-let [stored (get id->existing id)]
+                                       [(:visualization_settings stored)]
+                                       existing-viz)])
+           new-dashcards))))
 
 (t2/define-before-insert :model/DashboardCard
   [dashcard]
@@ -178,15 +194,20 @@
     ;; headings render without a card background, matching the frontend default
     (= display "heading") (assoc :dashcard.background false)))
 
+(defn- named-card-ids
+  "The ids of the Cards that the dashcards `new-cards` name, as their card or among their series."
+  [new-cards]
+  (into #{} (mapcat (fn [{:keys [card_id series]}] (cons card_id (map u/the-id series)))) new-cards))
+
 (defn- questions-to-unarchive
   "The ids of the dashboard questions of the Dashboard `dashboard-id` that `new-cards` name."
   [dashboard-id new-cards]
-  (set/intersection (dashboards.db/internal-dashboard-question-ids dashboard-id) (into #{} (map :card_id) new-cards)))
+  (set/intersection (dashboards.db/internal-dashboard-question-ids dashboard-id) (named-card-ids new-cards)))
 
 (defn- questions-to-archive
   "The ids of the dashboard questions of the Dashboard `dashboard-id` that `new-cards` do not name."
   [dashboard-id new-cards]
-  (set/difference (dashboards.db/internal-dashboard-question-ids dashboard-id) (into #{} (map :card_id) new-cards)))
+  (set/difference (dashboards.db/internal-dashboard-question-ids dashboard-id) (named-card-ids new-cards)))
 
 (defn- check-questions-updatable
   "Throws a 403 unless the current user may set `archived` of each of the Cards among `card-ids` that it changes."
