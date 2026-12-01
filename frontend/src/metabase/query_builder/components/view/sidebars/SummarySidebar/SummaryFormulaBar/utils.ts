@@ -250,7 +250,9 @@ function rebucketFormulaBreakouts(
         withPreviousBucket(currentQuery, stageIndex, column, previousBreakout),
       );
     }, rebucketedQuery);
-  return { query: result, isInPlace: false };
+  // The edit rebuilt each grouping where it was, unless Lib removed some as duplicates.
+  const isInPlace = previousBreakouts.length === currentBreakouts.length;
+  return { query: result, isInPlace };
 }
 
 export function editSummaryFormula(

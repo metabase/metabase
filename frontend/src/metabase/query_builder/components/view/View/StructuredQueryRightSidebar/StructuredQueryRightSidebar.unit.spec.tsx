@@ -48,7 +48,9 @@ interface SetupOpts {
   sourceCards?: Card[];
 }
 
-const ORDERS_BY_MONTH_STAGE: TestQuerySpec["stages"][number] = {
+type Stage = TestQuerySpec["stages"][number];
+
+const ORDERS_BY_MONTH_STAGE: Stage = {
   source: { type: "table", id: ORDERS_ID },
   aggregations: [{ type: "operator", operator: "count" }],
   breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
@@ -155,30 +157,65 @@ describe("StructuredQueryRightSidebar", () => {
   });
 
   it.each([
-    { formula: "[Total] + 2", change: "kept", isInPlaceColumnChange: true },
-    { formula: "now()", change: "rebuilt", isInPlaceColumnChange: false },
-  ])(
+    {
+      change: "kept, also with a new type",
+      expression: {
+        name: "Total + 1",
+        value: {
+          type: "operator",
+          operator: "+",
+          args: [
+            { type: "column", name: "TOTAL" },
+            { type: "literal", value: 1 },
+          ],
+        },
+      },
+      breakouts: [{ type: "column", name: "Total + 1" }],
+      chip: "Total + 1",
+      source: "[Total] + 1",
+      formula: "round([Total])",
+      isInPlaceColumnChange: true,
+    },
+    {
+      change: "merged",
+      expression: {
+        name: "now()",
+        value: { type: "operator", operator: "now" },
+      },
+      breakouts: [
+        { type: "column", name: "now()", unit: "year" },
+        { type: "column", name: "now()", unit: "month" },
+      ],
+      chip: "now(): Year",
+      source: "now()",
+      formula: "[Total] * 2",
+      isInPlaceColumnChange: false,
+    },
+  ] satisfies {
+    change: string;
+    expression: NonNullable<Stage["expressions"]>[number];
+    breakouts: Stage["breakouts"];
+    chip: string;
+    source: string;
+    formula: string;
+    isInPlaceColumnChange: boolean;
+  }[])(
     "reports that the groupings were $change after a grouping formula changes to $formula",
-    async ({ formula, isInPlaceColumnChange }) => {
+    async ({
+      expression,
+      breakouts,
+      source,
+      formula,
+      chip,
+      isInPlaceColumnChange,
+    }) => {
       const { updateQuestion, openSummary } = setup({
         querySpec: {
           stages: [
             {
               ...ORDERS_BY_MONTH_STAGE,
-              expressions: [
-                {
-                  name: "Total + 1",
-                  value: {
-                    type: "operator",
-                    operator: "+",
-                    args: [
-                      { type: "column", name: "TOTAL" },
-                      { type: "literal", value: 1 },
-                    ],
-                  },
-                },
-              ],
-              breakouts: [{ type: "column", name: "Total + 1" }],
+              expressions: [expression],
+              breakouts,
             },
           ],
         },
@@ -186,13 +223,13 @@ describe("StructuredQueryRightSidebar", () => {
       openSummary();
       await userEvent.click(
         await screen.findByRole("button", {
-          name: "Edit the formula of Total + 1",
+          name: `Edit the formula of ${chip}`,
         }),
       );
       const editor = await screen.findByTestId("formula-editor");
       const view = await waitFor(() => {
         const view = EditorView.findFromDOM(editor);
-        expect(view?.state.doc.toString()).toBe("[Total] + 1");
+        expect(view?.state.doc.toString()).toBe(source);
         return view;
       });
       if (view) {
