@@ -1,5 +1,6 @@
 (ns metabase.sql-parsing.core-test
   (:require
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -12,6 +13,23 @@
    (java.util.concurrent TimeoutException)))
 
 (set! *warn-on-reflection* true)
+
+(defn- cases
+  "The cases in `test_cases/<file-name>.edn`, the file holding the cases for one function under test."
+  [file-name]
+  (let [path (str "metabase/sql_parsing/test_cases/" file-name ".edn")
+        edn  (edn/read-string (slurp (or (io/resource path)
+                                         (throw (ex-info (str "No case file at " path) {:path path})))))]
+    (:cases edn)))
+
+;;; ------------------------------------------------- replace-names ------------------------------------------------
+
+(deftest ^:parallel replace-names-test
+  (testing "the query rewritten to read other tables, which is how a transform test reads its fixtures"
+    (doseq [{:keys [name sql dialect replacements expected]} (cases "replace_names")]
+      (testing name
+        (is (= expected (sql-parsing/replace-names dialect sql replacements))
+            (pr-str sql))))))
 
 ;;; ------------------------------------------ referenced-tables API Tests -----------------------------------------
 
