@@ -1591,8 +1591,9 @@
       (str "%," esc "=%")])))
 
 (defn- revoke-read-access-sqls
-  "The statements that revoke every grant `username` holds in `schemas`, found as [[driver/destroy-workspace-isolation!]]
-  finds them, so a schema without a grant, or one that no longer exists, gets none."
+  "The statements that revoke every grant `username` holds in `schemas`: default privileges and schema and relation
+  privileges, found as [[driver/destroy-workspace-isolation!]] finds them, and column privileges. A schema without a
+  grant, or one that no longer exists, gets none."
   [conn username schemas]
   (let [quoted-user (quote-field username)]
     (concat
@@ -1604,7 +1605,15 @@
            :when  (contains? schemas schema)
            fmt    ["REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA %s FROM %s"
                    "REVOKE ALL PRIVILEGES ON SCHEMA %s FROM %s"]]
-       (format fmt (quote-schema schema) quoted-user)))))
+       (format fmt (quote-schema schema) quoted-user))
+     ;; column privileges are listed apart from relation privileges, and a REVOKE on a table may not reach them
+     (for [{:keys [namespace_name relation_name column_name privilege_type]}
+           (jdbc/query conn [(str "SELECT namespace_name, relation_name, column_name, privilege_type "
+                                  "FROM svv_column_privileges WHERE identity_name = ? AND identity_type = 'user'")
+                             username])
+           :when (contains? schemas namespace_name)]
+       (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege_type (quote-field column_name)
+               (quote-schema namespace_name) (quote-field relation_name) quoted-user)))))
 
 (defmethod driver/revoke-workspace-read-access! :redshift
   [_driver database workspace schemas]

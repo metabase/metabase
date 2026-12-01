@@ -1507,6 +1507,7 @@
            (jdbc/execute! admin [(format "CREATE TABLE `%s`.src (v String) ENGINE = MergeTree ORDER BY v" input)])
            (driver/init-workspace-isolation! :clickhouse (mt/db) workspace)
            (driver/grant-workspace-read-access! :clickhouse (mt/db) workspace [input])
+           ;; 23.3 has no DEFINER syntax, so the view part runs on newer servers only
            (when (create-workspace-view! :definer workspace input)
              (testing "with a materialized view of the workspace user on an input table, the revoke refuses (409)"
                (let [e (is (thrown? clojure.lang.ExceptionInfo
@@ -1516,11 +1517,26 @@
              (testing "and revokes nothing: the user still reads the table, and an INSERT into it succeeds"
                (is (nil? (read-src)))
                (is (nil? (insert! "a"))))
-             (testing "once the view is dropped, the revoke succeeds, the user cannot read the table, and INSERTs succeed"
-               (jdbc/execute! admin [(format "DROP VIEW `%s`.mv SYNC" (:schema workspace))])
-               (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])
-               (is (= 497 (read-src))) ; ACCESS_DENIED
-               (is (nil? (insert! "b")))))
+             (testing "a view made between the check and the REVOKE: the revoke grants SELECT back and refuses (409)"
+               (let [checks (atom 0)
+                     real   @#'clickhouse/output-views-on-schemas]
+                 ;; the first check misses the view, as it would when the view comes after it
+                 (with-redefs-fn {#'clickhouse/output-views-on-schemas
+                                  (fn [& args] (if (= 1 (swap! checks inc)) [] (apply real args)))}
+                   (fn []
+                     (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                          (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])))]
+                       (is (= 409 (:status-code (ex-data e))))))))
+               (is (nil? (read-src)))
+               (is (nil? (insert! "c"))))
+             (jdbc/execute! admin [(format "DROP VIEW `%s`.mv SYNC" (:schema workspace))]))
+           (testing "without such a view, the revoke succeeds, the user cannot read the table, and INSERTs succeed"
+             (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])
+             (is (= 497 (read-src))) ; ACCESS_DENIED
+             (is (nil? (insert! "b"))))
+           (testing "a second revoke succeeds too"
+             (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])
+             (is (= 497 (read-src))))
            (finally
              (drop-workspace-objects! admin workspace)
              (jdbc/execute! admin [(format "DROP DATABASE IF EXISTS `%s` SYNC" input)]))))))))

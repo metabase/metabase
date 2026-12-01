@@ -2034,6 +2034,11 @@
             (jdbc/execute! admin-spec [(format "REVOKE SELECT ON OBJECT::%s FROM [%s] AS [%s]" table user grantor)])
             (driver/revoke-workspace-read-access! :sqlserver database ws [schema])
             (is (thrown? java.sql.SQLException (jdbc/query user-spec [(str "SELECT id FROM " table)]))))
+          (testing "a SELECT on the whole database reads the schema too, so revoke takes it"
+            (jdbc/execute! admin-spec [(format "GRANT SELECT TO [%s]" user)])
+            (is (= [] (jdbc/query user-spec [(str "SELECT id FROM " table)])) "premise: it reads the table")
+            (driver/revoke-workspace-read-access! :sqlserver database ws [schema])
+            (is (thrown? java.sql.SQLException (jdbc/query user-spec [(str "SELECT id FROM " table)]))))
           (finally
             (driver/destroy-workspace-isolation! :sqlserver database ws)
             (doseq [sql [(str "DROP TABLE IF EXISTS " table)

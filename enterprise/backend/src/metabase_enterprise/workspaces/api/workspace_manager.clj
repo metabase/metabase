@@ -189,7 +189,8 @@
   409 with error code
   `workspace_busy` while a create or delete is running on the database, and `workspace_database_not_provisioned` in any
   other status but `provisioned`. On ClickHouse, 409 when a materialized view in the workspace reads a table in a
-  schema to remove. A failed revoke or grant changes no `input_schemas`."
+  schema to remove. A failed revoke changes no `input_schemas`. When the revoke succeeds and a grant then fails,
+  `input_schemas` drops the removed schemas and keeps the old ones, so it never names a schema whose revoke completed."
   {:scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params

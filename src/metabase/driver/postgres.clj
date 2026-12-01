@@ -2230,10 +2230,12 @@
   "The REVOKE undoing one grant from [[grants-to-role]]. It names the privilege granted rather than ALL: Postgres
   picks the grantor of a REVOKE by its best-grantor rule, and `REVOKE ALL` can act as a different role than the GRANT
   did and miss it."
-  [user {:keys [kind schema object privilege for_role]}]
+  [user {:keys [kind schema object column privilege for_role]}]
   (case kind
     "relation" (format "REVOKE %s ON TABLE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
                        (quote-field user))
+    "column"   (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege (quote-field column) (quote-schema schema)
+                       (quote-table object) (quote-field user))
     "sequence" (format "REVOKE %s ON SEQUENCE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
                        (quote-field user))
     "database" (format "REVOKE %s ON DATABASE %s FROM %s" privilege (quote-field object) (quote-field user))
@@ -2425,12 +2427,28 @@
                                                         (set schemas))))
      (constantly nil))))
 
+(defn- column-grants-to-role
+  "Every column privilege `role` holds, as `{:kind \"column\" :schema :object :column :privilege}` maps for
+  [[revoke-statement]]. A REVOKE on a table reaches only the column privileges the same grantor made."
+  [conn role]
+  (jdbc/query
+   conn
+   [(str "SELECT 'column' AS kind, n.nspname AS schema, c.relname AS object, att.attname AS column, "
+         "       a.privilege_type AS privilege "
+         "FROM pg_catalog.pg_attribute att "
+         "JOIN pg_catalog.pg_class c ON c.oid = att.attrelid "
+         "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+         "CROSS JOIN LATERAL pg_catalog.aclexplode(att.attacl) a "
+         "WHERE a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ?::text) AND NOT att.attisdropped "
+         "ORDER BY 2, 3, 4, 5")
+    role]))
+
 (defmethod driver/revoke-workspace-read-access! :postgres
   [_driver database workspace schemas]
   (let [user       (-> workspace :database_details :user)
         schemas    (set schemas)
         revokes-in (fn [conn]
-                     (for [grant (grants-to-role conn user)
+                     (for [grant (concat (grants-to-role conn user) (column-grants-to-role conn user))
                            :when (contains? schemas (:schema grant))]
                        (revoke-statement user grant)))]
     ;; revokes only what the user holds, so a schema already revoked or dropped issues nothing

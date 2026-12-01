@@ -2455,7 +2455,7 @@
 
 (defmulti revoke-workspace-read-access!
   "Revoke the read access that [[grant-workspace-read-access!]] gave the workspace's isolated user/role on each
-   schema in `schemas`, a sequence of schema-name strings (database names on MySQL). The workspace's output schema is
+   schema in `schemas`, a sequence of schema-name strings (database names on ClickHouse). The workspace's output schema is
    never among them, and its privileges there stay.
 
    Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error.

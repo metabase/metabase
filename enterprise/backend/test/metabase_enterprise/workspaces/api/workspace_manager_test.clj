@@ -1290,3 +1290,25 @@
                                           {:database_id db-id :add ["raw"]})))
              (is (= [[:grant ["raw"]]] @calls))
              (is (= ["public"] (input-schemas-of ws-id))))))))))
+
+(deftest change-workspace-schemas-grant-failure-after-a-revoke-test
+  (testing "when the revoke succeeds and the grant then fails, input_schemas drops the removed schema and adds nothing"
+    ;; Committed `with-temp`: the write after the revoke uses a fresh autocommit connection, which cannot see rows
+    ;; inside the default rollback-only `with-temp` transaction.
+    (mt/test-helpers-set-global-values!
+      (do-with-schemas-workspace!
+       (fn [ws-id db-id _calls]
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}
+                        :model/Table _ {:db_id db-id :schema "marts" :active true}]
+           (let [url (str "ee/workspace-manager/" ws-id "/schemas")]
+             (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["raw"]})
+             (let [calls (atom [])]
+               (with-redefs [provisioning/dispatching-provisioner
+                             (recording-provisioner calls (ex-info "Cannot grant" {:status-code 412}))]
+                 (is (= "Cannot grant"
+                        (mt/user-http-request :crowberto :post 412 url {:database_id db-id
+                                                                        :add         ["marts"]
+                                                                        :remove      ["raw"]})))
+                 (is (= [[:revoke ["raw"]] [:grant ["marts"]]] @calls))
+                 (is (= ["public"] (input-schemas-of ws-id)))))
+             (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))))))

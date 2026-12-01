@@ -1651,29 +1651,32 @@
                (throw (driver.u/batch-exception t))))))))))
 
 (defn- workspace-revoke-sqls
-  "The REVOKE for each permission the database user `username` holds, from any grantor, on a schema in `schemas` or on
-  an object in one. Read from the catalog, so a schema that no longer exists, or one the user holds nothing on, gets
-  none. A permission granted WITH GRANT OPTION needs CASCADE."
+  "The distinct REVOKEs for each permission the database user `username` holds, from any grantor, that reads a schema in
+  `schemas`: one on the schema, on an object or a column in it, or SELECT on the whole database. Read from the
+  catalog, so a schema that no longer exists, or one the user holds nothing on, gets none. A REVOKE on an object also
+  takes the same grantor's column permissions on it. A permission granted WITH GRANT OPTION needs CASCADE."
   [conn username schemas]
   (let [quoted-user (quote-field username)]
-    (for [{:keys [permission_name state schema_name object_name]}
-          (jdbc/query conn [(str "SELECT p.permission_name, p.state, COALESCE(s.name, os.name) AS schema_name, "
-                                 "       o.name AS object_name "
-                                 "FROM sys.database_permissions p "
-                                 "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
-                                 "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
-                                 "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
-                                 "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
-                                 "  AND p.class IN (1, 3) AND p.state IN ('G', 'W')")
-                            username])
-          :when (contains? schemas schema_name)]
-      (format "REVOKE %s ON %s FROM %s%s"
-              permission_name
-              (if object_name
-                (str "OBJECT::" (quote-schema schema_name) "." (quote-field object_name))
-                (str "SCHEMA::" (quote-schema schema_name)))
-              quoted-user
-              (if (= "W" state) " CASCADE" "")))))
+    (distinct
+     (for [{:keys [class permission_name state schema_name object_name]}
+           (jdbc/query conn [(str "SELECT p.class, p.permission_name, p.state, COALESCE(s.name, os.name) AS schema_name, "
+                                  "       o.name AS object_name "
+                                  "FROM sys.database_permissions p "
+                                  "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
+                                  "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
+                                  "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
+                                  "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) AND p.state IN ('G', 'W') "
+                                  "  AND (p.class IN (1, 3) OR (p.class = 0 AND p.permission_name = 'SELECT'))")
+                             username])
+           :when (or (zero? class) (contains? schemas schema_name))]
+       (format "REVOKE %s%s FROM %s%s"
+               permission_name
+               (cond
+                 (zero? class) ""
+                 object_name   (str " ON OBJECT::" (quote-schema schema_name) "." (quote-field object_name))
+                 :else         (str " ON SCHEMA::" (quote-schema schema_name)))
+               quoted-user
+               (if (= "W" state) " CASCADE" ""))))))
 
 (defmethod driver/revoke-workspace-read-access! :sqlserver
   [driver database workspace schemas]
@@ -1682,17 +1685,34 @@
     (sql-jdbc.execute/do-with-connection-with-options
      driver (driver.u/ensure-lib-database database) {:write? true}
      (fn [^Connection conn]
-       (let [conn {:connection conn}]
-         (with-open [^Statement stmt (.createStatement ^Connection (:connection conn))]
-           (doseq [sql (workspace-revoke-sqls conn username schemas)]
-             (.addBatch stmt ^String sql))
+       (let [spec {:connection conn}]
+         (with-open [^Statement stmt (.createStatement conn)]
+           ;; each REVOKE waits for a lock at most [[workspace-lock-timeout-ms]], as teardown's statements do. SET
+           ;; LOCK_TIMEOUT lasts for the session, and the connection returns to the pool, so it is reset to -1.
+           (.execute stmt (format "SET LOCK_TIMEOUT %d" workspace-lock-timeout-ms))
            (try
-             (.executeBatch stmt)
-             (catch Throwable t
-               (throw (driver.u/batch-exception t)))))
+             (doseq [sql (workspace-revoke-sqls spec username schemas)]
+               (.addBatch stmt ^String sql))
+             (try
+               (.executeBatch stmt)
+               (catch Throwable t
+                 (let [e (driver.u/batch-exception t)]
+                   (throw (if (and (instance? java.sql.SQLException e)
+                                   (= 1222 (.getErrorCode ^java.sql.SQLException e)))
+                            (ex-info (str "Another session holds a lock that the revoke needs, such as a session on a "
+                                          "table in a schema to remove. Retry once that session ends.")
+                                     {:status-code 409} e)
+                            e)))))
+             (finally
+               (try
+                 (.execute stmt "SET LOCK_TIMEOUT -1")
+                 (catch Throwable reset-error
+                   ;; the pool cannot be trusted to reset the lock timeout of this connection, so it is discarded
+                   (log/warn reset-error "Could not reset the lock timeout after a workspace revoke")
+                   (sql-jdbc.conn/discard-pooled-connection! conn))))))
          ;; a permission that survived its REVOKE, such as one another grantor made, throws rather than report a schema
          ;; removed that the user can still read
-         (when-let [left (seq (workspace-revoke-sqls conn username schemas))]
+         (when-let [left (seq (workspace-revoke-sqls spec username schemas))]
            (throw (ex-info (format "Workspace user %s keeps permissions this login could not revoke. Have their grantor run: %s"
                                    (quote-field username) (str/join "; " left))
                            {:status-code 412, :user username}))))))

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspaces manager API (parent Metabase)
-  version: 2026-11-09
+  version: 2026-12-01
   description: |
     The API a caller uses to create a workspace on the parent Metabase. The callers are MB Code (Metabase Code, the
     desktop app) and CI.
@@ -618,7 +618,8 @@ paths:
         version 2 server does not.
 
         A running sidecar keeps working without a restart. To sync the new list there, the caller sets the sidecar
-        database's schema filter (`PUT /api/database/{id}`) and syncs it (`POST /api/database/{id}/sync_schema`).
+        database's schema filter (on ClickHouse, its database filter) with `PUT /api/database/{id}`, then syncs it
+        with `POST /api/database/{id}/sync_schema`.
 
         An added schema must have tables the parent has synced, as at create. A schema created since the parent's
         last sync needs a parent sync first (`POST /api/database/{id}/sync_schema` on the parent), and an empty
@@ -626,7 +627,9 @@ paths:
 
         Each schema in `add` is granted, and each in `remove` revoked, also when `input_schemas` already says so.
         The request is safe to repeat, and repeating one that failed part-way repairs the access it left. Revoking
-        runs first, so a failed grant never leaves a removed schema readable. A failure records nothing.
+        runs first, so a failed grant never leaves a removed schema readable. When the revoke succeeds and a grant
+        then fails, `input_schemas` drops the removed schemas and keeps the old ones; any other failure records
+        nothing. So `input_schemas` never names a schema whose revoke completed.
 
         A remove guarantees that no grant made directly to the workspace user reads the schema: the parent reads
         the warehouse's grant catalog after the revoke, and answers 412 when one is left. It does not take away what
@@ -711,7 +714,8 @@ paths:
             text/plain: { schema: { type: string } }
         "412":
           description: |
-            A revoke or a grant could not finish, and `input_schemas` is unchanged. Plain-text body naming the cause:
+            A revoke or a grant could not finish. Plain-text body naming the cause. `input_schemas` is unchanged,
+            except that a failed grant after a completed revoke leaves the removed schemas out of it:
             - after the revoke, the workspace user still holds a grant in a removed schema that the admin login could
               not revoke, such as one another role or user made. The message lists the statements to run. On
               Postgres the whole revoke is rolled back; on Redshift, ClickHouse and SQL Server the grants the admin
@@ -724,7 +728,8 @@ paths:
         "500":
           description: |
             Any other warehouse error, such as a lost connection or a privilege the admin login lacks. `input_schemas`
-            is unchanged; on engines without transactional DDL some grants or revokes may have run. Repeat the
+            is unchanged, except that a failed grant after a completed revoke leaves the removed schemas out of it.
+            On engines without transactional DDL some grants or revokes may have run. Repeat the
             request once the cause is fixed: it repairs them.
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
@@ -771,8 +776,11 @@ components:
         response without it comes from a server that predates the header (version 1): see "Contract version" in
         the description.
       x-status: master
-      x-pr: [86790]
-      schema: { type: string, const: "2" }
+      x-pr: [86790, 88664]
+      schema:
+        type: string
+        const: "3"
+        description: "#88664 changes it from 2 to 3."
 
   parameters:
     WorkspaceId:

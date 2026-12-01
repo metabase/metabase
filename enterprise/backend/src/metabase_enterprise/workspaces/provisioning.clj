@@ -225,7 +225,9 @@
 (defn change-input-schemas!
   "Revoke read access on `revoke-schemas`, then grant it on `grant-schemas`, for the user of the provisioned
   WorkspaceDatabase `wsd`, then set its `input_schemas` to `input-schemas`. Revoking first means a failed grant never
-  leaves a removed schema readable. A failure throws before the row changes. The caller holds the per-row lock."
+  leaves a removed schema readable. A failed revoke throws before the row changes. When a grant follows a revoke that
+  succeeded, the row first drops the revoked schemas, on its own connection, so a failed grant leaves no schema listed
+  that the user can no longer read. The caller holds the per-row lock."
   [wsd provisioner revoke-schemas grant-schemas input-schemas]
   (let [db        (ws.db/database (:database_id wsd))
         driver    (driver.u/database->driver db)
@@ -233,7 +235,14 @@
                          :schema           (:output_namespace wsd)
                          :database_details (:database_details wsd))]
     (when (seq revoke-schemas)
-      (revoke! provisioner driver db workspace revoke-schemas))
+      (revoke! provisioner driver db workspace revoke-schemas)
+      (when (seq grant-schemas)
+        ;; a fresh autocommit connection: a failed grant rolls back the lock's transaction
+        (binding [t2.connection/*current-connectable* nil]
+          (workspace-database/update-workspace-database! (:id wsd)
+                                                         {:input_schemas (vec (remove (set revoke-schemas)
+                                                                                      (:input_schemas wsd)))
+                                                          :updated_at    (mi/current-timestamp)}))))
     (when (seq grant-schemas)
       (grant! provisioner driver db workspace grant-schemas))
     (workspace-database/update-workspace-database! (:id wsd) {:input_schemas input-schemas

@@ -964,6 +964,14 @@
     (str (if column (str "SELECT(" (quote-field column) ")") "SELECT")
          " ON " (quote-schema database) "." (if table (quote-field table) "*"))))
 
+(defn- views-on-input-tables-error
+  "The 409 for `views`, from [[output-views-on-schemas]]."
+  [views]
+  (ex-info (format (str "Materialized views in the workspace read tables in the schemas to remove, and ClickHouse runs "
+                        "them inside every INSERT into those tables: %s. Drop them, then retry.")
+                   (str/join ", " (map #(str (:view %) " on " (:table %)) views)))
+           {:status-code 409}))
+
 (defmethod driver/revoke-workspace-read-access! :clickhouse
   [driver database workspace schemas]
   (let [user        (-> workspace :database_details :user)
@@ -975,11 +983,7 @@
        ;; once the definer of such a view cannot read its table, every INSERT into the table fails with ACCESS_DENIED
        ;; (seen on 26.10), so refuse before revoking anything
        (when-let [views (seq (output-views-on-schemas {:connection conn} (:schema workspace) schemas))]
-         (throw (ex-info (format (str "Materialized views in the workspace read tables in the schemas to remove, and "
-                                      "ClickHouse runs them inside every INSERT into those tables: %s. Drop them, then "
-                                      "retry.")
-                                 (str/join ", " (map #(str (:view %) " on " (:table %)) views)))
-                         {:status-code 409})))
+         (throw (views-on-input-tables-error views)))
        ;; REVOKE of a privilege the user does not hold, or on a database that does not exist, succeeds
        (with-open [stmt (.createStatement conn)]
          (doseq [schema schemas]
@@ -987,7 +991,13 @@
          (try
            (.executeBatch ^Statement stmt)
            (catch Throwable t
-             (throw (driver.u/batch-exception t)))))
+             (throw (driver.u/batch-exception t))))
+         ;; the workspace user may have made such a view between the check and the REVOKE: grant back at once, so
+         ;; INSERTs into its table work again, and refuse
+         (when-let [views (seq (output-views-on-schemas {:connection conn} (:schema workspace) schemas))]
+           (doseq [schema schemas]
+             (.execute ^Statement stmt (format "GRANT SELECT ON %s.* TO %s" (quote-schema schema) quoted-user)))
+           (throw (views-on-input-tables-error views))))
        ;; a grant that survived its REVOKE throws rather than report a schema removed that the user can still read
        (when-let [left (seq (select-grants-in {:connection conn} user schemas))]
          (throw (ex-info (format "Workspace user %s keeps grants this login could not revoke: %s. Revoke them, then retry."

@@ -788,8 +788,9 @@
   added schema without synced tables, a removed schema the workspace does not read and that has no synced tables, a
   removed schema that is the workspace's output schema, or a change that leaves no schema on a driver with schemas.
   Schema names reach the warehouse only when they come from the stored list or from synced tables. 409 unless the
-  database is `:provisioned`: see [[check-provisioned-workspace-database]]. A failed revoke or grant records nothing.
-  Revoking runs first, so a failed grant never leaves a removed schema readable."
+  database is `:provisioned`: see [[check-provisioned-workspace-database]]. Revoking runs first, so a failed grant
+  never leaves a removed schema readable. A failed revoke records nothing; a failed grant after it records only the
+  removes: see [[provisioning/change-input-schemas!]]."
   [workspace-id {database-id :database_id, adds :add, removes :remove}]
   (assert-workspace-exists workspace-id)
   (let [;; checked before the lock too, so a request does not wait out the lock of a running create
