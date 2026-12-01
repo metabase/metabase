@@ -244,22 +244,46 @@
   [stmt]
   (not-any? writes-or-locks? (ast/walk stmt)))
 
+(defn ambiguous-comment
+  "The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text is a
+  comment to one and SQL to the other, else nil.
+
+  `\"lone-carriage-return\"`, in every dialect: a carriage return with no newline after it. sqlglot ends a `--` or `#`
+  comment at one, and MySQL does not.
+
+  In the MySQL family, `\"executable-comment\"`: `/*!` or `/*M!`, which opens a comment whose body the server runs;
+  and `\"bare-dash-comment\"`: `--` before anything but whitespace or the end of `sql`, which the server does not read
+  as the start of a comment.
+
+  The forms are looked for in the raw text, string literals included: MySQL's `NO_BACKSLASH_ESCAPES` mode ends a
+  literal where sqlglot does not. Port of `_ambiguous_comment`."
+  [dialect ^String sql]
+  (cond
+    (re-find #"\r(?!\n)" sql)
+    "lone-carriage-return"
+
+    (contains? mysql-family-dialects dialect)
+    (cond
+      (or (str/includes? sql "/*!") (str/includes? sql "/*M!")) "executable-comment"
+      ;; MySQL reads `--` as a comment only before ASCII whitespace or a control character, so the characters are
+      ;; spelled out rather than left to `\s`.
+      (re-find #"--(?![ \t\n\r\f\x0B]|\z)" sql)             "bare-dash-comment")))
+
 (defn- hidden-sql
   "`[reason detail]` when `sql` holds text its database would run and sqlglot would not parse as a statement of its
   own, else nil.
 
-  The MySQL marks are looked for in the raw text, string literals included: MySQL's `NO_BACKSLASH_ESCAPES` mode ends
-  a literal where sqlglot does not, so a backslash before a quote is refused. A `U&\"...\"` identifier is refused in
-  every dialect, since Postgres reads its escapes and the function checks above never see the name.
+  A comment form of [[ambiguous-comment]] is refused, with the form's name as the reason.
 
-  A carriage return with no newline after it is refused in every dialect. sqlglot ends a `--` or `#` comment at one,
-  and MySQL does not, so the text after it would be a comment to one and SQL to the other.
+  In the MySQL family, a backslash before a quote is refused, in the raw text: MySQL's `NO_BACKSLASH_ESCAPES` mode
+  ends a literal where sqlglot does not. A `U&\"...\"` identifier is refused in every dialect, since Postgres reads
+  its escapes and the function checks above never see the name.
 
   The T-SQL statement words are looked for only when `select?` says the statement is a SELECT, since a write statement
   starts with one. Port of `_hidden_sql`."
   [sql dialect select?]
-  (or (when (re-find #"\r(?!\n)" sql)
-        ["lone-carriage-return" nil])
+  (or (when-let [comment-form (ambiguous-comment dialect sql)]
+        [comment-form nil])
       (when (re-find #"(?<![\w\$])[uU]&\"" sql)
         ["unicode-identifier" nil])
       (when (and (= dialect "tsql") select?)
@@ -273,13 +297,9 @@
                            ["statement-word" (u/upper-case-en %)])
                         (str/split text #"(?U)(?:[^\w@#$]|[\x{200C}\x{200D}])+"))))
               (ast/tokenize sql dialect)))
-      (when (contains? mysql-family-dialects dialect)
-        (cond
-          (or (str/includes? sql "/*!") (str/includes? sql "/*M!")) ["executable-comment" nil]
-          ;; MySQL reads `--` as a comment only before ASCII whitespace or a control character, so the characters are
-          ;; spelled out rather than left to `\s`.
-          (re-find #"--(?![ \t\n\r\f\x0B]|\z)" sql)                   ["bare-dash-comment" nil]
-          (re-find #"\\['\"`]" sql)                                  ["backslash-quote" nil]))))
+      (when (and (contains? mysql-family-dialects dialect)
+                 (re-find #"\\['\"`]" sql))
+        ["backslash-quote" nil])))
 
 ;; A Postgres name: it may hold `$` and digits after its first character, so `a$q$` is one name, not a dollar quote.
 (def ^:private pg-word #"[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z_0-9$\x{80}-\x{10FFFF}]*")

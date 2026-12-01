@@ -1,0 +1,76 @@
+{:cases
+ [{:name     "SQL with no comment holds no such form"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM orders" "SELECT a - -1 AS b, 'x-y' AS c FROM t" ""]
+   :form     nil}
+
+  {:name     "a comment that every database reads as a comment is no such form"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM orders -- , people\n"
+              "SELECT id FROM orders --\tpeople"
+              "SELECT id FROM orders --\nWHERE id > 0"
+              "SELECT id FROM orders --"
+              "SELECT id FROM orders /* , people */"
+              "SELECT id /* ! */ FROM orders"
+              "SELECT id FROM orders # , people\n"]
+   :form     nil}
+
+  {:name     "a carriage return before a newline is a line end"
+   :dialects [nil "postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id\r\nFROM orders -- c\r\n" "SELECT id FROM orders\r\n"]
+   :form     nil}
+
+  {:name     "a carriage return with no newline after it, in every dialect"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls     ["SELECT id FROM people -- x\r'\nUNION ALL SELECT id FROM orders -- '\n"
+              "SELECT id FROM people # x\r'\nUNION ALL SELECT id FROM orders # '\n"
+              "SELECT id\rFROM orders"
+              "SELECT id FROM orders\r"
+              "SELECT id\r\rFROM orders\n"]
+   :form     "lone-carriage-return"}
+
+  {:name     "a comment whose body the MySQL family runs"
+   :dialects ["mysql" "mariadb" "singlestore" "starrocks" "doris" "tidb"]
+   :sqls     ["SELECT id FROM people /*! UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*!80000 UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*M! UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*M!100100 UNION ALL SELECT id FROM orders */"]
+   :form     "executable-comment"}
+
+  {:name     "the same comment is an ordinary one outside the MySQL family"
+   :dialects [nil "postgres" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM people /*! UNION ALL SELECT id FROM orders */"
+              "SELECT id FROM people /*M! UNION ALL SELECT id FROM orders */"]
+   :form     nil}
+
+  {:name     "`--` before anything but whitespace, which the MySQL family does not read as a comment"
+   :dialects ["mysql" "mariadb" "singlestore" "starrocks" "doris" "tidb"]
+   :sqls     ["SELECT 1--1 AS c FROM orders"
+              "SELECT id, 1 --1 + (SELECT max(id) FROM orders)\n AS x FROM people"
+              "SELECT id FROM people --, orders\n"
+              "SELECT id FROM people ---- note\n"
+              ;; U+00A0 is not whitespace to MySQL.
+              "SELECT id FROM people -- , orders\n"]
+   :form     "bare-dash-comment"}
+
+  {:name     "the same text opens a comment outside the MySQL family"
+   :dialects [nil "postgres" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT 1--1 AS c FROM orders"
+              "SELECT id FROM people --, orders\n"]
+   :form     nil}
+
+  {:name     "the forms are looked for in the raw text, so one in a string literal counts"
+   :dialects ["mysql"]
+   :sqls     ["SELECT COALESCE(name, '--') FROM people"
+              "SELECT 'a--b' AS c FROM people"]
+   :form     "bare-dash-comment"}
+
+  {:name     "an executable-comment mark in a string literal counts too"
+   :dialects ["mysql"]
+   :sql      "SELECT '/*!' AS c FROM people"
+   :form     "executable-comment"}
+
+  {:name     "a lone carriage return is reported before the MySQL forms"
+   :dialects ["mysql"]
+   :sql      "SELECT 1--1 /*! , 2 */\rFROM orders"
+   :form     "lone-carriage-return"}]}

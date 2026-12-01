@@ -3,6 +3,7 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.lib.core :as lib]
@@ -404,3 +405,171 @@
                                                                 :expectations every-output-row}))]
                         (check-revert-of-inputs :lucky "segment-test" :model/SegmentTest test-id
                                                 (str "ee/segment-test/" test-id) old-inputs new-inputs)))))))))))))
+
+;;; ------------------------------------ A change of subject to another database ------------------------------------
+
+(defn- check-change-of-subject
+  "Asserts, for the tests of `model` at `path`, which revert as `entity`, name their subject under `subject-key` and
+  are created by `create!` from a subject's id: `user`, who may run native queries on the Database of the subject
+  `on-a` and not on the Database of the subject `on-b`, may edit the inputs of a test of `on-a`, and is refused an edit
+  of the inputs of a test of `on-b`, a change of a test's subject from `on-a` to `on-b`, and a revert that makes that
+  change; an admin makes both changes."
+  [user {:keys [entity model path subject-key create!]} on-a on-b]
+  (let [test-a  (create! on-a)
+        test-b  (create! on-b)
+        inputs  [(venues-input "SELECT 2 AS id, 'two' AS name, 2 AS price")]
+        subject #(t2/select-one-fn subject-key model :id %)
+        put!    (fn [who status test-id body]
+                  (mt/user-http-request who :put status (str path test-id) body))
+        revert! (fn [who status test-id revision]
+                  (mt/user-http-request who :post status "revision/revert"
+                                        {:entity entity :id test-id :revision_id (:id revision)}))]
+    (testing "control: the user edits the inputs of the test whose subject is on A"
+      (put! user 200 test-a {:inputs inputs}))
+    (testing "control: the user's edit of the inputs of the test whose subject is on B is refused"
+      (put! user 403 test-b {:inputs inputs}))
+    (testing "the user's change of the subject to the one on B is refused, and the subject stays"
+      (put! user 403 test-a {subject-key on-b})
+      (is (= on-a (subject test-a))))
+    (testing "control: an admin makes the same change"
+      (put! :crowberto 200 test-a {subject-key on-b})
+      (is (= on-b (subject test-a))))
+    (testing "a revert of a test that an admin moved to A, to its first revision, on B"
+      (put! :crowberto 200 test-b {subject-key on-a})
+      (let [creation (last (revisions/revisions model test-b))]
+        (testing "premise: the first revision has the subject on B, and the test now has the one on A"
+          (is (= on-b (get-in creation [:object subject-key])))
+          (is (= on-a (subject test-b))))
+        (testing "is refused for the user, and the subject stays"
+          (revert! user 403 test-b creation)
+          (is (= on-a (subject test-b))))
+        (testing "control: an admin reverts it"
+          (revert! :crowberto 200 test-b creation)
+          (is (= on-b (subject test-b))))))))
+
+(defn- native-query-status
+  "The status of `user`'s native query on the Database `db-id`."
+  [user db-id]
+  (:status (mt/user-http-request-full-response user :post "dataset"
+                                               {:database db-id :type "native" :native {:query "SELECT 1"}})))
+
+(deftest a-change-of-subject-to-another-database-needs-native-queries-there-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-data-analyst-role! (mt/user->id :lucky)
+          (perms.tu/with-no-data-perms-for-all-users!
+            (mt/with-temp [:model/Collection {coll-id :id} {}]
+              (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+              (let [db-a        (mt/id)
+                    card-a      (venues-card coll-id)
+                    segment-a   (data-testing.test-util/segment-on (mt/id :venues) "Venues on A")
+                    transform-a (data-testing.test-util/id-transform :venues)
+                    inputs      [(venues-input "SELECT 1 AS id, 'one' AS name, 1 AS price")]
+                    create!     (fn [path subject-key expectations]
+                                  (fn [subject-id]
+                                    (:id (mt/user-http-request :crowberto :post 200 path
+                                                               {subject-key   subject-id
+                                                                :name         "Admin's test"
+                                                                :inputs       inputs
+                                                                :expectations expectations}))))]
+                (mt/with-db-perms-for-group! (perms-group/all-users) db-a {:perms/view-data      :unrestricted
+                                                                           :perms/create-queries :query-builder-and-native
+                                                                           :perms/transforms     :yes}
+                  ;; Database B is a second Database with the tables of A.
+                  (mt/with-temp-copy-of-db
+                    (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                                  :perms/create-queries :query-builder
+                                                                                  :perms/transforms     :no}
+                      (mt/with-temp [:model/Card      {card-a-id :id}      card-a
+                                     :model/Card      {card-b-id :id}      (venues-card coll-id)
+                                     :model/Segment   {segment-a-id :id}   segment-a
+                                     :model/Segment   {segment-b-id :id}   (data-testing.test-util/segment-on
+                                                                            (mt/id :venues) "Venues on B")
+                                     :model/Transform {transform-a-id :id} transform-a
+                                     :model/Transform {transform-b-id :id} (data-testing.test-util/id-transform :venues)]
+                        (mt/with-model-cleanup [:model/CardTest :model/SegmentTest :model/TransformTest]
+                          (testing "premise: the user may run native queries on A and not on B"
+                            (is (= 202 (native-query-status :lucky db-a)))
+                            (is (= 403 (native-query-status :lucky (mt/id)))))
+                          (testing "a card test"
+                            (check-change-of-subject
+                             :lucky
+                             {:entity      "card-test"
+                              :model       :model/CardTest
+                              :path        "ee/card-test/"
+                              :subject-key :card_id
+                              :create!     (create! "ee/card-test" :card_id every-output-row)}
+                             card-a-id card-b-id))
+                          (testing "a segment test"
+                            (check-change-of-subject
+                             :lucky
+                             {:entity      "segment-test"
+                              :model       :model/SegmentTest
+                              :path        "ee/segment-test/"
+                              :subject-key :segment_id
+                              :create!     (create! "ee/segment-test" :segment_id every-output-row)}
+                             segment-a-id segment-b-id))
+                          (testing "a transform test"
+                            (check-change-of-subject
+                             :lucky
+                             {:entity      "transform-test"
+                              :model       :model/TransformTest
+                              :path        "ee/transform-test/"
+                              :subject-key :transform_id
+                              :create!     (create! "ee/transform-test" :transform_id
+                                                    [{:type :empty
+                                                      :name "no rows"
+                                                      :sql  "SELECT * FROM public.venues_summary WHERE id < 0"}])}
+                             transform-a-id transform-b-id)))))))))))))))
+
+(deftest a-change-of-subject-of-a-writing-test-to-another-database-needs-native-queries-there-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (perms.tu/with-no-data-perms-for-all-users!
+          (mt/with-temp [:model/Collection {coll-id :id} {}]
+            (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+            (let [db-a         (mt/id)
+                  card-a       (venues-card coll-id)
+                  reads-venues [{:type :empty :name "no rows" :sql (str "SELECT * FROM " (qualified :venues) " WHERE id < 0")}]
+                  create!      (fn [card-id]
+                                 (create-card-test! card-id [(venues-input "SELECT 1 AS id, 'one' AS name, 1 AS price")]
+                                                    reads-venues))
+                  update       (str "UPDATE " (qualified :venues) " SET name = ? WHERE id = ?")]
+              (mt/with-db-perms-for-group! (perms-group/all-users) db-a {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :query-builder-and-native}
+                ;; Database B is a second Database with the tables of A.
+                (mt/with-temp-copy-of-db
+                  (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                                :perms/create-queries :query-builder}
+                    (mt/with-temp [:model/Card {card-a-id :id} card-a
+                                   :model/Card {card-b-id :id} (venues-card coll-id)]
+                      (mt/with-model-cleanup [:model/CardTest]
+                        ;; Each card's plan is a write on the card's own Database, in place of its query.
+                        (with-redefs [data-testing.subject/subject-plan
+                                      (fn [_subject-type card _definition]
+                                        {:database (data-testing.subject/testable-database (:database_id card))
+                                         :compiled {:query update :params ["renamed" 1]}
+                                         :native?  true
+                                         :writes?  true})]
+                          (testing "premise: the user may run native queries on A and not on B"
+                            (is (= 202 (native-query-status :rasta db-a)))
+                            (is (= 403 (native-query-status :rasta (mt/id)))))
+                          (testing "premise: the subject of a test of either card writes, so the test has no output to compare"
+                            (doseq [card-id [card-a-id card-b-id]]
+                              (is (=? {:error-code "card-test.no-output"}
+                                      (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" (create! card-id))
+                                                            {:expectations [{:type    :equals
+                                                                             :name    "venue 1"
+                                                                             :format  :rows
+                                                                             :columns [{:name "id" :cast_type "INTEGER"}]
+                                                                             :rows    [{"id" 1}]}]})))))
+                          (check-change-of-subject
+                           :rasta
+                           {:entity      "card-test"
+                            :model       :model/CardTest
+                            :path        "ee/card-test/"
+                            :subject-key :card_id
+                            :create!     create!}
+                           card-a-id card-b-id))))))))))))))
