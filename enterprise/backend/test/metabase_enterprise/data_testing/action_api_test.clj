@@ -156,16 +156,12 @@
                                  (finally
                                    (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)))))))))
 
-(defn- renames-category
-  "SQL for a query action that renames category `id` to `<name> Shop`, its three lines joined by `line-end`."
-  [line-end]
-  (str "UPDATE categories" line-end "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')" line-end "WHERE id = {{id}}"))
-
-(deftest an-action-whose-sql-holds-a-comment-form-the-database-reads-another-way-is-refused-test
+(deftest an-action-test-whose-sql-holds-a-comment-form-the-database-reads-another-way-is-refused-test
   (mt/with-premium-features #{:transforms-testing}
     (testing "control: a test of an action whose lines end with a carriage return and a line feed is saved and runs"
       (do-with-action!
-       nil #(data-testing.test-util/query-action-with-sql (renames-category "\r\n"))
+       nil #(data-testing.test-util/query-action-with-sql
+             (data-testing.test-util/renames-category-sql "categories" "\r\n" ""))
        (fn [action-id]
          (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
            (try
@@ -176,7 +172,8 @@
                (t2/delete! :model/ActionTest :id test-id)))))))
     (testing "a test of an action whose SQL holds a carriage return with no line feed after it"
       (do-with-action!
-       nil #(data-testing.test-util/query-action-with-sql (renames-category "\r"))
+       nil #(data-testing.test-util/query-action-with-sql
+             (data-testing.test-util/renames-category-sql "categories" "\r" ""))
        (fn [action-id]
          (let [refusal {:error-code "action-test.ambiguous-comment"
                         :form       "lone-carriage-return"
@@ -198,6 +195,49 @@
                      (mt/user-http-request :crowberto :post 400 "ee/action-test"
                                            (update-in (body action-id) [:expectations 0 :sql]
                                                       str/replace " WHERE " "\rWHERE ")))))))))
+
+(deftest a-test-of-an-action-whose-sql-is-or-holds-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (let [;; The procedure does not exist: where the statement reaches the database, the run fails there.
+          call    "CALL data_test_no_such_procedure({{id}})"
+          refusal {:error-code "action-test.unreadable-statement"
+                   :statements ["CALL"]
+                   :message    #"The query under test holds statement\(s\) that the test cannot read: CALL\. The test cannot find the tables that such a statement names.*"}
+          check!  (fn [sql test-body]
+                    (do-with-action!
+                     nil #(data-testing.test-util/query-action-with-sql sql)
+                     (fn [action-id]
+                       (testing "is refused when it is saved"
+                         (is (=? refusal (mt/user-http-request :crowberto :post 400 "ee/action-test" (test-body action-id))))
+                         (is (not (t2/exists? :model/ActionTest :action_id action-id))))
+                       ;; The API refuses to save such a test; an import can store one, and the action can change
+                       ;; after the save.
+                       (testing "is refused when it is run"
+                         (mt/with-temp [:model/ActionTest {test-id :id} (test-body action-id)]
+                           (is (=? refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run"))))
+                           (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id))))))))]
+      (testing "control: a test of an action whose SQL is two UPDATE statements is saved and runs"
+        (do-with-action!
+         nil #(data-testing.test-util/query-action-with-sql
+               (str (data-testing.test-util/renames-category-sql "categories" "\n" "") ";\n"
+                    "UPDATE categories SET name = 'Food' WHERE id = 2"))
+         (fn [action-id]
+           (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
+             (try
+               (is (=? {:status "passed"}
+                       (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" test-id "/run"))))
+               (finally
+                 (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)
+                 (t2/delete! :model/ActionTest :id test-id)))))))
+      (testing "a test with no inputs, of an action whose SQL is a statement the parser keeps as text"
+        (check! call (fn [action-id]
+                       {:action_id    action-id
+                        :name         "My test"
+                        :parameters   {"id" 1}
+                        :inputs       []
+                        :expectations [{:type "empty" :name "nothing" :sql "SELECT 1 AS x WHERE 1 = 0"}]})))
+      (testing "a test of an action whose SQL holds such a statement after an UPDATE"
+        (check! (str (data-testing.test-util/renames-category-sql "categories" "\n" "") ";\n" call) body)))))
 
 (deftest an-expectation-of-an-action-test-reads-only-the-tables-the-test-stands-in-for-test
   (mt/with-premium-features #{:transforms-testing}
@@ -239,12 +279,8 @@
   "The default query action, with its SQL naming the categories table with its schema: the workspace remapping rewrites
   only a name written with its schema."
   []
-  {:dataset_query {:database (mt/id)
-                   :type     :native
-                   :native   {:query         (format "UPDATE %s\nSET name = concat([[{{name}}, ' ',]] 'Sh', 'op')\nWHERE id = {{id}}"
-                                                     (data-testing.test-util/qualified :categories))
-                              :template-tags {"id"   {:name "id" :display-name "ID" :type :number :required true}
-                                              "name" {:name "name" :display-name "Name" :type :text :required false}}}}})
+  (data-testing.test-util/query-action-with-sql
+   (data-testing.test-util/renames-category-sql (data-testing.test-util/qualified :categories) "\n" "")))
 
 (deftest ^:synchronized action-tests-run-on-a-workspace-instance-test
   (testing "On a workspace instance, which refuses to run an action, an action test runs on the same terms as anywhere else"
@@ -351,18 +387,15 @@
   "The default query action, with its SQL also reading the card `card-id` through a card tag."
   [card-id]
   (let [tag (str "#" card-id "-categories")]
-    {:dataset_query {:database (mt/id)
-                     :type     :native
-                     :native   {:query         (str "UPDATE categories\n"
-                                                    "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')\n"
-                                                    "WHERE id = {{id}} AND id IN (SELECT id FROM {{" tag "}} h)")
-                                :template-tags {"id"   {:name "id" :display-name "ID" :type :number :required true}
-                                                "name" {:name "name" :display-name "Name" :type :text :required false}
-                                                tag    {:name         tag
-                                                        :display-name tag
-                                                        :type         :card
-                                                        :id           (str (random-uuid))
-                                                        :card-id      card-id}}}}}))
+    (assoc-in (data-testing.test-util/query-action-with-sql
+               (data-testing.test-util/renames-category-sql
+                "categories" "\n" (str " AND id IN (SELECT id FROM {{" tag "}} h)")))
+              [:dataset_query :native :template-tags tag]
+              {:name         tag
+               :display-name tag
+               :type         :card
+               :id           (str (random-uuid))
+               :card-id      card-id})))
 
 (deftest runs-of-an-action-including-an-unreadable-card-are-refused-test
   (mt/with-temp [:model/Collection {hidden-coll-id :id} {}]

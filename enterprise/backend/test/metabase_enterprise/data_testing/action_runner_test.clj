@@ -84,44 +84,48 @@
           (mt/with-actions-disabled
             (is (= ::data-testing.errors/actions-disabled (refusal! query-action {"id" 1 "name" "Wood"})))))))))
 
+(defn- run-refusal-of-sql!
+  "The refusal of a run of a test of an action whose SQL is `sql`, with the entries of its data under `data-keys`, or
+  nil when it runs."
+  [sql & data-keys]
+  (mt/with-actions [_                   {:type          :model
+                                         :dataset_query (data-testing.test-util/table-query :categories)}
+                    {:keys [action-id]} (data-testing.test-util/query-action-with-sql sql)]
+    (apply data-testing.test-util/refusal
+           #(run-action-test! action-id {"id" 1 "name" "Wood"}
+                              [(data-testing.test-util/categories-named "Wood Shop" "Food")])
+           data-keys)))
+
+;; The comment rule's cases are in the write-runner test. This is the run of an action under the rule on each driver:
+;; the action API tests run on Postgres only.
 (deftest action-sql-with-a-comment-form-the-database-reads-another-way-is-refused-test
   (mt/test-drivers (drivers)
     (mt/with-actions-test-data-and-actions-enabled
-      (let [renames (fn [line-end tail]
-                      (str "UPDATE categories" line-end "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')" line-end
-                           "WHERE id = {{id}}" tail))
-            refused (fn [sql]
-                      (mt/with-actions [_                   {:type          :model
-                                                             :dataset_query (data-testing.test-util/table-query :categories)}
-                                        {:keys [action-id]} (data-testing.test-util/query-action-with-sql sql)]
-                        (data-testing.test-util/refusal
-                         #(run-action-test! action-id {"id" 1 "name" "Wood"}
-                                            [(data-testing.test-util/categories-named "Wood Shop" "Food")])
-                         :form)))]
+      (let [refused #(run-refusal-of-sql! (data-testing.test-util/renames-category-sql "categories" %1 %2) :form)]
         (testing "control: an action whose lines end with a carriage return and a line feed runs"
-          (is (nil? (refused (renames "\r\n" "")))))
+          (is (nil? (refused "\r\n" ""))))
         (testing "an action whose SQL holds a carriage return with no line feed after it is refused as the query under test"
           (is (=? {:error-type ::data-testing.errors/ambiguous-comment
                    :form       "lone-carriage-return"
                    :message    #"The SQL of the query under test holds a carriage return .* which tables the SQL names\. .*"}
-                  (refused (renames "\r" "")))))
+                  (refused "\r" ""))))
         (testing "an action whose SQL holds such a carriage return inside a string literal runs"
-          (is (nil? (refused (renames "\n" " AND name <> 'a\rb'")))))
+          (is (nil? (refused "\n" " AND name <> 'a\rb'"))))
         (when (= :mysql driver/*driver*)
-          (testing "an action whose SQL holds `--` with no space after it or `/*!` inside a string literal runs"
-            (is (nil? (refused (renames "\n" " AND name <> '--x' AND name <> '/*! OR id = 2 */'")))))
-          (testing "control: after a string literal that holds an escaped quote, `--` with no space after it is refused"
-            (is (=? {:error-type ::data-testing.errors/ambiguous-comment :form "bare-dash-comment"}
-                    (refused (renames "\n" " AND name <> 'it\\'s' --1\n")))))
-          (testing "control: a comment that MySQL reads as a comment too is not refused"
-            (is (nil? (refused (renames "\n" " /* OR id = 2 */"))))
-            (is (nil? (refused (renames "\n" " -- OR id = 2\n")))))
           (testing "the body of a `/*! ... */` comment, which MySQL runs"
             (is (=? {:error-type ::data-testing.errors/ambiguous-comment :form "executable-comment"}
-                    (refused (renames "\n" " /*! OR id = 2 */")))))
-          (testing "text after `--` with no space, which MySQL runs"
-            (is (=? {:error-type ::data-testing.errors/ambiguous-comment :form "bare-dash-comment"}
-                    (refused (renames "\n" " --1\n"))))))))))
+                    (refused "\n" " /*! OR id = 2 */")))))))))
+
+(deftest action-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-drivers (drivers)
+    (mt/with-actions-test-data-and-actions-enabled
+      (testing "control: an action whose SQL is an UPDATE runs"
+        (is (nil? (run-refusal-of-sql! (data-testing.test-util/renames-category-sql "categories" "\n" "")))))
+      (testing "an action whose SQL is a CALL is refused for the statement, though the test has an input it does not read"
+        ;; The procedure does not exist: where the statement reaches the database, the run fails there.
+        (is (=? {:error-type ::data-testing.errors/unreadable-statement
+                 :statements ["CALL"]}
+                (run-refusal-of-sql! "CALL data_test_no_such_procedure({{id}}[[, {{name}}]])" :statements)))))))
 
 (defn- categories-input-with
   "The categories input with only the columns named `column-names`, its format a keyword as a decoded test has it."

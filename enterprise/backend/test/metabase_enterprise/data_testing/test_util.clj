@@ -195,6 +195,14 @@
                       " OR id NOT IN (1, 2)")
                  (qualified :categories) name-1 name-2)})
 
+(defn renames-category-sql
+  "SQL for a query action that renames category `id` to `<name> Shop` in `table`: three lines joined by `line-end`,
+  then `tail`."
+  [table line-end tail]
+  (str "UPDATE " table line-end
+       "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')" line-end
+       "WHERE id = {{id}}" tail))
+
 (defn query-action-with-sql
   "What makes the default query action of the actions test helpers run `sql`, which holds its `id` and `name` tags."
   [sql]
