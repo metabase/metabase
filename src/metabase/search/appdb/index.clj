@@ -590,7 +590,7 @@
     (let [table-name (gen-table-name "_temp")
           version    (str (string/random-string 8) "-temp")]
       (binding [*mocking-tables* true]
-        ;; test support: the temporary table is the active index only for this thread and those it starts
+        ;; test support: only this thread, and threads that inherit its bindings, see the temporary table as the index
         #_{:clj-kondo/ignore [:discouraged-var]}
         (mc/binding [indexes-component {:active table-name}]
           (try
