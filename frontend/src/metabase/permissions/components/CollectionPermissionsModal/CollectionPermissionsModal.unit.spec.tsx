@@ -7,10 +7,12 @@ import {
   setupGroupsEndpoint,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { mockGetBoundingClientRect } from "__support__/utils";
 import type {
   Collection,
   CollectionNamespace,
   CollectionPermissionsGraph,
+  Group,
 } from "metabase-types/api";
 import {
   createMockCollection,
@@ -37,6 +39,7 @@ interface SetupOpts {
   namespace: CollectionNamespace;
   collections?: Collection[];
   groups?: CollectionPermissionsGraph["groups"];
+  extraGroups?: Omit<Group, "members">[];
   slug?: string;
 }
 
@@ -47,9 +50,10 @@ function setup({
     [ALL_USERS_GROUP.id]: { root: "read" },
     [ADMIN_GROUP.id]: { root: "write" },
   },
+  extraGroups = [],
   slug = "root",
 }: SetupOpts) {
-  setupGroupsEndpoint([ALL_USERS_GROUP, ADMIN_GROUP]);
+  setupGroupsEndpoint([ALL_USERS_GROUP, ADMIN_GROUP, ...extraGroups]);
   setupCollectionsEndpoints({
     collections: [
       createMockCollection({
@@ -158,6 +162,24 @@ describe("CollectionPermissionsModal", () => {
       namespace: "snippets",
       revision: 1,
       groups: { [ALL_USERS_GROUP.id]: { root: "write", [FOLDER_ID]: "none" } },
+    });
+  });
+
+  describe("with more than 100 groups", () => {
+    mockGetBoundingClientRect();
+
+    it("should list the groups", async () => {
+      const extraGroups = Array.from({ length: 100 }, (_, index) =>
+        createMockGroup({ id: index + 3, name: `Group ${index + 1}` }),
+      );
+      setup({ namespace: "snippets", extraGroups });
+
+      const dialog = await screen.findByRole("dialog");
+      expect(
+        await within(dialog).findByRole("row", {
+          name: "Administrators permissions",
+        }),
+      ).toBeInTheDocument();
     });
   });
 });
