@@ -64,11 +64,6 @@ export function makeDistortionCallback(
   // Captured before the membrane is built, while the ancestors are reachable.
   const realm = targetWindow as unknown as Window;
 
-  // A same-origin child frame — e.g. the transient clone iframe html2canvas creates during an export — has a realm
-  // with its own ungated `fetch`. Its window collapses to THIS gated realm whichever way it reaches the guest: the
-  // `contentWindow` getter, indexed access on a window (`window.parent[0]`), or `MessageEvent.source`. Its document
-  // (`contentDocument`, `getSVGDocument()`) reads as null, because any function of another realm hands out that
-  // realm's `Function`.
   const descriptorOf = (target: object, key: string) => {
     let current: object | null = target;
 
@@ -158,7 +153,6 @@ export function makeDistortionCallback(
     throw new Error(`[data-app ${label}] blocked API call: export grant`);
   };
 
-  // A window is its own `window`, cross-origin windows included.
   const isOtherWindow = (value: object) => {
     if (value === realm) {
       return false;
@@ -178,7 +172,6 @@ export function makeDistortionCallback(
       return createElementDistortion;
     }
 
-    // The dev preview hands it to the SDK bundle through the provider props store, which app code can read.
     if (value === hostRealmElementGuard.withIframeGrant) {
       return blockedExportGrant;
     }

@@ -69,11 +69,6 @@ function isDataAppFactory(value: unknown): value is DataAppFactory {
   return typeof value === "function";
 }
 
-/**
- * SDK exports an app can't use: data apps have no dashboards or Metabot, and their endpoints refuse a data app's
- * requests (see `metabase.api-scope.data-app`). The app gets a stand-in that throws when rendered or called, so it
- * fails with a message that says why instead of a 403.
- */
 const SDK_EXPORTS_UNAVAILABLE_IN_DATA_APPS = [
   "StaticDashboard",
   "InteractiveDashboard",
@@ -180,9 +175,6 @@ export async function createDataAppSandbox({
   // document may create another realm, whichever React renders it.
   hostRealmElementGuard.install(targetWindow);
 
-  // Let an export (chart PNG, data-app PDF) create html2canvas's transient clone
-  // <iframe> despite the guard above. The distortion collapses every child frame's
-  // window to the gated realm, so the guest can't reach that iframe's realm.
   setChartExportIframeGrant(hostRealmElementGuard.withIframeGrant);
 
   return {

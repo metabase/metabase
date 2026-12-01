@@ -11,7 +11,6 @@ import {
   saveElementPdf,
 } from "./save-dashboard-pdf";
 
-// What the export asks jsPDF to do, in order: jsPDF can't build a file from jsdom's canvases.
 const mockPdfCalls: unknown[][] = [];
 
 jest.mock("jspdf", () => ({
@@ -49,7 +48,6 @@ jest.mock("html2canvas-pro", () => ({ __esModule: true, default: jest.fn() }));
 const GRID_WIDTH = 800;
 const GRID_HEIGHT = 3000;
 
-// The second card is a table whose rows may end a page.
 const CARDS = [
   { top: 0, bottom: 900 },
   { top: 900, bottom: 1800, rowBottom: 1350 },
@@ -76,7 +74,6 @@ const createCard = ({ top, bottom, rowBottom }: (typeof CARDS)[number]) => {
   return card;
 };
 
-// An image of the size html2canvas makes: the requested size at its render scale.
 const mockHtml2canvas = () =>
   jest.mocked(html2canvas).mockImplementation(async (_element, options) => {
     const scale = options?.scale ?? 1;
@@ -86,7 +83,6 @@ const mockHtml2canvas = () =>
     return image;
   });
 
-// Each page's slice of the html2canvas image, as [x, y, width, height] in the image's pixels.
 const getPageSliceRects = () =>
   jest
     .mocked(CanvasRenderingContext2D.prototype.drawImage)
@@ -145,7 +141,6 @@ const setup = async ({ includeBranding }: SetupOpts) => {
     grid,
     canvasElement,
     canvasOptions: otherCanvasOptions,
-    // Where each page's slice starts and how tall it is, from the image html2canvas made.
     pageSlices: drawImage.mock.calls.map(([, , sourceY, , sourceHeight]) => [
       sourceY,
       sourceHeight,
@@ -154,7 +149,6 @@ const setup = async ({ includeBranding }: SetupOpts) => {
   };
 };
 
-// jsdom has no `document.fonts`.
 const fontsLoaded = defer<FontFaceSet>();
 fontsLoaded.resolve();
 
@@ -191,7 +185,6 @@ const setupElement = ({
     .mockReturnValue(rect(0, GRID_HEIGHT));
   element.append(...CARDS.map(createCard));
 
-  // Chrome computes a top padding for every element, jsdom only for one that a rule gives it.
   const stylesheet = document.createElement("style");
   stylesheet.textContent = ".report { padding: 16px; }";
 
@@ -214,8 +207,6 @@ afterEach(() => {
 });
 
 describe("saveDashboardPdf", () => {
-  // jsdom gives the header and the parameters no height, so above the cards there are only their 12px margins, plus
-  // 52px of branding when it's included.
   it("cuts the dashboard into pages between its cards, below the header, the parameters and the branding", async () => {
     const { grid, canvasElement, canvasOptions, pageSlices, pdfCalls } =
       await setup({ includeBranding: true });
@@ -304,7 +295,6 @@ describe("saveElementPdf", () => {
     "leaves the element's style attribute as it was, with $name",
     async ({ style }) => {
       const { element } = setupElement({ style });
-      // Without its children: equal nodes have equal attributes, and a missing attribute differs from an empty one.
       const elementBefore = element.cloneNode(false);
 
       await exportElement(element);

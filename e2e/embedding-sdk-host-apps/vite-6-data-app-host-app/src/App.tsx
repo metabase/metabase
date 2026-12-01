@@ -56,7 +56,6 @@ export default function App() {
     <div data-testid="dev-app-content" style={{ padding: 24 }}>
       <h1 style={{ margin: "0 0 16px" }}>Vite 6 data app</h1>
 
-      {/* Above the question: its table overflows its box and would cover a real click here. */}
       <div ref={reportRef}>
         <h2>Orders report</h2>
         <p>Orders doubled since last year.</p>

@@ -10,7 +10,6 @@ import {
 
 import { exportToPdf } from "./export-to-pdf";
 
-// html2canvas and jsPDF don't run in jsdom; the PDF itself is covered by the data-app e2e.
 jest.mock("metabase/visualizations/lib/save-dashboard-pdf", () => ({
   saveElementPdf: jest.fn(),
 }));

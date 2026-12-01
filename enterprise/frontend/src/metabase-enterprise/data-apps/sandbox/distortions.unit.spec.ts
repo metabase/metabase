@@ -159,7 +159,6 @@ describe("makeDistortionCallback", () => {
     }
 
     const callback = makeDistortionCallback("sales", window, []);
-    // On a failed `toBe`, jest pretty-prints the whole jsdom window and never finishes.
     const describeWindow = (value: object) => {
       if (value === window) {
         return "gated window";
@@ -168,7 +167,6 @@ describe("makeDistortionCallback", () => {
       return value === childWindow ? "child frame window" : "other value";
     };
 
-    // `window.parent[0]` hands the membrane the child frame's window itself, not the `contentWindow` getter.
     expect(describeWindow(callback(childWindow))).toBe("gated window");
     childFrame.remove();
   });
@@ -180,7 +178,6 @@ describe("makeDistortionCallback", () => {
         return svgDocument;
       },
     };
-    // jsdom's `HTMLIFrameElement` has no `getSVGDocument`, so the realm supplies one.
     const win: SandboxRealm & { HTMLIFrameElement: { prototype: object } } = {
       ...fakeWindow(),
       HTMLIFrameElement: { prototype: iframePrototype },

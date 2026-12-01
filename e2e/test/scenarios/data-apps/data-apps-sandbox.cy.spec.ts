@@ -86,7 +86,6 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       H.openDataApp(APP_NAME);
       H.dataAppIframe(APP_DISPLAY_NAME).within(() => {
         cy.findByRole("link", { name: "PDF export" }).click();
-        // A real click: exportToPdf runs only right after a person's click.
         cy.findByRole("button", { name: "Save as PDF" }).realClick();
       });
 

@@ -7,10 +7,6 @@ export interface ExportToPdfParams {
   fileName: string;
 }
 
-/**
- * Downloads `element` as a PDF, with pages cut the way a dashboard's are and the same "Made with Metabase" branding
- * as the instance's other exports. Throws unless a person has just clicked, so an app can't download files on its own.
- */
 export const exportToPdf =
   (reduxStore: SdkStore) =>
   async ({ element, fileName }: ExportToPdfParams): Promise<void> => {
@@ -20,7 +16,6 @@ export const exportToPdf =
       );
     }
 
-    // An app can be clicked before the SDK has loaded the instance's settings, which hold the whitelabel feature.
     await reduxStore.dispatch(joinSiteSettingsRequest());
 
     await saveElementPdf({

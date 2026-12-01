@@ -12,7 +12,6 @@ const registerDataAppDevContext = once((appSlug: string) => {
     dataApp: {
       name: appSlug,
       isDev: true,
-      // The SDK bundle is a separate build with its own copy of the export code, which the sandbox's grant doesn't reach.
       exportIframeGrant: hostRealmElementGuard.withIframeGrant,
     },
   });

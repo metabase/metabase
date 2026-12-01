@@ -456,16 +456,11 @@ interface SaveElementPdfProps {
   includeBranding: boolean;
 }
 
-/**
- * Downloads `element` as a PDF with pages cut the way a dashboard's are: `element`'s children are its cards, so a
- * page breaks between them, and inside one only after a table row.
- */
 export const saveElementPdf = async ({
   element,
   fileName,
   includeBranding,
 }: SaveElementPdfProps) => {
-  // html2canvas waits for fonts before it draws, so the element is measured with the fonts it is drawn with.
   await document.fonts.ready;
 
   const imageScale = Math.min(window.devicePixelRatio || 1, 2);
@@ -473,13 +468,8 @@ export const saveElementPdf = async ({
   const size = getBrandingSize(contentWidth + PAGE_PADDING * 2);
   const brandingHeight = includeBranding ? getBrandingConfig(size).h : 0;
   const { paddingTop, position } = getComputedStyle(element);
-  // The branding goes above the content, outside the element's own layout (which may be a grid or a row): extra top
-  // padding makes room for it.
   const exportPaddingTop = `${parseFloat(paddingTop) + brandingHeight}px`;
 
-  // Measured with that padding in place, for the moment it takes to measure: it stops the first child's top margin
-  // from collapsing out of the element, so the content can move down by more than the branding's height.
-  // The whole attribute is restored: writing one longhand back would drop a shorthand with `var()` or `!important`.
   const originalStyle = element.getAttribute("style");
   element.style.paddingTop = exportPaddingTop;
   const cardsBounds = getSortedCardBounds(
@@ -502,8 +492,6 @@ export const saveElementPdf = async ({
     html2canvas(element, {
       height: contentHeight,
       width: contentWidth,
-      // The copy html2canvas lays out has no scrollbar, so without this a scrolling document lays it out wider than
-      // the element and cuts off its right edge.
       windowWidth: element.ownerDocument.documentElement.clientWidth,
       useCORS: true,
       backgroundColor,
@@ -517,7 +505,6 @@ export const saveElementPdf = async ({
           branding.style.position = "absolute";
           branding.style.top = "0";
           branding.style.left = "0";
-          // Its `width: 100%` includes its padding only with `border-box`, which a data app's document doesn't set.
           branding.style.boxSizing = "border-box";
 
           if (position === "static") {
@@ -539,7 +526,6 @@ export const saveElementPdf = async ({
     cardsBounds,
     contentWidth,
     contentHeight,
-    // The cards were measured below the branding already.
     verticalOffset: 0,
     backgroundColor,
     brandingHeight: includeBranding ? brandingHeight : null,
