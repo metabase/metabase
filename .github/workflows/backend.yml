@@ -287,10 +287,10 @@ jobs:
         # first attempt. Otherwise run exactly as before. Quote the file so the
         # whole `[ns/var ...]` vector reaches clojure -X as a single argument.
         #
-        # Hawk exits 0 when every test passed and 1 when some failed. Any other code means the run
-        # stopped before the end (killed by a signal, or crashed), and only the namespaces that
-        # finished have JUnit, so `incomplete` tells the steps below not to read the failures as
-        # the whole result.
+        # Hawk writes `target/junit/mb_hawk_summary.json` once a run has finished and every other
+        # JUnit file is written. A failed run without it stopped before the end (killed by a
+        # signal, or crashed), and only the namespaces that finished have JUnit, so `incomplete`
+        # tells the steps below not to read the failures as the whole result.
         run: |
           rc=0
           BASE="clojure -X:dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
@@ -314,7 +314,7 @@ jobs:
           else
             $BASE :exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }} || rc=$?
           fi
-          if [ "$rc" -gt 1 ]; then
+          if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
             echo "::error::The tests exited with code $rc before finishing. Re-run this job to run the full suite again."
             echo "incomplete=true" >> "$GITHUB_OUTPUT"
           fi

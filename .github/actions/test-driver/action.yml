@@ -168,12 +168,11 @@ runs:
       # still record results. GNU timeout signals the whole process group, so the JVM
       # gets the TERM too.
       #
-      # Hawk exits 0 when every test passed and 1 when some failed. Any other code means the
-      # run stopped before the end: at the deadline (124, or 137 for the KILL that follows
-      # it), killed by a signal (128 + its number), or crashed. Only the namespaces that
-      # finished have JUnit then, so `incomplete` tells the steps below not to read the
-      # failures as the whole result. An uncaught exception also exits 1, and Hawk gives no
-      # other sign that a run finished.
+      # Hawk writes `mb_hawk_summary.json` once a run has finished and every other JUnit file
+      # is written, one per JVM. A failed run without one stopped before the end: at the
+      # deadline (124, or 137 for the KILL that follows it), killed by a signal, or crashed,
+      # perhaps with exit 1. Only the namespaces that finished have JUnit then, so
+      # `incomplete` tells the steps below not to read the failures as the whole result.
       run: |
         run_tests() {
           local rc=0
@@ -189,7 +188,10 @@ runs:
             echo "Tests stop in $((remaining / 60)) minutes if they are still running."
             timeout --signal=TERM --kill-after=60 "$remaining" "$@" || rc=$?
           fi
-          if [ "$rc" -gt 1 ]; then
+          local jvms=1 summaries
+          [ -z "$TEST_RUNNER_INDEX" ] || jvms="$TEST_JVMS_PER_RUNNER"
+          summaries=$(find target/junit -name mb_hawk_summary.json 2>/dev/null | wc -l)
+          if [ "$rc" -ne 0 ] && [ "$summaries" -lt "$jvms" ]; then
             local what="exited with code $rc before finishing" rerun="the full suite again"
             if [ -n "$TEST_DEADLINE_EPOCH" ]; then
               rerun="the tests that have not passed yet"

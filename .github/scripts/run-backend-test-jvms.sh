@@ -79,8 +79,8 @@ STATUS_DIR="$JVM_DIRS_ROOT/status"
 
 # Merge every JVM's results into the workspace the rest of the job reads from.
 #
-# Each partition's junit XML goes into its own subdirectory: `mb_hawk_var_less_errors.xml`
-# has a fixed name, so a flat copy would silently overwrite it. Nesting is safe because
+# Each partition's junit output goes into its own subdirectory: `mb_hawk_errors_outside_tests.xml`
+# and `mb_hawk_summary.json` have fixed names, so a flat copy would silently overwrite them. Nesting is safe because
 # both consumers (dorny/test-reporter and ci-conductor's backend adapter) walk
 # `target/junit` recursively and match on filename suffix.
 #
