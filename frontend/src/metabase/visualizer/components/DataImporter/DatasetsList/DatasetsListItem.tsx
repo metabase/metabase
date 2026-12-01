@@ -70,6 +70,7 @@ export const DatasetsListItem = (props: DatasetsListItemProps) => {
           filled
           size={14}
           ml="xs"
+          {...(selected && { c: "inherit" })}
         />
       </Flex>
     </Button>
