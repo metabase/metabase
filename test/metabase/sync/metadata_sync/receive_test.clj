@@ -616,11 +616,20 @@
                                    :data_layer      "final"
                                    :visibility_type nil
                                    :user_set        ["visibility_type"]
-                                   :fields          []}))]
+                                   :fields          []}
+                                  {:schema   "PUBLIC"
+                                   :name     "made_visible_without_layer"
+                                   :user_set ["visibility_type"]
+                                   :fields   []}))]
         (receive/apply-response! receiver-id answer)
-        (is (= {"bird_sightings" :hidden, "plain" :internal, "made_visible" :final}
+        (is (= {"bird_sightings"             :hidden
+                "plain"                      :internal
+                "made_visible"               :final
+                "made_visible_without_layer" :internal}
                (t2/select-fn->fn :name :data_layer :model/Table :db_id receiver-id)))
-        (is (= {"bird_sightings" [:hidden true], "made_visible" [:final true]}
+        (is (= {"bird_sightings"             [:hidden true]
+                "made_visible"               [:final true]
+                "made_visible_without_layer" [:internal true]}
                (t2/select-fn->fn #(t2/select-one-fn :name :model/Table :id (:table_id %))
                                  (juxt :data_layer :data_layer_set)
                                  :model/TableUserSettings

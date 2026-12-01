@@ -226,6 +226,17 @@
       (is (= {:table :final, :settings [nil false]}
              (layer-of-table-and-settings table-id))))))
 
+(deftest settings-serdes-import-without-data-layer-over-a-user-set-one-test
+  (testing "an export that leaves data_layer unset loads over local settings that set it"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                   :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
+      (let [exported (export-new-settings! table-id)]
+        (table-user-settings/update-table-user-settings!
+         [{:id (t2/select-one-pk :model/TableUserSettings :table_id table-id), :data_layer :hidden}])
+        (serialization/load :model/TableUserSettings [exported])
+        (is (= {:table :hidden, :settings [:hidden false]}
+               (layer-of-table-and-settings table-id)))))))
+
 (deftest null-data-layer-refused-test
   (mt/with-temp [:model/Table {table-id :id :as table} {}]
     (testing "a Table cannot hold a NULL data_layer, so a user cannot set one"

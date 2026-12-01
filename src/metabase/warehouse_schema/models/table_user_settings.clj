@@ -385,6 +385,12 @@
               :else                                             loaded)))
         entities))
 
+(defn- imported-updates
+  "The settings `rows` an import updates, without the nil `data_layer` an import gives an entity that leaves it unset."
+  [rows]
+  ;; [[loaded-entities]] already clears the flag of such an entity, and settings writes refuse a nil `data_layer`.
+  (mapv #(cond-> % (and (contains? % :data_layer) (nil? (:data_layer %))) (dissoc :data_layer)) rows))
+
 (defmethod serialization/spec :model/TableUserSettings [_]
   {:schema              ::warehouse-schema.schema/external-table-user-settings
    :identity            [:table_id]
@@ -403,7 +409,7 @@
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
    :insert!             create-table-user-settings!
-   :update!             #(do (update-table-user-settings! %) %)
+   :update!             #(do (update-table-user-settings! (imported-updates %)) %)
    :delete!             delete-table-user-settings!
    :after-load          after-load
    :loaded-entities     loaded-entities
