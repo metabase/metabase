@@ -469,7 +469,10 @@
                        [:type [:= "text"]]
                        [:text :string]
                        [:state {:optional true} [:enum "streaming" "done"]]
-                       [:providerMetadata {:optional true} ::provider-metadata]]]
+                       [:providerMetadata {:optional true} ::provider-metadata]
+                       ;; Metabase extension, not in the AI SDK part: who wrote the text, "agent" or "model".
+                       ;; For its use in replay, see [[metabase.metabot.persistence/history]].
+                       [:author {:optional true} [:enum "agent" "model"]]]]
    ["reasoning"       [:map {:closed true}
                        [:type [:= "reasoning"]]
                        [:text :string]

@@ -394,10 +394,18 @@
                 [{:type :tool-input :id "c1" :function "search" :arguments {:q "x"}}
                  {:type :tool-output :id "c1" :result {:output "Table 7 was not found." :error error}}])))))))
 
+(deftest ^:parallel parts->storable-content-stores-the-text-author-test
+  (testing "a text part stores who wrote it: `agent` for the text that the agent adds, `model` for the rest"
+    (is (= [{:type "text" :text "x" :state "done" :author "agent"}
+            {:type "text" :text "y" :state "done" :author "model"}]
+           (metabot-persistence/parts->storable-content
+            [{:type :text :text "x" :author :agent}
+             {:type :text :text "y"}])))))
+
 (deftest ^:parallel parts->storable-content-drops-reasoning-test
   (testing "reasoning parts are dropped and don't warn as unknown"
     (log.capture/with-log-messages-for-level [logs [metabase.metabot.persistence :warn]]
-      (is (= [{:type "text" :text "hi" :state "done"}]
+      (is (= [{:type "text" :text "hi" :state "done" :author "model"}]
              (metabot-persistence/parts->storable-content
               [{:type :reasoning :id "r1" :text "thinking"}
                {:type :reasoning :id "r1" :text "" :provider-metadata {:anthropic {:signature "s"}}}
@@ -410,7 +418,7 @@
             {:type "tool-search" :toolCallId "c1" :state "output-available"
              :input {:q "x"} :output "rows"}
             {:type "step-start"}
-            {:type "text" :text "done" :state "done"}]
+            {:type "text" :text "done" :state "done" :author "model"}]
            (metabot-persistence/parts->storable-content
             [{:type :start :id "m1"}
              {:type :tool-input :id "c1" :function "search" :arguments {:q "x"}}
@@ -533,7 +541,7 @@
             (is (= created-at-before (:created_at row)) "created_at is not changed on UPDATE")
             (is (true? (:finished row))            "default :finished? is true")
             (is (nil? (:error row)))
-            (is (= [{:type "text" :text "Hello" :state "done"}] (:data row)))
+            (is (= [{:type "text" :text "Hello" :state "done" :author "model"}] (:data row)))
             (is (= 15 (:total_tokens row)))))))))
 
 (deftest finalize-assistant-turn-stores-context-tokens-test
@@ -1552,7 +1560,7 @@
                                         :context-block block :full-context? true)]
         (seed-turn! conversation-id "second" [{:type :text :text "reply two"}])
         (is (= [{:type "data-context" :data {:block block :full true}}
-                {:type "text" :text "reply one" :state "done"}]
+                {:type "text" :text "reply one" :state "done" :author "model"}]
                (:data (t2/select-one :model/MetabotMessage :id assistant-id)))
             "the block is stored first in the assistant row")
         (is (= [{:role :user :content (str block "first")}
@@ -1744,7 +1752,7 @@
                                           :error  {:class        :unrecoverable
                                                    :code         :permission-denied
                                                    :user-message "You don't have permission to see that table."}}}
-                                {:type :text :text "You don't have permission to see that table."}])))))
+                                {:type :text :text "You don't have permission to see that table." :author :agent}])))))
       (testing (str "the notice that the agent adds after the results of the last step of a turn at its step limit "
                     "replays after those results, and the calls of that step replay before their results")
         (is (= [(call "c1") (call "c2") (result "c1") (result "c2")
@@ -1752,7 +1760,7 @@
                (replay (concat [{:type :start}]
                                (map first [(parts "c1") (parts "c2")])
                                (map second [(parts "c1") (parts "c2")])
-                               [{:type :text :text "I stopped at the step limit."}
+                               [{:type :text :text "I stopped at the step limit." :author :agent}
                                 {:type :finish :finish-reason :max-iterations}]))))))))
 
 (deftest history-replays-a-step-limit-turn-as-its-reply-call-sent-it-test
@@ -1770,17 +1778,53 @@
                   {:type :tool-input :id "c1" :function "search" :arguments {:q "c1"}}
                   {:type :text :text "This may take a moment."}
                   {:type :tool-output :id "c1" :result {:output "found c1"}}
-                  {:type :text :text "I stopped at the step limit."}]]
+                  {:type :text :text "I stopped at the step limit." :author :agent}]]
       (testing (str "text that the model writes after a call in the last step of a turn at its step limit replays "
                     "before the result, as the reply call sent it, and only the notice moves after the result")
         (is (= [call text result notice]
                (replay (conj step {:type :finish :finish-reason :max-iterations})))))
-      (testing (str "known gap: when the reply call is cut short at its output limit, the row stores the finish reason "
-                    "`length`, so the turn replays in step order and the notice stays before the result")
+      (testing "the notice moves after the result also when the reply call is cut short"
         (let [cut-short (conj step (usage-part "length") {:type :finish :finish-reason :max-iterations})]
           (is (=? {:finish_reason "length"}
                   (t2/select-one :model/MetabotMessage :id (seed-turn! (str (random-uuid)) "look it up" cut-short))))
-          (is (= [call text notice result]
+          (is (= [call text result notice]
+                 (replay cut-short))))))))
+
+(deftest history-replays-model-text-in-step-order-test
+  (with-rasta-tx
+    (let [replay      (fn [parts & finalize-opts]
+                        (let [conversation-id (str (random-uuid))]
+                          (apply seed-turn! conversation-id "look it up" parts finalize-opts)
+                          (rest (metabot-persistence/history (metabot-persistence/live-messages conversation-id)))))
+          call        (fn [id function]
+                        {:role :assistant :tool_calls [{:id id :name function :arguments (json/encode {:q id})}]})
+          input       (fn [id function] {:type :tool-input :id id :function function :arguments {:q id}})
+          model-text  {:type :text :text "MODEL"}
+          model-msg   {:role :assistant :content "MODEL"}
+          failure     {:type   :tool-output :id "f1"
+                       :result {:output "Table 7 was not found." :error {:class :recoverable :code :x}}}
+          failed      {:role :tool :tool_call_id "f1" :content "Table 7 was not found." :is_error true}
+          ;; a failed call, then the model's text, then the result
+          failed-step [{:type :start} (input "f1" "search") model-text failure]]
+      (testing "a turn at its step limit replays the model's text before the result that it had not seen"
+        (is (= [(call "c1" "search") model-msg {:role :tool :tool_call_id "c1" :content "found c1"}]
+               (replay [{:type :start} (input "c1" "search") model-text
+                        {:type :tool-output :id "c1" :result {:output "found c1"}}
+                        {:type :finish :finish-reason :max-iterations}]))))
+      (testing (str "a step with a recoverable failed call and a successful terminal call replays the model's text "
+                    "before both results")
+        (is (= [(call "f1" "search") (call "c2" "create_sql_query") model-msg
+                failed {:role :tool :tool_call_id "c2" :content "query c2"}]
+               (replay [{:type :start} (input "f1" "search") (input "c2" "create_sql_query") model-text
+                        failure {:type :tool-output :id "c2" :result {:output "query c2"}}]))))
+      (testing "a turn that the user stopped replays the model's text before the result of the failed call"
+        (is (= [(call "f1" "search") model-msg failed]
+               (replay failed-step :finished? false))))
+      (testing "a turn cut short at `length` replays the model's text before the result of the failed call"
+        (let [cut-short (conj failed-step (usage-part "length"))]
+          (is (=? {:finish_reason "length"}
+                  (t2/select-one :model/MetabotMessage :id (seed-turn! (str (random-uuid)) "look it up" cut-short))))
+          (is (= [(call "f1" "search") model-msg failed]
                  (replay cut-short))))))))
 
 (deftest history-tool-output-shapes-test
@@ -1883,10 +1927,35 @@
                   "out (see `metabase.metabot.agent.messages/build-message-history`)")
       (is (= [{:role :assistant :content "\n\n"} call result]
              (replay {:data [{:type "text" :text "\n\n"} part]}))))
-    (testing "text that is only whitespace after the last call of a `tool-calls` row replays after the results"
+    (testing "unmarked text that is only whitespace after the last call of a `tool-calls` row replays in step order"
+      (is (= [call {:role :assistant :content "\n\n"} result]
+             (replay {:finish_reason "tool-calls"
+                      :data          [{:type "step-start"} part {:type "text" :text "\n\n"}]}))))
+    (testing "agent text that is only whitespace after the last call replays after the results"
       (is (= [call result {:role :assistant :content "\n\n"}]
              (replay {:finish_reason "tool-calls"
-                      :data          [{:type "step-start"} part {:type "text" :text "\n\n"}]}))))))
+                      :data          [{:type "step-start"} part {:type "text" :text "\n\n" :author "agent"}]}))))))
+
+(deftest ^:parallel history-replays-unmarked-text-in-step-order-test
+  (testing "a row stored with no `:author` on its text replays its last step in step order"
+    (let [replay (fn [assistant-row]
+                   (rest (metabot-persistence/history
+                          [{:id 1 :role :user :data [{:type "text" :text "look it up"}]}
+                           (merge {:id 2 :role :assistant :finished true} assistant-row)])))
+          part   (fn [state] (cond-> {:type "tool-search" :toolCallId "c1" :state state :input {:q "x"}}
+                               (= "output-available" state) (assoc :output "rows")
+                               (= "output-error" state)     (assoc :errorText "Table 7 was not found.")))
+          call   {:role :assistant :tool_calls [{:id "c1" :name "search" :arguments (json/encode {:q "x"})}]}
+          text   {:role :assistant :content "MODEL"}]
+      (testing "in a `tool-calls` row"
+        (is (= [call text {:role :tool :tool_call_id "c1" :content "rows"}]
+               (replay {:finish_reason "tool-calls"
+                        :data          [{:type "step-start"} (part "output-available")
+                                        {:type "text" :text "MODEL" :state "done"}]}))))
+      (testing "in a row whose last step has a failed call"
+        (is (= [call text {:role :tool :tool_call_id "c1" :content "Table 7 was not found." :is_error true}]
+               (replay {:data [{:type "step-start"} (part "output-error")
+                               {:type "text" :text "MODEL" :state "done"}]})))))))
 
 (deftest failed-tool-part-stores-and-replays-qualified-code-test
   (testing "a failed call stores its class and code in the app DB, and history replays them as keywords"

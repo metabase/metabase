@@ -165,7 +165,7 @@
                             :data          [{:type "data-context"
                                              :data {:block #"(?s)<context>.*</context>\n" :full true}}
                                             {:type "step-start"}
-                                            {:type "text" :text "Hello from native agent!" :state "done"}]
+                                            {:type "text" :text "Hello from native agent!" :state "done" :author "model"}]
                             :data_version  2
                             ;; the provider truncated this turn, so the row records why it stopped
                             :finished      true
