@@ -225,8 +225,8 @@
   "The `[child-model entity]` of each child entity that `entity`, an entity of `model`, nests (see
   [[metabase.serialization.spec]]), with its `:serdes/meta`."
   [model entity]
-  (for [[k {child-model :model}] (serialization.spec/children model)
-        x (get entity k)]
+  (for [[k {child-model :model :as child}] (serialization.spec/children model)
+        x (serialization.entity/nested-entities entity k child)]
     [child-model (assoc x :serdes/meta (serialization.entity/meta-of child-model))]))
 
 (defn child-keys
