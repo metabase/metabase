@@ -382,14 +382,14 @@
   (when-let [missing (seq (missing-inputs inputs referenced-tables default-schema))]
     (throw (data-testing.errors/ex
             ::data-testing.errors/missing-inputs
-            (tru "The query under test reads table(s) with no declared test input: {0}. Add an input for each."
+            (tru "The query under test reads or modifies table(s) with no declared test input: {0}. Add an input for each."
                  (str/join ", " (map table-label missing)))
             {:tables (mapv table-label missing)
              :response/keys #{:tables}})))
   (when-let [unused (seq (unused-inputs inputs referenced-tables default-schema))]
     (throw (data-testing.errors/ex
             ::data-testing.errors/unused-inputs
-            (tru "Test input(s) declared for table(s) the query under test does not read: {0}. Remove them."
+            (tru "Test input(s) declared for table(s) the query under test neither reads nor modifies: {0}. Remove them."
                  (str/join ", " (map table-label unused)))
             {:tables (mapv table-label unused)
              :response/keys #{:tables}})))

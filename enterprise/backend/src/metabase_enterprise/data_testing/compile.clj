@@ -139,9 +139,9 @@
             detail))
      "unaliased-name-reused"
      (if source-label
-       (tru "The test stands in for each table with a table of its own, and the SQL of {0} names the table {1} without an alias where it can take none, as the table it writes, and also gives that name to an alias, a CTE or another table. The test cannot tell which of them a column qualified by that name belongs to. Rename the alias or the CTE."
+       (tru "The test stands in for each table with a table of its own, and the SQL of {0} writes the table {1} without an alias and also gives that name to an alias, a CTE or another table. The test cannot tell which of them a column qualified by that name belongs to. Give the written table an alias and qualify its columns by the alias, such as `UPDATE my_table AS t SET ... WHERE t.id = 1`, where the database allows an alias there, or rename the other alias or CTE."
             source-label detail)
-       (tru "The test stands in for each table with a table of its own, and the SQL names the table {0} without an alias where it can take none, as the table it writes, and also gives that name to an alias, a CTE or another table. The test cannot tell which of them a column qualified by that name belongs to. Rename the alias or the CTE."
+       (tru "The test stands in for each table with a table of its own, and the SQL writes the table {0} without an alias and also gives that name to an alias, a CTE or another table. The test cannot tell which of them a column qualified by that name belongs to. Give the written table an alias and qualify its columns by the alias, such as `UPDATE my_table AS t SET ... WHERE t.id = 1`, where the database allows an alias there, or rename the other alias or CTE."
             detail))
      (cond
        (and detail source-label)
@@ -165,8 +165,8 @@
   "`sql` reading from the temp tables of `replacements` instead of the tables they replace, and every other character
   as written. A replaced table in FROM or a JOIN that has no alias takes its own name as its alias, quoted when the
   database reserves the name, so a column qualified by the table's name still resolves; a qualifier that also names
-  the schema loses the schema. A table that `sql` writes without an alias takes none: the columns qualified by its name
-  are qualified by its temp table's name.
+  the schema loses the schema. When `sql` writes a table that has no alias, no unaliased reference to a table of that
+  name in that statement gets an alias, and each column qualified by that name is qualified by the temp table's name.
 
   With `output-token`, every occurrence of it, whitespace inside its braces allowed, first becomes [[output-name]],
   string literals included.
