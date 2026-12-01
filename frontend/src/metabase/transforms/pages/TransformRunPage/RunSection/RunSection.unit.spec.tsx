@@ -10,6 +10,8 @@ import {
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
+import { Route } from "metabase/router";
+import * as Urls from "metabase/urls";
 import type {
   RunTransformDagResponse,
   Transform,
@@ -78,6 +80,21 @@ async function triggerUpstreamRun() {
   await screen.findByText("Upstream A");
   await userEvent.click(screen.getByRole("button", { name: "Run all" }));
 }
+
+describe("RunSection run button", () => {
+  it("disables run and hides run options when transform cannot be executed", () => {
+    setup({
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: false,
+      }),
+    });
+
+    expect(screen.getByTestId("run-button")).toBeDisabled();
+    expect(screen.queryByTestId("run-options-button")).not.toBeInTheDocument();
+  });
+});
 
 describe("RunSection DAG run flow", () => {
   it("offers upstream and downstream run options", async () => {
@@ -259,5 +276,44 @@ describe("RunSection no active job note", () => {
 
     expect(screen.queryByText(NOTE_TEXT)).not.toBeInTheDocument();
     expect(fetchMock.callHistory.called("path:/api/transform-job")).toBe(false);
+  });
+});
+
+describe("RunSection run list link", () => {
+  const SQL_TRANSFORM = createMockTransform({
+    id: 2,
+    name: "SQL transform",
+    last_run: createMockTransformRun({ id: 102, status: "succeeded" }),
+  });
+
+  function setupWithRunListRoute() {
+    setupListTransformTagsEndpoint([]);
+    setupListTransformJobsEndpoint([]);
+
+    const { router } = renderWithProviders(
+      <>
+        <Route
+          path="/transform"
+          element={<RunSection transform={SQL_TRANSFORM} />}
+        />
+        <Route path={Urls.transformRunList()} element={<div>Run list</div>} />
+      </>,
+      { withRouter: true, initialRoute: "/transform" },
+    );
+    return { router };
+  }
+
+  it("opens the run list filtered by the current transform", async () => {
+    const { router } = setupWithRunListRoute();
+
+    const link = screen.getByRole("link", { name: "See all runs" });
+    expect(link).toHaveAttribute(
+      "href",
+      `/data-studio/transforms/runs/individual?transform-ids=${SQL_TRANSFORM.id}`,
+    );
+    await userEvent.click(link);
+
+    expect(router?.location.pathname).toBe(Urls.transformRunList());
+    expect(router?.location.search).toBe(`?transform-ids=${SQL_TRANSFORM.id}`);
   });
 });

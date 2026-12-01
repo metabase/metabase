@@ -1,0 +1,85 @@
+## Keep each cached query result in the remote sync worktree whose explorations and card embeds reference it.
+
+databaseChangeLog:
+  - changeSet:
+      id: wmqdlf
+      author: ranquild
+      comment: Add worktree_id, the worktree of a row, the default one (1) for the main app, to stored_result
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE stored_result ADD COLUMN worktree_id INTEGER DEFAULT 1 NOT NULL
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE stored_result DROP COLUMN worktree_id
+
+  - changeSet:
+      id: e1ki28
+      author: ranquild
+      comment: Move each stored_result an exploration uses to the worktree of that exploration
+      changes:
+        - sql:
+            sql: >-
+              UPDATE stored_result
+              SET worktree_id = (SELECT MAX(eqr.worktree_id)
+                                 FROM exploration_query_result eqr
+                                 WHERE eqr.stored_result_id = stored_result.id)
+              WHERE EXISTS (SELECT 1
+                            FROM exploration_query_result eqr
+                            WHERE eqr.stored_result_id = stored_result.id
+                              AND eqr.worktree_id <> 1)
+      rollback: # nothing to do; rolling back the first changeset drops the column
+
+  - changeSet:
+      id: tuctxt
+      author: ranquild
+      comment: Move each stored_result a card embed uses to the worktree of that use
+      changes:
+        - sql:
+            sql: >-
+              UPDATE stored_result
+              SET worktree_id = (SELECT MAX(sru.worktree_id)
+                                 FROM stored_result_use sru
+                                 WHERE sru.stored_result_id = stored_result.id)
+              WHERE EXISTS (SELECT 1
+                            FROM stored_result_use sru
+                            WHERE sru.stored_result_id = stored_result.id
+                              AND sru.worktree_id <> 1)
+      rollback: # nothing to do; rolling back the first changeset drops the column
+
+  - changeSet:
+      id: 7vbs6u
+      author: ranquild
+      comment: Index the rows of each worktree in stored_result, which deleting a worktree deletes
+      changes:
+        - sql:
+            sql: >-
+              CREATE INDEX idx_stored_result_worktree_id ON stored_result (worktree_id)
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              DROP INDEX idx_stored_result_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              DROP INDEX idx_stored_result_worktree_id ON stored_result
+
+  - changeSet:
+      id: uz4i31
+      author: ranquild
+      comment: Delete the stored_result rows of a worktree with it
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE stored_result ADD CONSTRAINT fk_stored_result_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              ALTER TABLE stored_result DROP CONSTRAINT fk_stored_result_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE stored_result DROP FOREIGN KEY fk_stored_result_worktree_id

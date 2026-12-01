@@ -1,5 +1,7 @@
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
+import { useCallback, useMemo } from "react";
+import { useLatest } from "react-use";
 
 import { DebouncedFrame } from "metabase/common/components/DebouncedFrame";
 import CS from "metabase/css/core/index.css";
@@ -11,6 +13,8 @@ import { getQueryMode } from "metabase/querying/click-actions/lib/modes";
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
 import type { SelectionRange } from "metabase/querying/editor/types";
 import { TimeseriesChrome } from "metabase/querying/filters/components/TimeseriesChrome";
+import { useDispatch } from "metabase/redux";
+import { editSummary, setUIControls } from "metabase/redux/query-builder";
 import type { QueryBuilderMode, QueryModalType } from "metabase/redux/store";
 import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
@@ -25,14 +29,16 @@ import type {
 
 import { useVisualizationResultQBProps } from "../../../../hooks";
 import { ObjectDetailSidesheet } from "../../../ObjectDetailSidesheet";
+import { useColumnFormulaBar } from "../../ColumnFormulaBar";
 import { ViewFooter } from "../../ViewFooter";
+import {
+  type SummarySidebarOpenedTriggeredFrom,
+  trackSummarySidebarOpened,
+} from "../../sidebars/SummarySidebar/analytics";
 import { ViewNativeQueryEditor } from "../ViewNativeQueryEditor";
 
 import ViewMainContainerS from "./ViewMainContainer.module.css";
-
-const clickActionMode = new Mode(getQueryMode, {
-  hasColumnShortcutActions: true,
-});
+import { withSummarizeColumnCallback } from "./utils";
 
 interface ViewMainContainerProps {
   question: Question;
@@ -48,6 +54,7 @@ interface ViewMainContainerProps {
   isDirty: boolean;
   isResultDirty: boolean;
 
+  isShowingSummarySidebar: boolean;
   isShowingDataReference: boolean;
   isShowingTemplateTagsEditor: boolean;
   isShowingSnippetSidebar: boolean;
@@ -91,10 +98,12 @@ interface ViewMainContainerProps {
 }
 
 export const ViewMainContainer = (props: ViewMainContainerProps) => {
+  const dispatch = useDispatch();
   const {
     queryBuilderMode,
     question,
     isDirty,
+    isShowingSummarySidebar,
     showLeftSidebar,
     showRightSidebar,
     parameters,
@@ -108,12 +117,61 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
   const { ref: mainRef, height: mainHeight } = useElementSize();
   const { ref: footerRef, height: footerHeight } = useElementSize();
 
+  const summaryStateRef = useLatest({ question, isShowingSummarySidebar });
+  const trackSummaryOpened = useCallback(
+    (triggeredFrom: SummarySidebarOpenedTriggeredFrom) => {
+      const { question, isShowingSummarySidebar } = summaryStateRef.current;
+      if (!isShowingSummarySidebar) {
+        trackSummarySidebarOpened(question, triggeredFrom);
+      }
+    },
+    [summaryStateRef],
+  );
+  const handleEditSummary = useCallback(() => {
+    trackSummaryOpened("chart_placeholder");
+    dispatch(editSummary());
+  }, [dispatch, trackSummaryOpened]);
+  const handleEditSummaryFormula = useCallback(
+    (expression: Lib.ExpressionClause) => {
+      trackSummaryOpened("column_header");
+      dispatch(editSummary());
+      dispatch(setUIControls({ summaryFormulaToEdit: expression }));
+    },
+    [dispatch, trackSummaryOpened],
+  );
+  const columnFormula = useColumnFormulaBar({
+    question,
+    readOnly: props.readOnly,
+    isActive: queryBuilderMode === "view",
+    onQuestionChange: (nextQuestion, { isNewColumn }) => {
+      if (isNewColumn) {
+        dispatch(setUIControls({ scrollToLastColumn: true }));
+      }
+      updateQuestion(nextQuestion, { run: true });
+    },
+    onEditSummaryFormula: handleEditSummaryFormula,
+  });
+  const { isNative } = Lib.queryDisplayInfo(question.query());
+  const { open: onAddColumn, mapClickActions } = columnFormula;
+  const clickActionMode = useMemo(
+    () =>
+      new Mode(getQueryMode, {
+        hasColumnShortcutActions: true,
+        onAddColumn,
+        mapActions: (actions, clicked) =>
+          withSummarizeColumnCallback(
+            mapClickActions ? mapClickActions(actions, clicked) : actions,
+            () => trackSummaryOpened("column_header_summarize"),
+          ),
+      }),
+    [onAddColumn, mapClickActions, trackSummaryOpened],
+  );
+
   if (queryBuilderMode === "notebook") {
     // we need to render main only in view mode
     return;
   }
 
-  const { isNative } = Lib.queryDisplayInfo(question.query());
   const isSidebarOpen = showLeftSidebar || showRightSidebar;
 
   const availableHeight = mainHeight ? mainHeight - footerHeight : undefined;
@@ -147,6 +205,11 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
         <QueryVisualization
           {...props}
           {...visualizationResultProps}
+          scrollToLastColumn={
+            visualizationResultProps.scrollToLastColumn &&
+            !props.isRunning &&
+            !props.isResultDirty
+          }
           noHeader
           className={CS.spread}
           mode={clickActionMode}
@@ -155,10 +218,12 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
             !isDirty && <HasResultsAlertPrompt question={question} />
           }
           errorAction={<FixSqlQueryButton />}
+          editSummary={handleEditSummary}
           onUpdateQuestion={updateQuestion}
         />
       </DebouncedFrame>
       <ObjectDetailSidesheet />
+      {columnFormula.bar}
       <Box ref={footerRef} className={ViewMainContainerS.Footer}>
         <TimeseriesChrome question={question} updateQuestion={updateQuestion} />
         <ViewFooter className={CS.flexNoShrink} />

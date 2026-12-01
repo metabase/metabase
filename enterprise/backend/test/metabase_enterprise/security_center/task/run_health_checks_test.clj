@@ -9,7 +9,7 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private stored-results
-  {:read-only-connections {:result {:databases []}, :checked_at "2026-11-06T10:00:00Z"}})
+  {:supported-version {:result {:databases []}, :checked_at "2026-11-06T10:00:00Z"}})
 
 (deftest run-health-checks!-test
   (testing "does nothing when Security Center is off"
@@ -21,11 +21,11 @@
   (testing "refreshes and runs the checks, then sets the status gauge, and the last-run gauge to the stored refresh time"
     (mt/with-premium-features #{:admin-security-center}
       (mt/with-temporary-setting-values [security-center-health-check-results stored-results]
-        (with-redefs [health-checks/checks {:read-only-connections {:id       :read-only-connections
-                                                                    :severity :high
-                                                                    :refresh  (constantly {})}}]
+        (with-redefs [health-checks/checks {:supported-version {:id       :supported-version
+                                                                :severity :high
+                                                                :refresh  (constantly {})}}]
           (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
-                                      health-checks/refresh-and-run-checks      (constantly [{:id       :read-only-connections
+                                      health-checks/refresh-and-run-checks      (constantly [{:id       :supported-version
                                                                                               :severity :high
                                                                                               :status   :fail}])]
             (mt/with-prometheus-system! [_ system]
@@ -33,4 +33,4 @@
               (is (= 1793959200.0 (mt/metric-value system
                                                    :metabase-security-center/health-checks-last-run-timestamp-seconds)))
               (is (= 1.0 (mt/metric-value system :metabase-security-center/health-checks
-                                          {:check_id "read-only-connections", :severity "high", :status "fail"}))))))))))
+                                          {:check_id "supported-version", :severity "high", :status "fail"}))))))))))
