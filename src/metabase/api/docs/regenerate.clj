@@ -24,7 +24,7 @@
     #'map? (into (sorted-map) &match)
     #'set? (into (sorted-set) &match)))
 
-(defn generate-openapi-spec
+(defn openapi-spec
   "The complete OpenAPI specification for `root-handler`, with the server entry that `openapi.json` carries."
   [root-handler]
   (merge
@@ -36,7 +36,7 @@
   Takes the root handler and generates the complete OpenAPI spec, writing it to [[openapi-file-path]]."
   [root-handler]
   (try
-    (let [spec (generate-openapi-spec root-handler)
+    (let [spec (openapi-spec root-handler)
           file (io/file openapi-file-path)]
       ;; Create parent directory if it doesn't exist
       (when-let [parent-dir (.getParentFile file)]

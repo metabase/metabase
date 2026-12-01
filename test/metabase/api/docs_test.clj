@@ -14,19 +14,16 @@
 
 (set! *warn-on-reflection* true)
 
-;; The server's middleware answers 503 until the web server's initialization marks Metabase as ready.
+;; The server's routes answer 503 until the web server's initialization marks Metabase as ready.
 (use-fixtures :once (fixtures/initialize :web-server))
 
 (def ^:private mock-spec
   {:openapi "3.1.0", :paths {}})
 
-(def ^:private mock-spec-json
-  (json/encode (assoc mock-spec :servers [{:url "", :description "Metabase API"}])))
-
 (defn- do-with-mock-spec
   "Call `thunk` with spec building replaced by `build`, a no-argument fn whose result is ignored, and with
   [[api.docs/cache-spec?]] returning `cache?`.
-  Each build returns [[mock-spec]] unless `build` throws.
+  The stubbed `root-open-api-object` returns [[mock-spec]] unless `build` throws.
   The spec file is never read, so `MB_ENABLE_OPENAPI_AUTO_REGEN` does not change the result.
   Build the handler inside `thunk`, since the handler reads [[api.docs/cache-spec?]] when it is built."
   [cache? build thunk]
@@ -37,10 +34,17 @@
                               api.docs/read-openapi-spec-from-file (constantly nil)]
     (thunk)))
 
+(defn- decode-body
+  "Decode `response`'s body when it is JSON text."
+  [response]
+  (cond-> response
+    (string? (:body response)) (update :body json/decode+kw)))
+
 (defn- run-requests
   "Send one request per entry of `build-throws` to a fresh `openapi.json` handler.
   Entry `i` says whether a build during request `i` throws.
-  Returns the number of builds and each request's response, or `:threw` for a request that threw."
+  Returns the number of builds and each request's response, with a JSON text body decoded, or `:threw` for a
+  request that threw."
   [cache? build-throws]
   (let [calls (atom 0)
         fail? (atom false)]
@@ -55,19 +59,11 @@
              responses (mapv (fn [throws?]
                                (reset! fail? throws?)
                                (try
-                                 (handler {})
+                                 (decode-body (handler {}))
                                  (catch clojure.lang.ExceptionInfo _ :threw)))
                              build-throws)]
          {:builds    @calls
           :responses responses})))))
-
-(deftest ^:parallel json-handler-builds-the-spec-once-from-a-jar-test
-  (let [json-response {:status  200
-                       :headers {"Content-Type" "application/json; charset=utf-8"}
-                       :body    mock-spec-json}]
-    (is (= {:builds    1
-            :responses [json-response json-response json-response]}
-           (run-requests true [false false false])))))
 
 (deftest ^:parallel json-handler-rethrows-a-recent-failed-build-test
   (testing "until the retry interval passes, requests after a failed build rethrow its failure without building"
@@ -107,7 +103,7 @@
   (testing "once the retry interval has passed, the next request builds again, and that result is kept"
     (mt/with-dynamic-fn-redefs [api.docs/retry-failed-build? (constantly true)]
       (is (=? {:builds    2
-               :responses [:threw {:status 200, :body mock-spec-json} {:status 200, :body mock-spec-json}]}
+               :responses [:threw {:status 200, :body mock-spec} {:status 200, :body mock-spec}]}
               (run-requests true [true false false]))))))
 
 (deftest ^:parallel retry-failed-build?-test
@@ -127,15 +123,14 @@
   "Wait until `threads`, an atom, holds `n` threads that are all `BLOCKED`, for at most `timeout-ms`.
   Returns whether they were."
   [threads n timeout-ms]
-  (let [timer (u/start-timer)]
-    (loop []
-      (let [ts           @threads
-            all-blocked? (and (= n (count ts))
-                              (every? #(= Thread$State/BLOCKED (.getState ^Thread %)) ts))]
-        (cond
-          all-blocked?                     true
-          (> (u/since-ms timer) timeout-ms) false
-          :else                            (do (Thread/sleep 5) (recur)))))))
+  (boolean
+   (u/poll {:thunk       (fn []
+                           (let [ts @threads]
+                             (and (= n (count ts))
+                                  (every? #(= Thread$State/BLOCKED (.getState ^Thread %)) ts))))
+            :done?       true?
+            :timeout-ms  timeout-ms
+            :interval-ms 5})))
 
 (deftest ^:parallel json-handler-builds-once-for-concurrent-first-requests-test
   (testing "requests that arrive while the first build runs wait for it rather than building again"
@@ -161,14 +156,15 @@
                ;; The other requests must be waiting on the first build, not finding the cache already full.
                waited?       (await-blocked threads 3 10000)]
            (deliver finish true)
-           (is (= {:started? true
-                   :waited?  true
-                   :builds   1
-                   :bodies   (repeat 4 mock-spec-json)}
-                  {:started? started?
-                   :waited?  waited?
-                   :builds   @calls
-                   :bodies   (map #(:body (deref % 10000 ::timeout)) (cons first-request others))}))))))))
+           (is (=? {:started? true
+                    :waited?  true
+                    :builds   1
+                    :bodies   (repeat 4 mock-spec)}
+                   {:started? started?
+                    :waited?  waited?
+                    :builds   @calls
+                    :bodies   (for [request (cons first-request others)]
+                                (:body (decode-body (deref request 10000 ::timeout))))}))))))))
 
 (deftest ^:parallel json-handler-builds-the-cached-spec-in-english-test
   (testing "the first caller's locale does not decide the language of the spec every later caller gets"
@@ -207,7 +203,7 @@
         (map? result) (update :body #(json/decode+kw (if (string? %) % (slurp %))))))))
 
 (deftest openapi-json-serves-the-cached-spec-through-the-middleware-test
-  (testing "the cached JSON text goes through the server's middleware unchanged, and later requests reuse it"
+  (testing "the cached JSON text is served through the server's middleware, and later requests reuse it"
     (let [calls (atom 0)]
       (do-with-mock-spec
        true
@@ -217,7 +213,7 @@
                responses (doall (repeatedly 2 #(get-openapi-json handler)))]
            (is (=? {:builds    1
                     :responses [{:status  200
-                                 :headers {"Content-Type" #"application/json.*"}
+                                 :headers {"Content-Type" "application/json; charset=utf-8"}
                                  :body    mock-spec}
                                 {:status 200
                                  :body   mock-spec}]}

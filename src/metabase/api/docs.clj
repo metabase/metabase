@@ -70,10 +70,9 @@
   [root-handler]
   ;; The spec holds translated validation text, and the cached copy serves every caller, so it is never built in the
   ;; locale of whoever asked first.
-  (let [encoded (binding [i18n/*user-locale* "en"]
-                  (json/encode (docs.regenerate/generate-openapi-spec root-handler)))]
-    (log/info "Built the OpenAPI specification")
-    encoded))
+  (u/prog1 (binding [i18n/*user-locale* "en"]
+             (json/encode (docs.regenerate/openapi-spec root-handler)))
+    (log/info "Built the OpenAPI specification")))
 
 (def ^:private failed-build-retry-ms
   "How long, in milliseconds, requests rethrow a failed spec build before a request builds again."
@@ -136,7 +135,7 @@
              (do
                (when auto-regen?
                  (log/warn "OpenAPI spec file not found, generating on-the-fly"))
-               (response/response (docs.regenerate/generate-openapi-spec root-handler)))))))
+               (response/response (docs.regenerate/openapi-spec root-handler)))))))
 
       ([request respond raise]
        (try
