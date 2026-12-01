@@ -1,8 +1,7 @@
 import type { AccordionProps, MantineThemeComponent } from "@mantine/core";
 import { Accordion } from "@mantine/core";
 
-import { StaticIcon } from "metabase/ui/icons/StaticIcon";
-import ChevronDownIcon from "metabase/ui/icons/chevrondown.svg?component";
+import { ChevronDownIcon } from "metabase/ui/icons/chevrondown";
 
 import AccordionStyles from "./Accordion.module.css";
 
@@ -17,14 +16,7 @@ const CHEVRON_SIZE = 12;
 const getDefaultProps = (): Partial<AccordionProps> => ({
   variant: "separated",
   radius: "sm",
-  chevron: (
-    <StaticIcon
-      component={ChevronDownIcon}
-      name="chevrondown"
-      size={CHEVRON_SIZE}
-      aria-hidden
-    />
-  ),
+  chevron: <ChevronDownIcon size={CHEVRON_SIZE} aria-hidden />,
   chevronSize: CHEVRON_SIZE,
 });
 

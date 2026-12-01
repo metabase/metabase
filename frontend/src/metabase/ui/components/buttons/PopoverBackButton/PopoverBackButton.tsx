@@ -1,8 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 import { t } from "ttag";
 
-import { StaticIcon } from "metabase/ui/icons/StaticIcon";
-import ChevronLeftIcon from "metabase/ui/icons/chevronleft.svg?component";
+import { ChevronLeftIcon } from "metabase/ui/icons/chevronleft";
 
 import type { BoxProps } from "../../utils";
 import { Button } from "../Button";
@@ -20,11 +19,7 @@ export function PopoverBackButton(props: PopoverBackButtonProps) {
       p={0}
       aria-label={t`Back`}
       {...rest}
-      leftSection={
-        withArrow && (
-          <StaticIcon component={ChevronLeftIcon} name="chevronleft" />
-        )
-      }
+      leftSection={withArrow && <ChevronLeftIcon />}
     />
   );
 }

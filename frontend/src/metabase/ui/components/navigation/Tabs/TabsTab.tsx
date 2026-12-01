@@ -7,8 +7,7 @@ import {
   useCallback,
 } from "react";
 
-import { StaticIcon } from "metabase/ui/icons/StaticIcon";
-import CloseIcon from "metabase/ui/icons/close.svg?component";
+import { CloseIcon } from "metabase/ui/icons/close";
 
 import S from "./Tab.module.css";
 
@@ -75,11 +74,7 @@ export const TabsTab = forwardRef<HTMLButtonElement, TabsTabProps>(
                 aria-hidden
                 onClick={handleCloseClick}
               >
-                <StaticIcon
-                  component={CloseIcon}
-                  name="close"
-                  size={CLOSE_ICON_SIZE}
-                />
+                <CloseIcon size={CLOSE_ICON_SIZE} />
               </span>
             </>
           ) : (

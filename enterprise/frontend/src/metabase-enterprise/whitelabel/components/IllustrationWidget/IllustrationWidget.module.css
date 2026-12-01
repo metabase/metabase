@@ -24,7 +24,7 @@
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
-    content: url("~metabase/ui/icons/warning.svg");
+    content: url("~metabase/ui/components/icons/Icon/icons/warning.svg");
     width: 1.25rem;
     height: 1.25rem;
   }

@@ -2,10 +2,10 @@ import cx from "classnames";
 import { forwardRef } from "react";
 
 import { StaticIcon, type StaticIconProps } from "metabase/ui/icons/StaticIcon";
-import { Icons } from "metabase/ui/icons/legacy-icon-registry";
 import type { IconName } from "metabase-types/api/icon";
 
 import S from "./Icon.module.css";
+import { Icons } from "./icons";
 
 export type IconProps = Omit<StaticIconProps, "name" | "component"> & {
   name: IconName;

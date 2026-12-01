@@ -190,7 +190,7 @@ function assertBaselineMatchesPatch(baseline: string) {
 }
 
 function writeIconExports(dist: string) {
-  const iconSource = "src/metabase/ui/icons";
+  const iconSource = "src/metabase/ui/components/icons/Icon/icons";
   const iconExports = resolve(dist, "icons");
   mkdirSync(iconExports, { recursive: true });
 
