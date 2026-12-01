@@ -148,8 +148,9 @@
 
 (mu/defn check-comments :- :nil
   "Throw `::data-testing.errors/ambiguous-comment` when `sql`, the SQL of `source`, holds a comment form that the SQL
-  parser and `driver`'s database read differently, so that text is a comment to one and SQL to the other
-  ([[sql-tools/ambiguous-comment]]). The refusal names the form, also under `:form` in its data, and `source`."
+  parser and some database read differently ([[sql-tools/ambiguous-comment]]): a lone carriage return on every
+  database, and the MySQL forms on `driver`'s MySQL-family database. The refusal names the form, and gives it under
+  `:form` in its data, and names `source`."
   [driver :- :keyword
    source :- ::sql-source
    sql    :- :string]
@@ -181,7 +182,7 @@
    (if source
      (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the output of the query under test and its declared inputs."
           (sql-source-label source) (str/join ", " references))
-     (tru "The test could not fully remap the query under test to test tables; these reference(s) remain: {0}. The test replaces a table only where the query names it plainly in FROM or a JOIN. Alias each such table and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
+     (tru "The test could not point the query under test at test tables; these reference(s) remain: {0}. A column qualifier must name a table or alias that the query reads in FROM or a JOIN. Give each table an alias and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
           (str/join ", " references)))
    (cond-> {:references (vec references)}
      source (assoc :expectation (second source)))))
@@ -200,9 +201,9 @@
     (throw (unremapped-reference source (vec surviving)))))
 
 (mu/defn- check-expectation-tables
-  "Throw unless every table that `sql`, the SQL of the expectation named `expectation-name`, reads is one that a key
-  of `replacements` names, as [[table-match?]] matches a reference with a declared table. A key without a schema
-  names a table that only a reference without a schema reads."
+  "Throw unless every table that `sql` reads is one that a key of `replacements` names, as [[table-match?]] matches a
+  reference with a declared table. `sql` is the SQL of the expectation named `expectation-name`. A key without a
+  schema names a table that only a reference without a schema reads."
   [driver           :- :keyword
    expectation-name :- :string
    sql              :- :string
@@ -215,11 +216,10 @@
 
 (mu/defn- check-expectation-sql :- :string
   "The SQL the run executes for the expectation named `expectation-name`, whose SQL is `sql`: `sql` reading the temp
-  tables of `replacements` and `output-token`, otherwise as written. Throws when `sql` holds a comment form that the
-  database reads differently ([[check-comments]]), unless every table `sql` reads is one that `replacements` names, a
-  reference without a schema reading the table of that name in `default-schema`, and unless the SQL the run executes
-  reads only `temp-tables`. Its SQL is the author's, so SQL the parser cannot read is a refusal naming the expectation
-  rather than the parser's own escape."
+  tables of `replacements` and `output-token`, otherwise as written. Throws when `sql` holds a comment form that
+  [[check-comments]] refuses, when it reads a table that no key of `replacements` names (matched as [[table-match?]]
+  matches), or when the SQL the run executes reads a table outside `temp-tables`. Its SQL is the author's, so SQL the
+  parser cannot read is a refusal naming the expectation rather than the parser's own escape."
   [driver           :- :keyword
    expectation-name :- :string
    sql              :- :string

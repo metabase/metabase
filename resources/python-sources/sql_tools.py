@@ -729,12 +729,12 @@ _DUCKDB_RESERVED_WORDS = frozenset(
 # Per dialect, the words that its generator leaves bare and that `_table_alias` quotes.
 _RESERVED_WORDS = {"postgres": _PG_RESERVED_WORDS, "duckdb": _DUCKDB_RESERVED_WORDS}
 
-# The dialects whose database folds an unquoted name to lower case and reads a quoted name as written.
+# The dialects whose database folds an unquoted name to lower case.
 _LOWER_FOLDING_DIALECTS = frozenset({"postgres", "redshift"})
 
 
 def _table_alias(identifier, written, dialect):
-    """The alias that names what the table name `identifier` names, which `sql` holds as `written`: `written`, or,
+    """The alias that names what the table name `identifier` names, written in the SQL as `written`: `written`, or,
     when `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
     unquoted name to."""
     if identifier.quoted:
@@ -1175,8 +1175,9 @@ class FieldReferenceWalker:
     @staticmethod
     def _parenthesized_join(source_expr):
         """The node inside the parentheses when `source_expr` is a parenthesized join without an alias,
-        `(a JOIN b ON ...)`, else None. The node is the join's first item and holds its JOINs. An alias on the
-        parentheses hides the names of the tables inside, so such a join is not one of these."""
+        `(a JOIN b ON ...)`, or one table in parentheses, `(a)`, else None. The node is the first item inside and holds
+        the JOINs. An alias on the parentheses hides the names of the tables inside, so such a join is not one of
+        these."""
         if (
             isinstance(source_expr, exp.Subquery)
             and not source_expr.alias
@@ -2204,7 +2205,7 @@ _TSQL_STATEMENT_WORDS = frozenset(
 )
 
 # Dialects whose server runs the body of a `/*! ... */` comment as SQL, and reads `--` as a comment only when
-# whitespace follows it.
+# whitespace or a control character follows it.
 _MYSQL_FAMILY_DIALECTS = frozenset({"mysql", "mariadb", "singlestore", "starrocks", "doris", "tidb"})
 
 
@@ -2253,16 +2254,18 @@ def _outside(pattern, sql: str, spans) -> bool:
 
 _LONE_CARRIAGE_RETURN = re.compile(r"\r(?!\n)")
 _EXECUTABLE_COMMENT = re.compile(r"/\*M?!")
-# MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also matches
-# non-ASCII spaces such as U+00A0, so the characters are spelled out.
+# MySQL reads `--` as a comment before ASCII whitespace or a control character; this reports it before any control
+# character but whitespace. Python's `\s` also matches non-ASCII spaces such as U+00A0, so the characters are spelled
+# out.
 _BARE_DASH_COMMENT = re.compile(r"--(?![ \t\n\r\f\v]|\Z)")
 
 
 def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
-    """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text
-    is a comment to one and SQL to the other, else None: "lone-carriage-return" in every dialect (a carriage return
-    with no newline after it), and in the MySQL family "executable-comment" (`/*!` or `/*M!`) and "bare-dash-comment"
-    (`--` before anything but whitespace or the end of `sql`). A form inside a string literal or a quoted name counts
+    """The name of a comment form in `sql` that sqlglot and some database read differently, so that text is a comment
+    to one and SQL to the other, else None: "lone-carriage-return" in every dialect (a carriage return with no newline
+    after it), and in the MySQL family "executable-comment" (`/*!` or `/*M!`) and "bare-dash-comment" (`--` before
+    anything but ASCII whitespace or the end of `sql`; the server does not read such a `--` as the start of a comment,
+    except before a control character, which is reported too). A form inside a string literal or a quoted name counts
     only when `in_quotes`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
     `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does
     not."""
@@ -2280,8 +2283,8 @@ def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
 
 
 def ambiguous_comment(sql: str, dialect: str = None) -> str:
-    """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and the
-    database of `dialect` read differently, or null, as JSON. The forms are those of `_ambiguous_comment`."""
+    """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some
+    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`."""
     return json.dumps(_ambiguous_comment(sql, dialect))
 
 

@@ -11,8 +11,12 @@
               "SELECT id FROM orders --\nWHERE id > 0"
               "SELECT id FROM orders --"
               "SELECT id FROM orders /* , people */"
-              "SELECT id /* ! */ FROM orders"
-              "SELECT id FROM orders # , people\n"]
+              "SELECT id /* ! */ FROM orders"]
+   :form     nil}
+
+  {:name     "a `#` comment, which the MySQL family reads as a comment, is no such form"
+   :dialects [nil "postgres" "mysql" "mariadb" "redshift" "clickhouse" "tsql"]
+   :sqls     ["SELECT id FROM orders # , people\n"]
    :form     nil}
 
   {:name     "a carriage return before a newline is a line end"

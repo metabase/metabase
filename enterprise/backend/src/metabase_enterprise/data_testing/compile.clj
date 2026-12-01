@@ -146,8 +146,9 @@
 
 (mu/defn replace-tables :- :string
   "`sql` reading from the temp tables of `replacements` instead of the tables they replace, and every other character
-  as written. A replaced table that has no alias takes its own name as its alias, so a column qualified by the table's
-  name still resolves; a qualifier that also names the schema loses the schema.
+  as written. A replaced table in FROM or a JOIN that has no alias takes its own name as its alias, quoted when the
+  database reserves the name, so a column qualified by the table's name still resolves; a qualifier that also names
+  the schema loses the schema.
 
   With `output-token`, every occurrence of it, whitespace inside its braces allowed, first becomes [[output-name]],
   string literals included.

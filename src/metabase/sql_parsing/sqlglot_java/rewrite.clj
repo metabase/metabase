@@ -326,8 +326,8 @@
     (when (and (every? some? spans)
                (every? (fn [[[_ previous-end] [next-start _]]]
                          (and (<= previous-end next-start)
-                              ;; `(?U)`: Python's `\s` matches every Unicode space, and U+001C to U+001F, which
-                              ;; Java's does not.
+                              ;; Python's `\s` matches every Unicode space, which `(?U)` makes Java's match
+                              ;; too, and U+001C to U+001F, which Java's never matches.
                               (re-matches #"(?U)[\s\x1C-\x1F]*\.[\s\x1C-\x1F]*" (subs sql previous-end next-start))))
                        (partition 2 1 spans)))
       spans)))
@@ -379,7 +379,7 @@
   {"postgres" pg-reserved-words "duckdb" duckdb-reserved-words})
 
 (def ^:private lower-folding-dialects
-  "The dialects whose database folds an unquoted name to lower case and reads a quoted name as written."
+  "The dialects whose database folds an unquoted name to lower case."
   #{"postgres" "redshift"})
 
 (defn- table-alias

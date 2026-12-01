@@ -537,12 +537,14 @@
       {:sql swapped})))
 
 (defn ambiguous-comment
-  "The comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text is a comment to
-  one and SQL to the other, or nil when `sql` holds none: `:lone-carriage-return` in every dialect (a carriage return
-  with no newline after it, where sqlglot ends a `--` or `#` comment and MySQL does not), and in the MySQL family
-  `:executable-comment` (`/*!` or `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything
-  but whitespace or the end of `sql`, which the server does not read as a comment). The tables that sqlglot reads in
-  such SQL may not be those the database reads. A form inside a string literal or a quoted name does not count."
+  "The comment form in `sql` that sqlglot and some database read differently, so that text is a comment to one and SQL
+  to the other, or nil when `sql` holds none. In every dialect, `:lone-carriage-return`: a carriage return with no
+  newline after it, where sqlglot ends a `--` or `#` comment and MySQL does not. It is reported also for a dialect
+  whose database ends the comment there, as Postgres does. In the MySQL family, `:executable-comment` (`/*!` or
+  `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything but ASCII whitespace or the end
+  of `sql`; the server does not read such a `--` as the start of a comment, except before a control character, which
+  is reported too). The tables that sqlglot reads in such SQL may not be those the database reads. A form inside a
+  string literal or a quoted name does not count."
   [parser dialect sql]
   (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
 

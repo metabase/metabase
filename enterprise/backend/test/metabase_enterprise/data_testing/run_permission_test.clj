@@ -267,10 +267,10 @@
 ;;; --------------------------------------------------- A revert ---------------------------------------------------
 
 (defn- check-revert-of-inputs
-  "Asserts, for the test of `model` with id `test-id` at `path`, which reverts as `entity` and which an admin saved as
-  \"Admin's test\" with `old-inputs`: once an admin has changed its inputs to `new-inputs` and then its name, `user` may
-  rename it and revert the rename, and is refused both an edit and a revert to `old-inputs`, which leave the inputs as
-  they are."
+  "As an admin, changes the inputs of a test to `new-inputs` and then its name. Then asserts that `user` may rename the
+  test and revert the rename, and is refused both an edit and a revert to `old-inputs`, which leave the inputs as they
+  are. The test is the one of `model` with id `test-id` at `path`, which reverts as `entity` and which an admin saved
+  as \"Admin's test\" with `old-inputs`."
   [user entity model test-id path old-inputs new-inputs]
   (let [sql-of #(get-in (t2/select-one model :id test-id) [:inputs 0 :sql])]
     (mt/user-http-request :crowberto :put 200 path {:inputs new-inputs})
@@ -358,7 +358,7 @@
     (testing "control: an admin makes the same change"
       (put! :crowberto 200 test-a {subject-key on-b})
       (is (= on-b (subject test-a))))
-    (testing "a revert of a test that an admin moved to A, to its first revision, on B"
+    (testing "a revert, to its first revision on B, of a test that an admin moved to A"
       (put! :crowberto 200 test-b {subject-key on-a})
       (let [creation (last (revisions/revisions model test-b))]
         (testing "premise: the first revision has the subject on B, and the test now has the one on A"
@@ -434,6 +434,9 @@
                               :subject-key :segment_id
                               :create!     (create! "ee/segment-test" :segment_id every-output-row)}
                              segment-a-id segment-b-id))
+                          ;; Of the transform assertions, only the `PUT` depends on the rule for a change of
+                          ;; subject: the user has no transforms permission on B, so the revert is refused with or
+                          ;; without the rule.
                           (testing "a transform test"
                             (check-change-of-subject
                              :lucky

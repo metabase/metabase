@@ -287,16 +287,17 @@
   "`[name pattern mysql-family-only?]` of each comment form, in the order [[ambiguous-comment]] reports them."
   [["lone-carriage-return" #"\r(?!\n)" false]
    ["executable-comment" #"/\*M?!" true]
-   ;; MySQL reads `--` as a comment only before ASCII whitespace or a control character, so the characters are spelled
-   ;; out rather than left to `\s`.
+   ;; MySQL reads `--` as a comment before ASCII whitespace or a control character; this reports it before any control
+   ;; character but whitespace. The characters are spelled out rather than left to `\s`.
    ["bare-dash-comment" #"--(?![ \t\n\r\f\x0B]|\z)" true]])
 
 (defn ambiguous-comment
-  "The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text is a
-  comment to one and SQL to the other, else nil: `\"lone-carriage-return\"` in every dialect (a carriage return with no
-  newline after it), and in the MySQL family `\"executable-comment\"` (`/*!` or `/*M!`) and `\"bare-dash-comment\"`
-  (`--` before anything but whitespace or the end of `sql`). A form inside a string literal or a quoted name counts
-  only when `in-quotes?`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
+  "The name of a comment form in `sql` that sqlglot and some database read differently, so that text is a comment to
+  one and SQL to the other, else nil: `\"lone-carriage-return\"` in every dialect (a carriage return with no newline
+  after it), and in the MySQL family `\"executable-comment\"` (`/*!` or `/*M!`) and `\"bare-dash-comment\"` (`--`
+  before anything but ASCII whitespace or the end of `sql`; the server does not read such a `--` as the start of a
+  comment, except before a control character, which is reported too). A form inside a string literal or a quoted name
+  counts only when `in-quotes?`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
   `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does not.
   Port of `_ambiguous_comment`."
   ([dialect sql]
