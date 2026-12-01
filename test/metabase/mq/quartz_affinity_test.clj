@@ -207,14 +207,11 @@
 ;;; The delegate Quartz ends up with, once every registered setter has run, must read job data through the
 ;;; allow-list. These tests read a blob through whichever class the property names at that point.
 
-(defn- do-with-saved-delegate-property! [thunk]
-  (let [saved (System/getProperty secure-delegate/driver-delegate-property)]
-    (try
-      (thunk)
-      (finally
-        (if saved
-          (System/setProperty secure-delegate/driver-delegate-property saved)
-          (System/clearProperty secure-delegate/driver-delegate-property))))))
+(defn- do-with-saved-delegate-property!
+  "Call `thunk`, then put the delegate property back as it was. Each test sets the property itself."
+  [thunk]
+  (mt/with-temp-system-property! [secure-delegate/driver-delegate-property "unset"]
+    (thunk)))
 
 (defn- serialize-bytes ^bytes [obj]
   (let [baos (ByteArrayOutputStream.)]
