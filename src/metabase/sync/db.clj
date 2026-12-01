@@ -352,7 +352,7 @@
   [database-id :- ::lib.schema.id/database]
   (t2/count :model/Field {:where (unscored-fields-clause database-id)}))
 
-(mu/defn fields-for-interestingness-scoring :- [:sequential (ms/InstanceOf :model/Field)]
+(mu/defn fields-for-interestingness-scoring :- [:sequential ::warehouse-schema.schema/field]
   "The Fields with `field-ids`, for interestingness scoring."
   [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select :model/Field :id [:in %]) field-ids))

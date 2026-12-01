@@ -2,7 +2,7 @@
   (:require
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
-   [metabase.sync.interface :as i]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.models.database :as database]))
@@ -14,7 +14,7 @@
 
 (mu/defn sync-dbms-version! :- [:maybe DBMSVersion]
   "Get the DBMS version as provided by the driver and save it in the Database."
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (let [driver  (driver.u/database->driver database)
         version (driver/dbms-version driver database)]
     (when (not= version (:dbms-version database))
