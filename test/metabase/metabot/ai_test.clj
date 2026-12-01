@@ -150,7 +150,10 @@
       (is (= {:filters []} (metabot.ai/call-llm! :filters/ask-ai (opts))))))
   (testing "a key the schema doesn't name is dropped, even from a closed map"
     (mut/with-fake-llm! [_ (assoc-in good-answer [:filters 0 :language] "en")]
-      (is (= good-answer (metabot.ai/call-llm! :filters/ask-ai (opts))))))
+      (is (= good-answer (metabot.ai/call-llm! :filters/ask-ai (opts)))))
+    (testing "also in a text reply"
+      (mut/with-fake-llm! [_ "{\"filters\": [{\"column\": \"Plan\", \"operator\": \"=\", \"values\": [\"Pro\"], \"language\": \"en\"}]}"]
+        (is (= good-answer (metabot.ai/call-llm! :filters/ask-ai (opts)))))))
   (testing "a text reply's fenced block that only the full schema rejects is passed over for one it accepts"
     (mut/with-fake-llm! [_ (str "```json\n{\"filters\": [{\"column\": \"Plan\", \"operator\": \"=\", \"values\": [\"Pro\"]}]}\n```\n"
                                 "```json\n{\"filters\": [{\"column\": \"Plan\", \"operator\": \"LIKE\", \"values\": [\"Pro\"]}]}\n```")]

@@ -843,16 +843,16 @@
   Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]]).
 
   [[json-schema->malli]] reads only part of JSON Schema, so a caller that knows the full rule passes it as `valid?`,
-  a predicate of the value in that form. A candidate must then pass both."
+  a predicate of the value in that form, which then replaces it."
   [parts json-schema valid?]
   (let [text   (str/join (keep #(when (= :text (:type %)) (:text %)) parts))
         schema (json-schema->malli json-schema)]
     (some (fn [candidate]
             (let [value (try (json/decode-document+kw candidate) (catch Exception _ nil))]
-              (when (mr/validate schema value)
-                (let [value (core/stringify-nested-keys value)]
-                  (when (valid? value)
-                    value)))))
+              (when (map? value)
+                (let [stringified (core/stringify-nested-keys value)]
+                  (when (if valid? (valid? stringified) (mr/validate schema value))
+                    stringified)))))
           (cons text (reverse (map second (re-seq #"(?is)```(?:json)?\s*(.*?)```" text)))))))
 
 (defn- incomplete-structured-output-error
@@ -888,7 +888,7 @@
   `opts` also takes `:max-attempts`, the attempt count for transient failures, `:fast?`, which asks for the
   provider's fast mode, `:deadline-nanos`, the `System/nanoTime` by which the call must finish: each request's
   timeouts are no longer than the time left, and no retry waits past it, and `:answer-valid?`, a predicate that JSON
-  found in a text reply must also pass (see [[structured-output-in-text]])."
+  found in a text reply must pass in place of the JSON Schema check (see [[structured-output-in-text]])."
   [provider-and-model messages json-schema temperature max-tokens opts]
   (let [{:keys [provider stream-fn model credentials ai-proxy?]} (parse-provider-model provider-and-model)
         [system-msg input] (if (= "system" (some-> messages first :role name))
@@ -971,7 +971,7 @@
               ;; stopped early: JSON that the model completed before the stop, in the whole reply or in
               ;; a fenced block, is usable.
               :else
-              (if-let [output (structured-output-in-text parts json-schema (:answer-valid? opts (constantly true)))]
+              (if-let [output (structured-output-in-text parts json-schema (:answer-valid? opts))]
                 (do (log/info "LLM answered in text instead of calling the structured-output tool"
                               {:provider          provider
                                :model             model
