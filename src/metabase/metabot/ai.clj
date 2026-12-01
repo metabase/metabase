@@ -340,15 +340,22 @@
                   (mjs/transform (mr/resolve-schema schema) {:additionalProperties false}))))
 
 (defn- answer-decoder
-  "Decodes an answer that arrived as JSON into the values `schema` names, such as a UUID or a keyword from a string."
+  "Decodes an answer that arrived as JSON into the values `schema` names, such as a UUID or a keyword from a string.
+  Drops the keys `schema` doesn't name, which a provider may let through although the JSON Schema forbids them."
   [schema]
-  (mr/cached ::answer-decoder schema #(mc/decoder schema (mtx/json-transformer))))
+  (mr/cached ::answer-decoder schema #(mc/decoder schema (mtx/transformer (mtx/strip-extra-keys-transformer)
+                                                                          (mtx/json-transformer)))))
+
+(defn- decode-answer
+  "The `answer` with keyword keys at every level, decoded from JSON into the values `schema` names."
+  [schema answer]
+  ((answer-decoder schema) (perf/keywordize-keys answer)))
 
 (defn- check-answer
   "The `answer` with keyword keys at every level, decoded from JSON, once it matches `schema`.
   Throws `:metabot/structured-output-invalid` when it doesn't."
   [feature-id schema answer]
-  (let [answer ((answer-decoder schema) (perf/keywordize-keys answer))]
+  (let [answer (decode-answer schema answer)]
     (if (mr/validate schema answer)
       answer
       (let [explanation (me/humanize (mr/explain schema answer))]

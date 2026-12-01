@@ -148,6 +148,9 @@
   (testing "a text reply that matches the schema is used"
     (mut/with-fake-llm! [_ "{\"filters\": []}"]
       (is (= {:filters []} (metabot.ai/call-llm! :filters/ask-ai (opts))))))
+  (testing "a key the schema doesn't name is dropped, even from a closed map"
+    (mut/with-fake-llm! [_ (assoc-in good-answer [:filters 0 :language] "en")]
+      (is (= good-answer (metabot.ai/call-llm! :filters/ask-ai (opts))))))
   (testing "an answer that doesn't match the schema throws"
     (mut/with-fake-llm! [_ {:filters [{:column "Plan", :operator "LIKE", :values ["Pro"]}]}]
       (is (=? {:type        :metabot/structured-output-invalid
