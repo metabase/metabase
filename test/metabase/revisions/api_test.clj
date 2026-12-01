@@ -1276,7 +1276,7 @@
     ;; before it writes the dashcards.
     (let [mp           (mt/metadata-provider)
           venues-query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
-      (mt/with-model-cleanup [:model/Dashboard]
+      (mt/with-model-cleanup [:model/Dashboard :model/Revision]
         (mt/with-temp [:model/Card {card-1 :id} {:dataset_query venues-query}
                        :model/Card {card-2 :id} {:dataset_query venues-query}]
           (let [{dash-id :id} (mt/user-http-request :crowberto :post 200 "dashboard"
