@@ -103,6 +103,21 @@ const PlainTabButton = forwardRef(function PlainTabButton(
     [value, onClick, onChange, disabled, inputRef],
   );
 
+  const handleButtonKeyDown: KeyboardEventHandler<HTMLDivElement> = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (
+        disabled ||
+        event.target !== event.currentTarget ||
+        (event.key !== "Enter" && event.key !== " ")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onChange?.(value);
+    },
+    [value, onChange, disabled],
+  );
+
   const handleInputKeyPress: KeyboardEventHandler<HTMLInputElement> =
     useCallback(
       (event: KeyboardEvent) => {
@@ -132,7 +147,9 @@ const PlainTabButton = forwardRef(function PlainTabButton(
       fz="md"
       fw={700}
       onClick={handleButtonClick}
+      onKeyDown={handleButtonKeyDown}
       role="tab"
+      tabIndex={disabled ? -1 : 0}
       aria-selected={isSelected}
       aria-controls={getTabPanelId(idPrefix, value)}
       aria-disabled={disabled}

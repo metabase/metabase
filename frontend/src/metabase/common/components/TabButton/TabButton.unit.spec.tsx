@@ -114,6 +114,33 @@ describe("TabButton", () => {
     expect(await screen.findByDisplayValue(newLabel)).toBeInTheDocument();
   });
 
+  it("should not select tab when pressing Enter in rename input", async () => {
+    const onChange = jest.fn();
+    renderWithProviders(
+      <TabRow value="other_value" onChange={onChange}>
+        <TabButton.Renameable
+          label="Tab 1"
+          value="some_value"
+          onRename={jest.fn()}
+        />
+      </TabRow>,
+    );
+
+    await userEvent.dblClick(screen.getByTestId(INPUT_WRAPPER_TEST_ID));
+    onChange.mockClear();
+    await userEvent.type(screen.getByRole("textbox"), "{enter}");
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should not be focusable when disabled", async () => {
+    setup({ disabled: true });
+
+    await userEvent.tab();
+
+    expect(screen.getByRole("tab", { name: "Tab 1" })).not.toHaveFocus();
+  });
+
   it("should limit the length to 75 chars", async () => {
     const { onRename } = setup();
 

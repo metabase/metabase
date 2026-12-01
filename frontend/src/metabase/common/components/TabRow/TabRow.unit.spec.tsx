@@ -31,4 +31,24 @@ describe("TabRow", () => {
     expect(option1).toHaveAttribute("aria-selected", "false");
     expect(option2).toHaveAttribute("aria-selected", "true");
   });
+
+  it("should navigate between tabs with keyboard", async () => {
+    render(<TestTabRow />);
+
+    const option1 = screen.getByRole("tab", { name: "Tab 1" });
+    const option2 = screen.getByRole("tab", { name: "Tab 2" });
+
+    await userEvent.tab();
+    expect(option1).toHaveFocus();
+
+    await userEvent.tab();
+    expect(option2).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(option2).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard(" ");
+    expect(option1).toHaveAttribute("aria-selected", "true");
+  });
 });
