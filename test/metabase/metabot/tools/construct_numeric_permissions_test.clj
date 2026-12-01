@@ -307,6 +307,18 @@
               (is (= (:status nonexistent) (:status forbidden)))
               (is (not (re-find #"SECRET_TBL" (or (:message forbidden) "")))))))))))
 
+(deftest hidden-and-missing-table-are-indistinguishable-test
+  (testing "a numeric `source-table` whose `data_layer` is hidden is refused exactly as one that does not exist"
+    (mt/with-premium-features #{}
+      (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:data_layer :hidden}
+        (let [attempt #(attempt-as-rasta {:lib/type "mbql/query"
+                                          :database (db-name)
+                                          :stages   [{:lib/type "mbql.stage/mbql" :source-table %}]})
+              hidden  (attempt (mt/id :venues))
+              missing (attempt 999999999)]
+          (is (=? {:outcome :threw :status (:status missing) :error (:error missing)}
+                  hidden)))))))
+
 ;;; ============================================================
 ;;; Follow-ups from review (crisptrutski)
 ;;; ============================================================

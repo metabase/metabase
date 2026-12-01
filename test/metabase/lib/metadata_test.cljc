@@ -94,3 +94,20 @@
         (let [all-transforms  (lib.metadata/transforms mp)
               first-transform (first all-transforms)]
           (is (= single-transform first-transform)))))))
+
+(deftest ^:parallel tables-leave-out-hidden-tables-test
+  (let [table-ids (fn [data-layer]
+                    (into #{}
+                          (map :id)
+                          (lib.metadata/tables (lib.tu/merged-mock-metadata-provider
+                                                meta/metadata-provider
+                                                {:tables [{:id (meta/id :venues) :data-layer data-layer}]}))))]
+    (is (= {:internal true :hidden false "hidden" false}
+           (into {} (for [data-layer [:internal :hidden "hidden"]]
+                      [data-layer (contains? (table-ids data-layer) (meta/id :venues))]))))))
+
+(deftest ^:parallel table-display-info-carries-data-layer-test
+  (let [mp    (lib.tu/merged-mock-metadata-provider meta/metadata-provider
+                                                    {:tables [{:id (meta/id :venues) :data-layer :hidden}]})
+        table (lib.metadata/table mp (meta/id :venues))]
+    (is (= :hidden (:data-layer (lib/display-info (lib/query mp table) table))))))

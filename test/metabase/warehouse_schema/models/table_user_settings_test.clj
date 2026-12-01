@@ -190,3 +190,36 @@
         (is (= {:settings nil, :table :ingested}
                {:settings (t2/select-one-fn :data_authority :model/TableUserSettings :table_id table-id)
                 :table    (t2/select-one-fn :data_authority :model/Table :id table-id)}))))))
+
+(deftest legacy-hidden-settings-serdes-import-hides-table-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                 :model/Table {table-id :id} {:db_id db-id}]
+    (let [settings (first (table-user-settings/create-table-user-settings! [{:table_id table-id :description "d"}]))
+          exported (first (serialization/export-batch :model/TableUserSettings
+                                                      [(t2/select-one :model/TableUserSettings :id (:id settings))]))]
+      (serialization/load :model/TableUserSettings [(assoc exported :visibility_type "hidden" :visibility_type_set true
+                                                           :data_layer "internal" :data_layer_set true)])
+      (is (= {:table :hidden :settings [:hidden true]}
+             {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
+              :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings :table_id table-id)})))))
+
+(deftest null-data-layer-settings-serdes-import-test
+  (testing "an export of a user-set NULL data_layer, which omits the NULL, loads as no user choice"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                   :model/Table {table-id :id} {:db_id db-id :data_layer :final}]
+      (let [settings (first (table-user-settings/create-table-user-settings! [{:table_id table-id :description "d"}]))
+            exported (first (serialization/export-batch :model/TableUserSettings
+                                                        [(t2/select-one :model/TableUserSettings :id (:id settings))]))]
+        (serialization/load :model/TableUserSettings [(-> exported (dissoc :data_layer) (assoc :data_layer_set true))])
+        (is (= {:table :final :settings [nil false]}
+               {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
+                :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings
+                                            :table_id table-id)}))))))
+
+(deftest null-data-layer-refused-test
+  (mt/with-temp [:model/Table {table-id :id :as table} {}]
+    (testing "a Table cannot hold a NULL data_layer, so a user cannot set one"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input"
+                            (table-user-settings/create-table-user-settings! [{:table_id table-id :data_layer nil}])))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input"
+                            (table-user-settings/upsert-table-user-settings! table {:data_layer nil}))))))

@@ -802,6 +802,10 @@
         (is (= :hidden (layer table-id))))
       (testing "export with null visibility_type keeps its data_layer"
         (serialization/load :model/Table [(assoc (export-of visible-id) :visibility_type nil)])
+        (is (= :internal (layer visible-id))))
+      (testing "export from before data_layer loads a visible table as internal"
+        (t2/update! :model/Table :id visible-id {:data_layer :final})
+        (serialization/load :model/Table [(dissoc (export-of visible-id) :data_layer)])
         (is (= :internal (layer visible-id)))))))
 
 (deftest retired-authoritative-data-authority-serdes-import-test

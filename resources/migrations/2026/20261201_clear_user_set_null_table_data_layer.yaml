@@ -1,0 +1,18 @@
+## metabase_table.data_layer is NOT NULL, so a TableUserSettings row can no longer set it to NULL. Rows older code
+## wrote with data_layer_set TRUE and a NULL data_layer would copy that NULL onto their Table at the next settings
+## update, which then fails, and in a remote sync worktree they would make the Table's data_layer NULL. This
+## changeset clears their flag, so the Table's own data_layer applies.
+
+databaseChangeLog:
+  - changeSet:
+      id: hv0d6e
+      author: crisptrutski
+      comment: Clear data_layer_set on TableUserSettings rows whose data_layer is NULL
+      changes:
+        - sql:
+            sql: >-
+              UPDATE metabase_table_user_settings
+              SET data_layer_set = FALSE
+              WHERE data_layer_set = TRUE
+                AND data_layer IS NULL
+      rollback:

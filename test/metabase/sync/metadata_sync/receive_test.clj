@@ -601,6 +601,22 @@
           (is (nil? (t2/select-one :model/TableUserSettings :table_id plain)))
           (is (nil? (t2/select-one :model/FieldUserSettings :field_id (field-id sightings "id")))))))))
 
+(deftest a-table-an-older-sender-hid-arrives-hidden-test
+  (testing "the visibility_type of a sender from before data_layer alone said that a Table is hidden is read as data_layer"
+    (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
+      (let [answer (-> (one-table-answer receiver-id)
+                       (assoc-in [:batches 0 :tables 0 :data_layer] "internal")
+                       (assoc-in [:batches 0 :tables 0 :visibility_type] "cruft")
+                       (assoc-in [:batches 0 :tables 0 :user_set] ["visibility_type"])
+                       (update-in [:batches 0 :tables] conj {:schema "PUBLIC" :name "plain" :data_layer "internal"
+                                                             :fields []}))]
+        (receive/apply-response! receiver-id answer)
+        (is (= {"bird_sightings" :hidden "plain" :internal}
+               (t2/select-fn->fn :name :data_layer :model/Table :db_id receiver-id)))
+        (is (=? {:data_layer_set true}
+                (t2/select-one :model/TableUserSettings
+                               :table_id (t2/select-one-pk :model/Table :db_id receiver-id :name "bird_sightings"))))))))
+
 (deftest user-set-columns-without-a-flag-are-copied-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
     (receive/apply-response!

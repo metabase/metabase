@@ -66,6 +66,11 @@
   [writes]
   (into [] (keep (fn [{:keys [before after]}] (when (and before (= ::deleted after)) before))) (vals writes)))
 
+(defn written-rows
+  "The settings rows as `writes` leaves them, with the flags their writes set, but those it deletes."
+  [writes]
+  (into [] (keep (fn [{:keys [after]}] (when-not (= ::deleted after) after))) (vals writes)))
+
 (defn publish-writes!
   "Publish the deletes, the creates and the updates that change something of `writes`, one event of each of the
   `:topics` of `spec` for the call, with the `:context` and `:writer` of `opts`."

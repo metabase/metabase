@@ -54,14 +54,6 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
-(defn- complete-pair
-  "Fill in the other half of the two-column choice in `settings`: `is_published`/`collection_id`, kept from `row`, the
-  settings as stored, if any."
-  [settings row]
-  (cond-> settings
-    (and (contains? settings :collection_id) (not (contains? settings :is_published)))
-    (assoc :is_published (boolean (:is_published row)))))
-
 (defn- with-set-flags
   "Set the `_set` flag of every flagged column in `effective`, unless `explicit` sets the flag itself."
   [settings effective explicit]
@@ -102,9 +94,12 @@
 
 (defn- completed-changes
   "`explicit`, the columns a write sets, with its two-column pair completed from `stored`, the settings as stored, if
-  any, and the flags of what it sets."
+  any, and the flags of what it sets. The pair is `is_published`/`collection_id`: a write that sets the Collection
+  alone keeps the stored `is_published`."
   [explicit stored]
-  (let [completed (complete-pair explicit stored)]
+  (let [completed (cond-> explicit
+                    (and (contains? explicit :collection_id) (not (contains? explicit :is_published)))
+                    (assoc :is_published (boolean (:is_published stored))))]
     (with-set-flags completed completed explicit)))
 
 (defn- changed-columns
@@ -209,7 +204,7 @@
              writes  (reduce #(write-settings-updates! %1 stored (vec %2))
                              {}
                              (partition-all mdb/update-partition-size written))]
-         (mirror-onto-tables! (map #(merge (stored (:id %)) %) written) opts)
+         (mirror-onto-tables! (user-settings-writes/written-rows writes) opts)
          (user-settings-writes/publish-writes! writes writes-spec opts))))
    (vec rows)))
 
@@ -377,6 +372,19 @@
   [_store _entities values _opts]
   (mapv #(when-not (table/retired-data-authority? %) (some-> % keyword)) values))
 
+(defn- loaded-entities
+  "The TableUserSettings `entities` an import loads, with a user-set `data_layer` of hidden for those an older export
+  hides with a user-set `visibility_type`, and no user-set `data_layer` for those that set it to NULL, which a Table
+  can no longer hold."
+  [entities]
+  (mapv (fn [{:keys [visibility_type visibility_type_set] :as entity}]
+          (let [hidden? (and visibility_type_set (some? visibility_type))
+                entity  (cond-> (dissoc entity :visibility_type :visibility_type_set)
+                          hidden? (assoc :data_layer "hidden" :data_layer_set true))]
+            (cond-> entity
+              (nil? (:data_layer entity)) (dissoc :data_layer :data_layer_set))))
+        entities))
+
 (defmethod serialization/spec :model/TableUserSettings [_]
   {:schema              ::warehouse-schema.schema/external-table-user-settings
    :identity            [:table_id]
@@ -398,6 +406,7 @@
    :update!             #(do (update-table-user-settings! %) %)
    :delete!             delete-table-user-settings!
    :after-load          after-load
+   :loaded-entities     loaded-entities
    :rows-by-refs        serialization/table-user-settings-rows-by-refs})
 
 (defmethod remote-sync/spec :model/TableUserSettings

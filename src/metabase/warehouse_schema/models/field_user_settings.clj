@@ -170,7 +170,7 @@
       (let [stored  (user-settings-writes/settings-by-id writes-spec (map :id rows))
             written (filterv #(contains? stored (:id %)) rows)
             writes  (reduce #(write-settings-updates! %1 stored (vec %2)) {} (partition-all mdb/update-partition-size written))]
-        (mirror-onto-fields! (map #(merge (stored (:id %)) %) written))
+        (mirror-onto-fields! (user-settings-writes/written-rows writes))
         (user-settings-writes/publish-writes! writes writes-spec))))
   (vec rows))
 

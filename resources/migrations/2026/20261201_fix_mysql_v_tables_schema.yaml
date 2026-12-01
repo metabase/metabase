@@ -1,0 +1,19 @@
+## On MySQL and MariaDB, the schema column of the Usage analytics view v_tables selected "schema" in double quotes,
+## which MySQL reads as a string literal, so every row's schema was the text 'schema'. The view is rebuilt with the
+## column quoted in backquotes.
+
+databaseChangeLog:
+  - changeSet:
+      id: qfcwbx
+      author: crisptrutski
+      comment: Usage analytics; select the schema column of v_tables on MySQL and MariaDB
+      changes:
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/tables/v5/mysql-tables.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/tables/v4/mysql-tables.sql
+            relativeToChangelogFile: true

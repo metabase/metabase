@@ -408,7 +408,7 @@
         (set-data-layer-via-api! table-id "hidden")
         (set-data-layer-via-api! table-id "internal")
         (is (in-sync-tables? table-id))))
-    (testing "a hidden table takes part in sync once the user sets its data_layer to internal"
+    (testing "a table that sync hid takes part in sync once the user sets its data_layer to internal"
       (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "VENUES" :data_layer :hidden}]
         (is (not (in-sync-tables? table-id)))
         (set-data-layer-via-api! table-id "internal")

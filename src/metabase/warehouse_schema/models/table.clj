@@ -120,6 +120,14 @@
    :silver :final
    :gold   :final})
 
+(defn unhidden-tables
+  "Those of `tables` that a write setting their `data_layer` to `data-layer` un-hides: the hidden ones, unless the
+  value the model stores for `data-layer`, a legacy one included, is hidden too."
+  [tables data-layer]
+  (let [data-layer (keyword data-layer)]
+    (when (not= :hidden (legacy-data-layer->current data-layer data-layer))
+      (into [] (filter #(= :hidden (:data_layer %))) tables))))
+
 (t2/deftransforms :model/Table
   {:entity_type             mi/transform-keyword
    :show_in_getting_started mi/transform-boolean
@@ -652,11 +660,12 @@
 
 (defn- loaded-entities
   "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
-  `visibility_type`, the only place such an export says that a cruft Table is hidden."
+  `visibility_type`, the only place such an export says that a cruft Table is hidden, and internal for the others an
+  export from before `data_layer` leaves without one."
   [entities]
-  (mapv (fn [entity]
-          (cond-> (dissoc entity :visibility_type)
-            (some? (:visibility_type entity)) (assoc :data_layer "hidden")))
+  (mapv (fn [{:keys [visibility_type data_layer] :as entity}]
+          (assoc (dissoc entity :visibility_type)
+                 :data_layer (if (some? visibility_type) "hidden" (or data_layer "internal"))))
         entities))
 
 (defmethod serialization/spec :model/Table [_]

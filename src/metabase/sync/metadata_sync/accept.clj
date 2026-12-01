@@ -221,11 +221,23 @@
     (when cleaned
       (with-known-user-set cleaned (set tables/field-user-set-columns)))))
 
+(defn- with-legacy-visibility
+  "The Table entry `entry` with the `visibility_type` of a sender older than `data_layer` alone saying whether a Table
+  is hidden read as `data_layer`: a non-nil one hides the Table, and a user-set one makes `data_layer` user-set."
+  [{:keys [visibility_type user_set] :as entry}]
+  (cond-> (dissoc entry :visibility_type)
+    (some? visibility_type)
+    (assoc :data_layer "hidden")
+
+    (some #{"visibility_type"} user_set)
+    (assoc :user_set (into [] (comp (map #(if (= "visibility_type" %) "data_layer" %)) (distinct)) user_set))))
+
 (defn- accepted-table
   "`[entry dropped]` for the Table entry `entry` as this Metabase takes it for the Database with `database-id`, with
   its Fields, or nil when it takes no row for the Table or one of its Fields."
   [database-id entry]
-  (let [table  (without-unaccepted #(table-accepted? database-id %) (dissoc entry :fields) [:schema :name]
+  (let [table  (without-unaccepted #(table-accepted? database-id %) (with-legacy-visibility (dissoc entry :fields))
+                                   [:schema :name]
                                    table-column-groups)
         fields (map accepted-field (:fields entry))]
     (when (and table (every? some? fields))

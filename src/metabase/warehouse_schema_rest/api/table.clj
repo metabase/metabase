@@ -241,11 +241,9 @@
     (run! api/write-check (t2/hydrate existing-tables :can_write))
     (when collection_id
       (check-can-publish-tables-to-collection! existing-tables collection_id))
-    (let [updated-tables (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
-          newly-unhidden (when (and (contains? body :data_layer) (not= :hidden (keyword data_layer)))
-                           (into [] (filter #(= :hidden (:data_layer %))) existing-tables))]
-      (sync/sync-tables-in-background! newly-unhidden)
-      updated-tables)))
+    (u/prog1 (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
+      (when (contains? body :data_layer)
+        (sync/sync-tables-in-background! (table/unhidden-tables existing-tables data_layer))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

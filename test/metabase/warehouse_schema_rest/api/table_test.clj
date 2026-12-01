@@ -638,7 +638,8 @@
   (let [unhidden-ids (atom #{})]
     (mt/with-temp [:model/Table {id-1 :id} {}
                    :model/Table {id-2 :id} {:data_layer :hidden}
-                   :model/Table {id-3 :id} {:data_layer :hidden}]
+                   :model/Table {id-3 :id} {:data_layer :hidden}
+                   :model/Table {id-4 :id} {:data_layer :hidden}]
       (mt/with-dynamic-fn-redefs [sync/sync-tables-in-background! (fn [unhidden] (reset! unhidden-ids (set (map :id unhidden))))]
         (testing "PUT /api/table/:id with non-hidden data_layer syncs hidden table"
           (mt/user-http-request :crowberto :put 200 (format "table/%d" id-2) {:data_layer "internal"})
@@ -646,7 +647,13 @@
         (testing "PUT /api/table/ with non-hidden data_layer syncs only hidden tables"
           (reset! unhidden-ids #{})
           (mt/user-http-request :crowberto :put 200 "table/" {:ids [id-1 id-3] :data_layer "internal"})
-          (is (= #{id-3} @unhidden-ids)))))))
+          (is (= #{id-3} @unhidden-ids)))
+        (testing "a legacy data_layer the model stores as hidden syncs nothing"
+          (reset! unhidden-ids #{})
+          (mt/user-http-request :crowberto :put 200 (format "table/%d" id-4) {:data_layer "copper"})
+          (is (= {:synced #{} :data-layer :hidden}
+                 {:synced     @unhidden-ids
+                  :data-layer (t2/select-one-fn :data_layer :model/Table :id id-4)})))))))
 
 (deftest ^:parallel get-fks-test
   (testing "GET /api/table/:id/fks"
