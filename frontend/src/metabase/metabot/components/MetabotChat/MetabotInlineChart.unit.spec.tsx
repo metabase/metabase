@@ -138,7 +138,7 @@ describe("MetabotInlineChart", () => {
   });
 
   it("marks the run of a chart that is drawn again as a rerun", async () => {
-    setup({}, {}, { messageId: "msg-1", isRerun: true });
+    setup({}, {}, { messageId: "msg-rerun", isRerun: true });
     expect(await screen.findByTestId("visualization")).toBeInTheDocument();
 
     expect(getDatasetRequestHeaders().get("X-Metabase-Metabot-Rerun")).toBe(

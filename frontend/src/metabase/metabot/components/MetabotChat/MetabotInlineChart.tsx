@@ -114,9 +114,9 @@ export function MetabotInlineChart({
 
   const [isRunRequested, { open: requestRun }] = useDisclosure(false);
   const shouldRunQuery = !readonly || isRunRequested;
+  const chartRunKey = `${conversationId}:${messageId ?? ""}:${chartId}`;
   // Fixed at mount: a later change of the message's state must not start
   // another run of the query.
-  const chartRunKey = `${conversationId}:${messageId ?? ""}:${chartId}`;
   const [metabotRun] = useState<MetabotChartRun>(() => ({
     conversation_id: conversationId,
     message_id: messageId,
