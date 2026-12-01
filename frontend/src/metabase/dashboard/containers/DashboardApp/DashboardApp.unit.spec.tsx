@@ -1432,7 +1432,7 @@ describe("DashboardApp", () => {
     }
 
     // Like the backend, the card is filtered only when the saved dashcard maps
-    // the filter to Product.Price, and the filter has the value 3. A mapping
+    // the filter to Product.Price, and the query asks for Price = 3. A mapping
     // to the SQL template tag is ignored.
     function setupRevertedDashboardEndpoints(dashboard: Dashboard) {
       let persistedDashboard = dashboard;
@@ -1461,9 +1461,10 @@ describe("DashboardApp", () => {
           isObject(body) && Array.isArray(body.parameters)
             ? body.parameters
             : [];
-        const value = parameters
+        const parameter = parameters
           .filter(isObject)
-          .find(({ id }) => id === NUMBER_PARAMETER.id)?.value;
+          .find(({ id }) => id === NUMBER_PARAMETER.id);
+        const value = parameter?.value;
         // Like the backend, the query stores the user's last used value,
         // which the dashboard returns from now on
         persistedDashboard = {
@@ -1481,7 +1482,10 @@ describe("DashboardApp", () => {
                 getMappedFieldId(mapping.target) === PRODUCTS.PRICE,
             ),
         );
-        const isFiltered = isMappedToPrice && isEqual(value, [3]);
+        const isFiltered =
+          isMappedToPrice &&
+          parameter?.type === "number/=" &&
+          isEqual(value, [3]);
 
         return createMockDataset({
           data: {
@@ -1615,6 +1619,18 @@ describe("DashboardApp", () => {
       ]);
       await expectFilterIsApplied();
       expect(router.location.search).toBe("?number=3");
+      const queryBody: unknown = JSON.parse(
+        String(
+          fetchMock.callHistory.lastCall(DASHCARD_QUERY_URL)?.options.body,
+        ),
+      );
+      expect(queryBody).toHaveProperty("parameters", [
+        expect.objectContaining({
+          id: NUMBER_PARAMETER.id,
+          type: "number/=",
+          value: [3],
+        }),
+      ]);
     });
   });
   describe("filter settings sidebar", () => {
