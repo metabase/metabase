@@ -7,9 +7,11 @@ import type {
 
 /** One answer, or its failing status, per check of `/api/ee/permission_debug` */
 export function setupPermissionDebugEndpoints(
-  answers: Record<
-    PermissionDebugAction,
-    PermissionDebugAnswer | Promise<PermissionDebugAnswer> | number
+  answers: Partial<
+    Record<
+      PermissionDebugAction,
+      PermissionDebugAnswer | Promise<PermissionDebugAnswer> | number
+    >
   >,
 ) {
   Object.entries(answers).forEach(([actionType, answer]) => {

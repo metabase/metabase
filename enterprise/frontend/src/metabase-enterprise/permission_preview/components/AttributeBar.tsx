@@ -103,14 +103,22 @@ export function AttributeBar({
   );
 }
 
-/** The attributes the open question reads: `undefined` on other items, and until the check answers */
+/** The attributes the open question or dashboard reads: `undefined` on other items, and until the check answers */
 function useItemAttributeNames(userId: UserId | undefined, item: string) {
   const parsed = parseItem(item);
-  const questionId = parsed?.type === "question" ? parsed.id : undefined;
+  const dataItem =
+    parsed?.type === "question" || parsed?.type === "dashboard"
+      ? parsed
+      : undefined;
   const { currentData } = useGetPermissionDebugQuery(
-    userId === undefined || questionId === undefined
+    userId === undefined || !dataItem
       ? skipToken
-      : { user_id: userId, model_id: questionId, action_type: "card/query" },
+      : {
+          user_id: userId,
+          model_id: dataItem.id,
+          action_type:
+            dataItem.type === "question" ? "card/query" : "dashboard/query",
+        },
   );
 
   return currentData && getReadAttributeNames(currentData.reasons);

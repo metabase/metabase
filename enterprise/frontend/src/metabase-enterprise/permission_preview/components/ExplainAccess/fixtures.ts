@@ -146,6 +146,7 @@ export function createAnswer(
     decision: "allow",
     segment: [],
     reasons: {},
+    data: {},
     ...opts,
   };
 }
