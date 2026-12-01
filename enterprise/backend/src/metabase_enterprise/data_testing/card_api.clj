@@ -115,7 +115,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a card test. Needs read access to the test, permission to run its card's query, and unrestricted view-data
-  permission on every table of the database of that query, with no row and column security there.
+  permission on every table of the database of that query, with no row and column security or connection
+  impersonation there.
 
   A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.
@@ -133,6 +134,8 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]
+    (refusing #(data-testing.runner/check-not-impersonated
+                (data-testing.models.card-test/card-database-id (some-> (:card_id card-test) data-testing.db/card))))
     (api/check-403 (mi/can-query? (t2/hydrate card-test :can_query)))
     (refusing #(data-testing.runner/run-test! :card
                                               (data-testing.models.card-test/testable-card (:card_id card-test))

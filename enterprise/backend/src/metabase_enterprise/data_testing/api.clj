@@ -10,6 +10,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -94,8 +95,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a transform test. Needs read access to the test and its transform, and unrestricted view-data permission on
-  every table of the transform's source database, with no row and column security there: a test's inputs and
-  expectations are SQL run on that database.
+  every table of the transform's source database, with no row and column security or connection impersonation
+  there: a test's inputs and expectations are SQL run on that database.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation
   reports what it found — including one that could not be evaluated, which comes back as that
@@ -108,6 +109,7 @@
                     [:id ms/PositiveInt]]]
   (let [transform-test (api/read-check :model/TransformTest id)
         transform      (api/read-check :model/Transform (:transform_id transform-test))]
+    (refusing #(data-testing.runner/check-not-impersonated (transforms-base.i/source-db-id transform)))
     (api/check-403 (mi/can-query? (t2/hydrate transform-test :can_query)))
     (refusing #(data-testing.runner/run-test! :transform transform transform-test))))
 
