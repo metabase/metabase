@@ -331,8 +331,8 @@
   are created by `create!` from a subject's id: `user`, who may run native queries on the Database of the subject
   `on-a` and not on the Database of the subject `on-b`, may edit the inputs of a test of `on-a`, and is refused an edit
   of the inputs of a test of `on-b`, a change of a test's subject from `on-a` to `on-b`, and a revert that makes that
-  change; an admin makes both changes."
-  [user {:keys [entity model path subject-key create!]} on-a on-b]
+  change; an admin makes both changes. With `skip-input-edits?`, the two edits of inputs are not made."
+  [user {:keys [entity model path subject-key create! skip-input-edits?]} on-a on-b]
   (let [test-a  (create! on-a)
         test-b  (create! on-b)
         inputs  [(venues-input "SELECT 2 AS id, 'two' AS name, 2 AS price")]
@@ -342,17 +342,18 @@
         revert! (fn [who status test-id revision]
                   (mt/user-http-request who :post status "revision/revert"
                                         {:entity entity :id test-id :revision_id (:id revision)}))]
-    (testing "control: the user edits the inputs of the test whose subject is on A"
-      (put! user 200 test-a {:inputs inputs}))
-    (testing "control: the user's edit of the inputs of the test whose subject is on B is refused"
-      (put! user 403 test-b {:inputs inputs}))
+    (when-not skip-input-edits?
+      (testing "control: the user edits the inputs of the test whose subject is on A"
+        (put! user 200 test-a {:inputs inputs}))
+      (testing "control: the user's edit of the inputs of the test whose subject is on B is refused"
+        (put! user 403 test-b {:inputs inputs})))
     (testing "the user's change of the subject to the one on B is refused, and the subject stays"
       (put! user 403 test-a {subject-key on-b})
       (is (= on-a (subject test-a))))
     (testing "control: an admin makes the same change"
       (put! :crowberto 200 test-a {subject-key on-b})
       (is (= on-b (subject test-a))))
-    (testing "a revert, to its first revision on B, of a test that an admin moved to A"
+    (testing "a revert, to its first revision, which has the subject on B, of a test that an admin moved to the subject on A"
       (put! :crowberto 200 test-b {subject-key on-a})
       (let [creation (last (revisions/revisions model test-b))]
         (testing "premise: the first revision has the subject on B, and the test now has the one on A"
