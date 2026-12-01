@@ -196,8 +196,8 @@
   {:arglists '([id])}
   identity)
 
-(defonce ^:private pull-collector-last-runs
-  ;; id -> a [[u/start-timer]] started when the collector's function last ran, used to enforce its :min-interval-s
+(defonce ^:private pull-collector-next-runs
+  ;; id -> when the collector's function may run next, a [[u/deadline-in]] deadline set from its :min-interval-s
   (atom {}))
 
 (def ^:private product-pull-collectors
@@ -206,11 +206,9 @@
   (letfn [(run-all! []
             (doseq [id (keys (methods pull-collector))]
               (try
-                (let [{:keys [min-interval-s f]} (pull-collector id)
-                      last-run                    (get @pull-collector-last-runs id)]
-                  (when (or (nil? last-run)
-                            (>= (u/since-ms last-run) (* 1000 min-interval-s)))
-                    (swap! pull-collector-last-runs assoc id (u/start-timer))
+                (let [{:keys [min-interval-s f]} (pull-collector id)]
+                  (when (u/deadline-passed? (get @pull-collector-next-runs id))
+                    (swap! pull-collector-next-runs assoc id (u/deadline-in (* 1000 min-interval-s)))
                     (f)))
                 (catch Throwable e
                   (log/warn "Error running pull collector" id (ex-message e)))))

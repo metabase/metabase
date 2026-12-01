@@ -47,16 +47,16 @@
             (count ids))))
       0)))
 
-;; The numbering of this node: `{:executor ..., :woken ...}`. `:woken` is an atom that holds the [[u/start-timer]] of
-;; the last [[stay-awake!]], or nil before the first one; the numbering sleeps once [[awake-ms]] have passed since.
+;; The numbering of this node: `{:executor ..., :awake-until ...}`. `:awake-until` is an atom that holds when the
+;; numbering goes to sleep, as a [[u/deadline-in]] deadline, or nil before the first wake.
 (def ^:private numbering-component
   (system/mutable-component-handle ::numbering (constantly nil)))
 
 (defn- number-while-awake!
   "What the executor runs every 5 seconds. It numbers the entries, unless the numbering is asleep."
-  [woken]
+  [awake-until]
   (try
-    (when (some-> @woken u/since-ms (< awake-ms))
+    (when-not (u/deadline-passed? @awake-until)
       ;; A full batch means that more entries may wait, as after the delete of a large database.
       (while (and (not (.isInterrupted (Thread/currentThread)))
                   (= batch-size (number-entries!)))))
@@ -64,14 +64,14 @@
       (log/warn e "Could not number the change log entries."))))
 
 (defn- start-numbering []
-  (let [woken (atom nil)]
-    {:woken       woken
+  (let [awake-until (atom nil)]
+    {:awake-until awake-until
      :executor    (doto (Executors/newSingleThreadScheduledExecutor
                          (reify ThreadFactory
                            (newThread [_ r]
                              (doto (Thread. r "change-log-numbering")
                                (.setDaemon true)))))
-                    (.scheduleWithFixedDelay ^Runnable #(number-while-awake! woken)
+                    (.scheduleWithFixedDelay ^Runnable #(number-while-awake! awake-until)
                                              (long interval-ms) (long interval-ms) TimeUnit/MILLISECONDS))}))
 
 (defn- stop-numbering [{:keys [^ScheduledExecutorService executor]}]
@@ -84,8 +84,8 @@
   system has halted. Then the entry gets a position after the next logged write."
   []
   (try
-    (let [{:keys [woken]} (system/ensure-started! numbering-component start-numbering stop-numbering)]
-      (reset! woken (u/start-timer)))
+    (let [{:keys [awake-until]} (system/ensure-started! numbering-component start-numbering stop-numbering)]
+      (reset! awake-until (u/deadline-in awake-ms)))
     (catch Exception e
       (log/debug e "Could not wake the change log numbering.")))
   nil)

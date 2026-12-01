@@ -10,12 +10,12 @@
 (set! *warn-on-reflection* true)
 
 (defn periodically!
-  "Runs `f` at most once per `interval-ms`. Uses `state-atom` (an atom holding the [[u/start-timer]] of the last run,
-   or nil before the first) to track the last run time. Catches and logs exceptions using `label` for context."
+  "Runs `f` at most once per `interval-ms`. Uses `state-atom` (an atom holding a [[u/deadline-in]] deadline, or nil)
+   to track the next run time. Catches and logs exceptions using `label` for context."
   [state-atom interval-ms label f]
-  (let [last-run @state-atom]
-    (when (or (nil? last-run) (> (u/since-ms last-run) interval-ms))
-      (reset! state-atom (u/start-timer))
+  (let [next-run @state-atom]
+    (when (u/deadline-passed? next-run)
+      (reset! state-atom (u/deadline-in interval-ms))
       (try
         (f)
         (catch Exception e

@@ -322,3 +322,14 @@
       (wait-for-comparisons system "referenced-tables" 5)
       (Thread/sleep 50)
       (is (zero? (mt/metric-value system :metabase-sql-parsing/shadow-in-flight {:parser "sqlglot-java"}))))))
+
+(deftest ^:parallel log-due?-test
+  (let [next-logged (atom {})
+        due?        #(#'shadow/log-due? next-logged %)]
+    (testing "the first difference for a method logs, and a second inside the interval does not"
+      (is (= [true false] [(due? :referenced-tables) (due? :referenced-tables)])))
+    (testing "each method has its own interval"
+      (is (true? (due? :referenced-fields))))
+    (testing "once the interval has passed, the method logs again"
+      (swap! next-logged assoc :referenced-tables (u/deadline-in 0))
+      (is (true? (due? :referenced-tables))))))

@@ -139,9 +139,9 @@
   []
   {:id               (str (random-uuid))
    :poll-state       (mq.polling/make-poll-state)
-   :last-stale-check (atom nil)
-   :last-heartbeat   (atom nil)
-   :last-depth-gauge (atom nil)})
+   :next-stale-check (atom nil)
+   :next-heartbeat   (atom nil)
+   :next-depth-gauge (atom nil)})
 
 (defn- free-slots-by-queue
   "The poll driver's shape of [[q.concurrency/takeable-queues]]: queue → how many batches this node may
@@ -159,13 +159,13 @@
   "One iteration: run each maintenance task if its interval has elapsed, then fetch and submit up to
   each queue's free-slot count. Returns true if any work was found so the polling thread respins
   immediately."
-  [backend {:keys [last-stale-check last-heartbeat last-depth-gauge]}]
+  [backend {:keys [next-stale-check next-heartbeat next-depth-gauge]}]
   (let [backend-name (name (q.backend/backend-id backend))]
-    (mq.polling/periodically! last-stale-check stale-check-interval-ms "stale recovery"
+    (mq.polling/periodically! next-stale-check stale-check-interval-ms "stale recovery"
                               #(run-recover-stale! backend backend-name))
-    (mq.polling/periodically! last-heartbeat heartbeat-interval-ms "heartbeat"
+    (mq.polling/periodically! next-heartbeat heartbeat-interval-ms "heartbeat"
                               #(q.backend/run-heartbeats! backend))
-    (mq.polling/periodically! last-depth-gauge depth-gauge-interval-ms "depth gauge"
+    (mq.polling/periodically! next-depth-gauge depth-gauge-interval-ms "depth gauge"
                               #(report-depths! backend backend-name))
     (let [found? (boolean
                   (when-let [wanted (not-empty (free-slots-by-queue))]
