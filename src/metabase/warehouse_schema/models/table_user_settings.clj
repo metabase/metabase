@@ -55,15 +55,24 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
+;; The flags are inferred in the model's hooks, which take no arguments, so an import tells them through this var.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:private ^:dynamic *importing?*
+  "Whether the write is an import's, whose rows state every flag: a flag they leave out is unchanged, not set."
+  false)
+
 (defn- with-set-flags
-  "Set the `_set` flag of every flagged column in `effective`, unless `explicit` sets the flag itself."
+  "Set the `_set` flag of every flagged column in `effective`, unless `explicit` sets the flag itself or the write is
+  an import's."
   [settings effective explicit]
-  (reduce-kv (fn [m column flag]
-               (cond-> m
-                 (and (contains? effective column) (not (contains? explicit flag)))
-                 (assoc flag true)))
-             settings
-             user-settings/table-set-flags))
+  (if *importing?*
+    settings
+    (reduce-kv (fn [m column flag]
+                 (cond-> m
+                   (and (contains? effective column) (not (contains? explicit flag)))
+                   (assoc flag true)))
+               settings
+               user-settings/table-set-flags)))
 
 (defn- without-null-data-layer-choice
   "`settings`, a whole row, with the flag of a nil `data_layer` false: a nil `data_layer` is never a user value, since
@@ -412,8 +421,8 @@
                          :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
-   :insert!             create-table-user-settings!
-   :update!             #(do (update-table-user-settings! %) %)
+   :insert!             #(binding [*importing?* true] (create-table-user-settings! %))
+   :update!             #(binding [*importing?* true] (update-table-user-settings! %) %)
    :delete!             delete-table-user-settings!
    :after-load          after-load
    :loaded-entities     loaded-entities

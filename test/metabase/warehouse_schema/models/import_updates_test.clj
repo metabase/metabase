@@ -3,6 +3,7 @@
   every row."
   (:require
    [clojure.test :refer :all]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.warehouse-schema.models.dimension :as dimension]
    [metabase.warehouse-schema.models.field :as field]
@@ -79,3 +80,41 @@
       (is (= {:field "user", :table {:description "user", :data_layer :hidden}}
              {:field (t2/select-one-fn :description :model/Field :id field-id)
               :table (t2/select-one [:model/Table :description :data_layer] :id table-id)})))))
+
+(deftest settings-import-leaving-a-dormant-column-unset-keeps-the-row-value-test
+  (testing "an import that leaves unset a column the settings hold without their flag leaves the row's value alone"
+    (mt/with-temp [:model/Database {db-id :id}    {}
+                   :model/Table    {table-id :id} {:db_id db-id, :description "synced"}
+                   :model/Field    {field-id :id} {:table_id      table-id
+                                                   :name          "f"
+                                                   :base_type     :type/Integer
+                                                   :database_type "INTEGER"
+                                                   :description   "synced"}]
+      ;; Written past the models, whose hooks would set the flags.
+      (t2/insert! :metabase_table_user_settings {:table_id        table-id
+                                                 :caveats         "c"
+                                                 :description     "dormant"
+                                                 :description_set false
+                                                 :created_at      [:now]
+                                                 :updated_at      [:now]})
+      (t2/insert! :metabase_field_user_settings {:field_id        field-id
+                                                 :display_name    "F"
+                                                 :description     "dormant"
+                                                 :description_set false
+                                                 :created_at      [:now]
+                                                 :updated_at      [:now]})
+      (let [export-of #(first (serialization/export-batch %1 [(t2/select-one %1 %2 %3)]))]
+        (serialization/load :model/TableUserSettings
+                            [(dissoc (export-of :model/TableUserSettings :table_id table-id) :description)])
+        (serialization/load :model/FieldUserSettings
+                            [(dissoc (export-of :model/FieldUserSettings :field_id field-id) :description)]))
+      (is (= {:table          "synced"
+              :field          "synced"
+              :table-settings [nil false]
+              :field-settings [nil false]}
+             {:table          (t2/select-one-fn :description :model/Table :id table-id)
+              :field          (t2/select-one-fn :description :model/Field :id field-id)
+              :table-settings (t2/select-one-fn (juxt :description :description_set) :model/TableUserSettings
+                                                :table_id table-id)
+              :field-settings (t2/select-one-fn (juxt :description :description_set) :model/FieldUserSettings
+                                                :field_id field-id)})))))
