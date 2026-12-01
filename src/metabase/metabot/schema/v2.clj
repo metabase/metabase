@@ -101,6 +101,12 @@
   `:errorCode` on an `output-error` part are Metabase keys, not AI SDK ones: history replays them to the agent."
   [:enum "validation" "recoverable" "unrecoverable"])
 
+(mr/def ::error-code
+  "The code of a failed tool call, as the qualified name of its keyword.
+
+  Not blank, since history replays no blank code."
+  [:and :string [:fn {:error/message "non-blank string"} (complement str/blank?)]])
+
 (mr/def ::structured-output
   "The `persisted-structured-output-keys` subset of a tool's `:structured-output`/
   `:structured_output`, as stored on a v2 tool part's `:output`
@@ -332,7 +338,7 @@
                           [:output {:optional true} ::never]
                           [:errorText :string]
                           [:errorClass {:optional true} ::error-class]
-                          [:errorCode {:optional true} :string]
+                          [:errorCode {:optional true} ::error-code]
                           [:callProviderMetadata {:optional true} ::provider-metadata]
                           [:approval {:optional true} [:map {:closed true}
                                                        [:id :string]
@@ -429,7 +435,7 @@
                           [:output {:optional true} ::never]
                           [:errorText :string]
                           [:errorClass {:optional true} ::error-class]
-                          [:errorCode {:optional true} :string]
+                          [:errorCode {:optional true} ::error-code]
                           [:callProviderMetadata {:optional true} ::provider-metadata]
                           [:approval {:optional true} [:map {:closed true}
                                                        [:id :string]

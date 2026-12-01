@@ -99,6 +99,18 @@
                                        :errorCode  "metabase.metabot.tools.recoverable.common/not-found")))))))
     (testing "a class outside the three classes is rejected"
       (is (not (mr/validate ::schema.v2/ui-message-part (assoc tool-part :errorClass "fatal" :errorCode "x")))))
+    (testing "a code that history cannot replay is rejected"
+      (doseq [part [tool-part dynamic-part]]
+        (testing (str (:type part) " with an empty code")
+          (is (not (mr/validate ::schema.v2/ui-message-part
+                                (assoc part :errorClass "recoverable" :errorCode "")))))
+        (testing (str (:type part) " with a whitespace-only code")
+          (is (not (mr/validate ::schema.v2/ui-message-part
+                                (assoc part :errorClass "recoverable" :errorCode " ")))))
+        (testing (str (:type part) " with a code that is not a string")
+          (doseq [code [42 {:a 1} nil]]
+            (is (some? (mr/explain ::schema.v2/ui-message-part
+                                   (assoc part :errorClass "recoverable" :errorCode code))))))))
     (testing "the other states reject the two keys"
       (is (not (mr/validate ::schema.v2/ui-message-part
                             {:type "tool-search" :toolCallId "tc1" :state "output-available"
