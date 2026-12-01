@@ -211,10 +211,10 @@
                                                  [:body [:map {:closed true}
                                                          [:message :any]
                                                          [:job_run_id [:maybe pos-int?]]]]]
-  "Run a transform job manually. Returns a 403 unless the job's `can_execute` is true, which needs tags and the
-  default remote sync worktree, otherwise a 202 with the created `job_run_id`, or a nil `job_run_id` when nothing was
-  run (the job is already running, or its tags hold no transforms). By default, fresh pulled-in dependencies are
-  skipped; pass `run_all` to force-refresh the whole plan."
+  "Run a transform job manually. Returns a 403 unless the job's `can_execute` is true: the user can read the job, it
+  has tags, and the request is in the default remote sync worktree. Otherwise returns a 202 with the created
+  `job_run_id`, or a nil `job_run_id` when nothing was run (the job is already running, or its tags hold no
+  transforms). By default, fresh pulled-in dependencies are skipped; pass `run_all` to force-refresh the whole plan."
   [{:keys [job-id]} :- [:map {:closed true} [:job-id ms/PositiveInt]]
    _query-params
    {:keys [run_all]} :- [:map {:closed true}
@@ -329,7 +329,8 @@
          (map transforms-base.u/present-run))))
 
 (api.macros/defendpoint :post "/:job-id/runs/:run-id/cancel" :- :nil
-  "Cancel an in-progress job run and request cancellation of its still-running transforms."
+  "Cancel an in-progress job run and request cancellation of its still-running transforms, refused with a 403 in a
+  remote sync worktree other than the default one."
   [{:keys [job-id run-id]} :- [:map {:closed true}
                                [:job-id ms/PositiveInt]
                                [:run-id ms/PositiveInt]]]

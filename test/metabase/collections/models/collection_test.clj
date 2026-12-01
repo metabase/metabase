@@ -2144,6 +2144,17 @@
           (is (true? (mi/can-read? (t2/hydrate library :can_read))))
           (is (false? (mi/can-write? (t2/hydrate library :can_write)))))))))
 
+(deftest imported-library-entity-id-out-of-place-gets-parent-permissions-test
+  (mt/with-empty-h2-app-db!
+    (let [[private] (collection/create-collections! [{:name "Private" :location "/"}])
+          _         (perms/revoke-collection-permissions! (perms/all-users-group) private)
+          [data]    (collection/create-collections! [{:name      "Data"
+                                                      :location  (collection/children-location private)
+                                                      :entity_id @#'collection/library-data-entity-id}]
+                                                    {:writer :import})]
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (false? (mi/can-read? (t2/hydrate (t2/select-one :model/Collection :id (:id data)) :can_read))))))))
+
 (deftest is-library-collection?
   (mt/with-temp [:model/Collection {library-id :id} {:name "Test Library" :type collection/library-collection-type}
                  :model/Collection {models-id :id} {:name "Test Semantic Model Layer" :type collection/library-data-collection-type}
@@ -2536,16 +2547,20 @@
             (is (false? (:is_remote_synced snippets)))))
         (testing "explicit is_remote_synced is kept"
           (let [[unsynced] (collection/create-collections! [{:name "Unsynced" :location "/" :is_remote_synced false}])]
-            (is (false? (:is_remote_synced unsynced)))))
-        (testing "personal collection is refused"
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Personal Collections can't be created in a remote sync worktree"
-                                (collection/create-collections! [{:name              "Personal"
-                                                                  :location          "/"
-                                                                  :personal_owner_id (mt/user->id :rasta)}])))))
+            (is (false? (:is_remote_synced unsynced))))))
       (testing "root collection in default worktree is not synced"
         (mt/with-model-cleanup [:model/Collection]
           (let [[main] (collection/create-collections! [{:name "Main" :location "/"}])]
             (is (false? (:is_remote_synced main)))))))))
+
+(deftest worktree-personal-collection-is-refused-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Personal Collections can only be created in the default worktree"
+                              (collection/create-collections! [{:name              "Personal"
+                                                                :location          "/"
+                                                                :personal_owner_id (mt/user->id :rasta)}])))))))
 
 (deftest worktree-trash-collection-is-not-synced-test
   (when config/ee-available?

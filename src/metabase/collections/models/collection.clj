@@ -201,7 +201,7 @@
           first
           parse-long))
 
-(defn- unsyncable-collection-locations
+(defn- clearable-remote-synced-collection-locations
   "The `:id` and `:location` of every remote-synced Collection but the Library and what is in it, which always sync."
   []
   (let [library-id (:id (library-collection))]
@@ -212,12 +212,12 @@
 (defn clear-remote-synced-collection!
   "Marks every remote-synced Collection but the Library and what is in it as not remote-synced."
   []
-  (set-remote-synced-by-depth! (unsyncable-collection-locations) false))
+  (set-remote-synced-by-depth! (clearable-remote-synced-collection-locations) false))
 
 (defn has-remote-synced-collection?
   "Whether any Collection but the Library and what is in it is remote-synced."
   []
-  (boolean (seq (unsyncable-collection-locations))))
+  (boolean (seq (clearable-remote-synced-collection-locations))))
 
 (defn root-collection-types
   "The `:type` of the top-level ancestor Collection of each of the ingestion `records`, in order, from their
@@ -276,12 +276,6 @@
   (permissions/delete-permissions! (permissions/collection-permission-ids (:id collection)))
   (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
   (perms/grant-collection-readwrite-permissions! (perms/data-analyst-group) collection))
-
-(def ^:private library-granted-entity-id?
-  "The entity ids of the Library and its Data and Metrics Collections, which get their own permissions."
-  #{library-entity-id
-    library-data-entity-id
-    library-metrics-entity-id})
 
 (defn create-library-collection!
   "Creates the remote-synced Library Collection with its Data and Metrics Collections and returns it, throwing when
@@ -1100,7 +1094,8 @@
 (mi/define-batched-hydration-method include-personal-collection-ids
   :personal_collection_id
   "Efficiently hydrate the `:personal_collection_id` property of a sequence of Users, creating the Personal Collections
-  that are missing, so that this property comes back as `nil` only for an API key or in a remote sync worktree."
+  that are missing, so that this property comes back as `nil` only for an API key or in a remote sync worktree other than the default
+  one."
   [users]
   (when (seq users)
     (let [non-api-user-ids       (collections.db/non-api-key-user-ids (set (map u/the-id users)))
@@ -1751,7 +1746,7 @@
 (defn- inherited-columns
   "The `namespace`, `type` and `is_remote_synced` columns `row` gets where it leaves them unset: the first two from
   its `parent`, `type` only when `parent` is a section of the library, and `is_remote_synced` from its `parent`, or
-  true for a root Collection in a remote sync worktree."
+  true for a root Collection in a remote sync worktree other than the default one."
   [row parent]
   (cond-> {}
     (and parent (nil? (:namespace row)) (:namespace parent))
@@ -1808,7 +1803,8 @@
     (= (:type row) "remote-synced") (-> (assoc :is_remote_synced true) (dissoc :type))))
 
 (defn- before-insert-row
-  "`row`, an insert, checked and with the columns it inherits from its parent, which `ancestors` holds."
+  "`row`, an insert, checked and with the columns [[inherited-columns]] gives it from its parent, which `ancestors`
+  holds."
   [row ancestors]
   (let [parent (parent-of row ancestors)
         row    (merge row (inherited-columns row parent))]
@@ -2780,10 +2776,10 @@
 
 (defn- check-no-worktree-personal-rows
   "Throws a 400 when `rows`, new Collections, hold a Personal Collection in a remote sync worktree other than the
-  default one, which has none."
+  default one, since Personal Collections live in the default worktree only."
   [rows]
   (when (and (some :personal_owner_id rows) (mdb/non-default-worktree?))
-    (throw (ex-info (tru "Personal Collections can''t be created in a remote sync worktree") {:status-code 400}))))
+    (throw (ex-info (tru "Personal Collections can only be created in the default worktree.") {:status-code 400}))))
 
 (defn- check-single-library-rows
   "Throws a 400 when `rows`, new Collections, hold a second Collection of the library type."
@@ -2809,7 +2805,7 @@
 
   - a Collection with a location goes to a valid location whose ancestors exist
   - at most one Collection is the library, counting the one the database holds
-  - a personal Collection is not owned by an API key, nor created in a remote sync worktree"
+  - a personal Collection is not owned by an API key, nor created in a remote sync worktree other than the default one"
   [rows ancestors opts]
   (when (= :import (:writer opts))
     (run! #(check-transforms-folder-not-archived % nil) rows))
@@ -2820,21 +2816,31 @@
   (check-owners-not-api-keys rows)
   (check-no-worktree-personal-rows rows))
 
+(defn- library-in-place?
+  "Whether `collection`, a new Collection with the `ancestors` it reads, has a Library entity id where the Library has
+  it: the Library at the root, or one of its fixed sections in the Library."
+  [{:keys [entity_id type location] :as collection} ancestors]
+  (and (library-entity-id? entity_id)
+       (if (= library-collection-type type)
+         (= "/" location)
+         (= library-collection-type (:type (parent-of collection ancestors))))))
+
 (defn- grant-new-collection-permissions!
-  "Gives each of `collections`, the new Collections, the permissions of its parent, but the Library and its Data and
-  Metrics Collections, which get their own in the default remote sync worktree."
-  [collections]
-  (let [{library true, others false} (group-by (comp boolean library-granted-entity-id? :entity_id) collections)]
-    (copy-parent-permissions! (vec others))
+  "Gives each of `collections`, the new Collections with the `ancestors` they read, the permissions of its parent,
+  except the Library and its fixed sections in place, which get their own permissions in the default remote sync
+  worktree and none in another."
+  [collections ancestors]
+  (let [library? #(library-in-place? % ancestors)]
+    (copy-parent-permissions! (into [] (remove library?) collections))
     (when-not (mdb/non-default-worktree?)
-      (run! grant-library-collection-permissions! library))))
+      (run! grant-library-collection-permissions! (filter library? collections)))))
 
 (defn- insert-collections!
   "Inserts `rows`, the checked new Collections of one batch, with the `ancestors` they read, gives them their
   permissions, and returns the new Collections."
   [rows ancestors]
   (u/prog1 (collections.db/insert-collections! (mapv #(before-insert-row % ancestors) rows))
-    (grant-new-collection-permissions! <>)))
+    (grant-new-collection-permissions! <> ancestors)))
 
 (defn- create-collection-batch!
   "Checks and inserts the Collections of `batch`, up to one partition of the call, and returns the new ones."

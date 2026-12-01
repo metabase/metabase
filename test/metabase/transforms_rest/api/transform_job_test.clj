@@ -344,7 +344,7 @@
                          :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}]
             (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
               (is (nil? (:job_run_id response))))))
-        (testing "refuses a job without tags and starts nothing"
+        (testing "refuses job without tags and starts nothing"
           (mt/with-temp [:model/TransformJob job {:name "Untagged Job" :schedule "0 0 0 * * ?"}]
             (is (false? (:can_execute (mt/user-http-request user :get 200 (str "transform-job/" (:id job))))))
             (mt/user-http-request user :post 403 (str "transform-job/" (:id job) "/run"))
@@ -379,7 +379,7 @@
     (worktree.tu/with-worktree [worktree-id]
       (mt/with-additional-premium-features #{:transforms-basic}
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (testing "job in default worktree can be run"
+          (testing "job in default worktree has can_execute true"
             (mt/with-temp [:model/TransformTag             {main-tag-id :id} {}
                            :model/TransformJob             {main-job-id :id} {}
                            :model/TransformJobTransformTag _                 {:job_id   main-job-id
@@ -401,7 +401,7 @@
                 (testing "run in worktree is refused and starts nothing"
                   (mt/user-http-request :crowberto :post 403 (str "transform-job/" job-id "/run") opts)
                   (is (not (t2/exists? :model/TransformJobRun :job_id job-id)))))))
-          (testing "cancel in worktree is refused and leaves the run going"
+          (testing "cancel in worktree is refused and leaves run going"
             (mt/with-temp [:model/TransformJob    {job-id :id} {}
                            :model/TransformJobRun {run-id :id} {:job_id     job-id
                                                                 :status     "started"
