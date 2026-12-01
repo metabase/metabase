@@ -1206,12 +1206,14 @@
       (is (false? (server.settings/csp-img-enabled))))))
 
 (defn- cache-control-for
-  "Run `response` through [[mw.security/add-security-headers]] for a GET of `uri`."
-  [uri response]
-  (let [handler (mw.security/add-security-headers (fn [_req respond _raise] (respond response)))
-        result  (promise)]
-    (handler {:request-method :get :uri uri} #(deliver result %) #(deliver result %))
-    (get-in @result [:headers "Cache-Control"])))
+  "Run `response` through [[mw.security/add-security-headers]] for a request of `uri`, a GET unless `request-method` says otherwise."
+  ([uri response]
+   (cache-control-for :get uri response))
+  ([request-method uri response]
+   (let [handler (mw.security/add-security-headers (fn [_req respond _raise] (respond response)))
+         result  (promise)]
+     (handler {:request-method request-method :uri uri} #(deliver result %) #(deliver result %))
+     (get-in @result [:headers "Cache-Control"]))))
 
 (deftest far-future-cache-only-for-successful-responses-test
   (testing "a hashed asset that exists is cached for a long time"
@@ -1231,16 +1233,9 @@
            (cache-control-for "/app/dist/fonts/Lato/lato-v16-latin-regular.cc2c3b4a.woff2" {:status 404})))))
 
 (deftest hashed-asset-head-request-gets-same-cache-control-as-get-test
-  (let [cache-control (fn [request-method]
-                        (let [handler (mw.security/add-security-headers
-                                       (fn [_request respond _raise] (respond {:status 200 :body "x"})))
-                              result  (promise)]
-                          (handler {:request-method request-method :uri "/app/dist/vendor.abc123def456.js"}
-                                   #(deliver result %)
-                                   #(deliver result %))
-                          (get-in @result [:headers "Cache-Control"])))]
-    (is (= "public, max-age=31536000" (cache-control :get)))
-    (is (= (cache-control :get) (cache-control :head)))))
+  (doseq [request-method [:get :head]]
+    (is (= "public, max-age=31536000"
+           (cache-control-for request-method "/app/dist/vendor.abc123def456.js" {:status 200 :body "x"})))))
 
 (deftest embedded-data-app-has-content-security-policy-test
   (mt/with-temporary-setting-values [site-url "https://instance.example.com"]
