@@ -492,8 +492,8 @@
          :h2 (mt/id) nil
          (fn [^Connection conn]
            (with-redefs [sql-jdbc.execute/cancel-statement!                (fn [_driver _stmt]
-                                                                                (swap! cancels inc)
-                                                                                true)
+                                                                             (swap! cancels inc)
+                                                                             true)
                          sql-jdbc.execute/cancelation-poisons-connection? (constantly true)]
              (is (= 4 (count (into [] (take 4) (sql-jdbc.execute/reducible-query {:engine :h2 :connection conn}
                                                                                  (venues-sql))))))
