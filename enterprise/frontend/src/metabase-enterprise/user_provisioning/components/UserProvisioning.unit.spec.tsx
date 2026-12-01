@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
@@ -11,6 +12,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockSettingsState } from "__support__/state";
 import {
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -154,7 +156,7 @@ describe("SCIM User Provisioning Settings", () => {
       finalValue: true,
     },
   ])("should $label", async ({ initialValue, expectedText, finalValue }) => {
-    await setup({
+    const { settingsStore } = await setup({
       settings: {
         "scim-enabled": initialValue,
       },
@@ -163,6 +165,17 @@ describe("SCIM User Provisioning Settings", () => {
     const toggle = await screen.findByText(expectedText);
     await userEvent.click(toggle);
 
+    // let the save and its settings refetches land before reading requests
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/session/properties"),
+      ).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(fetchMock.callHistory.calls("path:/api/setting")).toHaveLength(2);
+    });
+    await act(() => fetchMock.callHistory.flush(true));
+
     const puts = await findRequests("PUT");
     expect(puts).toHaveLength(1);
     const [{ url, body }] = puts;
@@ -170,6 +183,15 @@ describe("SCIM User Provisioning Settings", () => {
     expect(body).toEqual({
       value: finalValue,
     });
+    expect(settingsStore["scim-enabled"]).toBe(finalValue);
+    const finalToggle = within(getScimSetting()).getByLabelText(
+      finalValue ? "Enabled" : "Disabled",
+    );
+    if (finalValue) {
+      expect(finalToggle).toBeChecked();
+    } else {
+      expect(finalToggle).not.toBeChecked();
+    }
   });
 
   it("should show admin notification toggle if SSO is enabled", async () => {
@@ -337,6 +359,8 @@ describe("SCIM User Provisioning Settings", () => {
       SCIM_BASE_URL,
     );
     expect(screen.getByLabelText("SCIM token")).toHaveValue(`mb_2Tok${MASK}`);
+    expect(screen.getByLabelText("SCIM endpoint URL")).toBeVisible();
+    expect(screen.getByLabelText("SCIM token")).toBeVisible();
 
     // re-enabling keeps the existing token
     await userEvent.click(getScimToggle());
