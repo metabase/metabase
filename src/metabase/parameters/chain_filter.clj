@@ -140,6 +140,13 @@
 (defn- joined-table-alias [table-id]
   (format "table_%d" table-id))
 
+(defn- date-only-value
+  "Returns `value` without its time when `field` is a date-only column, which cannot be bucketed by time."
+  [field value]
+  (cond-> value
+    (isa? ((some-fn :effective-type :base-type) field) :type/Date)
+    (str/replace #"T[0-9:]+" "")))
+
 (mu/defn- add-filter :- ::lib.schema/query
   "Generate a single MBQL `:filter` clause for a Field and `value` (or multiple values, if `value` is a collection).
   `id->field` looks up prefetched Field metadata by id (see [[add-filters]])."
@@ -155,7 +162,7 @@
         filter-op      (if (and (lib.types.isa/temporal? field)
                                 (string? value))
                          (try
-                           (params.dates/date-string->filter value field-id)
+                           (params.dates/date-string->filter (date-only-value field value) field-id)
                            (catch Throwable e
                              (log/errorf "Error creating filter for date string: %s" (ex-message e))
                              nil))
