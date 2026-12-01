@@ -55,6 +55,7 @@ import {
 
 import {
   assertTooltipRow,
+  findEChartsTooltip,
   getChartElements,
   getElementFill,
   getElementLabel,
@@ -603,8 +604,6 @@ function getSectorWithLabel(chart: HTMLElement, label: string) {
   return sectors[0];
 }
 
-const getTooltip = () => screen.findByTestId("echarts-tooltip");
-
 async function expectTooltipHeader(header: string) {
   await waitFor(() =>
     expect(
@@ -941,7 +940,7 @@ describe("QueryBuilder > pie chart", () => {
         // the last day, so a tooltip of the first slice cannot pass
         hoverChartElement(chart, getSectorWithLabel(chart, "Saturday"));
         await expectTooltipHeader("Created At: Day of week");
-        let tooltip = await getTooltip();
+        let tooltip = await findEChartsTooltip();
         const dayRows = [
           ["#51528D", "Saturday", "2,661", "14.18 %"],
           ["#ED8535", "Thursday", "2,646", "14.10 %"],
@@ -960,7 +959,7 @@ describe("QueryBuilder > pie chart", () => {
           getOuterSector(chart, DAYS, "Wednesday", "Doohickey"),
         );
         await expectTooltipHeader("Wednesday");
-        tooltip = await getTooltip();
+        tooltip = await findEChartsTooltip();
         const categoryRows = [
           ["Doohickey", "603", "21.72 %"],
           ["Gadget", "745", "26.84 %"],
@@ -990,7 +989,7 @@ describe("QueryBuilder > pie chart", () => {
     // the Other slice of 2027
     hoverChartElement(chart, getSectorWithLabel(chart, "79%"));
     await expectTooltipHeader("2027");
-    const tooltip = await getTooltip();
+    const tooltip = await findEChartsTooltip();
     const rows = [
       ["Affiliate", "1,046", "22.68 %"],
       ["Google", "1,195", "25.92 %"],
@@ -1032,7 +1031,7 @@ describe("QueryBuilder > pie chart", () => {
 
     hoverChartElement(chart, getSectorWithLabel(chart, "qux"));
     await expectTooltipHeader("X");
-    const tooltip = await getTooltip();
+    const tooltip = await findEChartsTooltip();
     const rows = [
       ["foo", "-100", "16.67 %"],
       ["bar", "-100", "16.67 %"],

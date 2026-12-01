@@ -1,6 +1,6 @@
 import { type EChartsType, getInstanceByDom } from "echarts/core";
 
-import { fireEvent, within } from "__support__/ui";
+import { fireEvent, screen, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 
 export type ChartPoint = { x: number; y: number };
@@ -79,6 +79,22 @@ export function clickChartElement(chart: HTMLElement, element: ChartElement) {
   fireEvent.mouseDown(surface, { clientX: x, clientY: y });
   fireEvent.mouseUp(surface, { clientX: x, clientY: y });
   fireEvent.click(surface, { clientX: x, clientY: y });
+}
+
+/**
+ * Finds the visible echarts tooltip and checks the container it renders in, as
+ * the e2e tooltip helper does: a fixed container keeps the tooltip on screen in
+ * embedded charts (metabase#51904), and its z-index keeps it above modals
+ * (metabase#52732).
+ */
+export async function findEChartsTooltip(): Promise<HTMLElement> {
+  const tooltip = await screen.findByTestId("echarts-tooltip");
+  // the tooltip container is a plain div with no role or label
+  const container = tooltip.closest<HTMLElement>(".echarts-tooltip-container");
+  expect(container).not.toBeNull();
+  expect(container?.style.position).toBe("fixed");
+  expect(container?.style.zIndex).toBe("calc(var(--mb-overlay-z-index) + 1)");
+  return tooltip;
 }
 
 export type TooltipRow = {
