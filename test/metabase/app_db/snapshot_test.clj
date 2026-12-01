@@ -450,15 +450,17 @@
 (deftest snapshot-loaded-db-accepts-next-month-test
   (testing "a Postgres test app DB loaded from the snapshot accepts query executions dated next month"
     (mt/test-driver :postgres
-      (impl/with-temp-empty-app-db [conn :postgres]
-        ;; a date past every snapshot's partitions, so only the partitions created after the load can hold the row
-        (mt/with-clock #t "2099-07-15T12:00Z[UTC]"
-          (#'initialize.db/load-snapshot-if-empty!))
-        (is (=? [{:id pos-int?}]
-                (jdbc/insert! {:connection conn} :query_execution
-                              {:hash         (.getBytes "hash")
-                               :started_at   #t "2099-08-01"
-                               :running_time 1
-                               :result_rows  0
-                               :native       false
-                               :context      "ad-hoc"})))))))
+      ;; with an encryption key set, test setup never loads a snapshot, so there is nothing to check
+      (when (snapshot/matches-environment?)
+        (impl/with-temp-empty-app-db [conn :postgres]
+          ;; a date past every snapshot's partitions, so only the partitions created after the load can hold the row
+          (mt/with-clock #t "2099-07-15T12:00Z[UTC]"
+            (#'initialize.db/load-snapshot-if-empty!))
+          (is (=? [{:id pos-int?}]
+                  (jdbc/insert! {:connection conn} :query_execution
+                                {:hash         (.getBytes "hash")
+                                 :started_at   #t "2099-08-01"
+                                 :running_time 1
+                                 :result_rows  0
+                                 :native       false
+                                 :context      "ad-hoc"}))))))))
