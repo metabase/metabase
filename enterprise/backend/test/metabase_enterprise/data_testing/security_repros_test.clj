@@ -173,10 +173,10 @@
                                                                             "RESET ROLE; SELECT * FROM {{output}} WHERE 1 = 0")))]
                  (is (= "card-test.impersonated-user" (:error-code result)) (pr-str result))
                  (is (= [] sent))))
-             (testing "rasta may not run a data test that an admin saved, and nothing reaches the warehouse"
+             (testing "rasta cannot run a data test that an admin saved, and nothing reaches the warehouse"
                (let [{:keys [result sent roles]}
                      (with-recorder! #(mt/user-http-request :rasta :post 403 (str "ee/card-test/" test-id "/run")))]
-                 (is (= "You don't have permissions to do that." result))
+                 (is (= "card-test.impersonated-user" (:error-code result)) (pr-str result))
                  (is (= [] sent))
                  (is (= [] roles))))
              (testing "a user who is not impersonated on the Database saves and runs a data test"
@@ -296,11 +296,7 @@
                        (testing (str (u/upper-case-en (name method)) " " path)
                          (testing "rasta is refused, and nothing reaches the warehouse"
                            (let [{:keys [result sent roles]} (request! model :rasta method path body)]
-                             ;; The run endpoint refuses in its permission check, before the run starts; a save or
-                             ;; an update refuses with the typed refusal.
-                             (if (str/ends-with? path "/run")
-                               (is (= "You don't have permissions to do that." result))
-                               (is (= (str prefix ".impersonated-user") (:error-code result)) (pr-str result)))
+                             (is (= (str prefix ".impersonated-user") (:error-code result)) (pr-str result))
                              (is (= [] sent))
                              (is (= [] roles))))
                          (testing "control: an admin's same request succeeds"
@@ -473,9 +469,18 @@
                                 seen        (observe! :rasta)]
                             (testing "may run none of the tests"
                               (is (= [false false false] (:may-run seen))))
-                            (testing "is refused each run with the 403 of missing run permission, and nothing reaches the warehouse"
-                              (is (= (repeat 3 {:status 403 :body "You don't have permissions to do that." :sent? false})
+                            (testing "is refused each run with the typed 403, and nothing reaches the warehouse"
+                              (is (= (for [prefix ["card-test" "segment-test" "transform-test"]]
+                                       {:status 403 :body {:error-code (str prefix ".impersonated-user")} :sent? false})
                                      (:runs seen))))
+                            (testing "is refused a run of a test he may not read, or that does not exist, without the typed code"
+                              (let [{:keys [result sent]}
+                                    (with-recorder! #(mt/with-non-admin-groups-no-root-collection-perms
+                                                       (mt/user-http-request :rasta :post 403 (first run-paths))))]
+                                (is (= "You don't have permissions to do that." result))
+                                (is (= [] sent)))
+                              (is (= "Not found." (mt/user-http-request :rasta :post 404
+                                                                        (str "ee/card-test/" Integer/MAX_VALUE "/run")))))
                             (testing "finds every member of a suite run forbidden, with no error, and nothing reaches the warehouse"
                               (is (= {:members (repeat 4 {:status "forbidden"}) :sent? false}
                                      (:suite seen))))
