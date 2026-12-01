@@ -256,5 +256,13 @@ describe("suggestAggregations", () => {
         expect(results).toEqual(RESULTS_NO_TEMPLATE);
       }
     });
+
+    it("should complete functions whose name starts with operator name (metabase#85693)", () => {
+      const completer = setup({ expressionMode });
+      const results = completer("not|");
+      expect(results?.options.map((result) => result.displayLabel)).toEqual(
+        expect.arrayContaining(["notEmpty", "notIn", "notNull"]),
+      );
+    });
   });
 });
