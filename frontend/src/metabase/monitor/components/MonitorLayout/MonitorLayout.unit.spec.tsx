@@ -14,7 +14,7 @@ import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { PLUGIN_DATA_APPS, reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { TokenFeatures } from "metabase-types/api";
+import type { EnterpriseSettings } from "metabase-types/api";
 import {
   createMockSettings,
   createMockTokenFeatures,
@@ -33,16 +33,12 @@ const { trackMonitorSectionClicked } = jest.requireMock(
 );
 
 interface SetupOpts {
+  settings?: EnterpriseSettings;
   isNavbarOpened?: boolean;
-  tokenFeatures?: Partial<TokenFeatures>;
-  aiFeaturesEnabled?: boolean;
-  isConfigured?: boolean;
-  mcpEnabled?: boolean;
   /** What the data apps plugin sets on an instance with the data-apps feature. */
   hasDataApps?: boolean;
   /** Initializes the real data apps plugin, which reads the token, instead of `hasDataApps`. */
   withDataAppsPlugin?: boolean;
-  remoteSyncBranch?: string | null;
   initialRoute?: string;
   user?: ReturnType<typeof createMockUser>;
   children?: ReactNode;
@@ -86,48 +82,33 @@ function TestSidebarToggle({ onRender }: { onRender: () => void }) {
 }
 
 const setup = ({
+  settings = createMockSettings(),
   isNavbarOpened = true,
-  tokenFeatures,
-  aiFeaturesEnabled = true,
-  isConfigured = true,
-  mcpEnabled = true,
   hasDataApps = false,
   withDataAppsPlugin = false,
-  remoteSyncBranch = null,
   initialRoute = "/monitor",
   user = createMockUser({ is_superuser: true }),
   children = <div data-testid="content">{"Content"}</div>,
 }: SetupOpts = {}) => {
   PLUGIN_DATA_APPS.isEnabled = hasDataApps;
-  const settingValues = createMockSettings({
-    "token-features": createMockTokenFeatures(tokenFeatures),
-    "ai-features-enabled?": aiFeaturesEnabled,
-    "llm-metabot-configured?": isConfigured,
-    "mcp-enabled?": mcpEnabled,
-    "remote-sync-enabled": remoteSyncBranch != null,
-    "remote-sync-branch": remoteSyncBranch,
-    "remote-sync-type": "read-write",
+  const state = createMockState({
+    currentUser: user,
+    settings: mockSettings(settings),
   });
-  const settings = mockSettings(settingValues);
   if (withDataAppsPlugin) {
     setupEnterpriseOnlyPlugin("data-apps");
   }
-  if (remoteSyncBranch != null) {
+  if (settings["remote-sync-enabled"]) {
     setupEnterpriseOnlyPlugin("remote_sync");
     setupRemoteSyncEndpoints();
   }
 
   setupSettingsEndpoints([]);
-  setupPropertiesEndpoints(settingValues);
+  setupPropertiesEndpoints(settings);
   setupUserKeyValueEndpoints({
     namespace: "monitor",
     key: "isNavbarOpened",
     value: isNavbarOpened,
-  });
-
-  const state = createMockState({
-    currentUser: user,
-    settings,
   });
 
   renderWithProviders(
@@ -298,7 +279,12 @@ describe("MonitorLayout", () => {
     async ({ label, route }) => {
       setup({
         initialRoute: route,
-        tokenFeatures: { audit_app: true, ai_controls: true },
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            audit_app: true,
+            ai_controls: true,
+          }),
+        }),
       });
 
       await waitFor(() => {
@@ -317,7 +303,14 @@ describe("MonitorLayout", () => {
     "tracks opening the $label section",
     async ({ label, section }) => {
       trackMonitorSectionClicked.mockClear();
-      setup({ tokenFeatures: { audit_app: true, ai_controls: true } });
+      setup({
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            audit_app: true,
+            ai_controls: true,
+          }),
+        }),
+      });
 
       await userEvent.click(await screen.findByRole("link", { name: label }));
 
@@ -327,7 +320,11 @@ describe("MonitorLayout", () => {
 
   it("hides the migrated Tools tabs for an analyst without the monitoring permission", async () => {
     setup({
-      tokenFeatures: { advanced_permissions: true },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      }),
       user: createMockUser({
         is_superuser: false,
         is_data_analyst: true,
@@ -391,7 +388,11 @@ describe("MonitorLayout", () => {
 
   it("hides Alerts management for an analyst even with the monitoring permission", async () => {
     setup({
-      tokenFeatures: { advanced_permissions: true },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      }),
       user: createMockUser({
         is_superuser: false,
         is_data_analyst: true,
@@ -423,8 +424,12 @@ describe("MonitorLayout", () => {
 
   it("shows remote sync branch in header", async () => {
     setup({
-      tokenFeatures: { remote_sync: true },
-      remoteSyncBranch: "feature-branch",
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({ remote_sync: true }),
+        "remote-sync-enabled": true,
+        "remote-sync-branch": "feature-branch",
+        "remote-sync-type": "read-write",
+      }),
     });
 
     const controls = await screen.findByTestId("git-sync-controls");
@@ -508,11 +513,13 @@ describe("MonitorLayout", () => {
 
   it("gates only Erroring questions when audit_app is unavailable", async () => {
     setup({
-      tokenFeatures: {
-        dependencies: true,
-        content_diagnostics: true,
-        audit_app: false,
-      },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          dependencies: true,
+          content_diagnostics: true,
+          audit_app: false,
+        }),
+      }),
     });
 
     await waitFor(() => {
@@ -526,11 +533,13 @@ describe("MonitorLayout", () => {
 
   it("gates only Dependency diagnostics when dependencies is unavailable", async () => {
     setup({
-      tokenFeatures: {
-        dependencies: false,
-        content_diagnostics: true,
-        audit_app: true,
-      },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          dependencies: false,
+          content_diagnostics: true,
+          audit_app: true,
+        }),
+      }),
     });
 
     await waitFor(() => {
@@ -544,11 +553,13 @@ describe("MonitorLayout", () => {
 
   it("gates only Content diagnostics when content_diagnostics is unavailable", async () => {
     setup({
-      tokenFeatures: {
-        dependencies: true,
-        content_diagnostics: false,
-        audit_app: true,
-      },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          dependencies: true,
+          content_diagnostics: false,
+          audit_app: true,
+        }),
+      }),
     });
 
     await waitFor(() => {
@@ -562,11 +573,13 @@ describe("MonitorLayout", () => {
 
   it("gates none of the token-feature tabs when all features are available", async () => {
     setup({
-      tokenFeatures: {
-        dependencies: true,
-        content_diagnostics: true,
-        audit_app: true,
-      },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          dependencies: true,
+          content_diagnostics: true,
+          audit_app: true,
+        }),
+      }),
     });
 
     await waitFor(() => {
@@ -592,7 +605,13 @@ describe("MonitorLayout", () => {
       isGated: false,
     },
   ])("$expectation", async ({ hasFeature, isGated }) => {
-    setup({ tokenFeatures: { "session-management": hasFeature } });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          "session-management": hasFeature,
+        }),
+      }),
+    });
 
     await waitFor(() => {
       expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
@@ -604,7 +623,14 @@ describe("MonitorLayout", () => {
   const AI_AUDITING_GROUP = "AI Auditing";
 
   it("shows ungated Usage stats, Conversations, and MCP analytics when audit_app and ai_controls are both enabled", async () => {
-    setup({ tokenFeatures: { audit_app: true, ai_controls: true } });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          ai_controls: true,
+        }),
+      }),
+    });
 
     await waitFor(() => {
       expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
@@ -638,7 +664,14 @@ describe("MonitorLayout", () => {
     { label: "MCP analytics", icon: "mcp" },
     { label: "CLI analytics", icon: "code_block" },
   ])("shows the $icon icon for $label", async ({ label, icon }) => {
-    setup({ tokenFeatures: { audit_app: true, ai_controls: true } });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          ai_controls: true,
+        }),
+      }),
+    });
 
     await waitFor(() => {
       expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
@@ -652,7 +685,14 @@ describe("MonitorLayout", () => {
   });
 
   it("gates Usage stats and hides Conversations when ai_controls is unavailable", async () => {
-    setup({ tokenFeatures: { audit_app: true, ai_controls: false } });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          ai_controls: false,
+        }),
+      }),
+    });
 
     await waitFor(() => {
       expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
@@ -676,7 +716,14 @@ describe("MonitorLayout", () => {
   });
 
   it("hides the whole AI Auditing group when audit_app is unavailable", async () => {
-    setup({ tokenFeatures: { audit_app: false, ai_controls: true } });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: false,
+          ai_controls: true,
+        }),
+      }),
+    });
 
     await waitFor(() => {
       expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
@@ -699,7 +746,12 @@ describe("MonitorLayout", () => {
   });
 
   it("shows Data app analytics in AI Auditing when the data apps plugin is on", async () => {
-    setup({ tokenFeatures: { audit_app: true }, hasDataApps: true });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({ audit_app: true }),
+      }),
+      hasDataApps: true,
+    });
 
     await waitFor(() => {
       expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
@@ -714,7 +766,12 @@ describe("MonitorLayout", () => {
 
   it("shows Data app analytics in the monitor nav when the token has the data-apps feature", async () => {
     setup({
-      tokenFeatures: { audit_app: true, "data-apps": true },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          "data-apps": true,
+        }),
+      }),
       withDataAppsPlugin: true,
     });
 
@@ -726,7 +783,12 @@ describe("MonitorLayout", () => {
 
   it("hides Data app analytics in the monitor nav when the token lacks the data-apps feature", async () => {
     setup({
-      tokenFeatures: { audit_app: true, "data-apps": false },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          "data-apps": false,
+        }),
+      }),
       withDataAppsPlugin: true,
     });
 
@@ -742,7 +804,12 @@ describe("MonitorLayout", () => {
 
   it("hides Data app analytics while the data apps plugin is off, whatever the token says", async () => {
     setup({
-      tokenFeatures: { audit_app: true, "data-apps": true },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          "data-apps": true,
+        }),
+      }),
       hasDataApps: false,
     });
 
@@ -761,7 +828,9 @@ describe("MonitorLayout", () => {
   it("marks Data app analytics as the current page on its page", async () => {
     setup({
       initialRoute: Urls.monitorAiAuditingDataApps(),
-      tokenFeatures: { audit_app: true },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({ audit_app: true }),
+      }),
       hasDataApps: true,
     });
 
@@ -777,7 +846,12 @@ describe("MonitorLayout", () => {
 
   it("tracks opening the Data app analytics section", async () => {
     trackMonitorSectionClicked.mockClear();
-    setup({ tokenFeatures: { audit_app: true }, hasDataApps: true });
+    setup({
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({ audit_app: true }),
+      }),
+      hasDataApps: true,
+    });
 
     await userEvent.click(
       await screen.findByRole("link", { name: "Data app analytics" }),
@@ -790,8 +864,13 @@ describe("MonitorLayout", () => {
 
   it("keeps MCP analytics available when the MCP server toggle is off", async () => {
     setup({
-      tokenFeatures: { audit_app: true, ai_controls: true },
-      mcpEnabled: false,
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          ai_controls: true,
+        }),
+        "mcp-enabled?": false,
+      }),
     });
 
     await waitFor(() => {
@@ -805,14 +884,19 @@ describe("MonitorLayout", () => {
   });
 
   it.each([
-    ["AI features are disabled", { aiFeaturesEnabled: false }],
-    ["the AI provider is not configured", { isConfigured: false }],
+    ["AI features are disabled", { "ai-features-enabled?": false }],
+    ["the AI provider is not configured", { "llm-metabot-configured?": false }],
   ])(
     "keeps Metabot analytics links visible when %s",
     async (_label, settings) => {
       setup({
-        tokenFeatures: { audit_app: true, ai_controls: true },
-        ...settings,
+        settings: createMockSettings({
+          "token-features": createMockTokenFeatures({
+            audit_app: true,
+            ai_controls: true,
+          }),
+          ...settings,
+        }),
       });
 
       await waitFor(() => {
@@ -831,7 +915,12 @@ describe("MonitorLayout", () => {
 
   it("hides the AI Auditing group for a non-admin user", async () => {
     setup({
-      tokenFeatures: { audit_app: true, ai_controls: true },
+      settings: createMockSettings({
+        "token-features": createMockTokenFeatures({
+          audit_app: true,
+          ai_controls: true,
+        }),
+      }),
       user: createMockUser({
         is_superuser: false,
         is_data_analyst: true,
