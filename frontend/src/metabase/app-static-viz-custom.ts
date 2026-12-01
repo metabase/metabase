@@ -7,10 +7,12 @@ import {
 import type { CustomVizPluginId } from "metabase-types/api";
 
 export function renderChartJSON(inputJSON: string): string {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- JSON.parse returns any; the backend sends the expected shape
   return JSON.stringify(renderChart(JSON.parse(inputJSON)));
 }
 
 export function initializeContextJSON(optionsJSON: string): void {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- JSON.parse returns any; the backend sends the expected shape
   initializeContext(JSON.parse(optionsJSON));
 }
 

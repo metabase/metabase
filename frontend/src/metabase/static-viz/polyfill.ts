@@ -49,7 +49,7 @@ function copyStructured(value: unknown): unknown {
   if (value instanceof Set) {
     return new Set([...value].map(copyStructured));
   }
-  const prototype = Object.getPrototypeOf(value);
+  const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) {
     throw new TypeError(
       `${Object.prototype.toString.call(value)} could not be cloned.`,
