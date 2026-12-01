@@ -10,7 +10,7 @@ const test = (
 ): NormalizedTest => ({ name, path, status });
 
 describe("mergePassedTests", () => {
-  it("keeps earlier passes and adds this attempt's, sorted and deduped", () => {
+  it("keeps earlier passes and adds this attempt's, sorted and deduped, without blank lines", () => {
     expect(
       mergePassedTests(
         ["metabase.b-test/beta-test", ""],
