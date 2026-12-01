@@ -180,7 +180,7 @@
        (fn [action-id]
          (let [refusal {:error-code "action-test.ambiguous-comment"
                         :form       "lone-carriage-return"
-                        :message    #"The SQL of the query under test holds a carriage return .*"}]
+                        :message    #"The SQL of the query under test holds a carriage return .* which tables the SQL names\. .*"}]
            (testing "is refused when it is saved"
              (is (=? refusal (mt/user-http-request :crowberto :post 400 "ee/action-test" (body action-id))))
              (is (not (t2/exists? :model/ActionTest :action_id action-id))))
@@ -194,7 +194,7 @@
        nil (fn [action-id]
              (is (=? {:error-code "action-test.ambiguous-comment"
                       :form       "lone-carriage-return"
-                      :message    #"The SQL of expectation \"1 is Wood Shop and 2 is Food\" holds a carriage return .*"}
+                      :message    #"The SQL of expectation \"1 is Wood Shop and 2 is Food\" holds a carriage return .* which tables the SQL names\. .*"}
                      (mt/user-http-request :crowberto :post 400 "ee/action-test"
                                            (update-in (body action-id) [:expectations 0 :sql]
                                                       str/replace " WHERE " "\rWHERE ")))))))))

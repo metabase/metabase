@@ -103,9 +103,16 @@
         (testing "an action whose SQL holds a carriage return with no line feed after it is refused as the query under test"
           (is (=? {:error-type ::data-testing.errors/ambiguous-comment
                    :form       "lone-carriage-return"
-                   :message    #"The SQL of the query under test holds a carriage return .*"}
+                   :message    #"The SQL of the query under test holds a carriage return .* which tables the SQL names\. .*"}
                   (refused (renames "\r" "")))))
+        (testing "an action whose SQL holds such a carriage return inside a string literal runs"
+          (is (nil? (refused (renames "\n" " AND name <> 'a\rb'")))))
         (when (= :mysql driver/*driver*)
+          (testing "an action whose SQL holds `--` with no space after it or `/*!` inside a string literal runs"
+            (is (nil? (refused (renames "\n" " AND name <> '--x' AND name <> '/*! OR id = 2 */'")))))
+          (testing "control: after a string literal that holds an escaped quote, `--` with no space after it is refused"
+            (is (=? {:error-type ::data-testing.errors/ambiguous-comment :form "bare-dash-comment"}
+                    (refused (renames "\n" " AND name <> 'it\\'s' --1\n")))))
           (testing "control: a comment that MySQL reads as a comment too is not refused"
             (is (nil? (refused (renames "\n" " /* OR id = 2 */"))))
             (is (nil? (refused (renames "\n" " -- OR id = 2\n")))))
