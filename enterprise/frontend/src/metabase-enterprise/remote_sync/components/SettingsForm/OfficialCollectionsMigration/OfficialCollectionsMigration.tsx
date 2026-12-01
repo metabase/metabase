@@ -1,180 +1,294 @@
-import { useClipboard, useDisclosure } from "@mantine/hooks";
+import { useLocalStorage } from "@mantine/hooks";
 import cx from "classnames";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { useListCollectionsTreeQuery } from "metabase/api";
+import {
+  useListCollectionItemsQuery,
+  useListCollectionsTreeQuery,
+} from "metabase/api";
+import { useGetIcon } from "metabase/hooks/use-icon";
 import { CollapsibleSettingsSection } from "metabase/settings-components";
-import { Box, Button, Group, Icon, Stack, Text } from "metabase/ui";
-import type { Collection } from "metabase-types/api";
+import {
+  Box,
+  Button,
+  Group,
+  Icon,
+  Loader,
+  Stack,
+  Text,
+  UnstyledButton,
+} from "metabase/ui";
+import type { Collection, CollectionId } from "metabase-types/api";
 
 import S from "./OfficialCollectionsMigration.module.css";
 
+// PROTOTYPE: mocked. How long the fake migration takes.
+const FAKE_MIGRATION_DURATION_MS = 2500;
+
+// PROTOTYPE: mocked. Remembers the fake migration across reloads, so the
+// section can open by default only while there's something to migrate.
+const MIGRATED_KEY = "prototype-official-collections-migrated";
+
 type OfficialCollection = {
-  id: Collection["id"];
+  id: CollectionId;
   name: string;
-  /** Where it sits, e.g. "Our analytics / Sales". */
-  path: string;
+  /** Unofficial ancestors' names, outermost first; empty at the root. */
+  parentNames: string[];
 };
 
-// The same tree the nav uses; official collections can sit at any depth.
 const COLLECTIONS_TREE_QUERY = {
   "exclude-other-user-collections": true,
   "exclude-archived": true,
 } as const;
 
-function findOfficialCollections(
-  collections: Collection[],
-  parentPath: string[] = [],
-): OfficialCollection[] {
-  return collections.flatMap((collection) => {
-    const path = [...parentPath, collection.name];
-    const own: OfficialCollection[] =
-      collection.authority_level === "official"
-        ? [
-            {
-              id: collection.id,
-              name: collection.name,
-              path: ["Our analytics", ...parentPath].join(" / "),
-            },
-          ]
-        : [];
-    return [
-      ...own,
-      ...findOfficialCollections(collection.children ?? [], path),
-    ];
-  });
-}
+// Nested rows step in by the width of the chevron and its gap.
+const INDENT_PER_DEPTH = 18;
+
+const getRowIndent = (depth: number) =>
+  `calc(var(--mantine-spacing-xs) + ${depth * INDENT_PER_DEPTH}px)`;
 
 /**
- * The instructions for an AI agent, following the Remote sync and
- * agent-driven development docs: work in a Read-write Metabase on a branch,
- * use the Metabase CLI, make synced collections self-contained, sync
- * top-level collections, put table-based metrics in the Library, and hand
- * off a pull request for review.
+ * The outermost official collections: each official collection whose
+ * ancestors are all unofficial. Official collections inside them move along
+ * with their parent, so they aren't listed separately.
  */
-function getMigrationPrompt(
-  instanceUrl: string,
-  officialCollections: OfficialCollection[],
-): string {
-  const collectionList = officialCollections
-    .map(({ id, name, path }) => `- "${name}" (ID ${id}), in ${path}`)
-    .join("\n");
-
-  // eslint-disable-next-line metabase/no-literal-metabase-strings -- instructions for an AI agent, naming the Metabase product and CLI it works with; admin-only
-  return `Migrate this Metabase's Official collections into Git with Remote sync.
-
-Official collections are a legacy feature. With Remote sync (git integration) on, content synced from the repository is what counts as official, so Metabase hides the old Official collections feature. Move the content of these collections into synced collections so it stays official and versioned:
-
-Metabase: ${instanceUrl}
-Official collections:
-${collectionList}
-
-## Before you start
-
-- Use the Metabase CLI (\`mb\`) with the metabase-cli agent skill (https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli). Log in as an admin: \`mb auth login --url ${instanceUrl}\`.
-- Work in a Metabase connected to the repository in Read-write mode, ideally a development Metabase. Production should stay in Read-only mode and only pull changes.
-- Create a new branch for this work (Admin > Settings > Remote sync > Sync branch), for example \`migrate-official-collections\`, so the change goes through a pull request.
-
-## Steps
-
-1. Inventory. For each official collection above, list everything in it, including sub-collections: questions, models, metrics, dashboards, documents, timelines, and events. For each item, note anything it depends on outside the collection: questions or models it's built on, questions on its dashboards, dashboard filters that take values from other questions, click behaviors that link to other items, and @ mentions in documents.
-
-2. Decide where each item goes.
-   - Metrics built directly on tables: move them into the Library, and publish the tables they use to the Library. Metrics built on saved questions or models can't go in the Library; leave them in their collection.
-   - Questions, models, dashboards, and documents: keep them in their collection, which you'll sync. The Library can't hold them.
-
-3. Make each official collection syncable. Only top-level collections (directly in Our analytics) can be synced.
-   - If an official collection is already top-level, leave it where it is.
-   - If it's nested in a collection that isn't official, move it to the top level, or into another collection you're syncing.
-
-4. Make the synced content self-contained. Everything an item needs must be in a synced collection or the Library, including every dependency you noted in step 1. Move dependencies into the official collection, or sync the collection they're in. Personal collections never sync, so move anything official content needs out of them.
-
-5. Turn on sync. In Admin > Settings > Remote sync, under Collections to sync, turn on Sync for each top-level collection that holds official content, then save. If Metabase lists missing dependencies, resolve them (step 4) instead of skipping them.
-
-6. Push and hand off. Push your changes to the branch with a message like "Migrate Official collections to Remote sync", open a pull request, and stop. A person should review the YAML diff before it's merged; production pulls it in once it is.
-
-## Rules
-
-- Move items; don't recreate or duplicate them. Recreated items lose their links, bookmarks, alerts, and subscriptions.
-- Don't delete or archive anything, and don't move content out of collections that are already synced: removing content from a synced collection removes it from production on the next pull.
-- Don't change permissions, alerts, or subscriptions. They don't sync, so each Metabase keeps its own.
-- Synced content refers to databases by display name. Check that the production Metabase's databases have the same names as this one's.
-- Table metadata doesn't sync; leave it alone.
-
-## When you're done
-
-Report what you moved (from and to), which collections now sync, anything you couldn't migrate and why, and the pull request link.`;
+function findOutermostOfficialCollections(
+  collections: Collection[],
+  parentNames: string[] = [],
+): OfficialCollection[] {
+  return collections.flatMap((collection) =>
+    collection.authority_level === "official"
+      ? [{ id: collection.id, name: collection.name, parentNames }]
+      : findOutermostOfficialCollections(collection.children ?? [], [
+          ...parentNames,
+          collection.name,
+        ]),
+  );
 }
 
 /**
  * PROTOTYPE: Git integration replaces Official collections. When the instance
- * still has some, this explains what happens to them and offers a prompt for
- * an AI agent to move their content into the synced repository.
+ * still has some, this explains what happens to them and shows what moving
+ * them into the synced repository would include.
  */
 export function OfficialCollectionsMigration() {
   const { data: collections = [] } = useListCollectionsTreeQuery(
     COLLECTIONS_TREE_QUERY,
   );
   const officialCollections = useMemo(
-    () => findOfficialCollections(collections),
+    () => findOutermostOfficialCollections(collections),
     [collections],
   );
-  const prompt = useMemo(
-    () => getMigrationPrompt(window.location.origin, officialCollections),
-    [officialCollections],
-  );
-  const clipboard = useClipboard({ timeout: 2000 });
-  const [isPromptExpanded, { toggle: togglePrompt }] = useDisclosure(false);
 
+  // PROTOTYPE: mocked. Nothing moves; the migration only pretends to run.
+  const [isMigrated, setIsMigrated] = useLocalStorage({
+    key: MIGRATED_KEY,
+    defaultValue: false,
+    getInitialValueInEffect: false,
+  });
+  const [isMigrating, setIsMigrating] = useState(false);
+
+  useEffect(() => {
+    if (!isMigrating) {
+      return;
+    }
+    const timeout = setTimeout(() => {
+      setIsMigrated(true);
+      setIsMigrating(false);
+    }, FAKE_MIGRATION_DURATION_MS);
+    return () => clearTimeout(timeout);
+  }, [isMigrating, setIsMigrated]);
+
+  // No legacy Official collections: nothing to migrate or report.
   if (officialCollections.length === 0) {
     return null;
   }
 
   return (
     <CollapsibleSettingsSection
-      title={t`Migrate your Official collections`}
-      description={t`Use your AI agent to bring old Official collections to your git repo.`}
+      title={t`Migrate your old Official collections to git`}
+      // Open while there's something to migrate; once migrated, closed.
+      // Only read on mount, which waits for the collections to load.
+      defaultOpened={!isMigrated}
     >
       <Stack gap="md">
         <Text>
           {t`Git integration replaces the old Official Collections feature. Synced content is what's official now. When git integration is enabled, the old feature is hidden, including badges.`}
         </Text>
-        <Text>
-          {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- names the Metabase CLI tool; admin-only */}
-          {t`Your AI agent can help you put your old official collections in your synced repository via the Metabase CLI. Copy this prompt and give it to your agent.`}
-        </Text>
-        <Box className={S.promptBox}>
-          <Group
-            justify="space-between"
-            px="md"
-            pt="sm"
-            style={{ borderBottom: "1px solid var(--mb-color-border-neutral)" }}
-            pb="sm"
-          >
-            <Text fw={700} size="sm">{t`Prompt`}</Text>
-            <Button
-              size="compact-sm"
-              variant="subtle"
-              leftSection={<Icon name={clipboard.copied ? "check" : "copy"} />}
-              onClick={() => clipboard.copy(prompt)}
+        {!isMigrated && (
+          <Text>
+            {t`If you'd like, we can automatically put all your old Official collections into your git repository. Any collection that was marked as official will have all of its contents and sub-collections put in git. Here's exactly what will be moved.`}
+          </Text>
+        )}
+        {isMigrated ? (
+          <Stack className={S.treeCard} gap="lg">
+            <Stack align="center" gap="sm" pt="lg" ta="center">
+              <Icon name="check_filled" size={32} c="core-green-saturated" />
+              <Text fw={700}>{t`All your old Official content is in git`}</Text>
+              <Text c="text-secondary" maw="32rem">
+                {t`Every collection that was marked as official, with all of its contents and sub-collections, has been migrated to your synced repository.`}
+              </Text>
+            </Stack>
+            <Group>
+              {/* PROTOTYPE: debug control to replay the migration. */}
+              <Button
+                variant="subtle"
+                size="compact-sm"
+                c="text-secondary"
+                fw="normal"
+                onClick={() => setIsMigrated(false)}
+              >
+                {t`(Reset this interaction)`}
+              </Button>
+            </Group>
+          </Stack>
+        ) : (
+          <>
+            <Box
+              component="ul"
+              role="tree"
+              aria-label={t`Official collections to move to git`}
+              className={S.treeCard}
             >
-              {clipboard.copied ? t`Copied` : t`Copy`}
-            </Button>
-          </Group>
-          <Box
-            component="pre"
-            className={cx(S.prompt, { [S.collapsed]: !isPromptExpanded })}
-          >
-            {prompt}
-          </Box>
-        </Box>
-        <Box>
-          <Button variant="subtle" size="compact-sm" onClick={togglePrompt}>
-            {isPromptExpanded ? t`Show less` : t`Show the full prompt`}
-          </Button>
-        </Box>
+              {officialCollections.map((collection) => (
+                <CollectionNode
+                  key={collection.id}
+                  id={collection.id}
+                  name={collection.name}
+                  parentNames={collection.parentNames}
+                  isOfficial
+                  depth={0}
+                />
+              ))}
+            </Box>
+            <Group justify="flex-end">
+              <Button
+                variant="filled"
+                loading={isMigrating}
+                onClick={() => setIsMigrating(true)}
+              >
+                {t`Migrate`}
+              </Button>
+            </Group>
+          </>
+        )}
       </Stack>
     </CollapsibleSettingsSection>
+  );
+}
+
+function CollectionNode({
+  id,
+  name,
+  parentNames = [],
+  isOfficial = false,
+  depth,
+}: {
+  id: CollectionId;
+  name: string;
+  parentNames?: string[];
+  isOfficial?: boolean;
+  depth: number;
+}) {
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  return (
+    <Box component="li" role="treeitem" aria-expanded={isExpanded}>
+      <UnstyledButton
+        className={S.row}
+        pl={getRowIndent(depth)}
+        onClick={() => setIsExpanded((expanded) => !expanded)}
+      >
+        <Icon
+          name="chevronright"
+          size={12}
+          className={cx(S.chevron, { [S.chevronExpanded]: isExpanded })}
+        />
+        {isOfficial ? (
+          // The old Official badge, as these collections had before.
+          <Icon
+            name="official_collection"
+            c="core-yellow-saturated"
+            className={S.badgeIcon}
+          />
+        ) : (
+          <Icon name="folder" className={S.icon} />
+        )}
+        <Text truncate>{name}</Text>
+        {parentNames.length > 0 && (
+          <Text c="text-secondary" size="sm" truncate>
+            {t`in ${parentNames.join(" / ")}`}
+          </Text>
+        )}
+      </UnstyledButton>
+      {isExpanded && <CollectionContents id={id} depth={depth + 1} />}
+    </Box>
+  );
+}
+
+function CollectionContents({
+  id,
+  depth,
+}: {
+  id: CollectionId;
+  depth: number;
+}) {
+  const getIcon = useGetIcon();
+  const { data, isLoading } = useListCollectionItemsQuery({ id });
+  const items = useMemo(
+    () =>
+      [...(data?.data ?? [])].sort(
+        (a, b) =>
+          Number(b.model === "collection") - Number(a.model === "collection") ||
+          a.name.localeCompare(b.name),
+      ),
+    [data],
+  );
+
+  if (isLoading) {
+    return (
+      <Box className={S.row} pl={getRowIndent(depth)}>
+        <span className={S.chevronSpacer} />
+        <Loader size="xs" />
+      </Box>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <Box className={S.row} pl={getRowIndent(depth)}>
+        <span className={S.chevronSpacer} />
+        <Text c="text-secondary">{t`Empty`}</Text>
+      </Box>
+    );
+  }
+
+  return (
+    <Box component="ul" role="group" className={S.group}>
+      {items.map((item) =>
+        item.model === "collection" ? (
+          <CollectionNode
+            key={`collection-${item.id}`}
+            id={item.id}
+            name={item.name}
+            isOfficial={item.authority_level === "official"}
+            depth={depth}
+          />
+        ) : (
+          <Box
+            key={`${item.model}-${item.id}`}
+            component="li"
+            role="treeitem"
+            className={S.row}
+            pl={getRowIndent(depth)}
+          >
+            <span className={S.chevronSpacer} />
+            <Icon {...getIcon(item)} className={S.icon} />
+            <Text truncate>{item.name}</Text>
+          </Box>
+        ),
+      )}
+    </Box>
   );
 }

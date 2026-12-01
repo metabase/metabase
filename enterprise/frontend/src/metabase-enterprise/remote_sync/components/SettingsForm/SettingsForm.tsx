@@ -1,13 +1,15 @@
 import { useFormikContext } from "formik";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { t } from "ttag";
 
+import { skipToken } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import {
   Form,
   FormErrorMessage,
   FormProvider,
+  FormRadioGroup,
   FormSubmitButton,
   FormSwitch,
   FormTextInput,
@@ -31,6 +33,7 @@ import {
 } from "metabase/ui";
 import {
   useCreateLibraryMutation,
+  useGetRemoteSyncIsDirtyQuery,
   useTestRemoteSyncConnectionMutation,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
@@ -207,18 +210,30 @@ function SettingsFormBody({
   onCancel,
 }: SettingsFormBodyProps) {
   const isTenantsEnabled = useSetting("use-tenants");
-  const { values, dirty } = useFormikContext<SettingsFormValues>();
+  const { values, dirty, setFieldValue } =
+    useFormikContext<SettingsFormValues>();
   const isEnabled = useSetting("remote-sync-enabled");
+  const savedType = useSetting("remote-sync-type");
   const isReadWrite = values.type === "read-write";
+  const isDirtyChecked = isEnabled === true && savedType === "read-write";
+  const { data: dirtyState } = useGetRemoteSyncIsDirtyQuery(
+    isDirtyChecked ? undefined : skipToken,
+  );
+  const hasUnpushedChanges = dirtyState?.is_dirty === true;
+  const isReadOnlyBlocked = isDirtyChecked && dirtyState?.is_dirty !== false;
   // PROTOTYPE: mocked. There's no setting for this yet, so it isn't saved.
   const [userContentAccess, setUserContentAccess] = useState("allowed");
   const { isVisible: isUserContentSettingVisible } =
     useUserContentSettingVisible();
-  // PROTOTYPE: mocked. With git worktrees replacing the read-only vs.
-  // read-write modes, the main branch can be protected instead. There's no
-  // setting for this yet, so it isn't saved; the existing sync mode is left
-  // as it is.
+  // PROTOTYPE: mocked. With git worktrees, version control can protect the
+  // main branch. There's no setting for this yet, so it isn't saved.
   const [isMainBranchProtected, setIsMainBranchProtected] = useState(true);
+
+  useEffect(() => {
+    if (isReadOnlyBlocked && values.type === "read-only") {
+      setFieldValue("type", "read-write");
+    }
+  }, [isReadOnlyBlocked, values, setFieldValue]);
 
   const isCards = layout === "cards";
 
@@ -241,6 +256,34 @@ function SettingsFormBody({
       />
       <TestConnectionButton />
     </>
+  );
+
+  const modeField = (
+    <FormRadioGroup
+      name="type"
+      label={isCards ? undefined : t`How do you want to sync with git?`}
+      aria-label={t`How do you want to sync with git?`}
+    >
+      <Stack gap="md" mt={isCards ? 0 : "xs"}>
+        <Radio
+          value="read-only"
+          label={t`Publish from Git`}
+          description={
+            hasUnpushedChanges
+              ? t`Push your changes first: switching discards changes that aren't pushed yet.`
+              : // eslint-disable-next-line metabase/no-literal-metabase-strings -- Git integration settings are admin-only.
+                t`Content from your synced git repo will appear in Metabase’s navigation, and won’t be editable.`
+          }
+          disabled={isReadOnlyBlocked}
+        />
+        <Radio
+          value="read-write"
+          label={t`Use git-backed version control`}
+          // eslint-disable-next-line metabase/no-literal-metabase-strings -- Git integration settings are admin-only.
+          description={t`Metabase acts as a git client, allowing both pushing and pulling to the git repo.`}
+        />
+      </Stack>
+    </FormRadioGroup>
   );
 
   const branchProtectionField = (
@@ -277,11 +320,12 @@ function SettingsFormBody({
               collections={tenantCollections}
             />
           )}
+          {/* PROTOTYPE: only with git-backed version control. */}
+          {branchProtectionField}
         </>
       ) : (
         <FormSwitch name="autoImport" label={t`Pull changes automatically`} />
       )}
-      {branchProtectionField}
     </>
   );
 
@@ -306,6 +350,7 @@ function SettingsFormBody({
       <Form>
         <Stack gap="lg">
           {connectionFields}
+          {modeField}
           {advancedFields}
           {footer}
         </Stack>
@@ -316,6 +361,13 @@ function SettingsFormBody({
   return (
     <Form>
       <Stack gap="xl">
+        <SettingsSection
+          title={t`How do you want to sync with git?`}
+          titleProps={SETTINGS_CARD_TITLE_PROPS}
+          stackProps={SETTINGS_CARD_STACK_PROPS}
+        >
+          {modeField}
+        </SettingsSection>
         {/* PROTOTYPE: hidden unless turned on in the prototype controls. */}
         {isUserContentSettingVisible && (
           <SettingsSection
