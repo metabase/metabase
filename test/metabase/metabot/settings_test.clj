@@ -113,6 +113,29 @@
       (is (boolean? (metabot.settings/embedded-metabot-enabled?)))
       (is (string? (metabot.settings/llm-metabot-provider))))))
 
+(deftest vector-selection-takes-only-known-rules-test
+  (mt/with-temporary-setting-values [metabot-search-vector-selection nil]
+    (testing "the rule defaults to the distance cutoff"
+      (is (= :cutoff (metabot.settings/metabot-search-vector-selection))))
+    (testing "a known rule is stored, from a keyword or a string"
+      (metabot.settings/metabot-search-vector-selection! "floor")
+      (is (= :floor (metabot.settings/metabot-search-vector-selection)))
+      (metabot.settings/metabot-search-vector-selection! :cutoff)
+      (is (= :cutoff (metabot.settings/metabot-search-vector-selection)))
+      (metabot.settings/metabot-search-vector-selection! :floor)
+      (is (= :floor (metabot.settings/metabot-search-vector-selection))))
+    (testing "an unknown rule is refused, and the stored one kept"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of cutoff, floor"
+                            (metabot.settings/metabot-search-vector-selection! :top)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
+                            (metabot.settings/metabot-search-vector-selection! :nearest)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
+                            (metabot.settings/metabot-search-vector-selection! :typo/floor)))
+      (is (= :floor (metabot.settings/metabot-search-vector-selection)))))
+  (testing "an unknown rule from the environment reads as the cutoff"
+    (mt/with-temp-env-var-value! ["MB_METABOT_SEARCH_VECTOR_SELECTION" "top"]
+      (is (= :cutoff (metabot.settings/metabot-search-vector-selection))))))
+
 (deftest query-execution-on-by-default-test
   (testing "an instance that never set it can run queries, and one that turned it off keeps it off"
     (mt/with-temporary-setting-values [metabot-query-execution-enabled? nil]

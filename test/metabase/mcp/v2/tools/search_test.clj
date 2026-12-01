@@ -7,6 +7,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.message :as message]
+   [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.search :as tools.search]
@@ -451,6 +452,43 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"browse_"
                           (tools.search/search-tool {:collection_id "root" :type ["dashboard"]}
                                                     {:token-scopes #{"agent:content:read"}})))))
+
+(deftest ^:parallel weak-match-shows-in-search-rows-test
+  (testing "a hit semantic search found far by meaning keeps its weak_match flag, concise or detailed"
+    (let [weak   {:id 1 :type "question" :name "Holidays" :weak_match true}
+          strong {:id 2 :type "question" :name "Pipeline"}]
+      (doseq [fmt [:concise :detailed]]
+        (testing fmt
+          (is (true? (:weak_match (projections/project :search-result fmt weak))))
+          (is (not (contains? (projections/project :search-result fmt strong) :weak_match))))))))
+
+(deftest weak-rows-are-counted-and-explained-test
+  (let [strong {:id 1 :type "question" :name "Pipeline"}
+        weak   {:id 2 :type "question" :name "Leads" :weak_match true}
+        search (fn [rows strong-total args]
+                 (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx]
+                                                                     (with-meta rows {:total        (count rows)
+                                                                                      :strong-total strong-total}))]
+                   (mt/with-current-user (mt/user->id :crowberto)
+                     (-> (tools.search/search-tool (merge {:term_queries ["x"]} args)
+                                                   {:token-scopes #{"agent:content:read"}})
+                         :content first :text v2.tu/strip-data-boundary))))
+        page   (fn [text] (json/decode+kw (subs text 0 (inc (str/last-index-of text "}")))))]
+    (testing "a mixed page pages over every row, and says how many rows are close matches"
+      (let [text (search [strong weak] 1 {})]
+        (is (=? {:total 2 :returned 2} (page text)))
+        (is (= [nil true] (map :weak_match (:data (page text)))))
+        (is (str/includes? text "Rows with weak_match: true are only loosely related by meaning"))
+        (is (str/includes? text "and 1 results in all are close matches"))))
+    (testing "a page of only weak rows says that nothing close was found, and is not reported as empty"
+      (let [text (search [weak] 0 {})]
+        (is (=? {:total 1 :returned 1} (page text)))
+        (is (str/includes? text "None of these results is close in meaning to the semantic queries"))))
+    (testing "a page with no weak rows adds no line about them"
+      (is (not (str/includes? (search [strong] 1 {}) "weak_match"))))
+    (testing "a field selection keeps weak_match on the weak rows"
+      (is (= [{:name "Pipeline"} {:name "Leads" :weak_match true}]
+             (:data (page (search [strong weak] 1 {:fields ["name"]}))))))))
 
 (deftest engine-results-reports-total-test
   (testing "GHY-4137: engine-results passes the engine's total through unchanged"

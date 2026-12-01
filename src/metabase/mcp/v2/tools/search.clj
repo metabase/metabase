@@ -63,7 +63,8 @@
 ;;; ------------------------------------------------ Projections ---------------------------------------------------
 
 (def ^:private concise-row-keys
-  #{:type :id :name :collection_path :description})
+  ;; `weak_match` is only ever true: a row semantic search found far by meaning, which a client should check.
+  #{:type :id :name :collection_path :description :weak_match})
 
 (projections/register-projection!
  :search-result
@@ -105,7 +106,8 @@
              :base_table_schema      "x"
              :source_card_id         1
              :source_card_name       "x"
-             :source_unavailable     true}})
+             :source_unavailable     true
+             :weak_match             true}})
 
 ;;; --------------------------------------------- Collection paths -------------------------------------------------
 
@@ -444,8 +446,9 @@
                             :offset           offset}
                      created_by    (assoc :created-by #{api/*current-user-id*})
                      collection-id (assoc :collection-id collection-id)))]
-      {:rows  (add-collection-paths (vec results))
-       :total (:total (meta results))})))
+      {:rows         (add-collection-paths (vec results))
+       :total        (:total (meta results))
+       :strong-total (:strong-total (meta results))})))
 
 ;;; -------------------------------------------------- The tool ----------------------------------------------------
 
@@ -478,19 +481,42 @@
    [:offset {:optional true}
     [:maybe [:int {:min 0 :description "Number of results to skip, for paging (default 0)."}]]]
    [:response_format {:optional true}
-    [:maybe [:enum {:description "concise (default) returns {type, id, name, collection_path, description} rows; detailed returns the full search-result rows."} "concise" "detailed"]]]
+    [:maybe [:enum {:description "concise (default) returns {type, id, name, collection_path, description} rows, plus weak_match: true on a row semantic search found only loosely related by meaning; detailed returns the full search-result rows."} "concise" "detailed"]]]
    [:fields {:optional true}
     [:maybe [:sequential [:string {:min 1 :description "Dot-paths picked from the detailed row shape, item-relative (e.g. \"collection.name\"). Mutually exclusive with response_format."}]]]]])
 
 (defn- project-rows
   [args rows]
   (if-let [fields (:fields args)]
-    (common/select-fields :search-result
-                          (mapv #(projections/project :search-result :detailed %) rows)
-                          fields
-                          {:response-format (:response_format args)})
+    ;; A field selection keeps `weak_match` whatever it names, since a weak row read as a match misleads.
+    (mapv (fn [row selected] (cond-> selected (:weak_match row) (assoc :weak_match true)))
+          rows
+          (common/select-fields :search-result
+                                (mapv #(projections/project :search-result :detailed %) rows)
+                                fields
+                                {:response-format (:response_format args)}))
     (let [fmt (common/response-format args)]
       (mapv #(projections/project :search-result fmt %) rows))))
+
+(defn- weak-lines
+  "The lines that explain a page's weak rows, the ones semantic search found only loosely related by meaning, or
+  none when the page has none."
+  [rows strong-total]
+  (let [weak (count (filter :weak_match rows))]
+    (cond
+      (zero? weak)
+      []
+
+      (= weak (count rows))
+      [(message/msg [(str "None of these results is close in meaning to the semantic queries; they are the nearest "
+                          "ones found. Use one only if its name or description fits, or search again with other "
+                          "terms.")])]
+
+      :else
+      [(message/msg [(str "Rows with weak_match: true are only loosely related by meaning to the semantic queries, "
+                          "and %s results in all are close matches. Check a weak row's name and description before "
+                          "using it.")]
+                    (or strong-total 0))])))
 
 (defn- append-lines
   "Append extra lines, messages such as a disclosure or a floor line, to the text block of an already-built MCP
@@ -507,8 +533,10 @@
   for mode (1): to browse or list without one (a collection's contents, a database's tables, your content in a
   collection), use browse_collection or browse_data instead — this tool redirects query-less listings there.
   type: [\"snippet\"] searches SQL snippets you can read by name and must be requested on its own, not alongside
-  other types. Returns {data, returned, total}; total is the number of matches, capped at the search ranking
-  limit — so a large total is a floor (the response says \"at least N\"). An empty {data: [], total: 0} means no
+  other types. Returns {data, returned, total}; total is the number of results, capped at the search ranking
+  limit — so a large total is a floor (the response says \"at least N\"). A row with weak_match: true is a result
+  semantic search found only loosely related by meaning; such rows come after the others, and the response says how
+  many close matches there are. An empty {data: [], total: 0} means no
   match against the search index, which on a freshly started instance can still be building — if content you can
   reach with browse_collection or browse_data does not turn up here, prefer those over concluding it is absent."  {:name "search"
                                                                                                                    :default-access :allowed
@@ -542,7 +570,7 @@
         ;; `validate-filters!` has already rejected snippet alongside any other type, so these
         ;; two listings are mutually exclusive and each pages on its own terms.
         (let [caller-types       (into [] (distinct) type)
-              {:keys [rows total total-floor?]}
+              {:keys [rows total total-floor? strong-total]}
               (if (contains? (set caller-types) "snippet")
                 (let [snippets (snippet-rows (concat term_queries semantic_queries) archived)]
                   {:rows         (into [] (comp (drop offset) (take limit)) snippets)
@@ -561,8 +589,11 @@
                       engine        (engine-results args engine-types collection-id limit offset)]
                   ;; The engine total is the size of the ranked pool, capped at the search ranking
                   ;; limit — so it is a floor, not an exact count, when the cap is hit.
-                  {:rows (vec (:rows engine)) :total (:total engine) :total-floor? true}))]
+                  {:rows         (vec (:rows engine))
+                   :total        (:total engine)
+                   :total-floor? true
+                   :strong-total (:strong-total engine)}))]
           (append-lines
            (common/list-content (project-rows args rows) total
                                 {:param :type :offset offset :limit limit :total-floor? total-floor?})
-           disclosures))))))
+           (into (vec disclosures) (weak-lines rows strong-total))))))))

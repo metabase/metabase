@@ -69,6 +69,51 @@
     (is (= (vector-search-sql (semantic.settings/semantic-search-vector-strategy))
            (vector-search-sql nil)))))
 
+(deftest semantic-search-query-vector-selection-test
+  (doseq [strategy [:brute-force :hnsw :hnsw-iterative-strict]]
+    (testing strategy
+      (let [sql (fn [selection]
+                  (first (sql/format (#'semantic.index/semantic-search-query
+                                      {:table-name "idx_tbl"}
+                                      [0.1 0.2 0.3]
+                                      (cond-> {:search-string "pasta" :archived? false :vector-search-strategy strategy}
+                                        selection (assoc :vector-selection selection)))
+                                     :quoted true)))]
+        (testing "the default and :cutoff drop hits past the cutoff in SQL"
+          (is (str/includes? (sql nil) "\"distance\" <= ?"))
+          (is (= (sql nil) (sql :cutoff))))
+        (testing "the rules that keep hits past the cutoff leave the choice for after the permission checks"
+          (is (not (str/includes? (sql :floor) "\"distance\" <=")))
+          (is (str/includes? (sql :floor) "\"archived\" = FALSE")))))))
+
+(deftest ^:parallel select-vector-hits-test
+  (let [doc     (fn [id distance keyword-match?]
+                  {:id id ::semantic.index/distance distance ::semantic.index/keyword-match? keyword-match?})
+        ;; ids 1 and 2 are within the cutoff, 3 and 6 past it, 4 is past it but the keyword arm matched it too,
+        ;; and 5 only the keyword arm found
+        docs    [(doc 1 0.2 false) (doc 2 0.65 false) (doc 3 0.75 false)
+                 (doc 4 0.9 true) (doc 5 nil true) (doc 6 0.95 false)]
+        select  (fn [ctx] (mapv (juxt :id :weak_match) (#'semantic.index/select-vector-hits ctx docs)))]
+    (testing ":cutoff keeps every hit, and marks the ones past the cutoff weak"
+      (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil] [6 true]]
+             (select {:vector-selection :cutoff}))))
+    (testing ":floor keeps every hit within the cutoff, and tops them up to k with the nearest past it"
+      (is (= [[1 nil] [2 nil] [4 nil] [5 nil]]
+             (select {:vector-selection :floor :vector-k 1})))
+      (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil]]
+             (select {:vector-selection :floor :vector-k 3}))))
+    (testing "a rule keeps every hit the keyword arm matched, however far, and marks none of them weak"
+      (let [matched [(doc 7 1.5 true) (doc 8 1.9 true)]]
+        (is (= [[7 nil] [8 nil]]
+               (mapv (juxt :id :weak_match)
+                     (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 1} matched))))))
+    (testing "a rule or count given as nil takes its default"
+      (is (= (select {:vector-selection :cutoff}) (select {:vector-selection nil})))
+      (is (= (select {:vector-selection :floor :vector-k 10}) (select {:vector-selection :floor :vector-k nil}))))
+    (testing "the private keys are removed"
+      (is (every? #(not-any? #{::semantic.index/distance ::semantic.index/keyword-match?} (keys %))
+                  (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 2} docs))))))
+
 (deftest ^:parallel hybrid-search-query-has-no-unordered-limit-test
   (testing "the join of the two arms is not limited, since it has no score to order by"
     (is (not (contains? (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
