@@ -1760,10 +1760,12 @@
         (testing (str "a row stored before the live text was stored holds the short sentence for a failure that no "
                       "tool declared, and replays exactly that sentence")
           (is (= "This call failed with an unexpected error."
-                 (tool-content [{:type :tool-input :id "c1" :function "search" :arguments {}}
-                                {:type   :tool-output :id "c1"
-                                 :result {:output "This call failed with an unexpected error."
-                                          :error  {:class :unrecoverable :code :internal}}}]))))
+                 (:content (last (metabot-persistence/tool-part->llm-messages
+                                  {:type       "tool-search"
+                                   :toolCallId "c1"
+                                   :state      "output-error"
+                                   :input      {}
+                                   :errorText  "This call failed with an unexpected error."}))))))
         (testing (str "a failed call with no output replays the fallback text that the adapters send, "
                       "not an empty string")
           (is (= "Tool execution failed"
