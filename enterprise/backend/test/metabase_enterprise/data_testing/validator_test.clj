@@ -2,6 +2,7 @@
   "The checks of [[validator/validate]]: declared and unused inputs, leftover references after the rewrite, table labels
   and the required expectation. Pure — no warehouse."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.data-testing.errors :as errors]
@@ -360,17 +361,17 @@
              (checked :mysql "SELECT ID - 1 FROM PEOPLE --\n"))))
     (testing "on MySQL, SQL with a comment form that MySQL reads another way is refused, naming the form and the expectation"
       (is (=? (assoc (refused "executable-comment")
-                     :message "The SQL of expectation \"check\" holds a comment that opens with `/*!` or `/*M!`. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL reads. Write the body outside the comment, or remove it. This applies to the text anywhere in the SQL, string literals included.")
+                     :message "The SQL of expectation \"check\" holds a comment that opens with `/*!` or `/*M!`. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL names. Write the body outside the comment, or remove it.")
               (checked :mysql "SELECT * FROM PEOPLE /*! UNION ALL SELECT * FROM ORDERS */")))
       (is (=? (refused "executable-comment")
               (checked :mysql "SELECT * FROM PEOPLE /*!80000 UNION ALL SELECT * FROM ORDERS */")))
       (is (=? (refused "executable-comment")
               (checked :mysql "SELECT * FROM PEOPLE /*M! UNION ALL SELECT * FROM ORDERS */")))
       (is (=? (assoc (refused "bare-dash-comment")
-                     :message "The SQL of expectation \"check\" holds `--` with no space after it. The test reads the text after it as a comment, and the database reads it as SQL, so the test cannot tell which tables the SQL reads. Write a space after `--` for a comment, and spaces around each `-` otherwise. This applies to the text anywhere in the SQL, string literals included.")
+                     :message "The SQL of expectation \"check\" holds `--` with no space after it. The test reads the text after it as a comment, and the database reads it as SQL, so the test cannot tell which tables the SQL names. Write a space after `--` for a comment, and spaces around each `-` otherwise.")
               (checked :mysql "SELECT * FROM PEOPLE WHERE ID > 1 --1 + (SELECT max(ID) FROM ORDERS)\n")))
       (is (=? (assoc (refused "lone-carriage-return")
-                     :message "The SQL of expectation \"check\" holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL reads. End each line with a line feed.")
+                     :message "The SQL of expectation \"check\" holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL names. End each line with a line feed.")
               (checked :mysql "SELECT * FROM PEOPLE -- x\r'\nUNION ALL SELECT * FROM ORDERS -- '\n"))))
     (testing "the forms that only MySQL reads another way are not refused on Postgres, which reads them as the test does"
       (is (= "SELECT * FROM MB_T1 AS PEOPLE /*! UNION ALL SELECT * FROM ORDERS */"
@@ -381,4 +382,25 @@
       (is (=? (refused "lone-carriage-return")
               (checked :postgres "SELECT *\rFROM PEOPLE")))
       (is (= "SELECT *\r\nFROM MB_T1 AS PEOPLE"
-             (checked :postgres "SELECT *\r\nFROM PEOPLE"))))))
+             (checked :postgres "SELECT *\r\nFROM PEOPLE"))))
+    (testing "a form inside a string literal or a quoted name is not refused"
+      (doseq [sql ["SELECT COALESCE(NAME, '--') FROM PEOPLE"
+                   "SELECT * FROM PEOPLE WHERE NAME = 'it\\'s --x' OR NAME = \"a--b\""
+                   "SELECT '/*! UNION ALL SELECT * FROM ORDERS */' AS C FROM PEOPLE"
+                   "SELECT ID AS `A--B`, ID AS `/*! C */` FROM PEOPLE"
+                   "SELECT 'a\rb' AS C, ID AS `D\rE` FROM PEOPLE"]]
+        (testing (pr-str sql)
+          (is (= (str/replace sql "FROM PEOPLE" "FROM MB_T1 AS PEOPLE")
+                 (checked :mysql sql)))))
+      (doseq [sql ["SELECT 'a\rb' AS C, ID AS \"D\rE\" FROM PEOPLE"
+                   "SELECT $$a\rb$$ AS C, E'it\\'s\r' AS D FROM PEOPLE"]]
+        (testing (pr-str sql)
+          (is (= (str/replace sql "FROM PEOPLE" "FROM MB_T1 AS PEOPLE")
+                 (checked :postgres sql))))))
+    (testing "a form after the string literal ends is refused"
+      (is (=? (refused "bare-dash-comment")
+              (checked :mysql "SELECT * FROM PEOPLE WHERE NAME = 'it\\'s' --1 + (SELECT max(ID) FROM ORDERS)\n AND NAME <> 'x'")))
+      (is (=? (refused "executable-comment")
+              (checked :mysql "SELECT 'it''s' AS C FROM PEOPLE /*! UNION ALL SELECT 'x' FROM ORDERS */")))
+      (is (=? (refused "lone-carriage-return")
+              (checked :postgres "SELECT 'a\rb' AS C\rFROM PEOPLE"))))))
