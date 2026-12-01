@@ -104,3 +104,15 @@
             :jvm-wide-filter (dal/refusal? (java.io.InvalidClassException. "filter status: REJECTED"))
             :serial-version  (dal/refusal? (java.io.InvalidClassException. "x.Y" "local class incompatible"))
             :other-exception (dal/refusal? (Exception. "java.awt.Point; not in the deserialization allow-list"))}))))
+
+(deftest ^:parallel relabel-filter-rejection-test
+  (testing "only the JDK's own filter rejection becomes a refusal, so a later exception keeps its own message"
+    (let [relabel  #'dal/relabel-filter-rejection
+          rejected (java.io.InvalidClassException. "filter status: REJECTED")
+          mismatch (java.io.InvalidClassException. "x.Y" "local class incompatible")]
+      (is (= {:rejection  "java.awt.Point"
+              :stale-name nil
+              :no-name    nil}
+             {:rejection  (dal/refused-class-name (relabel rejected "java.awt.Point"))
+              :stale-name (dal/refused-class-name (relabel mismatch "java.awt.Point"))
+              :no-name    (dal/refused-class-name (relabel rejected nil))})))))

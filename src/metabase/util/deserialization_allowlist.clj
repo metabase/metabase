@@ -86,6 +86,17 @@
       (when (and message (.endsWith ^String message refusal-suffix))
         (subs message 0 (- (count message) (count refusal-suffix)))))))
 
+(defn- relabel-filter-rejection
+  "`e`, an `InvalidClassException` thrown while reading, as a refusal of `rejected-name` when it is the JDK's own
+  rejection by this stream's filter and the filter named a class, or `e` itself otherwise."
+  ^InvalidClassException [^InvalidClassException e rejected-name]
+  ;; A rejection by the filter carries only the JDK's message. Any other `InvalidClassException`, such as a
+  ;; `serialVersionUID` mismatch thrown after a class's own `readObject` swallowed a rejection, keeps its own message
+  ;; even when the filter named a class earlier.
+  (if (and rejected-name (= "filter status: REJECTED" (ex-message e)))
+    (refusal rejected-name e)
+    e))
+
 (defn refusal?
   "Whether `e` is the exception [[read-object]] throws for a class outside the allow-list, and not another
   `InvalidClassException` such as a `serialVersionUID` mismatch or a JVM-wide filter's refusal."
@@ -107,10 +118,7 @@
                           (.setObjectInputFilter (allow-list-filter allowed-prefixes #(vreset! rejected %))))]
           (.readObject ois))
         (catch InvalidClassException e
-          ;; The JDK's own message says only "filter status: REJECTED".
-          (throw (if-let [class-name @rejected]
-                   (refusal class-name e)
-                   e)))
+          (throw (relabel-filter-rejection e @rejected)))
         (catch ClassNotFoundException e
           ;; A class this JVM lacks never reaches the filter by name: the JDK passes the filter a nil class after the
           ;; lookup fails. The exception names the class, so one outside the allow-list is refused here instead, and
