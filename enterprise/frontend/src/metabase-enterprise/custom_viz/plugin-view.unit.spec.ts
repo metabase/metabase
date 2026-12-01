@@ -178,7 +178,7 @@ describe("toPluginSettings", () => {
     expect(column(col)).toEqual({ prefix: "$", column: col });
   });
 
-  it("keeps column a function when a stored plugin setting is named column", () => {
+  it("keeps column callable when stored plugin setting is named column", () => {
     const settings = {
       column: () => ({ prefix: "$" }),
       [`${PREFIX}column`]: 1,
