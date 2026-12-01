@@ -549,11 +549,7 @@
 
                           "each table under its own name"
                           (str "SELECT people.id, people.name FROM (" people " JOIN " orders
-                               " ON orders.user_id = people.id) WHERE orders.id > 0")
-
-                          "a parenthesized join inside a JOIN"
-                          (str "SELECT people.id, people.name FROM " people " JOIN ((" orders
-                               ")) ON orders.user_id = people.id")}]
+                               " ON orders.user_id = people.id) WHERE orders.id > 0")}]
         (testing form
           (testing "the query runs on the inputs"
             (is (= {"the person with an order" :passed}

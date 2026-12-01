@@ -309,8 +309,8 @@
                            [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
    :expected     "SELECT people.id FROM mb_i AS items JOIN (mb_p AS people JOIN mb_o AS orders ON orders.id = people.id) ON items.id = people.id"}
 
-  {:name         "a table alone in parentheses takes its own name as alias"
-   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+  {:name         "a table alone in parentheses, which MySQL accepts, takes its own name as alias"
+   :dialects     ["mysql"]
    :sql          "SELECT people.id FROM (people)"
    :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
                            [{:table "orders"} {:db nil :schema nil :table "mb_o"}]

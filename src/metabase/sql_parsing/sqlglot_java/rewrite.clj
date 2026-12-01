@@ -339,7 +339,9 @@
   (let [parent (ast/parent table)
         ;; ClickHouse's `FROM t FINAL` parses as a Final node around the table.
         parent (if (instance? Expressions$Final parent) (ast/parent parent) parent)]
-    (or (instance? Expressions$From parent) (instance? Expressions$Join parent))))
+    ;; The first table of a parenthesized join, `FROM (a JOIN b ON ...)`, parses as a Subquery around the table.
+    (or (instance? Expressions$From parent) (instance? Expressions$Join parent)
+        (instance? Expressions$Subquery parent))))
 
 (defn- swapped-reference
   "The name the table reference `table` takes under `replacement`, as SQL in `dialect`."

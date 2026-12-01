@@ -91,10 +91,9 @@
 
   - a real *table* reference (`rewritten-tables` not in `temp-tables`) — a relation the rewrite
     missed entirely;
-  - a *column qualified by a table name* that is no longer a FROM alias (`dangling-qualifiers`,
-    from the parser's `:missing-table-alias` errors) — e.g. `people.id` after `FROM (people JOIN
-    orders ...)`, where the swap gives `people` no alias, which the table-level parse does not see
-    as a reference.
+  - a *column qualified by a name* that is no table or alias of its query (`dangling-qualifiers`,
+    from the parser's `:missing-table-alias` errors) — e.g. `customers.id` in a query that reads
+    no `customers`, which the table-level parse does not see as a reference.
 
   Empty means the rewrite was total. Deduplicated, sorted, rendered as names for the 400 message."
   [rewritten-tables    :- [:set ::data-testing.schema/table]

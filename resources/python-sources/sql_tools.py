@@ -694,7 +694,8 @@ def _query_source(table):
     # ClickHouse's `FROM t FINAL` parses as a Final node around the table.
     if isinstance(parent, exp.Final):
         parent = parent.parent
-    return isinstance(parent, (exp.From, exp.Join))
+    # The first table of a parenthesized join, `FROM (a JOIN b ON ...)`, parses as a Subquery around the table.
+    return isinstance(parent, (exp.From, exp.Join, exp.Subquery))
 
 
 # The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
@@ -1019,7 +1020,7 @@ class FieldReferenceWalker:
                     errors.update(field_result["errors"])
 
         # JOIN ON conditions (include select aliases for lineage tracking, matching Macaw)
-        for join in select_expr.args.get("joins", []):
+        for join in self._joins(select_expr):
             on_clause = join.args.get("on")
             if on_clause:
                 for field_result in self._find_used_fields(on_clause, sources_with_select, local_withs):
@@ -1144,19 +1145,69 @@ class FieldReferenceWalker:
         sources = []
 
         # Process JOINs first (matching Macaw's order)
-        for join in select_expr.args.get("joins", []):
-            source = self._process_source(join.this, outside_sources, withs)
-            if source:
-                sources.append(source)
+        items = [join.this for join in select_expr.args.get("joins", [])]
 
         # Then append FROM clause at the end
         from_clause = select_expr.args.get("from_")
         if from_clause:
-            source = self._process_source(from_clause.this, outside_sources, withs)
-            if source:
-                sources.append(source)
+            items.append(from_clause.this)
+
+        for item in items:
+            for source_expr in self._source_items(item):
+                source = self._process_source(source_expr, outside_sources, withs)
+                if source:
+                    sources.append(source)
 
         return sources
+
+    @staticmethod
+    def _parenthesized_join(source_expr):
+        """The node inside the parentheses when `source_expr` is a parenthesized join without an alias,
+        `(a JOIN b ON ...)`, else None. The node is the join's first item and holds its JOINs. An alias on the
+        parentheses hides the names of the tables inside, so such a join is not one of these."""
+        if (
+            isinstance(source_expr, exp.Subquery)
+            and not source_expr.alias
+            and isinstance(source_expr.this, (exp.Table, exp.Subquery))
+        ):
+            return source_expr.this
+        return None
+
+    def _source_items(self, source_expr):
+        """The tables and subqueries a query can name through `source_expr`, the item of a FROM or JOIN: the item
+        itself, or the items inside it when it is a parenthesized join without an alias, its JOINs first."""
+        inner = self._parenthesized_join(source_expr)
+        if inner is None:
+            return [source_expr]
+        items = []
+        for join in inner.args.get("joins") or []:
+            items.extend(self._source_items(join.this))
+        items.extend(self._source_items(inner))
+        return items
+
+    def _inner_joins(self, source_expr):
+        """The JOINs inside `source_expr`, at any depth, when it is a parenthesized join without an alias, else
+        none."""
+        inner = self._parenthesized_join(source_expr)
+        if inner is None:
+            return []
+        joins = []
+        for join in inner.args.get("joins") or []:
+            joins.append(join)
+            joins.extend(self._inner_joins(join.this))
+        joins.extend(self._inner_joins(inner))
+        return joins
+
+    def _joins(self, select_expr):
+        """The JOINs of `select_expr`, those inside its parenthesized joins included."""
+        joins = []
+        for join in select_expr.args.get("joins", []):
+            joins.append(join)
+            joins.extend(self._inner_joins(join.this))
+        from_clause = select_expr.args.get("from_")
+        if from_clause:
+            joins.extend(self._inner_joins(from_clause.this))
+        return joins
 
     def _process_source(self, source_expr, outside_sources, withs):
         """Process a source (table, subquery, or CTE reference)."""
