@@ -154,6 +154,13 @@
     (is (= {"id" {:type ["integer" "null"]}}
            (:properties (tools-manifest/standard-tool-input-schema
                          {:type "object", :properties {"id" {:type ["integer" "null"]}}, :required ["id"]})))))
+  (testing "arguments keep their declared order past eight, as in the strict schema"
+    (let [schema (tools-manifest/malli->json-schema
+                  (into [:map [:id :int]]
+                        (for [i (range 10)]
+                          [(keyword (str "arg" i)) {:optional true} [:maybe :int]])))]
+      (is (= (keys (:properties (tools-manifest/strict-tool-input-schema schema)))
+             (keys (:properties (tools-manifest/standard-tool-input-schema schema)))))))
   (testing "qualified arguments that share a name are told apart"
     (is (= {:source/id {:type ["integer" "null"]}
             :target/id {:type "integer"}}

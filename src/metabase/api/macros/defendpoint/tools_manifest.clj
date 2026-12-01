@@ -247,8 +247,12 @@
     ;; Only arguments lose their `null`: the registry drops a `nil` argument, so `null` and absent mean the same there,
     ;; while a nested `null` can clear a value, as in `question_write`'s `column_metadata`.
     (let [required? (into #{} (map u/qualified-name) required)]
-      (u/for-map [[k v] properties]
-        [k (cond-> v (not (required? (u/qualified-name k))) mu.json-schema/non-nullable)]))))
+      ;; Updated in place, since past eight keys a fresh map would lose the declared order of the arguments.
+      (reduce-kv (fn [acc k v]
+                   (cond-> acc
+                     (not (required? (u/qualified-name k))) (assoc k (mu.json-schema/non-nullable v))))
+                 properties
+                 properties))))
 
 (defn standard-tool-input-schema
   "Make an MCP inputSchema for clients without OpenAI's strict-tool rules, which [[strict-tool-input-schema]] serves.

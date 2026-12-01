@@ -192,7 +192,7 @@
   [:map
    [:v        :int]
    [:ui       :boolean]
-   ;; optional, so a node that predates it still accepts the payload during a rolling deploy
+   ;; optional, so this node accepts a payload that an older node minted without the flag
    [:standard {:optional true} :boolean]])
 
 (def ^:private max-session-id-length
@@ -273,8 +273,8 @@
 (defn- session-parts
   "Parse an MCP session id into a UUID correlator plus optional client-capability hint.
 
-  New session ids have the form `<uuid>.<base64url-json>.<signature>`, currently with payload
-  `{\"v\":1,\"ui\":true}`. An id whose signature is absent or wrong is still a VALID session — it is a
+  New session ids have the form `<uuid>.<base64url-json>.<signature>`.
+  An id whose signature is absent or wrong is still a VALID session — it is a
   stateless correlator and any well-formed one works for its presenter — but its capability claim is not
   believed, so a client cannot self-assert MCP Apps support by forging a payload. We keep
   the UUID as the first segment because existing MCP session behavior derives the embedding session key from this
