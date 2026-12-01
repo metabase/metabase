@@ -162,13 +162,13 @@
               ::data-testing.errors/ambiguous-comment
               (case form
                 :executable-comment
-                (tru "The SQL of {0} holds a comment that opens with `/*!` or `/*M!`. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL reads. Write the body outside the comment, or remove it. This applies to the text anywhere in the SQL, string literals included."
+                (tru "The SQL of {0} holds a comment that opens with `/*!` or `/*M!`. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL names. Write the body outside the comment, or remove it."
                      whose)
                 :bare-dash-comment
-                (tru "The SQL of {0} holds `--` with no space after it. The test reads the text after it as a comment, and the database reads it as SQL, so the test cannot tell which tables the SQL reads. Write a space after `--` for a comment, and spaces around each `-` otherwise. This applies to the text anywhere in the SQL, string literals included."
+                (tru "The SQL of {0} holds `--` with no space after it. The test reads the text after it as a comment, and the database reads it as SQL, so the test cannot tell which tables the SQL names. Write a space after `--` for a comment, and spaces around each `-` otherwise."
                      whose)
                 :lone-carriage-return
-                (tru "The SQL of {0} holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL reads. End each line with a line feed."
+                (tru "The SQL of {0} holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL names. End each line with a line feed."
                      whose))
               (cond-> {:form          (name form)
                        :response/keys #{:form}}

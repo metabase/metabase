@@ -244,36 +244,81 @@
   [stmt]
   (not-any? writes-or-locks? (ast/walk stmt)))
 
+(def ^:private quoted-token-types
+  "The token types of a string literal or a quoted name."
+  #{"STRING" "NATIONAL_STRING" "BYTE_STRING" "RAW_STRING" "HEREDOC_STRING" "UNICODE_STRING" "HEX_STRING" "BIT_STRING"
+    "IDENTIFIER"})
+
+(defn- quoted-spans
+  "`[start end]` of each string literal and quoted name that sqlglot reads in `sql`, in order, `end` exclusive. Empty
+  when `sql` does not tokenize. Port of `_quoted_spans`."
+  [^String sql dialect]
+  (try
+    (into []
+          ;; After a command word such as SHOW or EXECUTE, sqlglot gives the rest of the statement as one STRING token
+          ;; whose text is that SQL as written. Only a token that is longer in `sql` than its text, by its quotes, is
+          ;; quoted text.
+          (keep (fn [[token-type ^String text start end]]
+                  (when (and (quoted-token-types token-type)
+                             (>= (- (long end) (long start)) (+ (count text) 2)))
+                    [start end])))
+          (ast/tokenize sql dialect))
+    (catch Exception _
+      [])))
+
+(defn- outside?
+  "Whether `pattern` matches in `sql` somewhere not wholly inside one of `spans`, which are in order.
+  Port of `_outside`."
+  [pattern ^String sql spans]
+  (let [m (re-matcher pattern sql)
+        n (count spans)]
+    (loop [i 0]
+      (if-not (.find m)
+        false
+        (let [i (long (loop [i i]
+                        (if (and (< i n) (< (long (second (nth spans i))) (.end m)))
+                          (recur (inc i))
+                          i)))]
+          (if (or (= i n) (< (.start m) (long (first (nth spans i)))))
+            true
+            (recur i)))))))
+
+(def ^:private comment-forms
+  "`[name pattern mysql-family-only?]` of each comment form, in the order [[ambiguous-comment]] reports them."
+  [["lone-carriage-return" #"\r(?!\n)" false]
+   ["executable-comment" #"/\*M?!" true]
+   ;; MySQL reads `--` as a comment only before ASCII whitespace or a control character, so the characters are spelled
+   ;; out rather than left to `\s`.
+   ["bare-dash-comment" #"--(?![ \t\n\r\f\x0B]|\z)" true]])
+
 (defn ambiguous-comment
   "The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text is a
-  comment to one and SQL to the other, else nil.
-
-  `\"lone-carriage-return\"`, in every dialect: a carriage return with no newline after it. sqlglot ends a `--` or `#`
-  comment at one, and MySQL does not.
-
-  In the MySQL family, `\"executable-comment\"`: `/*!` or `/*M!`, which opens a comment whose body the server runs;
-  and `\"bare-dash-comment\"`: `--` before anything but whitespace or the end of `sql`, which the server does not read
-  as the start of a comment.
-
-  The forms are looked for in the raw text, string literals included: MySQL's `NO_BACKSLASH_ESCAPES` mode ends a
-  literal where sqlglot does not. Port of `_ambiguous_comment`."
-  [dialect ^String sql]
-  (cond
-    (re-find #"\r(?!\n)" sql)
-    "lone-carriage-return"
-
-    (contains? mysql-family-dialects dialect)
-    (cond
-      (or (str/includes? sql "/*!") (str/includes? sql "/*M!")) "executable-comment"
-      ;; MySQL reads `--` as a comment only before ASCII whitespace or a control character, so the characters are
-      ;; spelled out rather than left to `\s`.
-      (re-find #"--(?![ \t\n\r\f\x0B]|\z)" sql)             "bare-dash-comment")))
+  comment to one and SQL to the other, else nil: `\"lone-carriage-return\"` in every dialect (a carriage return with no
+  newline after it), and in the MySQL family `\"executable-comment\"` (`/*!` or `/*M!`) and `\"bare-dash-comment\"`
+  (`--` before anything but whitespace or the end of `sql`). A form inside a string literal or a quoted name counts
+  only when `in-quotes?`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
+  `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does not.
+  Port of `_ambiguous_comment`."
+  ([dialect sql]
+   (ambiguous-comment dialect sql false))
+  ([dialect ^String sql in-quotes?]
+   (let [mysql-family? (contains? mysql-family-dialects dialect)]
+     (when-let [forms (seq (filter (fn [[_form pattern mysql-family-only?]]
+                                     (and (or mysql-family? (not mysql-family-only?))
+                                          (re-find pattern sql)))
+                                   comment-forms))]
+       (let [spans (if in-quotes? [] (quoted-spans sql dialect))]
+         (some (fn [[form pattern]]
+                 (when (outside? pattern sql spans)
+                   form))
+               forms))))))
 
 (defn- hidden-sql
   "`[reason detail]` when `sql` holds text its database would run and sqlglot would not parse as a statement of its
   own, else nil.
 
-  A comment form of [[ambiguous-comment]] is refused, with the form's name as the reason.
+  A comment form of [[ambiguous-comment]] is refused, with the form's name as the reason, inside a string literal or a
+  quoted name too.
 
   In the MySQL family, a backslash before a quote is refused, in the raw text: MySQL's `NO_BACKSLASH_ESCAPES` mode
   ends a literal where sqlglot does not. A `U&\"...\"` identifier is refused in every dialect, since Postgres reads
@@ -282,7 +327,7 @@
   The T-SQL statement words are looked for only when `select?` says the statement is a SELECT, since a write statement
   starts with one. Port of `_hidden_sql`."
   [sql dialect select?]
-  (or (when-let [comment-form (ambiguous-comment dialect sql)]
+  (or (when-let [comment-form (ambiguous-comment dialect sql true)]
         [comment-form nil])
       (when (re-find #"(?<![\w\$])[uU]&\"" sql)
         ["unicode-identifier" nil])

@@ -18,7 +18,9 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -214,7 +216,7 @@
                                              " SET " people-name ".name = ? WHERE products.id = ?"))
                             ["refunded" 5] inputs
                             [(reading {:type :empty :name "nobody is refunded" :sql "SELECT * FROM %s WHERE name = 'refunded'"})]))))
-      (mt/test-driver :postgres
+      (when (= :postgres driver/*driver*)
         (testing "a parenthesized join in the USING of a DELETE"
           (is (=? {:status :passed}
                   (run-write! (str "DELETE FROM " people " USING (" orders " JOIN " products
@@ -238,13 +240,13 @@
       (testing "a write statement with a carriage return and no line feed after it is refused as the query under test"
         (is (=? {:error-type ::data-testing.errors/ambiguous-comment
                  :form       "lone-carriage-return"
-                 :message    #"The SQL of the query under test holds a carriage return .*"}
+                 :message    #"The SQL of the query under test holds a carriage return .* which tables the SQL names\. .*"}
                 (refused (str "UPDATE " people "\rSET name = ? WHERE id = ?") (reading refunded-only-1)))))
       (testing "so is an expectation of a test whose subject writes, which the refusal names"
         (is (=? {:error-type  ::data-testing.errors/ambiguous-comment
                  :form        "lone-carriage-return"
                  :expectation "only person 1 is refunded"
-                 :message     #"The SQL of expectation \"only person 1 is refunded\" holds a carriage return .*"}
+                 :message     #"The SQL of expectation \"only person 1 is refunded\" holds a carriage return .* which tables the SQL names\. .*"}
                 (refused (refund-1) (update (reading refunded-only-1) :sql str/replace " WHERE " "\rWHERE ")))))
       (mt/test-driver :mysql
         ;; The orders table has no input. A write that reads it reads the real one, and the SQL that names it is a
@@ -255,13 +257,46 @@
         (testing "the body of a `/*! ... */` comment, which MySQL runs"
           (is (=? {:error-type ::data-testing.errors/ambiguous-comment
                    :form       "executable-comment"
-                   :message    #"The SQL of the query under test holds a comment that opens with .*"}
+                   :message    #"The SQL of the query under test holds a comment that opens with .* which tables the SQL names\. .*"}
                   (refused (str (refund-1) " /*! OR id IN (SELECT user_id FROM orders) */") (reading refunded-only-1)))))
         (testing "text after `--` with no space, which MySQL runs"
           (is (=? {:error-type ::data-testing.errors/ambiguous-comment
                    :form       "bare-dash-comment"
-                   :message    #"The SQL of the query under test holds `--` with no space after it.*"}
+                   :message    #"The SQL of the query under test holds `--` with no space after it.* which tables the SQL names\. .*"}
                   (refused (str (refund-1) " --1 + (SELECT max(user_id) FROM orders)\n") (reading refunded-only-1)))))))))
+
+(deftest write-with-a-comment-form-inside-a-string-literal-runs-test
+  (mt/test-drivers (drivers-that-write)
+    (let [people (data-testing.test-util/qualified :people)
+          ;; A test of the UPDATE that names person 1 `literal`, a string literal as SQL. Its first expectation reads
+          ;; the new name, and its second finds the changed row, so the run fails only if the write ran.
+          run!   (fn [literal]
+                   (try
+                     (run-write! (str "UPDATE " people " SET name = " literal " WHERE id = ?") [1] [(people-rows)]
+                                 [{:type :empty
+                                   :name "person 1 has the new name"
+                                   :sql  (str "SELECT * FROM " people " WHERE (id = 1 AND name <> " literal ")"
+                                              " OR (id = 2 AND name <> 'paid') OR id NOT IN (1, 2)")}
+                                  {:type :empty
+                                   :name "person 1 keeps the old name"
+                                   :sql  (str "SELECT * FROM " people " WHERE id = 1 AND name <> 'paid'")}])
+                     (catch ExceptionInfo e
+                       (select-keys (ex-data e) [:error-type :form]))))
+          ran    {:status       :failed
+                  :expectations [{:name "person 1 has the new name" :status :passed}
+                                 {:name "person 1 keeps the old name" :status :failed}]}]
+      (testing "a write statement with a carriage return and no line feed after it inside a string literal runs"
+        (is (=? ran (run! "'a\rb'"))))
+      (when (= :mysql driver/*driver*)
+        (testing "on MySQL, a write statement with `--` or `/*!` inside a string literal runs"
+          (doseq [literal ["'--'" "'x--y'" "'/*! z */'" "'it\\'s --1'" "\"--\""]]
+            (testing literal
+              (is (=? ran (run! literal))))))
+        (testing "control: on MySQL, `--` with no space after it is refused after a string literal that holds an escaped quote"
+          (is (=? {:error-type ::data-testing.errors/ambiguous-comment :form "bare-dash-comment"}
+                  (run! "'it\\'s' --1 + (SELECT max(user_id) FROM orders)\n")))
+          (is (=? {:error-type ::data-testing.errors/ambiguous-comment :form "executable-comment"}
+                  (run! "'it''s' /*! , id = (SELECT max(user_id) FROM orders) */"))))))))
 
 (deftest expectation-of-a-writing-test-reads-only-the-tables-the-test-stands-in-for-test
   (mt/test-drivers (drivers-that-write)

@@ -39,8 +39,8 @@
   (ambiguous-comment [parser dialect sql]
     "The name of a comment form in the SQL that sqlglot and the dialect's database read differently, so that text is
     a comment to one and SQL to the other, as a string, or nil when the SQL holds none: `\"lone-carriage-return\"` in
-    every dialect, and `\"executable-comment\"` and `\"bare-dash-comment\"` in the MySQL family. The forms are looked
-    for in the raw text, string literals included.")
+    every dialect, and `\"executable-comment\"` and `\"bare-dash-comment\"` in the MySQL family. A form inside a
+    string literal or a quoted name does not count.")
   (single-stmt-of-type [parser dialect sql stmt-type check-rebuild?]
     "Whether the SQL is a single statement of `stmt-type`, as a keywordized map that includes the SQL
     reconstructed from the parsed AST. With `check-rebuild?`, a boolean, the reconstruction of a statement of the
