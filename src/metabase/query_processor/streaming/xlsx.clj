@@ -448,9 +448,19 @@
          (catch Exception _
            value))))
 
+(defn- local-temporal
+  "Drop the offset of a temporal value, keeping its wall-clock time in the zone format-rows wrote it in."
+  [t]
+  (condp instance? t
+    OffsetDateTime (.toLocalDateTime ^OffsetDateTime t)
+    ZonedDateTime  (.toLocalDateTime ^ZonedDateTime t)
+    OffsetTime     (.toLocalTime ^OffsetTime t)
+    t))
+
 (defn- maybe-parse-temporal-value
   "The format-rows qp middleware formats rows into strings, which circumvents the formatting done in this namespace.
-  To gain the formatting back, we parse the temporal strings back into their java.time objects.
+  To gain the formatting back, we parse the temporal strings back into their java.time objects, keeping the wall-clock
+  time of the zone format-rows chose, which is the converted timezone of a `convert-timezone` column.
 
   TODO: find a way to avoid this java.time -> string -> java.time conversion by making sure the format-rows middleware
         works effectively with the streaming-results-writer implementations for CSV, JSON, and XLSX.
@@ -459,7 +469,7 @@
   [value col]
   (when (and (isa? (or (:base_type col) (:effective_type col)) :type/Temporal)
              (string? value))
-    (try (u.date/parse value)
+    (try (local-temporal (u.date/parse value))
          ;; Fallback to plain string value if it couldn't be parsed
          (catch Exception _
            value))))
