@@ -662,25 +662,36 @@
 ;; An older export says that a cruft Table is hidden only through its `visibility_type`.
 (defn- loaded-entities
   "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
-  `visibility_type`."
+  `visibility_type`, and without the NULL `data_layer` an export from 58 to 61 can state, which [[before-load]] reads.
+  An import gives a missing `data_layer` nil too, and the Table's schema refuses one."
   [entities]
-  (mapv (fn [{:keys [visibility_type] :as entity}]
+  (mapv (fn [{:keys [visibility_type data_layer] :as entity}]
           (cond-> (dissoc entity :visibility_type)
+            (nil? data_layer)       (dissoc :data_layer)
             (some? visibility_type) (assoc :data_layer "hidden")))
         entities))
 
 (defn- before-load
-  "The Table load `items` with the nil `data_layer` of an export from before `data_layer` replaced.
-  Such an export shows the Table: a hidden local Table loads as internal, and any other keeps its own `data_layer`."
+  "The Table load `items` with the nil `data_layer` of an export from before `data_layer` read against the local Table.
+  Such an export shows the Table: a hidden local Table loads as internal unless its settings say a user hid it, and any
+  other keeps its own `data_layer`."
   [items]
-  ;; A new Table drops the nil, and the column's default applies.
-  (mapv (fn [{:keys [row local] :as item}]
-          (if (and (contains? row :data_layer) (nil? (:data_layer row)))
-            (assoc item :row (if (= :hidden (:data_layer local))
-                               (assoc row :data_layer :internal)
-                               (m/assoc-some (dissoc row :data_layer) :data_layer (:data_layer local))))
-            item))
-        items))
+  ;; A new Table has no local row, so its nil is left out on insert and the column's default applies.
+  (let [unset?      (fn [{:keys [row]}] (and (contains? row :data_layer) (nil? (:data_layer row))))
+        hidden-ids  (into #{}
+                          (comp (filter unset?) (map :local) (filter #(= :hidden (:data_layer %))) (map :id))
+                          items)
+        user-hidden (into #{}
+                          (comp (filter :data_layer_set) (map :table_id))
+                          (when (seq hidden-ids)
+                            (warehouse-schema.db/table-user-settings-for-tables hidden-ids)))]
+    (mapv (fn [{:keys [local] :as item}]
+            (cond-> item
+              (unset? item)
+              (assoc-in [:row :data_layer] (if (and (hidden-ids (:id local)) (not (user-hidden (:id local))))
+                                             :internal
+                                             (:data_layer local)))))
+          items)))
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table

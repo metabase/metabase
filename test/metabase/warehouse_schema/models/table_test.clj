@@ -787,14 +787,16 @@
         (is (= :hidden (layer)))))))
 
 (deftest table-serdes-import-decision-table-test
-  ;; Each row: the newest major release that writes the shape (57 has no data_layer, 65 still has visibility_type),
-  ;; the entity's visibility columns over the export (an entity without `:data_layer` leaves it out), the local
-  ;; data_layer, and the data_layer the import leaves.
+  ;; Each row: the newest major release that writes the shape (57 has no data_layer, 61 can state a NULL one, 65
+  ;; still has visibility_type), the entity's visibility columns over the export (an entity without `:data_layer`
+  ;; leaves it out), the local data_layer, and the data_layer the import leaves.
   (doseq [[release columns local expected]
           [["current"                  {:data_layer "final"}                              :hidden   :final]
            ["65, cruft over hidden"    {:data_layer "internal", :visibility_type "cruft"} :hidden   :hidden]
            ["65, cruft over un-hidden" {:data_layer "internal", :visibility_type "cruft"} :internal :hidden]
            ["65, null visibility_type" {:data_layer "internal", :visibility_type nil}     :internal :internal]
+           ["61, null data_layer"      {:data_layer nil}                                  :final    :final]
+           ["61, null over hidden"     {:data_layer nil}                                  :hidden   :internal]
            ["57, over final"           {}                                                 :final    :final]
            ["57, over hidden"          {}                                                 :hidden   :internal]
            ["57, hidden"               {:visibility_type "hidden"}                        :final    :hidden]]]
@@ -804,6 +806,13 @@
         (let [exported (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
           (serialization/load :model/Table [(merge (dissoc exported :data_layer) columns)])
           (is (= expected (t2/select-one-fn :data_layer :model/Table :id table-id)))))))
+  (testing "57, over a Table whose settings say a user hid it, keeps it hidden"
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table    {table-id :id} {:db_id db-id}]
+      (table-user-settings/create-table-user-settings! [{:table_id table-id, :data_layer :hidden}])
+      (let [exported (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
+        (serialization/load :model/Table [(dissoc exported :data_layer)])
+        (is (= :hidden (t2/select-one-fn :data_layer :model/Table :id table-id))))))
   (testing "57, a new Table loads as internal"
     (mt/with-temp [:model/Database {db-id :id} {}
                    :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
