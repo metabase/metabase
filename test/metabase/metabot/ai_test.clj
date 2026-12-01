@@ -11,6 +11,7 @@
    [metabase.metabot.test-util :as mut]
    [metabase.metabot.usage :as usage]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]))
 
@@ -404,9 +405,13 @@
                [[:map [:code [:re #"^[A-Z]+$"]]] {:code "AB"}     {:code "AB"}]
                [[:map [:v [:or :string :int]]]   {:v "a"}         {:v "a"}]
                [[:map [:v [:= "x"]]]             {:v "x"}         {:v "x"}]
-               [[:map [:v [:and :int [:> 0]]]]   {:v 3}           {:v 3}]]]
+               [[:map [:v [:and :int [:> 0]]]]   {:v 3}           {:v 3}]
+               [[:map [:filter/column :string]]  {"filter/column" "a"} {:filter/column "a"}]]]
         (testing (pr-str schema)
           (is (mr/validate ::self.core/json-schema-node (#'metabot.ai/response-json-schema schema)))
+          (testing "every required name is a property name"
+            (let [{:keys [properties required]} (#'metabot.ai/response-json-schema schema)]
+              (is (every? (set (map u/qualified-name (keys properties))) required))))
           (mut/with-fake-llm! [_ answer]
             (is (= expected
                    (metabot.ai/call-llm! :filters/ask-ai (opts :response {:schema schema, :max-tokens 50}))))))))))

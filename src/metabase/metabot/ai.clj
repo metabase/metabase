@@ -319,7 +319,7 @@
 
 (defn- response-json-schema
   "The JSON Schema the provider gets for the Malli `schema`, as agent tools convert theirs.
-  Its `:required` names are strings, as the text fallback of the structured call reads them, a `:re` pattern is its
+  Its `:required` names are strings, with their namespace as the property names have it, a `:re` pattern is its
   source string, and a keyword in `:const` or `:enum` is its name, which the answer decoder turns back into the
   keyword."
   [schema]
@@ -330,7 +330,7 @@
 
                      (map? node)
                      (cond-> node
-                       (sequential? (:required node)) (update :required #(mapv name %))
+                       (sequential? (:required node)) (update :required (partial mapv u/qualified-name))
                        (keyword? (:const node))       (update :const keyword?->name)
                        (sequential? (:enum node))     (update :enum (partial mapv keyword?->name)))
 
