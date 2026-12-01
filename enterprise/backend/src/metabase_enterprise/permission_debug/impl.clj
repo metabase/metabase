@@ -183,6 +183,15 @@
                                     (str db-name "." schema "." table-name)
                                     (str db-name "." table-name)))))
 
+(defn- preprocessed-or-saved-query
+  "The preprocessed query of `card` without anyone's policies, or the query as saved when it can't be prepared, as with
+  a SQL parameter that needs a value."
+  [{query :dataset_query}]
+  (try
+    (qp.preprocess/preprocess query)
+    (catch clojure.lang.ExceptionInfo _
+      query)))
+
 (defn- expanded-query
   "`{:query :as-person?}`: the preprocessed query of `card`, as the User with `user-id`, so that row and column security
   has rewritten it and the Tables its policies join in are part of it. When it can't be prepared for them, as with an
@@ -193,7 +202,7 @@
                    (qp.preprocess/preprocess (:dataset_query card)))
      :as-person? true}
     (catch clojure.lang.ExceptionInfo _
-      {:query      (qp.preprocess/preprocess (:dataset_query card))
+      {:query      (preprocessed-or-saved-query card)
        :as-person? false})))
 
 (defn- native-query?
@@ -210,7 +219,7 @@
   (let [{:keys [query as-person?]} (expanded-query user-id card)
         native?   (native-query? query)
         ;; preprocessed as the admin who asks, so none of the person's policies is part of it
-        own-query (when native? (qp.preprocess/preprocess (:dataset_query card)))
+        own-query (when native? (preprocessed-or-saved-query card))
         sql?      (and native? (native-query? own-query))]
     {:card              card
      :query             query
