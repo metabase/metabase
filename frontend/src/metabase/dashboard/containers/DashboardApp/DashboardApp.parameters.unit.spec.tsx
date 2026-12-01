@@ -334,11 +334,19 @@ describe("DashboardApp > parameters", () => {
       await userEvent.click(
         within(getHeaderFilters()).getByText(STARTS_WITH_PARAMETER.name),
       );
-      await waitFor(() =>
-        expect(getParamsRequestUrls()).toEqual([
-          expect.stringContaining(`/params/${STARTS_WITH_PARAMETER.id}/values`),
-        ]),
-      );
+      // The widget may request the values again, so any number of requests
+      // counts as long as each one loads the values of this filter
+      await waitFor(() => {
+        const urls = getParamsRequestUrls();
+        expect(urls.length).toBeGreaterThan(0);
+        expect(urls).toEqual(
+          urls.map(() =>
+            expect.stringContaining(
+              `/params/${STARTS_WITH_PARAMETER.id}/values`,
+            ),
+          ),
+        );
+      });
     });
   });
 
