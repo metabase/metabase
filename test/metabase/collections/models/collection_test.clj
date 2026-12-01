@@ -2542,6 +2542,13 @@
                 [child] (collection/create-collections! [{:name "Child" :location (collection/children-location root)}])]
             (is (true? (:is_remote_synced root)))
             (is (true? (:is_remote_synced child)))))
+        (testing "shared tenant root collection is synced"
+          (mt/with-additional-premium-features #{:tenants}
+            (mt/with-temporary-setting-values [use-tenants true]
+              (let [[shared] (collection/create-collections! [{:name      "Shared"
+                                                               :location  "/"
+                                                               :namespace collection/shared-tenant-ns}])]
+                (is (true? (:is_remote_synced shared)))))))
         (testing "root collection in another namespace keeps its default"
           (let [[snippets] (collection/create-collections! [{:name "Snippets" :location "/" :namespace "snippets"}])]
             (is (false? (:is_remote_synced snippets)))))

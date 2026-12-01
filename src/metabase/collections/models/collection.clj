@@ -1736,17 +1736,18 @@
   (some->> location location-path->parent-id (get ancestors)))
 
 (defn- worktree-root?
-  "Whether `row`, a new Collection with no `parent`, is at the root of the default namespace in a remote sync worktree
-  other than the default one."
+  "Whether `row`, a new Collection with no `parent`, is at the root of the default or shared tenant namespace in a
+  remote sync worktree other than the default one."
   [row parent]
   (and (nil? parent)
-       (nil? (:namespace row))
+       (contains? #{nil (name shared-tenant-ns)} (some-> (:namespace row) name))
        (mdb/non-default-worktree?)))
 
 (defn- inherited-columns
   "The `namespace`, `type` and `is_remote_synced` columns `row` gets where it leaves them unset: the first two from
   its `parent`, `type` only when `parent` is a section of the library, and `is_remote_synced` from its `parent`, or
-  true for a root Collection in a remote sync worktree other than the default one."
+  true for a root Collection of the default or shared tenant namespace in a remote sync worktree other than the
+  default one."
   [row parent]
   (cond-> {}
     (and parent (nil? (:namespace row)) (:namespace parent))
