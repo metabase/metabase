@@ -9,6 +9,9 @@
   | `:card/read` | get a card model via API | card | perms/collection-access |
   | `:card/query` | run the query associated with the card | card → tables used in query | perms/view-data perms/collection-access |
   | `:card/download-data` | download data from the card query | card → tables used in query | perms/download-results perms/collection-access |
+  | `:dashboard/read` | get a dashboard via API | dashboard | perms/collection-access |
+  | `:dashboard/query` | see the results of a dashboard's cards | dashboard → each card as `:card/query` | perms/view-data perms/collection-access |
+  | `:collection/read` | get a collection via API | collection | perms/collection-access |
 
   An answer carries the reasons per group (see [[metabase-enterprise.permission-debug.reasons]]), none for an admin and
   none for an item that doesn't exist. It says what is set, not whether a query will work.
@@ -42,14 +45,16 @@
                         [:routes         {:optional true} [:sequential :map]]
                         [:download       {:optional true} :map]]
              ::perm-debug-info [:map {:closed true}
-                                [:model-type  [:enum "card" "invalid"]]
+                                [:model-type  [:enum "card" "dashboard" "collection" "invalid"]]
                                 [:model-id    :string]
                                 [:decision    [:enum "allow" "denied" "limited" "undecided"]]
                                 [:reasons     [:ref ::reasons]]
                                 [:segment     [:set [:enum "sandboxed" "impersonated" "routed"]]]
                                 [:message     [:sequential :string]]
                                 [:data        [:map {:closed true}
-                                               [:blocked-tables           {:optional true} [:map-of :string [:set :string]]]
+                                               [:cards-total             {:optional true} :int]
+                                               [:cards-blocked           {:optional true} :int]
+                                               [:blocked-tables          {:optional true} [:map-of :string [:set :string]]]
                                                [:download-limited-tables  {:optional true} [:map-of :string [:set :string]]]
                                                [:download-no-tables       {:optional true} [:map-of :string [:set :string]]]]]
                                 [:suggestions [:map-of ::group-id :string]]]}}
@@ -57,7 +62,7 @@
 
 (def ActionType
   "Type of the action in the debugger API to dispatch on"
-  [:enum :card/read :card/query :card/download-data])
+  [:enum :card/read :card/query :card/download-data :dashboard/read :dashboard/query :collection/read])
 
 (def DebuggerArguments
   "Arguments for the Debugger function. The model type being operated on is inferred by the requested action type"
@@ -160,20 +165,47 @@
   [user-id collection-id]
   {:collection (permission-debug.reasons/collection-reasons user-id collection-id)})
 
+(defn- read-answer
+  "The answer to whether the User can read the `model-type` with `model-id`, with its `reasons` and `message`."
+  [model-type model-id can-read? reasons message]
+  {:decision    (if can-read? "allow" "denied")
+   :model-type  model-type
+   :model-id    (str model-id)
+   :reasons     reasons
+   :segment     #{}
+   :message     [message]
+   :data        {}
+   :suggestions {}})
+
 (mu/defmethod debug-permissions :card/read :- DebuggerSchema
   [{:keys [user-id model-id] :as _debug-info} :- DebuggerArguments]
   (let [card      (permission-debug.db/card model-id)
         can-read? (user-can-read? user-id card)]
-    {:decision    (if can-read? "allow" "denied")
-     :model-type  "card"
-     :model-id    (str model-id)
-     :reasons     (if card (collection-id-reasons user-id (:collection_id card)) {})
-     :segment     #{}
-     :message     [(if can-read?
-                     (tru "User has permission to read this card")
-                     (tru "User does not have permission to read this card"))]
-     :data        {}
-     :suggestions {}}))
+    (read-answer "card" model-id can-read?
+                 (if card (collection-id-reasons user-id (:collection_id card)) {})
+                 (if can-read?
+                   (tru "User has permission to read this card")
+                   (tru "User does not have permission to read this card")))))
+
+(mu/defmethod debug-permissions :dashboard/read :- DebuggerSchema
+  [{:keys [user-id model-id] :as _debug-info} :- DebuggerArguments]
+  (let [dashboard (permission-debug.db/dashboard model-id)
+        can-read? (user-can-read? user-id dashboard)]
+    (read-answer "dashboard" model-id can-read?
+                 (if dashboard (collection-id-reasons user-id (:collection_id dashboard)) {})
+                 (if can-read?
+                   (tru "User has permission to read this dashboard")
+                   (tru "User does not have permission to read this dashboard")))))
+
+(mu/defmethod debug-permissions :collection/read :- DebuggerSchema
+  [{:keys [user-id model-id] :as _debug-info} :- DebuggerArguments]
+  (let [collection (permission-debug.db/collection model-id)
+        can-read?  (user-can-read? user-id collection)]
+    (read-answer "collection" model-id can-read?
+                 (if collection (collection-id-reasons user-id model-id) {})
+                 (if can-read?
+                   (tru "User has permission to read this collection")
+                   (tru "User does not have permission to read this collection")))))
 
 (defn- format-blocked
   "Formats a map of [:db_name :schema :table_name] -> #{:group_name} into a translatable string like:
@@ -301,21 +333,34 @@
         (every? (set (permission-debug.db/active-table-ids-of-database database-id))
                 table-ids))))
 
+(defn- run-check
+  "What's set about running `card` as the User with `user-id`: `{:tables :blocked-by-group :decision}`, with `:tables`
+  as [[card-tables]] returns them."
+  [user-id card]
+  (let [tables           (card-tables user-id card)
+        blocked-by-group (check-table-permissions user-id tables
+                                                  {:perms/view-data :blocked}
+                                                  {:perms/view-data :legacy-no-self-service})]
+    {:tables           tables
+     :blocked-by-group blocked-by-group
+     :decision         (cond
+                         (not (decidable? tables)) "undecided"
+                         (seq blocked-by-group)    "denied"
+                         :else                     "allow")}))
+
+(defn- run-reasons
+  "The reasons for running the queries of `cards-tables`, as [[card-tables]] returns them: one entry per Table any of
+  them reads, and the SQL cards."
+  [user-id cards-tables]
+  (assoc (permission-debug.reasons/table-reasons user-id (into #{} (mapcat reason-table-ids) cards-tables))
+         :sql-cards (sql-cards cards-tables)))
+
 (mu/defmethod debug-permissions :card/query :- DebuggerSchema
   [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
   (merge-permission-check
    (debug-permissions (assoc debug-info :action-type :card/read))
-   (let [card             (permission-debug.db/card model-id)
-         tables           (card-tables user-id card)
-         blocked-by-group (check-table-permissions user-id tables
-                                                   {:perms/view-data :blocked}
-                                                   {:perms/view-data :legacy-no-self-service})
-         reasons          (assoc (permission-debug.reasons/table-reasons user-id (reason-table-ids tables))
-                                 :sql-cards (sql-cards [tables]))
-         decision         (cond
-                            (not (decidable? tables)) "undecided"
-                            (seq blocked-by-group)    "denied"
-                            :else                     "allow")]
+   (let [{:keys [tables blocked-by-group decision]} (run-check user-id (permission-debug.db/card model-id))
+         reasons                                    (run-reasons user-id [tables])]
      {:decision    decision
       :segment     (segments tables reasons)
       :model-type  "card"
@@ -327,6 +372,39 @@
                       "allow"     (tru "User has permission to query this card"))]
       :data        (cond-> {}
                      (not-empty blocked-by-group) (assoc :blocked-tables (format-blocked blocked-by-group)))
+      :suggestions {}})))
+
+(defn- dashboard-card-check
+  "[[run-check]] for a `card` on a Dashboard. Running it there read-checks the card too, so one the User can't read is
+  denied, as its own `:card/query` answer says."
+  [user-id card]
+  (cond-> (run-check user-id card)
+    (not (user-can-read? user-id card)) (assoc :decision "denied")))
+
+(mu/defmethod debug-permissions :dashboard/query :- DebuggerSchema
+  [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
+  (merge-permission-check
+   (debug-permissions (assoc debug-info :action-type :dashboard/read))
+   (let [checks        (mapv #(dashboard-card-check user-id %) (permission-debug.db/dashboard-cards model-id))
+         cards-tables  (map :tables checks)
+         reasons       (run-reasons user-id cards-tables)
+         decisions     (frequencies (map :decision checks))
+         blocked-cards (get decisions "denied" 0)
+         ;; no yes or no for the Dashboard while one of its cards has none
+         decision      (cond
+                         (decisions "undecided") "undecided"
+                         (pos? blocked-cards)    "denied"
+                         :else                   "allow")]
+     {:decision    decision
+      :segment     (segments {:sandboxed? (some :sandboxed? cards-tables)} reasons)
+      :model-type  "dashboard"
+      :model-id    (str model-id)
+      :reasons     reasons
+      :message     [(case decision
+                      "undecided" (tru "Whether the user can query this dashboard''s cards can''t be decided yet")
+                      "denied"    (tru "User does not have permission to query every card on this dashboard")
+                      "allow"     (tru "User has permission to query this dashboard''s cards"))]
+      :data        {:cards-total (count checks) :cards-blocked blocked-cards}
       :suggestions {}})))
 
 (defn- download-reason

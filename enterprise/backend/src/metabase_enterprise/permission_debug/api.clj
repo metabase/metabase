@@ -34,6 +34,8 @@
   - Check if user can read a card: `GET /api/ee/permission_debug?user_id=123&model_id=456&action_type=card/read`
   - Check if user can query a card: `GET /api/ee/permission_debug?user_id=123&model_id=456&action_type=card/query`
   - Check if user can download data: `GET /api/ee/permission_debug?user_id=123&model_id=456&action_type=card/download-data`
+  - Dashboards and collections: `action_type=dashboard/read`, `dashboard/query` (its `data` counts the cards and the
+    blocked ones) or `collection/read`
 
   Example responses:
   - Allowed access:
