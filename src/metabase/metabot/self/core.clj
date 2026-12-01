@@ -9,6 +9,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.llm.settings :as llm]
+   [metabase.metabot.call-records :as call-records]
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
@@ -26,6 +27,7 @@
    [metabase.util.performance :as perf])
   (:import
    (java.io BufferedReader Closeable FilterInputStream InputStream IOException)
+   (java.time OffsetDateTime)
    (java.util.concurrent CompletableFuture Executor Executors ThreadPoolExecutor)
    (java.util.function BiFunction Supplier)))
 
@@ -109,8 +111,9 @@
    [:output            :string]
    [:structured-output {:optional true} [:maybe ::schema.v2/tool-io]]
    [:data-parts        {:optional true} [:sequential DataPart]]
+   [:non-terminal?     {:optional true} :boolean]
    [:error             {:optional true} [:map {:closed true}
-                                         [:class        [:enum :validation :recoverable :unrecoverable]]
+                                         [:class        ::tools.error/error-class]
                                          [:code         :keyword]
                                          [:user-message {:optional true} :string]]]])
 
@@ -133,8 +136,7 @@
 
   `{:query {\"stages\" []}}` passes. `{\"query\" {\"stages\" []}}` and `{:query {:stages []}}` do not: the argument
   names are keywords, and the values are `::decoded-json`, with string keys."
-  [:map-of {::mr/deliberately-open true, :description "tool call arguments"}
-   :keyword ::decoded-json])
+  [:map-of :keyword ::decoded-json])
 
 (def ^:private AISDKPart
   "One element of the `:input` sequence passed to a provider adapter: an AISDK part keyed by
@@ -225,8 +227,7 @@
 (def ^:private JSONSchemaProperties
   "The `:properties` of a JSON Schema node, keyed by the field names the caller's structured-output schema declares:
   string keys off the wire, keyword keys when built in Clojure."
-  [:map-of {::mr/deliberately-open true, :description "JSON Schema properties"}
-   [:or :string :keyword] JSONSchemaLeaf])
+  [:map-of [:or :string :keyword] JSONSchemaLeaf])
 
 (def ^:private JSONSchemaNode
   "A JSON Schema node, sent verbatim to an LLM provider as the structured-output schema.
@@ -503,6 +504,15 @@
                args)
     args))
 
+(defn error-chunk
+  "The AI SDK `:error` chunk for `error-text`, with the provider's `error` object when it sent one.
+
+  The object keeps fields that the text loses, such as OpenRouter's `metadata.error_type` or an error code, so that
+  Metabot can classify the failure. Its `:message` is `error-text`."
+  [error error-text]
+  (cond-> {:type :error :errorText error-text}
+    (map? error) (assoc :error (assoc error :message error-text))))
+
 (defn- aisdk-chunks->part [[chunk :as chunks]]
   (case (:type chunk)
     :start                 {:type :start
@@ -511,8 +521,8 @@
     ;; Provider adapters emit AI SDK v5 error chunks (`{:type :error :errorText "..."}`). The rest of the
     ;; pipeline — `format-error-line` and `metabot.persistence`'s turn finalize — keys off an internal
     ;; `{:error {:message ...}}` part instead, so translate here. Internally-generated error parts (usage
-    ;; limits, agent-loop exceptions) and the error chunks of Claude and Chat Completions, which keep the
-    ;; provider's own error object, already carry an `:error` map; pass those through unchanged.
+    ;; limits, agent-loop exceptions) and the error chunks that keep the provider's own error object (Claude's, and
+    ;; [[error-chunk]]'s), already carry an `:error` map; pass those through unchanged.
     :error                 (if (:error chunk)
                              chunk
                              {:type :error :error {:message (:errorText chunk)}})
@@ -630,6 +640,32 @@
                                metadata (assoc :provider-metadata metadata))])
                           group))))
         parts))
+
+(def failed-tool-result-text
+  "The text of a failed tool call whose result text is missing, empty or only whitespace."
+  "Tool execution failed")
+
+(defn tool-result-text
+  "The text that a provider adapter sends to the model for the `:result` of a `:tool-output` part.
+
+  History replays the same text (see [[metabase.metabot.persistence/history]]), so the next turn's request starts
+  with the bytes that this turn sent. [[metabase.metabot.persistence/tool-part->llm-messages]] names the cases that
+  replay other text.
+
+  The text is the `str` of the `:output` of a map result, and the `str` of any other result. So a successful map
+  without `:output` gets `\"\"`. The other keys of a map, such as `:structured-output` and `:data-parts`, do not go
+  to the model. `ToolResult` requires a map with a string `:output`, but `mu/defn` checks its schemas only in dev and
+  test.
+
+  A failed call whose text is blank (empty or only whitespace) gets [[failed-tool-result-text]]. The model must read
+  that the call failed, and whitespace does not tell it that. Also, the Anthropic API rejects a failed result with
+  empty content: it answers HTTP 400 \"content cannot be empty if `is_error` is true\". It accepts whitespace-only
+  content. No Anthropic doc page states this rule; we observed it on the live API on 2026-11-24."
+  [result]
+  (let [text (str (if (map? result) (:output result) result))]
+    (if (and (str/blank? text) (:error result))
+      failed-tool-result-text
+      text)))
 
 (defn stamp-tool-titles-xf
   "Stamp a client-facing `:title` onto `:tool-input` parts via each tool's
@@ -814,7 +850,7 @@
     :tool-input       -> tool-input-available
     :tool-output      -> tool-output-available | tool-output-error
     :data             -> data-<data-type>
-    :error            -> [start + start-step]? error
+    :error            -> [start + start-step]? error (`:provider-failure` sets finish.messageMetadata.providerFailure)
     :usage            -> (accumulated; emitted as finish.message_metadata)
     :finish           -> (recorded — the completion arity emits the finish)
     completion        -> [text-end]? finish-step + finish + [DONE]"
@@ -823,6 +859,7 @@
    (fn [rf]
      (let [error?            (volatile! false)
            finish-error-code (volatile! nil)
+           provider-failure  (volatile! nil)
            finish-reason     (volatile! nil)
            loop-finish-reason (volatile! nil)
            started?          (volatile! false)
@@ -864,7 +901,8 @@
          ([] (rf))
          ([result]
           (let [metadata (merge (->message-metadata @usage-by-model @last-call context-window-tokens)
-                                (when @finish-error-code {:errorCode @finish-error-code}))
+                                (when @finish-error-code {:errorCode @finish-error-code})
+                                (when @provider-failure {:providerFailure @provider-failure}))
                 finish   (cond-> {:type         "finish"
                                   :finishReason (completion-finish-reason @finish-reason @error? @loop-finish-reason)}
                            (seq metadata) (assoc :messageMetadata metadata))]
@@ -953,6 +991,8 @@
                 (vreset! error? true)
                 (when-let [code (some-> (:error-code (:error part)) name)]
                   (vreset! finish-error-code code))
+                (when-let [kind (:provider-failure part)]
+                  (vreset! provider-failure (u/kebab->snake (name kind))))
                 (rf (ensure-started result) (format-error-line part)))
 
               :finish
@@ -1132,6 +1172,23 @@
           (mapv (assoc-ms (u/since-ms start-ms))
                 results))))))
 
+(defn- run-recorded-tool
+  "[[run-tool]], with the end of the call recorded on the MetabotToolCall with `record-id`: when the tool started,
+  and its last result. `run-tool` does not throw; if it does, the record ends with `error` and the exception goes on."
+  [record-id tool-call-id tool-name tools chunks]
+  (let [started-at (OffsetDateTime/now)]
+    (try
+      (u/prog1 (run-tool tool-call-id tool-name tools chunks)
+        (call-records/record-tool-call-end!
+         record-id
+         {:started-at started-at
+          :result     (:result (last (filter #(= :tool-output-available (:type %)) <>)))}))
+      (catch Throwable e
+        (call-records/record-tool-call-end!
+         record-id
+         {:started-at started-at :status "error" :error-class (.getSimpleName (class e))})
+        (throw e)))))
+
 (defn tool-executor-xf
   "Transducer that executes tool calls in parallel on virtual threads.
 
@@ -1144,9 +1201,12 @@
   - Once an :error chunk comes through, starts no more tools, the calls already waiting to start included, and drops
     the tool-input chunks after it
   - At completion, waits for all tools and appends their results in call order
+  - Records each call whose input is complete as one MetabotToolCall (see [[call-records]]): at its submit here, and
+    its end on the tool's thread. `record-opts` names what the records belong to: `:llm-call-id`, the record of the
+    LLM call attempt that made the calls, and `:message-id`, the assistant MetabotMessage of the turn.
 
   Tools can return: plain values, IReduceInit (reducible), or channels (legacy)."
-  [tools]
+  [tools & [record-opts]]
   (fn [rf]
     (let [active   (volatile! {}) ;; tool-call-id -> {:chunks [...]} or {:task derefable}
           errored? (volatile! false)
@@ -1179,9 +1239,17 @@
                (when-let [{:keys [chunks]} (get @active toolCallId)]
                  (let [runs-alone? (:runs-alone? (get tools toolName))
                        after       (if runs-alone? @started (some-> @alone list))
+                       record-id   (call-records/record-tool-call-submit!
+                                    (assoc record-opts
+                                           :tool-call-id toolCallId
+                                           :tool-name    toolName
+                                           :input        (delay (:arguments (into {} (aisdk-xf) chunks)))))
                        task        (submit-virtual after (bound-fn* #(if @errored?
-                                                                       []
-                                                                       (run-tool toolCallId toolName tools chunks))))]
+                                                                       (do (call-records/record-tool-call-end!
+                                                                            record-id {:status "skipped"})
+                                                                           [])
+                                                                       (run-recorded-tool record-id toolCallId toolName
+                                                                                          tools chunks))))]
                    (vswap! started conj task)
                    (when runs-alone?
                      (vreset! alone task))
@@ -1397,14 +1465,27 @@
   otherwise surface raw instead of in the provider-friendly error shape.
 
   Takes the reducible first so adapters can thread it straight off
-  [[sse-reducible]]/`capture-stream` with `->`."
+  [[sse-reducible]]/`capture-stream` with `->`.
+
+  An exception that `rf` throws comes from Metabot's own code downstream (the adapter's chunk translation, the agent
+  loop), so it is rethrown as it is, without the provider tag. The chunk translation counts as Metabot's code also
+  when it throws because the provider sent a stream that is wrong, such as an event with no type: nothing here can
+  tell that case from a fault in the translation."
   [reducible provider res->message]
   (reify clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (try
-        (reduce rf init reducible)
-        (catch Exception e
-          (rethrow-api-error! provider res->message e))))))
+      (let [downstream (volatile! nil)
+            guarded-rf (fn [acc x]
+                         (try
+                           (rf acc x)
+                           (catch Exception e
+                             (vreset! downstream e)
+                             (throw e))))]
+        (try
+          (reduce guarded-rf init reducible)
+          (catch Exception e
+            ;; A wrapper between here and the provider stream may have translated the exception, so check the record.
+            (throw (or @downstream (rethrow-api-error! provider res->message e)))))))))
 
 (defn missing-api-key-ex
   "Create a standardized missing-API-key exception for provider adapters."

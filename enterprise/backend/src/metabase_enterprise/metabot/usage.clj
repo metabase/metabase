@@ -7,6 +7,7 @@
    [metabase-enterprise.metabot.models.metabot-instance-limit :as instance-limit]
    [metabase-enterprise.metabot.settings :as metabot.settings]
    [metabase.api.common :as api]
+   [metabase.metabot.models.ai-usage-log :as ai-usage-log]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.log :as log])
   (:import
@@ -16,7 +17,7 @@
 (set! *warn-on-reflection* true)
 
 ;; Keep these in sync with the CASE branches in the LATEST version of:
-;;   resources/migrations/instance_analytics_views/ai_usage_log/v6/{h2,mysql,postgres}-ai_usage_log.sql
+;;   resources/migrations/instance_analytics_views/ai_usage_log/v7/{h2,mysql,postgres}-ai_usage_log.sql
 ;;   resources/migrations/instance_analytics_views/metabot_conversations/v8/{h2,mysql,postgres}-metabot_conversations.sql
 ;; When adding a value here, create a new view version (vN+1) with the extra CASE branches plus a migration
 ;; that reinstalls the views, so users see a nicer name in ai analytics. Parity is enforced by
@@ -25,6 +26,7 @@
   #{"metabot_agent"
     "contextual_interestingness"
     "conversation_title"
+    "custom_expression_generate"
     "document_generate_content"
     "example_question_generation_batch"
     "exploration"
@@ -36,10 +38,10 @@
     "user-intent-classification"})
 
 (def ^:private message-sources
-  "The sources whose agent loops count as messages under a message limit: a chat turn, a Slack turn and a document
-  generation, each a prompt the user sent. Every other source runs through the limit check but never adds to the
-  count."
-  #{"metabot_agent" "slackbot" "document_generate_content"})
+  "The sources whose agent loops count as messages under a message limit: a chat turn, a Slack turn, a document
+  generation and a custom expression generation, each a prompt the user sent. Every other source runs through the
+  limit check but never adds to the count."
+  #{"metabot_agent" "slackbot" "document_generate_content" "custom_expression_generate"})
 
 (def ^:private known-profile-ids
   #{"internal"
@@ -59,7 +61,8 @@
     profile-id))
 
 (defenterprise log-ai-usage!
-  "Record an LLM API call in the ai_usage_log table."
+  "Record an LLM API call in the ai_usage_log table. Returns the id of the AiUsageLog, or nil when none was recorded:
+  the `user-intent-classification` source is not logged, and a failed insert is only logged."
   :feature :none
   [{:keys [source model provider model-name prompt-tokens completion-tokens cache-creation-tokens
            cache-read-tokens user-id tenant-id conversation-id profile-id request-id ai-proxied]}]
@@ -75,22 +78,24 @@
       (let [cache-creation (or cache-creation-tokens 0)
             cache-read     (or cache-read-tokens 0)
             total-tokens   (+ prompt-tokens completion-tokens)]
-        (metabot.db/insert-usage-log!
-         {:source                 source
-          :model                  model
-          :provider               provider
-          :model_name             model-name
-          :prompt_tokens          prompt-tokens
-          :completion_tokens      completion-tokens
-          :total_tokens           total-tokens
-          :cache_creation_tokens  cache-creation
-          :cache_read_tokens      cache-read
-          :user_id                (or user-id api/*current-user-id*)
-          :tenant_id              (or tenant-id (some-> api/*current-user* deref :tenant_id))
-          :conversation_id        conversation-id
-          :profile_id             (some-> profile-id name)
-          :request_id             request-id
-          :ai_proxied             ai-proxied}))
+        (-> (ai-usage-log/create-ai-usage-logs!
+             [{:source                 source
+               :model                  model
+               :provider               provider
+               :model_name             model-name
+               :prompt_tokens          prompt-tokens
+               :completion_tokens      completion-tokens
+               :total_tokens           total-tokens
+               :cache_creation_tokens  cache-creation
+               :cache_read_tokens      cache-read
+               :user_id                (or user-id api/*current-user-id*)
+               :tenant_id              (or tenant-id (some-> api/*current-user* deref :tenant_id))
+               :conversation_id        conversation-id
+               :profile_id             (some-> profile-id name)
+               :request_id             request-id
+               :ai_proxied             ai-proxied}])
+            first
+            :id))
       (catch Exception e
         (log/warnf "Failed to log LLM usage to ai_usage_log: %s" (ex-message e))))))
 
@@ -109,7 +114,8 @@
 
 (defn- usage-query
   "Query ai_usage_log for current-period usage, narrowed by the optional `user-id` and `tenant-id`.
-  Returns a token sum or a message count depending on `metabot-limit-unit`. A message count leaves out the agent
+  Returns a token sum or a message count depending on `metabot-limit-unit`. A token sum leaves out the tokens read
+  from the provider prompt cache, see [[metabot.db/usage-token-sum]]. A message count leaves out the agent
   loop that asks, `request-id`, see [[metabot.db/usage-message-count]]."
   [& {:keys [user-id tenant-id request-id]}]
   (let [limit-type (metabot.settings/metabot-limit-unit)

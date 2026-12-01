@@ -6,6 +6,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [java-time.api :as t]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
+   [metabase-enterprise.remote-sync.models.remote-sync-task :as remote-sync-task]
    [metabase.task.core :as task]
    [metabase.util.log :as log]))
 
@@ -28,8 +29,8 @@
   []
   (log/infof "Attempting to delete remote_sync_task records older than %d days." retention-days)
   (let [cutoff-date   (t/minus (t/offset-date-time) (t/days retention-days))
-        deleted-count (remote-sync.db/delete-tasks-started-before! cutoff-date
-                                                                   (:id (remote-sync.db/last-synced-task)))]
+        deleted-count (remote-sync-task/delete-remote-sync-tasks-for-cleanup! cutoff-date
+                                                                              (:id (remote-sync.db/last-synced-task)))]
     (log/infof "Deleted %d remote_sync_task records. Cleanup successful." deleted-count)
     deleted-count))
 
@@ -38,9 +39,10 @@
   (trim-remote-sync-tasks!))
 
 (task/defjob RemoteSyncTableCleanup
-  "Clean up old records from remote_sync_task table"
-  {:saved-class "metabase_enterprise.remote_sync.task.table_cleanup.RemoteSyncTableCleanup"
-   :concurrent? false}
+  "Clean up old records from remote_sync_task table, in each remote sync worktree."
+  {:saved-class    "metabase_enterprise.remote_sync.task.table_cleanup.RemoteSyncTableCleanup"
+   :concurrent?    false
+   :worktree-scope :each}
   [_ctx]
   (trim-tables!))
 

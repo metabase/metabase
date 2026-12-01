@@ -8,6 +8,8 @@
    [metabase-enterprise.metabot.usage :as ee.usage]
    [metabase.api.common :as api]
    [metabase.llm.test-util :as llm.tu]
+   [metabase.metabot.api.custom-expression :as custom-expression]
+   [metabase.metabot.config :as metabot.config]
    [metabase.metabot.conversation-title :as conversation-title]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.openrouter :as openrouter]
@@ -15,6 +17,7 @@
    [metabase.metabot.usage :as usage]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
+   [metabase.users.models.user :as user]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -49,20 +52,22 @@
     (testing "log-ai-usage! inserts a row into ai_usage_log"
       (let [user-id (mt/user->id :rasta)]
         (mt/with-test-user :rasta
-          (let [before-count (t2/count :model/AiUsageLog :user_id user-id :source "metabot_agent")]
-            (usage/log-ai-usage!
-             {:source            "metabot_agent"
-              :model             "openrouter-1/anthropic/claude-test"
-              :provider          "openrouter"
-              :model-name        "anthropic/claude-test"
-              :prompt-tokens     100
-              :completion-tokens 50
-              :ai-proxied        true})
+          (let [before-count (t2/count :model/AiUsageLog :user_id user-id :source "metabot_agent")
+                usage-log-id (usage/log-ai-usage!
+                              {:source            "metabot_agent"
+                               :model             "openrouter-1/anthropic/claude-test"
+                               :provider          "openrouter"
+                               :model-name        "anthropic/claude-test"
+                               :prompt-tokens     100
+                               :completion-tokens 50
+                               :ai-proxied        true})]
             (try
               (is (= (inc before-count)
                      (t2/count :model/AiUsageLog :user_id user-id :source "metabot_agent")))
               (let [row (t2/select-one :model/AiUsageLog :user_id user-id :source "metabot_agent"
                                        {:order-by [[:id :desc]]})]
+                (testing "it returns the id of the row"
+                  (is (= (:id row) usage-log-id)))
                 (is (= "openrouter-1/anthropic/claude-test" (:model row)))
                 (is (= "openrouter" (:provider row)))
                 (is (= "anthropic/claude-test" (:model_name row)))
@@ -81,11 +86,11 @@
         (mt/with-test-user :rasta
           (let [before-count (t2/count :model/AiUsageLog :user_id user-id
                                        :source "user-intent-classification")]
-            (usage/log-ai-usage!
-             {:source            "user-intent-classification"
-              :model             "anthropic/claude-test"
-              :prompt-tokens     10
-              :completion-tokens 5})
+            (is (nil? (usage/log-ai-usage!
+                       {:source            "user-intent-classification"
+                        :model             "anthropic/claude-test"
+                        :prompt-tokens     10
+                        :completion-tokens 5})))
             (is (= before-count
                    (t2/count :model/AiUsageLog :user_id user-id
                              :source "user-intent-classification")))))))))
@@ -266,6 +271,31 @@
             (finally
               (t2/delete! :model/AiUsageLog :conversation_id conversation-id))))))))
 
+(deftest generate-call-logs-its-own-source-test
+  (testing "generate logs its LLM calls under the custom_expression_generate source"
+    (ee.usage/clear-limit-cache!)
+    (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                       llm-metabot-provider "openrouter/anthropic/claude-haiku-4-5"]
+      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+        (mt/with-dynamic-fn-redefs [openrouter/openrouter (constantly (mut/mock-llm-response
+                                                                       [{:type :tool-input :id "call-1" :function "json"
+                                                                         :arguments {:expression "Average([Total])"
+                                                                                     :name       "Average total"}}
+                                                                        {:type :usage :id "msg-1"
+                                                                         :usage {:promptTokens     700
+                                                                                 :completionTokens 20}}]))]
+          (mt/with-model-cleanup [:model/AiUsageLog :model/User]
+            (let [[{user-id :id}] (user/create-users! [{:email (mt/random-email)}])]
+              (is (= {:expression "Average([Total])" :name "Average total"}
+                     (mt/with-current-user user-id
+                       (#'custom-expression/generate {:mode        "aggregation"
+                                                      :prompt      "average total"
+                                                      :columns     [{:name "[Total]" :type "number"}]
+                                                      :database_id (mt/id)
+                                                      :metabot_id  metabot.config/internal-metabot-id}))))
+              (is (= ["custom_expression_generate"]
+                     (t2/select-fn-vec :source :model/AiUsageLog :user_id user-id))))))))))
+
 ;;; ------------------------------------------ check-usage-limits! ------------------------------------------
 
 (deftest no-limits-configured-returns-nil-test
@@ -323,6 +353,39 @@
                 (is (= "test limit reached" (usage/check-usage-limits!))))
               (finally
                 (cleanup-test-usage! user-id)))))))))
+
+(deftest token-limit-leaves-cache-read-tokens-out-test
+  (mt/with-premium-features #{:ai-controls}
+    (mt/with-temporary-setting-values [metabot-quota-reached-message "test limit reached"]
+      (mt/with-temp [:model/MetabotInstanceLimit _ {:tenant_id nil :max_usage 100}]
+        (let [user-id (mt/user->id :rasta)
+              insert! (fn [cache-columns]
+                        (t2/insert! :model/AiUsageLog
+                                    (merge {:source            "test"
+                                            :model             "test/model"
+                                            :prompt_tokens     140000000
+                                            :completion_tokens 10000000
+                                            :total_tokens      150000000
+                                            :user_id           user-id}
+                                           cache-columns)))
+              check   (fn []
+                        (ee.usage/clear-limit-cache!)
+                        (mt/with-test-user :rasta
+                          (usage/check-usage-limits!)))]
+          (try
+            (testing "tokens read from the cache do not count against a token limit"
+              (insert! {:cache_read_tokens 100000000})
+              (is (nil? (check))))
+            (testing "tokens written to the cache count"
+              (cleanup-test-usage! user-id)
+              (insert! {:cache_creation_tokens 100000000 :cache_read_tokens 0})
+              (is (= "test limit reached" (check))))
+            (testing "a row without cache counts is counted in full"
+              (cleanup-test-usage! user-id)
+              (insert! {})
+              (is (= "test limit reached" (check))))
+            (finally
+              (cleanup-test-usage! user-id))))))))
 
 ;;; ------------------------------------------ Tenant limit tests ------------------------------------------
 
@@ -493,6 +556,9 @@
         (testing "a document generation counts as a message"
           (insert-llm-call! user-id "document_generate_content" "document-1")
           (is (= "test limit reached" (check-message-limit! 3 nil))))
+        (testing "a custom expression generation counts as a message"
+          (insert-llm-call! user-id "custom_expression_generate" "formula-1")
+          (is (= "test limit reached" (check-message-limit! 4 nil))))
         (finally
           (cleanup-llm-calls! user-id))))))
 
@@ -591,9 +657,11 @@
           sources  (disj @#'ee.usage/known-sources "user-intent-classification")
           profiles @#'ee.usage/known-profile-ids]
       (doseq [[view expected] {"ai_usage_log"          sources
-                               ;; v_metabot_conversations maps both the source and the profile id, and never takes
-                               ;; a conversation's source from its title call
-                               "metabot_conversations" (into (disj sources "conversation_title") profiles)}
+                               ;; v_metabot_conversations maps both the source and the profile id, never takes a
+                               ;; conversation's source from its title call, and never sees custom expression generation calls,
+                               ;; which belong to no conversation
+                               "metabot_conversations" (into (disj sources "conversation_title" "custom_expression_generate")
+                                                             profiles)}
               :let [dir       (latest-view-version-dir view)
                     sql-files (filter #(str/ends-with? (.getName ^java.io.File %) ".sql")
                                       (.listFiles dir))]]

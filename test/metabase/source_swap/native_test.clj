@@ -5,7 +5,8 @@
    [metabase.lib.core :as lib]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
-   [metabase.source-swap.native :as source-swap.native]))
+   [metabase.source-swap.native :as source-swap.native]
+   [metabase.sql-tools.settings :as sql-tools.settings]))
 
 (def ^:private metadata-provider-with-cards
   (lib.tu/mock-metadata-provider meta/metadata-provider
@@ -200,6 +201,17 @@
                                                                    "ORDERS" "NEW_ORDERS")]
       (is (str/includes? result "NEW_ORDERS"))
       (is (str/includes? result "{{status}}")))))
+
+(deftest replace-table-keeps-optional-clauses-on-both-sqlglot-backends-test
+  (testing "the comment markers that hold [[optional]] clauses survive the rename on both backends (QUE-985)"
+    (doseq [[sql expected] [["SELECT * FROM orders WHERE 1=1 [[AND category IN ({{cat}})]]"
+                             "SELECT * FROM orders_v2 WHERE 1 = 1 [[ AND category IN ({{cat}}) ]]"]
+                            ["SELECT * FROM orders WHERE true [[AND created_at >= ({{start}})]]"
+                             "SELECT * FROM orders_v2 WHERE TRUE [[ AND created_at >= ({{start}}) ]]"]]
+            backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= expected (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "orders_v2"))
+            [backend sql])))))
 
 (deftest ^:parallel replace-table-in-native-sql-with-optional-clause-test
   (testing "Table rename works with optional clauses"
@@ -477,3 +489,16 @@
       ;; Should be unchanged since no matching field
       (is (=? [{:name "filter", :field-id field-id}]
               result)))))
+
+(deftest replace-table-renames-column-qualifiers-test
+  (testing "columns qualified with replaced table name follow rename"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (let [result (#'source-swap.native/replace-table-in-native-sql
+                      :postgres
+                      "SELECT DISTINCT users.* FROM users JOIN states ON users.state_id = states.id WHERE users.created_at >= '01-01-2023' [[ and users.cohort = {{cohort}} ]]"
+                      {:table "users" :schema "public"}
+                      {:table "users_with_extras" :schema "public"})]
+          (is (not (re-find #"(?<![_.\w])users\." result)) backend)
+          (is (str/includes? result "users_with_extras.state_id") backend)
+          (is (str/includes? result "users_with_extras.cohort") backend))))))

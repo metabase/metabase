@@ -31,8 +31,8 @@
   :encryption     :no)
 
 (defsetting auto-cruft-tables
-  "A list of pattern strings that get converted into additional regexes that match Tables that should automatically be
-  marked as `:cruft`."
+  "A list of pattern strings that get converted into additional regexes that match Tables that sync should
+  automatically hide."
   :type           :json
   :database-local :only
   :visibility     :internal

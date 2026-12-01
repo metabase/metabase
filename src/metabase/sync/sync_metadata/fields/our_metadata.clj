@@ -5,18 +5,19 @@
   comparing the differences in the two sets of Metadata."
   (:require
    [medley.core :as m]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
    [metabase.sync.sync-metadata.fields.common :as common]
    [metabase.util :as u]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                         FETCHING OUR CURRENT METADATA                                          |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (mu/defn- fields->parent-id->fields :- [:map-of common/ParentID [:set common/TableMetadataFieldWithID]]
-  [fields :- [:maybe [:sequential i/FieldInstance]]]
+  [fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
   (->> (for [field fields]
          (merge
           {:parent-id                  (:parent_id field)
@@ -62,22 +63,31 @@
 (mu/defn fields->our-metadata :- [:set common/TableMetadataFieldWithID]
   "Given a sequence of Metabase Fields, format them and return them in a hierarchy so the format matches the one
   `db-metadata` comes back in."
-  ([fields :- [:maybe [:sequential i/FieldInstance]]]
+  ([fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
    (fields->our-metadata fields nil))
 
-  ([fields :- [:maybe [:sequential i/FieldInstance]], top-level-parent-id :- common/ParentID]
+  ([fields :- [:maybe [:sequential ::warehouse-schema.schema/field]], top-level-parent-id :- common/ParentID]
    (let [parent-id->fields (fields->parent-id->fields fields)]
      ;; get all the top-level fields, then call `add-nested-fields` to recursively add the fields
      (set (for [metabase-field (get parent-id->fields top-level-parent-id)]
             (add-nested-fields metabase-field parent-id->fields))))))
 
-(mu/defn- table->fields :- [:maybe [:sequential i/FieldInstance]]
+(mu/defn- table->fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]
   "Fetch active Fields from the Metabase application database for a given `table`."
-  [table :- i/TableInstance]
+  [table :- ::warehouse-schema.schema/table]
   (sync.db/active-fields-metadata-for-table (u/the-id table)))
 
 (mu/defn our-metadata :- [:set common/TableMetadataFieldWithID]
   "Return information we have about Fields for a `table` in the application database in (almost) exactly the same
-   `TableMetadataField` format returned by `describe-table`."
-  [table :- i/TableInstance]
+   `::sync.schema/table-metadata-field` format returned by `describe-table`."
+  [table :- ::warehouse-schema.schema/table]
   (-> table table->fields fields->our-metadata))
+
+(mu/defn our-metadata-by-table-id :- [:map-of ::lib.schema.id/table [:set common/TableMetadataFieldWithID]]
+  "The [[our-metadata]] of each of the Tables with `table-ids` by Table id, read together, an empty set for a Table
+  with no active Field."
+  [table-ids :- [:sequential {:min 1} ::lib.schema.id/table]]
+  (let [table-id->fields (group-by :table_id (sync.db/active-fields-metadata-for-tables table-ids))]
+    (into {}
+          (map (fn [table-id] [table-id (fields->our-metadata (get table-id->fields table-id))]))
+          table-ids)))

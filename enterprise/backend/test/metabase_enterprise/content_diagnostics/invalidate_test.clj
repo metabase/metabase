@@ -57,6 +57,18 @@
           (is (true? (stamped? a)))
           (is (true? (stamped? b))))))))
 
+(deftest invalidate-read-only-entity-test
+  (testing "a finding whose entity the caller can read but not write can still be dismissed"
+    (with-cards!
+      (fn [card _ _]
+        (let [id (cd.tu/insert-finding! "scan" card nil)]
+          (is (=? {:id id, :can_write_entity false}
+                  (some #(when (= id (:id %)) %)
+                        (:data (mt/user-http-request :rasta :get 200 "ee/content-diagnostics/stale")))))
+          (is (= {:invalidated [id], :skipped []}
+                 (invalidate! [id])))
+          (is (true? (stamped? id))))))))
+
 (deftest invalidate-mixed-test
   (testing "nonexistent and already-invalidated ids are skipped"
     (with-cards!
@@ -125,11 +137,11 @@
       (fn [card other-card _]
         (let [a      (cd.tu/insert-finding! "scan" card nil)
               b      (cd.tu/insert-finding! "scan" other-card nil)
-              stamp! (mt/original-fn #'cd.db/invalidate-findings-where!)]
+              stamp! (mt/original-fn #'cd.db/invalidate-findings-by-ids!)]
           ;; stamp for real, then fail, so the assertions prove a rollback rather than a write never made
-          (mt/with-dynamic-fn-redefs [cd.db/invalidate-findings-where! (fn [where]
-                                                                         (stamp! where)
-                                                                         (throw (ex-info "boom" {})))]
+          (mt/with-dynamic-fn-redefs [cd.db/invalidate-findings-by-ids! (fn [ids]
+                                                                          (stamp! ids)
+                                                                          (throw (ex-info "boom" {})))]
             (mt/user-http-request :rasta :post 500 "ee/content-diagnostics/invalidate" {:ids [a b]}))
           (is (true? (active? a)))
           (is (true? (active? b))))))))
