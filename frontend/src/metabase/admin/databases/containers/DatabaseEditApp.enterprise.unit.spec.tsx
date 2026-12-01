@@ -27,14 +27,20 @@ import { DatabaseEditApp } from "./DatabaseEditApp";
 
 const DATABASE_ID = 2;
 
-const MAIN_DETAILS = {
+const CONNECTION = {
   host: "localhost",
   port: 3306,
   dbname: "writable_db",
-  user: "metabase",
 };
 
-const DEFAULT_USER = { username: "metabase", password: "metasample123" };
+const MAIN_DETAILS = {
+  ...CONNECTION,
+  user: "metabase",
+  password: "main_password",
+};
+
+// A user other than the main one, so the tests tell the two sets of details apart
+const DEFAULT_USER = { username: "metabase_writer", password: "metasample123" };
 const READ_ONLY_USER = { username: "readonly_user", password: "readonly_pw" };
 const INVALID_USER = { username: "invalid", password: "invalid" };
 
@@ -241,6 +247,11 @@ describe("DatabaseEditApp > writable connection (EE)", () => {
     expect(
       await screen.findByRole("heading", { name: "Add writable connection" }),
     ).toBeInTheDocument();
+    // The form starts from the main connection, without its password
+    expect(await screen.findByLabelText("Username")).toHaveValue(
+      MAIN_DETAILS.user,
+    );
+    expect(screen.getByLabelText("Password")).toHaveValue("");
     await fillInCredentials(DEFAULT_USER);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -248,7 +259,7 @@ describe("DatabaseEditApp > writable connection (EE)", () => {
       expect(await getPutBodies()).toEqual([
         {
           write_data_details: {
-            ...MAIN_DETAILS,
+            ...CONNECTION,
             user: DEFAULT_USER.username,
             password: DEFAULT_USER.password,
             "write-data-connection": true,
@@ -277,7 +288,7 @@ describe("DatabaseEditApp > writable connection (EE)", () => {
   it("edits a writable connection and shows the health of each connection", async () => {
     const { reload } = setup({
       writeDataDetails: {
-        ...MAIN_DETAILS,
+        ...CONNECTION,
         user: DEFAULT_USER.username,
         "write-data-connection": true,
       },
@@ -308,7 +319,7 @@ describe("DatabaseEditApp > writable connection (EE)", () => {
       expect(await getPutBodies()).toEqual([
         {
           write_data_details: {
-            ...MAIN_DETAILS,
+            ...CONNECTION,
             user: READ_ONLY_USER.username,
             password: READ_ONLY_USER.password,
             "write-data-connection": true,
@@ -332,7 +343,7 @@ describe("DatabaseEditApp > writable connection (EE)", () => {
   it("removes a writable connection", async () => {
     setup({
       writeDataDetails: {
-        ...MAIN_DETAILS,
+        ...CONNECTION,
         user: DEFAULT_USER.username,
         "write-data-connection": true,
       },
