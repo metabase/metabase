@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
-import { color as themeColor } from "metabase/ui/colors";
 import { getNullDisplayValue } from "metabase/utils/constants";
 import { memoize } from "metabase/utils/memoize";
 import { isEmpty } from "metabase/utils/validate";
@@ -236,10 +235,9 @@ export const getCardSeriesModels = (
             card.name,
           );
 
-        const color =
-          getHexColor(
-            settings?.[SERIES_COLORS_SETTING_KEY]?.[vizSettingsKey],
-          ) ?? themeColor("brand");
+        const color = getHexColor(
+          settings?.[SERIES_COLORS_SETTING_KEY]?.[vizSettingsKey],
+        );
 
         const dataKey = getDatasetKey(metric.column, cardId);
 
@@ -307,9 +305,9 @@ export const getCardSeriesModels = (
         card.name,
       );
 
-    const color =
-      getHexColor(settings?.[SERIES_COLORS_SETTING_KEY]?.[vizSettingsKey]) ??
-      themeColor("brand");
+    const color = getHexColor(
+      settings?.[SERIES_COLORS_SETTING_KEY]?.[vizSettingsKey],
+    );
 
     const dataKey = getDatasetKey(metric.column, cardId, breakoutValue);
 
