@@ -296,10 +296,6 @@ export const queryBuilderFooter = () => {
   return cy.findByTestId("view-footer");
 };
 
-export const queryBuilderFooterDisplayToggle = () => {
-  return cy.findByTestId("query-display-tabular-toggle");
-};
-
 export const queryVisualizationRoot = () => {
   return cy.findByTestId("query-visualization-root");
 };
@@ -553,13 +549,6 @@ export function assertRowHeight(index, height) {
     .should("have.css", "height", `${height}px`);
 }
 
-export function getColumnWidth(columnId) {
-  return cy
-    .findAllByTestId("header-cell")
-    .filter(`:contains(${columnId})`)
-    .invoke("width");
-}
-
 export function tableAllFieldsHiddenImage() {
   return cy.findByTestId("Table-all-fields-hidden-image");
 }
@@ -692,10 +681,6 @@ export function mapPinIcon() {
 
 export function waitForLoaderToBeRemoved() {
   cy.findByTestId("loading-indicator").should("not.exist");
-}
-
-export function leaveConfirmationModal() {
-  return cy.findByTestId("leave-confirmation");
 }
 
 export function getUniqueTableColumnValues(columnName) {

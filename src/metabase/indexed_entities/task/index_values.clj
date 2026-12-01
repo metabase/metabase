@@ -30,8 +30,7 @@
 
 (defn- refresh-index!
   "Refresh the index on a model. Note, if the index should be removed (no longer a model, archived,
-  etc, (see [[should-deindex?]])) will delete the indexing job, also when the index is gone, as with the remote sync
-  worktree it was created in."
+  etc, (see [[should-deindex?]])) will delete the indexing job, also when the index is gone."
   [model-index-id]
   (let [model-index (indexed-entities.db/model-index model-index-id)
         model       (when model-index
@@ -46,7 +45,8 @@
 (task/defjob ModelIndexRefresh
   "Refresh model indexed columns"
   {:saved-class "metabase.indexed_entities.task.index_values.ModelIndexRefresh"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [job-context]
   (let [{:strs [model-index-id]} (qc/from-job-data job-context)]
     (refresh-index! model-index-id)))
@@ -79,7 +79,7 @@
      (cron/with-misfire-handling-instruction-do-nothing)))))
 
 (defn add-indexing-job
-  "Public API to start indexing a model, in the remote sync worktree this thread works in."
+  "Public API to start indexing a model."
   [model-index]
   (let [trigger (refresh-trigger model-index)]
     (log/info (u/format-color :green "Scheduling indexing for model: %s" (:model_id model-index)))

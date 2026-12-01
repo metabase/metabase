@@ -6,7 +6,15 @@
   },
   "translations": {
     "": {
-      "": {}
+      "": {},
+      "Auto Refresh": {
+        "msgid": "Auto Refresh",
+        "msgstr": ["[de] Auto Refresh"]
+      },
+      "Download results": {
+        "msgid": "Download results",
+        "msgstr": ["[de] Download results"]
+      }
     }
   }
 }

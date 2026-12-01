@@ -32,7 +32,7 @@
   The first gets the clock in microseconds, or the next free position if that is higher, and the rest rise with their
   ids."
   []
-  (mdb/with-worktree-scope {:type :all}
+  (mdb/with-all-worktrees-scope
     (if (seq (change-log.db/unnumbered-ids 1))
       ;; Before the lock: the first call on a node can take a connection of its own to read the product name.
       (let [size (statement-size)]
