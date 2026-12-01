@@ -664,13 +664,33 @@
                     (capitalize-if-mysql :qrtz_triggers)
                     (capitalize-if-mysql :trigger_name) trigger-name))
 
+(defn- serialized
+  "`obj`, serialized."
+  ^bytes [obj]
+  (let [baos (java.io.ByteArrayOutputStream.)]
+    (with-open [oos (java.io.ObjectOutputStream. baos)]
+      (.writeObject oos obj))
+    (.toByteArray baos)))
+
 (defn- serialize-job-data
   "`m` as a `JobDataMap`, serialized the way Quartz stores trigger job data."
   ^bytes [m]
-  (let [baos (java.io.ByteArrayOutputStream.)]
-    (with-open [oos (java.io.ObjectOutputStream. baos)]
-      (.writeObject oos (org.quartz.JobDataMap. ^java.util.Map m)))
-    (.toByteArray baos)))
+  (serialized (org.quartz.JobDataMap. ^java.util.Map m)))
+
+(defn- refused-job-data
+  "Job data holding a class outside the allow-list."
+  []
+  {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)})
+
+(defn- forged-huge-array-job-data
+  "Serialized job data holding an `int[]` whose stored length is forged to about two billion."
+  ^bytes []
+  (let [bs     (serialize-job-data {"a" (int-array [0x5A5A5A5A 2 3])})
+        marker (String. (byte-array (repeat 4 0x5A)) "ISO-8859-1")
+        at     (- (.indexOf (String. bs "ISO-8859-1") marker) 4)]
+    (doseq [[i b] (map-indexed vector [0x7F 0xFF 0xFF 0xF0])]
+      (aset-byte bs (+ at i) (unchecked-byte b)))
+    bs))
 
 (defn- rename-class
   "`bs` with the class name `from` replaced by `to` of the same length, as written by a JVM that has a class this one
@@ -697,13 +717,9 @@
 (defn- delete-test-rows!
   "Delete this test's job and triggers with SQL: Quartz's own delete reads job data, which fails for these rows."
   []
-  (let [trigger-names ["metabase.task-test.readable" "metabase.task-test.unreadable" "metabase.task-test.paused"
-                       "metabase.task-test.blocked" "metabase.task-test.corrupt" "metabase.task-test.absent-class"
-                       "metabase.task-test.not-a-map" "metabase.task-test.other-group-unreadable"
-                       "metabase.task-test.other-group-errored" "metabase.task-test.errored-unreadable"
-                       "metabase.task-test.bad-utf"]]
-    (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
-    (t2/delete! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) [:in trigger-names])
+  (let [this-test [:like "metabase.task-test.%"]]
+    (t2/delete! (capitalize-if-mysql :qrtz_cron_triggers) (capitalize-if-mysql :trigger_name) this-test)
+    (t2/delete! (capitalize-if-mysql :qrtz_triggers) (capitalize-if-mysql :trigger_name) this-test)
     (t2/delete! (capitalize-if-mysql :qrtz_job_details) (capitalize-if-mysql :job_name) "metabase.task-test.job")))
 
 (deftest startup-sets-triggers-with-unreadable-job-data-to-error-test
@@ -719,16 +735,14 @@
           (doseq [trigger-name ["metabase.task-test.unreadable"
                                 "metabase.task-test.paused"
                                 "metabase.task-test.blocked"]]
-            (.scheduleJob scheduler (trigger-with-job-data trigger-name
-                                                           {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)})))
+            (.scheduleJob scheduler (trigger-with-job-data trigger-name (refused-job-data))))
           ;; a group other than the default, as queue message triggers use
           (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.other-group-unreadable" other-trigger-group
-                                                         {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)}))
+                                                         (refused-job-data)))
           (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.other-group-errored" other-trigger-group
                                                          {"n" 1}))
           ;; already in ERROR, once with job data that can be read again and once with job data that still cannot
-          (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.errored-unreadable"
-                                                         {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)}))
+          (.scheduleJob scheduler (trigger-with-job-data "metabase.task-test.errored-unreadable" (refused-job-data)))
           (t2/update! (capitalize-if-mysql :qrtz_triggers)
                       (capitalize-if-mysql :trigger_name) [:in ["metabase.task-test.other-group-errored"
                                                                 "metabase.task-test.errored-unreadable"]]
@@ -737,7 +751,8 @@
           (.pauseTrigger scheduler (triggers/key "metabase.task-test.paused"))
           ;; job data written by a JVM with a class this one lacks, and job data cut short
           (doseq [trigger-name ["metabase.task-test.corrupt" "metabase.task-test.absent-class"
-                                "metabase.task-test.not-a-map" "metabase.task-test.bad-utf"]]
+                                "metabase.task-test.not-a-map" "metabase.task-test.bad-utf"
+                                "metabase.task-test.huge-array"]]
             (.scheduleJob scheduler (trigger-with-job-data trigger-name {"n" 1})))
           (set-trigger-job-data! "metabase.task-test.absent-class"
                                  (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
@@ -748,11 +763,9 @@
           ;; a string whose modified UTF-8 bytes are malformed
           (set-trigger-job-data! "metabase.task-test.bad-utf" (malformed-utf-job-data))
           ;; an allowed object that is not a map, which Quartz fails to cast
-          (set-trigger-job-data! "metabase.task-test.not-a-map"
-                                 (let [baos (java.io.ByteArrayOutputStream.)]
-                                   (with-open [oos (java.io.ObjectOutputStream. baos)]
-                                     (.writeObject oos "not a map"))
-                                   (.toByteArray baos)))
+          (set-trigger-job-data! "metabase.task-test.not-a-map" (serialized "not a map"))
+          ;; a length forged to about two billion, which would exhaust the heap if allocated
+          (set-trigger-job-data! "metabase.task-test.huge-array" (forged-huge-array-job-data))
           ;; blocked behind a running execution of its job: Quartz sets it back to WAITING when that finishes
           (t2/update! (capitalize-if-mysql :qrtz_triggers)
                       (capitalize-if-mysql :trigger_name) "metabase.task-test.blocked"
@@ -766,6 +779,7 @@
                   :absent-class           "ERROR"
                   :not-a-map              "ERROR"
                   :bad-utf                "ERROR"
+                  :huge-array             "ERROR"
                   :other-group-unreadable "ERROR"
                   :other-group-errored    "WAITING"
                   :errored-unreadable     "ERROR"}
@@ -777,6 +791,7 @@
                   :absent-class           (trigger-state "metabase.task-test.absent-class")
                   :not-a-map              (trigger-state "metabase.task-test.not-a-map")
                   :bad-utf                (trigger-state "metabase.task-test.bad-utf")
+                  :huge-array             (trigger-state "metabase.task-test.huge-array")
                   :other-group-unreadable (trigger-state "metabase.task-test.other-group-unreadable")
                   :other-group-errored    (trigger-state "metabase.task-test.other-group-errored")
                   :errored-unreadable     (trigger-state "metabase.task-test.errored-unreadable")})))
@@ -796,7 +811,7 @@
           (.addJob ^Scheduler (#'task/scheduler)
                    (jobs/build (jobs/of-type TestJob)
                                (jobs/with-identity (jobs/key "metabase.task-test.job"))
-                               (jobs/using-job-data {"pool" (com.mchange.v2.c3p0.PoolBackedDataSource.)})
+                               (jobs/using-job-data (refused-job-data))
                                (jobs/store-durably))
                    true)
           (when stored-job-data
@@ -878,14 +893,6 @@
                       (task/init-scheduler!)
                       (is (= [:delete-jobs :check-triggers] @calls))))))))
 
-(defn- serialized
-  "`obj`, serialized."
-  ^bytes [obj]
-  (let [baos (java.io.ByteArrayOutputStream.)]
-    (with-open [oos (java.io.ObjectOutputStream. baos)]
-      (.writeObject oos obj))
-    (.toByteArray baos)))
-
 (deftest ^:parallel read-trigger-job-data-test
   (testing "refusals and malformed bytes are unreadable everywhere; classpath failures may read elsewhere"
     (let [verdict    (comp :verdict #'task.impl/read-trigger-job-data)
@@ -897,6 +904,8 @@
               :bad-header     :unreadable
               :bad-utf        :unreadable
               :not-a-map      :unreadable
+              :huge-array     :unreadable
+              :too-deep       :unreadable
               :absent-allowed :maybe-readable
               :serial-version :maybe-readable}
              {:map            (verdict (serialize-job-data {"n" 1}))
@@ -907,6 +916,8 @@
               :bad-header     (verdict (byte-array [1 2 3 4]))
               :bad-utf        (verdict (malformed-utf-job-data))
               :not-a-map      (verdict (serialized "not a map"))
+              :huge-array     (verdict (forged-huge-array-job-data))
+              :too-deep       (verdict (serialize-job-data {"v" (reduce (fn [acc _] [acc]) 1 (range 150))}))
               ;; absent, under a prefix the allow-list allows
               :absent-allowed (verdict (rename-class (serialize-job-data {"k" (clojure.lang.Keyword/intern "a")})
                                                      "clojure.lang.Keyword" "clojure.lang.Keyworx"))
@@ -918,16 +929,22 @@
                                          bs))})))))
 
 (deftest read-trigger-job-data-errors-test
-  (testing "exhausting the stack is unreadable everywhere; a class that cannot link may read elsewhere"
+  (testing "classpath and connection failures may read elsewhere; any other failure is unreadable everywhere"
     (let [read-throwing (fn [t]
                           (mt/with-dynamic-fn-redefs [dal/read-object-bytes (fn [_bs _prefixes] (throw t))]
                             (:verdict (#'task.impl/read-trigger-job-data (byte-array [1])))))]
       (is (= {:stack-overflow :unreadable
               :cannot-link    :maybe-readable
-              :dropped-conn   :maybe-readable}
+              :dropped-conn   :maybe-readable
+              :class-version  :maybe-readable
+              :invalid-object :unreadable
+              :runtime        :unreadable}
              {:stack-overflow (read-throwing (StackOverflowError.))
               :cannot-link    (read-throwing (NoClassDefFoundError. "x/MissingSuperclass"))
-              :dropped-conn   (read-throwing (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))})))))
+              :dropped-conn   (read-throwing (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))
+              :class-version  (read-throwing (java.io.InvalidClassException. "x.Y" "local class incompatible"))
+              :invalid-object (read-throwing (java.io.InvalidObjectException. "failed validation"))
+              :runtime        (read-throwing (IllegalStateException. "from a readObject"))})))))
 
 (defn- fake-trigger-rows
   "`mdb/reducible-quartz-trigger-job-data` rows for `specs`, each `[trigger-name group state job-data]`."

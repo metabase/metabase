@@ -36,7 +36,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
   (:import
-   (java.io EOFException OptionalDataException StreamCorruptedException UTFDataFormatException)
+   (java.io InvalidClassException)
    (java.sql SQLException)
    (java.util Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
@@ -108,21 +108,19 @@
   [^Throwable e]
   (boolean (some deserialization-allowlist/refusal? (u/full-exception-chain e))))
 
-(defn- corrupt-job-data?
-  "Whether `e`, thrown reading job data bytes, says that they do not form a serialized object."
+(defn- maybe-readable-elsewhere?
+  "Whether `e`, thrown reading job data bytes that the allow-list did not refuse, could be read on another node."
   [^Throwable e]
-  ;; Never with a `SQLException` in the chain, such as an `EOFException` caused by a dropped connection: that says
-  ;; nothing about the bytes.
-  (and (or (instance? StreamCorruptedException e)
-           (instance? OptionalDataException e)
-           (instance? EOFException e)
-           (instance? UTFDataFormatException e))
-       (not-any? #(instance? SQLException %) (u/full-exception-chain e))))
+  (or (instance? ClassNotFoundException e)
+      ;; a `serialVersionUID` mismatch: another node may have the class version that wrote the bytes
+      (instance? InvalidClassException e)
+      ;; a dropped connection, say, which says nothing about the bytes
+      (some #(instance? SQLException %) (u/full-exception-chain e))))
 
 (defn- read-trigger-job-data
   "Read the job data bytes `bs` the way Quartz reads a trigger's: through the BLOB allow-list, into a map.
-  Returns `{:verdict :readable}`, or `{:verdict v, :error e}` where `v` is `:unreadable` when every node running this
-  version fails the same way, and `:maybe-readable` when the failure depends on this node's classpath."
+  Returns `{:verdict :readable}`, or `{:verdict v, :error e}` where `v` is `:maybe-readable` when the failure depends on
+  this node's classpath or connection, and `:unreadable` when every node running this version fails the same way."
   [^bytes bs]
   (try
     (let [data (deserialization-allowlist/read-object-bytes bs secure-delegate/blob-allowed-prefixes)]
@@ -131,10 +129,11 @@
         {:verdict :readable}
         {:verdict :unreadable
          :error   (ClassCastException. (str (.getName (class data)) " cannot be cast to java.util.Map"))}))
-    ;; A missing class under an allowed prefix, a `serialVersionUID` mismatch, or anything else unrecognized: another
-    ;; node may read it.
+    ;; Any other failure comes from the bytes and the classes this version ships, so it is the same on every node.
     (catch Exception e
-      {:verdict (if (or (deserialization-allowlist/refusal? e) (corrupt-job-data? e)) :unreadable :maybe-readable)
+      {:verdict (if (and (not (deserialization-allowlist/refusal? e)) (maybe-readable-elsewhere? e))
+                  :maybe-readable
+                  :unreadable)
        :error   e})
     ;; Nesting deep enough to exhaust the stack does so on every node.
     (catch StackOverflowError e
@@ -148,16 +147,17 @@
   [^Scheduler scheduler job-key]
   ;; Quartz deletes a job without reading its own job data, but it reads each of its triggers', so an unreadable trigger
   ;; makes the delete fail. [[check-triggers-at-startup!]] handles that trigger next.
-  (try
-    (qs/delete-job scheduler job-key)
-    ;; Quartz lets an Error from reading a trigger through, such as exhausted stack or a class that cannot link; those
-    ;; are the trigger's data, which the startup pass handles, so they do not stop startup either.
-    (catch Exception e
-      (log/warnf e "Could not delete Quartz job %s at startup; leaving it" job-key))
-    (catch StackOverflowError e
-      (log/warnf e "Could not delete Quartz job %s at startup; leaving it" job-key))
-    (catch LinkageError e
-      (log/warnf e "Could not delete Quartz job %s at startup; leaving it" job-key))))
+  (let [leave! #(log/warnf % "Could not delete Quartz job %s at startup; leaving it" job-key)]
+    (try
+      (qs/delete-job scheduler job-key)
+      (catch Exception e
+        (leave! e))
+      ;; Quartz lets an Error from reading a trigger through, such as exhausted stack or a class that cannot link;
+      ;; those are the trigger's data, which the startup pass handles, so they do not stop startup either.
+      (catch StackOverflowError e
+        (leave! e))
+      (catch LinkageError e
+        (leave! e)))))
 
 (defn- delete-unreadable-jobs!
   "Delete any jobs in the default group that this node cannot load: its class, or a class its job data names, is
@@ -242,6 +242,7 @@
   Set a waiting or blocked trigger whose job data no node can read to `ERROR`, which trigger acquisition skips.
   Reset an `ERROR` trigger to `WAITING`, unless its job data still cannot be read.
   Log any other failure to read a trigger, and leave that trigger as it is."
+  [^Scheduler scheduler]
   ;; Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
   ;; acquisition, so one such trigger would stop every trigger on this node from firing. Past the misfire threshold a
   ;; trigger heads Quartz's misfire scan instead, which then fails on every pass, unless it ignores misfires, as queue
@@ -252,7 +253,6 @@
   ;;
   ;; The rows are read in one streaming query, and the few that need action are acted on after it, outside its
   ;; transaction.
-  [^Scheduler scheduler]
   (let [to-check (into []
                        (keep (fn [{:keys [trigger_name trigger_group trigger_state job_name job_data]}]
                                (let [{:keys [verdict error]} (read-trigger-job-data job_data)]

@@ -116,3 +116,37 @@
              {:rejection  (dal/refused-class-name (relabel rejected "java.awt.Point"))
               :stale-name (dal/refused-class-name (relabel mismatch "java.awt.Point"))
               :no-name    (dal/refused-class-name (relabel rejected nil))})))))
+
+(defn- forge-int-array-length
+  "`bs`, serialized data holding one `int[]` whose first element is `0x5A5A5A5A`, with that array's length set to
+  `n`, as corrupt or forged bytes would claim."
+  ^bytes [^bytes bs n]
+  (let [bs     (aclone bs)
+        marker (String. (byte-array (repeat 4 0x5A)) "ISO-8859-1")
+        at     (- (.indexOf (String. bs "ISO-8859-1") marker) 4)]
+    (doseq [i (range 4)]
+      (aset-byte bs (+ at i) (unchecked-byte (bit-shift-right n (* 8 (- 3 i))))))
+    bs))
+
+(defn- nested-vectors
+  "A vector nested `n` levels deep around 1."
+  [n]
+  (reduce (fn [acc _] [acc]) 1 (range n)))
+
+(deftest ^:parallel read-object-refuses-over-limit-data-test
+  (testing "an array longer than the limit is refused before it is allocated, and so is nesting deeper than the limit"
+    (let [array-bytes (serialize-bytes {:a (int-array [0x5A5A5A5A 2 3])})
+          read-it     (fn [bs]
+                        (try
+                          (dal/read-object-bytes bs dal/clojure-data-prefixes)
+                          :read
+                          (catch java.io.InvalidClassException e
+                            (dal/refused-class-name e))))]
+      (is (=? {:array-at-limit  :read
+               :forged-length   #"int\[\] of 2147483632 elements"
+               :nested-at-limit :read
+               :nested-too-deep #".* nested 201 deep"}
+              {:array-at-limit  (read-it (serialize-bytes {:a (int-array dal/max-array-length)}))
+               :forged-length   (read-it (forge-int-array-length array-bytes 0x7FFFFFF0))
+               :nested-at-limit (read-it (serialize-bytes (nested-vectors 90)))
+               :nested-too-deep (read-it (serialize-bytes (nested-vectors 150)))})))))

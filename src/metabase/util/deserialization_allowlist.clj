@@ -11,8 +11,8 @@
   Apply the filter to a single `ObjectInputStream` you control — not process-wide — so it constrains
   only your reads. Leaf namespace (JDK only), usable from any module."
   (:import
-   (java.io ByteArrayInputStream InputStream InvalidClassException ObjectInputFilter ObjectInputFilter$Status
-            ObjectInputStream)))
+   (java.io ByteArrayInputStream InputStream InvalidClassException ObjectInputFilter ObjectInputFilter$FilterInfo
+            ObjectInputFilter$Status ObjectInputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -37,30 +37,63 @@
   [prefixes ^String class-name]
   (boolean (some #(.startsWith class-name ^String %) prefixes)))
 
+(def max-array-length
+  "The longest array [[allow-list-filter]] accepts."
+  ;; Clojure's collections serialize as arrays of at most 32 elements, so this is far above any real value. A forged
+  ;; length would otherwise make the reader allocate the array, which can exhaust the heap.
+  1000000)
+
+(def max-depth
+  "The deepest nesting of objects [[allow-list-filter]] accepts."
+  ;; Each level of Clojure nesting adds about two, and job data measured 3 to 24 deep, a 100,000-key map included. On
+  ;; a thread with a 512 KB stack, reading overflows the stack between 500 and 1,000 deep, so this refuses first.
+  200)
+
+(defn- array-name
+  "A readable name for the array class `c`, such as `int[]`."
+  ^String [^Class c]
+  (loop [^Class k c, suffix ""]
+    (if (.isArray k) (recur (.componentType k) (str suffix "[]")) (str (.getName k) suffix))))
+
+(defn- over-limit
+  "What the filter `info` describes that is over [[max-array-length]] or [[max-depth]], or nil when nothing is."
+  [^ObjectInputFilter$FilterInfo info]
+  (let [c (.serialClass info)]
+    (cond
+      (> (.arrayLength info) max-array-length)
+      (format "%s of %d elements" (array-name c) (.arrayLength info))
+
+      (> (.depth info) max-depth)
+      (format "%s nested %d deep" (if c (.getName c) "an object") (.depth info)))))
+
 (defn allow-list-filter
   "An `ObjectInputFilter` allowing only classes under one of `prefixes` (plus primitive array elements), rejecting
-  everything else.
+  everything else, and anything over [[max-array-length]] or [[max-depth]].
   The prefixes are the full allow-list, e.g. `(conj clojure-data-prefixes \"my.wrapper.\")`.
   Attach it via `.setObjectInputFilter` to one stream you control; it is not for process-wide use.
-  When `on-reject` is given, the filter calls it with the name of each class it rejects."
+  When `on-reject` is given, the filter calls it with the name of each class it rejects, or a description of what
+  was over a limit."
   (^ObjectInputFilter [prefixes]
    (allow-list-filter prefixes nil))
   (^ObjectInputFilter [prefixes on-reject]
-   (let [prefixes (vec prefixes)]
+   (let [prefixes (vec prefixes)
+         reject   (fn [what]
+                    (when on-reject
+                      (on-reject what))
+                    ObjectInputFilter$Status/REJECTED)]
      (reify ObjectInputFilter
        (checkInput [_ info]
          (let [c (.serialClass info)]
-           (if (nil? c)
-             ObjectInputFilter$Status/ALLOWED        ; no class to check (array lengths, back-refs, …)
-             (let [element (element-class c)
-                   n       (.getName element)]
-               (if (or (.isPrimitive element)
-                       (allowed-name? prefixes n))
-                 ObjectInputFilter$Status/ALLOWED
-                 (do
-                   (when on-reject
-                     (on-reject n))
-                   ObjectInputFilter$Status/REJECTED))))))))))
+           (if-let [what (over-limit info)]
+             (reject what)
+             (if (nil? c)
+               ObjectInputFilter$Status/ALLOWED        ; no class to check (array lengths, back-refs, …)
+               (let [element (element-class c)
+                     n       (.getName element)]
+                 (if (or (.isPrimitive element)
+                         (allowed-name? prefixes n))
+                   ObjectInputFilter$Status/ALLOWED
+                   (reject n)))))))))))
 
 (def ^:private ^String refusal-reason
   "The reason in the `InvalidClassException` that [[read-object]] throws for a class outside the allow-list."
@@ -78,8 +111,8 @@
     (.initCause cause)))
 
 (defn refused-class-name
-  "The name of the class that `e` refused, when `e` is the exception [[read-object]] throws for a class outside the
-  allow-list, or nil otherwise."
+  "The name of the class that `e` refused, or a description of what was over a limit, when `e` is the exception
+  [[read-object]] throws for what its filter rejects, or nil otherwise."
   [e]
   (when (instance? InvalidClassException e)
     (let [^String message (ex-message e)]
@@ -119,6 +152,7 @@
   "Read one object from `in` through an [[allow-list-filter]] of `allowed-prefixes`, closing the stream.
   A class outside the allow-list throws an `InvalidClassException` that [[refusal?]] recognizes, naming the class,
   rather than being constructed, whether or not this JVM has the class.
+  So does an array longer than [[max-array-length]] or nesting deeper than [[max-depth]], naming what was over.
   Returns nil for a nil or empty stream."
   [^InputStream in allowed-prefixes]
   (when (and in
