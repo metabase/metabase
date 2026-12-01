@@ -286,7 +286,13 @@ jobs:
         # exactly this job's failures, already filtered and partitioned on the
         # first attempt. Otherwise run exactly as before. Quote the file so the
         # whole `[ns/var ...]` vector reaches clojure -X as a single argument.
+        #
+        # hawk exits 0 when every test passed and 1 when some failed. Any other code means the run
+        # stopped before the end (killed by a signal, or crashed), and only the namespaces that
+        # finished have JUnit, so `incomplete` tells the steps below not to read the failures as
+        # the whole result.
         run: |
+          rc=0
           BASE="clojure -X:dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
           # `:profile-tests` overrides `:test`'s exec-fn, so it has to come last. See dev.profile-tests.
           # The `profiled` output is what the collection steps below key off, so that the decision is
@@ -301,13 +307,18 @@ jobs:
           if [ -n "$ONLY_TESTS" ]; then
             ONLY="[$(echo "$ONLY_TESTS" | tr ',' ' ')]"
             echo "Running only: $ONLY"
-            $BASE :only "$ONLY"
+            $BASE :only "$ONLY" || rc=$?
           elif [ "${{ github.run_attempt }}" != "1" ] && [ -s target/failed-tests ]; then
             echo "Granular rerun of previously-failed tests: $(cat target/failed-tests)"
-            $BASE :only "$(cat target/failed-tests)"
+            $BASE :only "$(cat target/failed-tests)" || rc=$?
           else
-            $BASE :exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }}
+            $BASE :exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }} || rc=$?
           fi
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::The tests exited with code $rc before finishing. Re-run this job to run the full suite again."
+            echo "incomplete=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
         env:
           # Both come from test.profile-backend.yml, the only workflow that dispatches this suite, so a
           # dispatch is a profiling run. On a normal CI run these render `false` and empty and the
@@ -341,7 +352,9 @@ jobs:
       # only those (restored above). Reuses the backend JUnit adapter from the
       # ci-conductor sources the report step just prepared. Best-effort: writes
       # nothing unless every failure is attributable to a var, so an
-      # unattributable failure falls back to a full partition rerun.
+      # unattributable failure falls back to a full partition rerun. So does a
+      # run that stopped before the end: a failed-only rerun would skip the tests
+      # it never started.
       - name: Collect failed tests for rerun
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
         continue-on-error: true
@@ -349,7 +362,9 @@ jobs:
         # can't leave the previous attempt's file to be uploaded as this one's.
         run: |
           rm -f target/failed-tests
-          bun release/ci-conductor/src/collect-failed-backend.ts
+          if [ "${{ steps.run-java-tests.outputs.incomplete }}" != "true" ]; then
+            bun release/ci-conductor/src/collect-failed-backend.ts
+          fi
 
       - name: Upload failed tests for rerun
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
@@ -361,7 +376,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Quarantine gate
-        if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' && steps.run-java-tests.outputs.incomplete != 'true' }}
         continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
@@ -369,6 +384,12 @@ jobs:
           adapter: backend
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+
+      # A run that stopped before the end fails whatever it recorded: quarantined failures
+      # among the tests that did run must not let the job pass with the rest unrun.
+      - name: Fail when the tests did not finish
+        if: ${{ !cancelled() && steps.run-java-tests.outputs.incomplete == 'true' }}
+        run: exit 1
 
       - name: Publish Test Report (JUnit)
         uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
