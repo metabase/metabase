@@ -1803,7 +1803,8 @@
           model-msg   {:role :assistant :content "MODEL"}
           failure     {:type   :tool-output :id "f1"
                        :result {:output "Table 7 was not found." :error {:class :recoverable :code :x}}}
-          failed      {:role :tool :tool_call_id "f1" :content "Table 7 was not found." :is_error true}
+          failed      {:role :tool :tool_call_id "f1" :content "Table 7 was not found." :is_error true
+                       :error {:class :recoverable :code :x}}
           ;; a failed call, then the model's text, then the result
           failed-step [{:type :start} (input "f1" "search") model-text failure]]
       (testing "a turn at its step limit replays the model's text before the result that it had not seen"
