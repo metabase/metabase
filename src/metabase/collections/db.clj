@@ -562,13 +562,14 @@
                                                                            [:in :collection_id %]]}) collection-ids))
 
 (defn published-table-collection-ids-in
-  "The distinct `:collection_id`s of the published, unarchived Tables in the Collections with `collection-ids`."
+  "The distinct `:collection_id`s of the published, active, unarchived Tables in the Collections with `collection-ids`."
   [collection-ids]
   (app-db/select-batched #(t2/query {:select-distinct [:s.collection_id]
                                      :from            [[(t2/table-name :model/TableUserSettings) :s]]
                                      :join            [[(t2/table-name :model/Table) :t] [:= :t.id :s.table_id]]
                                      :where           [:and
                                                        [:= :s.is_published true]
+                                                       [:= :t.active true]
                                                        [:= :t.archived_at nil]
                                                        [:in :s.collection_id %]]})
                          collection-ids))
