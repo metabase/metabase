@@ -143,8 +143,8 @@ through the system is stopped at shutdown.
 - In tests, use `mc/binding` to override a component on one thread. This is safe in `^:parallel` tests. Use
   `metabase.global-system.test-util/with-root` only when other threads, like Quartz workers or the threads serving
   `mt/client`, must see the value.
-- See `metabase.change-log.numbering`, `metabase.task.impl` and `metabase.premium-features.token-check` for
-  examples.
+- See `metabase.change-log.numbering` (a lazily started resource), `metabase.premium-features.token-check` (explicit
+  start and stop) and `metabase.search.appdb.index` (plain state) for examples.
 
 Plain immutable constants and per-call local atoms are fine.
 
