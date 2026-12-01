@@ -32,6 +32,7 @@
    [metabase.query-processor.middleware.normalize-query :as qp.middleware.normalize]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.pivot.common :as pivot.common]
+   [metabase.query-processor.pivot.metrics :as pivot.metrics]
    [metabase.query-processor.reducible :as qp.reducible]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.settings :as qp.settings]
@@ -857,6 +858,7 @@
         use-single-query? (and single-flow (qp.settings/use-native-pivot-tables))
         primary-flow      (if use-single-query? single-flow :multi-query)
         primary           (if use-single-query? run-single-query-pivot run-multi-query-pivot)]
+    (pivot.metrics/set-pivot-labels! primary-flow (:engine db))
     (binding [qp.pipeline/*pivot?* true]
       (if (and single-flow (pivot-parity-enabled?))
         (run-with-parity-check query rff flows primary-flow)
@@ -900,5 +902,8 @@
            ;; runs outside the QP's own middleware, so wrap it in the same exception-catching middleware
            ;; `qp/process-query` applies to userland queries.
            ;; No-op for non-userland queries.
-           qp    (qp.catch-exceptions/catch-exceptions run-pivot-query*)]
+           qp    (qp.catch-exceptions/catch-exceptions
+                  (fn [query rff]
+                    (pivot.metrics/with-pivot-timing
+                      (run-pivot-query* query rff))))]
        (qp query rff)))))
