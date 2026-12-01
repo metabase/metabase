@@ -339,11 +339,20 @@
                         (is (= "To Execute" (:job_name run)))
                         (is (= (:entity_id job) (:job_entity_id run)))))))))))
         (testing "returns a nil run id when the job has no transforms"
-          (mt/with-temp [:model/TransformJob job {:name "Empty Job" :schedule "0 0 0 * * ?"}]
+          (mt/with-temp [:model/TransformTag tag {:name "empty-job-tag"}
+                         :model/TransformJob job {:name "Empty Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}]
             (let [response (mt/user-http-request user :post 202 (str "transform-job/" (:id job) "/run"))]
               (is (nil? (:job_run_id response))))))
+        (testing "refuses a job without tags and starts nothing"
+          (mt/with-temp [:model/TransformJob job {:name "Untagged Job" :schedule "0 0 0 * * ?"}]
+            (is (false? (:can_execute (mt/user-http-request user :get 200 (str "transform-job/" (:id job))))))
+            (mt/user-http-request user :post 403 (str "transform-job/" (:id job) "/run"))
+            (is (not (t2/exists? :model/TransformJobRun :job_id (:id job))))))
         (testing "returns a nil run id when the job is already running"
-          (mt/with-temp [:model/TransformJob job {:name "Busy Job" :schedule "0 0 0 * * ?"}
+          (mt/with-temp [:model/TransformTag tag {:name "busy-job-tag"}
+                         :model/TransformJob job {:name "Busy Job" :schedule "0 0 0 * * ?"}
+                         :model/TransformJobTransformTag _ {:job_id (:id job) :tag_id (:id tag) :position 0}
                          :model/TransformJobRun _ {:job_id     (:id job)
                                                    :status     "started"
                                                    :is_active  true
@@ -375,11 +384,15 @@
       (mt/with-additional-premium-features #{:transforms-basic}
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
           (testing "job in default worktree can be run"
-            (mt/with-temp [:model/TransformJob {main-job-id :id} {}]
+            (mt/with-temp [:model/TransformTag             {main-tag-id :id} {}
+                           :model/TransformJob             {main-job-id :id} {}
+                           :model/TransformJobTransformTag _                 {:job_id main-job-id :tag_id main-tag-id :position 0}]
               (is (=? {:id main-job-id :can_execute true}
                       (mt/user-http-request :crowberto :get 200 (str "transform-job/" main-job-id))))))
           (mdb/with-worktree-scope worktree-id
-            (mt/with-temp [:model/TransformJob {job-id :id} {}]
+            (mt/with-temp [:model/TransformTag             {tag-id :id} {}
+                           :model/TransformJob             {job-id :id} {}
+                           :model/TransformJobTransformTag _            {:job_id job-id :tag_id tag-id :position 0}]
               (let [opts (worktree.tu/worktree-request-options worktree-id)]
                 (testing "worktree job is read and cannot be run"
                   (is (=? {:id job-id :can_execute false}
@@ -653,7 +666,7 @@
                (testing "responses say the analyst may run the job"
                  (is (true? (:can_execute (mt/user-http-request :lucky :get 200 (str "transform-job/" job-id)))))
                  (is (true? (:can_execute (some #(when (= job-id (:id %)) %)
-                                              (mt/user-http-request :lucky :get 200 "transform-job"))))))
+                                                (mt/user-http-request :lucky :get 200 "transform-job"))))))
                (testing "an analyst who reads the job, on an instance where remote sync keeps synced content read-only"
                  (mt/with-dynamic-fn-redefs [remote-sync/read-only? (constantly true)]
                    (mt/user-http-request :lucky :post 204 (str "transform-job/" job-id "/runs/" run-id "/cancel"))

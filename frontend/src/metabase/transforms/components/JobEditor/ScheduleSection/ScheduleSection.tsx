@@ -19,6 +19,8 @@ import { isScheduleCronValue } from "metabase/common/components/Schedule/domain"
 import type { ScheduleChangeEvent } from "metabase/common/components/Schedule/types";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { getUser } from "metabase/current-user";
+import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { Box, Divider, Group, Tooltip } from "metabase/ui";
 import { getScheduleExplanation } from "metabase/utils/cron";
@@ -33,7 +35,6 @@ import type { TransformJobInfo } from "../types";
 type ScheduleSectionProps = {
   job: TransformJobInfo;
   readOnly?: boolean;
-  isCheckingPermissions?: boolean;
   onScheduleChange: (
     schedule: string,
     uiDisplayType: ScheduleDisplayType,
@@ -43,7 +44,6 @@ type ScheduleSectionProps = {
 export function ScheduleSection({
   job,
   readOnly,
-  isCheckingPermissions,
   onScheduleChange,
 }: ScheduleSectionProps) {
   return (
@@ -62,11 +62,7 @@ export function ScheduleSection({
           run={job?.last_run ?? null}
           neverRunMessage={t`This job hasn’t been run before.`}
         />
-        <RunButtonSection
-          job={job}
-          readOnly={readOnly}
-          isCheckingPermissions={isCheckingPermissions}
-        />
+        <RunButtonSection job={job} />
       </Group>
     </TitleSection>
   );
@@ -144,15 +140,9 @@ function ScheduleWidget({ job, onChangeSchedule }: ScheduleWidgetProps) {
 
 type RunButtonSectionProps = {
   job: TransformJobInfo;
-  readOnly?: boolean;
-  isCheckingPermissions?: boolean;
 };
 
-function RunButtonSection({
-  job,
-  readOnly,
-  isCheckingPermissions,
-}: RunButtonSectionProps) {
+function RunButtonSection({ job }: RunButtonSectionProps) {
   const [runJob] = useRunTransformJobMutation();
   const [cancelJobRun] = useCancelJobRunMutation();
   const { sendErrorToast } = useMetadataToasts();
@@ -160,24 +150,15 @@ function RunButtonSection({
     isCancelModalOpen,
     { open: openCancelModal, close: closeCancelModal },
   ] = useDisclosure(false);
+  const isInWorktree = useSelector((state) => getUser(state)?.worktree != null);
   const isSaved = job.id != null;
-  const hasTags = job.tag_ids?.length !== 0;
-  const canExecute = job.can_execute !== false;
-
-  const tooltipLabel = (() => {
-    if (isCheckingPermissions) {
-      return t`Checking permissions…`;
-    }
-    if (!canExecute) {
-      return t`Transform jobs can't be run in a worktree`;
-    }
-    if (!hasTags) {
-      return t`This job doesn't have tags to run.`;
-    }
-    if (readOnly) {
-      return t`Sorry, you don't have permission to run one or more of this job's transforms.`;
-    }
-  })();
+  const isRunDisabled = !isSaved || job.can_execute === false;
+  const disabledReason = isRunDisabled
+    ? getRunDisabledReason({
+        isInWorktree,
+        hasTags: job.tag_ids != null && job.tag_ids.length > 0,
+      })
+    : undefined;
 
   const handleRun = async () => {
     if (job.id == null) {
@@ -208,12 +189,11 @@ function RunButtonSection({
 
   return (
     <>
-      <Tooltip label={tooltipLabel} disabled={!tooltipLabel}>
+      <Tooltip label={disabledReason} disabled={disabledReason == null}>
         <RunButton
           id={job.id}
           run={job.last_run}
-          isDisabled={!isSaved || !hasTags || readOnly || !canExecute}
-          isLoading={isCheckingPermissions}
+          isDisabled={isRunDisabled}
           allowCancellation
           onRun={handleRun}
           onCancel={openCancelModal}
@@ -233,4 +213,21 @@ function RunButtonSection({
       />
     </>
   );
+}
+
+type RunDisabledReasonOpts = {
+  isInWorktree: boolean;
+  hasTags: boolean;
+};
+
+function getRunDisabledReason({
+  isInWorktree,
+  hasTags,
+}: RunDisabledReasonOpts) {
+  if (isInWorktree) {
+    return t`Transform jobs can't be run in a worktree`;
+  }
+  if (!hasTags) {
+    return t`This job doesn't have tags to run.`;
+  }
 }

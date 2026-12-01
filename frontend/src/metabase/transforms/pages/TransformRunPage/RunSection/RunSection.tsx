@@ -16,6 +16,8 @@ import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Link } from "metabase/common/components/Link";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { getUser } from "metabase/current-user";
+import { useSelector } from "metabase/redux";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { isActiveRunStatus } from "metabase/transforms/utils";
 import {
@@ -54,7 +56,6 @@ import { RunDagConfirmModal } from "./RunDagConfirmModal";
 type RunSectionProps = {
   transform: Transform;
   readOnly?: boolean;
-  permissionsReadOnly?: boolean;
   noTitle?: boolean;
 };
 
@@ -101,12 +102,7 @@ function useScheduledDagRun(transform: Transform) {
   };
 }
 
-export function RunSection({
-  transform,
-  readOnly,
-  permissionsReadOnly,
-  noTitle,
-}: RunSectionProps) {
+export function RunSection({ transform, readOnly, noTitle }: RunSectionProps) {
   const { isScheduled, schedule } = useScheduledDagRun(transform);
 
   const content = (
@@ -114,11 +110,7 @@ export function RunSection({
       <Stack>
         <Group p="xl" justify="space-between">
           <RunStatusSection transform={transform} isScheduled={isScheduled} />
-          <RunButtonSection
-            transform={transform}
-            permissionsReadOnly={permissionsReadOnly}
-            onScheduled={schedule}
-          />
+          <RunButtonSection transform={transform} onScheduled={schedule} />
         </Group>
         <RunOutputSection transform={transform} />
       </Stack>
@@ -201,15 +193,10 @@ function RunStatusSection({ transform, isScheduled }: RunStatusSectionProps) {
 
 type RunButtonSectionProps = {
   transform: Transform;
-  permissionsReadOnly?: boolean;
   onScheduled: (dagRunId: TransformDagRunId) => void;
 };
 
-function RunButtonSection({
-  transform,
-  permissionsReadOnly,
-  onScheduled,
-}: RunButtonSectionProps) {
+function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
   const [runTransform] = useRunTransformMutation();
   const [runTransformDag, { isLoading: isSubmittingDag }] =
     useRunTransformDagMutation();
@@ -221,8 +208,11 @@ function RunButtonSection({
   ] = useDisclosure(false);
   const [dagDirection, setDagDirection] =
     useState<TransformDagDirection | null>(null);
-  const canExecute = transform.can_execute !== false;
-  const isRunDisabled = permissionsReadOnly || !canExecute;
+  const isInWorktree = useSelector((state) => getUser(state)?.worktree != null);
+  const isRunDisabled = transform.can_execute === false;
+  const disabledReason = isRunDisabled
+    ? getRunDisabledReason({ isInWorktree })
+    : undefined;
 
   const handleRun = async () => {
     trackTransformTriggerManualRun({ transformId: transform.id });
@@ -265,10 +255,7 @@ function RunButtonSection({
 
   return (
     <>
-      <Tooltip
-        label={t`Transforms can't be run in a worktree`}
-        disabled={canExecute}
-      >
+      <Tooltip label={disabledReason} disabled={disabledReason == null}>
         <RunButton
           id={transform.id}
           run={transform.last_run}
@@ -311,6 +298,16 @@ function RunButtonSection({
       />
     </>
   );
+}
+
+type RunDisabledReasonOpts = {
+  isInWorktree: boolean;
+};
+
+function getRunDisabledReason({ isInWorktree }: RunDisabledReasonOpts) {
+  if (isInWorktree) {
+    return t`Transforms can't be run in a worktree`;
+  }
 }
 
 type RunOutputSectionProps = {

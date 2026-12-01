@@ -6,26 +6,34 @@ import {
   setupGetTransformJobEndpoint,
   setupRunTransformJobEndpoint,
 } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import type { TransformJob } from "metabase-types/api";
+import type { TransformJob, User } from "metabase-types/api";
 import {
+  createMockRemoteSyncWorktree,
   createMockTransformJob,
   createMockTransformRun,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { ScheduleSection } from "./ScheduleSection";
 
 type SetupOpts = {
+  currentUser?: User;
   job?: TransformJob;
 };
 
-function setup({ job = createMockTransformJob() }: SetupOpts = {}) {
+function setup({
+  currentUser = createMockUser(),
+  job = createMockTransformJob(),
+}: SetupOpts = {}) {
   setupGetTransformJobEndpoint(job);
   setupRunTransformJobEndpoint(job.id);
 
   const onScheduleChange = jest.fn();
   const { rerender } = renderWithProviders(
     <ScheduleSection job={job} onScheduleChange={onScheduleChange} />,
+    { storeInitialState: createMockState({ currentUser }) },
   );
 
   return { rerender, onScheduleChange };
@@ -83,8 +91,11 @@ describe("ScheduleSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("should not allow to run a job in a worktree", async () => {
-    setup({ job: createMockTransformJob({ can_execute: false }) });
+  it("should not allow to run job in worktree", async () => {
+    setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      job: createMockTransformJob({ can_execute: false }),
+    });
 
     const runButton = screen.getByRole("button", { name: "Run now" });
     expect(runButton).toBeDisabled();
@@ -94,6 +105,30 @@ describe("ScheduleSection", () => {
         name: "Transform jobs can't be run in a worktree",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("should not allow to run job without tags", async () => {
+    setup({ job: createMockTransformJob({ tag_ids: [], can_execute: false }) });
+
+    const runButton = screen.getByRole("button", { name: "Run now" });
+    expect(runButton).toBeDisabled();
+    await userEvent.hover(runButton);
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "This job doesn't have tags to run.",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("should show no tooltip without reason for disabled run", async () => {
+    setup({
+      job: createMockTransformJob({ tag_ids: [1], can_execute: false }),
+    });
+
+    const runButton = screen.getByRole("button", { name: "Run now" });
+    expect(runButton).toBeDisabled();
+    await userEvent.hover(runButton);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("should allow cancelling a running job", async () => {

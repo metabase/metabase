@@ -8,6 +8,7 @@ import {
   setupListTransformTagsEndpoint,
   setupRunTransformDagEndpoint,
 } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import type {
@@ -15,12 +16,15 @@ import type {
   Transform,
   TransformJob,
   TransformRunForJobRun,
+  User,
 } from "metabase-types/api";
 import {
+  createMockRemoteSyncWorktree,
   createMockTransform,
   createMockTransformJob,
   createMockTransformRun,
   createMockTransformRunForJobRun,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { RunSection } from "./RunSection";
@@ -36,19 +40,23 @@ const DEFAULT_DAG_MEMBERS: TransformRunForJobRun[] = [
   }),
 ];
 
-function setup({
-  transform,
-  runDagResponse,
-  dagMembers = DEFAULT_DAG_MEMBERS,
-  jobs = [],
-  noTitle,
-}: {
+type SetupOpts = {
+  currentUser?: User;
   transform?: Transform;
   runDagResponse?: RunTransformDagResponse;
   dagMembers?: TransformRunForJobRun[];
   jobs?: TransformJob[];
   noTitle?: boolean;
-} = {}) {
+};
+
+function setup({
+  currentUser = createMockUser(),
+  transform,
+  runDagResponse,
+  dagMembers = DEFAULT_DAG_MEMBERS,
+  jobs = [],
+  noTitle,
+}: SetupOpts = {}) {
   const testTransform =
     transform ?? createMockTransform({ id: TRANSFORM_ID, last_run: null });
 
@@ -67,6 +75,7 @@ function setup({
       <RunSection transform={testTransform} noTitle={noTitle} />
       <UndoListing />
     </>,
+    { storeInitialState: createMockState({ currentUser }) },
   );
 }
 
@@ -93,8 +102,9 @@ describe("RunSection run button", () => {
     expect(screen.queryByTestId("run-options-button")).not.toBeInTheDocument();
   });
 
-  it("explains that transforms can't be run in a worktree", async () => {
+  it("explains that transforms can't be run in worktree", async () => {
     setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,
@@ -109,6 +119,20 @@ describe("RunSection run button", () => {
         name: "Transforms can't be run in a worktree",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("shows no tooltip without reason for disabled run", async () => {
+    setup({
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: false,
+      }),
+    });
+
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });
 

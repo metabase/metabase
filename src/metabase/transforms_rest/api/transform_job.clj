@@ -331,7 +331,7 @@
   [{:keys [job-id run-id]} :- [:map {:closed true}
                                [:job-id ms/PositiveInt]
                                [:run-id ms/PositiveInt]]]
-  (api/check-403 (:can_execute (t2/hydrate (api/read-check :model/TransformJob job-id) :can_execute)))
+  (api/read-check :model/TransformJob job-id)
   (api/check-404 (transforms-rest.db/job-run run-id job-id))
   (api/check-400 (transforms.core/cancel-job-run! run-id))
   nil)

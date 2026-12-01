@@ -125,12 +125,14 @@
     (mapv #(vary-meta % assoc k answer) jobs)))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_execute]
-  "Whether the current user can run each of `jobs`: they can read it, in the default remote sync worktree, the only one
-  where transforms run."
+  "Whether the current user can run each of `jobs`: it has tags and they can read it, in the default remote sync
+  worktree, the only one where transforms run."
   [_model k jobs]
-  (for [job (t2/hydrate jobs :can_read)]
+  (for [job (t2/hydrate jobs :can_read :tag_ids)]
     (when job
-      (assoc job k (and (not (mdb/non-default-worktree?)) (mi/can-read? job))))))
+      (assoc job k (boolean (and (not (mdb/non-default-worktree?))
+                                 (seq (:tag_ids job))
+                                 (mi/can-read? job)))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_write]
   [_model k jobs]
