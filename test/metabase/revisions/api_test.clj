@@ -1301,9 +1301,12 @@
                 saved         (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
                                                     {:dashcards [(dashcard -1 card-1 0) (dashcard -2 card-2 4)]})
                 kept          (m/find-first #(= card-1 (:card_id %)) (:dashcards saved))]
-            ;; Drop the second card and resize the first, so the revert updates one dashcard and recreates the other.
+            ;; Drop the second card, and resize and disconnect the first, so the revert updates one dashcard and
+            ;; recreates the other.
             (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
-                                  {:dashcards [(assoc (dashcard (:id kept) card-1 0) :size_x 6)]})
+                                  {:dashcards [(assoc (dashcard (:id kept) card-1 0)
+                                                      :size_x             6
+                                                      :parameter_mappings [])]})
             (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)]
               (is (=? {:revert    {:id int?, :description "reverted to an earlier version."}
                        :dashcards [(dashcard (:id kept) card-1 0) (dissoc (dashcard nil card-2 4) :id)]}
