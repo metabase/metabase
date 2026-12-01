@@ -18,6 +18,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [clojure.walk :as walk]
+   [java-time.api :as t]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
@@ -27,6 +28,7 @@
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.test :as mt]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -438,11 +440,24 @@
 (deftest skip-ran-replays-only-what-the-snapshot-does-not-record-test
   (testing "replaying the whole changelog over a loaded snapshot runs none of the changesets it records again"
     (impl/with-temp-empty-app-db [conn :h2]
-      (when (snapshot/loadable? conn :h2)
-        (snapshot/load-snapshot! conn :h2)
-        (let [recorded (recorded-changesets conn)]
-          (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
-          (is (= []
-                 (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
-          (is (= (set (snapshot/changesets conn))
-                 (set/union recorded (recorded-changesets conn)))))))))
+      (snapshot/load-snapshot! conn :h2)
+      (let [recorded (recorded-changesets conn)]
+        (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
+        (is (= []
+               (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
+        (is (= (set (snapshot/changesets conn))
+               (set/union recorded (recorded-changesets conn))))))))
+
+(deftest snapshot-loaded-db-accepts-next-month-test
+  (testing "a Postgres test app DB loaded from the snapshot accepts query executions dated next month"
+    (mt/test-driver :postgres
+      (impl/with-temp-empty-app-db [conn :postgres]
+        (#'initialize.db/load-snapshot-if-empty!)
+        (is (=? [{:id pos-int?}]
+                (jdbc/insert! {:connection conn} :query_execution
+                              {:hash         (.getBytes "hash")
+                               :started_at   (t/adjust (t/local-date) :first-day-of-next-month)
+                               :running_time 1
+                               :result_rows  0
+                               :native       false
+                               :context      "ad-hoc"})))))))
