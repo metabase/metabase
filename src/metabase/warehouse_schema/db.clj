@@ -518,6 +518,15 @@
   [rows :- [:sequential ::warehouse-schema.schema/table-user-settings.create]]
   (app-db/insert-returning-instances! :model/TableUserSettings rows))
 
+(mu/defn clear-table-user-settings-data-layer!
+  "Set the `data_layer` of the TableUserSettings with `ids` to nil and its flag to false, returning the number updated.
+  The model's hooks would mark the nil as user-set, so this writes the table directly."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/sum-batched app-db/update-partition-size
+                      #(t2/update! :metabase_table_user_settings :id [:in %]
+                                   {:data_layer nil, :data_layer_set false, :updated_at [:current-timestamp]})
+                      ids))
+
 (mu/defn update-table-user-settings-rows!
   "Apply `rows`, each the id of a TableUserSettings and the columns to change, one update per distinct change."
   [rows :- [:sequential :map]]

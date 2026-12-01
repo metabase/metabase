@@ -807,6 +807,10 @@
         (t2/update! :model/Table :id visible-id {:data_layer :final})
         (serialization/load :model/Table [(dissoc (export-of visible-id) :data_layer)])
         (is (= :final (layer visible-id))))
+      (testing "export from before data_layer shows a hidden table as internal"
+        (t2/update! :model/Table :id visible-id {:data_layer :hidden})
+        (serialization/load :model/Table [(dissoc (export-of visible-id) :data_layer)])
+        (is (= :internal (layer visible-id))))
       (testing "export from before data_layer creates a visible table as internal"
         (serialization/load :model/Table [(-> (export-of visible-id) (dissoc :data_layer) (assoc :name "new_t"))])
         (is (= :internal (t2/select-one-fn :data_layer :model/Table :db_id db-id :name "new_t")))))))

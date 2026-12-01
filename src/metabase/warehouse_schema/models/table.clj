@@ -670,11 +670,21 @@
         entities))
 
 (defn- imported-updates
-  "The Table `rows` an import updates, without the nil `data_layer` of an export from before `data_layer`, so the
-  Table keeps its own."
+  "The Table `rows` an import updates, with the nil `data_layer` of an export from before `data_layer`, which shows the
+  Table, read as internal over a hidden Table and left out over the others, so they keep their own."
   [rows]
   ;; An insert leaves the nil out too, and the column's default applies.
-  (mapv #(cond-> % (and (contains? % :data_layer) (nil? (:data_layer %))) (dissoc :data_layer)) rows))
+  (let [unset? #(and (contains? % :data_layer) (nil? (:data_layer %)))
+        hidden (into #{}
+                     (comp (filter #(= :hidden (:data_layer %))) (map :id))
+                     (when-let [ids (not-empty (into [] (comp (filter unset?) (map :id)) rows))]
+                       (vals (warehouse-schema.db/tables-by-ids ids))))]
+    (mapv (fn [row]
+            (cond
+              (not (unset? row)) row
+              (hidden (:id row)) (assoc row :data_layer :internal)
+              :else              (dissoc row :data_layer)))
+          rows)))
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table

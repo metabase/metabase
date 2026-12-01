@@ -392,14 +392,15 @@
   (and (contains? row :data_layer) (nil? (:data_layer row))))
 
 (defn- clear-data-layers!
-  "Unset the `data_layer` of the TableUserSettings with `ids`, its value and its flag, deleting the settings this
-  leaves without a user value, and publish the writes."
+  "Set the `data_layer` that the TableUserSettings with `ids` hold, not as a user value, to nil, deleting the settings
+  this leaves without a user value, and publish the writes."
   [ids]
   (when-let [stored (not-empty (into []
-                                     (filter #(or (some? (:data_layer %)) (:data_layer_set %)))
+                                     (filter #(and (some? (:data_layer %)) (not (:data_layer_set %))))
                                      (vals (user-settings-writes/settings-by-id writes-spec ids))))]
-    (-> {}
-        (update-settings! (for [settings stored] [settings {:data_layer nil, :data_layer_set false}]))
+    (warehouse-schema.db/clear-table-user-settings-data-layer! (mapv :id stored))
+    (-> (u/for-map [settings stored]
+          [(:id settings) {:before settings, :after (assoc settings :data_layer nil)}])
         (user-settings-writes/delete-empty! writes-spec (map :table_id stored))
         (user-settings-writes/publish-writes! writes-spec))))
 
@@ -407,9 +408,10 @@
   "Apply the settings `rows` an import updates, storing a nil `data_layer` for those of entities that leave it unset, so
   that their next export leaves it out too."
   [rows]
-  ;; Settings writes refuse a nil `data_layer`, so the nil and its flag go in through a write of their own.
+  ;; Settings writes refuse a nil `data_layer`, so the first write leaves it out but clears its flag, before any of it
+  ;; reaches the Table, and the nil goes in through a write of its own.
   (t2/with-transaction [_conn]
-    (update-table-user-settings! (mapv #(cond-> % (unset-data-layer? %) (dissoc :data_layer :data_layer_set)) rows))
+    (update-table-user-settings! (mapv #(cond-> % (unset-data-layer? %) (dissoc :data_layer)) rows))
     (clear-data-layers! (into [] (comp (filter unset-data-layer?) (map :id)) rows)))
   rows)
 

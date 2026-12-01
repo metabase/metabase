@@ -221,9 +221,15 @@
     (when cleaned
       (with-known-user-set cleaned (set tables/field-user-set-columns)))))
 
+(defn- shown-data-layer
+  "The `data_layer` of a Table whose user made it visible on an older sender.
+  It is `data-layer`, but internal in place of none or of one that hides the Table, which that sender did not read."
+  [data-layer]
+  (if (or (nil? data-layer) (#{"hidden" "copper"} data-layer)) "internal" data-layer))
+
 (defn- with-legacy-visibility
   "The Table entry `entry` with an older sender's `visibility_type` read as `data_layer`.
-  A non-nil one hides the Table, and a user-set one makes `data_layer` user-set, internal when the entry has none.
+  A non-nil one hides the Table, and a user-set one makes `data_layer` user-set, as [[shown-data-layer]] when nil.
   A user-set `data_layer` the entry has no value for, a NULL an older sender stored, is no longer user-set."
   [{:keys [visibility_type data_layer user_set] :as entry}]
   (let [null-choice? (and (nil? data_layer) (some #{"data_layer"} user_set))
@@ -237,7 +243,7 @@
       (assoc :data_layer "hidden")
 
       (some #{"visibility_type"} user-set)
-      (-> (update :data_layer #(or % "internal"))
+      (-> (cond-> (nil? visibility_type) (update :data_layer shown-data-layer))
           (assoc :user_set (into [] (comp (replace {"visibility_type" "data_layer"}) (distinct)) user-set))))))
 
 (defn- accepted-table

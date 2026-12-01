@@ -226,19 +226,39 @@
       (is (= {:table :final, :settings [nil false]}
              (layer-of-table-and-settings table-id))))))
 
+(defn- export-of-settings
+  "The serdes export of the TableUserSettings of the Table with `table-id`."
+  [table-id]
+  (first (serialization/export-batch :model/TableUserSettings
+                                     [(t2/select-one :model/TableUserSettings :table_id table-id)])))
+
 (deftest settings-serdes-import-without-data-layer-over-a-user-set-one-test
-  (testing "an export that leaves data_layer unset loads over local settings that set it"
+  (testing "an export of a Table and of settings that leave data_layer unset loads over local settings that set it"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                   :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
+      (let [exported       (export-new-settings! table-id)
+            table          (t2/select-one :model/Table :id table-id)
+            exported-table (first (serialization/export-batch :model/Table [table]))]
+        (table-user-settings/update-table-user-settings!
+         [{:id (t2/select-one-pk :model/TableUserSettings :table_id table-id), :data_layer :hidden}])
+        (serialization/load :model/Table [exported-table])
+        (serialization/load :model/TableUserSettings [exported])
+        (is (= {:table :final, :settings [nil false]}
+               (layer-of-table-and-settings table-id)))
+        (testing "and exports as it was imported"
+          (is (= exported (export-of-settings table-id))))))))
+
+(deftest settings-serdes-import-without-data-layer-over-one-not-user-set-test
+  (testing "an export that leaves data_layer unset clears a local data_layer that is not a user value"
     (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
                    :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
       (let [exported (export-new-settings! table-id)]
-        (table-user-settings/update-table-user-settings!
-         [{:id (t2/select-one-pk :model/TableUserSettings :table_id table-id), :data_layer :hidden}])
+        ;; Written past the model, whose hooks would mark the value user-set.
+        (t2/update! :metabase_table_user_settings :table_id table-id {:data_layer "hidden", :data_layer_set false})
         (serialization/load :model/TableUserSettings [exported])
-        (is (= {:table :hidden, :settings [nil false]}
+        (is (= {:table :final, :settings [nil false]}
                (layer-of-table-and-settings table-id)))
-        (testing "and exports as it was imported"
-          (let [settings (t2/select-one :model/TableUserSettings :table_id table-id)]
-            (is (= exported (first (serialization/export-batch :model/TableUserSettings [settings]))))))))))
+        (is (= exported (export-of-settings table-id)))))))
 
 (deftest null-data-layer-refused-test
   (mt/with-temp [:model/Table {table-id :id :as table} {}]

@@ -631,14 +631,21 @@
          :visibility_type nil
          :user_set        ["visibility_type"]
          :fields          []}
-        {:schema "PUBLIC", :name "made_visible_without_layer", :user_set ["visibility_type"], :fields []}])
+        {:schema "PUBLIC", :name "made_visible_without_layer", :user_set ["visibility_type"], :fields []}
+        {:schema     "PUBLIC"
+         :name       "made_visible_over_copper"
+         :data_layer "copper"
+         :user_set   ["visibility_type"]
+         :fields     []}])
       (is (= {:tables   {"bird_sightings"             :hidden
                          "plain"                      :internal
                          "made_visible"               :final
-                         "made_visible_without_layer" :internal}
+                         "made_visible_without_layer" :internal
+                         "made_visible_over_copper"   :internal}
               :settings {"bird_sightings"             [:hidden true]
                          "made_visible"               [:final true]
-                         "made_visible_without_layer" [:internal true]}}
+                         "made_visible_without_layer" [:internal true]
+                         "made_visible_over_copper"   [:internal true]}}
              (layers-and-settings receiver-id))))))
 
 (deftest an-older-senders-null-data-layer-is-not-user-set-test
