@@ -55,11 +55,13 @@ describe("scenarios > admin > settings > API keys", () => {
       .click();
     cy.findByRole("menuitem", { name: /edit/i }).click();
     cy.button("Regenerate API key").click();
+    // a fresh alias, so the wait below can only yield the list fetched after regenerating
+    cy.intercept("GET", "/api/api-key").as("getKeysAfterRegenerate");
     cy.button("Regenerate").click();
     cy.wait("@regenerateKey");
     cy.findByLabelText("The API key").should("include.value", "mb_");
 
-    cy.wait("@getKeys").then(({ response }) => {
+    cy.wait("@getKeysAfterRegenerate").then(({ response }) => {
       const { created_at, updated_at } = response?.body?.[0] ?? {};
       // after regeneration, created_at and updated_at should be different
       // they're too close to check via UI though
