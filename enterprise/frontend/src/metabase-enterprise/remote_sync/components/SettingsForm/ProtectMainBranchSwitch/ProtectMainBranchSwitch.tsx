@@ -3,7 +3,7 @@ import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
 import { useSetting } from "metabase/settings";
-import { Stack, Switch, Text } from "metabase/ui";
+import { Input, Switch } from "metabase/ui";
 import { useGetRemoteSyncIsDirtyQuery } from "metabase-enterprise/api";
 import type { RemoteSyncType } from "metabase-types/api";
 
@@ -23,17 +23,15 @@ export function ProtectMainBranchSwitch() {
   const isProtected = type === "read-only";
 
   return (
-    <Stack gap="sm">
-      <Stack gap="xs">
-        <Text component="label" htmlFor={PROTECT_MAIN_BRANCH_ID} fw="bold">
-          {t`Protect the main branch`}
-        </Text>
-        <Text c="text-secondary" size="sm">
-          {hasUnpushedChanges
-            ? t`Push your changes first: protecting the main branch discards changes that aren't pushed yet.`
-            : t`Changes are made on separate branches in their own worktrees, and only reach the main branch through a reviewed pull request.`}
-        </Text>
-      </Stack>
+    <Input.Wrapper
+      id={PROTECT_MAIN_BRANCH_ID}
+      label={t`Protect the main branch`}
+      description={
+        hasUnpushedChanges
+          ? t`Push your changes first: protecting the main branch discards changes that aren't pushed yet.`
+          : t`Changes are made on separate branches in their own worktrees, and only reach the main branch through a reviewed pull request.`
+      }
+    >
       <Switch
         id={PROTECT_MAIN_BRANCH_ID}
         label={isProtected ? t`Enabled` : t`Disabled`}
@@ -43,6 +41,6 @@ export function ProtectMainBranchSwitch() {
           setType(event.currentTarget.checked ? "read-only" : "read-write")
         }
       />
-    </Stack>
+    </Input.Wrapper>
   );
 }
