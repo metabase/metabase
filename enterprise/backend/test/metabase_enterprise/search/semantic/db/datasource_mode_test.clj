@@ -66,13 +66,13 @@
     (let [start-budget      @#'semantic.db.datasource/start-budget
           remaining-seconds @#'semantic.db.datasource/remaining-seconds
           budget            (start-budget {:budget-seconds 30})]
-      (with-redefs [u/since-ms (constantly 0)]
+      (mt/with-dynamic-fn-redefs [u/since-ms (constantly 0)]
         (is (= 30 (remaining-seconds budget))))
       (testing "a statement that already spent most of it leaves the rest only what is left"
-        (with-redefs [u/since-ms (constantly 25000)]
+        (mt/with-dynamic-fn-redefs [u/since-ms (constantly 25000)]
           (is (= 5 (remaining-seconds budget)))))
       (testing "and once it is gone the check throws rather than passing JDBC a zero, which means no limit"
-        (with-redefs [u/since-ms (constantly 30000)]
+        (mt/with-dynamic-fn-redefs [u/since-ms (constantly 30000)]
           (is (thrown-with-msg? ExceptionInfo #"ran out of time" (remaining-seconds budget))))))))
 
 (defmacro ^:private with-support-cache
