@@ -43,11 +43,8 @@ export function setupTableEndpoints(
   table.fields?.forEach((field) => setupFieldEndpoints({ ...field, table }));
 }
 
-export function setupTableQueryMetadataEndpoint(
-  table: Table,
-  response: Table | Promise<Table> = table,
-) {
-  fetchMock.get(`path:/api/table/${table.id}/query_metadata`, response);
+export function setupTableQueryMetadataEndpoint(table: Table) {
+  fetchMock.get(`path:/api/table/${table.id}/query_metadata`, table);
 }
 
 export function setupTableQueryMetadataEndpointError(

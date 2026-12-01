@@ -46,6 +46,8 @@ export interface TimelineData {
 export interface TimelineEvent extends TimelineEventData {
   id: TimelineEventId;
   timeline_id: TimelineId;
+  /** The event's timeline, with its collection; only a single event's GET includes it. */
+  timeline?: Timeline;
   creator?: UserInfo;
   created_at: string;
 }

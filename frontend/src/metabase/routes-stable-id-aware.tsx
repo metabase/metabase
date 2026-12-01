@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import _ from "underscore";
 
 import {
-  skipToken,
   useGetActionQuery,
   useGetCardQuery,
   useGetCollectionQuery,
@@ -10,7 +9,6 @@ import {
   useGetMeasureQuery,
   useGetSegmentQuery,
   useGetSnippetQuery,
-  useGetTableQueryMetadataQuery,
   useGetTimelineEventQuery,
   useGetTimelineQuery,
   useGetTransformQuery,
@@ -34,7 +32,6 @@ import type {
   CardType,
   Dashboard,
   Table,
-  TableId,
   Timeline,
   TimelineEvent,
 } from "metabase-types/api";
@@ -244,33 +241,19 @@ type WithTable<Entity> = {
   table: Table;
 };
 
-/** Adds the table of a loaded segment or measure, which its URL needs. */
-function useWithTable<Entity extends { table_id: TableId }>({
+/** Pairs a loaded segment or measure with the table its response includes, which its URL needs. */
+function useWithTable<Entity extends { table?: Table }>({
   data: entity,
   error,
   isFetching,
 }: EntityQueryResult<Entity>): EntityQueryResult<WithTable<Entity>> {
-  const {
-    data: table,
-    error: tableError,
-    isFetching: isTableFetching,
-  } = useGetTableQueryMetadataQuery(
-    entity ? { id: entity.table_id } : skipToken,
-  );
-  const tableErrorAfterRequest = useErrorAfterRequest(
-    tableError,
-    isTableFetching,
-  );
+  const table = entity?.table;
   const data = useMemo(
     () => (entity && table ? { entity, table } : undefined),
     [entity, table],
   );
 
-  return {
-    data,
-    error: error ?? tableErrorAfterRequest,
-    isFetching: isFetching || isTableFetching,
-  };
+  return { data, error, isFetching };
 }
 
 type TimelineEventWithTimeline = {
@@ -278,36 +261,18 @@ type TimelineEventWithTimeline = {
   timeline: Timeline;
 };
 
-/** Loads a timeline event by its entity ID together with its timeline, which the event's URL needs. */
+/** Loads a timeline event by its entity ID, with the timeline its response includes, which the event's URL needs. */
 function useTimelineEventWithTimeline(
   entityId: BaseEntityId,
 ): EntityQueryResult<TimelineEventWithTimeline> {
-  const {
-    data: event,
-    error: eventError,
-    isFetching: isEventFetching,
-  } = useGetTimelineEventQuery(entityId);
-  const {
-    data: timeline,
-    error: timelineError,
-    isFetching: isTimelineFetching,
-  } = useGetTimelineQuery(
-    event ? { id: event.timeline_id, include: "events" } : skipToken,
-  );
-  const timelineErrorAfterRequest = useErrorAfterRequest(
-    timelineError,
-    isTimelineFetching,
-  );
+  const { data: event, error, isFetching } = useGetTimelineEventQuery(entityId);
+  const timeline = event?.timeline;
   const data = useMemo(
     () => (event && timeline ? { event, timeline } : undefined),
     [event, timeline],
   );
 
-  return {
-    data,
-    error: eventError ?? timelineErrorAfterRequest,
-    isFetching: isEventFetching || isTimelineFetching,
-  };
+  return { data, error, isFetching };
 }
 
 /**

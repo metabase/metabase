@@ -20,11 +20,7 @@ import {
   setupMeasureByEntityIdEndpoint,
   setupNativeQuerySnippetByEntityIdEndpoint,
   setupSegmentByEntityIdEndpoint,
-  setupTableQueryMetadataEndpoint,
-  setupTableQueryMetadataEndpointError,
   setupTimelineByEntityIdEndpoint,
-  setupTimelineEndpoint,
-  setupTimelineEndpointError,
   setupTimelineEventByEntityIdEndpoint,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -50,13 +46,7 @@ import { PLUGIN_AUDIT, reinitialize } from "metabase/plugins";
 import type * as Redux from "metabase/redux";
 import { Route, useParams } from "metabase/router";
 import { defer } from "metabase/utils/promise";
-import type {
-  CardType,
-  Document,
-  Table,
-  Timeline,
-  User,
-} from "metabase-types/api";
+import type { CardType, Document, User } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -1003,22 +993,20 @@ describe("entity ID routes", () => {
     );
   });
 
-  it("opens a timeline event by its entity ID and caches it under its numeric ID", async () => {
+  it("opens a timeline event by its entity ID, with the timeline its response includes, and caches it under its numeric ID", async () => {
     const entityId = createMockEntityId("iqD6mVK_mGnL8t2b-Jgd_");
     const event = createMockTimelineEvent({
       id: 9,
       timeline_id: 7,
       name: "Black Friday sale",
-    });
-    const timeline = createMockTimeline({
-      id: 7,
-      name: "Marketing campaigns",
-      collection_id: 5,
-      collection: createMockCollection({ id: 5, name: "Marketing" }),
-      events: [event],
+      timeline: createMockTimeline({
+        id: 7,
+        name: "Marketing campaigns",
+        collection_id: 5,
+        collection: createMockCollection({ id: 5, name: "Marketing" }),
+      }),
     });
     setupTimelineEventByEntityIdEndpoint(entityId, event);
-    setupTimelineEndpoint(timeline);
     const { router, store } = setup({
       initialRoute: `/timeline-event/entity/${entityId}`,
     });
@@ -1032,11 +1020,7 @@ describe("entity ID routes", () => {
       event.id,
     )(store.getState());
     expect(cachedEvent.data).toEqual(event);
-    const cachedTimeline = timelineApi.endpoints.getTimeline.select({
-      id: timeline.id,
-      include: "events",
-    })(store.getState());
-    expect(cachedTimeline.data).toEqual(timeline);
+    expect(fetchMock.callHistory.calls("path:/api/timeline/7")).toHaveLength(0);
   });
 
   it.each([
@@ -1055,19 +1039,18 @@ describe("entity ID routes", () => {
         timeline_id: 7,
         name: "Black Friday sale",
         archived: isArchived,
-      });
-      const timeline = createMockTimeline({
-        id: 7,
-        name: "Marketing campaigns",
-        collection_id: 5,
-        collection: createMockCollection({
-          id: 5,
-          name: "Marketing",
-          can_write: canWrite,
+        timeline: createMockTimeline({
+          id: 7,
+          name: "Marketing campaigns",
+          collection_id: 5,
+          collection: createMockCollection({
+            id: 5,
+            name: "Marketing",
+            can_write: canWrite,
+          }),
         }),
       });
       setupTimelineEventByEntityIdEndpoint(entityId, event);
-      setupTimelineEndpoint(timeline);
       const { router } = setup({
         initialRoute: `/timeline-event/entity/${entityId}`,
       });
@@ -1100,15 +1083,14 @@ describe("entity ID routes", () => {
         timeline_id: 7,
         name: "Black Friday sale",
         archived: isArchived,
-      });
-      const timeline = createMockTimeline({
-        id: 7,
-        name: "Marketing campaigns",
-        collection_id: 5,
-        collection: createMockCollection({ id: 5, name: "Marketing" }),
+        timeline: createMockTimeline({
+          id: 7,
+          name: "Marketing campaigns",
+          collection_id: 5,
+          collection: createMockCollection({ id: 5, name: "Marketing" }),
+        }),
       });
       setupTimelineEventByEntityIdEndpoint(entityId, event);
-      setupTimelineEndpoint(timeline);
       const { router } = setup({
         initialRoute: `/timeline-event/entity/${entityId}/move?source=email`,
       });
@@ -1119,57 +1101,6 @@ describe("entity ID routes", () => {
       expect(router?.location.search).toBe("?source=email");
     },
   );
-
-  it("does not report an earlier failure of a timeline while it loads again for another event", async () => {
-    const saleEntityId = createMockEntityId("iqD6mVK_mGnL8t2b-Jgd_");
-    const launchEntityId = createMockEntityId("Zr1cXo8nPq5-TfU3wVbKe");
-    const sale = createMockTimelineEvent({
-      id: 9,
-      timeline_id: 7,
-      name: "Black Friday sale",
-    });
-    const launch = createMockTimelineEvent({
-      id: 10,
-      timeline_id: 7,
-      name: "Spring collection launch",
-    });
-    const timeline = createMockTimeline({
-      id: 7,
-      name: "Marketing campaigns",
-      collection_id: 5,
-      collection: createMockCollection({ id: 5, name: "Marketing" }),
-      events: [sale, launch],
-    });
-    setupTimelineEventByEntityIdEndpoint(saleEntityId, sale);
-    setupTimelineEndpointError(timeline.id);
-    const { router, store } = setup({
-      initialRoute: `/timeline-event/entity/${saleEntityId}`,
-    });
-    await waitFor(() =>
-      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
-    );
-    const retry = defer<Timeline>();
-    fetchMock.removeRoutes();
-    setupTimelineEventByEntityIdEndpoint(launchEntityId, launch);
-    setupTimelineEndpoint(timeline, retry.promise);
-
-    act(() => {
-      router?.navigate(`/timeline-event/entity/${launchEntityId}`);
-    });
-    await waitFor(() =>
-      expect(
-        fetchMock.callHistory.calls(`path:/api/timeline/${timeline.id}`),
-      ).toHaveLength(2),
-    );
-
-    expect(store.getState().app.errorPage).toBeNull();
-    retry.resolve(timeline);
-    await waitFor(() =>
-      expect(router?.location.pathname).toBe(
-        "/collection/5-marketing/timelines/7/events/10/edit",
-      ),
-    );
-  });
 
   it("opens an action by its entity ID and caches it under its numeric ID", async () => {
     const action = createMockQueryAction({
@@ -1191,16 +1122,16 @@ describe("entity ID routes", () => {
     expect(cached.data).toEqual(action);
   });
 
-  it("opens a segment by its entity ID and caches it under its numeric ID", async () => {
+  it("opens a segment by its entity ID, with the table its response includes, and caches it under its numeric ID", async () => {
     const entityId = createMockEntityId("0FOcxxBpOwgzlF7888IJn");
     const table = createMockTable({ id: 9, db_id: 3, schema: "public" });
     const segment = createMockSegment({
       id: 7,
       name: "Large orders",
       table_id: table.id,
+      table,
     });
     setupSegmentByEntityIdEndpoint(entityId, segment);
-    setupTableQueryMetadataEndpoint(table);
     const { router, store } = setup({
       initialRoute: `/segment/entity/${entityId}`,
     });
@@ -1214,104 +1145,9 @@ describe("entity ID routes", () => {
       store.getState(),
     );
     expect(cached.data).toEqual(segment);
-  });
-
-  it("reports a failed request for the table of a segment", async () => {
-    const entityId = createMockEntityId("0FOcxxBpOwgzlF7888IJn");
-    const segment = createMockSegment({
-      id: 7,
-      name: "Large orders",
-      table_id: 9,
-    });
-    setupSegmentByEntityIdEndpoint(entityId, segment);
-    setupTableQueryMetadataEndpointError(segment.table_id);
-    const initialRoute = `/segment/entity/${entityId}`;
-    const { router, store } = setup({ initialRoute });
-
-    await waitFor(() =>
-      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
-    );
-    expect(router?.location.pathname).toBe(initialRoute);
-  });
-
-  it("reports a failed request for the table again when the address is opened a second time", async () => {
-    const entityId = createMockEntityId("0FOcxxBpOwgzlF7888IJn");
-    const segment = createMockSegment({
-      id: 7,
-      name: "Large orders",
-      table_id: 9,
-    });
-    setupSegmentByEntityIdEndpoint(entityId, segment);
-    setupTableQueryMetadataEndpointError(segment.table_id);
-    const initialRoute = `/segment/entity/${entityId}`;
-    const { router, store } = setup({ initialRoute });
-    await waitFor(() =>
-      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
-    );
-
-    act(() => {
-      router?.navigate("/start");
-    });
-    expect(store.getState().app.errorPage).toBeNull();
-    act(() => {
-      router?.navigate(initialRoute);
-    });
-
-    await waitFor(() =>
-      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
-    );
     expect(
-      fetchMock.callHistory.calls(
-        `path:/api/table/${segment.table_id}/query_metadata`,
-      ),
-    ).toHaveLength(2);
-  });
-
-  it("does not report an earlier failure of a table while it loads again for another segment", async () => {
-    const largeOrdersEntityId = createMockEntityId("0FOcxxBpOwgzlF7888IJn");
-    const recentOrdersEntityId = createMockEntityId("Wm4sYh2QdE9-LkJ6vNx0R");
-    const table = createMockTable({ id: 9, db_id: 3, schema: "public" });
-    const largeOrders = createMockSegment({
-      id: 7,
-      name: "Large orders",
-      table_id: table.id,
-    });
-    const recentOrders = createMockSegment({
-      id: 8,
-      name: "Recent orders",
-      table_id: table.id,
-    });
-    setupSegmentByEntityIdEndpoint(largeOrdersEntityId, largeOrders);
-    setupTableQueryMetadataEndpointError(table.id);
-    const { router, store } = setup({
-      initialRoute: `/segment/entity/${largeOrdersEntityId}`,
-    });
-    await waitFor(() =>
-      expect(store.getState().app.errorPage).toMatchObject({ status: 500 }),
-    );
-    const retry = defer<Table>();
-    fetchMock.removeRoutes();
-    setupSegmentByEntityIdEndpoint(recentOrdersEntityId, recentOrders);
-    setupTableQueryMetadataEndpoint(table, retry.promise);
-
-    act(() => {
-      router?.navigate(`/segment/entity/${recentOrdersEntityId}`);
-    });
-    await waitFor(() =>
-      expect(
-        fetchMock.callHistory.calls(
-          `path:/api/table/${table.id}/query_metadata`,
-        ),
-      ).toHaveLength(2),
-    );
-
-    expect(store.getState().app.errorPage).toBeNull();
-    retry.resolve(table);
-    await waitFor(() =>
-      expect(router?.location.pathname).toBe(
-        "/data-studio/data/database/3/schema/3:public/table/9/segments/8",
-      ),
-    );
+      fetchMock.callHistory.calls(`path:/api/table/${table.id}/query_metadata`),
+    ).toHaveLength(0);
   });
 
   describe("moving from one entity address to another", () => {
@@ -1350,16 +1186,16 @@ describe("entity ID routes", () => {
       );
     });
 
-    it("opens a route that needs a second request", async () => {
+    it("opens a route whose address needs more than the entity's own id", async () => {
       const entityId = createMockEntityId("0FOcxxBpOwgzlF7888IJn");
       const table = createMockTable({ id: 9, db_id: 3, schema: "public" });
       const segment = createMockSegment({
         id: 7,
         name: "Large orders",
         table_id: table.id,
+        table,
       });
       setupSegmentByEntityIdEndpoint(entityId, segment);
-      setupTableQueryMetadataEndpoint(table);
       const { router } = await setupOnNotFound();
 
       act(() => {
@@ -1374,16 +1210,16 @@ describe("entity ID routes", () => {
     });
   });
 
-  it("opens a measure by its entity ID and caches it under its numeric ID", async () => {
+  it("opens a measure by its entity ID, with the table its response includes, and caches it under its numeric ID", async () => {
     const entityId = createMockEntityId("Tbhlw5PiFlq74KKxlpw5o");
     const table = createMockTable({ id: 9, db_id: 3, schema: "public" });
     const measure = createMockMeasure({
       id: 7,
       name: "Total revenue",
       table_id: table.id,
+      table,
     });
     setupMeasureByEntityIdEndpoint(entityId, measure);
-    setupTableQueryMetadataEndpoint(table);
     const { router, store } = setup({
       initialRoute: `/measure/entity/${entityId}`,
     });
@@ -1397,6 +1233,9 @@ describe("entity ID routes", () => {
       store.getState(),
     );
     expect(cached.data).toEqual(measure);
+    expect(
+      fetchMock.callHistory.calls(`path:/api/table/${table.id}/query_metadata`),
+    ).toHaveLength(0);
   });
 
   it("opens a question by its entity ID and caches it under its numeric ID", async () => {
