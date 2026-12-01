@@ -27,6 +27,7 @@
    [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tools :as tools]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared :as shared]
    [metabase.util :as u]
@@ -145,12 +146,16 @@
    [:content :string]])
 
 (mr/def ::tool-message
-  "A tool result message, referencing a previous tool call by ID."
+  "A tool result message, referencing a previous tool call by ID. A failed result has `:is_error true`, and
+  `:error` when history has the class and code of the failure."
   [:map {:closed true}
    [:role [:= :tool]]
    [:tool_call_id :string]
    [:content :string]
-   [:is_error {:optional true} :boolean]])
+   [:is_error {:optional true} :boolean]
+   [:error {:optional true} [:map {:closed true}
+                             [:class ::tools.error/error-class]
+                             [:code :keyword]]]])
 
 (mr/def ::message
   "A single message in the conversation history.
