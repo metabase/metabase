@@ -1355,3 +1355,21 @@
         (let [response (mt/user-http-request :rasta :post 202 (format "card/%d/query" card-id))]
           (is (= "completed" (:status response)))
           (is (nil? (get-in response [:data :native_form]))))))))
+
+(deftest legacy-absolute-datetime-filter-applied-test
+  (testing "POST /api/dataset applies legacy between filter with absolute-datetime bounds (#85072)"
+    (mt/test-drivers (mt/normal-drivers)
+      (let [mp       (mt/metadata-provider)
+            date     (lib.metadata/field mp (mt/id :checkins :date))
+            query    (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+                         (lib/aggregate (lib/count)))
+            expected (-> query
+                         (lib/filter (lib/between date "2014-03-01" "2014-03-31"))
+                         qp/process-query
+                         mt/rows)
+            legacy   (assoc-in (lib/->legacy-MBQL query) [:query :filter]
+                               [:between [:field (mt/id :checkins :date) nil]
+                                [:absolute-datetime "2014-03-01" :day]
+                                [:absolute-datetime "2014-03-31" :day]])]
+        (is (= expected
+               (mt/rows (mt/user-http-request :crowberto :post 202 "dataset" legacy))))))))
