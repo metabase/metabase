@@ -46,12 +46,7 @@ where x < {{param}}`,
     H.chartPathWithFillColor("#88BF4D").should("have.length", 1);
     H.echartsContainer().findByText("20");
 
-    H.saveQuestion("55880");
-
-    // The saved question renders the same chart after a reload
-    cy.reload();
-    H.chartPathWithFillColor("#88BF4D").should("have.length", 1);
-    H.echartsContainer().findByText("20");
+    H.saveQuestion("55880", { wrapId: true });
 
     // Change filter value so values include numbers that can be parsed as valid dates
     cy.findByPlaceholderText("Param").clear().type("1500");
@@ -60,6 +55,11 @@ where x < {{param}}`,
     // Still renders a scatter chart with numeric x-axis
     H.echartsContainer().findByText("1,500");
     H.chartPathWithFillColor("#88BF4D").should("have.length", 4);
+
+    // The saved question loads again with its default parameter value
+    H.visitQuestion("@questionId");
+    H.chartPathWithFillColor("#88BF4D").should("have.length", 1);
+    H.echartsContainer().findByText("20");
   });
 
   it("should render a box plot in dashboard and support drill-through on boxes and outliers", () => {
