@@ -262,10 +262,14 @@
 
   - `:fulltext`: app-db on Postgres. Lexemes, with stemming and stopwords from the text-search language, and boolean
     tsquery operators.
-  - `:substring`: in-place, or app-db on H2. A term matches as a substring of any searched column."
+  - `:substring`: in-place, or app-db on H2, MySQL or MariaDB. A term matches as a substring of any searched column.
+
+  Each app DB is listed, so one added later has to say how it matches before Metabot offers it a keyword tool."
   []
   (case (keyword-engine)
-    :search.engine/appdb    (if (= :postgres (mdb/db-type)) :fulltext :substring)
+    :search.engine/appdb    (case (mdb/db-type)
+                              :postgres     :fulltext
+                              (:h2 :mysql)  :substring)
     :search.engine/in-place :substring
     nil))
 
