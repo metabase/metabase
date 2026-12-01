@@ -834,7 +834,7 @@
                              (get card :visualization_settings))
         {:keys [content type] :as result} (js.svg/*javascript-visualization* cards-with-data viz-settings
                                                                              (custom-viz-bundles card))]
-    ;; Blank content means the plugin either never registered or exports no StaticVisualizationComponent.
+    ;; Blank content means the plugin either never registered or has no `renderStatic`.
     ;; Non-SVG output is refused: plugin HTML would reach emails unsanitized and its `<img>`s would be
     ;; fetched (by the mail client, or by CSSBox when rasterizing), letting the plugin send query data out.
     (if (and (render.util/custom-viz-display? (:display card))

@@ -97,8 +97,10 @@ export function registerCustomVizPlugin(
   });
   const display: CustomVizDisplayType = `custom:${identifier}`;
   const prefix = getCustomVizSettingKeyPrefix(display);
+  // The host only calls renderStatic; the plugin's component stays with the plugin.
+  const { StaticVisualizationComponent: _component, ...definition } = vizDef;
   customVizRegistry.set(display, {
-    ...vizDef,
+    ...definition,
     renderStatic: toHostStaticRenderer(vizDef, prefix),
   });
 

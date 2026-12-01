@@ -350,10 +350,9 @@ Static components run inside a **GraalJS (GraalVM) server-side JavaScript engine
 - Network: `fetch` and `XMLHttpRequest` are unavailable.
 - Timers: `setTimeout` and `setInterval` never run their callbacks.
 - Dynamic imports: `import()`
-- React effects: the component renders once, like server-side rendering, so `useEffect` and
-  `useLayoutEffect` never run and state never updates. Hooks such as `useMemo` work. Libraries that
-  measure the DOM in an effect render empty or incomplete output. Compute values in plain functions
-  and render SVG elements.
+- React effects and state: hooks run once, as in server-side rendering. `useEffect` and
+  `useLayoutEffect` never run. Libraries that measure the DOM in an effect render empty or incomplete output.
+  Compute values in plain functions and render SVG elements.
 
 **Guidelines:**
 
