@@ -244,8 +244,8 @@
 
 (def internal-failure
   "What the model reads when a call fails inside Metabase in a way no tool declared."
-  {:output (str "This call failed with an unexpected error. Don't retry the same call. "
-                "Try another approach, or tell the user it failed.")
+  {:output (str "This call failed with an unexpected error. Don't retry the same call before the user's next "
+                "message: try another approach, or tell the user it failed.")
    :error  {:class :unrecoverable :code :internal}})
 
 ;;; ──────────────────────────────────────────────────────────────────
