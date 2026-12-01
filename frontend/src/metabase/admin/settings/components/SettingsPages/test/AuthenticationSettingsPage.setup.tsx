@@ -1,6 +1,5 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import type { ReactElement } from "react";
 
 import {
   findRequests,
@@ -68,8 +67,6 @@ export interface SetupOpts {
   isEnterprise?: boolean;
   tab?: AuthSettingsPageTab;
   apiKeys?: ApiKey[];
-  /** Rendered instead of `<AuthenticationSettingsPage tab={tab} />`, e.g. a route's own component. */
-  page?: ReactElement;
 }
 
 export const setup = async ({
@@ -77,7 +74,6 @@ export const setup = async ({
   isEnterprise = false,
   tab = "authentication",
   apiKeys = testApiKeys,
-  page,
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
     "google-auth-enabled": false,
@@ -109,7 +105,7 @@ export const setup = async ({
 
   const rendered = renderWithProviders(
     <div>
-      {page ?? <AuthenticationSettingsPage tab={tab} />}
+      <AuthenticationSettingsPage tab={tab} />
       <UndoListing />
     </div>,
     {

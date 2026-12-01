@@ -1,12 +1,7 @@
 import fetchMock from "fetch-mock";
-import type { ComponentType } from "react";
 
-import { getStore, mainReducers } from "__support__/entities-store";
-import { createMockSettingsState } from "__support__/state";
 import { screen, waitFor, within } from "__support__/ui";
 import { apiKeyApi } from "metabase/admin/settings/api/api-key";
-import { getSettingsRoutes } from "metabase/admin/settingsRoutes";
-import { type RouteObject, toRouteObjects } from "metabase/router";
 import { settingsApi } from "metabase/settings";
 import type { ApiKey } from "metabase-types/api";
 
@@ -26,37 +21,6 @@ function createApiKeys(count: number): ApiKey[] {
     id: index + 1,
     name: `API key ${index + 1}`,
   }));
-}
-
-function findRoute(
-  routes: RouteObject[],
-  path: string,
-): RouteObject | undefined {
-  for (const route of routes) {
-    if (route.path === path) {
-      return route;
-    }
-    const child = findRoute(route.children ?? [], path);
-    if (child) {
-      return child;
-    }
-  }
-  return undefined;
-}
-
-async function loadSettingsRouteComponent(
-  path: string,
-): Promise<ComponentType> {
-  const store = getStore(mainReducers, { settings: createMockSettingsState() });
-  const route = findRoute(toRouteObjects(getSettingsRoutes(store)), path);
-  if (typeof route?.lazy !== "function") {
-    throw new Error(`No lazy settings route at ${path}`);
-  }
-  const { Component } = await route.lazy();
-  if (!Component) {
-    throw new Error(`The settings route at ${path} has no component`);
-  }
-  return Component;
 }
 
 const GOOGLE_CARD: AuthCardCase = {
@@ -185,11 +149,8 @@ describe("AuthenticationSettingsPage (OSS)", () => {
     },
   );
 
-  it("should fall back to the authentication page on the user provisioning route", async () => {
-    const UserProvisioningRoute = await loadSettingsRouteComponent(
-      "authentication/user-provisioning",
-    );
-    const { store } = await setup({ page: <UserProvisioningRoute /> });
+  it("should fall back to the authentication tab on the user provisioning tab", async () => {
+    const { store } = await setup({ tab: "user-provisioning" });
 
     expect(await screen.findByTestId("google-setting")).toBeInTheDocument();
     // the page picks its providers from the settings, so wait for them before the negative checks
