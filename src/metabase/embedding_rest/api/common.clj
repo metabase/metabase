@@ -683,7 +683,7 @@
   The `:preview` key will default to `false`."
   [token searched-param-id prefix id-query-params
    & {:keys [preview] :or {preview false}}]
-  (let [unsigned-token                                 (embed/unsign token)
+  (let [unsigned-token                                 ((if preview embed/unsign-for-preview embed/unsign) token)
         dashboard-id                                   (unsigned-token->dashboard-id unsigned-token)
         dashboard                                      (embedding-rest.db/dashboard dashboard-id)
         _                                              (when-not preview (check-embedding-enabled-for-dashboard dashboard))
@@ -737,7 +737,7 @@
   ([token param-key value]
    (dashboard-param-remapped-value token param-key value nil))
   ([token param-key value {:keys [preview] :or {preview false}}]
-   (let [unsigned-token             (embed/unsign token)
+   (let [unsigned-token             ((if preview embed/unsign-for-preview embed/unsign) token)
          dashboard-id               (unsigned-token->dashboard-id unsigned-token)
          dashboard                  (embedding-rest.db/dashboard dashboard-id)
          _                          (when-not preview (check-embedding-enabled-for-dashboard dashboard))

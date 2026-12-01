@@ -9,20 +9,35 @@
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
    [metabase.embedding-rest.api.embed-test :as embed-test]
    [metabase.embedding-rest.api.preview-embed :as api.preview-embed]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.lib.core :as lib]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.test :as mt]
+   [metabase.test.http-client :as client]
    [metabase.tiles.api-test :as tiles.api-test]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.random :as u.random]
    [toucan2.core :as t2]))
 
+(def ^:dynamic *signed-preview?* false)
+
+(defn- preview-token [claims]
+  (if *signed-preview?*
+    (jwt/sign claims (u.random/secure-hex 32))
+    (jwt-test/unsecured-token claims)))
+
 ;;; --------------------------------------- GET /api/preview_embed/card/:token ---------------------------------------
 
+(defn- card-token [card & [claims]]
+  (preview-token (merge {:resource {:question (u/the-id card)} :params {}} claims)))
+
+(defn dash-token [dashboard & [claims]]
+  (preview-token (merge {:resource {:dashboard (u/the-id dashboard)} :params {}} claims)))
+
 (defn- card-url [card & [additional-token-params]]
-  (str "preview_embed/card/" (embed-test/card-token card (merge {:_embedding_params {}} additional-token-params))))
+  (str "preview_embed/card/" (card-token card (merge {:_embedding_params {}} additional-token-params))))
 
 (deftest card-test
   (testing "GET /api/preview_embed/card/:token"
@@ -40,8 +55,8 @@
                    (embed-test/with-temp-card [card]
                      (mt/user-http-request :crowberto :get 400 (card-url card)))))))
         (testing "check that if embedding is enabled globally requests fail if they are signed with the wrong key"
-          (is (= "Message seems corrupt or manipulated"
-                 (mt/user-http-request :crowberto :get 400 (embed-test/with-new-secret-key! (card-url card))))))
+          (is (= "Preview tokens must use alg none and an empty signature."
+                 (mt/user-http-request :crowberto :get 400 (binding [*signed-preview?* true] (card-url card))))))
         (testing "Check that only ENABLED params that ARE NOT PRESENT IN THE JWT come back"
           (embed-test/with-temp-card [card {:dataset_query
                                             {:database (mt/id)
@@ -69,8 +84,19 @@
 
 (defn- card-query-url [card & [additional-token-params]]
   (str "preview_embed/card/"
-       (embed-test/card-token card (merge {:_embedding_params {}} additional-token-params))
+       (card-token card (merge {:_embedding_params {}} additional-token-params))
        "/query"))
+
+(deftest preview-query-missing-claims-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true]
+    (embed-test/with-temp-card [card]
+      (doseq [[claims keypath] [[[] [:resource :question]]
+                                [{:params {}} [:resource :question]]
+                                [{:resource [] :params {}} [:resource :question]]
+                                [{:resource {:question (:id card)}} [:params]]]]
+        (is (= (str "Token is missing value for keypath " keypath)
+               (mt/user-http-request :crowberto :get 400
+                                     (str "preview_embed/card/" (jwt-test/unsecured-token claims) "/query"))))))))
 
 (deftest query-test
   (testing "GET /api/preview_embed/card/:token/query"
@@ -89,8 +115,8 @@
             (is (= "Embedding is not enabled."
                    (mt/user-http-request :crowberto :get 400 (card-query-url card))))))
         (testing "check that if embedding is enabled globally requests fail if they are signed with the wrong key"
-          (is (= "Message seems corrupt or manipulated"
-                 (mt/user-http-request :crowberto :get 400 (embed-test/with-new-secret-key! (card-query-url card))))))))))
+          (is (= "Preview tokens must use alg none and an empty signature."
+                 (mt/user-http-request :crowberto :get 400 (binding [*signed-preview?* true] (card-query-url card))))))))))
 
 (deftest query-locked-params-test
   (testing "GET /api/preview_embed/card/:token/query"
@@ -217,8 +243,8 @@
 ;;; ------------------------------------ GET /api/preview_embed/dashboard/:token -------------------------------------
 
 (defn- dashboard-url [dashboard & [additional-token-params]]
-  (str "preview_embed/dashboard/" (embed-test/dash-token dashboard (merge {:_embedding_params {}}
-                                                                          additional-token-params))))
+  (str "preview_embed/dashboard/" (dash-token dashboard (merge {:_embedding_params {}}
+                                                               additional-token-params))))
 
 (deftest dashboard-test
   (testing "GET /api/preview_embed/dashboard/:token"
@@ -235,8 +261,8 @@
             (is (= "Embedding is not enabled."
                    (mt/user-http-request :crowberto :get 400 (dashboard-url dash))))))
         (testing "check that if embedding is enabled globally requests fail if they are signed with the wrong key"
-          (is (= "Message seems corrupt or manipulated"
-                 (mt/user-http-request :crowberto :get 400 (embed-test/with-new-secret-key! (dashboard-url dash))))))))))
+          (is (= "Preview tokens must use alg none and an empty signature."
+                 (mt/user-http-request :crowberto :get 400 (binding [*signed-preview?* true] (dashboard-url dash))))))))))
 
 (deftest only-enabled-params-not-in-jwt-test
   (testing "Check that only ENABLED params that ARE NOT PRESENT IN THE JWT come back"
@@ -256,8 +282,8 @@
 ;;; ------------------ GET /api/preview_embed/dashboard/:token/dashcard/:dashcard-id/card/:card-id -------------------
 
 (defn- dashcard-url [dashcard & [additional-token-params]]
-  (str "preview_embed/dashboard/" (embed-test/dash-token (:dashboard_id dashcard) (merge {:_embedding_params {}}
-                                                                                         additional-token-params))
+  (str "preview_embed/dashboard/" (dash-token (:dashboard_id dashcard) (merge {:_embedding_params {}}
+                                                                              additional-token-params))
        "/dashcard/" (u/the-id dashcard)
        "/card/" (:card_id dashcard)))
 
@@ -314,8 +340,8 @@
                  (mt/with-temporary-setting-values [enable-embedding-modular false]
                    (mt/user-http-request :crowberto :get 400 (dashcard-url dashcard))))))
         (testing "check that if embedding is enabled globally requests fail if they are signed with the wrong key"
-          (is (= "Message seems corrupt or manipulated"
-                 (mt/user-http-request :crowberto :get 400 (embed-test/with-new-secret-key! (dashcard-url dashcard))))))))))
+          (is (= "Preview tokens must use alg none and an empty signature."
+                 (mt/user-http-request :crowberto :get 400 (binding [*signed-preview?* true] (dashcard-url dashcard))))))))))
 
 (deftest dashcard-archived-card-test
   (testing "GET /api/preview_embed/dashboard/:token/dashcard/:dashcard-id/card/:card-id"
@@ -451,7 +477,7 @@
 
 (defn- pivot-card-query-url [card & [additional-token-params]]
   (str "preview_embed/pivot/card/"
-       (embed-test/card-token card (merge {:_embedding_params {}} additional-token-params))
+       (card-token card (merge {:_embedding_params {}} additional-token-params))
        "/query"))
 
 (deftest pivot-query-test
@@ -475,19 +501,19 @@
         (testing "should fail if embedding is disabled"
           (is (= "Embedding is not enabled."
                  (mt/with-temporary-setting-values [enable-embedding false]
-                   (embed-test/with-new-secret-key!
+                   (binding [*signed-preview?* true]
                      (embed-test/with-temp-card [card (api.pivots/pivot-card)]
                        (mt/user-http-request :crowberto :get 400 (pivot-card-query-url card))))))))
         (testing "should fail if embedding is enabled and the wrong key is used"
-          (is (= "Message seems corrupt or manipulated"
+          (is (= "Preview tokens must use alg none and an empty signature."
                  (embed-test/with-embedding-enabled-and-new-secret-key!
                    (embed-test/with-temp-card [card (api.pivots/pivot-card)]
-                     (mt/user-http-request :crowberto :get 400 (embed-test/with-new-secret-key! (pivot-card-query-url card))))))))))))
+                     (mt/user-http-request :crowberto :get 400 (binding [*signed-preview?* true] (pivot-card-query-url card))))))))))))
 
 (defn- pivot-dashcard-url [dashcard & [additional-token-params]]
   (str "preview_embed/pivot/dashboard/"
-       (embed-test/dash-token (:dashboard_id dashcard) (merge {:_embedding_params {}}
-                                                              additional-token-params))
+       (dash-token (:dashboard_id dashcard) (merge {:_embedding_params {}}
+                                                   additional-token-params))
        "/dashcard/" (u/the-id dashcard)
        "/card/" (:card_id dashcard)))
 
@@ -512,11 +538,11 @@
             (testing "should fail if embedding is disabled"
               (is (= "Embedding is not enabled."
                      (mt/with-temporary-setting-values [enable-embedding-modular false]
-                       (embed-test/with-new-secret-key!
+                       (binding [*signed-preview?* true]
                          (mt/user-http-request :crowberto :get 400 (pivot-dashcard-url dashcard)))))))
             (testing "should fail if embedding is enabled and the wrong key is used"
-              (is (= "Message seems corrupt or manipulated"
-                     (mt/user-http-request :crowberto :get 400 (embed-test/with-new-secret-key! (pivot-dashcard-url dashcard))))))))))))
+              (is (= "Preview tokens must use alg none and an empty signature."
+                     (mt/user-http-request :crowberto :get 400 (binding [*signed-preview?* true] (pivot-dashcard-url dashcard))))))))))))
 
 (deftest pivot-dashcard-archived-card-test
   (testing "GET /api/preview_embed/pivot/dashboard/:token/dashcard/:dashcard-id/card/:card-id refuses a trashed Card"
@@ -574,7 +600,7 @@
 
 (def ^:dynamic *secret-key* nil)
 
-(defn sign [claims] (jwt/sign claims *secret-key*))
+(defn sign [claims] (preview-token claims))
 
 (defn do-with-new-secret-key! [f]
   (binding [*secret-key* (random-embedding-secret-key)]
@@ -588,12 +614,6 @@
   `(mt/with-temporary-setting-values [~'enable-embedding-modular true]
      (with-new-secret-key!
        ~@body)))
-
-(defn dash-token
-  [dash-or-id & [additional-token-params]]
-  (sign (merge {:resource {:dashboard (u/the-id dash-or-id)}
-                :params   {}}
-               additional-token-params)))
 
 ;;; ----------------------------- GET /api/preview_embed/card/:token/params/:param-key/values --------------------------
 
@@ -609,7 +629,7 @@
                                                         :type                 "category"
                                                         :values_source_type   "static-list"
                                                         :values_source_config {:values ["African" "American" "Asian"]}}]}]
-        (let [signed-token (embed-test/card-token card {:_embedding_params {:static_category "enabled"}})]
+        (let [signed-token (card-token card {:_embedding_params {:static_category "enabled"}})]
           (testing "Should work if the param we're fetching values for is enabled"
             (is (= {:values          [["African"] ["American"] ["Asian"]]
                     :has_more_values false}
@@ -623,8 +643,8 @@
       (api.card-test/with-card-param-values-fixtures [{:keys [field-filter-card param-keys]}]
         (let [embedding-params (zipmap (map (comp keyword :slug) (:parameters field-filter-card))
                                        (repeat "enabled"))
-              signed-token     (embed-test/card-token field-filter-card
-                                                      {:_embedding_params embedding-params})
+              signed-token     (card-token field-filter-card
+                                           {:_embedding_params embedding-params})
               response         (mt/user-http-request :crowberto :get 200
                                                      (format "preview_embed/card/%s/params/%s/values"
                                                              signed-token (:field-values param-keys)))]
@@ -666,9 +686,9 @@
                                         :target ["dimension" ["template-tag" "product_id_fk"]]}
                                        {:id "user_id_pk", :name "PK->Name", :slug "user_id_pk", :type "id"
                                         :target ["dimension" ["template-tag" "user_id_pk"]]}]})]
-          (let [token (embed-test/card-token card {:_embedding_params {:quantity      "enabled"
-                                                                       :product_id_fk "enabled"
-                                                                       :user_id_pk    "enabled"}})]
+          (let [token (card-token card {:_embedding_params {:quantity      "enabled"
+                                                            :product_id_fk "enabled"
+                                                            :user_id_pk    "enabled"}})]
             (testing "values for internally-remapped param"
               (is (map? (mt/user-http-request :crowberto :get 200
                                               (format "preview_embed/card/%s/params/quantity/values" token)))))
@@ -832,7 +852,7 @@
     (embed-test/with-embedding-enabled-and-new-secret-key!
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-query)
                                                 :enable_embedding true}]
-        (let [token (embed-test/card-token card-id)]
+        (let [token (card-token card-id)]
           (is (png? (mt/user-http-request
                      :crowberto :get 200 (format "preview_embed/tiles/card/%s/1/1/1"
                                                  token)
@@ -847,7 +867,7 @@
                      :model/Card          {card-id :id}      {:dataset_query (venues-query)}
                      :model/DashboardCard {dashcard-id :id}  {:card_id card-id
                                                               :dashboard_id dashboard-id}]
-        (let [token (embed-test/dash-token dashboard-id)]
+        (let [token (dash-token dashboard-id)]
           (is (png? (mt/user-http-request
                      :crowberto :get 200 (format "preview_embed/tiles/dashboard/%s/dashcard/%d/card/%d/1/1/1"
                                                  token
@@ -866,7 +886,7 @@
                                                               :dashboard_id dashboard-id}]
         (is (= "Not found."
                (mt/user-http-request :crowberto :get 404 (format "preview_embed/tiles/dashboard/%s/dashcard/%d/card/%d/1/1/1"
-                                                                 (embed-test/dash-token dashboard-id) dashcard-id card-id)
+                                                                 (dash-token dashboard-id) dashcard-id card-id)
                                      :latField (tiles.api-test/encoded-lat-field-ref)
                                      :lonField (tiles.api-test/encoded-lon-field-ref))))))))
 
@@ -875,7 +895,7 @@
     (embed-test/with-embedding-enabled-and-new-secret-key!
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (tiles.api-test/implicit-join-query)
                                                 :enable_embedding true}]
-        (let [token (embed-test/card-token card-id)]
+        (let [token (card-token card-id)]
           (is (= "Fields referenced via implicit joins are not supported."
                  (mt/user-http-request
                   :crowberto :get 400 (format "preview_embed/tiles/card/%s/1/1/1" token)
@@ -889,7 +909,7 @@
                      :model/Card          {card-id :id}      {:dataset_query (tiles.api-test/implicit-join-query)}
                      :model/DashboardCard {dashcard-id :id}  {:card_id card-id
                                                               :dashboard_id dashboard-id}]
-        (let [token (embed-test/dash-token dashboard-id)]
+        (let [token (dash-token dashboard-id)]
           (is (= "Fields referenced via implicit joins are not supported."
                  (mt/user-http-request
                   :crowberto :get 400 (format "preview_embed/tiles/dashboard/%s/dashcard/%d/card/%d/1/1/1"
@@ -898,3 +918,29 @@
                                               card-id)
                   :latField (tiles.api-test/encoded-implicit-join-field-ref :latitude)
                   :lonField (tiles.api-test/encoded-implicit-join-field-ref :longitude)))))))))
+
+(deftest preview-authorization-before-decoding-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true]
+    (doseq [token [(jwt-test/unsecured-token {:resource {:question 1 :dashboard 1} :params {}}) "invalid.token."]
+            path [(str "card/" token)
+                  (str "card/" token "/query")
+                  (str "card/" token "/params/p/values")
+                  (str "card/" token "/params/p/remapping")
+                  (str "dashboard/" token)
+                  (str "dashboard/" token "/params/p/values")
+                  (str "dashboard/" token "/params/p/search/a")
+                  (str "dashboard/" token "/params/p/remapping")
+                  (str "dashboard/" token "/dashcard/1/card/1")
+                  (str "pivot/card/" token "/query")
+                  (str "pivot/dashboard/" token "/dashcard/1/card/1")
+                  (str "tiles/card/" token "/1/1/1")
+                  (str "tiles/dashboard/" token "/dashcard/1/card/1/1/1/1")]
+            :let [url (str "preview_embed/" path)
+                  args [:value "a" :latField (tiles.api-test/encoded-lat-field-ref)
+                        :lonField (tiles.api-test/encoded-lon-field-ref)]]]
+      (is (some? (apply client/client :get 401 url args)))
+      (is (= "You don't have permissions to do that."
+             (apply mt/user-http-request :rasta :get 403 url args)))
+      (mt/with-temporary-setting-values [enable-embedding-modular false]
+        (is (= "Embedding is not enabled."
+               (apply mt/user-http-request :crowberto :get 400 url args)))))))
