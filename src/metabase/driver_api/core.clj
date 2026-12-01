@@ -3,7 +3,6 @@
   (:require
    [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
-   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.appearance.core :as appearance]
    [metabase.classloader.core :as classloader]
@@ -12,7 +11,6 @@
    [metabase.database-routing.core :as database-routing]
    [metabase.driver-api.impl]
    [metabase.events.core :as events]
-   [metabase.legacy-mbql.schema :as mbql.s]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -61,7 +59,7 @@
    [potemkin :as p]))
 
 ;; driver-api facade must keep re-exporting deprecated vars until all drivers migrate off them
-#_{:clj-kondo/ignore [:deprecated-var :discouraged-var]}
+#_{:clj-kondo/ignore [:deprecated-var]}
 (p/import-vars
  actions/cached-database
  actions/cached-database-via-table-id
@@ -146,7 +144,6 @@
  qp.reducible/reducible-rows
  qp.relative-datetime/maybe-cacheable-relative-datetime-honeysql
  qp.setup/with-qp-setup
- qp.store/->legacy-metadata
  qp.store/initialized?
  qp.store/metadata-provider
  qp.store/with-metadata-provider
@@ -175,11 +172,6 @@
  system/readable-path?
  system/site-uuid
  upload.db/current-database)
-
-(defn ^:deprecated current-user
-  "Fetch the user making the request."
-  []
-  api/*current-user*)
 
 (defn canceled-chan
   "If this channel is bound you can check if it has received a message
@@ -322,34 +314,6 @@
   "::lib.schema.validate/error"
   ::lib.schema.validate/error)
 
-(def ^{:deprecated "0.63.0"} mbql.schema.DateTimeValue
-  "::mbql.s/DateTimeValue"
-  ::mbql.s/DateTimeValue)
-
-(def ^{:deprecated "0.63.0"} mbql.schema.Aggregation
-  "::mbql.s/Aggregation"
-  ::mbql.s/Aggregation)
-
-(def ^{:deprecated "0.63.0"} mbql.schema.OrderBy
-  "::mbql.s/OrderBy"
-  ::mbql.s/OrderBy)
-
-(def ^{:deprecated "0.63.0"} mbql.schema.Query
-  "::mbql.s/Query"
-  ::mbql.s/Query)
-
-(def ^{:deprecated "0.63.0"} mbql.schema.value
-  "mbql.s/value"
-  ::mbql.s/value)
-
-(def ^{:deprecated "0.63.0"} mbql.schema.field
-  "mbql.s/field"
-  ::mbql.s/field)
-
-(def ^{:deprecated "0.63.0"} mbql.schema.FieldOrExpressionDef
-  "::mbql.s/FieldOrExpressionDef"
-  ::mbql.s/FieldOrExpressionDef)
-
 (def qp.add.source-table
   "::add/source-table"
   ::add/source-table)
@@ -385,11 +349,3 @@
 (def qp.compile.query-with-compiled-query
   "Schema for the output of [[compile]]: `:metabase.query-processor.compile/query-with-compiled-query`"
   ::qp.compile/query-with-compiled-query)
-
-(def ^{:deprecated "0.63.0"} MBQLQuery
-  "Schema for a legacy MBQL inner query."
-  ::mbql.s/MBQLInnerQuery)
-
-(def ^{:deprecated "0.63.0"} Join
-  "Schema for a legacy MBQL join."
-  ::mbql.s/Join)
