@@ -216,7 +216,7 @@
                                              " SET " people-name ".name = ? WHERE products.id = ?"))
                             ["refunded" 5] inputs
                             [(reading {:type :empty :name "nobody is refunded" :sql "SELECT * FROM %s WHERE name = 'refunded'"})]))))
-      (mt/test-driver :postgres
+      (when (= :postgres driver/*driver*)
         (testing "a parenthesized join in the USING of a DELETE"
           (is (=? {:status :passed}
                   (run-write! (str "DELETE FROM " people " USING (" orders " JOIN " products
