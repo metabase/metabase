@@ -190,10 +190,15 @@
   [m]
   (perf/update-keys m (fn [k] (some-> k name (str/replace #"_" "-") keyword))))
 
-(def col-type
-  "The dispatch function logic for format format-timestring.
-  Find the highest type of the object."
-  (some-fn :semantic_type :effective_type :base_type))
+(defn col-type
+  "The type to format a column by: its semantic type, unless that is a temporal type its data type is not, else its data type."
+  [{:keys [semantic_type] :as col}]
+  (let [data-type ((some-fn :effective_type :base_type) col)]
+    (if (and data-type
+             (isa? semantic_type :type/Temporal)
+             (not (isa? semantic_type data-type)))
+      data-type
+      (or semantic_type data-type))))
 
 (defmulti global-type-settings
   "Look up the global viz settings based on the type of the column. A multimethod is used because they match well

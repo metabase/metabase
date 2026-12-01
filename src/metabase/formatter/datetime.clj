@@ -104,12 +104,12 @@
 (def ^:private col-type
   "The dispatch function logic for format format-timestring.
   Find the first of the unit or highest type of the object."
-  (some-fn :unit :semantic_type :effective_type :base_type))
+  (some-fn :unit streaming.common/col-type))
 
 (defmulti format-timestring
   "Reformat a temporal literal string to the desired format based on column `:unit`, if provided, then on the column type.
 
-  The type is the highest present of semantic, effective, or base type. This is currently expected to be one of:
+  The type is the one `streaming.common/col-type` picks. This is currently expected to be one of:
 
   - `:type/Time` - The hour, minute, second, etc. portion of a day, not anchored to a date
 
