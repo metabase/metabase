@@ -124,12 +124,11 @@
      :field_id        field-id}))
 
 (mu/defn search-values-from-field-id-strict :- ms/FieldValuesResult
-  "Like [[search-values-from-field-id]], but honest about the two things that fn papers over, for callers (the MCP
-  `get_parameter_values` tool) that must not mislead an agent:
+  "Like [[search-values-from-field-id]], but different in two ways, for callers (the MCP `get_parameter_values` tool)
+  that must not mislead an agent:
 
-    1. `:has_more_values` is a floor: `true` exactly when the underlying query filled the
-       `default-max-field-search-limit` cap, so a column with more distinct values than the cap reads as truncated
-       rather than complete. Unlike [[search-values-from-field-id]] it does NOT report `true` merely because a
+    1. `:has_more_values` is `true` exactly when the underlying query filled the `default-max-field-search-limit`
+       cap. Unlike [[search-values-from-field-id]] it does NOT report `true` merely because a
        `query-string` narrowed the search — this fn runs the query itself and can count the rows, and claiming
        more exist when the search returned everything tells an agent to keep narrowing a list it already has
        in full.
