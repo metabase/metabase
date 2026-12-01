@@ -117,6 +117,11 @@
   ;; those cases
   (let [model (u/ignore-exceptions (t2.model/resolve-model (symbol model)))]
     (cond-> revision
+      ;; No Card snapshot records the `:id` of its row (see `metabase.revisions.impl.card`), but one stored by an
+      ;; older Metabase may still hold it. Drop it so that the Card after-select sees a snapshot, not a row.
+      (and (= model :model/Card) (map? (:object revision)))
+      (update :object dissoc :id)
+
       ;; For Card revisions, ensure :card_schema is present before calling after-select.
       ;; Old revisions from before v0.55 won't have this field!
       ;; We add the legacy default value to handle these cases.
