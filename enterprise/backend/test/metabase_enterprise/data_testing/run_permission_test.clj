@@ -3,6 +3,7 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.lib.core :as lib]
@@ -446,3 +447,54 @@
                                                       :name "no rows"
                                                       :sql  "SELECT * FROM public.venues_summary WHERE id < 0"}])}
                              transform-a-id transform-b-id)))))))))))))))
+
+(deftest a-change-of-subject-of-a-writing-test-to-another-database-needs-native-queries-there-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (perms.tu/with-no-data-perms-for-all-users!
+          (mt/with-temp [:model/Collection {coll-id :id} {}]
+            (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+            (let [db-a         (mt/id)
+                  card-a       (venues-card coll-id)
+                  reads-venues [{:type :empty :name "no rows" :sql (str "SELECT * FROM " (qualified :venues) " WHERE id < 0")}]
+                  create!      (fn [card-id]
+                                 (create-card-test! card-id [(venues-input "SELECT 1 AS id, 'one' AS name, 1 AS price")]
+                                                    reads-venues))
+                  update       (str "UPDATE " (qualified :venues) " SET name = ? WHERE id = ?")]
+              (mt/with-db-perms-for-group! (perms-group/all-users) db-a {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :query-builder-and-native}
+                ;; Database B is a second Database with the tables of A.
+                (mt/with-temp-copy-of-db
+                  (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                                :perms/create-queries :query-builder}
+                    (mt/with-temp [:model/Card {card-a-id :id} card-a
+                                   :model/Card {card-b-id :id} (venues-card coll-id)]
+                      (mt/with-model-cleanup [:model/CardTest]
+                        ;; Each card's plan is a write on the card's own Database, in place of its query.
+                        (with-redefs [data-testing.subject/subject-plan
+                                      (fn [_subject-type card _definition]
+                                        {:database (data-testing.subject/testable-database (:database_id card))
+                                         :compiled {:query update :params ["renamed" 1]}
+                                         :native?  true
+                                         :writes?  true})]
+                          (testing "premise: the user may run native queries on A and not on B"
+                            (is (= 202 (native-query-status :rasta db-a)))
+                            (is (= 403 (native-query-status :rasta (mt/id)))))
+                          (testing "premise: the subject of a test of either card writes, so the test has no output to compare"
+                            (doseq [card-id [card-a-id card-b-id]]
+                              (is (=? {:error-code "card-test.no-output"}
+                                      (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" (create! card-id))
+                                                            {:expectations [{:type    :equals
+                                                                             :name    "venue 1"
+                                                                             :format  :rows
+                                                                             :columns [{:name "id" :cast_type "INTEGER"}]
+                                                                             :rows    [{"id" 1}]}]})))))
+                          (check-change-of-subject
+                           :rasta
+                           {:entity      "card-test"
+                            :model       :model/CardTest
+                            :path        "ee/card-test/"
+                            :subject-key :card_id
+                            :create!     create!}
+                           card-a-id card-b-id))))))))))))))

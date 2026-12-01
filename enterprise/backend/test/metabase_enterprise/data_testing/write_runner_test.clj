@@ -2,6 +2,7 @@
   "Runs of a subject that modifies existing tables instead of returning rows. Each test gives a card a write plan in
   place of its own, so the runner's write step is tested apart from any subject type."
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
@@ -159,6 +160,130 @@
                   (run-write! (str "UPDATE " people " SET name = ? WHERE " people-name ".id = "
                                    "(SELECT min(" people-name ".id) FROM " people ")")
                               ["refunded"] [(people-rows)] [(reading refunded-only-1)]))))))))
+
+(defn- int-rows
+  "A rows input standing in for the test-data table `table-key` with `rows`, whose columns, all integers, are the keys
+  of the first row."
+  [table-key rows]
+  (let [[int-type] (data-testing.test-util/cast-types)]
+    {:table   (data-testing.test-util/table-ref table-key)
+     :format  :rows
+     :columns (mapv (fn [column] {:name column :cast_type int-type}) (keys (first rows)))
+     :rows    rows}))
+
+(deftest write-with-a-parenthesized-join-test
+  ;; The drivers this test has run on.
+  (mt/test-drivers (set/intersection (drivers-that-write) #{:postgres :mysql})
+    (let [people      (data-testing.test-util/qualified :people)
+          orders      (data-testing.test-util/qualified :orders)
+          products    (data-testing.test-util/qualified :products)
+          people-name (:name (data-testing.test-util/table-ref :people))
+          ;; Person 1 has the one order, of the one product.
+          inputs      [(people-rows)
+                       (int-rows :orders [{"id" 10 "user_id" 1 "product_id" 5}])
+                       (int-rows :products [{"id" 5}])]
+          passed      {:status       :passed
+                       :expectations [{:name "only person 1 is refunded" :status :passed}]}]
+      (testing "tables in a parenthesized join, named by their own names, are read from their inputs"
+        (is (=? passed
+                (run-write! (case driver/*driver*
+                              :postgres (str "UPDATE " people " SET name = ? FROM (" orders " JOIN " products
+                                             " ON products.id = orders.product_id)"
+                                             " WHERE " people-name ".id = orders.user_id AND products.id = ?")
+                              :mysql    (str "UPDATE " people " JOIN (" orders " JOIN " products
+                                             " ON products.id = orders.product_id) ON " people-name ".id = orders.user_id"
+                                             " SET " people-name ".name = ? WHERE products.id = ?"))
+                            ["refunded" 5] inputs [(reading refunded-only-1)]))))
+      (testing "and named by aliases"
+        (is (=? passed
+                (run-write! (case driver/*driver*
+                              :postgres (str "UPDATE " people " SET name = ? FROM (" orders " o JOIN " products
+                                             " p ON p.id = o.product_id) WHERE " people-name ".id = o.user_id AND p.id = ?")
+                              :mysql    (str "UPDATE " people " JOIN (" orders " o JOIN " products
+                                             " p ON p.id = o.product_id) ON " people-name ".id = o.user_id"
+                                             " SET " people-name ".name = ? WHERE p.id = ?"))
+                            ["refunded" 5] inputs [(reading refunded-only-1)]))))
+      (testing "control: an expectation that the write should fail does fail"
+        (is (=? {:status :failed}
+                (run-write! (case driver/*driver*
+                              :postgres (str "UPDATE " people " SET name = ? FROM (" orders " JOIN " products
+                                             " ON products.id = orders.product_id)"
+                                             " WHERE " people-name ".id = orders.user_id AND products.id = ?")
+                              :mysql    (str "UPDATE " people " JOIN (" orders " JOIN " products
+                                             " ON products.id = orders.product_id) ON " people-name ".id = orders.user_id"
+                                             " SET " people-name ".name = ? WHERE products.id = ?"))
+                            ["refunded" 5] inputs
+                            [(reading {:type :empty :name "nobody is refunded" :sql "SELECT * FROM %s WHERE name = 'refunded'"})]))))
+      (mt/test-driver :postgres
+        (testing "a parenthesized join in the USING of a DELETE"
+          (is (=? {:status :passed}
+                  (run-write! (str "DELETE FROM " people " USING (" orders " JOIN " products
+                                   " ON products.id = orders.product_id)"
+                                   " WHERE " people-name ".id = orders.user_id AND products.id = ?")
+                              [5] inputs
+                              [(reading {:type :empty :name "only person 2 is left" :sql "SELECT * FROM %s WHERE id <> 2"})
+                               (reading {:type :empty
+                                         :name "person 2 is left"
+                                         :sql  "SELECT 1 AS missing WHERE NOT EXISTS (SELECT * FROM %s WHERE id = 2)"})]))))))))
+
+(deftest write-with-a-comment-form-the-database-reads-another-way-is-refused-test
+  (mt/test-drivers (drivers-that-write)
+    (let [people  (data-testing.test-util/qualified :people)
+          refused (fn [sql expectation]
+                    (data-testing.test-util/refusal #(run-write! sql ["refunded" 1] [(people-rows)] [expectation])
+                                                    :form :expectation))]
+      (testing "control: a write statement and an expectation with a carriage return before a line feed run"
+        (is (nil? (refused (str "UPDATE " people "\r\nSET name = ? WHERE id = ?")
+                           (update (reading refunded-only-1) :sql str/replace " WHERE " "\r\nWHERE ")))))
+      (testing "a write statement with a carriage return and no line feed after it is refused as the query under test"
+        (is (=? {:error-type ::data-testing.errors/ambiguous-comment
+                 :form       "lone-carriage-return"
+                 :message    #"The SQL of the query under test holds a carriage return .*"}
+                (refused (str "UPDATE " people "\rSET name = ? WHERE id = ?") (reading refunded-only-1)))))
+      (testing "so is an expectation of a test whose subject writes, which the refusal names"
+        (is (=? {:error-type  ::data-testing.errors/ambiguous-comment
+                 :form        "lone-carriage-return"
+                 :expectation "only person 1 is refunded"
+                 :message     #"The SQL of expectation \"only person 1 is refunded\" holds a carriage return .*"}
+                (refused (refund-1) (update (reading refunded-only-1) :sql str/replace " WHERE " "\rWHERE ")))))
+      (mt/test-driver :mysql
+        ;; The orders table has no input. A write that reads it reads the real one, and the SQL that names it is a
+        ;; comment to the parser.
+        (testing "control: a comment that MySQL reads as a comment too is not refused"
+          (is (nil? (refused (str (refund-1) " /* OR id IN (SELECT user_id FROM orders) */") (reading refunded-only-1))))
+          (is (nil? (refused (str (refund-1) " -- OR id IN (SELECT user_id FROM orders)\n") (reading refunded-only-1)))))
+        (testing "the body of a `/*! ... */` comment, which MySQL runs"
+          (is (=? {:error-type ::data-testing.errors/ambiguous-comment
+                   :form       "executable-comment"
+                   :message    #"The SQL of the query under test holds a comment that opens with .*"}
+                  (refused (str (refund-1) " /*! OR id IN (SELECT user_id FROM orders) */") (reading refunded-only-1)))))
+        (testing "text after `--` with no space, which MySQL runs"
+          (is (=? {:error-type ::data-testing.errors/ambiguous-comment
+                   :form       "bare-dash-comment"
+                   :message    #"The SQL of the query under test holds `--` with no space after it.*"}
+                  (refused (str (refund-1) " --1 + (SELECT max(user_id) FROM orders)\n") (reading refunded-only-1)))))))))
+
+(deftest expectation-of-a-writing-test-reads-only-the-tables-the-test-stands-in-for-test
+  (mt/test-drivers (drivers-that-write)
+    (let [people-name (:name (data-testing.test-util/table-ref :people))
+          refused     (fn [table]
+                        (data-testing.test-util/refusal
+                         #(run-write! (refund-1) ["refunded" 1] [(people-rows)]
+                                      [(update refunded-only-1 :sql format table)])
+                         :expectation :references))]
+      (testing "control: an expectation that reads the input's table, as the input names it and by its bare name, runs"
+        (is (nil? (refused (data-testing.test-util/qualified :people))))
+        (is (nil? (refused people-name))))
+      (testing "an expectation that reads a table of the input's name in another schema is refused, naming the table"
+        (is (=? {:error-type  ::data-testing.errors/unremapped-reference
+                 :expectation "only person 1 is refunded"
+                 :references  [(str "elsewhere." people-name)]
+                 :message     #"The SQL of expectation \"only person 1 is refunded\" reads table\(s\) this test does not stand in for: .*"}
+                (refused (str "elsewhere." people-name)))))
+      (testing "so is one that reads a table with no input"
+        (is (=? {:error-type ::data-testing.errors/unremapped-reference
+                 :references [(data-testing.test-util/qualified :orders)]}
+                (refused (data-testing.test-util/qualified :orders))))))))
 
 (deftest write-to-an-undeclared-table-is-refused-test
   (mt/test-drivers (drivers-that-write)
