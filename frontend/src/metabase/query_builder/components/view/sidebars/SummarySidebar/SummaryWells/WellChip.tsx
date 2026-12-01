@@ -25,7 +25,10 @@ type WellChipProps = {
   rename?: WellChipRename;
   /** True while the chip's formula is open in the formula bar. */
   isSelected?: boolean;
-  /** When set, a click, Enter, or Space opens a menu to edit or rename the formula, and the chip is a tab stop. */
+  /**
+   * When set, the chip is a tab stop, and a click, Enter, or Space opens a menu to edit or rename the formula.
+   * The menu does not open while the formula is open in the formula bar.
+   */
   onEditFormula?: () => void;
   onRemove: () => void;
 };
@@ -46,7 +49,8 @@ export function WellChip({
     id: `chip:${drag.kind}:${key}`,
     data: drag,
   });
-  const menu = useFormulaChipMenu(onEditFormula !== undefined);
+  const hasMenu = onEditFormula !== undefined && !isSelected;
+  const menu = useFormulaChipMenu(hasMenu);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const isChipFocused = event.target === event.currentTarget;
@@ -54,7 +58,7 @@ export function WellChip({
       event.preventDefault();
       setIsRenaming(true);
     } else if (
-      onEditFormula &&
+      hasMenu &&
       isChipFocused &&
       (event.key === "Enter" || event.key === " ")
     ) {
@@ -81,7 +85,7 @@ export function WellChip({
     <Box
       ref={setNodeRef}
       className={cx(S.chip, {
-        [S.isFormulaChip]: onEditFormula !== undefined,
+        [S.isFormulaChip]: hasMenu,
         [S.isDragging]: isDragging,
         [S.isSelected]: isSelected || isRenaming,
       })}
@@ -90,7 +94,7 @@ export function WellChip({
       role={onEditFormula ? "group" : undefined}
       aria-label={onEditFormula ? label : undefined}
       aria-description={
-        onEditFormula
+        hasMenu
           ? t`Press Enter or Space to edit or rename the formula`
           : undefined
       }
