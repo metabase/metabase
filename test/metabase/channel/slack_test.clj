@@ -412,6 +412,9 @@
              (comp mock-200-response mock-users-response-body)
              (constantly (mock-200-response {:ok false, :error "missing_scope", :needed "users:read"})))}
           (slack/clear-channel-cache!)
-          (slack/refresh-channels-and-usernames!)
+          (mt/with-log-messages-for-level [messages [metabase.channel.slack :info]]
+            (slack/refresh-channels-and-usernames!)
+            (is (= (not (contains? expected-types "user"))
+                   (boolean (some #(str/includes? (:message %) "lacks the users:read scope") (messages))))))
           (is (= expected-types
                  (into #{} (map :type) (:channels (channel.settings/slack-cached-channels-and-usernames))))))))))

@@ -211,7 +211,10 @@
   (when (channel.settings/slack-configured?)
     (log/info "Refreshing slack channels and usernames.")
     (let [scopes        (oauth-scopes)
-          users         (future (if (contains? scopes "users:read") (vec (users-list)) []))
+          users         (future (if (contains? scopes "users:read")
+                                  (vec (users-list))
+                                  (do (log/info "Skipping Slack users: the token lacks the users:read scope.")
+                                      [])))
           conversations (future (vec (conversations-list :private-channels (contains? scopes "groups:read"))))]
       (channel.settings/slack-cached-channels-and-usernames! {:channels (concat @conversations @users)})
       (channel.settings/slack-channels-and-usernames-last-updated! (t/zoned-date-time)))))
