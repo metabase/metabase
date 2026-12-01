@@ -171,7 +171,7 @@
                                                                     :total 3}
                                                          "reports" {:data  (take limit-int (for [id (range 1 1001)] {:id id :model "card" :name (str "Report " id)}))
                                                                     :total 1000}
-                                                         (throw (ex-info "Search index unavailable" {}))))]
+                                                         (throw (ex-info "Search index unavailable" {:search/index-not-found? true}))))]
         (testing "a page cut short gives the total as a lower bound, since search caps the ranked pool"
           (is (= ["Showing 1 of at least 1000 results. To see more, raise `limit` (max 50) or make the query more specific."]
                  (result-notes (:output (invoke-search [(keyword-tool :general)] {:query "reports" :limit 1}))))))
@@ -1802,7 +1802,7 @@
 (deftest ^:parallel search-failure-test
   (testing "a failing search backend lets the agent browse what the search was limited to (BOT-2540)"
     (mt/with-test-user :crowberto
-      (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw (ex-info "Search Index not found." {})))]
+      (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw (ex-info "Search Index not found." {:search/index-not-found? true})))]
         (let [instance-step (str "Find the data with `read_resource` instead: read `metabase://collections` for "
                                  "metrics, models, questions and dashboards, or `metabase://databases`, then "
                                  "`metabase://database/{id}/tables`, for tables.")
@@ -1842,10 +1842,27 @@
                     :output (str "Search failed.\n" no-retry-step)}
                    (invoke-search [(keyword-tool :general)] {:query "orders"})))))))))
 
+(deftest search-failure-is-recoverable-only-for-a-missing-index-test
+  (mt/with-test-user :crowberto
+    (doseq [[description ex expected-error]
+            [["a missing index" (ex-info "Search Index not found." {:search/index-not-found? true})
+              {:class :recoverable :code ::search/search-failed}]
+             ["a failed semantic search, which names the keyword tool instead"
+              (ex-info "Error executing semantic search" {:type :semantic-search-error}
+                       (ex-info "Search Index not found." {:search/index-not-found? true}))
+              {:class :recoverable :code ::search/semantic-search-failed}]
+             ["a failure nobody planned for" (ex-info "Boom" {})
+              {:class :unrecoverable :code :internal}]]]
+      (testing description
+        (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw ex))]
+          (is (= expected-error
+                 (:error (invoke-search [(keyword-tool :general)] {:query "orders"})))))))))
+
 (deftest search-failure-without-a-scope-test
   (testing "a failed search whose browse scope can't be worked out still fails recoverably, without browse steps"
     (mt/with-test-user :rasta
-      (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw (ex-info "connection refused" {})))
+      (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw (ex-info "Search Index not found."
+                                                                                 {:search/index-not-found? true})))
                                   search/search-scope    (fn [& _] (throw (ex-info "connection refused" {})))]
         (is (= {:error  {:class :recoverable :code ::search/search-failed}
                 :output (str "Search failed.\nDo not call the search tools again in this turn. If you cannot find "
@@ -1860,7 +1877,7 @@
 (deftest search-failure-in-a-collection-browses-tables-test
   (testing "a collection's items never list tables, so recovery adds a table route when the search could match one"
     (mt/with-test-user :crowberto
-      (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw (ex-info "Search Index not found." {})))]
+      (mt/with-dynamic-fn-redefs [search/search-by-query (fn [_] (throw (ex-info "Search Index not found." {:search/index-not-found? true})))]
         (mt/with-temp [:model/Collection {data-id :id}    {:name "Data" :type "library-data"}
                        :model/Collection {metrics-id :id} {:name "Metrics" :type "library-metrics"}
                        :model/Collection {plain-id :id}   {:name "Plain"}]
@@ -2225,13 +2242,14 @@
         (is (false? @searched?))))))
 
 (deftest unchecked-fulltext-query-is-still-searched-test
-  (testing "a full-text query the database can't check is searched anyway, and a failure there is recoverable"
+  (testing "a full-text query the database can't check is searched anyway, and a missing index there is recoverable"
     (mt/with-test-user :rasta
       (let [searched? (atom false)]
         (mt/with-dynamic-fn-redefs [search-core/query-expr-problems (fn [& _] (throw (ex-info "connection reset" {})))
                                     search/search-by-query          (fn [_]
                                                                       (reset! searched? true)
-                                                                      (throw (ex-info "connection reset" {})))]
+                                                                      (throw (ex-info "Search Index not found."
+                                                                                      {:search/index-not-found? true})))]
           (is (= {:class :recoverable :code ::search/search-failed}
                  (:error (invoke-search [#'search/fulltext-search-tool] {:query "revenue"})))))
         (is (true? @searched?)))))
