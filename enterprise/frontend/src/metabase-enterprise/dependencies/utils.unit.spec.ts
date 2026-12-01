@@ -1,3 +1,6 @@
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import { mockSettings } from "__support__/settings";
+import { reinitialize } from "metabase/plugins";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
   AnalysisFindingError,
@@ -34,6 +37,7 @@ import {
   createMockTable,
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
+  createMockTokenFeatures,
   createMockTransformDependencyNode,
   createMockUserInfo,
 } from "metabase-types/api/mocks";
@@ -268,6 +272,46 @@ describe("getNodeLink", () => {
     }),
   ])("should not link the $type node in a data app's collection", (node) => {
     expect(getNodeLink(node)).toBeNull();
+  });
+
+  describe("with library", () => {
+    beforeEach(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({ library: true }),
+      });
+      setupEnterpriseOnlyPlugin("library");
+    });
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("should link metric in library to its Data Studio page (metabase#84380)", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          name: "My metric",
+          collection: createMockCollection({ type: "library-metrics" }),
+        }),
+      });
+      expect(getNodeLink(node)).toEqual({
+        label: "View this metric",
+        url: "/data-studio/library/metrics/1",
+      });
+    });
+
+    it("should link metric outside library to its main app page", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          name: "My metric",
+          collection: createMockCollection({ type: null }),
+        }),
+      });
+      expect(getNodeLink(node)?.url).toBe("/metric/1-my-metric");
+    });
   });
 });
 

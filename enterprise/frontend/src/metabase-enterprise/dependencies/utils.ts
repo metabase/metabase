@@ -3,6 +3,7 @@ import { c, msgid, ngettext, t } from "ttag";
 import {
   getCollectionPathAsArray,
   isDataAppCollection,
+  isLibraryCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
 import * as Urls from "metabase/urls";
@@ -13,6 +14,8 @@ import type {
   ActionDependencyNodeData,
   AnalysisFindingError,
   AnalysisFindingErrorType,
+  CardDependencyNodeData,
+  CardId,
   CardType,
   Collection,
   DatasetColumn,
@@ -150,6 +153,17 @@ function isInDataAppCollection(collection: Collection | null | undefined) {
   );
 }
 
+function getCardNodeUrl(
+  id: CardId,
+  { name, type, collection }: CardDependencyNodeData,
+): string {
+  const isLibraryMetric =
+    type === "metric" && collection != null && isLibraryCollection(collection);
+  return isLibraryMetric
+    ? Urls.dataStudioMetric(id)
+    : Urls.card({ id, name, type });
+}
+
 export function getNodeLink(node: DependencyNode): NodeLink | null {
   switch (node.type) {
     case "card":
@@ -158,11 +172,7 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
       }
       return {
         label: getCardLinkLabel(node.data.type),
-        url: Urls.card({
-          id: node.id,
-          name: node.data.name,
-          type: node.data.type,
-        }),
+        url: getCardNodeUrl(node.id, node.data),
       };
     case "table":
       return {
