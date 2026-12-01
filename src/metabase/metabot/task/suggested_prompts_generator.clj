@@ -68,7 +68,8 @@
 (task/defjob SuggestedPromptsGenerator
   "Initial _suggested prompts_ generation for the enabled built-in Metabot instances."
   {:saved-class "metabase.metabot.task.suggested_prompts_generator.SuggestedPromptsGenerator"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (maybe-generate-suggested-prompts!))
 

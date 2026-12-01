@@ -29,9 +29,7 @@ export type {
 } from "./createQuestion";
 export { createQuestionAndAddToDashboard } from "./createQuestionAndAddToDashboard";
 export { createQuestionAndDashboard } from "./createQuestionAndDashboard";
-export { createReaction } from "./createReaction";
 export { createSnippet } from "./createSnippet";
-export { createSnippetFolder } from "./createSnippetFolder";
 export { createTestNativeQuery, createTestQuery } from "./createTestQuery";
 export { createTimeline } from "./createTimeline";
 export { createTimelineEvent } from "./createTimelineEvent";
@@ -41,7 +39,6 @@ export { createTransform } from "./createTransform";
 export { createTransformJob } from "./createTransformJob";
 export { createTransformTag } from "./createTransformTag";
 export * from "./customVizPlugin";
-export { deleteComment } from "./deleteComment";
 export { editDashboardCard } from "./editDashboardCard";
 export { addUserToGroup } from "./groupPermissions";
 export { getCurrentUser } from "./getCurrentUser";
@@ -52,7 +49,6 @@ export type { SecurityAdvisorySpec } from "./seedSecurityAdvisories";
 export { setMetricDefaultDimension } from "./setMetricDefaultDimension";
 export { unpublishTables } from "./unpublishTables";
 export { updateAdvancedPermissionsGraph } from "./updateAdvancedPermissionsGraph";
-export { updateComment } from "./updateComment";
 export { updateDashboardCards } from "./updateDashboardCards";
 export {
   updateEnterpriseSetting,

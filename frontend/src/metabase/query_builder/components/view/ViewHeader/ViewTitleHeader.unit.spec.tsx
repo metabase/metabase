@@ -15,7 +15,8 @@ import {
 import { setupGetUserKeyValueEndpoint } from "__support__/server-mocks/user-key-value";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { fireEvent, renderWithProviders, screen } from "__support__/ui";
+import { fireEvent, renderWithProviders, screen, within } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
 import MetabaseSettings from "metabase/utils/settings";
 import { checkNotNull } from "metabase/utils/types";
@@ -40,12 +41,16 @@ import {
 } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
+  PEOPLE_ID,
   PRODUCTS_ID,
   SAMPLE_DB_ID,
   createOrdersTable,
+  createPeopleTable,
   createProductsTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
+
+import { FormulaBarSlotProvider, useFormulaBarOwnership } from "../FormulaBar";
 
 import { ViewTitleHeader } from "./ViewTitleHeader";
 
@@ -55,7 +60,7 @@ console.error = jest.fn();
 const ORDERS_TABLE = createOrdersTable();
 const PRODUCTS_TABLE = createProductsTable();
 const HIDDEN_ORDERS_TABLE = createOrdersTable({
-  visibility_type: "hidden",
+  data_layer: "hidden",
 });
 
 const ORDERS_QUERY = Lib.toJsQuery(
@@ -83,6 +88,106 @@ const FILTERED_GUI_QUESTION: Partial<UnsavedCard> = {
               type: "operator",
               operator: "not-null",
               args: [{ type: "column", name: "TAX" }],
+            },
+          ],
+        },
+      ],
+    }),
+  ),
+};
+
+const FILTERED_MULTI_STAGE_GUI_QUESTION: Partial<Card> = {
+  display: "table",
+  visualization_settings: {},
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", name: "SUBTOTAL" },
+                { type: "literal", value: 0 },
+              ],
+            },
+          ],
+          aggregations: [
+            {
+              type: "operator",
+              operator: "sum",
+              args: [{ type: "column", name: "TOTAL" }],
+            },
+            {
+              name: "13857_CE",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "operator", operator: "count", args: [] },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+          ],
+          breakouts: [{ type: "column", name: "CREATED_AT", unit: "year" }],
+        },
+        {
+          expressions: [
+            {
+              name: "Double the fun",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "sum" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+            {
+              name: "13857_CC",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "13857_CE" },
+                  { type: "literal", value: 1234 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  ),
+};
+
+const POST_AGGREGATION_FILTER_GUI_QUESTION: Partial<Card> = {
+  display: "table",
+  visualization_settings: {},
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: PEOPLE_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [
+            { type: "column", name: "LATITUDE" },
+            { type: "column", name: "LONGITUDE" },
+          ],
+        },
+        {
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", name: "count" },
+                { type: "literal", value: 2 },
+              ],
             },
           ],
         },
@@ -309,6 +414,16 @@ function setupWithKBar(opts: SetupOpts) {
   };
 }
 
+function FormulaBarControls() {
+  const { open, close } = useFormulaBarOwnership();
+  return (
+    <>
+      <button onClick={open}>Open formula</button>
+      <button onClick={close}>Close formula</button>
+    </>
+  );
+}
+
 function setupAdHoc(props: Partial<SetupOpts> = {}) {
   return setup({ card: getAdHocQuestionCard(), ...props });
 }
@@ -489,6 +604,30 @@ describe("ViewTitleHeader", () => {
           setup({ card, isObjectDetail: true });
           expect(screen.queryByText("Summarize")).not.toBeInTheDocument();
         });
+
+        it("offers to view the SQL in notebook mode with native write permissions", () => {
+          setup({
+            card,
+            queryBuilderMode: "notebook",
+            result: createMockDataset(),
+          });
+          expect(
+            screen.getByRole("switch", { name: "View SQL" }),
+          ).toBeInTheDocument();
+        });
+
+        it("does not offer to view the SQL in notebook mode without native write permissions, like on the instance analytics database (metabase#49904)", () => {
+          setup({
+            card,
+            queryBuilderMode: "notebook",
+            result: createMockDataset(),
+            database: createSampleDatabase({ native_permissions: "none" }),
+          });
+          expect(screen.getByTestId("notebook-button")).toBeInTheDocument();
+          expect(
+            screen.queryByRole("switch", { name: "View SQL" }),
+          ).not.toBeInTheDocument();
+        });
       });
     });
   });
@@ -655,6 +794,36 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
       expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
     });
 
+    it("hides filters while the formula bar is open and restores them on close", async () => {
+      const { viewTitleHeaderProps, storeInitialState } = buildSetup({
+        card,
+        queryBuilderMode: "view",
+      });
+      renderWithProviders(
+        <FormulaBarSlotProvider>
+          <FormulaBarControls />
+          <ViewTitleHeader {...viewTitleHeaderProps} />
+        </FormulaBarSlotProvider>,
+        { withRouter: true, storeInitialState },
+      );
+      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Open formula" }),
+      );
+      expect(
+        screen.queryByText("Total is less than 50"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Close formula" }),
+      );
+      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+    });
+
     it("can collapse and expand filters", async () => {
       setup({ card, queryBuilderMode: "view" });
 
@@ -689,11 +858,32 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
         queryBuilderMode: "notebook",
       });
       expect(screen.queryByLabelText("notebook icon")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("notebook-button")).not.toBeInTheDocument();
+    });
+
+    it("shows the close notebook editor once a new question has results", () => {
+      setup({
+        card,
+        queryBuilderMode: "notebook",
+        result: createMockDataset(),
+      });
+      expect(screen.getByTestId("notebook-button")).toBeInTheDocument();
     });
   });
 });
 
 describe("View Header | Saved GUI question", () => {
+  it("shows the source table breadcrumb for a question with a post-aggregation filter (metabase#30056)", async () => {
+    setupTableEndpoints(createPeopleTable());
+    setup({
+      card: getSavedGUIQuestionCard(POST_AGGREGATION_FILTER_GUI_QUESTION),
+      queryBuilderMode: "view",
+    });
+
+    const header = screen.getByTestId("qb-header-left-side");
+    expect(await within(header).findByText("People")).toBeInTheDocument();
+  });
+
   describe("filters", () => {
     const card = getSavedGUIQuestionCard(FILTERED_GUI_QUESTION);
 
@@ -735,6 +925,40 @@ describe("View Header | Saved GUI question", () => {
         screen.queryByText("Total is less than 50"),
       ).not.toBeInTheDocument();
       expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+    });
+
+    it("keeps custom columns that use aggregations when removing a filter from the previous stage (metabase#13857, metabase#14193)", async () => {
+      const { updateQuestion } = setup({
+        card: getSavedGUIQuestionCard(FILTERED_MULTI_STAGE_GUI_QUESTION),
+        queryBuilderMode: "view",
+      });
+
+      const filtersControl = screen.getByTestId("filters-visibility-control");
+      expect(filtersControl).toHaveTextContent(/^1$/);
+      await userEvent.click(filtersControl);
+
+      const filterPill = await screen.findByText("Subtotal is greater than 0");
+      await userEvent.click(within(filterPill).getByLabelText("Remove"));
+
+      expect(updateQuestion).toHaveBeenCalledTimes(1);
+      const [nextQuestion, options]: Parameters<
+        ComponentProps<typeof ViewTitleHeader>["updateQuestion"]
+      > = updateQuestion.mock.lastCall;
+      expect(options).toEqual({ run: true });
+      const nextQuery = nextQuestion.query();
+      expect(Lib.stageCount(nextQuery)).toBe(2);
+      expect(Lib.filters(nextQuery, 0)).toHaveLength(0);
+      expect(
+        Lib.aggregations(nextQuery, 0).map(
+          (aggregation) =>
+            Lib.displayInfo(nextQuery, 0, aggregation).displayName,
+        ),
+      ).toEqual(["Sum of Total", "13857_CE"]);
+      expect(
+        Lib.expressions(nextQuery, 1).map(
+          (expression) => Lib.displayInfo(nextQuery, 1, expression).displayName,
+        ),
+      ).toEqual(["Double the fun", "13857_CC"]);
     });
   });
 });
@@ -952,5 +1176,141 @@ describe("View Header | Inaccessible Cards", () => {
       }),
     });
     expect(await screen.findByText("View-only")).toBeInTheDocument();
+  });
+});
+
+describe("View Header | Summarize sidebar entry point", () => {
+  const SUMMARIZE_SHORTCUT_ID = "query-builder-toggle-summarize-sidebar";
+  // `s` is the key of the summarize shortcut.
+  const pressSummarizeKey = () => userEvent.keyboard("s");
+  const querySummarizeButton = () =>
+    screen.queryByRole("button", { name: /Summarize/ });
+
+  const NOT_OFFERED_CASES: { name: string; opts: SetupOpts }[] = [
+    {
+      name: "an unsaved native question",
+      opts: { card: getNativeQuestionCard() },
+    },
+    {
+      name: "a saved native question",
+      opts: { card: getSavedNativeQuestionCard() },
+    },
+    {
+      name: "a read-only question on a database the user can't query",
+      opts: { card: getSavedGUIQuestionCard(), database: null },
+    },
+    {
+      name: "a read-only question on a hidden table",
+      opts: { card: getSavedGUIQuestionCard(), hideOrdersTable: true },
+    },
+    {
+      name: "an archived question",
+      opts: { card: getSavedGUIQuestionCard({ archived: true }) },
+    },
+  ];
+
+  it("opens the sidebar from the Summarize button", async () => {
+    const { editSummary } = setup({
+      card: getSavedGUIQuestionCard(),
+      queryBuilderMode: "view",
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+
+    expect(editSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the sidebar from the keyboard shortcut", async () => {
+    const { editSummary, getRegistrationsOf } = setupWithKBar({
+      card: getSavedGUIQuestionCard(),
+      queryBuilderMode: "view",
+    });
+    expect(getRegistrationsOf(SUMMARIZE_SHORTCUT_ID)).toHaveLength(1);
+
+    await pressSummarizeKey();
+
+    expect(editSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("tracks the sidebar opened from the Summarize button", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const card = getSavedGUIQuestionCard();
+    setup({ card, queryBuilderMode: "view" });
+
+    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [
+        {
+          event: "summary_sidebar_opened",
+          triggered_from: "summarize_button",
+          event_detail: "empty",
+          target_id: card.id,
+        },
+      ],
+    ]);
+  });
+
+  it("tracks the sidebar opened from the keyboard shortcut", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const card = getSavedGUIQuestionCard();
+    setupWithKBar({ card, queryBuilderMode: "view" });
+
+    await pressSummarizeKey();
+
+    const sidebarOpenedEvents = trackSimpleEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ event }) => event === "summary_sidebar_opened");
+    expect(sidebarOpenedEvents).toEqual([
+      {
+        event: "summary_sidebar_opened",
+        triggered_from: "keyboard_shortcut",
+        event_detail: "empty",
+        target_id: card.id,
+      },
+    ]);
+  });
+
+  it("doesn't track the Summarize button closing the sidebar", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const { onCloseSummary } = setup({
+      card: getSavedGUIQuestionCard(),
+      queryBuilderMode: "view",
+      isShowingSummarySidebar: true,
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /Summarize/ }));
+
+    expect(onCloseSummary).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).not.toHaveBeenCalled();
+  });
+
+  it("is offered for a saved question the user can query but can't overwrite", () => {
+    setup({
+      card: getSavedGUIQuestionCard({ can_write: false }),
+      queryBuilderMode: "view",
+    });
+
+    expect(querySummarizeButton()).toBeInTheDocument();
+  });
+
+  it.each(NOT_OFFERED_CASES)("is not offered for $name", async ({ opts }) => {
+    const { editSummary, getRegistrationsOf } = setupWithKBar({
+      ...opts,
+      queryBuilderMode: "view",
+    });
+
+    expect(querySummarizeButton()).not.toBeInTheDocument();
+    expect(getRegistrationsOf(SUMMARIZE_SHORTCUT_ID)).toHaveLength(0);
+
+    await pressSummarizeKey();
+
+    expect(editSummary).not.toHaveBeenCalled();
   });
 });

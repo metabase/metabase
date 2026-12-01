@@ -358,14 +358,33 @@
    :examples [["./bin/mage modules-tree" "Print the full tree; * marks a custom :ns-prefix"]
               ["./bin/mage modules-tree --nested-only" "Print only roots with nested modules"]
               ["./bin/mage modules-tree --prefixes" "Show custom prefixes instead of *"]
-              ["./bin/mage modules-tree --html --output modules.html" "Write the interactive explorer"]]
+              ["./bin/mage modules-tree --html --output modules.html" "Write the interactive explorer"]
+              ["./bin/mage modules-tree --json --output modules.json" "Write the explorer's data, for the module-explorer site"]]
    :options [["-n" "--nested-only" "Only print modules that have nested children"]
              ["-p" "--prefixes" "Print the :ns-prefix instead of the star"]
              ["-H" "--html" "Emit the interactive HTML explorer instead of the text tree"]
-             ["-o" "--output FILE" "With --html, write to FILE instead of stdout"]
-             ["-S" "--no-stats" "With --html, skip the slower per-module source metrics"]]
+             ["-j" "--json" "Emit the data the explorer shows, as JSON, instead of the text tree"]
+             ["-o" "--output FILE" "With --html or --json, write to FILE instead of stdout"]
+             ["-S" "--no-stats" "With --html or --json, skip the slower per-module source metrics"]]
    :requires [[mage.modules]]
    :task (task! (mage.modules/cli-print-module-tree parsed))}
+
+  search-semantics-report
+  {:group "Local dev"
+   :doc "Write a browsable HTML report comparing the search engines' results on the shared semantics fixture"
+   :requires [[babashka.process :as p]
+              [mage.util :as u]]
+   :examples [["./bin/mage search-semantics-report" "Write target/search-semantics-report/index.html"]
+              ["./bin/mage search-semantics-report /tmp/report.html" "Write the report to /tmp/report.html"]]
+   :arg-schema [:or [:tuple] [:tuple [:string {:name "output" :description "Where to write the HTML file"}]]]
+   :task (let [{:keys [arguments]} (cli/parse! (current-task))]
+           ;; The page's rankings and weights come from the model module, and CI does not run its tests.
+           (when-not (zero? (:exit (p/shell {:dir u/project-root-directory, :continue true}
+                                            "node" "--test" "--test-reporter=dot"
+                                            "dev/test/search_semantics_report_model_test.mjs")))
+             (u/exit "The report model tests failed, so the report was not written." 1))
+           (apply p/shell (str u/project-root-directory "/bin/bb")
+                  "-cp" "test:test_resources" "dev/search_semantics_report.bb" arguments))}
 
   can-skip-driver-tests
   {:group "Tests & checks"
@@ -504,10 +523,11 @@
   {:group "Local dev"
    :doc "Regenerate the docs that are built from source. The backend suite runs every Clojure generator in one JVM."
    :examples [["./bin/mage docs-generate" "Regenerate every generated doc"]
-              ["./bin/mage docs-generate backend" "Environment variables, config template, API, AI providers, MCP tools, and CLI commands"]
+              ["./bin/mage docs-generate backend" "Environment variables, config template, API, AI providers, MCP tools, CLI commands, and database feature support"]
               ["./bin/mage docs-generate usage-analytics" "Usage analytics reference"]
               ["./bin/mage docs-generate embedding-sdk" "Embedding SDK reference (builds the SDK package first)"]
-              ["./bin/mage docs-generate embedding-eajs" "Modular embedding (EAJS) reference"]]
+              ["./bin/mage docs-generate embedding-eajs" "Modular embedding (EAJS) reference"]
+              ["./bin/mage docs-generate docker-tags" "Pin the Docker tags in the install docs to the newest release"]]
    :options [["-d" "--dir DIR" "Absolute path of the Metabase checkout to generate the docs in. Defaults to this checkout."]]
    :arg-schema [:or
                 [:tuple]
@@ -515,7 +535,8 @@
                          "backend"
                          "usage-analytics"
                          "embedding-sdk"
-                         "embedding-eajs"]]]
+                         "embedding-eajs"
+                         "docker-tags"]]]
    :requires [[mage.docs-generate :as docs-generate]]
    :task (task! (docs-generate/run! (first (:arguments parsed)) (:options parsed)))}
 

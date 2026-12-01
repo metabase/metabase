@@ -20,10 +20,7 @@ const swcJestTransform = [
         },
       },
       experimental: {
-        plugins: [
-          ["@swc-contrib/mut-cjs-exports", {}],
-          ["@swc/plugin-emotion", { sourceMap: false }],
-        ],
+        plugins: [["@swc-contrib/mut-cjs-exports", {}]],
       },
     },
     module: {
@@ -49,6 +46,9 @@ const baseConfig = {
     // remend only declares an `import` export condition, so jest's CJS resolver can't find it.
     "^remend$": "<rootDir>/node_modules/remend/dist/index.js",
     "^build-configs/(.*)$": "<rootDir>/frontend/build/$1",
+    // matches the relative imports of the grid's own components too
+    "(^|/)DataGrid\\.module\\.css$":
+      "<rootDir>/frontend/test/__mocks__/dataGridStyleMock.js",
     "\\.(css|less)$": "<rootDir>/frontend/test/__mocks__/styleMock.js",
     "\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)(\\?url)?$":
       "<rootDir>/frontend/test/__mocks__/fileMock.js",
@@ -131,7 +131,6 @@ const baseConfig = {
   collectCoverageFrom: [
     "frontend/src/**/*.{js,jsx,ts,tsx}",
     "enterprise/frontend/src/**/*.{js,jsx,ts,tsx}",
-    "!<rootDir>/**/*.styled.{js,jsx,ts,tsx}",
     "!<rootDir>/**/*.story.{js,jsx,ts,tsx}",
     "!<rootDir>/**/*.info.{js,jsx,ts,tsx}",
     "!<rootDir>/**/*.unit.spec.{js,jsx,ts,tsx}",

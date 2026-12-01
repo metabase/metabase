@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
+   [metabase.lib-be.core :as lib-be]
    [metabase.mcp.usage :as mcp.usage]
    ;; Required for its side effect: loading it loads every tool namespace, which registers itself.
    [metabase.mcp.v2.api]
@@ -12,7 +13,8 @@
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.test :as mt]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [metabase.util.malli.json-schema :as mu.json-schema]))
 
 (set! *warn-on-reflection* true)
 
@@ -98,6 +100,15 @@
       (is (= {:ok true :message "pong"} (:structuredContent result)))
       (testing "the internal error-code marker never reaches the client"
         (is (not (contains? result ::common/error-code)))))))
+
+(deftest ^:parallel call-tool-has-metadata-provider-cache-test
+  (testing "a tool runs with one metadata provider cache for its whole call"
+    (is (nil? (lib-be/metadata-provider-cache)))
+    (mt/with-dynamic-fn-redefs [v2.tu/test-echo (fn [_ _]
+                                                  (let [payload {:ok true :message (str "cache: " (some? (lib-be/metadata-provider-cache)))}]
+                                                    (common/success-content payload payload)))]
+      (is (= {:ok true :message "cache: true"}
+             (:structuredContent (:result (registry/call-tool #{"agent:content:read"} nil "test_echo" {}))))))))
 
 (deftest ^:parallel call-tool-validation-test
   (testing "malli validation failures surface as JSON-RPC invalid-params errors"
@@ -412,6 +423,20 @@
            (is (contains? (names {:supports-mcp-ui? true}) "ui_probe"))
            (is (not (contains? (names {:supports-mcp-ui? false}) "ui_probe")))))))))
 
+(deftest descriptions-only-reference-listed-tools-test
+  (testing "a client without MCP Apps UI support is shown no tool description naming a tool stripped from its list (#82383)"
+    (let [all-names (set (map :name (registry/list-tools {:supports-mcp-ui? true})))
+          shown     (registry/list-tools {:supports-mcp-ui? false})
+          listed    (set (map :name shown))
+          stripped  (set/difference all-names listed)
+          mentions  (fn [tool]
+                      (let [text (json/encode (select-keys tool [:description :inputSchema :outputSchema]))]
+                        (into #{} (filter #(re-find (re-pattern (str "\\b" % "\\b")) text)) stripped)))]
+      (is (seq stripped))
+      (doseq [tool shown]
+        (testing (:name tool)
+          (is (empty? (mentions tool))))))))
+
 (deftest write-tools-are-annotated-as-mutating-test
   (testing "a tool named `*_write` declares `:readOnlyHint false`. This guards the enumeration the
             two tests below depend on: a write tool that omitted the annotation would drop out of
@@ -511,6 +536,16 @@
           (let [[_ label labelled-scope bare-scope] (re-find leading-permission-sentence description)]
             (is (= scope (or labelled-scope bare-scope)))
             (is (= (registry/english-scope-label scope) label))))))))
+
+(deftest ^:parallel published-schemas-have-no-one-of-or-all-of-test
+  (testing "OpenAI's strict tool mode rejects a tool whose schemas contain `oneOf` or `allOf` anywhere"
+    ;; a schema is free of both when dropping them from every subschema changes nothing
+    (let [free? (fn [schema] (= schema (mu.json-schema/postwalk-schemas #(dissoc % :oneOf :allOf) schema)))]
+      (is (= []
+             (for [{tool-name :name :as tool} (@#'registry/manifest)
+                   schema                     ((juxt :inputSchema ::registry/standard-input-schema :outputSchema) tool)
+                   :when                      (not (free? schema))]
+               tool-name))))))
 
 ;; not ^:parallel: flushes the shared manifest cache
 (deftest description-permission-text-ignores-caller-locale-test

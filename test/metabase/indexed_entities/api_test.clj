@@ -3,7 +3,13 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
+   [toucan2.core :as t2]
    [toucan2.util :as u]))
 
 (deftest full-lifecycle-test
@@ -92,6 +98,21 @@
                                                   :value_ref not-in-query})]
               (is (re-find #"Could not identify field by ref.*" response)))))))))
 
+(deftest create-requires-model-test
+  (testing "POST refuses card that is not model"
+    (let [mp    (mt/metadata-provider)
+          query (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+      (mt/with-temp [:model/Card question (assoc (mt/card-with-source-metadata-for-query query)
+                                                 :type :question
+                                                 :name "model index question")]
+        (mt/with-model-cleanup [:model/ModelIndex]
+          (is (re-find #"is not a model"
+                       (mt/user-http-request :crowberto :post 400 "/model-index"
+                                             {:model_id  (:id question)
+                                              :pk_ref    (mt/$ids $products.id)
+                                              :value_ref (mt/$ids $products.title)})))
+          (is (empty? (t2/select :model/ModelIndex :model_id (:id question)))))))))
+
 (deftest snowplow-create-model-index-event-test
   (testing "Send a snowplow event when “Surface individual records matching against column” is toggled on (and saved)"
     (snowplow-test/with-fake-snowplow-collector
@@ -109,3 +130,20 @@
                             "model_id" (:id model)}
                      :user-id (str (mt/user->id :crowberto))}
                     (last (snowplow-test/pop-event-data-and-user-id!))))))))))
+
+(deftest create-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [mp    (mt/metadata-provider)
+            query (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Card model (assoc (mt/card-with-source-metadata-for-query query)
+                                                  :type :model
+                                                  :name "model index worktree test")]
+            (is (= "Model indexes can only be created in the default worktree."
+                   (mt/user-http-request :crowberto :post 400 "/model-index"
+                                         (worktree.tu/worktree-request-options worktree-id)
+                                         {:model_id  (:id model)
+                                          :pk_ref    (mt/$ids $products.id)
+                                          :value_ref (mt/$ids $products.title)})))
+            (is (not (t2/exists? :model/ModelIndex :model_id (:id model))))))))))

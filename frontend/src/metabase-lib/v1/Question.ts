@@ -260,13 +260,17 @@ class Question {
     return this;
   }
 
-  setDefaultDisplay(): Question {
+  setDefaultDisplay(stageIndex = -1): Question {
     if (this.displayIsLocked()) {
       return this;
     }
 
     const query = this.query();
-    const { display, settings = {} } = Lib.defaultDisplay(query);
+    const { display, settings = {} } = Lib.defaultDisplay(
+      query,
+      undefined,
+      stageIndex,
+    );
 
     return this.setDisplay(display).updateSettings(settings);
   }
@@ -396,7 +400,7 @@ class Question {
   }
 
   dashboard(): CardDashboardInfo | null {
-    return this._card.dashboard;
+    return this._card.dashboard ?? null;
   }
 
   dashboardId(): DashboardId | null {
@@ -572,7 +576,7 @@ class Question {
         return true;
       }
 
-      return !Lib.areLegacyQueriesEqual(
+      return !Lib.areQueriesEqual(
         this.datasetQuery(),
         originalQuestion.datasetQuery(),
       );
@@ -597,7 +601,7 @@ class Question {
   }
 
   isQueryDirtyComparedTo(originalQuestion: Question) {
-    return !Lib.areLegacyQueriesEqual(
+    return !Lib.areQueriesEqual(
       this.datasetQuery(),
       originalQuestion.datasetQuery(),
     );

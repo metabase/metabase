@@ -22,7 +22,8 @@
    [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -208,7 +209,7 @@
                         (into {}
                               (comp (filter mi/can-query?)
                                     (map (juxt :id #(select-keys % [:id :schema :name]))))
-                              (metabot.db/table-schema-rows table-ids)))]
+                              (t2/hydrate (metabot.db/table-schema-rows table-ids) :can_query)))]
     (cond->> results
       (seq metric-ids)
       (mapv (fn [{:keys [id type database_name] :as result}]
@@ -256,8 +257,8 @@
   [archived? results]
   (let [document-ids (->> results (filter #(= "document" (:type %))) (map :id) set)
         id->document (when (seq document-ids)
-                       (->> (metabot.db/documents-in-archived-state document-ids archived?)
-                            (filter mi/can-read?)
+                       (->> (mi/readable (metabot.db/documents-in-archived-state document-ids archived?))
+                            (#(t2/hydrate % :can_write))
                             (u/index-by :id)))]
     (if (seq document-ids)
       (into []
@@ -392,7 +393,6 @@
                                                           :last-edited-at                      last-edited-at
                                                           :current-user-id                     api/*current-user-id*
                                                           :is-superuser?                       api/*is-superuser?*
-                                                          :current-user-perms                  @api/*current-user-permissions-set*
                                                           :filter-items-in-personal-collection "exclude-others"
                                                           :context                             :metabot
                                                           :archived                            (boolean archived)})
@@ -461,7 +461,6 @@
                                                             {:search-string      nil
                                                              :models             search-models
                                                              :current-user-id    api/*current-user-id*
-                                                             :current-user-perms @api/*current-user-permissions-set*
                                                              :is-superuser?      api/*is-superuser?*
                                                              :offset             (or offset 0)
                                                              :limit              limit}))
@@ -486,8 +485,7 @@
   [ids]
   (when (seq ids)
     ;; only surface tables the current user can read — a curated entry may point at one they can't access
-    (for [t (filter mi/can-read?
-                    (metabot.db/table-summaries ids))]
+    (for [t (mi/readable (metabot.db/table-summaries ids))]
       {:id              (:id t)
        :type            "table"
        :name            (:name t)
@@ -504,7 +502,7 @@
   (let [ids       (distinct (map :id refs))
         ;; only surface cards the current user can read (collection perms) — see table-refs->results
         id->card  (when (seq ids)
-                    (u/index-by :id (filter mi/can-read? (metabot.db/card-search-rows ids))))
+                    (u/index-by :id (mi/readable (metabot.db/card-search-rows ids))))
         coll-ids  (->> (vals id->card) (keep :collection_id) distinct)
         id->coll  (when (seq coll-ids)
                     (u/index-by :id (metabot.db/collection-summaries coll-ids)))
@@ -535,7 +533,7 @@
     (let [by-type (group-by :type refs)
           fetch   (fn [db-fn ids]
                     (when-let [ids (not-empty (distinct ids))]
-                      (filter mi/can-read? (db-fn ids))))
+                      (mi/readable (db-fn ids))))
           rows    (concat (map #(assoc % :type "measure") (fetch metabot.db/measures (map :id (get by-type "measure"))))
                           (map #(assoc % :type "segment") (fetch metabot.db/segments (map :id (get by-type "segment")))))
           tbl-ids (not-empty (distinct (keep :table_id rows)))
@@ -711,7 +709,7 @@
               "tell the user that search is unavailable right now.")})
 
 (tools/defrecoverable search-failed!
-  "The search backend failed, for example because the search index is missing.
+  "No search index can serve the query: the search threw an error that `search/index-not-found?` accepts.
 
   Every failure gets [[no-retry-step]], because each retry uses an iteration and logs a stack trace."
   {:payload ::search-scope}
@@ -721,8 +719,6 @@
 
 (defn- do-search
   [default-types search-opts {:keys [semantic_queries keyword_queries entity_types limit] :as args}]
-  ;; Recoverable, not `:internal`: the agent can find the data without search, or tell the user that
-  ;; search failed. `read_resource` does not use the search index.
   (let [limit        (min max-search-limit (or limit default-search-limit))
         opts         (merge {:semantic-queries semantic_queries
                              :term-queries     keyword_queries
@@ -733,6 +729,11 @@
         results      (try
                        (search opts)
                        (catch Exception e
+                         ;; A missing index is recoverable: the agent can find the data without search, or tell
+                         ;; the user that search failed. `read_resource` does not use the search index. Any other
+                         ;; failure is not planned for, so it stays `:internal`.
+                         (when-not (search/index-not-found? e)
+                           (throw e))
                          ;; The runtime logs a recoverable error at debug level, without its cause.
                          (log/error e "Metabot search failed")
                          (search-failed! (search-scope (:metabot opts) (:profile-id opts) (:database-id opts)))))
@@ -820,7 +821,7 @@
   [database-id]
   (when-not (and (pos-int? database-id)
                  (when-let [database (metabot.db/database-summary database-id)]
-                   (mi/can-read? database)))
+                   (mi/can-read? (t2/hydrate database :can_read))))
     (unavailable-database! {:database-id database-id})))
 
 (defrecord SearchTool [description args default-types search-opts]

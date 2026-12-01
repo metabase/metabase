@@ -26,14 +26,19 @@
    [malli.util :as mut]
    [metabase.api-scope.core :as api-scope]
    [metabase.config.core :as config]
+   [metabase.lib-be.core :as lib-be]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.shared :as shared]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [potemkin :as p]))
+   [potemkin :as p])
+  (:import
+   (com.fasterxml.jackson.core JsonProcessingException)
+   (com.fasterxml.jackson.core.io JsonEOFException)))
 
 (set! *warn-on-reflection* true)
 
@@ -117,7 +122,7 @@
    [:failure [:map {:closed true}
               [:output :string]
               [:error  [:map {:closed true}
-                        [:class        [:enum :validation :recoverable :unrecoverable]]
+                        [:class        ::tools.error/error-class]
                         [:code         :keyword]
                         [:user-message {:optional true} :string]]]]]])
 
@@ -151,6 +156,33 @@
     (map? v)        "an object"
     (sequential? v) "an array"
     :else           "an unsupported value"))
+
+(defn json-text?
+  "Whether `v` is a string that looks like a JSON object or array, ignoring surrounding whitespace."
+  [v]
+  (and (string? v)
+       (let [trimmed (str/trim v)]
+         (or (str/starts-with? trimmed "{")
+             (str/starts-with? trimmed "[")))))
+
+(defn- json-text-error
+  "What is wrong with the JSON text `s`, such as `the text ends before the JSON is complete`, or nil when it parses."
+  [^String s]
+  (try
+    (json/decode s)
+    nil
+    (catch JsonEOFException _
+      "the text ends before the JSON is complete")
+    (catch JsonProcessingException e
+      ;; The location is missing for some failures, such as a number too long to read. It can also sit just after
+      ;; the bad token (`NaN` is reported at the following character), so it is given as "near".
+      (if-let [location (.getLocation e)]
+        (str "the text is not valid JSON near line " (.getLineNr location) ", column " (.getColumnNr location))
+        "the text is not valid JSON"))
+    ;; Parse failures arrive as JsonProcessingException, so this is only a backstop that keeps a surprise from
+    ;; turning a type error into an internal failure.
+    (catch Exception _
+      "the text is not valid JSON")))
 
 (defn- argument-path
   "The path `in` into a tool's arguments, written the way the model would name it, such as `ops[1].card_id`."
@@ -200,7 +232,13 @@
   [arguments in errors]
   ;; Errors reported deeper than `in` come from inside a value of the right type, under an `:or`.
   (let [about-value? (every? #(= in (:in %)) errors)
-        texts        (distinct (map :text errors))]
+        texts        (distinct (map :text errors))
+        value        (get-in arguments in)
+        ;; Only quoted JSON text that does not parse gets this message: saying where it breaks gives the model
+        ;; something to fix, and a type error alone gets the same call again. Text that parses was decoded before the
+        ;; tool ran, except inside a list, where it keeps the type error.
+        json-error   (when (and about-value? (= texts ["invalid type"]) (json-text? value))
+                       (json-text-error value))]
     (cond
       (and about-value? (= texts ["disallowed key"]))
       {:one "is not a supported argument.", :many "are not supported arguments."}
@@ -208,8 +246,14 @@
       (and about-value? (= texts ["missing required key"]))
       {:one "is required.", :many "are required."}
 
+      json-error
+      {:one  (str "was sent as a string of JSON text, and " json-error
+                  ". Fix the JSON and send the value itself, not a quoted string.")
+       :many (str "were sent as strings of JSON text, and " json-error
+                  ". Fix the JSON and send the values themselves, not quoted strings.")}
+
       about-value?
-      (agreeing (str (str/join "; " texts) "; received " (json-type-name (get-in arguments in)) "."))
+      (agreeing (str (str/join "; " texts) "; received " (json-type-name value) "."))
 
       :else
       ;; One clause per kind of error, naming the fields that missing and unsupported keys are about.
@@ -317,23 +361,21 @@
 
 ;;; ------------------------------------------------ Rendering -----------------------------------------------------
 
-(def ^:private undeclared-failure-sentence
-  "How the model's text about an ordinary exception that no tool declared starts, and all that a later
-  turn replays of it (see [[replay-text]])."
-  "This call failed with an unexpected error.")
-
 (defn- unrecoverable-output
   "What the model is told about an unrecoverable failure, which never includes the failure's own text.
 
   `:internal` is an ordinary exception that no tool declared. The agent loop can carry on after one,
-  so the model is told to try another way rather than make the same call again.
+  so the model is told to try another way rather than make the same call again. That instruction
+  ends at the user's next message, when the cause may be gone, so a later turn replays the text
+  as it was sent.
 
   For any other code the user is shown the real error on another channel, so the model's job is to
   stop rather than to explain. The code is safe to include because it is ours, a closed vocabulary
   we wrote, and it gives the model something stable to refer to if it says anything at all."
   [code]
   (if (undeclared? code)
-    (str undeclared-failure-sentence " Don't retry the same call. Try another approach, or tell the user it failed.")
+    (str "This call failed with an unexpected error. Don't retry the same call before the user's next message: "
+         "try another approach, or tell the user it failed.")
     (str "This call failed and the user was shown the error (" code "). Don't retry it.")))
 
 (def ^:private leak-patterns
@@ -390,17 +432,6 @@
      :error  (cond-> {:class class :code code}
                user-message (assoc :user-message user-message))}))
 
-(defn replay-text
-  "The text that a later turn replays to the model for the failure [[::outcome]] `outcome`.
-
-  An ordinary exception that no tool declared replays as one neutral sentence. Its live text also
-  tells the model not to make the same call again, and that holds only for the turn that failed: by a
-  later turn the cause may be gone. Every other failure replays the text the model read live."
-  [{:keys [output error]}]
-  (if (undeclared? (:code error))
-    undeclared-failure-sentence
-    output))
-
 ;;; ------------------------------------------------ Invocation ----------------------------------------------------
 
 (defn- validation-ex
@@ -456,7 +487,8 @@
     coerced))
 
 (defn- call-tool
-  "Call `tool` with `args` and `ctx`, with the dynamic vars bound from `ctx`.
+  "Call `tool` with `args` and `ctx`, with the dynamic vars bound from `ctx` and one metadata provider cache for the
+  whole call, which inside a request is the request's own cache, so a chat turn shares one cache across its tool calls.
 
   `tools.core/call` is the whole of it: whether this tool does one item or several is its own
   business, and the orchestration for the batched case lives in `tools.core` where every consumer
@@ -469,7 +501,8 @@
   (binding [shared/*metabot*     metabot
             shared/*profile-id*  profile-id
             shared/*memory-atom* memory-atom]
-    (tools/call tool args ctx)))
+    (lib-be/with-metadata-provider-cache
+      (tools/call tool args ctx))))
 
 (defn- rendered-output
   "`result` with its `:output` rendered to a string.

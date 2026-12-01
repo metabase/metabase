@@ -11,7 +11,8 @@
    ;; legacy usage -- don't do things like this going forward
    ^{:clj-kondo/ignore [:deprecated-namespace :discouraged-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [toucan2.core :as t2]))
 
 (def audit-db-view-names
   "Used for giving granular permissions into the audit db. Instead of granting permissions to
@@ -45,44 +46,53 @@
       - native queries
       - queries that include tables that are not audit views"
   :feature :audit-app
-  [{query-type :type, database-id :database, query :query :as outer-query}]
+  [{database-id :database :as query}]
   ;; Each refusal has a QP error type, so that agents (Metabot, MCP, the Agent API) tell the caller why the query
   ;; failed. They show the message of the invalid-query refusals. For the permissions refusal, some agents (Metabot
   ;; `run_query`, Slackbot) show their own permission message.
   ;; The query goes under `:query`, because its own `:type` key would take the place of the error type.
   ;; Check if the user has access to the analytics collection, since this should be coupled with access to the
   ;; audit database in general.
-  (when-not (mi/can-read? (audit/default-audit-collection))
-    (throw (query-perms/perms-exception (tru "You do not have access to the audit database") nil {:query outer-query})))
-  ;; query->source-table-ids returns a set of table IDs or a map with the key `:native?`
-  (when (= query-type :native)
-    (throw (ex-info (tru "Native queries are not allowed on the audit database")
-                    {:type qp.error-type/invalid-query, :query outer-query})))
+  (when-not (some-> (audit/default-audit-collection) (t2/hydrate :can_read) mi/can-read?)
+    (throw (query-perms/perms-exception (tru "You do not have access to the audit database") nil {:query query})))
   (let [{:keys [table-ids native?]} (query-perms/query->source-ids query)]
     (when native?
       (throw (ex-info (tru "Native queries are not allowed on the audit database")
-                      {:type qp.error-type/invalid-query, :query outer-query})))
+                      {:type qp.error-type/invalid-query, :query query})))
     (qp.store/with-metadata-provider database-id
       (doseq [table-id table-ids]
         (when-not (audit-db-view-names
                    (u/lower-case-en (:name (lib.metadata/table (qp.store/metadata-provider) table-id))))
           (throw (ex-info (tru "Audit queries are only allowed on audit views")
-                          {:type qp.error-type/invalid-query, :query outer-query})))))))
+                          {:type qp.error-type/invalid-query, :query query})))))))
+
+(defn- set-view-tables-create-queries!
+  "Set `:perms/create-queries` to `value` for the group with `group-id` on each of `view-tables`, the last in a call of
+  its own so that the Database-level coalescing sees the other Tables already set."
+  [group-id view-tables value]
+  (when-let [last-table (peek view-tables)]
+    (when-let [other-tables (seq (pop view-tables))]
+      (perms/set-table-permissions! group-id :perms/create-queries (zipmap other-tables (repeat value))))
+    (perms/set-table-permission! group-id last-table :perms/create-queries value)))
 
 (defenterprise update-audit-collection-permissions!
-  "Updates audit db (AppDB) permissions when the instance analytics collection permissions change, and downgrades
-  :write to :read for the audit collection (it must never be writable). Returns the (possibly modified) changes map."
+  "Set the create-queries permission on the audit views for each group of `changes`, a map of group id to its
+  Collection changes, that changes its access to the instance analytics Collection, and return `changes` with write
+  access to that Collection downgraded to read."
   :feature :audit-app
-  [group-id changes]
+  [changes]
   (let [audit-collection-id (:id (audit/default-audit-collection))
-        [change-id tyype] (first (filter #(= (first %) audit-collection-id) changes))]
-    (if change-id
-      (let [create-queries-value (case tyype
-                                   (:read :write) :query-builder
-                                   :none  :no)
-            view-tables         (audit-app.db/tables-of-database-named audit/audit-db-id audit-db-view-names)]
-        (doseq [table view-tables]
-          (perms/set-table-permission! group-id table :perms/create-queries create-queries-value))
-        (cond-> changes
-          (= tyype :write) (assoc audit-collection-id :read)))
-      changes)))
+        audit-accesses      (into [] (keep (fn [[group-id group-changes]]
+                                             (when-let [access (get group-changes audit-collection-id)]
+                                               [group-id access])))
+                                  changes)
+        view-tables         (when (seq audit-accesses)
+                              (vec (audit-app.db/tables-of-database-named audit/audit-db-id audit-db-view-names)))]
+    (reduce (fn [changes [group-id access]]
+              (set-view-tables-create-queries! group-id view-tables (case access
+                                                                      (:read :write) :query-builder
+                                                                      :none          :no))
+              (cond-> changes
+                (= access :write) (assoc-in [group-id audit-collection-id] :read)))
+            changes
+            audit-accesses)))

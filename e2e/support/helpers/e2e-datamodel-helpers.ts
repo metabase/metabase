@@ -23,7 +23,6 @@ export const DataModel = {
   Shared: {
     visitArea,
     getBasePathForArea,
-    getCheckLocation,
     getTriggeredFromArea,
     verifyAndCloseToast,
     verifyTablePreview,
@@ -53,7 +52,6 @@ export const DataModel = {
   TableSection: {
     get: getTableSection,
     clickFieldsTab,
-    clickDetailsTab,
     getNameInput: getTableNameInput,
     getDescriptionInput: getTableDescriptionInput,
     getQueryBuilderLink: getTableQueryBuilderLink,
@@ -68,9 +66,7 @@ export const DataModel = {
     getFieldDescriptionInput: getTableSectionFieldDescriptionInput,
     getSortableField: getTableSectionSortableField,
     getSortableFields: getTableSectionSortableFields,
-    getVisibilityTypeInput: getTableSectionVisibilityTypeInput,
     clickField: clickTableSectionField,
-    getCloseButton: getTableSectionCloseButton,
   },
   FieldSection: {
     get: getFieldSection,
@@ -79,9 +75,7 @@ export const DataModel = {
     getDescriptionInput: getFieldDescriptionInput,
     getPreviewButton: getFieldPreviewButton,
     getFieldValuesButton: getFieldValuesButton,
-    getDataType: getFieldDataType,
     getCoercionToggle: getFieldCoercionToggle,
-    getCoercionInput: getFieldCoercionInput,
     getSemanticTypeInput: getFieldSemanticTypeInput,
     getSemanticTypeCurrencyInput: getFieldSemanticTypeCurrencyInput,
     getSemanticTypeFkTarget: getFieldSemanticTypeFkTargetInput,
@@ -90,11 +84,7 @@ export const DataModel = {
     getDisplayValuesInput: getFieldDisplayValuesInput,
     getDisplayValuesFkTargetInput: getFieldDisplayValuesFkTargetInput,
     getUnfoldJsonInput: getFieldUnfoldJsonInput,
-    getFormatControl: getFieldFormatControl,
-    getMiniBarChartToggle: getFieldMiniBarChartToggle,
-    getMultiplyByNumberInput: getFieldMultiplyByNumberInput,
     getPrefixInput: getFieldPrefixInput,
-    getSuffixInput: getFieldSuffixInput,
     getCloseButton: getFieldSectionCloseButton,
   },
   PreviewSection: {
@@ -106,19 +96,13 @@ export const DataModel = {
     getEmptyState: getSegmentListEmptyState,
     getNewSegmentLink: getSegmentListNewLink,
     getSegment: getSegmentListItem,
-    getSegments: getSegmentListItems,
   },
   SegmentEditor: {
     get: getSegmentEditor,
     getNameInput: getSegmentEditorNameInput,
-    getDescriptionInput: getSegmentEditorDescriptionInput,
     getFilterPlaceholder: getSegmentEditorFilterPlaceholder,
-    getPreviewLink: getSegmentEditorPreviewLink,
     getSaveButton: getSegmentEditorSaveButton,
-    getCancelButton: getSegmentEditorCancelButton,
     getActionsButton: getSegmentEditorActionsButton,
-    getBreadcrumb: getSegmentEditorBreadcrumb,
-    getDefinitionTab: getSegmentEditorDefinitionTab,
     getRevisionHistoryTab: getSegmentEditorRevisionHistoryTab,
     getDependenciesTab: getSegmentEditorDependenciesTab,
   },
@@ -152,8 +136,6 @@ export const DataModel = {
   SourceReplacement: {
     getModal: getSourceReplacementModal,
     getConfirmationModal: getSourceReplacementConfirmationModal,
-    getReplaceButton: getSourceReplacementReplaceButton,
-    getCancelButton: getSourceReplacementCancelButton,
     getTargetPickerButton: getSourceReplacementTargetPickerButton,
     getFindAndReplaceButton: getSourceReplacementFindAndReplaceButton,
   },
@@ -406,16 +388,8 @@ function clickFieldsTab() {
   cy.findByRole("tab", { name: /Fields/ }).click();
 }
 
-function clickDetailsTab() {
-  cy.findByRole("tab", { name: /Details/ }).click();
-}
-
 function getTableSection() {
   return cy.findByTestId("table-section");
-}
-
-function getTableSectionHeader() {
-  return cy.findByTestId("table-section-header");
 }
 
 function getTableNameInput() {
@@ -468,10 +442,6 @@ function getTableSectionSortableFields() {
   return getTableSection().findAllByRole("listitem");
 }
 
-function getTableSectionVisibilityTypeInput() {
-  return getTableSection().findByRole("textbox", { name: "Visibility layer" });
-}
-
 function getTableSectionFieldNameInput(name: string) {
   return getTableSectionField(name).findByPlaceholderText(
     "Give this field a name",
@@ -492,10 +462,6 @@ function clickTableSectionField(name: string) {
     .findByRole("img")
     .scrollIntoView()
     .click();
-}
-
-function getTableSectionCloseButton() {
-  return getTableSectionHeader().findByRole("link", { name: /close/ });
 }
 
 /** field section helpers */
@@ -530,16 +496,8 @@ function getRawFieldName() {
   return getFieldSection().findByLabelText("Field name");
 }
 
-function getFieldDataType() {
-  return getFieldSection().findByLabelText("Data type");
-}
-
 function getFieldCoercionToggle() {
   return getFieldSection().findByLabelText("Cast to a specific data type");
-}
-
-function getFieldCoercionInput() {
-  return getFieldSection().findByPlaceholderText("Select data type");
 }
 
 function getFieldSemanticTypeInput() {
@@ -576,24 +534,8 @@ function getFieldUnfoldJsonInput() {
   );
 }
 
-function getFieldMiniBarChartToggle() {
-  return getFieldSection().findByLabelText("Show a mini bar chart");
-}
-
-function getFieldMultiplyByNumberInput() {
-  return getFieldSection().findByLabelText("Multiply by a number");
-}
-
-function getFieldFormatControl() {
-  return getFieldSection().findByTestId("chart-settings-widget-number_style");
-}
-
 function getFieldPrefixInput() {
   return getFieldSection().findByTestId("prefix");
-}
-
-function getFieldSuffixInput() {
-  return getFieldSection().findByTestId("suffix");
 }
 
 function getFieldSectionCloseButton() {
@@ -642,10 +584,6 @@ function getSegmentListItem(name: string) {
   return getSegmentList().findByRole("listitem", { name });
 }
 
-function getSegmentListItems() {
-  return getSegmentList().findAllByRole("listitem");
-}
-
 /** segment editor helpers */
 
 function getSegmentEditor() {
@@ -658,37 +596,16 @@ function getSegmentEditorNameInput() {
   return getSegmentEditor().findByPlaceholderText("New segment");
 }
 
-function getSegmentEditorDescriptionInput() {
-  getSegmentEditor().findByLabelText("Give it a description").click();
-  return getSegmentEditor().findByPlaceholderText("Only if it really needs it");
-}
-
 function getSegmentEditorFilterPlaceholder() {
   return getSegmentEditor().findByText("Add filters to narrow your answer");
-}
-
-function getSegmentEditorPreviewLink() {
-  return getSegmentEditor().findByRole("link", { name: /Preview/i });
 }
 
 function getSegmentEditorSaveButton() {
   return getSegmentEditor().button("Save");
 }
 
-function getSegmentEditorCancelButton() {
-  return getSegmentEditor().button("Cancel");
-}
-
 function getSegmentEditorActionsButton() {
   return cy.findByLabelText("Segment actions");
-}
-
-function getSegmentEditorBreadcrumb(tableName: string) {
-  return cy.findByText(tableName);
-}
-
-function getSegmentEditorDefinitionTab() {
-  return cy.findByTestId("segment-pane-header").findByText("Definition");
 }
 
 function getSegmentEditorRevisionHistoryTab() {
@@ -826,13 +743,6 @@ export function getBasePathForArea(area: Area) {
   return () => (area === "admin" ? "/admin/datamodel" : "/data-studio/data");
 }
 
-export function getCheckLocation(area: Area) {
-  return (path: string) => {
-    const basePath = getBasePathForArea(area)();
-    cy.location("pathname").should("eq", `${basePath}${path}`);
-  };
-}
-
 export function getTriggeredFromArea(area: Area) {
   return () => (area === "admin" ? "admin" : "data_studio");
 }
@@ -963,16 +873,6 @@ function getSourceReplacementModal() {
 
 function getSourceReplacementConfirmationModal() {
   return modal().should("have.length", 2).last();
-}
-
-function getSourceReplacementReplaceButton() {
-  return getSourceReplacementModal().findByRole("button", {
-    name: /Replace data source/,
-  });
-}
-
-function getSourceReplacementCancelButton() {
-  return getSourceReplacementModal().findByRole("button", { name: "Cancel" });
 }
 
 function getSourceReplacementTargetPickerButton() {
