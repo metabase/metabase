@@ -338,3 +338,47 @@
                (#'validator/missing-inputs [(sql-input nil "orders")]
                                            (data-testing.compile/referenced-tables :mysql "SELECT id FROM mydb.orders")
                                            nil)))))))
+
+;;; ---------------------------- Comments in expectation SQL that the database reads another way ----------------------------
+
+(deftest expectation-sql-with-a-comment-that-the-database-reads-another-way-is-refused-test
+  (let [checked (fn [driver sql]
+                  (driver/the-initialized-driver driver)
+                  (let [args (assoc complete-test :expectations [{:type :empty :name "check" :sql sql}])]
+                    (or (data-testing.test-util/refusal #(validator/validate driver args) :form :expectation)
+                        (get (validator/validate driver args) "check"))))
+        refused (fn [form]
+                  {:error-type ::errors/ambiguous-comment :form form :expectation "check"})]
+    (testing "control: on MySQL, a comment that MySQL reads as a comment too is not refused"
+      (is (= "SELECT * FROM MB_T1 AS PEOPLE -- , ORDERS\n"
+             (checked :mysql "SELECT * FROM PEOPLE -- , ORDERS\n")))
+      (is (= "SELECT * FROM MB_T1 AS PEOPLE # , ORDERS\n"
+             (checked :mysql "SELECT * FROM PEOPLE # , ORDERS\n")))
+      (is (= "SELECT * FROM MB_T1 AS PEOPLE /* , ORDERS */"
+             (checked :mysql "SELECT * FROM PEOPLE /* , ORDERS */")))
+      (is (= "SELECT ID - 1 FROM MB_T1 AS PEOPLE --\n"
+             (checked :mysql "SELECT ID - 1 FROM PEOPLE --\n"))))
+    (testing "on MySQL, SQL with a comment form that MySQL reads another way is refused, naming the form and the expectation"
+      (is (=? (assoc (refused "executable-comment")
+                     :message "The SQL of expectation \"check\" holds a `/*!` comment. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL reads. Write the body outside the comment, or remove it. This applies to the text anywhere in the SQL, string literals included.")
+              (checked :mysql "SELECT * FROM PEOPLE /*! UNION ALL SELECT * FROM ORDERS */")))
+      (is (=? (refused "executable-comment")
+              (checked :mysql "SELECT * FROM PEOPLE /*!80000 UNION ALL SELECT * FROM ORDERS */")))
+      (is (=? (refused "executable-comment")
+              (checked :mysql "SELECT * FROM PEOPLE /*M! UNION ALL SELECT * FROM ORDERS */")))
+      (is (=? (assoc (refused "bare-dash-comment")
+                     :message "The SQL of expectation \"check\" holds `--` with no space after it. The test reads the text after it as a comment, and the database reads it as SQL, so the test cannot tell which tables the SQL reads. Write a space after `--` for a comment, and spaces around each `-` otherwise. This applies to the text anywhere in the SQL, string literals included.")
+              (checked :mysql "SELECT * FROM PEOPLE WHERE ID > 1 --1 + (SELECT max(ID) FROM ORDERS)\n")))
+      (is (=? (assoc (refused "lone-carriage-return")
+                     :message "The SQL of expectation \"check\" holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL reads. End each line with a line feed.")
+              (checked :mysql "SELECT * FROM PEOPLE -- x\r'\nUNION ALL SELECT * FROM ORDERS -- '\n"))))
+    (testing "the forms that only MySQL reads another way are not refused on Postgres, which reads them as the test does"
+      (is (= "SELECT * FROM MB_T1 AS PEOPLE /*! UNION ALL SELECT * FROM ORDERS */"
+             (checked :postgres "SELECT * FROM PEOPLE /*! UNION ALL SELECT * FROM ORDERS */")))
+      (is (= "SELECT * FROM MB_T1 AS PEOPLE WHERE ID > 1 --1 + (SELECT max(ID) FROM ORDERS)\n"
+             (checked :postgres "SELECT * FROM PEOPLE WHERE ID > 1 --1 + (SELECT max(ID) FROM ORDERS)\n"))))
+    (testing "a carriage return with no line feed after it is refused on every database"
+      (is (=? (refused "lone-carriage-return")
+              (checked :postgres "SELECT *\rFROM PEOPLE")))
+      (is (= "SELECT *\r\nFROM MB_T1 AS PEOPLE"
+             (checked :postgres "SELECT *\r\nFROM PEOPLE"))))))

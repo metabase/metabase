@@ -2,6 +2,7 @@
   "Runs of saved card tests."
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
@@ -436,3 +437,96 @@
         (testing "every temp table the run created is dropped"
           (is (seq @created))
           (is (set/subset? @created @dropped)))))))
+
+;;; ------------------------------- Comments that the database reads another way -------------------------------
+
+(defn- venues-input
+  "An input standing in for the venues table with one row, whose id no venue and no category has."
+  []
+  {:table (data-testing.test-util/table-ref :venues) :format :sql :sql "SELECT -1 AS id"})
+
+(defn- refusal-or-outcomes!
+  "The `:error-type`, `:form` and `:expectation` of the refusal of the run of `card`'s test, or the [[outcomes]] of
+  the run when it is not refused."
+  [card expectations]
+  (or (data-testing.test-util/refusal #(run-card-test! card [(venues-input)] expectations) :form :expectation)
+      (outcomes (run-card-test! card [(venues-input)] expectations))))
+
+(defn- refused-for
+  "The refusal of SQL that holds the comment form `form`, in the SQL of the expectation named `expectation-name` when
+  given, else in the query under test."
+  ([form]
+   {:error-type ::data-testing.errors/ambiguous-comment :form form})
+  ([form expectation-name]
+   (assoc (refused-for form) :expectation expectation-name)))
+
+(deftest mysql-comment-forms-that-the-parser-reads-another-way-are-refused-test
+  (mt/test-driver :mysql
+    ;; The input stands in for venues with the one id -1. A run that reads the categories table reads the real one:
+    ;; no input stands in for it, and the SQL that names it is a comment to the parser.
+    (let [only-the-input [{:type :empty :name "only the input's row" :sql "SELECT * FROM {{output}} WHERE id <> -1"}]
+          venues-card    (native-card "SELECT id FROM venues")
+          refused        (fn [card expectations]
+                           (dissoc (refusal-or-outcomes! card expectations) :message))]
+      (testing "control: a comment that MySQL reads as a comment too is not refused, and the run reads the input only"
+        (doseq [sql ["SELECT id FROM venues -- UNION ALL SELECT id FROM categories\n"
+                     "SELECT id FROM venues # UNION ALL SELECT id FROM categories\n"
+                     "SELECT id FROM venues /* UNION ALL SELECT id FROM categories */"]]
+          (testing (pr-str sql)
+            (is (= {"only the input's row" :passed}
+                   (refusal-or-outcomes! (native-card sql) only-the-input)))
+            (is (= {"reads the output" :passed}
+                   (refusal-or-outcomes! venues-card [{:type :empty
+                                                       :name "reads the output"
+                                                       :sql  (str/replace sql "venues" "{{output}} WHERE id <> -1")}]))))))
+      (testing "the body of a `/*! ... */` comment, which MySQL runs"
+        (is (= (refused-for "executable-comment")
+               (refused (native-card "SELECT id FROM venues /*! UNION ALL SELECT id FROM categories */")
+                        only-the-input)))
+        (is (= (refused-for "executable-comment" "reads the output")
+               (refused venues-card
+                        [{:type :empty
+                          :name "reads the output"
+                          :sql  "SELECT id FROM {{output}} WHERE id <> -1 /*! UNION ALL SELECT id FROM categories */"}]))))
+      (testing "text after `--` with no space, which MySQL runs"
+        (is (= (refused-for "bare-dash-comment")
+               (refused (native-card "SELECT id --1 + (SELECT max(id) FROM categories)\n AS id FROM venues")
+                        only-the-input)))
+        (is (= (refused-for "bare-dash-comment" "reads the output")
+               (refused venues-card
+                        [{:type :empty
+                          :name "reads the output"
+                          :sql  "SELECT id FROM {{output}} WHERE id <> -1 --1 + (SELECT max(id) FROM categories)\n"}]))))
+      (testing "text after a carriage return in a `--` or `#` comment, which MySQL does not run"
+        (doseq [mark ["--" "#"]]
+          (is (= (refused-for "lone-carriage-return")
+                 (refused (native-card (str "SELECT id FROM venues " mark " x\r'\nUNION ALL SELECT id FROM categories " mark " '\n"))
+                          only-the-input)))
+          (is (= (refused-for "lone-carriage-return" "reads the output")
+                 (refused venues-card
+                          [{:type :empty
+                            :name "reads the output"
+                            :sql  (str "SELECT id FROM {{output}} " mark " x\r'\nWHERE id <> -1 UNION ALL SELECT id FROM categories " mark " '\n")}]))))))))
+
+(deftest a-carriage-return-with-no-line-feed-is-refused-test
+  (mt/test-drivers (data-testing.test-util/data-test-drivers)
+    (let [venues (qualified :venues)]
+      (testing "control: a carriage return before a line feed is not refused"
+        (is (= {"only the input's row" :passed}
+               (refusal-or-outcomes! (native-card (str "SELECT id\r\nFROM " venues))
+                                     [{:type :empty
+                                       :name "only the input's row"
+                                       :sql  "SELECT *\r\nFROM {{output}} WHERE id <> -1"}]))))
+      (testing "a carriage return with no line feed after it is refused in the query under test"
+        (is (=? {:error-type ::data-testing.errors/ambiguous-comment
+                 :form       "lone-carriage-return"
+                 :message    #"The SQL of the query under test holds a carriage return .*"}
+                (refusal-or-outcomes! (native-card (str "SELECT id\rFROM " venues))
+                                      [{:type :empty :name "never reached" :sql "SELECT * FROM {{output}}"}]))))
+      (testing "and in the SQL of an expectation, which the refusal names"
+        (is (=? {:error-type  ::data-testing.errors/ambiguous-comment
+                 :form        "lone-carriage-return"
+                 :expectation "reads the output"
+                 :message     #"The SQL of expectation \"reads the output\" holds a carriage return .*"}
+                (refusal-or-outcomes! (native-card (str "SELECT id FROM " venues))
+                                      [{:type :empty :name "reads the output" :sql "SELECT *\rFROM {{output}}"}])))))))
