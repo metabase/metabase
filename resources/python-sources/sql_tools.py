@@ -721,7 +721,8 @@ def _query_source(table):
     # ClickHouse's `FROM t FINAL` parses as a Final node around the table.
     if isinstance(parent, exp.Final):
         parent = parent.parent
-    return isinstance(parent, (exp.From, exp.Join))
+    # The first table of a parenthesized join, `FROM (a JOIN b ON ...)`, parses as a Subquery around the table.
+    return isinstance(parent, (exp.From, exp.Join, exp.Subquery))
 
 
 def _swapped_name(node, table_arg, replacement, dialect):
@@ -1095,7 +1096,7 @@ class FieldReferenceWalker:
                     errors.update(field_result["errors"])
 
         # JOIN ON conditions (include select aliases for lineage tracking, matching Macaw)
-        for join in select_expr.args.get("joins", []):
+        for join in self._joins(select_expr):
             on_clause = join.args.get("on")
             if on_clause:
                 for field_result in self._find_used_fields(on_clause, sources_with_select, local_withs):
@@ -1220,19 +1221,69 @@ class FieldReferenceWalker:
         sources = []
 
         # Process JOINs first (matching Macaw's order)
-        for join in select_expr.args.get("joins", []):
-            source = self._process_source(join.this, outside_sources, withs)
-            if source:
-                sources.append(source)
+        items = [join.this for join in select_expr.args.get("joins", [])]
 
         # Then append FROM clause at the end
         from_clause = select_expr.args.get("from_")
         if from_clause:
-            source = self._process_source(from_clause.this, outside_sources, withs)
-            if source:
-                sources.append(source)
+            items.append(from_clause.this)
+
+        for item in items:
+            for source_expr in self._source_items(item):
+                source = self._process_source(source_expr, outside_sources, withs)
+                if source:
+                    sources.append(source)
 
         return sources
+
+    @staticmethod
+    def _parenthesized_join(source_expr):
+        """The node inside the parentheses when `source_expr` is a parenthesized join without an alias,
+        `(a JOIN b ON ...)`, else None. The node is the join's first item and holds its JOINs. An alias on the
+        parentheses hides the names of the tables inside, so such a join is not one of these."""
+        if (
+            isinstance(source_expr, exp.Subquery)
+            and not source_expr.alias
+            and isinstance(source_expr.this, (exp.Table, exp.Subquery))
+        ):
+            return source_expr.this
+        return None
+
+    def _source_items(self, source_expr):
+        """The tables and subqueries a query can name through `source_expr`, the item of a FROM or JOIN: the item
+        itself, or the items inside it when it is a parenthesized join without an alias, its JOINs first."""
+        inner = self._parenthesized_join(source_expr)
+        if inner is None:
+            return [source_expr]
+        items = []
+        for join in inner.args.get("joins") or []:
+            items.extend(self._source_items(join.this))
+        items.extend(self._source_items(inner))
+        return items
+
+    def _inner_joins(self, source_expr):
+        """The JOINs inside `source_expr`, at any depth, when it is a parenthesized join without an alias, else
+        none."""
+        inner = self._parenthesized_join(source_expr)
+        if inner is None:
+            return []
+        joins = []
+        for join in inner.args.get("joins") or []:
+            joins.append(join)
+            joins.extend(self._inner_joins(join.this))
+        joins.extend(self._inner_joins(inner))
+        return joins
+
+    def _joins(self, select_expr):
+        """The JOINs of `select_expr`, those inside its parenthesized joins included."""
+        joins = []
+        for join in select_expr.args.get("joins", []):
+            joins.append(join)
+            joins.extend(self._inner_joins(join.this))
+        from_clause = select_expr.args.get("from_")
+        if from_clause:
+            joins.extend(self._inner_joins(from_clause.this))
+        return joins
 
     def _process_source(self, source_expr, outside_sources, withs):
         """Process a source (table, subquery, or CTE reference)."""
@@ -2221,27 +2272,58 @@ _TSQL_STATEMENT_WORDS = frozenset(
 _MYSQL_FAMILY_DIALECTS = frozenset({"mysql", "mariadb", "singlestore", "starrocks", "doris", "tidb"})
 
 
+def _ambiguous_comment(sql: str, dialect: str):
+    """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text
+    is a comment to one and SQL to the other, else None.
+
+    "lone-carriage-return", in every dialect: a carriage return with no newline after it. sqlglot ends a `--` or `#`
+    comment at one, and MySQL does not.
+
+    In the MySQL family, "executable-comment": `/*!` or `/*M!`, which opens a comment whose body the server runs; and
+    "bare-dash-comment": `--` before anything but whitespace or the end of `sql`, which the server does not read as
+    the start of a comment.
+
+    The forms are looked for in the raw text, string literals included. Finding where a literal ends would need the
+    parser again, and MySQL's `NO_BACKSLASH_ESCAPES` mode ends one where sqlglot does not.
+    """
+    if re.search(r"\r(?!\n)", sql) is not None:
+        return "lone-carriage-return"
+    if dialect in _MYSQL_FAMILY_DIALECTS:
+        if "/*!" in sql or "/*M!" in sql:
+            return "executable-comment"
+        # MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also
+        # matches non-ASCII spaces such as U+00A0, so the characters are spelled out.
+        if re.search(r"--(?![ \t\n\r\f\v]|\Z)", sql) is not None:
+            return "bare-dash-comment"
+    return None
+
+
+def ambiguous_comment(sql: str, dialect: str = None) -> str:
+    """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, or null, as
+    JSON. The forms are those of `_ambiguous_comment`."""
+    return json.dumps(_ambiguous_comment(sql, dialect))
+
+
 def _hidden_sql(sql: str, dialect: str, select: bool):
     """`(reason, detail)` when `sql` holds text its database would run and sqlglot would not parse as a statement of
     its own, else None.
 
-    The MySQL marks are looked for in the raw text, string literals included. Finding where a literal ends would need
-    the parser again, and MySQL's `NO_BACKSLASH_ESCAPES` mode ends one where sqlglot does not: after a backslash,
-    sqlglot reads a quote as part of the literal and MySQL in that mode reads it as the literal's end. A backslash
-    before a quote is refused for that reason, since everything after it may be SQL the parser took for text.
+    A comment form of `_ambiguous_comment` is refused, with the form's name as the reason.
+
+    In the MySQL family, a backslash before a quote is refused, in the raw text. MySQL's `NO_BACKSLASH_ESCAPES` mode
+    ends a literal where sqlglot does not: after a backslash, sqlglot reads a quote as part of the literal and MySQL
+    in that mode reads it as the literal's end, so everything after it may be SQL the parser took for text.
 
     A `U&"..."` identifier is refused in every dialect. Postgres reads its escapes, so `U&"pg_\\0073leep"` names
-    `pg_sleep`, and sqlglot keeps them, so the function checks above never see the name. Like the MySQL marks, it is
-    looked for in the raw text.
-
-    A carriage return with no newline after it is refused in every dialect. sqlglot ends a `--` or `#` comment at
-    one, and MySQL does not, so the text after it would be a comment to one and SQL to the other.
+    `pg_sleep`, and sqlglot keeps them, so the function checks above never see the name. It is looked for in the raw
+    text.
 
     The T-SQL statement words are looked for only when `select` says the statement is a SELECT, since a write
     statement starts with one.
     """
-    if re.search(r"\r(?!\n)", sql) is not None:
-        return ("lone-carriage-return", None)
+    comment = _ambiguous_comment(sql, dialect)
+    if comment is not None:
+        return (comment, None)
     if re.search(r"(?<![\w\$])[uU]&\"", sql) is not None:
         return ("unicode-identifier", None)
     if dialect == "tsql" and select:
@@ -2254,15 +2336,8 @@ def _hidden_sql(sql: str, dialect: str, select: bool):
             for word in re.split(r"[^\w@#$]+", tok.text):
                 if word.upper() in _TSQL_STATEMENT_WORDS:
                     return ("statement-word", word.upper())
-    if dialect in _MYSQL_FAMILY_DIALECTS:
-        if "/*!" in sql or "/*M!" in sql:
-            return ("executable-comment", None)
-        # MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also
-        # matches non-ASCII spaces such as U+00A0, so the characters are spelled out.
-        if re.search(r"--(?![ \t\n\r\f\v]|\Z)", sql) is not None:
-            return ("bare-dash-comment", None)
-        if re.search(r"\\['\"`]", sql) is not None:
-            return ("backslash-quote", None)
+    if dialect in _MYSQL_FAMILY_DIALECTS and re.search(r"\\['\"`]", sql) is not None:
+        return ("backslash-quote", None)
     return None
 
 

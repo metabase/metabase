@@ -221,17 +221,20 @@
 
 ;;; ----------------------------------- Replacement-map construction -----------------------------------
 
-(deftest a-table-the-swap-gives-no-alias-is-refused-with-the-aliasing-advice-test
+(deftest a-qualifier-that-names-no-table-of-the-query-is-refused-with-the-aliasing-advice-test
   (let [inputs       [(declared-input "PUBLIC" "PEOPLE") (declared-input "PUBLIC" "ORDERS")]
         expectations [{:type :empty :name "none" :sql "SELECT * FROM UNREFERENCED_TARGET"}]]
-    (testing "control: a column qualified by the name of a table read plainly in FROM resolves"
+    (testing "control: a column qualified by the name of a table read in FROM or a JOIN resolves, in parentheses too"
       (is (= ["none"]
-             (keys (validate inputs expectations "SELECT PEOPLE.ID FROM PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID")))))
-    (testing (str "a table in a parenthesized join takes no alias, so the swap writes its temp table's name into the "
-                  "qualifier; the refusal names that temp table and says where a table is replaced")
+             (keys (validate inputs expectations "SELECT PEOPLE.ID FROM PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID"))))
+      (is (= ["none"]
+             (keys (validate inputs expectations "SELECT PEOPLE.ID FROM (PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID)"))))
+      (is (= ["none"]
+             (keys (validate inputs expectations "SELECT P.ID FROM (PEOPLE P JOIN ORDERS O ON O.ID = P.ID)")))))
+    (testing "a qualifier that names no table or alias of the query is refused, and the refusal says where a table is replaced"
       (is (thrown-with-msg?
-           ExceptionInfo #"these reference\(s\) remain: TMP_IN_1\. The test replaces a table only where the query names it plainly in FROM or a JOIN\. Alias each such table and qualify its columns by the alias"
-           (validate inputs expectations "SELECT PEOPLE.ID FROM (PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID)"))))))
+           ExceptionInfo #"these reference\(s\) remain: CUSTOMERS\. The test replaces a table only where the query names it plainly in FROM or a JOIN\. Alias each such table and qualify its columns by the alias"
+           (validate inputs expectations "SELECT CUSTOMERS.ID FROM PEOPLE JOIN ORDERS ON ORDERS.ID = PEOPLE.ID"))))))
 
 (deftest same-table-name-in-two-schemas-test
   (let [inputs       [(declared-input "SALES" "ORDERS") (declared-input "ARCHIVE" "ORDERS")]

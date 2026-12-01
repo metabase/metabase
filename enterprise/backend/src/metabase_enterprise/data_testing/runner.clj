@@ -14,6 +14,7 @@
 
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output
       → user (app-db)           : refuse a user whose connection to the database is impersonated
+      → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
@@ -364,9 +365,10 @@
   read them, and the labels a message renders them as.
 
   Throws the run's typed refusals — an archived subject, a current user whose connection to the database is
-  impersonated, an untestable subject or driver, SQL that will not parse, a table reference that cannot be replaced in
-  the SQL's text, a test the validator rejects — so a caller that only wants the answer to \"could this run?\" gets it
-  by asking for the plan and discarding it. Throws a 403 when no current user is bound."
+  impersonated, an untestable subject or driver, SQL that holds a comment form the database reads differently, SQL
+  that will not parse, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so
+  a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws
+  a 403 when no current user is bound."
   [subject-type                                 :- ::data-testing.subject/subject-type
    subject                                      :- ::data-testing.subject/subject
    {:keys [inputs expectations] :as definition} :- ::definition]
@@ -376,6 +378,7 @@
         _              (check-not-impersonated database)
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
+        _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         input->table   (into {} (map (fn [input] [input (driver/temp-table-name driver)])) inputs)
         output-table   (when-not writes? (driver/temp-table-name driver))

@@ -27,7 +27,7 @@
 
 (deftest java-protocol-contract-test
   (let [java-parser (sqlglot-java/parser)]
-    (testing "all nine SqlParser operations run on the Java parser"
+    (testing "the SqlParser operations run on the Java parser"
       (is (= [[nil nil "orders"]] (protocol/referenced-tables java-parser "postgres" "SELECT id FROM orders")))
       (is (= [[nil nil "orders" "id"]] (protocol/referenced-fields java-parser "postgres" "SELECT id FROM orders")))
       (is (= {:is_simple true} (protocol/simple-query java-parser "postgres" "SELECT id FROM orders")))
@@ -39,6 +39,7 @@
       (is (= "SELECT id FROM archived_orders"
              (protocol/replace-names java-parser "postgres" "SELECT id FROM orders"
                                      {:tables [[{:table "orders"} "archived_orders"]]})))
+      (is (= "executable-comment" (protocol/ambiguous-comment java-parser "mysql" "SELECT id /*! , 1 */ FROM orders")))
       (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read" false))))
       (is (= "success" (:status (protocol/transpile-sql java-parser "SELECT id FROM orders" "postgres" "mysql")))))
     (testing "a parse error is the same call-failed-ex the GraalPy parser throws"
@@ -129,6 +130,15 @@
         (testing (str name ", dialect " (pr-str dialect))
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
+
+(deftest ambiguous-comment-matches-graalpy-test
+  (testing "both parsers find the same comment form in each ambiguous_comment case, or none"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect form]} (case-files/expanded-cases "ambiguous_comment")]
+        (testing (str name ", dialect " (pr-str dialect) ", " (pr-str sql))
+          (is (= form (protocol/ambiguous-comment graal dialect sql)) "GraalPy")
+          (is (= form (protocol/ambiguous-comment java dialect sql)) "Java"))))))
 
 (deftest add-into-clause-matches-graalpy-test
   (testing "both parsers rewrite each add_into_clause case to the same SELECT INTO"
@@ -309,6 +319,21 @@
             :let           [references #(sql-parsing/field-references (sql-parsing/parser %) dialect sql)]]
       (is (= (references :sqlglot) (references :sqlglot-java)) [dialect sql])
       (is (= #{"a" "b"} (into #{} (map :column) (:used-fields (references :sqlglot-java)))) [dialect sql]))))
+
+(deftest field-references-of-a-parenthesized-join-match-graalpy-test
+  (testing "both parsers place the qualifiers of the tables in a parenthesized join, and report the same dangling ones"
+    (doseq [dialect ["postgres" "mysql" "tsql"]
+            [sql dangling] {"SELECT p.id FROM (people p JOIN orders o ON o.id = p.id)"                                            #{}
+                            "SELECT people.id FROM (people JOIN orders ON orders.id = people.id)"                                 #{}
+                            "SELECT people.*, orders.* FROM (people JOIN orders ON orders.id = people.id) WHERE people.id > 0"    #{}
+                            "SELECT id FROM ((people JOIN orders ON orders.id = people.id) JOIN items ON items.id = people.id)"   #{}
+                            "SELECT items.id FROM people JOIN ((orders JOIN items ON items.id = orders.id)) ON orders.id = people.id" #{}
+                            "SELECT people.id FROM (people)"                                                                      #{}
+                            "SELECT nope.id FROM (people JOIN orders ON orders.id = nope.id)"                                     #{"nope"}}
+            :let           [references #(sql-parsing/field-references (sql-parsing/parser %) dialect sql)]]
+      (is (= (references :sqlglot) (references :sqlglot-java)) [dialect sql])
+      (is (= dangling (into #{} (keep #(when (= :missing-table-alias (:type %)) (:name %))) (:errors (references :sqlglot-java))))
+          [dialect sql]))))
 
 (deftest backend-dispatch-test
   (testing "every sql-tools multimethod has a :sqlglot method, and every sql-parsing backend dispatches to it"

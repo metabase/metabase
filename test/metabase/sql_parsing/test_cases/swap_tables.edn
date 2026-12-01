@@ -414,4 +414,44 @@
    :sql          "SELECT x.id FROM a.orders x JOIN b.orders y ON x.id = y.id"
    :replacements {:tables [[{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}]
                            [{:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}]]}
-   :expected     "SELECT x.id FROM mb_a x JOIN mb_b y ON x.id = y.id"}]}
+   :expected     "SELECT x.id FROM mb_a x JOIN mb_b y ON x.id = y.id"}
+
+  {:name         "the first table of a parenthesized join takes its own name as alias, as the others do"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT people.id FROM (people JOIN orders ON orders.id = people.id)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM (mb_p AS people JOIN mb_o AS orders ON orders.id = people.id)"}
+
+  {:name         "tables in a parenthesized join keep their aliases"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT p.id FROM (people p JOIN orders AS o ON o.id = p.id)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT p.id FROM (mb_p p JOIN mb_o AS o ON o.id = p.id)"}
+
+  {:name         "a parenthesized join inside another"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT people.id FROM ((people JOIN orders ON orders.id = people.id) JOIN items ON items.id = people.id)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM ((mb_p AS people JOIN mb_o AS orders ON orders.id = people.id) JOIN mb_i AS items ON items.id = people.id)"}
+
+  {:name         "a parenthesized join as the right side of a JOIN"
+   :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
+   :sql          "SELECT people.id FROM items JOIN (people JOIN orders ON orders.id = people.id) ON items.id = people.id"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM mb_i AS items JOIN (mb_p AS people JOIN mb_o AS orders ON orders.id = people.id) ON items.id = people.id"}
+
+  {:name         "a table alone in parentheses, which MySQL accepts, takes its own name as alias"
+   :dialects     ["mysql"]
+   :sql          "SELECT people.id FROM (people)"
+   :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
+   :expected     "SELECT people.id FROM (mb_p AS people)"}]}

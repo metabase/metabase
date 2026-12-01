@@ -138,13 +138,19 @@
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
   Database of its new subject, which `db-id` gives, and a change of subject needs that they may run the new one and,
-  on a read-only instance, edit it."
+  on a read-only instance, edit it. A change to a subject on another Database also needs native SQL there, since the
+  test's inputs and expectations then run on that Database."
   [test changes {:keys [subject-key load-subject db-id writable?]}]
-  (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
-        new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
+  (let [changes?       #(and (contains? changes %) (not= (get changes %) (get test %)))
+        database-id    #(some-> % db-id)
+        new-subject    (delay (some-> (get changes subject-key (get test subject-key)) load-subject))
+        new-database?  (delay (and (changes? subject-key)
+                                   (not= (database-id (some-> (get test subject-key) load-subject))
+                                         (database-id @new-subject))))]
     (boolean
      (and writable?
-          (or (not-any? changes? native-columns)
+          (or (and (not-any? changes? native-columns)
+                   (not @new-database?))
               (subject-native? db-id @new-subject))
           (or (not (changes? subject-key))
               (and (subject-can-query? @new-subject)

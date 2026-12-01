@@ -539,6 +539,16 @@
       {:reason reason :detail reason_detail}
       {:sql swapped})))
 
+(defn ambiguous-comment
+  "The comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text is a comment to
+  one and SQL to the other, or nil when `sql` holds none: `:lone-carriage-return` in every dialect (a carriage return
+  with no newline after it, where sqlglot ends a `--` or `#` comment and MySQL does not), and in the MySQL family
+  `:executable-comment` (`/*!` or `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything
+  but whitespace or the end of `sql`, which the server does not read as a comment). The tables that sqlglot reads in
+  such SQL may not be those the database reads. The forms are looked for in the raw text, string literals included."
+  [parser dialect sql]
+  (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
+
 ;;; --------------------------------------- Single-statement classification ----------------------------------------
 
 ;; Parsing time and memory grow with the length of the SQL, whatever it holds.
