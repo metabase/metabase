@@ -5,6 +5,7 @@
    [metabase.lib.core :as lib]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.load :as serialization.load]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
@@ -23,6 +24,16 @@
   (fn [rows]
     (swap! inserted update model (fnil into []) rows)
     (map-indexed (fn [i row] (assoc row :id (inc i))) rows)))
+
+(def ^:private deleted
+  "The primary keys the `:delete!` of the specs below deleted, by model."
+  (atom {}))
+
+(defn- delete-rows!
+  "The `:delete!` of the spec of `model`, which records `pks` in [[deleted]]."
+  [model]
+  (fn [pks]
+    (swap! deleted update model (fnil into #{}) pks)))
 
 (defmethod serialization/spec :model/SerdesTestParent [_]
   {:schema   [:map {:closed true}
@@ -45,18 +56,59 @@
    :skip      []
    :transform {:parent_id serialization/import-only-transform}
    :parent    {:model :model/SerdesTestParent :key :parent_id}
-   :insert!   (insert-rows! :model/SerdesTestPart)})
+   :insert!   (insert-rows! :model/SerdesTestPart)
+   :delete!   (delete-rows! :model/SerdesTestPart)})
+
+(defn- peer-dependencies
+  "The `:import-dependencies` of SerdesTestApp: the app its `:peer` names."
+  [entities]
+  (mapv (fn [{:keys [peer]}] (if peer #{[:model/SerdesTestApp peer]} #{})) entities))
+
+(defmethod serialization/spec :model/SerdesTestApp [_]
+  {:schema              [:map {:closed true}
+                         [:serdes/meta {:optional true} :any]
+                         [:entity_id :string]
+                         [:peer {:optional true} [:maybe :string]]
+                         [:allowed_actions {:optional true} [:sequential :string]]]
+   :copy                [:entity_id :peer]
+   :skip                []
+   :children            {:allowed_actions {:model       :model/SerdesTestAllowedAction
+                                           :value       :action_entity_id
+                                           :omit-empty? true}}
+   :import-dependencies peer-dependencies
+   :insert!             (insert-rows! :model/SerdesTestApp)
+   :update!             identity})
+
+(defmethod serialization/spec :model/SerdesTestAllowedAction [_]
+  {:schema    [:map {:closed true}
+               [:serdes/meta {:optional true} :any]
+               [:action_entity_id :string]]
+   :copy      [:action_entity_id]
+   :skip      []
+   :identity  [:app_id :action_entity_id]
+   :transform {:app_id serialization/import-only-transform}
+   :parent    {:model :model/SerdesTestApp :key :app_id :order :action_entity_id}
+   :insert!   (insert-rows! :model/SerdesTestAllowedAction)
+   :delete!   (delete-rows! :model/SerdesTestAllowedAction)})
+
+(defn- rows-store
+  "A store holding `rows`, a map from a model to its rows, which finds a row by its entity id, and a row of a child
+  model by the `:key` of its spec's `:parent`."
+  [rows]
+  (reify protocol/Store
+    (select-by-pks [_ _model _pks _columns] [])
+    (select-by-refs [_ model refs _columns]
+      (into {} (keep #(when (contains? refs (:entity_id %)) [(:entity_id %) %])) (get rows model)))
+    (select-by-parent-pks [_ model parent-pks _columns]
+      (let [k (:key (serialization.spec/parent model))]
+        (filterv #(contains? parent-pks (get % k)) (get rows model))))
+    (transact [_ _opts f] (f))))
 
 (defn- parts-store
   "A store holding `parts`, rows of SerdesTestPart whose `:parent_id` is the id of their SerdesTestParent, and no other
   rows."
   [parts]
-  (reify protocol/Store
-    (select-by-pks [_ _model _pks _columns] [])
-    (select-by-refs [_ _model _refs _columns] {})
-    (select-by-parent-pks [_ _model parent-pks _columns]
-      (filterv #(contains? parent-pks (:parent_id %)) parts))
-    (transact [_ _opts f] (f))))
+  (rows-store {:model/SerdesTestPart parts}))
 
 (defn- parent-entity [eid kind & {:as more}]
   (merge {:serdes/meta [{:model "SerdesTestParent"}] :entity_id eid :kind kind} more))
@@ -111,6 +163,72 @@
     (is (= {:model/SerdesTestParent [{:entity_id "p1" :kind :without-parts} {:entity_id "p2" :kind :with-parts}]
             :model/SerdesTestPart   [{:entity_id "c2" :parent_id 2}]}
            @inserted))))
+
+(defn- app-entity [eid & {:as more}]
+  (merge {:serdes/meta [{:model "SerdesTestApp"}] :entity_id eid} more))
+
+(deftest ^:parallel value-exports-flat-list-test
+  (testing "a child with a :value exports as the list of that key of each child, sorted by the :order of its parent"
+    (is (= [(app-entity "app1" :allowed_actions ["a" "b"])]
+           (serialization/export-batch :model/SerdesTestApp
+                                       (rows-store {:model/SerdesTestAllowedAction
+                                                    [{:id 10 :app_id 1 :action_entity_id "b"}
+                                                     {:id 11 :app_id 1 :action_entity_id "a"}]})
+                                       [{:id 1 :entity_id "app1"}])))))
+
+(deftest value-imports-scalars-test
+  (testing "each value under the key of a child with a :value loads as a child row holding it under that key"
+    (reset! inserted {})
+    (serialization/load :model/SerdesTestApp (rows-store {}) [(app-entity "app1" :allowed_actions ["a" "b"])] {})
+    (is (= {:model/SerdesTestApp            [{:entity_id "app1"}]
+            :model/SerdesTestAllowedAction [{:action_entity_id "a" :app_id 1} {:action_entity_id "b" :app_id 1}]}
+           @inserted))))
+
+(deftest ^:parallel omit-empty-export-test
+  (testing "a row with no children of an :omit-empty? child exports without the child's key"
+    (is (= [(app-entity "app1")]
+           (serialization/export-batch :model/SerdesTestApp (rows-store {}) [{:id 1 :entity_id "app1"}])))))
+
+(deftest omit-empty-absent-deletes-test
+  (testing "an entity without the key of an :omit-empty? child deletes every child of the row it loads to"
+    (reset! deleted {})
+    (serialization/load :model/SerdesTestApp
+                        (rows-store {:model/SerdesTestApp           [{:id 1 :entity_id "app1"}]
+                                     :model/SerdesTestAllowedAction [{:id 10 :app_id 1 :action_entity_id "a"}
+                                                                     {:id 11 :app_id 1 :action_entity_id "b"}]})
+                        [(app-entity "app1")]
+                        {})
+    (is (= {:model/SerdesTestAllowedAction #{10 11}} @deleted)))
+  (testing "an entity without the key of a child that is not :omit-empty? keeps the children of its row"
+    (reset! deleted {})
+    (serialization/load :model/SerdesTestParent
+                        (rows-store {:model/SerdesTestParent [{:id 1 :entity_id "p1" :kind :with-parts}]
+                                     :model/SerdesTestPart   [{:id 10 :parent_id 1 :entity_id "c1"}]})
+                        [(parent-entity "p1" "with-parts")]
+                        {})
+    (is (= {} @deleted))))
+
+(deftest omit-empty-stripped-keeps-test
+  (testing "an entity loading without the key of an :omit-empty? child to close a dependency cycle keeps its children"
+    (let [entities   {[:model/SerdesTestApp "app1"] (app-entity "app1" :peer "app2" :allowed_actions ["a" "b"])
+                      [:model/SerdesTestApp "app2"] (app-entity "app2" :peer "app1")}
+          read-batch (partial mapv entities)
+          store      (rows-store {:model/SerdesTestApp           [{:id 1 :entity_id "app1" :peer "app2"}
+                                                                  {:id 2 :entity_id "app2" :peer "app1"}]
+                                  :model/SerdesTestAllowedAction [{:id 10 :app_id 1 :action_entity_id "a"}
+                                                                  {:id 11 :app_id 1 :action_entity_id "b"}]})]
+      (with-redefs [serialization.load/circular-keys (assoc @#'serialization.load/circular-keys
+                                                            :model/SerdesTestApp #{:peer :allowed_actions})]
+        (testing "app1 loads first without the keys that close the cycle, and again whole after app2"
+          (is (= [{:model :model/SerdesTestApp :keys [[:model/SerdesTestApp "app1"]] :strip #{:peer :allowed_actions}}
+                  {:model :model/SerdesTestApp :keys [[:model/SerdesTestApp "app2"]] :strip nil}
+                  {:model :model/SerdesTestApp :keys [[:model/SerdesTestApp "app1"]] :strip nil}]
+                 (serialization/load-order (keys entities) read-batch))))
+        (reset! inserted {})
+        (reset! deleted {})
+        (is (= [] (serialization/load-all (keys entities) read-batch :store store)))
+        (is (= {} @deleted))
+        (is (= {} @inserted))))))
 
 (defn- yaml-of
   "The text of the YAML file of `entity`, with its keys sorted."

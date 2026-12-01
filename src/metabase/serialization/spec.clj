@@ -22,11 +22,18 @@
     under that key and load with, deleting the children a loaded entity no longer holds. After an import writes the
     children of a batch, it calls the `:update!` of the model once with the rows `{pk id}` of the parents whose
     children, at any depth, it inserted, updated or deleted, so that the parent learns of the change.
-    A child is its model, or a map `{:model child-model :when pred}` that nests children only in the rows of this model
-    `pred` accepts: a row it refuses exports without the key, and its entity is invalid when it holds the key, and
-    loads no children under it. `pred` gets a row, not an entity: on export the row of the store, on import the row
-    the entity deserializes to, normalized by `:schema`, so a keyword column like a `type` that YAML holds as a string
-    is a keyword both ways.
+    A child is its model, or a map of its model and options, `{:model child-model :when pred :value k :omit-empty? b}`:
+    - `:when` nests children only in the rows of this model `pred` accepts: a row it refuses exports without the key,
+      and its entity is invalid when it holds the key, and loads no children under it. `pred` gets a row, not an
+      entity: on export the row of the store, on import the row the entity deserializes to, normalized by `:schema`,
+      so a keyword column like a `type` that YAML holds as a string is a keyword both ways. Two limits:
+      - `:before-load` must not change a column `pred` reads: the key check judges the row before it, the load after.
+      - `pred` must not read a key of the load's `circular-keys`: on a pass that strips them, they are nil in `:row`.
+    - `:value k` exports each child as the value of `k` in its entity, so the key holds a flat list, and loads each
+      value `x` of the list as the child entity `{k x}`.
+    - `:omit-empty?` leaves the key out of an entity whose row has no children, so an entity that lacks the key has
+      none, and loading it deletes them all; but not on a pass that loads the entity without the key to close a
+      dependency cycle. Without it, an entity that lacks the key keeps the children of its row.
   - `:parent`, for a child model, `{:model parent-model :key column :order key-fn :import-only? bool}`: `column` holds
     the primary key of the parent, `key-fn` sorts the children nested in its entity, and with `:import-only?` the
     children export as entities of their own and load nested only from older exports.
