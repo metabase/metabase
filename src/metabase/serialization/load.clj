@@ -134,15 +134,17 @@
 (declare ^:private load-children!)
 
 (defn- load-items!
-  "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), calls the
-  `:update!` of `model` with the rows `{pk id}` of the items whose children it inserted, updated or deleted, and
-  passes the items to [[after-load]], in `store` with `opts`. Returns the loaded items, each with whether it or a
-  child of it was `:written?`."
+  "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), but under a
+  key whose `:when` refuses the `:row` of the item, calls the `:update!` of `model` with the rows `{pk id}` of the
+  items whose children it inserted, updated or deleted, and passes the items to [[after-load]], in `store` with
+  `opts`. Returns the loaded items, each with whether it or a child of it was `:written?`."
   [model store items opts]
   (let [pk      (serialization.spec/primary-key model)
         items   (write! model items)
         changed (into #{}
-                      (mapcat (fn [[k child-model]] (load-children! child-model store items k opts)))
+                      (mapcat (fn [[k {child-model :model applies? :when}]]
+                                (load-children! child-model store (cond->> items applies? (filter (comp applies? :row)))
+                                                k opts)))
                       (serialization.spec/children model))]
     (when (seq changed)
       (serialization.writes/update! model (mapv (fn [id] {pk id}) changed)))
