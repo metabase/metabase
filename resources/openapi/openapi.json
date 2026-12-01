@@ -2631,6 +2631,73 @@
         },
         "type" : "object"
       },
+      "metabase-enterprise.data-testing.action-api.create-request" : {
+        "additionalProperties" : false,
+        "description" : "What a client sends to create a test.",
+        "properties" : {
+          "action_id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.action"
+          },
+          "description" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "expectations" : {
+            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.expectations"
+          },
+          "inputs" : {
+            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
+          },
+          "name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "parameters" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.parameters"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "action_id", "name", "inputs", "expectations" ],
+        "type" : "object"
+      },
+      "metabase-enterprise.data-testing.action-api.update-request" : {
+        "additionalProperties" : false,
+        "description" : "What a client sends to update a test. Omitted fields are left unchanged.",
+        "properties" : {
+          "action_id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.action"
+          },
+          "description" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "expectations" : {
+            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.expectations"
+          },
+          "inputs" : {
+            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
+          },
+          "name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "parameters" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.parameters"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "type" : "object"
+      },
       "metabase-enterprise.data-testing.expectations.empty.result" : {
         "anyOf" : [ {
           "additionalProperties" : false,
@@ -2963,40 +3030,6 @@
         } ],
         "description" : "What an `equals` expectation found.\n\n  Unless `:status` is `error`, every key is present on a pass as well as a failure:\n  `:extra-rows`, `:missing-rows` and `:cell-mismatches` come back empty rather than missing.\n  `:row-counts` sets the output's row count against the number of rows the expectation declared.\n  `:cell-mismatches` is filled only when exactly one row is missing and exactly one is extra.\n  `:extra-rows` and `:missing-rows` are capped; `:truncated` is how many rows that cap dropped."
       },
-      "metabase-enterprise.data-testing.schema..action-test.create" : {
-        "additionalProperties" : false,
-        "description" : "What a client sends to create an action test: a test definition, and the value of each of the action's parameters,\n  by the parameter's id or slug.",
-        "properties" : {
-          "action_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.action"
-          },
-          "description" : {
-            "anyOf" : [ {
-              "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "expectations" : {
-            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.expectations"
-          },
-          "inputs" : {
-            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
-          },
-          "name" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
-          },
-          "parameters" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.parameters"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        },
-        "required" : [ "action_id", "name", "inputs", "expectations" ],
-        "type" : "object"
-      },
       "metabase-enterprise.data-testing.schema..action-test.response" : {
         "additionalProperties" : false,
         "description" : "An action test as the read endpoints return it, with its newest run.",
@@ -3064,39 +3097,6 @@
           }
         },
         "required" : [ "id", "last_run" ],
-        "type" : "object"
-      },
-      "metabase-enterprise.data-testing.schema..action-test.update" : {
-        "additionalProperties" : false,
-        "description" : "What a client sends to update an action test. Omitted fields are left unchanged.",
-        "properties" : {
-          "action_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.action"
-          },
-          "description" : {
-            "anyOf" : [ {
-              "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "expectations" : {
-            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.expectations"
-          },
-          "inputs" : {
-            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
-          },
-          "name" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
-          },
-          "parameters" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.parameters"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        },
         "type" : "object"
       },
       "metabase-enterprise.data-testing.schema..card-test.create" : {
@@ -46069,6 +46069,19 @@
               "type" : "null"
             } ]
           }
+        }, {
+          "in" : "query",
+          "name" : "include-archived",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid boolean string ('true' or 'false').",
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ],
+            "default" : false
+          }
         } ],
         "responses" : {
           "2XX" : {
@@ -46102,7 +46115,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..action-test.create"
+                "$ref" : "#/components/schemas/metabase-enterprise.data-testing.action-api.create-request"
               }
             }
           }
@@ -46215,7 +46228,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..action-test.update"
+                "$ref" : "#/components/schemas/metabase-enterprise.data-testing.action-api.update-request"
               }
             }
           }
@@ -46244,7 +46257,7 @@
     },
     "/api/ee/action-test/{id}/run" : {
       "post" : {
-        "description" : "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,\n  and unrestricted view-data permission on every table of the action's database, with no row and column security\n  there. A run on a database with actions turned off is refused.\n  The action's SQL runs as written against the test's tables, in a transaction that is rolled back, on the database's\n  default connection. A persisted model that the action's SQL includes runs as its query, not from its cache table.\n  The run is recorded in the test's run history and in the audit log as an action-test run, not as an execution of the\n  action.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing permission (403) or missing feature (402) carries none.",
+        "description" : "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,\n  and unrestricted view-data permission on every table of the action's database, with no row and column security\n  there. A run on a database with actions turned off is refused.\n  The action's SQL runs as written against the test's tables, in a transaction that is rolled back, on the database's\n  default connection. A rollback does not undo every change that SQL can make: where the default connection's login\n  can write to the database, a run can change real data. A persisted model that the action's SQL includes runs as its\n  query, not from its cache table.\n  The run is recorded in the test's run history and in the audit log as an action-test run, not as an execution of the\n  action.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing permission (403) or missing feature (402) carries none.",
         "operationId" : "post-api-ee-action-test-id-run",
         "parameters" : [ {
           "description" : "value must be an integer greater than zero.",
