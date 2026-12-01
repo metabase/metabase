@@ -266,6 +266,37 @@
                            (is (=? refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run"))))
                            (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id)))))))))))))))
 
+(deftest a-test-of-an-action-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil (fn [action-id]
+           (let [categories "SELECT 1 AS id, 'Toy' AS name UNION ALL SELECT 2, 'Food'"
+                 test-body  (fn [input-sql]
+                              (assoc (body action-id)
+                                     :inputs [{:table  (data-testing.test-util/table-ref :categories)
+                                               :format "sql"
+                                               :sql    input-sql}]))
+                 calling    (test-body (str categories "; CALL data_test_no_such_procedure()"))
+                 refusal    {:error-code "action-test.unreadable-statement"
+                             :statements ["CALL"]
+                             :message    (data-testing.test-util/unreadable-input-statement-message
+                                          (data-testing.test-util/qualified :categories) "CALL")}]
+             (testing "control: a test whose input is the rows of a SELECT is saved and runs"
+               (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (test-body categories))]
+                 (try
+                   (is (=? {:status "passed"}
+                           (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" test-id "/run"))))
+                   (finally
+                     (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)
+                     (t2/delete! :model/ActionTest :id test-id)))))
+             (testing "a test whose input holds such a statement after a SELECT is refused when it is saved, naming the input"
+               (is (= refusal (mt/user-http-request :crowberto :post 400 "ee/action-test" calling)))
+               (is (not (t2/exists? :model/ActionTest :action_id action-id))))
+             (testing "and when it is run"
+               (mt/with-temp [:model/ActionTest {test-id :id} calling]
+                 (is (= refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run"))))
+                 (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id))))))))))
+
 (deftest an-expectation-of-an-action-test-reads-only-the-tables-the-test-stands-in-for-test
   (mt/with-premium-features #{:transforms-testing}
     (do-with-action!
