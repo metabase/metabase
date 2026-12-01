@@ -272,4 +272,57 @@ describe("SettingsNav", () => {
     expect(screen.queryByText("Manage visualizations")).not.toBeInTheDocument();
     expect(screen.queryByText("Development")).not.toBeInTheDocument();
   });
+  describe("custom visualizations form pages", () => {
+    it.each([
+      "/admin/settings/custom-visualizations/new",
+      "/admin/settings/custom-visualizations/edit/7",
+    ])(
+      "should highlight the Custom visualizations item on %s without a sub-navigation when custom viz dev mode is disabled",
+      async (initialRoute) => {
+        await setup({ initialRoute, customVizDevModeEnabled: false });
+
+        expect(await screen.findByText("Custom visualizations")).toBeVisible();
+        expect(
+          screen.queryByRole("link", { name: /Development/ }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole("link", { name: /Manage visualizations/ }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.getByRole("link", { name: /Custom visualizations/ }),
+        ).toHaveAttribute("data-active", "true");
+      },
+    );
+
+    it("should not highlight the Custom visualizations item on another settings page", async () => {
+      await setup({
+        initialRoute: "/admin/settings/general",
+        customVizDevModeEnabled: false,
+      });
+
+      expect(
+        await screen.findByRole("link", { name: /Custom visualizations/ }),
+      ).not.toHaveAttribute("data-active");
+    });
+
+    it.each([
+      "/admin/settings/custom-visualizations/new",
+      "/admin/settings/custom-visualizations/edit/7",
+    ])(
+      "should highlight Manage visualizations on %s when custom viz dev mode is enabled",
+      async (initialRoute) => {
+        await setup({ initialRoute, customVizDevModeEnabled: true });
+
+        expect(
+          await screen.findByRole("link", { name: /Manage visualizations/ }),
+        ).toHaveAttribute("data-active", "true");
+        expect(
+          screen.getByRole("link", { name: /Manage visualizations/ }),
+        ).toHaveAttribute("href", "/admin/settings/custom-visualizations");
+        expect(
+          screen.getByRole("link", { name: /Development/ }),
+        ).not.toHaveAttribute("data-active");
+      },
+    );
+  });
 });

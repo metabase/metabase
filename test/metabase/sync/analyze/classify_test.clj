@@ -7,7 +7,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.sync.analyze.classify :as classify]
    [metabase.sync.analyze.test-util :as analyze.tu]
-   [metabase.sync.interface :as i]
+   [metabase.sync.interface :as sync.interface]
    [metabase.sync.updates :as sync.updates]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -19,25 +19,25 @@
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "expected"
                                    :description         "Current fingerprint, not analyzed"
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed       nil}
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "not expected 1"
                                    :description         "Current fingerprint, already analzed"
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed       #t "2017-08-09"}
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "not expected 2"
                                    :description         "Old fingerprint, not analyzed"
-                                   :fingerprint_version (dec i/*latest-fingerprint-version*)
+                                   :fingerprint_version (dec sync.interface/*latest-fingerprint-version*)
                                    :last_analyzed       nil}
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "not expected 3"
                                    :description         "Old fingerprint, already analzed"
-                                   :fingerprint_version (dec i/*latest-fingerprint-version*)
+                                   :fingerprint_version (dec sync.interface/*latest-fingerprint-version*)
                                    :last_analyzed       #t "2017-08-09"}]
       (is (= ["expected"]
-             (for [field (analyze/incomplete-analysis-fields [(u/the-id table)] i/*latest-fingerprint-version* 0 10)]
+             (for [field (analyze/incomplete-analysis-fields [(u/the-id table)] sync.interface/*latest-fingerprint-version* 0 10)]
                (:name field)))))))
 
 (deftest ^:parallel fields-to-classify-test-2
@@ -46,25 +46,25 @@
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "expected"
                                    :description         "Current fingerprint, not analyzed"
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed       nil}
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "not expected 1"
                                    :description         "Current fingerprint, already analzed"
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed       #t "2017-08-09"}
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "not expected 2"
                                    :description         "Old fingerprint, not analyzed"
-                                   :fingerprint_version (dec i/*latest-fingerprint-version*)
+                                   :fingerprint_version (dec sync.interface/*latest-fingerprint-version*)
                                    :last_analyzed       nil}
                    :model/Field _ {:table_id            (u/the-id table)
                                    :name                "not expected 3"
                                    :description         "Old fingerprint, already analzed"
-                                   :fingerprint_version (dec i/*latest-fingerprint-version*)
+                                   :fingerprint_version (dec sync.interface/*latest-fingerprint-version*)
                                    :last_analyzed       #t "2017-08-09"}]
       (is (= ["expected"]
-             (for [field (analyze/incomplete-analysis-fields [(u/the-id table)] i/*latest-fingerprint-version* 0 10)]
+             (for [field (analyze/incomplete-analysis-fields [(u/the-id table)] sync.interface/*latest-fingerprint-version* 0 10)]
                (:name field)))))))
 
 (deftest classify-fields-for-db!-test
@@ -75,7 +75,7 @@
                                           :name                "Income"
                                           :base_type           :type/Float
                                           :semantic_type       nil
-                                          :fingerprint_version i/*latest-fingerprint-version*
+                                          :fingerprint_version sync.interface/*latest-fingerprint-version*
                                           :fingerprint         {:type   {:type/Number {:min "NaN"
                                                                                        :max "NaN"
                                                                                        :avg "NaN"}}
@@ -93,7 +93,7 @@
                                           :name                "Income"
                                           :base_type           :type/Float
                                           :semantic_type       nil
-                                          :fingerprint_version i/*latest-fingerprint-version*
+                                          :fingerprint_version sync.interface/*latest-fingerprint-version*
                                           :fingerprint         {:type   {:type/Number {:min "-Infinity"
                                                                                        :max "Infinity"
                                                                                        :avg "Infinity"}}
@@ -110,15 +110,15 @@
                    :model/Field _ {:name "id" :base_type :type/Integer :table_id (u/the-id table)}
                    :model/Field _ {:name "fullName" :base_type :type/Text :table_id (u/the-id table)
                                    :semantic_type       nil
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed       nil}
                    :model/Field _ {:name "firstName" :base_type :type/Text :table_id (u/the-id table)
                                    :semantic_type       nil
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed       nil}
                    :model/Field _ {:name "lastName" :base_type :type/Text :table_id (u/the-id table)
                                    :semantic_type       nil
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed       nil}]
       (classify/classify-fields! table)
       (let [name-fields (t2/select :model/Field
@@ -140,17 +140,17 @@
                                    :base_type :type/Text
                                    :table_id (u/the-id table)
                                    :semantic_type :type/Name
-                                   :last_analyzed :%now}
+                                   :last_analyzed [:now]}
                    :model/Field _ {:name "lastName"
                                    :base_type :type/Text
                                    :table_id (u/the-id table)
                                    :semantic_type :type/Name
-                                   :last_analyzed :%now}
+                                   :last_analyzed [:now]}
                    :model/Field field {:name "name"
                                        :base_type :type/Text
                                        :table_id (u/the-id table)
                                        :semantic_type       nil
-                                       :fingerprint_version i/*latest-fingerprint-version*
+                                       :fingerprint_version sync.interface/*latest-fingerprint-version*
                                        :last_analyzed       nil}]
       (classify/classify-fields! table)
       (let [name-fields (t2/select :model/Field
@@ -183,12 +183,12 @@
                                    :base_type :type/Text
                                    :table_id (u/the-id table)
                                    :semantic_type :type/Name
-                                   :last_analyzed :%now}
+                                   :last_analyzed [:now]}
                    :model/Field _ {:name "lastName"
                                    :base_type :type/Text
                                    :table_id (u/the-id table)
                                    :semantic_type nil
-                                   :fingerprint_version i/*latest-fingerprint-version*
+                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
                                    :last_analyzed nil}]
       ;; Run classification twice
       (classify/classify-fields! table)
@@ -211,7 +211,7 @@
                     :table_id (u/the-id table)
                     :semantic_type nil
                     :preview_display true
-                    :fingerprint_version i/*latest-fingerprint-version*
+                    :fingerprint_version sync.interface/*latest-fingerprint-version*
                     :last_analyzed nil}]
       (mt/with-dynamic-fn-redefs [classifiers.no-preview-display/infer-no-preview-display
                                   (fn [field _] (assoc field :preview_display false))]
@@ -229,7 +229,7 @@
                                    :active false}
                    :model/Field new-name-field {:name "full_name" :base_type :type/Text :table_id (u/the-id table)
                                                 :semantic_type nil
-                                                :fingerprint_version i/*latest-fingerprint-version*
+                                                :fingerprint_version sync.interface/*latest-fingerprint-version*
                                                 :last_analyzed nil}]
       (classify/classify-fields! table)
       (let [updated-field (t2/select-one :model/Field :id (u/the-id new-name-field))]
@@ -248,7 +248,7 @@
                    :model/Field potential-name {:name "display_name" :base_type :type/Text :table_id (u/the-id table)
                                                 :semantic_type nil
                                                 :active true
-                                                :fingerprint_version i/*latest-fingerprint-version*
+                                                :fingerprint_version sync.interface/*latest-fingerprint-version*
                                                 :last_analyzed nil}]
       (classify/classify-fields! table)
       (let [updated-field (t2/select-one :model/Field :id (u/the-id potential-name))
@@ -267,7 +267,7 @@
                                           :semantic_type nil
                                           :active true
                                           :visibility_type "normal"
-                                          :fingerprint_version i/*latest-fingerprint-version*
+                                          :fingerprint_version sync.interface/*latest-fingerprint-version*
                                           :last_analyzed nil}]
       (classify/classify-fields! table)
       (let [updated-field (t2/select-one :model/Field :id (u/the-id new-name))]
@@ -290,7 +290,7 @@
                                           :semantic_type nil
                                           :active true
                                           :visibility_type "normal"
-                                          :fingerprint_version i/*latest-fingerprint-version*
+                                          :fingerprint_version sync.interface/*latest-fingerprint-version*
                                           :last_analyzed nil}]
       (classify/classify-fields! table)
       (let [updated-field (t2/select-one :model/Field :id (u/the-id new-name))]
@@ -299,7 +299,7 @@
 (defn- fingerprinted-field
   "A text Field with a fingerprint of the latest version that classifies it as a category, not yet analyzed."
   [_j]
-  {:fingerprint_version i/*latest-fingerprint-version*
+  {:fingerprint_version sync.interface/*latest-fingerprint-version*
    :fingerprint         {:global {:distinct-count 2, :nil% 0.0}
                          :type   {:type/Text {:percent-json 0.0, :percent-url 0.0, :percent-email 0.0
                                               :percent-state 0.0, :average-length 2.0}}}

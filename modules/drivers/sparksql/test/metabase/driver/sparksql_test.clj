@@ -222,3 +222,7 @@
                {:name "dt" :database-position 3}}
              (set (map #(select-keys % [:name :database-position])
                        (:fields (driver/describe-table :sparksql {} {:name "t" :schema "s"})))))))))
+
+(deftest ^:parallel connection-url-ignores-nil-optional-details-test
+  (is (= "jdbc:hive2://thrift-server:10000/default"
+         (#'sparksql/connection-url {:host "thrift-server" :port nil :dbname "default" :jdbc-flags nil}))))

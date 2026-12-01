@@ -118,6 +118,7 @@
 
 (t2/define-before-insert :model/Notification
   [instance]
+  (mdb/check-default-worktree (tru "Notifications can only be created in the default worktree."))
   (validate-notification instance)
   instance)
 
@@ -1016,8 +1017,6 @@
   templates) it has, in batches with one insert for each kind of row across a batch, in one transaction, publishing one
   create event for all, and return them in order."
   [rows :- [:sequential ::notification-with-parts.create]]
-  (when (some #(= :notification/system-event (keyword (:payload_type %))) rows)
-    (mdb/check-default-worktree (tru "System event notifications can only be created in the default worktree.")))
   (doseq [{:keys [handlers]} rows]
     (validate-email-handlers! handlers)
     (check-template-maps handlers))
