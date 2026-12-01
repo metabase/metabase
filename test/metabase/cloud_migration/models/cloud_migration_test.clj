@@ -266,6 +266,7 @@
            :model/SegmentTest
            :model/TableRemapping
            :model/Tenant
+           :model/TestFixture
            :model/TestSuite
            :model/TestSuiteMember
            :model/TestSuiteRun

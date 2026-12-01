@@ -2,10 +2,12 @@
   (:require
    [metabase-enterprise.data-testing.api]
    [metabase-enterprise.data-testing.card-api]
+   [metabase-enterprise.data-testing.fixture-api]
    [metabase-enterprise.data-testing.models]
    [metabase-enterprise.data-testing.models.card-test]
    [metabase-enterprise.data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.segment-test]
+   [metabase-enterprise.data-testing.models.test-fixture]
    [metabase-enterprise.data-testing.models.test-suite]
    [metabase-enterprise.data-testing.models.test-suite-run]
    [metabase-enterprise.data-testing.run-api]

@@ -45,11 +45,20 @@
                          {:collection_id [:model/Collection :collection_id]}
                          merge))
 
+(defn- fixture-dependencies
+  "The `[:model/TestFixture entity-id]` of each fixture that `inputs`, the inputs of an imported test, name."
+  [inputs]
+  (into #{}
+        (keep (fn [{:keys [format fixture_id]}]
+                (when (and fixture_id (= "fixture" (some-> format name)))
+                  [:model/TestFixture fixture_id])))
+        inputs))
+
 (defn transform-test-import-dependencies
-  "The Transform each of the TransformTest `entities` tests."
+  "The Transform each of the TransformTest `entities` tests, and the fixtures its inputs name."
   [entities]
-  (mapv (fn [{:keys [transform_id]}]
-          #{[:model/Transform transform_id]})
+  (mapv (fn [{:keys [transform_id inputs]}]
+          (conj (fixture-dependencies inputs) [:model/Transform transform_id]))
         entities))
 
 (defn card-test-storage-paths
@@ -64,10 +73,10 @@
                          merge))
 
 (defn card-test-import-dependencies
-  "The Card each of the CardTest `entities` tests."
+  "The Card each of the CardTest `entities` tests, and the fixtures its inputs name."
   [entities]
-  (mapv (fn [{:keys [card_id]}]
-          #{[:model/Card card_id]})
+  (mapv (fn [{:keys [card_id inputs]}]
+          (conj (fixture-dependencies inputs) [:model/Card card_id]))
         entities))
 
 (defn segment-test-storage-paths
@@ -88,10 +97,17 @@
                                                                 :source-table table}]}))))
 
 (defn segment-test-import-dependencies
-  "The Segment each of the SegmentTest `entities` tests."
+  "The Segment each of the SegmentTest `entities` tests, and the fixtures its inputs name."
   [entities]
-  (mapv (fn [{:keys [segment_id]}]
-          #{[:model/Segment segment_id]})
+  (mapv (fn [{:keys [segment_id inputs]}]
+          (conj (fixture-dependencies inputs) [:model/Segment segment_id]))
+        entities))
+
+(defn test-fixture-storage-paths
+  "The storage path of each of the TestFixture `entities`: a file named after the fixture, in `data_test_fixtures`."
+  [entities _ctx]
+  (mapv (fn [fixture]
+          [{:label "data_test_fixtures"} {:label (:name fixture) :key (:entity_id fixture)}])
         entities))
 
 (defn test-suite-storage-paths

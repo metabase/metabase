@@ -68,7 +68,8 @@
     :transform-test-create :transform-test-update :transform-test-delete
     :card-test-create :card-test-update :card-test-delete
     :segment-test-create :segment-test-update :segment-test-delete
-    :test-suite-create :test-suite-update :test-suite-delete})
+    :test-suite-create :test-suite-update :test-suite-delete
+    :test-fixture-create :test-fixture-update :test-fixture-delete})
 
 (defn- data-topics
   "The topics that the specs of `models` store by data: the names of the events of the models that have no `:topics`,
@@ -108,6 +109,7 @@
     :custom-viz-plugin-create :custom-viz-plugin-delete :custom-viz-plugin-update
     :segment-test-create :segment-test-delete :segment-test-update
     :tenant-create :tenant-update
+    :test-fixture-create :test-fixture-delete :test-fixture-update
     :test-suite-create :test-suite-delete :test-suite-update
     :transform-test-create :transform-test-delete :transform-test-update})
 

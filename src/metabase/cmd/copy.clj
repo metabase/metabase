@@ -176,6 +176,7 @@
       :model/CardTest
       :model/SegmentTest
       :model/DataTestRun
+      :model/TestFixture
       :model/TestSuite
       :model/TestSuiteMember
       :model/TestSuiteRun

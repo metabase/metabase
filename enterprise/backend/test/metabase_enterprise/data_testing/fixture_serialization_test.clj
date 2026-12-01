@@ -1,0 +1,136 @@
+(ns metabase-enterprise.data-testing.fixture-serialization-test
+  "Serialization and remote sync of test fixtures: a fixture is a file of its own in `data_test_fixtures/`, and a test
+  that names a fixture loads after it."
+  (:require
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase-enterprise.serialization.test-util :as ts]
+   [metabase-enterprise.serialization.v2.extract :as extract]
+   [metabase-enterprise.serialization.v2.ingest :as ingest]
+   [metabase-enterprise.serialization.v2.load :as serdes.load]
+   [metabase-enterprise.serialization.v2.storage :as storage]
+   [metabase-enterprise.serialization.v2.storage.files :as storage.files]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.serialization.core :as serialization]
+   [metabase.serialization.load :as serialization.load]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.yaml :as yaml]
+   [metabase.warehouses.serialization :as warehouses.serialization]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private fixture-columns [{:name "ID" :cast_type "INTEGER"} {:name "TOTAL" :cast_type "DECIMAL(10,2)"}])
+
+(def ^:private fixture-rows [{"ID" 1 "TOTAL" 9.99} {"ID" 2 "TOTAL" nil}])
+
+(defn- fixture-inputs
+  "Inputs of a test that read the fixture with `entity-id` for the table `ORDERS`."
+  [entity-id]
+  [{:table {:schema "PUBLIC" :name "ORDERS"} :format :fixture :fixture_id entity-id}])
+
+(deftest load-order-test
+  (testing "an import loads a fixture before a test whose input names it"
+    (let [fixture-eid (u/generate-nano-id)
+          entities    {[:model/CardTest "T"]           {:entity_id   "T"
+                                                        :card_id     "C"
+                                                        :inputs      [{:table      {:name "ORDERS"}
+                                                                       :format     "fixture"
+                                                                       :fixture_id fixture-eid}]
+                                                        :serdes/meta [{:model "CardTest" :id "T"}]}
+                       [:model/TestFixture fixture-eid] {:entity_id   fixture-eid
+                                                         :serdes/meta [{:model "TestFixture" :id fixture-eid}]}}]
+      (is (= [:model/TestFixture :model/CardTest]
+             (mapv :model (serialization.load/load-order (keys entities) #(mapv entities %))))))))
+
+(deftest import-deletes-a-fixture-in-use-test
+  (testing "an import that removes a fixture deletes it even while a test names it: an import cannot stop to ask"
+    (mt/with-temp [:model/TestFixture {fixture-id :id fixture-eid :entity_id} {}
+                   :model/Card        {card-id :id}                           {}
+                   :model/CardTest    _                                       {:card_id card-id
+                                                                               :inputs  (fixture-inputs fixture-eid)}]
+      ((:delete! (serialization/spec :model/TestFixture)) [fixture-id])
+      (is (not (t2/exists? :model/TestFixture :id fixture-id))))))
+
+(deftest export-import-round-trip-test
+  (testing "a fixture is exported to a file of its own, and imported with the test that names it"
+    (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+      (ts/with-dbs [source-db dest-db]
+        (let [[fixture-eid test-eid]
+              (ts/with-db source-db
+                (let [db      (ts/create! :model/Database :name "my-db")
+                      coll    (ts/create! :model/Collection :name "Finance")
+                      creator (ts/create! :model/User :email "creator@example.com")
+                      fixture (ts/create! :model/TestFixture
+                                          :name         "orders two rows"
+                                          :creator_id   (:id creator)
+                                          :columns      fixture-columns
+                                          :fixture_rows fixture-rows)
+                      card    (ts/create! :model/Card
+                                          :name          "Revenue"
+                                          :collection_id (:id coll)
+                                          :database_id   (:id db)
+                                          :creator_id    (:id creator)
+                                          :dataset_query (lib/native-query
+                                                          (lib-be/application-database-metadata-provider (:id db))
+                                                          "SELECT ID FROM PUBLIC.ORDERS"))
+                      test    (ts/create! :model/CardTest
+                                          :card_id      (:id card)
+                                          :creator_id   (:id creator)
+                                          :name         "Revenue from fixture"
+                                          :inputs       (fixture-inputs (:entity_id fixture))
+                                          :expectations [{:type :empty :name "n" :sql "SELECT * FROM {{output}} WHERE ID < 0"}])]
+                  (storage/store! (seq (into [] (extract/extract {:include-h2? true}))) (storage.files/file-writer dump-dir))
+                  [(:entity_id fixture) (:entity_id test)]))]
+          (testing "the fixture's file is in data_test_fixtures, named after the fixture, in the ticket's shape"
+            (is (= {:name        "orders two rows"
+                    :entity_id   fixture-eid
+                    :format      "rows"
+                    :columns     [{:name "ID" :cast_type "INTEGER"} {:name "TOTAL" :cast_type "DECIMAL(10,2)"}]
+                    :rows        [{:ID 1 :TOTAL 9.99} {:ID 2 :TOTAL nil}]
+                    :creator_id  "creator@example.com"
+                    :serdes/meta [{:model "TestFixture"}]}
+                   (yaml/parse-string (slurp (io/file dump-dir "data_test_fixtures" "orders_two_rows.yaml"))))))
+          (testing "the test's file names the fixture by its entity id"
+            (is (str/includes? (slurp (io/file dump-dir "collections" "main" "finance" "revenue" "revenue_from_fixture.yaml"))
+                               (str "fixture_id: " fixture-eid))))
+          (ts/with-db dest-db
+            ;; The source's warehouse database is H2, which an import refuses outside tests.
+            (mt/with-dynamic-fn-redefs [warehouses.serialization/assert-not-h2! (constantly nil)]
+              (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir))))
+            (testing "the import has the fixture, with its columns and rows, and the test that names it"
+              (is (=? {:name         "orders two rows"
+                       :format       :rows
+                       :columns      fixture-columns
+                       :fixture_rows fixture-rows
+                       :creator_id   (t2/select-one-pk :model/User :email "creator@example.com")}
+                      (t2/select-one :model/TestFixture :entity_id fixture-eid)))
+              (is (= (fixture-inputs fixture-eid)
+                     (t2/select-one-fn :inputs :model/CardTest :entity_id test-eid))))))))))
+
+(deftest push-and-pull-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/TestFixture]
+        (mt/with-temp [:model/TestFixture fixture {:name "orders two rows" :columns fixture-columns :fixture_rows fixture-rows}]
+          (let [{v1 :version :as pushed} (remote-sync.tu/push! url nil)
+                path                     (remote-sync.tu/entity-path! url "main" fixture)]
+            (is (=? {:status :success} pushed))
+            (testing "a push writes every fixture to data_test_fixtures, by its name"
+              (is (= "data_test_fixtures/orders_two_rows.yaml" path))
+              (is (=? {:name "orders two rows" :format "rows" :rows [{:ID 1} {:ID 2}]}
+                      (yaml/parse-string (remote-sync.tu/read-file! url "main" path)))))
+            (testing "a pull that changes a fixture's rows updates them"
+              (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
+                                                                    "9.99" "19.99")})
+              (let [{v2 :version :as pulled} (remote-sync.tu/pull! url v1)]
+                (is (=? {:status :success} pulled))
+                (is (= 19.99 (-> (t2/select-one :model/TestFixture :id (:id fixture)) :fixture_rows first (get "TOTAL"))))
+                (testing "a pull that removes a fixture's file deletes the fixture"
+                  (remote-sync.tu/commit! url "main" {path nil})
+                  (is (=? {:status :success} (remote-sync.tu/pull! url v2)))
+                  (is (not (t2/exists? :model/TestFixture :id (:id fixture)))))))))))))
