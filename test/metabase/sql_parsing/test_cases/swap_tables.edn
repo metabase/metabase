@@ -454,4 +454,103 @@
    :replacements {:tables [[{:table "people"} {:db nil :schema nil :table "mb_p"}]
                            [{:table "orders"} {:db nil :schema nil :table "mb_o"}]
                            [{:table "items"} {:db nil :schema nil :table "mb_i"}]]}
-   :expected     "SELECT people.id FROM (mb_p AS people)"}]}
+   :expected     "SELECT people.id FROM (mb_p AS people)"}
+
+  ;; A write statement with a parenthesized join. A table inside the parentheses stands where a query reads rows, so it
+  ;; takes its alias, unless the statement also names that table where it can take none: its name is then a renamed one
+  ;; and no reference to it takes an alias.
+  {:name         "a parenthesized join in the FROM of an UPDATE: its tables take their aliases, and the written table's qualifiers take the replacement's name"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = staging.total FROM (staging JOIN extra ON extra.id = staging.id) WHERE orders.id = staging.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o SET total = staging.total FROM (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) WHERE mb_o.id = staging.id"}
+
+  {:name         "a parenthesized join in the FROM of an UPDATE, its tables with aliases"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = s.total FROM (staging s JOIN extra e ON e.id = s.id) WHERE orders.id = s.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o SET total = s.total FROM (mb_s s JOIN mb_e e ON e.id = s.id) WHERE mb_o.id = s.id"}
+
+  {:name         "the written table without an alias inside a parenthesized join takes no alias there either"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = 0 FROM (orders JOIN staging ON staging.id = orders.id) WHERE orders.id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o SET total = 0 FROM (mb_o JOIN mb_s AS staging ON staging.id = mb_o.id) WHERE mb_o.id = 1"}
+
+  {:name         "the written table with an alias inside a parenthesized join keeps the alias"
+   :dialects     ["postgres" "redshift" "tsql"]
+   :sql          "UPDATE orders SET total = o2.total FROM (orders o2 JOIN staging ON staging.id = o2.id) WHERE orders.id = o2.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o SET total = o2.total FROM (mb_o o2 JOIN mb_s AS staging ON staging.id = o2.id) WHERE mb_o.id = o2.id"}
+
+  {:name         "a parenthesized join in the USING of a DELETE: its tables take their aliases"
+   :dialects     ["postgres"]
+   :sql          "DELETE FROM orders USING (staging JOIN extra ON extra.id = staging.id) WHERE orders.id = staging.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "DELETE FROM mb_o USING (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) WHERE mb_o.id = staging.id"}
+
+  {:name         "the written table without an alias inside a parenthesized join in the USING of a DELETE"
+   :dialects     ["postgres"]
+   :sql          "DELETE FROM orders USING (orders JOIN staging ON staging.id = orders.id) WHERE orders.id = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "DELETE FROM mb_o USING (mb_o JOIN mb_s AS staging ON staging.id = mb_o.id) WHERE mb_o.id = 1"}
+
+  {:name         "a parenthesized join joined to the written table of a MySQL UPDATE"
+   :dialects     ["mysql"]
+   :sql          "UPDATE orders JOIN (staging JOIN extra ON extra.id = staging.id) ON orders.id = staging.id SET orders.total = staging.total"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "UPDATE mb_o JOIN (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) ON mb_o.id = staging.id SET mb_o.total = staging.total"}
+
+  {:name         "the table a MySQL DELETE names, first in a parenthesized join"
+   :dialects     ["mysql"]
+   :sql          "DELETE orders FROM (orders JOIN staging ON orders.id = staging.id) WHERE staging.gone = 1"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "DELETE mb_o FROM (mb_o JOIN mb_s AS staging ON mb_o.id = staging.id) WHERE staging.gone = 1"}
+
+  {:name         "a parenthesized join joined to the table a MySQL DELETE names"
+   :dialects     ["mysql"]
+   :sql          "DELETE orders FROM orders JOIN (staging JOIN extra ON extra.id = staging.id) ON orders.id = staging.id"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "DELETE mb_o FROM mb_o JOIN (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id) ON mb_o.id = staging.id"}
+
+  {:name         "a parenthesized join in the SELECT of an INSERT"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "INSERT INTO orders (id) SELECT staging.id FROM (staging JOIN extra ON extra.id = staging.id)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "INSERT INTO mb_o (id) SELECT staging.id FROM (mb_s AS staging JOIN mb_e AS extra ON extra.id = staging.id)"}
+
+  {:name         "the written table without an alias inside a parenthesized join in the SELECT of an INSERT"
+   :dialects     ["postgres" "mysql" "redshift" "tsql"]
+   :sql          "INSERT INTO orders (id) SELECT orders.id FROM (orders JOIN staging ON staging.id = orders.id)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :expected     "INSERT INTO mb_o (id) SELECT mb_o.id FROM (mb_o JOIN mb_s AS staging ON staging.id = mb_o.id)"}
+
+  {:name         "a qualifier of the written table is refused when an alias inside a parenthesized join has the table's name"
+   :dialects     ["postgres" "redshift"]
+   :sql          "UPDATE orders SET total = orders.total FROM (staging orders JOIN extra ON extra.id = orders.id)"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
+                           [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
+                           [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}]}
