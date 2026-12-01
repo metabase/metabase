@@ -227,6 +227,20 @@ describe("formatReport", () => {
     expect(report).toContain("…and 5 more in the run.");
   });
 
+  it(`counts only findings toward the ${MAX_LISTED} it lists`, () => {
+    const many = Array.from({ length: MAX_LISTED }, (_, i) =>
+      finding({ line: i + 1, cause: one }),
+    );
+    const report = formatReport(many, {
+      ...context,
+      authors: new Map([[one.sha, { login: "ada" }]]),
+    });
+    expect(
+      report.split("\n").filter((line) => line.startsWith("- ")),
+    ).toHaveLength(MAX_LISTED);
+    expect(report).not.toContain("more in the run");
+  });
+
   it(`cuts a message at ${MAX_MSG} characters, and puts it on one line`, () => {
     const report = formatReport(
       [finding({ msg: `first\nsecond ${"x".repeat(MAX_MSG)}` })],
