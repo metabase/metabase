@@ -76,7 +76,8 @@ registerVisualizations();
 registerDashboardVisualizations();
 
 const DATABASE = createSampleDatabase();
-const DASHBOARD_ID = 1;
+// Unlike any card id, so a query for the dashboard id instead of the card id fails
+const DASHBOARD_ID = 20;
 
 const PERSONAL_COLLECTION = createMockCollection({
   id: 50,
