@@ -35,10 +35,10 @@ const { trackMonitorSectionClicked } = jest.requireMock(
 interface SetupOpts {
   currentUser?: User;
   settings?: EnterpriseSettings;
+  initialRoute?: string;
   isNavbarOpened?: boolean;
   withDataAppsPlugin?: boolean;
   withRemoteSyncPlugin?: boolean;
-  initialRoute?: string;
   children?: ReactNode;
 }
 
@@ -82,10 +82,10 @@ function TestSidebarToggle({ onRender }: { onRender: () => void }) {
 const setup = ({
   currentUser = createMockUser({ is_superuser: true }),
   settings = createMockSettings(),
+  initialRoute = "/monitor",
   isNavbarOpened = true,
   withDataAppsPlugin = false,
   withRemoteSyncPlugin = false,
-  initialRoute = "/monitor",
   children = <div data-testid="content">{"Content"}</div>,
 }: SetupOpts = {}) => {
   const state = createMockState({
@@ -275,13 +275,13 @@ describe("MonitorLayout", () => {
     "marks $label as the current page for $route",
     async ({ label, route }) => {
       setup({
-        initialRoute: route,
         settings: createMockSettings({
           "token-features": createMockTokenFeatures({
             audit_app: true,
             ai_controls: true,
           }),
         }),
+        initialRoute: route,
       });
 
       await waitFor(() => {
@@ -810,13 +810,13 @@ describe("MonitorLayout", () => {
 
   it("marks Data app analytics as the current page on its page", async () => {
     setup({
-      initialRoute: Urls.monitorAiAuditingDataApps(),
       settings: createMockSettings({
         "token-features": createMockTokenFeatures({
           audit_app: true,
           "data-apps": true,
         }),
       }),
+      initialRoute: Urls.monitorAiAuditingDataApps(),
       withDataAppsPlugin: true,
     });
 
