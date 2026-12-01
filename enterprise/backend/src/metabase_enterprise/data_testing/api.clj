@@ -10,6 +10,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -98,12 +99,13 @@
   expectation's own `:error` rather than discarding the answers of the others.
 
   Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was; a missing test (404), missing read or run permission (403) or missing
-  feature (402) carries none."
+  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is
+  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [transform-test (api/read-check :model/TransformTest id)
         transform      (api/read-check :model/Transform (:transform_id transform-test))]
+    (refusing #(data-testing.runner/check-not-impersonated (transforms-base.i/source-db-id transform)))
     (api/check-403 (mi/can-query? (t2/hydrate transform-test :can_query)))
     (refusing #(data-testing.runner/run-test! :transform transform transform-test))))
 

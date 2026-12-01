@@ -122,14 +122,16 @@
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
   Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was; a missing test (404), missing read or run permission (403) or missing
-  feature (402) carries none.
+  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is
+  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.
 
   A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose
   query cannot be compiled."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]
+    (refusing #(data-testing.runner/check-not-impersonated
+                (data-testing.models.card-test/card-database-id (some-> (:card_id card-test) data-testing.db/card))))
     (api/check-403 (mi/can-query? (t2/hydrate card-test :can_query)))
     (refusing #(data-testing.runner/run-test! :card
                                               (data-testing.models.card-test/testable-card (:card_id card-test))
