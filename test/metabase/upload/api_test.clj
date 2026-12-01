@@ -3,6 +3,9 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.upload.api :as upload.api]
    [metabase.upload.core :as upload]
@@ -36,6 +39,19 @@
                  status))
           (is (= body
                  (t2/select-one-pk :model/Card :database_id (mt/id)))))))))
+
+(deftest from-csv-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (mt/with-empty-db
+        (t2/update! :model/Database :id (mt/id) {:uploads_enabled true :uploads_schema_name "PUBLIC" :uploads_table_prefix nil})
+        (worktree.tu/with-worktree [worktree-id]
+          (mdb/with-worktree-scope worktree-id
+            (testing "upload in worktree is refused and creates nothing"
+              (is (= {:status 400 :body {:message "Databases can only be written to in the default worktree."}}
+                     (upload-example-csv-via-api!)))
+              (is (not (t2/exists? :model/Card :database_id (mt/id))))
+              (is (not (t2/exists? :model/Table :db_id (mt/id)))))))))))
 
 (def ^:private multipart-request-options
   {:request-options {:headers {"content-type" "multipart/form-data"}}})

@@ -119,7 +119,7 @@
   the remote sync specs ensure."
   [worktree :- ::remote-sync.schema/worktree.update]
   (let [created (remote-sync.db/insert-worktree! worktree)]
-    (mdb/with-worktree-scope {:type :worktree :worktree-id (:id created)}
+    (mdb/with-worktree-scope (:id created)
       (remote-sync/ensure-built-ins!))
     created))
 
