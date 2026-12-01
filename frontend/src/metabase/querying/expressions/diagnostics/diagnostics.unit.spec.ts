@@ -126,6 +126,11 @@ describe("diagnostics", () => {
         );
       });
 
+      it("should accept substring without length argument", () => {
+        expect(err(`substring("foo", 1)`)).toBeUndefined();
+        expect(err(`substring("foo", 1, 2)`)).toBeUndefined();
+      });
+
       it("should accept multiple arguments for number operators", () => {
         expect(err(`1 + 2 + 3 + 4`)).toBeUndefined();
       });
