@@ -3,8 +3,11 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]
    [toucan2.util :as u]))
@@ -127,3 +130,20 @@
                             "model_id" (:id model)}
                      :user-id (str (mt/user->id :crowberto))}
                     (last (snowplow-test/pop-event-data-and-user-id!))))))))))
+
+(deftest create-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [mp    (mt/metadata-provider)
+            query (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Card model (assoc (mt/card-with-source-metadata-for-query query)
+                                                  :type :model
+                                                  :name "model index worktree test")]
+            (is (= "Model indexes can only be created in the default worktree."
+                   (mt/user-http-request :crowberto :post 400 "/model-index"
+                                         (worktree.tu/worktree-request-options worktree-id)
+                                         {:model_id  (:id model)
+                                          :pk_ref    (mt/$ids $products.id)
+                                          :value_ref (mt/$ids $products.title)})))
+            (is (not (t2/exists? :model/ModelIndex :model_id (:id model))))))))))

@@ -325,28 +325,6 @@ describe("HealthChecksPage", () => {
     href: string;
   }>([
     {
-      checkId: "read-only-connections",
-      item: {
-        status: "fail",
-        entity_type: "database",
-        entity_id: 1,
-        entity_name: "Warehouse",
-      },
-      actionName: "Open database",
-      href: "/admin/databases/1",
-    },
-    {
-      checkId: "read-only-connections",
-      item: {
-        status: "unknown",
-        entity_type: "database",
-        entity_id: 2,
-        entity_name: "Analytics",
-      },
-      actionName: "Open database",
-      href: "/admin/databases/2",
-    },
-    {
       checkId: "all-users-permissions",
       item: {
         status: "fail",

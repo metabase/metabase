@@ -6,8 +6,8 @@ import {
   setupDatabaseIdFieldsEndpoints,
   setupDatabasesEndpoints,
   setupFieldsValuesEndpoints,
-  setupSearchEndpoints,
   setupTableEndpoints,
+  setupTableSearchEndpoint,
   setupUnauthorizedFieldEndpoint,
   setupUnauthorizedFieldValuesEndpoints,
 } from "__support__/server-mocks";
@@ -20,7 +20,6 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
-import { getNextId } from "__support__/utils";
 import { Link } from "metabase/common/components/Link";
 import { Route, redirect } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -36,7 +35,6 @@ import {
   createMockField,
   createMockFieldDimension,
   createMockFieldValues,
-  createMockSearchResult,
   createMockTable,
 } from "metabase-types/api/mocks";
 import {
@@ -91,7 +89,7 @@ const ORDERS_TABLE = createOrdersTable({
     ORDERS_DISCOUNT_FIELD,
     ORDERS_QUANTITY_FIELD,
   ],
-  visibility_type: "technical",
+  data_layer: "hidden",
 });
 
 const PRODUCTS_ID_FIELD = createProductsIdField();
@@ -292,15 +290,9 @@ describe("DataModelV1", () => {
 
     it("should allow to search for a table", async () => {
       await setup();
-      setupSearchEndpoints([
-        createMockSearchResult({
-          id: getNextId(),
-          model: "table",
-          name: ORDERS_TABLE.display_name,
-          table_name: ORDERS_TABLE.display_name,
-          table_schema: "public",
-          database_name: SAMPLE_DB.name,
-        }),
+      setupTableSearchEndpoint([
+        { ...ORDERS_TABLE, db: SAMPLE_DB },
+        { ...PRODUCTS_TABLE, db: SAMPLE_DB },
       ]);
 
       const searchValue = ORDERS_TABLE.name.substring(0, 3);
@@ -309,9 +301,11 @@ describe("DataModelV1", () => {
       expect(
         await findTablePickerTable(ORDERS_TABLE.display_name),
       ).toBeInTheDocument();
-      expect(
-        screen.queryByText(PRODUCTS_TABLE.display_name),
-      ).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          screen.queryByText(PRODUCTS_TABLE.display_name),
+        ).not.toBeInTheDocument();
+      });
     });
 
     it("should not allow to enter an empty table name", async () => {

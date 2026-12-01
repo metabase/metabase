@@ -294,14 +294,14 @@
                   (permissions.db/lower-names-taken-outside (mapv (comp u/lower-case-en :name) renames) (mapv :id renames))
                   #{})
         renamed (into #{} (map :id) renames)]
-    (reduce (fn [earlier-names {id :id :as row}]
-              (let [lower-name (some-> (:name row) u/lower-case-en)]
-                (when (and (renamed id) (or (taken lower-name) (earlier-names lower-name)))
-                  (throw (ex-info (tru "A group with that name already exists.") {:status-code 400})))
-                (t2.before-update/before-update :model/PermissionsGroup (merge (id->stored id) (dissoc row :id)))
-                (cond-> earlier-names (renamed id) (conj lower-name))))
-            #{}
-            updates)
+    (u/reduce! (fn [earlier-names {id :id :as row}]
+                 (let [lower-name (some-> (:name row) u/lower-case-en)]
+                   (when (and (renamed id) (or (taken lower-name) (earlier-names lower-name)))
+                     (throw (ex-info (tru "A group with that name already exists.") {:status-code 400})))
+                   (t2.before-update/before-update :model/PermissionsGroup (merge (id->stored id) (dissoc row :id)))
+                   (cond-> earlier-names (renamed id) (conj lower-name))))
+               #{}
+               updates)
     (when (nil? (rename-order updates id->stored))
       (throw (ex-info (tru "A group with that name already exists.") {:status-code 400})))))
 
