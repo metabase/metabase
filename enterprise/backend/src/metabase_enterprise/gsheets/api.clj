@@ -396,6 +396,6 @@
 
   (do
     ;; This is what the notify endpoint calls to do a sync on the attached dwh:
-    (require '[metabase.sync.sync-metadata :as sync-metadata])
-    (sync-metadata/sync-db-metadata!
+    (require '[metabase.sync.core :as sync])
+    (sync/sync-db-metadata!
      (:id (gsheets.db/attached-dwh-database)))))

@@ -47,6 +47,7 @@
 
 (doto :model/Segment
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
@@ -130,6 +131,14 @@
       (catch Throwable e
         (log/errorf "Error calculating Segment description: %s" (ex-message e))
         nil))))
+
+(methodical/defmethod t2/batched-hydrate [:model/Segment :table]
+  "The Table of each of `segments`, with its id, Database id, schema and name, which an address of the Segment needs."
+  [_model k segments]
+  (mi/instances-with-hydrated-data
+   segments k
+   #(segments.db/tables-by-ids (distinct (keep :table_id segments)))
+   :table_id))
 
 (methodical/defmethod t2.hydrate/batched-hydrate [:model/Segment :definition_description]
   [_model _key segments]

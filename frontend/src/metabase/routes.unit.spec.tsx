@@ -163,6 +163,20 @@ jest.mock("metabase/dashboard/containers/DashboardApp/DashboardApp", () => {
   };
 });
 
+let mockRenderRealQueryBuilder = false;
+
+jest.mock("metabase/query_builder/containers/QueryBuilder", () => ({
+  QueryBuilder: () => {
+    if (mockRenderRealQueryBuilder) {
+      const { QueryBuilder } = jest.requireActual(
+        "metabase/query_builder/containers/QueryBuilder",
+      );
+      return <QueryBuilder />;
+    }
+    return <div>query builder</div>;
+  },
+}));
+
 function setupAppRoutes({
   initialRoute,
   user = createMockUser({ is_superuser: true }),
@@ -1567,4 +1581,67 @@ describe("entity ID routes", () => {
       );
     },
   );
+
+  describe("question entity-id deep links", () => {
+    const CARD = createMockCard({
+      id: 12,
+      entity_id: createMockEntityId("wvy0RDfFnzqhjvS6lUsVU"),
+    });
+    const OTHER_CARD = createMockCard({
+      id: 7,
+      entity_id: createMockEntityId("C2xb1oSn8NYuYaMbTZJJx"),
+    });
+    const WRONG_CARD_URL = "path:/api/card/12";
+
+    afterEach(() => {
+      mockRenderRealQueryBuilder = false;
+    });
+
+    function setup({ initialRoute }: { initialRoute: string }) {
+      setupCardByEntityIdEndpoints(CARD);
+      setupCardByEntityIdEndpoints(OTHER_CARD);
+      fetchMock.get(WRONG_CARD_URL, 404);
+      return setupAppRoutes({ initialRoute });
+    }
+
+    it.each([
+      { suffix: "", card: OTHER_CARD },
+      { suffix: "/notebook", card: OTHER_CARD },
+      { suffix: "/notebook", card: CARD },
+    ])(
+      "redirects /question/entity/<entity id>$suffix to /question/<id>$suffix",
+      async ({ suffix, card }) => {
+        const { router } = setup({
+          initialRoute: `/question/entity/${card.entity_id}${suffix}`,
+        });
+
+        await waitFor(() =>
+          expect(router?.location.pathname).toBe(
+            `/question/${card.id}${suffix}`,
+          ),
+        );
+        expect(await screen.findByText("query builder")).toBeInTheDocument();
+        expect(
+          fetchMock.callHistory.calls(`path:/api/card/${card.entity_id}`),
+        ).toHaveLength(1);
+      },
+    );
+
+    it("reports a 404 without requesting /api/card/12 when the entity id starts with 12", async () => {
+      // the real query builder would request the card if the route took the
+      // entity id for a question slug
+      mockRenderRealQueryBuilder = true;
+      const entityId = "12".padEnd(21, "x");
+      fetchMock.get(`path:/api/card/${entityId}`, 404);
+      const { router, store } = setup({
+        initialRoute: `/question/entity/${entityId}`,
+      });
+
+      await waitFor(() =>
+        expect(store.getState().app.errorPage).toMatchObject({ status: 404 }),
+      );
+      expect(router?.location.pathname).toBe(`/question/entity/${entityId}`);
+      expect(fetchMock.callHistory.calls(WRONG_CARD_URL)).toHaveLength(0);
+    });
+  });
 });

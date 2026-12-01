@@ -25,7 +25,7 @@
   []
   (t2/select-one :model/SupportAccessGrantLog
                  {:where    [:and [:= :revoked_at nil]
-                             [:> :grant_end_timestamp :%now]]
+                             [:> :grant_end_timestamp [:now]]]
                   :order-by [[:created_at :desc]
                              [:id :desc]]}))
 
@@ -77,7 +77,7 @@
 (mu/defn user
   "The User with `user-id`, or nil."
   [user-id :- ::lib.schema.id/user]
-  (t2/select-one :model/User :id [:auto/param user-id]))
+  (t2/select-one :model/User :id user-id))
 
 (mu/defn user-by-email
   "The User with `email`, or nil."

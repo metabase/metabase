@@ -3,7 +3,9 @@
   (:require
    [clojure.test :refer :all]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.rest.api.channel-test :as api.channel-test]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
@@ -14,6 +16,7 @@
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as queries.card]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -668,3 +671,14 @@
             (update-call-count (subvec readable 0 2))
             (is (= (update-call-count (subvec readable 0 10))
                    (update-call-count readable)))))))))
+
+(deftest notifications-are-not-created-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (doseq [notification [(assoc default-system-event-notification :subscriptions [default-user-invited-subscription])
+                              {:payload_type :notification/testing :subscriptions [] :handlers []}]]
+          (testing (:payload_type notification)
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"Notifications can only be created in the default worktree"
+                                  (models.notification/create-notifications! [notification])))))))))

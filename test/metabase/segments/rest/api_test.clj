@@ -23,7 +23,7 @@
 
 (defn- segment-response [segment]
   (-> (into {} segment)
-      (dissoc :id :table_id)
+      (dissoc :id :table_id :table)
       (update :creator #(into {} %))
       (update :entity_id some?)
       (update :created_at some?)
@@ -417,3 +417,10 @@
       (testing "DELETE"
         (mt/user-http-request :crowberto :delete 204 (str "segment/" entity-id) :revision_message "delete")
         (is (:archived (t2/select-one :model/Segment :id segment-id)))))))
+
+(deftest fetch-segment-table-test
+  (testing "GET /api/segment/:id includes the Table of the Segment, with what its address needs"
+    (mt/with-temp [:model/Segment {segment-id :id table-id :table_id} {}]
+      (let [{:keys [db_id schema name]} (t2/select-one :model/Table :id table-id)]
+        (is (=? {:table {:id table-id :db_id db_id :schema schema :name name}}
+                (mt/user-http-request :crowberto :get 200 (str "segment/" segment-id))))))))

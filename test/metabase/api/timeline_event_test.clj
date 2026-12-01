@@ -221,3 +221,18 @@
       (testing "DELETE"
         (mt/user-http-request :crowberto :delete 204 (str "timeline-event/" entity-id))
         (is (not (t2/exists? :model/TimelineEvent :id event-id)))))))
+
+(deftest get-timeline-event-timeline-test
+  (testing "GET /api/timeline-event/:id includes the timeline of the event, with its Collection and whether the user can write it"
+    (mt/with-temp [:model/Collection    {coll-id :id}     {}
+                   :model/Timeline      {timeline-id :id} {:collection_id coll-id}
+                   :model/TimelineEvent {event-id :id}    {:timeline_id timeline-id}]
+      (is (=? {:timeline {:id         timeline-id
+                          :collection {:id coll-id :can_write true}}}
+              (mt/user-http-request :crowberto :get 200 (str "timeline-event/" event-id))))))
+  (testing "a timeline in the root Collection has the root Collection"
+    (mt/with-temp [:model/Timeline      {timeline-id :id} {:collection_id nil}
+                   :model/TimelineEvent {event-id :id}    {:timeline_id timeline-id}]
+      (is (=? {:timeline {:id         timeline-id
+                          :collection {:id "root" :can_write true}}}
+              (mt/user-http-request :crowberto :get 200 (str "timeline-event/" event-id)))))))

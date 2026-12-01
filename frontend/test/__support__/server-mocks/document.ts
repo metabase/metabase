@@ -9,6 +9,8 @@ import type {
   GetPublicDocument,
 } from "metabase-types/api";
 
+import type { MockResponse } from "./types";
+
 export function setupDocumentByEntityIdEndpoint(
   entityId: BaseEntityId,
   doc: Document | Promise<Document>,
@@ -94,7 +96,7 @@ export function setupPublicDocumentEndpoints(uuid: string, doc: Document) {
 export function setupPublicDocumentCardQueryEndpoint(
   uuid: string,
   cardId: CardId,
-  dataset: Dataset,
+  dataset: MockResponse<Dataset>,
 ) {
   fetchMock.get(`path:/api/public/document/${uuid}/card/${cardId}`, dataset);
 }
