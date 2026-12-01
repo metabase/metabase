@@ -4,6 +4,14 @@ Metabase's UI components, theme, colors and icons, built from [`frontend/src/met
 
 ## Install
 
+With npm:
+
+```sh
+npm install @metabase/ui
+```
+
+With Bun:
+
 ```sh
 bun add @metabase/ui
 ```
