@@ -135,8 +135,7 @@
   ;; this wrapper is so we can use Vars which Grouper normally doesn't allow.
   (let [f*      (fn [items]
                   (doseq [[scope scoped-items] (group-by ::scope (remove #{flush-sentinel} items))]
-                    (mdb/with-worktree-scope scope
-                      (f (mapv ::object scoped-items)))))
+                    (mdb/do-with-worktree-scope scope #(f (mapv ::object scoped-items)))))
         grouper (apply grouper/start! f* options)]
     {:f f, :grouper grouper}))
 
