@@ -128,6 +128,24 @@ for the other teams that touch it.
 Hand-written backend lines are for exceptions, such as plugin code or a single file another team reviews
 (`src/metabase/analytics/prometheus.clj`). Put them below the generated block's END marker.
 
+## Global State: Use the Global System
+
+Don't add process-wide mutable state as a `defonce` atom, a `delay`, or a dynamic var. Store it as a component of the
+global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a shutdown stops it.
+
+- Make a handle with `(system/mutable-component-handle ::my-thing (constantly nil))`, and deref it to read the value.
+  Write with `mc/swap!` and `mc/reset!` from `metabase.global-system.mutable-component`.
+- If the component needs a running resource, like an executor, pool or client, start it lazily with
+  `(system/ensure-started! handle start-fn stop-fn)`. `halt!` then stops it at shutdown. If it uses another
+  component, add the edge to `system-dependencies` in `metabase.core.core`.
+- In tests, use `mc/binding` to override a component on one thread. This is safe in `^:parallel` tests. Use
+  `metabase.global-system.test-util/with-root` only when other threads, like Quartz workers or the threads serving
+  `mt/client`, must see the value.
+- See `metabase.change-log.numbering`, `metabase.task.impl` and `metabase.premium-features.token-check` for
+  examples.
+
+Plain immutable constants and per-call local atoms are fine.
+
 ## Moving or Renaming Quartz Jobs
 
 Keep a job's `:saved-class` the same when you move its namespace or rename its type. Quartz stores that
