@@ -80,6 +80,7 @@ export function syncVizSettings(
     options,
   );
   nextSettings = syncColumnSettings(nextSettings, newColumns, oldColumns);
+  nextSettings = syncGraphDimensions(nextSettings, newColumns, oldColumns);
   nextSettings = syncGraphMetrics(nextSettings, newColumns, oldColumns);
   nextSettings = syncPivotColumnSplit(nextSettings, newColumns, oldColumns);
   nextSettings = syncPivotCollapsedRows(nextSettings, newColumns, oldColumns);
@@ -249,6 +250,26 @@ function syncColumnSettings(
   return {
     ...settings,
     column_settings: Object.fromEntries(columnEntries),
+  };
+}
+
+function syncGraphDimensions(
+  settings: VisualizationSettings,
+  newColumns: ColumnInfo[],
+  oldColumns: ColumnInfo[],
+): VisualizationSettings {
+  const graphDimensions = settings["graph.dimensions"];
+  if (!graphDimensions) {
+    return settings;
+  }
+
+  return {
+    ...settings,
+    "graph.dimensions": syncColumnNames({
+      settings: graphDimensions,
+      newColumns,
+      oldColumns,
+    }),
   };
 }
 
