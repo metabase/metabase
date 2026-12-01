@@ -195,18 +195,16 @@
    [:name :string]])
 
 (mr/def ::external-test-fixture
-  "A TestFixture as serialization writes it."
+  "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
   [:schema {:registry lib.schema.id/external-registry}
-   [:and
-    [:map {:closed true}
-     [:entity_id   :string]
-     [:name        ::lib.schema.common/non-blank-string]
-     [:format      [:enum :rows "rows"]]
-     [:columns     ::fixture-columns]
-     [:rows        ::fixture-row-list]
-     [:creator_id  ::lib.schema.id/user]
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]
-    rows-match]])
+   [:map {:closed true}
+    [:entity_id   :string]
+    [:name        ::lib.schema.common/non-blank-string]
+    [:format      [:enum :rows "rows"]]
+    [:columns     ::fixture-columns]
+    [:rows        ::fixture-row-list]
+    [:creator_id  ::lib.schema.id/user]
+    [:serdes/meta {:optional true} ::models.schema/external-meta]]])
 
 (mr/def ::expectation.equals
   "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
