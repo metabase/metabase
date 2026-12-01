@@ -177,3 +177,21 @@
                                  :body   mock-spec}]}
                    {:builds    @calls
                     :responses responses}))))))))
+
+(deftest openapi-json-encodes-the-per-request-spec-through-the-middleware-test
+  (testing "from source, the spec map each request builds goes out as JSON"
+    (let [calls   (atom 0)
+          handler (server-handler)]
+      (do-with-mock-spec
+       false
+       #(swap! calls inc)
+       (fn []
+         (let [responses (doall (repeatedly 2 #(get-openapi-json handler)))]
+           (is (=? {:builds    2
+                    :responses [{:status  200
+                                 :headers {"Content-Type" #"application/json.*"}
+                                 :body    mock-spec}
+                                {:status 200
+                                 :body   mock-spec}]}
+                   {:builds    @calls
+                    :responses responses}))))))))
