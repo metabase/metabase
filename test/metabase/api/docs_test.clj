@@ -8,6 +8,7 @@
    [metabase.server.core :as server]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]))
 
@@ -68,11 +69,27 @@
             :responses [json-response json-response json-response]}
            (run-requests true [false false false])))))
 
-(deftest ^:parallel json-handler-retries-a-failed-build-test
-  (testing "a build that throws is not kept, so the next request builds again, and that result is kept"
-    (is (=? {:builds    2
-             :responses [:threw {:status 200, :body mock-spec-json} {:status 200, :body mock-spec-json}]}
-            (run-requests true [true false false])))))
+(deftest ^:parallel json-handler-rethrows-a-recent-failed-build-test
+  (testing "until the retry interval passes, requests after a failed build rethrow its failure without building"
+    (mt/with-dynamic-fn-redefs [api.docs/retry-failed-build? (constantly false)]
+      (is (= {:builds    1
+              :responses [:threw :threw :threw]}
+             (run-requests true [true false false]))))))
+
+(deftest ^:parallel json-handler-retries-a-failed-build-after-the-interval-test
+  (testing "once the retry interval has passed, the next request builds again, and that result is kept"
+    (mt/with-dynamic-fn-redefs [api.docs/retry-failed-build? (constantly true)]
+      (is (=? {:builds    2
+               :responses [:threw {:status 200, :body mock-spec-json} {:status 200, :body mock-spec-json}]}
+              (run-requests true [true false false]))))))
+
+(deftest ^:parallel retry-failed-build?-test
+  (testing "a failed build is retried once a minute has passed"
+    (let [retry-after (fn [elapsed-ms]
+                        (mt/with-dynamic-fn-redefs [u/since-ms (constantly elapsed-ms)]
+                          (#'api.docs/retry-failed-build? (u/start-timer))))]
+      (is (= [false false true]
+             (mapv retry-after [0 59999 60000]))))))
 
 (deftest ^:parallel json-handler-rebuilds-each-request-in-development-test
   (is (=? {:builds    2
@@ -83,15 +100,15 @@
   "Wait until `threads`, an atom, holds `n` threads that are all `BLOCKED`, for at most `timeout-ms`.
   Returns whether they were."
   [threads n timeout-ms]
-  (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+  (let [timer (u/start-timer)]
     (loop []
       (let [ts           @threads
             all-blocked? (and (= n (count ts))
                               (every? #(= Thread$State/BLOCKED (.getState ^Thread %)) ts))]
         (cond
-          all-blocked?                            true
-          (> (System/currentTimeMillis) deadline) false
-          :else                                   (do (Thread/sleep 5) (recur)))))))
+          all-blocked?                     true
+          (> (u/since-ms timer) timeout-ms) false
+          :else                            (do (Thread/sleep 5) (recur)))))))
 
 (deftest ^:parallel json-handler-builds-once-for-concurrent-first-requests-test
   (testing "requests that arrive while the first build runs wait for it rather than building again"

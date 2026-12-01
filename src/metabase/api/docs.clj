@@ -8,10 +8,10 @@
    [metabase.api.open-api :as open-api]
    [metabase.api.util.handlers :as handlers]
    [metabase.config.core :as config]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.memoize :as u.memo]
    [potemkin :as p]
    [ring.middleware.content-type :as content-type]
    [ring.util.response :as response]))
@@ -75,16 +75,53 @@
     (log/info "Built the OpenAPI specification")
     encoded))
 
+(def ^:private failed-build-retry-ms
+  "How long a failed spec build is rethrown before the next request builds again."
+  60000)
+
+(defn- retry-failed-build?
+  "Whether a request may build again, given `failed-timer`, the [[u/start-timer]] started when the last build failed."
+  [failed-timer]
+  (>= (u/since-ms failed-timer) failed-build-retry-ms))
+
+(defn- build-once
+  "Return a no-argument fn that calls `build` once and returns its result on every later call.
+  A call made while another call is building waits for that build.
+  When `build` throws, calls rethrow that exception without building until [[retry-failed-build?]], and then build
+  again."
+  [build]
+  ;; The endpoint is public, so a build that always throws must not run once per request: each build holds the lock,
+  ;; and requests queued behind a run of failing builds would tie up the server's request threads.
+  (let [state (volatile! nil)
+        lock  (Object.)]
+    (fn []
+      (or (:value @state)
+          (locking lock
+            (let [{:keys [value error failed-timer]} @state]
+              (cond
+                value
+                value
+
+                (and error (not (retry-failed-build? failed-timer)))
+                (throw error)
+
+                :else
+                (try
+                  (let [built (build)]
+                    (vreset! state {:value built})
+                    built)
+                  (catch Throwable e
+                    (vreset! state {:error e, :failed-timer (u/start-timer)})
+                    (throw e))))))))))
+
 (defn- json-handler
   "Given the [[metabase.api-routes.core/routes]] handler, return a Ring handler that returns `openapi.json`.
   Reads the local file when `MB_ENABLE_OPENAPI_AUTO_REGEN` is set and the file is there.
-  Otherwise, when [[cache-spec?]] was true as the handler was built, it serves [[spec-json]], built once per handler.
+  Otherwise, when [[cache-spec?]] was true as the handler was built, it serves [[spec-json]] through [[build-once]].
   When it was false, it builds a spec per request in the caller's locale."
   [root-handler]
-  ;; `fast-memo` is a `ConcurrentHashMap.computeIfAbsent`: concurrent first requests wait for one build, and a build
-  ;; that throws keeps nothing, so the next request tries again.
   (let [cache?           (cache-spec?)
-        cached-spec-json (u.memo/fast-memo spec-json)]
+        cached-spec-json (build-once #(spec-json root-handler))]
     (fn handler*
       ([_request]
        (let [auto-regen? (config/config-bool :mb-enable-openapi-auto-regen)]
@@ -95,7 +132,7 @@
              (when auto-regen?
                (log/warn "OpenAPI spec file not found, generating on-the-fly"))
              (if cache?
-               (-> (response/response (cached-spec-json root-handler))
+               (-> (response/response (cached-spec-json))
                    (response/content-type "application/json; charset=utf-8"))
                (response/response (docs.regenerate/generate-openapi-spec root-handler)))))))
 
