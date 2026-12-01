@@ -263,10 +263,12 @@ describe("QueryBuilder > trend chart settings", () => {
     await userEvent.click(menu.getByRole("button", { name: "Back" }));
 
     await userEvent.click(menu.getByText("Value from another column…"));
-    await userEvent.click(menu.getByRole("textbox", { name: "Column" }));
-    await userEvent.click(
-      await screen.findByRole("option", { name: "Mega Count" }),
-    );
+    // a new "another column" form opens its column options by itself
+    const megaCountOption = await screen.findByRole("option", {
+      name: "Mega Count",
+    });
+    expect(megaCountOption).toBeVisible();
+    await userEvent.click(megaCountOption);
     await userEvent.click(menu.getByRole("button", { name: "Done" }));
 
     expect(
@@ -505,8 +507,9 @@ describe("QueryBuilder > trend chart settings", () => {
     const menu = within(await openComparisonMenu(/Custom value/));
     await userEvent.click(menu.getByRole("button", { name: "Back" }));
     await userEvent.click(menu.getByText("Value from another column…"));
-    await userEvent.click(menu.getByRole("textbox", { name: "Column" }));
-    await userEvent.click(await screen.findByRole("option", { name: "Count" }));
+    const countOption = await screen.findByRole("option", { name: "Count" });
+    expect(countOption).toBeVisible();
+    await userEvent.click(countOption);
     await userEvent.click(menu.getByRole("button", { name: "Done" }));
 
     expect(
@@ -529,12 +532,11 @@ describe("QueryBuilder > trend chart settings", () => {
     await userEvent.click(
       previousMonthMenu.getByText("Value from another column…"),
     );
-    await userEvent.click(
-      previousMonthMenu.getByRole("textbox", { name: "Column" }),
-    );
-    await userEvent.click(
-      await screen.findByRole("option", { name: "Sum of Total" }),
-    );
+    const sumOption = await screen.findByRole("option", {
+      name: "Sum of Total",
+    });
+    expect(sumOption).toBeVisible();
+    await userEvent.click(sumOption);
     await userEvent.click(
       previousMonthMenu.getByRole("button", { name: "Done" }),
     );
@@ -617,10 +619,11 @@ describe("QueryBuilder > trend chart > native questions", () => {
     );
     const menu = within(await screen.findByRole("menu"));
     await userEvent.click(menu.getByText("Value from another column…"));
-    await userEvent.click(menu.getByRole("textbox", { name: "Column" }));
-    await userEvent.click(
-      await screen.findByRole("option", { name: "FORECAST" }),
-    );
+    const forecastOption = await screen.findByRole("option", {
+      name: "FORECAST",
+    });
+    expect(forecastOption).toBeVisible();
+    await userEvent.click(forecastOption);
     await userEvent.click(menu.getByRole("button", { name: "Done" }));
 
     const main = within(screen.getByTestId("query-builder-main"));
