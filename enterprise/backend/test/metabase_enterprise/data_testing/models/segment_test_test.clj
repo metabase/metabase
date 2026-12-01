@@ -191,8 +191,8 @@
                       (is (false? (boolean (mi/can-create? :model/SegmentTest {:segment_id other-id})))))
                     (testing "control: the analyst may rename the test of the first segment"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:name "renamed"})))))
-                    (testing "a test can move to a segment the analyst may run, without native queries on its database"
-                      (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:segment_id other-id})))))
+                    (testing "a test cannot move to a segment on another database that the analyst has no native queries on, though they may run the segment"
+                      (is (false? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:segment_id other-id})))))
                     (testing "a test can move away from a segment whose database the analyst has no native queries on"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:segment_id writable-id})))))
                     (testing "an input change of a test on that segment needs native queries on its database"
