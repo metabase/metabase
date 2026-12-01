@@ -261,14 +261,14 @@
                                   perms/sandboxed-user?        (constantly false)
                                   search.engine/active-engines (constantly [:search.engine/semantic])
                                   search-core/ranked-results   (fn [ctx] (swap! contexts conj ctx) [])]
-        (testing "the default rule leaves the context as it was"
+        (testing "the default rule tops searches up to 10"
           (search/search {:semantic-queries ["orders"]})
-          (is (not-any? :vector-selection @contexts)))
+          (is (=? [{:vector-selection :floor :vector-k 10}] @contexts)))
         (reset! contexts [])
-        (mt/with-temporary-setting-values [metabot-search-vector-selection :floor
-                                           metabot-search-vector-k         20]
-          (search/search {:semantic-queries ["orders"]})
-          (is (=? [{:vector-selection :floor :vector-k 20}] @contexts)))))))
+        (testing "the cutoff rule leaves the context as it was"
+          (mt/with-temporary-setting-values [metabot-search-vector-selection :cutoff]
+            (search/search {:semantic-queries ["orders"]})
+            (is (not-any? :vector-selection @contexts))))))))
 
 (deftest empty-search-explains-itself-test
   (let [explain (fn [tool-var args metabot]

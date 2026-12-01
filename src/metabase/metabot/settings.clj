@@ -130,19 +130,19 @@
   The `cutoff` rule drops the hits past the distance cutoff.
   The `floor` rule keeps the hits within it and tops them up to `metabot-search-vector-k` with the nearest hits past it.
   Kept hits past the cutoff are marked as weak matches.
-  The `floor` rule exists to be compared in evals."
+  The `cutoff` rule is kept as a way back, and for evals to compare against."
   :type       :keyword
   :visibility :internal
-  :default    :cutoff
+  :default    :floor
   :export?    false
-  ;; Every Metabot search reads the rule, so a value outside the rules is refused when set, and read as `cutoff` when
-  ;; an environment variable gives one.
+  ;; Every Metabot search reads the rule, so a value outside the rules is refused when set, and read as the default
+  ;; when an environment variable gives one.
   :getter     (fn []
                 (let [rule (setting/get-value-of-type :keyword :metabot-search-vector-selection)]
                   (if (vector-selection-rules rule)
                     rule
-                    (do (log/warnf "Unknown metabot-search-vector-selection %s; using cutoff" (pr-str rule))
-                        :cutoff))))
+                    (do (log/warnf "Unknown metabot-search-vector-selection %s; using floor" (pr-str rule))
+                        :floor))))
   :setter     (fn [value]
                 (let [rule (if (keyword? value) value (some-> value keyword))]
                   (when-not (or (nil? rule) (vector-selection-rules rule))
