@@ -767,24 +767,25 @@
 
 ;;; ---------------------------------------------------- Quartz ------------------------------------------------------
 
-(defn- quartz-table
+(defn quartz-table
   "The Quartz table `table`, upper case on MySQL and lower case elsewhere, as Quartz's schema creates it."
   [table]
   (if (= :mysql (mdb.connection/db-type)) table (keyword (u/lower-case-en (name table)))))
 
-(mu/defn update-quartz-trigger-state! :- :int
-  "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` to `to-state`, when its state is
-  one of `from-states`.
-  Leaves a trigger in any other state as it is.
+(mu/defn set-quartz-trigger-error-state! :- :int
+  "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` from `WAITING` or `BLOCKED` to
+  Quartz's `ERROR` state, which trigger acquisition skips.
+  A trigger in any other state, such as one paused on purpose or one another node holds, is left as it is.
   Returns the number of rows updated."
   [sched-name    :- :string
    trigger-name  :- :string
-   trigger-group :- :string
-   from-states   :- [:sequential {:min 1} :string]
-   to-state      :- :string]
+   trigger-group :- :string]
+  ;; Writes the state column directly: Quartz has no public way to set a trigger to `ERROR`. Acquisition only takes
+  ;; `WAITING` triggers, and Quartz moves a `BLOCKED` one back to `WAITING` when its job's running execution finishes,
+  ;; so those two can stall it. Moving a paused one to `ERROR` would let the next startup's reset resume it.
   (t2/update! (quartz-table :QRTZ_TRIGGERS)
               :sched_name    sched-name
               :trigger_name  trigger-name
               :trigger_group trigger-group
-              :trigger_state [:in from-states]
-              {:trigger_state to-state}))
+              :trigger_state [:in ["WAITING" "BLOCKED"]]
+              {:trigger_state "ERROR"}))

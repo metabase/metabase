@@ -39,7 +39,8 @@
    (java.sql SQLException)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
-               TriggerListener)))
+               TriggerListener)
+   (org.quartz.impl.matchers GroupMatcher)))
 
 (set! *warn-on-reflection* true)
 
@@ -100,27 +101,25 @@
 (defn- set-jdbc-backend-properties! []
   (metabase.app-db.quartz/set-jdbc-backend-properties! (mdb/db-type)))
 
-(defn- causes
-  "`e` and its chain of causes."
-  [^Throwable e]
-  (take-while some? (iterate ex-cause e)))
-
 (defn- refused-job-data?
   "Whether `e` failed because stored job data holds a class the BLOB allow-list refuses, as
   [[deserialization-allowlist/refusal?]] recognizes it."
   [^Throwable e]
-  (boolean (some deserialization-allowlist/refusal? (causes e))))
+  (boolean (some deserialization-allowlist/refusal? (u/full-exception-chain e))))
 
 (defn- corrupt-job-data?
-  "Whether `e`, from reading a trigger, failed because its job data bytes do not form a serialized object."
+  "Whether `e`, from reading a trigger, failed because its job data bytes do not form a serialized object, or form one
+  that is not a map."
   [^Throwable e]
-  ;; Only the direct cause counts, which is the delegate's own exception, and never with a `SQLException` in the chain:
-  ;; the Postgres driver reports a dropped connection as an `EOFException` inside a `PSQLException`.
+  ;; Only the direct cause counts, which is the delegate's own exception or Quartz's failed cast of what it read to a
+  ;; `Map`, and never with a `SQLException` in the chain: the Postgres driver reports a dropped connection as an
+  ;; `EOFException` inside a `PSQLException`.
   (let [cause (ex-cause e)]
     (and (or (instance? StreamCorruptedException cause)
              (instance? OptionalDataException cause)
-             (instance? EOFException cause))
-         (not-any? #(instance? SQLException %) (causes e)))))
+             (instance? EOFException cause)
+             (instance? ClassCastException cause))
+         (not-any? #(instance? SQLException %) (u/full-exception-chain e)))))
 
 (defn- unreadable-trigger-data?
   "Whether `e`, from reading a trigger, failed because of its job data in a way every node running this version sees:
@@ -132,24 +131,27 @@
       (corrupt-job-data? e)))
 
 (defn- delete-jobs-with-no-class!
-  "Delete any jobs that have been scheduled but whose class is no longer available. Log, and keep, any job whose stored
-  job data cannot be read: Quartz sets its triggers to `ERROR` when they come due."
+  "Delete any jobs in the default group whose class is no longer available, or whose stored job data holds a class the
+  allow-list refuses. [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
+  ;; Quartz deletes a job without reading its job data.
   (when-let [scheduler (scheduler)]
     (doseq [job-key (.getJobKeys scheduler nil)]
       (try
         (qs/get-job scheduler job-key)
         (catch JobPersistenceException e
           (cond
-            (instance? ClassNotFoundException (.getCause e))
+            (instance? ClassNotFoundException (ex-cause e))
             (do
               (log/warnf "Deleting job %s due to class not found (%s)"
                          (.getName ^JobKey job-key)
-                         (ex-message (.getCause e)))
+                         (ex-message (ex-cause e)))
               (qs/delete-job scheduler job-key))
 
             (refused-job-data? e)
-            (log/errorf e "Quartz job %s has job data that cannot be read; its triggers will not fire" job-key)))))))
+            (do
+              (log/errorf e "Deleting Quartz job %s: its job data holds a class the allow-list refuses" job-key)
+              (qs/delete-job scheduler job-key))))))))
 
 (defn- reset-errored-triggers!
   "Quartz does not play well with rolling updates. For example, if a new instance adds and schedules a new job, an older
@@ -157,39 +159,39 @@
   from which it will never recover.
 
   Actually fixing this odd and undesirable behavior would be the ideal solution, but as a stopgap, let's just
-  automatically reset all `ERROR`ed triggers to `WAITING` on startup."
+  automatically reset all `ERROR`ed triggers, in every group, to `WAITING` on startup."
   [^Scheduler scheduler]
-  (doseq [^TriggerKey tk (.getTriggerKeys scheduler nil)]
+  (doseq [^TriggerKey tk (.getTriggerKeys scheduler (GroupMatcher/anyTriggerGroup))]
     ;; From dox: "Only affects triggers that are in ERROR state - if identified trigger is not
     ;; in that state then the result is a no-op."
     (.resetTriggerFromErrorState scheduler tk)))
 
 (defn- set-unreadable-triggers-to-error!
-  "Set each trigger whose own job data cannot be read to `ERROR`, which trigger acquisition skips.
+  "Set each trigger, in every group, whose own job data cannot be read to `ERROR`, which trigger acquisition skips.
   Log any other failure to read a trigger, and leave that trigger as it is."
   ;; Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
-  ;; acquisition, so one such trigger would stop every trigger on this node from firing. Once the trigger is past the
-  ;; misfire threshold it heads Quartz's misfire scan instead, which then fails on every pass. This runs after
-  ;; [[reset-errored-triggers!]], so a trigger that has become readable again, say after an upgrade, is reset at
-  ;; startup and left alone.
+  ;; acquisition, so one such trigger would stop every trigger on this node from firing. Past the misfire threshold a
+  ;; trigger heads Quartz's misfire scan instead, which then fails on every pass, unless it ignores misfires, as queue
+  ;; triggers do: then it stays in acquisition. This runs after [[reset-errored-triggers!]], so a trigger that has
+  ;; become readable again, say after an upgrade, is reset at startup and left alone.
   [^Scheduler scheduler]
-  (doseq [^TriggerKey tk (.getTriggerKeys scheduler nil)]
-    (try
-      (.getTrigger scheduler tk)
-      (catch SchedulerException e
-        (if (unreadable-trigger-data? e)
-          (do
-            (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
-            (try
-              (metabase.app-db.quartz/set-trigger-error-state! (.getSchedulerName scheduler) (.getName tk)
-                                                               (.getGroup tk))
-              (catch Exception write-error
-                (log/warnf write-error "Could not set Quartz trigger %s to ERROR; leaving it as it is" tk))))
-          (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk)))
-      ;; Quartz catches only Exception around the read, so a class in the job data that this JVM finds but cannot link
-      ;; arrives as a LinkageError. That depends on this node's classpath, like a missing class.
-      (catch LinkageError e
-        (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk)))))
+  (let [leave-unread (fn [e tk] (log/warnf e "Could not read Quartz trigger %s at startup; leaving it as it is" tk))]
+    (doseq [^TriggerKey tk (.getTriggerKeys scheduler (GroupMatcher/anyTriggerGroup))]
+      (try
+        (.getTrigger scheduler tk)
+        (catch SchedulerException e
+          (if (unreadable-trigger-data? e)
+            (do
+              (log/errorf e "Setting Quartz trigger %s to ERROR: its job data cannot be read" tk)
+              (try
+                (mdb/set-quartz-trigger-error-state! (.getSchedulerName scheduler) (.getName tk) (.getGroup tk))
+                (catch Exception write-error
+                  (log/warnf write-error "Could not set Quartz trigger %s to ERROR; leaving it as it is" tk))))
+            (leave-unread e tk)))
+        ;; Quartz catches only Exception around the read, so a class in the job data that this JVM finds but cannot
+        ;; link arrives as a LinkageError. That depends on this node's classpath, like a missing class.
+        (catch LinkageError e
+          (leave-unread e tk))))))
 
 (defonce ^:private init-lock (Object.))
 

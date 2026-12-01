@@ -107,6 +107,7 @@
   increment-counts!
   insert-returning-instances!
   query
+  quartz-table
   select-batched
   select-batched-by-keys
   select-batched-map
@@ -114,6 +115,7 @@
   select-batched-set
   select-or-insert!
   select-partitions
+  set-quartz-trigger-error-state!
   streaming-reducible
   streaming-reducible-query
   sum-batched

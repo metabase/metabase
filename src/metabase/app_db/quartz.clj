@@ -3,7 +3,6 @@
   a `ClassLoadHelper` that uses our classloader, and the JDBC backend system properties."
   (:require
    [metabase.app-db.connection :as mdb.connection]
-   [metabase.app-db.db :as app-db.db]
    [metabase.classloader.core :as classloader]
    [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.util.log :as log]))
@@ -95,17 +94,5 @@
         (log/warnf "A registered Quartz JDBC property setter failed; continuing: %s" (ex-message t)))))
   (let [installed (System/getProperty secure-delegate/driver-delegate-property)]
     (when-not (secure-delegate/refuses-unlisted-classes? installed)
-      (log/errorf "Quartz delegate %s does not read job data through the allow-list; using %s instead"
+      (log/errorf "Quartz delegate %s cannot be loaded or does not refuse classes outside the allow-list; using %s"
                   installed (secure-delegate/install! db-type)))))
-
-(defn set-trigger-error-state!
-  "Move the trigger `trigger-name` in `trigger-group` of scheduler `sched-name` from `WAITING` or `BLOCKED` to Quartz's
-  `ERROR` state, which trigger acquisition skips.
-  A trigger in any other state, such as one paused on purpose or one another node holds, is left as it is.
-  Returns the number of rows updated."
-  [sched-name trigger-name trigger-group]
-  ;; Writes the state column directly: Quartz's own API reads the trigger first, and that read is what fails for the
-  ;; triggers this is used on. Acquisition only takes `WAITING` triggers, and Quartz moves a `BLOCKED` one back to
-  ;; `WAITING` when its job's running execution finishes, so those two can stall it. Moving a paused one to `ERROR`
-  ;; would let the next startup's reset resume it.
-  (app-db.db/update-quartz-trigger-state! sched-name trigger-name trigger-group ["WAITING" "BLOCKED"] "ERROR"))

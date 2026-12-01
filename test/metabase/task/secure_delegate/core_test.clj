@@ -108,7 +108,7 @@
             (System/setProperty secure-delegate/driver-delegate-property saved)
             (System/clearProperty secure-delegate/driver-delegate-property)))))))
 
-(deftest refuses-unlisted-classes?-judges-behaviour-not-the-declaring-class-test
+(deftest ^:parallel refuses-unlisted-classes?-judges-behaviour-not-the-declaring-class-test
   (testing "a delegate that overrides getObjectFromBlob only to call Quartz's own read does not pass"
     ;; A proxy class declares every method it can override, and an instance built without fn mappings calls super.
     (let [calls-super (class (proxy [org.quartz.impl.jdbcjobstore.StdJDBCDelegate] []))]
@@ -117,10 +117,19 @@
                                                             (into-array Class [ResultSet String])))
               :refuses?          (#'secure-delegate/class-refuses-unlisted-classes? calls-super)})))))
 
-(deftest refuses-unlisted-classes?-accepts-only-the-allow-list's-own-refusal-test
+(deftest ^:parallel refuses-unlisted-classes?-accepts-only-the-allow-list-refusal-test
   (testing "the JDK's own filter refusal, which a JVM-wide filter throws, does not count as the allow-list's"
     (let [refusal? #'secure-delegate/allow-list-refusal-of-probe?]
       (is (= {:allow-list true, :jvm-wide-filter false, :other-class false}
              {:allow-list      (refusal? (#'dal/refusal "java.net.URI" (Exception.)))
               :jvm-wide-filter (refusal? (java.io.InvalidClassException. "filter status: REJECTED"))
               :other-class     (refusal? (#'dal/refusal "java.awt.Point" (Exception.)))})))))
+
+(deftest refuses-unlisted-classes?-logs-why-it-cannot-probe-test
+  (testing "a class that cannot be built to probe is refused, with a log that says why"
+    (mt/with-log-messages-for-level [messages [metabase.task.secure-delegate.core :warn]]
+      (is (= {:refuses? false
+              :logged?  true}
+             {:refuses? (#'secure-delegate/class-refuses-unlisted-classes? java.util.AbstractList)
+              :logged?  (boolean (some #(re-find #"Could not build Quartz delegate java.util.AbstractList" (:message %))
+                                       (messages)))})))))

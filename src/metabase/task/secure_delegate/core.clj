@@ -76,7 +76,9 @@
       (Class/forName class-name false (classloader/the-classloader))
       (catch ClassNotFoundException _ nil))))
 
-(defn- class-loadable? [^String class-name]
+(defn class-loadable?
+  "Whether the class named `class-name` can be found by Metabase's classloader, without linking it."
+  [^String class-name]
   (some? (find-class class-name)))
 
 (defn- dev-compile-delegate!
@@ -128,7 +130,7 @@
 (defn- class-refuses-unlisted-classes?
   "Whether a new instance of `klass`, a `DriverDelegate`, refuses a class outside the allow-list through
   [[deserialization-allowlist/read-object]] when it reads a BLOB.
-  False when it reads that class, refuses it some other way, or cannot be built or called."
+  False when it reads that class, refuses it some other way, or cannot be built or called; the last two log why."
   [^Class klass]
   ;; Asked of the delegate's behaviour rather than of where its method is declared: an override that calls Quartz's
   ;; own read, or reads with a bare stream, declares the method too.
@@ -137,10 +139,14 @@
       (.invoke (blob-reader-method klass) delegate (object-array [(probe-result-set @unlisted-probe-bytes) "probe"]))
       false)
     (catch InvocationTargetException e
-      (allow-list-refusal-of-probe? (.getCause e)))
+      (let [cause (ex-cause e)]
+        (or (allow-list-refusal-of-probe? cause)
+            (do (log/warnf cause "Quartz delegate %s failed its allow-list probe" (.getName klass))
+                false))))
     ;; Throwable, not Exception: a class whose static initializer fails throws an Error, and that is not a delegate to
     ;; keep either.
-    (catch Throwable _
+    (catch Throwable t
+      (log/warnf t "Could not build Quartz delegate %s to probe it" (.getName klass))
       false)))
 
 (defn refuses-unlisted-classes?
