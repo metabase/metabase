@@ -44,12 +44,10 @@ export const extractRemappedColumns = (
           return true;
         }
         cols[col.remapped_from_index].remapped_to_column = col;
-        if (value != null) {
-          cols[col.remapped_from_index].remapping?.set(
-            row[col.remapped_from_index],
-            value,
-          );
-        }
+        cols[col.remapped_from_index].remapping?.set(
+          row[col.remapped_from_index],
+          row[colIndex],
+        );
         return false;
       } else {
         return true;
