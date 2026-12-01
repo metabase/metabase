@@ -1099,4 +1099,6 @@
                   (update-field! {:display_name "Stars"}))))
         (testing "persisted after the updates"
           (is (=? {:type :internal}
-                  (dimension-for-field (:id field)))))))))
+                  (dimension-for-field (:id field))))
+          (is (= ["Bad" "Good"]
+                 (t2/select-one-fn :human_readable_values :model/FieldValues :field_id (:id field)))))))))
