@@ -69,6 +69,10 @@ describe("Embedding SDK: data-app dev preview", () => {
   it("downloads part of the app as a PDF with exportToPdf", () => {
     cy.deleteDownloadsFolder();
     visitDataAppDevApp(CLIENT_HOST);
+    // The app renders before the SDK bundle has loaded, and exportToPdf throws until it has.
+    cy.findByTestId("table-body", { timeout: TIMEOUT_MS })
+      .findAllByTestId("cell-data")
+      .should("have.length.greaterThan", 0);
 
     // A real click: exportToPdf runs only right after a person's click.
     cy.findByRole("button", { name: "Save as PDF" }).realClick();
