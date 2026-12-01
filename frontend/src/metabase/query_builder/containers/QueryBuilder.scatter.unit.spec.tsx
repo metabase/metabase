@@ -467,7 +467,7 @@ select 10 as size, 2 as x, 5 as y`;
     await userEvent.click(screen.getByTestId("viz-settings-button"));
     await openSettingsTab("Display");
     for (const columnName of columnsToRemove) {
-      await removeMultiSelectPill(columnName);
+      await removeTooltipColumn(columnName);
     }
 
     hoverChartPoint(chart, hoveredPoint);
@@ -485,8 +485,15 @@ select 10 as size, 2 as x, 5 as y`;
   });
 });
 
-async function removeMultiSelectPill(label: string) {
-  const pillLabel = within(getSettingsSidebar()).getByText(label);
+/** Removes a column from the multiselect named "Enter column names" */
+async function removeTooltipColumn(label: string) {
+  const columnsInput = within(getSettingsSidebar()).getByRole("textbox", {
+    name: "Enter column names",
+  });
+  // the pills share the group of the input, which has no role
+  // eslint-disable-next-line testing-library/no-node-access -- see above
+  const pillsGroup = checkNotNull(columnsInput.parentElement);
+  const pillLabel = within(pillsGroup).getByText(label);
   const pill = checkNotNull(
     // eslint-disable-next-line testing-library/no-node-access -- a pill of a multiselect has no role or accessible name
     pillLabel.closest<HTMLElement>("[data-with-remove]"),
