@@ -2211,21 +2211,21 @@ describe("scenarios > data studio > transforms > permissions", () => {
   });
 });
 
-describe("scenarios > data studio > transforms > oss", () => {
-  beforeEach(() => {
-    H.restore("postgres-writable");
-    cy.signInAsAdmin();
-    // Clear the setting explicitly: the snapshot restore does not always win
-    // the race against the backend's settings cache. It must be unset, not
-    // false: the getter falls back to the token feature only when the setting
-    // has no value, and an explicit false hides the transforms UI outright.
-    H.updateSetting("transforms-enabled", null);
-  });
+describe(
+  "scenarios > data studio > transforms > oss",
+  { tags: ["@OSS", "@external"] },
+  () => {
+    beforeEach(() => {
+      H.restore("postgres-writable");
+      cy.signInAsAdmin();
+      // Clear the setting explicitly: the snapshot restore does not always win
+      // the race against the backend's settings cache. It must be unset, not
+      // false: the getter falls back to the token feature only when the setting
+      // has no value, and an explicit false hides the transforms UI outright.
+      H.updateSetting("transforms-enabled", null);
+    });
 
-  it(
-    "should enable transforms and open the transform list in OSS",
-    { tags: ["@OSS", "@external"] },
-    () => {
+    it("should enable transforms and open the transform list in OSS", () => {
       H.DataStudio.visit();
       H.DataStudio.nav().findByText("Data transformation").click();
       H.DataStudio.Transforms.enableTransformPage()
@@ -2237,9 +2237,9 @@ describe("scenarios > data studio > transforms > oss", () => {
 
       cy.button("Create a transform").click();
       H.popover().findByText("Query builder").should("be.visible");
-    },
-  );
-});
+    });
+  },
+);
 
 describe(
   "scenarios > data studio > transforms > permissions > pro-self-hosted",
