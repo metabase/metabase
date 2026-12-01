@@ -37,6 +37,7 @@ const CUSTOM_RANGE_DEFAULT: Record<
 type MonitorDateFilterProps = {
   value: string | null;
   onChange: (val: string) => void;
+  width: number;
 };
 
 function getShortcutStartDate(value: string): dayjs.Dayjs | null {
@@ -50,7 +51,7 @@ function getShortcutStartDate(value: string): dayjs.Dayjs | null {
     .startOf(parsed.unit);
 }
 
-function MonitorDateFilter({ value, onChange }: MonitorDateFilterProps) {
+function MonitorDateFilter({ value, onChange, width }: MonitorDateFilterProps) {
   const [activeDropdown, setActiveDropdown] =
     useState<ActiveDropdown>("default");
   const retentionDays = useSetting("ai-usage-max-retention-days");
@@ -169,7 +170,7 @@ function MonitorDateFilter({ value, onChange }: MonitorDateFilterProps) {
           onSearchChange={() => {}}
           onOptionSubmit={handleSelect}
           onDropdownOpen={() => setActiveDropdown("default")}
-          w={FILTER_WIDTH}
+          w={width}
           bdrs="xs"
           allowDeselect={false}
           leftSection={<Icon name="calendar" />}
@@ -221,6 +222,8 @@ type MonitorFiltersProps = {
   /** Rendered right after the Group select, before User/Date — for a caller-specific filter that
    * belongs grouped with Group rather than after the rest of this shared bar. */
   extraFilter?: ReactNode;
+  /** The width of each select, for a page that fits more filters in a row. */
+  filterWidth?: number;
 };
 
 export function MonitorFilters({
@@ -231,6 +234,7 @@ export function MonitorFilters({
   tenantFilter,
   leadingFilter,
   extraFilter,
+  filterWidth = FILTER_WIDTH,
 }: MonitorFiltersProps) {
   return (
     <Flex gap="sm" wrap="wrap" align="center">
@@ -241,7 +245,7 @@ export function MonitorFilters({
           value={tenantFilter.value ?? ""}
           onChange={(val) => tenantFilter.onChange(val === "" ? null : val)}
           searchable
-          w={FILTER_WIDTH}
+          w={filterWidth}
           bdrs="xs"
           aria-label={t`Tenant`}
           data-testid="monitor-filters-tenant-select"
@@ -256,7 +260,7 @@ export function MonitorFilters({
             groupFilter.onChange(val === groupFilter.noFilterValue ? null : val)
           }
           searchable
-          w={FILTER_WIDTH}
+          w={filterWidth}
           bdrs="xs"
           data-testid="monitor-filters-group-select"
         />
@@ -268,13 +272,17 @@ export function MonitorFilters({
           value={userFilter.value ?? ""}
           onChange={(val) => userFilter.onChange(val === "" ? null : val)}
           searchable
-          w={FILTER_WIDTH}
+          w={filterWidth}
           bdrs="xs"
           aria-label={t`User`}
           data-testid="monitor-filters-user-select"
         />
       )}
-      <MonitorDateFilter value={date} onChange={onDateChange} />
+      <MonitorDateFilter
+        value={date}
+        onChange={onDateChange}
+        width={filterWidth}
+      />
     </Flex>
   );
 }

@@ -5,6 +5,7 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, within } from "__support__/ui";
+import { rem } from "metabase/ui";
 
 import { MonitorFilters } from "./MonitorFilters";
 
@@ -29,6 +30,16 @@ function setup({ retentionDays, date = null, filters }: SetupOpts) {
       }),
     },
   );
+}
+
+/** The width a select's input renders at: the nearest ancestor that sets one. */
+function getRenderedWidth(input: HTMLElement): string | undefined {
+  let element: HTMLElement | null = input;
+  while (element !== null && element.style.width === "") {
+    // eslint-disable-next-line testing-library/no-node-access -- Mantine sets the width on the select's root, which no Testing Library query reaches
+    element = element.parentElement;
+  }
+  return element?.style.width;
 }
 
 async function getDropdownLabels() {
@@ -200,5 +211,28 @@ describe("MonitorFilters selects", () => {
     expect(screen.getByRole("textbox", { name: "User" })).toHaveValue(
       "All users",
     );
+  });
+
+  it("sizes every select to the width a page passes", () => {
+    const filter = {
+      value: null,
+      options: [{ value: "1", label: "Option" }],
+      onChange: () => undefined,
+    };
+    setup({
+      retentionDays: null,
+      filters: {
+        filterWidth: 160,
+        tenantFilter: filter,
+        groupFilter: { ...filter, noFilterValue: "1" },
+        userFilter: filter,
+      },
+    });
+
+    ["tenant", "group", "user", "date"].forEach((name) => {
+      expect(
+        getRenderedWidth(screen.getByTestId(`monitor-filters-${name}-select`)),
+      ).toBe(rem(160));
+    });
   });
 });

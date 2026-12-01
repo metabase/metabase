@@ -20,6 +20,7 @@ import {
 import { deserializeCardFromUrl } from "metabase/common/utils/card";
 import { PAGE_SIZE } from "metabase/monitor/constants";
 import { Route } from "metabase/router";
+import { rem } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import type { Database, Dataset, Field, Tenant } from "metabase-types/api";
@@ -495,6 +496,16 @@ function getFilterOperator(stage: DatasetStage, fieldId: number) {
 const getRowsStages = () =>
   getDatasetStages().filter((stage) => stage.page !== undefined);
 
+/** The width a select's input renders at: the nearest ancestor that sets one. */
+function getRenderedWidth(input: HTMLElement): string | undefined {
+  let element: HTMLElement | null = input;
+  while (element !== null && element.style.width === "") {
+    // eslint-disable-next-line testing-library/no-node-access -- Mantine sets the width on the select's root, which no Testing Library query reaches
+    element = element.parentElement;
+  }
+  return element?.style.width;
+}
+
 const getHeaders = (table: HTMLElement) =>
   within(table)
     .getAllByRole("columnheader")
@@ -541,6 +552,18 @@ describe("DataAppsAnalyticsPage", () => {
       "monitor-filters-user-select",
       "monitor-filters-date-select",
     ]);
+  });
+
+  it("narrows its six filters below the other Monitor pages' width", async () => {
+    setup({ tenantsEnabled: true });
+
+    await screen.findByTestId("monitor-filters-tenant-select");
+    const widths = screen
+      .getAllByTestId(
+        /^(data-app-filter|entity-type-filter|monitor-filters-\w+)-select$/,
+      )
+      .map(getRenderedWidth);
+    expect(widths).toEqual(Array(6).fill(rem(160)));
   });
 
   it("has neither a tenant filter nor a Tenant column while no tenant is active", async () => {

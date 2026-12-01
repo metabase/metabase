@@ -25,6 +25,9 @@ import { DataAppFilterSelect } from "./DataAppFilterSelect";
 import { DataAppLogTable } from "./DataAppLogTable";
 import { EntityTypeFilterSelect } from "./EntityTypeFilterSelect";
 
+// Narrower than the other Monitor pages' filters, so this page's six fit in one row.
+const FILTER_WIDTH = 160;
+
 export function DataAppsAnalyticsPage() {
   const location = useLocation();
   const [
@@ -139,13 +142,16 @@ export function DataAppsAnalyticsPage() {
                 provider={provider}
                 table={table}
                 dateFilter={dateFilter}
+                width={FILTER_WIDTH}
               />
               <EntityTypeFilterSelect
                 value={type}
                 onChange={(val) => patchUrlState({ type: val, page: 0 })}
+                width={FILTER_WIDTH}
               />
             </>
           }
+          filterWidth={FILTER_WIDTH}
         />
       }
       error={
