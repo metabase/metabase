@@ -499,6 +499,7 @@
    :model/RemoteSyncTask             [:sync_task_type :version]
    :model/TransformTest              [:transform_id :name :description]
    :model/CardTest                   [:card_id :name :description]
+   :model/ActionTest                 [:action_id :name :description]
    :model/DataTestRun                [:test_type :test_id :status]
    :model/SegmentTest                [:segment_id :name :description]
    :model/SecurityAdvisory           [:advisory_id :title :severity :match_status]

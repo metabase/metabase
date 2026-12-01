@@ -424,7 +424,8 @@
            tracing
            util}
    :model-exports #{:model/AuditLog}
-   :model-imports #{:model/ApiKey
+   :model-imports #{:model/ActionTest
+                    :model/ApiKey
                     :model/Card
                     :model/CardTest
                     :model/Channel
