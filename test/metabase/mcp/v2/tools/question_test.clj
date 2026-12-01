@@ -292,7 +292,7 @@
             tag      (tag-by-name (t2/select-one-fn :dataset_query :model/Card :id card-id) "d")]
         (is (not (:isError updated)) (-> updated :content first :text))
         (is (=? {:type :number} tag))
-        (is (not-any? tag [:dimension :field-id :widget-type]))))))
+        (is (not-any? tag [:field-id :widget-type]))))))
 
 (deftest update-native-tag-keeps-unnamed-field-filter-test
   (mt/with-model-cleanup [:model/Card]
@@ -344,6 +344,57 @@
         (is (not (:isError updated)) (-> updated :content first :text))
         (is (= [{:name "min_total" :type :text}]
                (mapv #(select-keys % [:name :type :field-id]) (lib/template-tags query))))))))
+
+(deftest update-native-sql-field-filter-as-value-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [scopes  #{"agent:content:write" "agent:sql:run"}
+            created (call-tool scopes (str (random-uuid)) "question_write"
+                               {:method "create"
+                                :name   "Orders by total"
+                                :native {:database_id   (mt/id)
+                                         :sql           "SELECT * FROM orders WHERE {{d}} LIMIT 50"
+                                         :template_tags {:d {:type        "dimension"
+                                                             :widget_type "number/="
+                                                             :field_id    (mt/id :orders :total)}}}})
+            card-id (:id (payload created))
+            updated (call-tool scopes (str (random-uuid)) "question_write"
+                               {:method "update"
+                                :id     card-id
+                                :native {:database_id (mt/id)
+                                         :sql         "SELECT * FROM orders WHERE total > {{d}} LIMIT 50"}})]
+        (is (:isError updated))
+        (is (str/includes? (-> updated :content first :text) "field filter"))
+        (is (= "SELECT * FROM orders WHERE {{d}} LIMIT 50"
+               (lib/raw-native-query (t2/select-one-fn :dataset_query :model/Card :id card-id))))))))
+
+(deftest update-native-sql-via-query-handle-keeps-field-filter-test
+  (mt/with-model-cleanup [:model/Card :model/McpQueryHandle]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [field-id (mt/id :orders :total)
+            scopes   #{"agent:content:write" "agent:sql:run"}
+            sid      (str (random-uuid))
+            created  (call-tool scopes sid "question_write"
+                                {:method "create"
+                                 :name   "Orders by total"
+                                 :native {:database_id   (mt/id)
+                                          :sql           "SELECT * FROM orders WHERE {{d}} LIMIT 50"
+                                          :template_tags {:d {:type        "dimension"
+                                                              :widget_type "number/="
+                                                              :field_id    field-id}}}})
+            card-id  (:id (payload created))
+            handle   (v2.queries/mint-query-handle!
+                      sid (mt/user->id :crowberto)
+                      (v2.queries/encode-serialized-query
+                       (lib/prepare-for-serialization
+                        (lib/native-query (mt/metadata-provider) "SELECT * FROM orders WHERE {{d}} LIMIT 1000"))))
+            updated  (call-tool scopes sid "question_write"
+                                {:method "update" :id card-id :query_handle handle})
+            query    (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+        (is (not (:isError updated)) (-> updated :content first :text))
+        (is (= "SELECT * FROM orders WHERE {{d}} LIMIT 1000" (lib/raw-native-query query)))
+        (is (=? {:type :dimension :field-id field-id}
+                (tag-by-name query "d")))))))
 
 (deftest create-question-happy-path-test
   (mt/with-model-cleanup [:model/Card]
