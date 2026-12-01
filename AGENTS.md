@@ -147,9 +147,8 @@ through the system is stopped at shutdown.
   `metabase.core.core`.
 - In tests, override a component with `(mc/binding [handle value] ...)`, or with `mc/binding*` when you already have
   a thunk. Threads that inherit the binding, like a `future`, share the value and its writes. This is safe in
-  `^:parallel` tests. Both are discouraged under `src`, so a production binding needs an ignore and a comment saying
-  why. Use `metabase.global-system.test-util/with-root` only when other threads, like Quartz workers or the threads
-  serving `mt/client`, must see the value; it fails a `^:parallel` test.
+  `^:parallel` tests. Use `metabase.global-system.test-util/with-root` only when other threads, like Quartz workers or
+  the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
 - See `metabase.change-log.numbering` (a lazily started resource), `metabase.premium-features.token-check` (explicit
   start and stop) and `metabase.search.appdb.index` (plain state) for examples.
 
