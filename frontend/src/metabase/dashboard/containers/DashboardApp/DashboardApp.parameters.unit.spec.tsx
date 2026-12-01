@@ -369,7 +369,6 @@ describe("DashboardApp > parameters", () => {
       id: 3,
       name: "16181",
       display: "scalar",
-      query_type: "native",
       dataset_query: Lib.toJsQuery(
         Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
           query: "select count(*) from products where {{filter}}",
@@ -379,7 +378,7 @@ describe("DashboardApp > parameters", () => {
               name: "filter",
               "display-name": "Native Filter",
               type: "dimension",
-              "field-id": PRODUCTS.CATEGORY,
+              dimension: PRODUCTS.CATEGORY,
               "widget-type": "string/=",
               default: null,
             },
