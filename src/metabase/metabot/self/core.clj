@@ -22,7 +22,8 @@
    [metabase.util.o11y :refer [with-span]])
   (:import
    (java.io BufferedReader Closeable InputStream)
-   (java.util.concurrent Callable Executors ExecutorService)))
+   (java.util.concurrent CompletableFuture Executors ExecutorService)
+   (java.util.function BiFunction Supplier)))
 
 (set! *warn-on-reflection* true)
 
@@ -82,7 +83,8 @@
    [:title-fn {:optional true} [:maybe [:fn fn?]]]
    [:system-instructions {:optional true} [:maybe :string]]
    [:capabilities {:optional true} [:maybe [:set :keyword]]]
-   [:scope {:optional true} [:maybe :string]]])
+   [:scope {:optional true} [:maybe :string]]
+   [:runs-alone? {:optional true} [:maybe :boolean]]])
 
 (def ^:private DataPart
   "One entry of a tool's `:data-parts`: `metabase.metabot.agent.streaming`'s `{:type :data, ...}`
@@ -807,9 +809,14 @@
    (.. (Thread/ofVirtual) (name "tool-executor-") factory)))
 
 (defn- submit-virtual
-  "Submit a thunk to run on a virtual thread, bounded by pool size."
-  [thunk]
-  (.submit ^ExecutorService tool-executor ^Callable thunk))
+  "Submit a thunk to run on a virtual thread, bounded by pool size, once every future in `after` has completed.
+  Waiting takes no thread from the pool. Returns a CompletableFuture of the thunk's value."
+  [after thunk]
+  (if (seq after)
+    (.handleAsync (CompletableFuture/allOf (into-array CompletableFuture after))
+                  (reify BiFunction (apply [_ _ _] (thunk)))
+                  ^ExecutorService tool-executor)
+    (CompletableFuture/supplyAsync (reify Supplier (get [_] (thunk))) ^ExecutorService tool-executor)))
 
 (defn- collect-tool-result
   "Normalize tool result into a vector of output chunks.
@@ -992,20 +999,24 @@
   - Passes all chunks through unchanged as they arrive
   - Tracks tool calls from :tool-input-start through :tool-input-available
   - Spawns virtual thread for each tool when input is complete
-  - At completion, waits for all tools and appends results
+  - A call to a tool whose entry sets `:runs-alone?` starts once the calls before it have finished, and the calls
+    after it start once it has finished
+  - At completion, waits for all tools and appends their results in call order
 
   Tools can return: plain values, IReduceInit (reducible), or channels (legacy)."
   [tools]
   (fn [rf]
-    (let [active (volatile! {})] ;; tool-call-id -> {:chunks [...]} or {:task derefable}
+    (let [active  (volatile! {}) ;; tool-call-id -> {:chunks [...]} or {:task derefable}
+          started (volatile! []) ;; the tasks of the calls so far, in the order their input completed
+          alone   (volatile! nil)] ;; the last of those tasks that runs alone
       (fn
         ([result]
-         (let [{tasks  true
-                chunks false} (group-by #(contains? (val %) :task) @active)]
+         (let [{chunks false} (group-by #(contains? (val %) :task) @active)]
            (when (seq chunks)
              (log/warn "Multiple tool calls were not collected fully before stream finish"
                        {:tool-calls (map first chunks)}))
-           (if-let [tasks (some->> (seq tasks) (map #(:task (second %))))]
+           ;; The agent loop stores the queries in results in arrival order, so edits must arrive in call order
+           (if-let [tasks (seq @started)]
              (rf (reduce rf result (mapcat deref tasks)))
              (rf result))))
 
@@ -1020,7 +1031,12 @@
 
            :tool-input-available
            (when-let [{:keys [chunks]} (get @active toolCallId)]
-             (let [task (submit-virtual (bound-fn* #(run-tool toolCallId toolName tools chunks)))]
+             (let [runs-alone? (:runs-alone? (get tools toolName))
+                   after       (if runs-alone? @started (some-> @alone list))
+                   task        (submit-virtual after (bound-fn* #(run-tool toolCallId toolName tools chunks)))]
+               (vswap! started conj task)
+               (when runs-alone?
+                 (vreset! alone task))
                (vswap! active assoc toolCallId {:task task})))
 
            ;; otherwise: do nothing

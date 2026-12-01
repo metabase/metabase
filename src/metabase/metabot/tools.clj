@@ -3,8 +3,8 @@
   Provides tool vars and state-aware wrapping.
 
   Each tool is a var whose metadata contains `:tool-name`, `:schema`, and optionally
-  `:capabilities`, `:prompt`, `:decode`, and `:system-instructions`. The var itself
-  is a function that takes the tool arguments and returns a result map."
+  `:capabilities`, `:prompt`, `:decode`, `:system-instructions`, and `:runs-alone?`, which the tool executor
+  reads. The var itself is a function that takes the tool arguments and returns a result map."
   (:require
    [metabase.api-scope.core :as api-scope]
    [metabase.metabot.scope :as scope]
@@ -174,6 +174,7 @@
                        :system-instructions  (:system-instructions m)
                        :capabilities         (:capabilities m)
                        :scope                (:scope m)
+                       :runs-alone?          (:runs-alone? m)
                        :fn                   tool-fn}]
        (assoc acc tool-name tool-def)))
    {}
