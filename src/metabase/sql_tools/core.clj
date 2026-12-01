@@ -294,6 +294,13 @@
    tables :- [:map-of ::table-spec ::table-replacement-value]]
   (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql {:tables (vec tables)}))
 
+(mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment]]
+  "The comment form in `sql` that the SQL parser and `driver`'s database read differently, or nil when `sql` holds
+  none. See [[metabase.sql-parsing.core/ambiguous-comment]] for the forms."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/ambiguous-comment (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
 (defn classify-stmt
   "Whether `sql` is a single statement of `stmt-type` for `driver`'s dialect, for a caller that only reads
   the verdict and never executes its `:sql`. Cheaper and more permissive about the dialect than

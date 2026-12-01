@@ -122,6 +122,28 @@
                             (sql-parsing/swap-tables (sql-tools/sqlglot-parser) "postgres" "SELECT id FROM orders"
                                                      replacements))))))
 
+;;; ---------------------------------------------- ambiguous-comment -----------------------------------------------
+
+(deftest ^:parallel ambiguous-comment-test
+  (testing "the comment form that sqlglot and the dialect's database read differently, or nil when the SQL holds none"
+    (doseq [{:keys [name sql dialect form]} (case-files/expanded-cases "ambiguous_comment")]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= (some-> form keyword)
+               (sql-parsing/ambiguous-comment (sql-tools/sqlglot-parser) dialect sql))
+            (pr-str sql))))))
+
+(deftest ^:parallel ambiguous-comment-forms-are-refused-by-the-statement-check-test
+  (testing "a read-only statement that holds one of the forms is refused for that form"
+    (doseq [{:keys [name sql dialect form]} (case-files/expanded-cases "ambiguous_comment")
+            :when (and form dialect)
+            :let  [verdict (sql-parsing/classify-stmt (sql-tools/sqlglot-parser) dialect sql "read-only")]
+            ;; Some of the cases are not one SELECT, or do not parse; those are refused before the form is looked for.
+            :when (not (#{"unparseable" "not-a-select" "multiple-statements" "writes-or-locks"} (:reason verdict)))]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= {:verdict :disallowed :reason form}
+               (select-keys verdict [:verdict :reason]))
+            (pr-str sql))))))
+
 ;;; ------------------------------------------------ add-into-clause -----------------------------------------------
 
 (deftest ^:parallel add-into-clause-test

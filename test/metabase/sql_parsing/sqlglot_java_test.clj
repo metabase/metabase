@@ -27,7 +27,7 @@
 
 (deftest java-protocol-contract-test
   (let [java-parser (sqlglot-java/parser)]
-    (testing "all nine SqlParser operations run on the Java parser"
+    (testing "the SqlParser operations run on the Java parser"
       (is (= [[nil nil "orders"]] (protocol/referenced-tables java-parser "postgres" "SELECT id FROM orders")))
       (is (= [[nil nil "orders" "id"]] (protocol/referenced-fields java-parser "postgres" "SELECT id FROM orders")))
       (is (= {:is_simple true} (protocol/simple-query java-parser "postgres" "SELECT id FROM orders")))
@@ -39,6 +39,7 @@
       (is (= "SELECT id FROM archived_orders"
              (protocol/replace-names java-parser "postgres" "SELECT id FROM orders"
                                      {:tables [[{:table "orders"} "archived_orders"]]})))
+      (is (= "executable-comment" (protocol/ambiguous-comment java-parser "mysql" "SELECT id /*! , 1 */ FROM orders")))
       (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read" false))))
       (is (= "success" (:status (protocol/transpile-sql java-parser "SELECT id FROM orders" "postgres" "mysql")))))
     (testing "a parse error is the same call-failed-ex the GraalPy parser throws"
@@ -129,6 +130,15 @@
         (testing (str name ", dialect " (pr-str dialect))
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
+
+(deftest ambiguous-comment-matches-graalpy-test
+  (testing "both parsers find the same comment form in each ambiguous_comment case, or none"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect form]} (case-files/expanded-cases "ambiguous_comment")]
+        (testing (str name ", dialect " (pr-str dialect) ", " (pr-str sql))
+          (is (= form (protocol/ambiguous-comment graal dialect sql)) "GraalPy")
+          (is (= form (protocol/ambiguous-comment java dialect sql)) "Java"))))))
 
 (deftest add-into-clause-matches-graalpy-test
   (testing "both parsers rewrite each add_into_clause case to the same SELECT INTO"

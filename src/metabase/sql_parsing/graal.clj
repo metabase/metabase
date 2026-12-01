@@ -387,6 +387,8 @@
       (call "replace_names" sql (json/encode replacements) dialect))
     (swap-tables [_ dialect sql replacements]
       (json/decode+kw (call "swap_tables" sql (json/encode replacements) dialect)))
+    (ambiguous-comment [_ dialect sql]
+      (json/decode (call "ambiguous_comment" sql dialect)))
     (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
       (json/decode+kw (call "is_single_stmt_of_type" sql stmt-type dialect (boolean check-rebuild?))))
     (transpile-sql [_ sql from-dialect to-dialect]

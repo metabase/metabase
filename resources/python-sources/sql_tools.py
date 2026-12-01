@@ -2145,27 +2145,58 @@ _TSQL_STATEMENT_WORDS = frozenset(
 _MYSQL_FAMILY_DIALECTS = frozenset({"mysql", "mariadb", "singlestore", "starrocks", "doris", "tidb"})
 
 
+def _ambiguous_comment(sql: str, dialect: str):
+    """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text
+    is a comment to one and SQL to the other, else None.
+
+    "lone-carriage-return", in every dialect: a carriage return with no newline after it. sqlglot ends a `--` or `#`
+    comment at one, and MySQL does not.
+
+    In the MySQL family, "executable-comment": `/*!` or `/*M!`, which opens a comment whose body the server runs; and
+    "bare-dash-comment": `--` before anything but whitespace or the end of `sql`, which the server does not read as
+    the start of a comment.
+
+    The forms are looked for in the raw text, string literals included. Finding where a literal ends would need the
+    parser again, and MySQL's `NO_BACKSLASH_ESCAPES` mode ends one where sqlglot does not.
+    """
+    if re.search(r"\r(?!\n)", sql) is not None:
+        return "lone-carriage-return"
+    if dialect in _MYSQL_FAMILY_DIALECTS:
+        if "/*!" in sql or "/*M!" in sql:
+            return "executable-comment"
+        # MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also
+        # matches non-ASCII spaces such as U+00A0, so the characters are spelled out.
+        if re.search(r"--(?![ \t\n\r\f\v]|\Z)", sql) is not None:
+            return "bare-dash-comment"
+    return None
+
+
+def ambiguous_comment(sql: str, dialect: str = None) -> str:
+    """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, or null, as
+    JSON. The forms are those of `_ambiguous_comment`."""
+    return json.dumps(_ambiguous_comment(sql, dialect))
+
+
 def _hidden_sql(sql: str, dialect: str, select: bool):
     """`(reason, detail)` when `sql` holds text its database would run and sqlglot would not parse as a statement of
     its own, else None.
 
-    The MySQL marks are looked for in the raw text, string literals included. Finding where a literal ends would need
-    the parser again, and MySQL's `NO_BACKSLASH_ESCAPES` mode ends one where sqlglot does not: after a backslash,
-    sqlglot reads a quote as part of the literal and MySQL in that mode reads it as the literal's end. A backslash
-    before a quote is refused for that reason, since everything after it may be SQL the parser took for text.
+    A comment form of `_ambiguous_comment` is refused, with the form's name as the reason.
+
+    In the MySQL family, a backslash before a quote is refused, in the raw text. MySQL's `NO_BACKSLASH_ESCAPES` mode
+    ends a literal where sqlglot does not: after a backslash, sqlglot reads a quote as part of the literal and MySQL
+    in that mode reads it as the literal's end, so everything after it may be SQL the parser took for text.
 
     A `U&"..."` identifier is refused in every dialect. Postgres reads its escapes, so `U&"pg_\\0073leep"` names
-    `pg_sleep`, and sqlglot keeps them, so the function checks above never see the name. Like the MySQL marks, it is
-    looked for in the raw text.
-
-    A carriage return with no newline after it is refused in every dialect. sqlglot ends a `--` or `#` comment at
-    one, and MySQL does not, so the text after it would be a comment to one and SQL to the other.
+    `pg_sleep`, and sqlglot keeps them, so the function checks above never see the name. It is looked for in the raw
+    text.
 
     The T-SQL statement words are looked for only when `select` says the statement is a SELECT, since a write
     statement starts with one.
     """
-    if re.search(r"\r(?!\n)", sql) is not None:
-        return ("lone-carriage-return", None)
+    comment = _ambiguous_comment(sql, dialect)
+    if comment is not None:
+        return (comment, None)
     if re.search(r"(?<![\w\$])[uU]&\"", sql) is not None:
         return ("unicode-identifier", None)
     if dialect == "tsql" and select:
@@ -2178,15 +2209,8 @@ def _hidden_sql(sql: str, dialect: str, select: bool):
             for word in re.split(r"[^\w@#$]+", tok.text):
                 if word.upper() in _TSQL_STATEMENT_WORDS:
                     return ("statement-word", word.upper())
-    if dialect in _MYSQL_FAMILY_DIALECTS:
-        if "/*!" in sql or "/*M!" in sql:
-            return ("executable-comment", None)
-        # MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also
-        # matches non-ASCII spaces such as U+00A0, so the characters are spelled out.
-        if re.search(r"--(?![ \t\n\r\f\v]|\Z)", sql) is not None:
-            return ("bare-dash-comment", None)
-        if re.search(r"\\['\"`]", sql) is not None:
-            return ("backslash-quote", None)
+    if dialect in _MYSQL_FAMILY_DIALECTS and re.search(r"\\['\"`]", sql) is not None:
+        return ("backslash-quote", None)
     return None
 
 

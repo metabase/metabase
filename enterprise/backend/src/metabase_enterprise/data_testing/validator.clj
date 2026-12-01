@@ -15,6 +15,10 @@
     would hit the real table or error at execution. This covers the query under test and every expectation that
     carries the author's own SQL.
 
+  Both guards and the swap find tables by the SQL parser's reading. SQL of the query under test or of an expectation
+  that holds a comment form the database reads differently is refused first ([[check-comments]]): a table named in
+  such text would be neither replaced nor seen by a guard.
+
   No guard reads what a statement does. An input's SQL runs as written, and the query under test and each
   expectation's SQL run as written apart from their table references: what they may do is up to the database
   connection.
@@ -27,6 +31,7 @@
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase.sql-parsing.core :as sql-parsing]
+   [metabase.sql-tools.core :as sql-tools]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -142,6 +147,31 @@
     nil          (tru "the query under test")
     :expectation (tru "expectation {0}" (pr-str x))))
 
+(mu/defn check-comments :- :nil
+  "Throw `::data-testing.errors/ambiguous-comment` when `sql`, the SQL of `source`, holds a comment form that the SQL
+  parser and `driver`'s database read differently, so that text is a comment to one and SQL to the other
+  ([[sql-tools/ambiguous-comment]]). The refusal names the form, also under `:form` in its data, and `source`."
+  [driver :- :keyword
+   source :- ::sql-source
+   sql    :- :string]
+  (when-let [form (sql-tools/ambiguous-comment driver sql)]
+    (let [whose (sql-source-label source)]
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/ambiguous-comment
+              (case form
+                :executable-comment
+                (tru "The SQL of {0} holds a comment that opens with `/*!` or `/*M!`. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL reads. Write the body outside the comment, or remove it. This applies to the text anywhere in the SQL, string literals included."
+                     whose)
+                :bare-dash-comment
+                (tru "The SQL of {0} holds `--` with no space after it. The test reads the text after it as a comment, and the database reads it as SQL, so the test cannot tell which tables the SQL reads. Write a space after `--` for a comment, and spaces around each `-` otherwise. This applies to the text anywhere in the SQL, string literals included."
+                     whose)
+                :lone-carriage-return
+                (tru "The SQL of {0} holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL reads. End each line with a line feed."
+                     whose))
+              (cond-> {:form          (name form)
+                       :response/keys #{:form}}
+                source (assoc :expectation (second source))))))))
+
 (mu/defn- unremapped-reference :- (ms/InstanceOfClass clojure.lang.ExceptionInfo)
   "The `::data-testing.errors/unremapped-reference` refusal of the SQL of `source`, which reads `references`, labels
   of tables that the test does not stand in for."
@@ -186,10 +216,11 @@
 
 (mu/defn- check-expectation-sql :- :string
   "The SQL the run executes for the expectation named `expectation-name`, whose SQL is `sql`: `sql` reading the temp
-  tables of `replacements` and `output-token`, otherwise as written. Throws unless every table `sql` reads is one
-  that `replacements` names, a reference without a schema reading the table of that name in `default-schema`, and
-  unless the SQL the run executes reads only `temp-tables`. Its SQL is the author's, so SQL the parser cannot read is
-  a refusal naming the expectation rather than the parser's own escape."
+  tables of `replacements` and `output-token`, otherwise as written. Throws when `sql` holds a comment form that the
+  database reads differently ([[check-comments]]), unless every table `sql` reads is one that `replacements` names, a
+  reference without a schema reading the table of that name in `default-schema`, and unless the SQL the run executes
+  reads only `temp-tables`. Its SQL is the author's, so SQL the parser cannot read is a refusal naming the expectation
+  rather than the parser's own escape."
   [driver           :- :keyword
    expectation-name :- :string
    sql              :- :string
@@ -198,6 +229,7 @@
    temp-tables      :- [:set :string]
    default-schema   :- [:maybe :string]]
   (try
+    (check-comments driver [:expectation expectation-name] sql)
     (check-expectation-tables driver expectation-name
                               (cond-> sql
                                 output-token (data-testing.compile/replace-output-token output-token))

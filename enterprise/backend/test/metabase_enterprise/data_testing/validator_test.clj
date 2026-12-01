@@ -360,7 +360,7 @@
              (checked :mysql "SELECT ID - 1 FROM PEOPLE --\n"))))
     (testing "on MySQL, SQL with a comment form that MySQL reads another way is refused, naming the form and the expectation"
       (is (=? (assoc (refused "executable-comment")
-                     :message "The SQL of expectation \"check\" holds a `/*!` comment. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL reads. Write the body outside the comment, or remove it. This applies to the text anywhere in the SQL, string literals included.")
+                     :message "The SQL of expectation \"check\" holds a comment that opens with `/*!` or `/*M!`. The test reads it as a comment, and the database runs its body as SQL, so the test cannot tell which tables the SQL reads. Write the body outside the comment, or remove it. This applies to the text anywhere in the SQL, string literals included.")
               (checked :mysql "SELECT * FROM PEOPLE /*! UNION ALL SELECT * FROM ORDERS */")))
       (is (=? (refused "executable-comment")
               (checked :mysql "SELECT * FROM PEOPLE /*!80000 UNION ALL SELECT * FROM ORDERS */")))
