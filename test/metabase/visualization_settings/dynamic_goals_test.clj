@@ -336,7 +336,11 @@
                                                            {:card_id 1 :visualization_settings {:gauge.segments nil}}
                                                            nil
                                                            goal-values)]
-            (is (= {:gauge.segments nil :card.title "Gauge"} (:visualization_settings card')))))))
+            (is (= {:gauge.segments nil :card.title "Gauge"} (:visualization_settings card')))))
+        (testing "a goal the chart doesn't draw stays as stored"
+          (let [dashcard {:card_id 1 :visualization_settings {:graph.goal_value ref-a}}
+                [card']  (dynamic-goals/resolve-drawn-goals card dashcard nil goal-values)]
+            (is (not (contains? (:visualization_settings card') :graph.goal_value)))))))
     (testing "a card with no settings is left as stored, alone or on a dashcard with none"
       (let [card {:id 1 :display :line :visualization_settings nil}]
         (is (= card (first (dynamic-goals/resolve-drawn-goals card nil nil goal-values))))

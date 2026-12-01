@@ -313,8 +313,8 @@
 (defn resolve-drawn-goals
   "Resolve the goals `card` draws on `dashcard` (see [[goal-scope]]) against `goal-values`, in every
   settings map a renderer reads them from. Unless the dashcard is a visualizer, the returned card also carries the
-  dashcard's goal settings, for renderers that read only the card. Returns `[card dashcard data]`; goals the chart
-  doesn't draw are left as stored."
+  dashcard's settings for the goals it draws, for renderers that read only the card. Returns `[card dashcard data]`;
+  goals the chart doesn't draw are left as stored."
   [card dashcard data goal-values]
   (if-let [{:keys [display effective-settings]} (goal-scope card dashcard)]
     (let [resolve-fn  #(resolve-dynamic-goals display % goal-values effective-settings)
@@ -324,7 +324,8 @@
           ;; a visualizer's chart reads its goals from neither the card's settings nor the result's merge of them
           visualizer? (some? (visualizer-chart dashcard))
           ;; the static gauge reads only the card's settings
-          shadowing   (select-keys (:visualization_settings dashcard) (keys goal-settings))]
+          shadowing   (select-keys (:visualization_settings dashcard)
+                                   (keys (shown-goal-settings display effective-settings)))]
       [(cond-> card
          (and (not visualizer?) (seq shadowing)) (update :visualization_settings merge shadowing)
          (not visualizer?)                       (resolve-in [:visualization_settings]))
