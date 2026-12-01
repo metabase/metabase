@@ -734,15 +734,9 @@ describe("Scalar value font size (#85061)", () => {
     column: DatasetColumn;
     value: RowValue;
     suffix?: string;
-    timeEnabled?: "minutes";
   }
 
-  const getValueFontSize = ({
-    column,
-    value,
-    suffix,
-    timeEnabled,
-  }: SetupOpts) => {
+  const getValueFontSize = ({ column, value, suffix }: SetupOpts) => {
     const rawSeries = [
       createMockSingleSeries(
         { display: "scalar" },
@@ -754,10 +748,7 @@ describe("Scalar value font size (#85061)", () => {
         {...mockedProps}
         series={rawSeries}
         rawSeries={rawSeries}
-        settings={{
-          ...settings,
-          column: () => ({ suffix, time_enabled: timeEnabled }),
-        }}
+        settings={{ ...settings, column: () => ({ suffix }) }}
         visualizationIsClickable={() => false}
         width={230}
         height={150}
@@ -792,7 +783,6 @@ describe("Scalar value font size (#85061)", () => {
       getValueFontSize({
         column: DATE_TIME_COLUMN,
         value: "2029-04-19T14:07:00",
-        timeEnabled: "minutes",
       }),
     ).not.toBe(getValueFontSize({ column: NUMBER_COLUMN, value: 12345 }));
   });
