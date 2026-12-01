@@ -31,9 +31,10 @@
   (t2/select-one :model/Dashboard :id dashboard-id))
 
 (mu/defn dashboard-cards
-  "The Cards the Dashboard with `dashboard-id` shows, each once, the added series of a chart included."
+  "The Cards whose data the Dashboard with `dashboard-id` shows, each once, the added series of a chart included. An
+  action button shows none."
   [dashboard-id :- ::lib.schema.id/dashboard]
-  (let [dashcards (t2/select [:model/DashboardCard :id :card_id] :dashboard_id dashboard-id)
+  (let [dashcards (t2/select [:model/DashboardCard :id :card_id] :dashboard_id dashboard-id :action_id nil)
         series    (when (seq dashcards)
                     (t2/select-fn-set :card_id :model/DashboardCardSeries :dashboardcard_id [:in (map :id dashcards)]))]
     (when-let [card-ids (not-empty (into (set (keep :card_id dashcards)) series))]
