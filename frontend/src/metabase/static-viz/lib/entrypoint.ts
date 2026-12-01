@@ -1,8 +1,12 @@
 import enterpriseOverrides from "ee-overrides";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins/oss/custom-viz";
 import { mutateColors } from "metabase/ui/colors/colors";
+import { updateStartOfWeek } from "metabase/utils/i18n";
 import MetabaseSettings from "metabase/utils/settings";
-import { extendCardWithDashcardSettings } from "metabase/viz-core";
+import {
+  extendCardWithDashcardSettings,
+  extractRemappings,
+} from "metabase/viz-core";
 import type {
   CustomVizPluginId,
   DashCardVisualizationSettings,
@@ -39,7 +43,22 @@ export function registerCustomVizPlugin(
   PLUGIN_CUSTOM_VIZ.registerCustomVizPlugin(factory, identifier, pluginId);
 }
 
-export function getRawSeriesWithDashcardSettings(
+/**
+ * Apply the render's start of week, merge the dashcard's settings into the
+ * main card, and extract remapped columns: the series a static render draws.
+ */
+export function prepareRawSeries(
+  rawSeries: RawSeries,
+  dashcardSettings: DashCardVisualizationSettings,
+  options: RenderChartOptions,
+) {
+  updateStartOfWeek(options.startOfWeek);
+  return extractRemappings(
+    getRawSeriesWithDashcardSettings(rawSeries, dashcardSettings),
+  );
+}
+
+function getRawSeriesWithDashcardSettings(
   rawSeries: RawSeries,
   dashcardSettings: DashCardVisualizationSettings,
 ): RawSeries {

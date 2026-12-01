@@ -9,13 +9,12 @@ import { StaticVisualization } from "metabase/static-viz/components/StaticVisual
 import { LegacyStaticChart } from "metabase/static-viz/containers/LegacyStaticChart";
 import type { LegacyStaticChartType } from "metabase/static-viz/containers/LegacyStaticChart/LegacyStaticChart";
 import {
-  getRawSeriesWithDashcardSettings,
   initializeContext,
+  prepareRawSeries,
   toRenderedChart,
 } from "metabase/static-viz/lib/entrypoint";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
 import { measureTextEChartsAdapter } from "metabase/static-viz/lib/text";
-import { updateStartOfWeek } from "metabase/utils/i18n";
 import { DEFAULT_VISUALIZER_DISPLAY } from "metabase/visualizer/constants";
 import { createDataSource } from "metabase/visualizer/utils/data-source";
 import { getVisualizationColumns } from "metabase/visualizer/utils/get-visualization-columns";
@@ -24,11 +23,7 @@ import {
   shouldSplitVisualizerSeries,
   splitVisualizerSeries,
 } from "metabase/visualizer/utils/split-series";
-import {
-  extractRemappings,
-  isCartesianChart,
-  makeCellBackgroundGetter,
-} from "metabase/viz-core";
+import { isCartesianChart, makeCellBackgroundGetter } from "metabase/viz-core";
 import { STRUCTURED_QUERY_TEMPLATE } from "metabase-lib/v1/queries/templates";
 import type {
   Card,
@@ -143,13 +138,10 @@ function RenderChart(
     }
   }
 
-  updateStartOfWeek(options.startOfWeek);
-  const rawSeriesWithDashcardSettings = getRawSeriesWithDashcardSettings(
+  const rawSeriesWithRemappings = prepareRawSeries(
     seriesForRender,
     dashcardSettings,
-  );
-  const rawSeriesWithRemappings = extractRemappings(
-    rawSeriesWithDashcardSettings,
+    options,
   );
 
   const hasDevWatermark = Boolean(options.tokenFeatures.development_mode);

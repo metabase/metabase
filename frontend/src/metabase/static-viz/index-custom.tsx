@@ -1,12 +1,9 @@
 import {
-  getRawSeriesWithDashcardSettings,
-  initializeContext,
+  prepareRawSeries,
   toRenderedChart,
 } from "metabase/static-viz/lib/entrypoint";
 import { renderCustomStaticVisualization } from "metabase/static-viz/lib/render-custom-static-visualization";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
-import { updateStartOfWeek } from "metabase/utils/i18n";
-import { extractRemappings } from "metabase/viz-core";
 import type {
   DashCardVisualizationSettings,
   RawSeries,
@@ -25,29 +22,20 @@ export {
   registerCustomVizPlugin,
 } from "metabase/static-viz/lib/entrypoint";
 
+// The backend calls initializeContext before it registers the plugins, so
+// this render doesn't repeat it.
 function RenderChart(
   rawSeries: RawSeries,
   dashcardSettings: DashCardVisualizationSettings,
   options: RenderChartOptions,
 ) {
-  initializeContext(options);
-
   const renderingContext = createStaticRenderingContext(
     options.applicationColors,
   );
 
-  updateStartOfWeek(options.startOfWeek);
-  const rawSeriesWithDashcardSettings = getRawSeriesWithDashcardSettings(
-    rawSeries,
-    dashcardSettings,
-  );
-  const rawSeriesWithRemappings = extractRemappings(
-    rawSeriesWithDashcardSettings,
-  );
-
   return (
     renderCustomStaticVisualization({
-      rawSeries: rawSeriesWithRemappings,
+      rawSeries: prepareRawSeries(rawSeries, dashcardSettings, options),
       renderingContext,
       width: options.width,
       height: options.height,
