@@ -42,7 +42,7 @@
 (defn- background-check
   "A background check whose refresh runs `refresh`."
   [refresh]
-  {:id                :read-only-connections
+  {:id                :supported-version
    :severity          :high
    :title             (deferred-tru "Database connections should be read-only")
    :description       (deferred-tru "A connection user that can write can change your data.")
@@ -64,10 +64,10 @@
                 calls  (atom 0)
                 gate   (promise)]
             (global-system.tu/with-root handle nil
-              (with-redefs [health-checks/checks {:read-only-connections (background-check (fn []
-                                                                                             (swap! calls inc)
-                                                                                             @gate
-                                                                                             {}))}]
+              (with-redefs [health-checks/checks {:supported-version (background-check (fn []
+                                                                                         (swap! calls inc)
+                                                                                         @gate
+                                                                                         {}))}]
                 (try
                   (is (nil? @handle))
                   (is (true? (run-health-checks/start-recheck!)))
