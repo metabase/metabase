@@ -263,6 +263,13 @@
     (get m k)
     (throw (ast/python-error "KeyError" (str "'" k "'")))))
 
+(defn- table-replacement-map
+  "The `tables` of a replacements map as `[db schema table]` -> replacement. `db` is the catalog (BigQuery project,
+  ClickHouse database), nil when the key names none. Port of `_table_map`."
+  [replacements]
+  (into {} (for [[k new-name] (get replacements "tables")]
+             [[(get k "db") (get k "schema") (required k "table")] new-name])))
+
 (defn replace-names
   "`sql` with the schema, table and column names in `replacements` replaced:
 
@@ -274,13 +281,11 @@
   single identifier is quoted whole (see [[set-identifier!]]). Callers still pass system-generated names: the GraalPy
   backend does not quote them. Port of `replace_names`."
   [dialect sql replacements]
-  (let [{:strs [schemas tables columns]} replacements
+  (let [{:strs [schemas columns]} replacements
         schemas  (or schemas {})
         context  {:schemas        schemas
                   :folded-schemas (fold-keys (map (fn [[k v]] [[k] v]) schemas))
-                  ;; (db schema table) -> replacement; db is the catalog (BigQuery project, ClickHouse database)
-                  :table-map      (into {} (for [[k new-name] tables]
-                                             [[(get k "db") (get k "schema") (required k "table")] new-name]))
+                  :table-map      (table-replacement-map replacements)
                   ;; (schema table column) -> new name, in the order the keys came: the first matching key wins
                   :column-map     (ordered-entries (for [[k new-name] columns]
                                                      [[(get k "schema") (get k "table") (required k "column")] new-name]))}
@@ -436,8 +441,7 @@
   [dialect ^String sql replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
-  (let [table-map   (into {} (for [[k new-name] (get replacements "tables")]
-                               [[(get k "db") (get k "schema") (required k "table")] new-name]))
+  (let [table-map   (table-replacement-map replacements)
         inserts     (statements/placeholder-cast-offsets sql dialect)
         token-spans (ast/token-spans sql dialect)
         results     (vec

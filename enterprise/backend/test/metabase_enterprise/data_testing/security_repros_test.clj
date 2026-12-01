@@ -35,6 +35,14 @@
   "The table the card reads, as an input names it."
   {:schema "public" :name "orders"})
 
+(def ^:private sql-input
+  "An input standing in for `public.orders`."
+  {:table orders :format "sql" :sql "SELECT 1 AS id"})
+
+(def ^:private output-expectation
+  "An `empty` expectation of a card or segment test, which reads the output as `{{output}}`."
+  {:type "empty" :name "check" :sql "SELECT * FROM {{output}} WHERE 1 = 0"})
+
 (defn- do-with-unreachable-postgres
   "Calls `f` with the id of a `:postgres` Database whose details point at a closed port, holding the table
   `public.orders` with the integer column `id` in its metadata."
@@ -141,9 +149,8 @@
                                                                          (lib-be/application-database-metadata-provider db-id)
                                                                          card-sql)}
                           :model/CardTest {test-id :id} {:card_id      card-id
-                                                         :inputs       [{:table orders :format :sql :sql "SELECT 1 AS id"}]
-                                                         :expectations [{:type :empty :name "check"
-                                                                         :sql  "SELECT * FROM {{output}} WHERE 1 = 0"}]}]
+                                                         :inputs       [sql-input]
+                                                         :expectations [output-expectation]}]
              (testing "control: the query processor sends rasta's single SELECT"
                (is (= ["SELECT 1 AS id"] (:sent (process-native-query! db-id "SELECT 1 AS id")))))
              (testing "control: the query processor refuses rasta's native query that resets the role, and sends nothing"
@@ -221,17 +228,9 @@
            (is (some #(re-find #"^CREATE TEMPORARY TABLE \S+ AS select  id -- the id\nFROM \S+ AS orders$" %) sent)
                (pr-str sent))))))))
 
-(def ^:private output-expectation
-  "An `empty` expectation of a card or segment test, which reads the output as `{{output}}`."
-  {:type "empty" :name "check" :sql "SELECT * FROM {{output}} WHERE 1 = 0"})
-
 (def ^:private transform-expectation
   "An `empty` expectation of a transform test, which reads the transform's target, `public.orders_summary`."
   {:type "empty" :name "check" :sql "SELECT * FROM public.orders_summary WHERE 1 = 0"})
-
-(def ^:private sql-input
-  "An input standing in for `public.orders`."
-  {:table orders :format "sql" :sql "SELECT 1 AS id"})
 
 (deftest impersonated-user-cannot-save-or-run-a-test-of-any-subject-test
   (data-testing.test-util/with-transforms-enabled #{:advanced-permissions :transforms-testing :transforms-basic}
@@ -413,9 +412,8 @@
                   ((juxt :query (comp vec :params)) (qp.compile/compile query)))))
          (mt/with-temp [:model/Card     {card-id :id} {:dataset_query query}
                         :model/CardTest {test-id :id} {:card_id      card-id
-                                                       :inputs       [{:table orders :format :sql :sql "SELECT 1 AS id"}]
-                                                       :expectations [{:type :empty :name "check"
-                                                                       :sql  "SELECT * FROM {{output}} WHERE 1 = 0"}]}]
+                                                       :inputs       [sql-input]
+                                                       :expectations [output-expectation]}]
            (let [{:keys [result sent params]}
                  (with-recorder! #(data-testing.test-util/run-as-admin! :card
                                                                         (t2/select-one :model/Card :id card-id)

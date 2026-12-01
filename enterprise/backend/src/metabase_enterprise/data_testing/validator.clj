@@ -146,7 +146,7 @@
   [driver      :- :keyword
    rewritten   :- :string
    temp-tables :- [:set :string]
-   source      :- [:maybe [:tuple [:= :expectation] :string]]]
+   source      :- ::sql-source]
   (when-let [surviving (seq (surviving-references
                              (data-testing.compile/referenced-tables driver rewritten)
                              temp-tables

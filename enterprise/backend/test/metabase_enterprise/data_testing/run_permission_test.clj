@@ -17,17 +17,11 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- table-ref
-  "The `{:schema :name}` of the test-data table `table-key`."
-  [table-key]
-  (let [{:keys [schema name]} (lib.metadata/table (mt/metadata-provider) (mt/id table-key))]
-    {:schema schema :name name}))
-
 (defn- qualified
   "`schema.name` of the test-data table `table-key`, for native SQL."
   [table-key]
-  (let [{:keys [schema name]} (table-ref table-key)]
-    (str schema "." name)))
+  (let [{:keys [schema name]} (data-testing.test-util/table-ref table-key)]
+    (data-testing.test-util/qualified schema name)))
 
 (defn- venues-card
   "An MBQL card in the collection `collection-id` selecting the id, name and price of the venues, with `f` applied to
@@ -46,7 +40,7 @@
 (defn- venues-input
   "An input standing in for the venues table with the rows of `sql`."
   [sql]
-  {:table (table-ref :venues) :format :sql :sql sql})
+  {:table (data-testing.test-util/table-ref :venues) :format :sql :sql sql})
 
 (def ^:private every-output-row
   [{:type :empty :name "no rows" :sql "SELECT * FROM {{output}}"}])
@@ -177,7 +171,7 @@
 (defn- venues-rows-input
   "An input standing in for the venues table with one venue."
   []
-  [{:table   (table-ref :venues)
+  [{:table   (data-testing.test-util/table-ref :venues)
     :format  "rows"
     :columns [{:name "id" :cast_type "INTEGER"} {:name "name" :cast_type "VARCHAR"} {:name "price" :cast_type "INTEGER"}]
     :rows    [{"id" 1 "name" "One" "price" 1}]}])
