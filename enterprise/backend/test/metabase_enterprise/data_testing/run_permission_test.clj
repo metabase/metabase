@@ -202,32 +202,40 @@
             :transform      {:path (str "ee/transform-test/" (:id transform-test)) :subject transform}
             :suite-run-path (str "ee/test-suite/" suite-id "/run")})))))
 
+(defn- test-types-in
+  "The test types that `tests` holds a test of."
+  [tests]
+  (filterv tests [:card :segment :transform :action]))
+
 (defn- runs-every-test
   "Asserts that `user` runs the test of each type among `tests` alone, and all of them in the suite."
   [user tests]
-  (doseq [test-type [:card :segment :transform]]
+  (doseq [test-type (test-types-in tests)]
     (testing (str "the " (name test-type) " test runs")
       (is (= "passed" (:status (mt/user-http-request user :post 200 (str (get-in tests [test-type :path]) "/run")))))))
   (testing "the suite runs every member"
-    (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"} {:status "passed"}]}
-            (mt/user-http-request user :post 200 (:suite-run-path tests))))))
+    (let [response (mt/user-http-request user :post 200 (:suite-run-path tests))]
+      (is (= "passed" (:status response)))
+      (is (= (mapv (constantly "passed") (test-types-in tests)) (mapv :status (:members response)))))))
 
 (defn- runs-no-test
-  "Asserts that `user`, who reads each test among `tests` and may run its subject, is refused a run of each with a
-  403 that says nothing more, and that the suite runs no member for them."
+  "Asserts that `user`, who reads each test among `tests` and may run its subject where `tests` gives one, is refused
+  a run of each with a 403 that says nothing more, and that the suite runs no member for them."
   [user tests]
-  (doseq [test-type [:card :segment :transform]
+  (doseq [test-type (test-types-in tests)
           :let      [{:keys [path subject]} (get tests test-type)]]
     (testing (str "the " (name test-type) " test")
-      (testing "premise: the user reads the test and may run its subject"
-        (mt/user-http-request user :get 200 path)
-        (is (mt/with-test-user user (mi/can-query? (t2/hydrate subject :can_query)))))
+      (testing "premise: the user reads the test"
+        (mt/user-http-request user :get 200 path))
+      (when subject
+        (testing "premise: the user may run its subject"
+          (is (mt/with-test-user user (mi/can-query? (t2/hydrate subject :can_query))))))
       (testing "the run is refused, with the status and a plain message only"
         (is (= refusal-message (mt/user-http-request user :post 403 (str path "/run")))))))
   (testing "the suite runs no member"
     (let [response (mt/user-http-request user :post 200 (:suite-run-path tests))]
-      (is (=? {:status "failed" :members [{:status "forbidden"} {:status "forbidden"} {:status "forbidden"}]}
-              response))
+      (is (= "failed" (:status response)))
+      (is (= (mapv (constantly "forbidden") (test-types-in tests)) (mapv :status (:members response))))
       (is (not-any? #(or (contains? % :result) (contains? % :error)) (:members response))))))
 
 (deftest a-run-needs-unrestricted-view-of-the-whole-database-and-no-sandbox-test
@@ -259,8 +267,8 @@
                    (runs-every-test :crowberto tests)))))))))))
 
 (defn- do-with-an-action-test!
-  "Calls `f` with the `:path` of a passing test of a query action that all users read, and `:suite-run-path`, the run
-  path of a suite of that test."
+  "Calls `f` with `{:action {:path}}` for a passing test of a query action that all users read, and `:suite-run-path`,
+  the run path of a suite of that test."
   [f]
   (mt/with-temp [:model/Collection {coll-id :id} {}]
     (mt/with-actions [_                   {:type          :model
@@ -275,30 +283,8 @@
         (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
         (data-testing.test-util/add-members! suite-id [["action" (:entity_id action-test)]])
         (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
-          (f {:path           (str "ee/action-test/" (:id action-test))
+          (f {:action         {:path (str "ee/action-test/" (:id action-test))}
               :suite-run-path (str "ee/test-suite/" suite-id "/run")}))))))
-
-(defn- runs-the-action-test
-  "Asserts that `user` runs the action test of `tests` alone and in its suite."
-  [user {:keys [path suite-run-path]}]
-  (testing "the test runs"
-    (is (= "passed" (:status (mt/user-http-request user :post 200 (str path "/run"))))))
-  (testing "the suite runs it"
-    (is (=? {:status "passed" :members [{:status "passed"}]}
-            (mt/user-http-request user :post 200 suite-run-path)))))
-
-(defn- runs-no-action-test
-  "Asserts that `user`, who reads the action test of `tests`, is refused a run of it with a 403 that says nothing more,
-  and that the suite does not run it for them."
-  [user {:keys [path suite-run-path]}]
-  (testing "premise: the user reads the test"
-    (mt/user-http-request user :get 200 path))
-  (testing "the run is refused, with the status and a plain message only"
-    (is (= refusal-message (mt/user-http-request user :post 403 (str path "/run")))))
-  (testing "the suite does not run it"
-    (let [response (mt/user-http-request user :post 200 suite-run-path)]
-      (is (=? {:status "failed" :members [{:status "forbidden"}]} response))
-      (is (not-any? #(or (contains? % :result) (contains? % :error)) (:members response))))))
 
 (deftest an-action-test-run-needs-unrestricted-view-of-the-whole-database-and-no-sandbox-test
   (mt/test-driver :postgres
@@ -307,26 +293,27 @@
         (mt/with-non-admin-groups-no-root-collection-perms
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (testing "an admin runs the test"
-              (do-with-an-action-test! #(runs-the-action-test :crowberto %)))
+              (do-with-an-action-test! #(runs-every-test :crowberto %)))
             (perms.tu/with-no-data-perms-for-all-users!
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder}
                 (testing "a user who views every table of the database, without native queries"
                   (do-with-an-action-test!
                    (fn [tests]
-                     (runs-the-action-test :lucky tests)
+                     (runs-every-test :lucky tests)
                      (testing "is refused for the database when actions are disabled on it, as an admin is"
                        (mt/with-actions-disabled
                          (doseq [user [:lucky :crowberto]]
                            (is (= "action-test.actions-disabled"
-                                  (:error-code (mt/user-http-request user :post 422 (str (:path tests) "/run")))))))))))
+                                  (:error-code (mt/user-http-request user :post 422
+                                                                     (str (get-in tests [:action :path]) "/run")))))))))))
                 (testing "a user who may not view a table of the database does not run it"
                   (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :categories) :perms/view-data :blocked
                     (do-with-an-action-test!
                      (fn [tests]
-                       (runs-no-action-test :lucky tests)
+                       (runs-no-test :lucky tests)
                        (testing "control: an admin runs it"
-                         (runs-the-action-test :crowberto tests))))))))
+                         (runs-every-test :crowberto tests))))))))
             (testing "a user with a sandbox on a table of the database does not run it"
               ;; The sandbox is set by hand: `with-gtaps!` works on a copy of the Database.
               (perms.tu/with-no-data-perms-for-all-users!
@@ -342,9 +329,9 @@
                       (is (mt/with-test-user :lucky (perms/sandboxed-user-for-db? (mt/id)))))
                     (do-with-an-action-test!
                      (fn [tests]
-                       (runs-no-action-test :lucky tests)
+                       (runs-no-test :lucky tests)
                        (testing "control: an admin runs it"
-                         (runs-the-action-test :crowberto tests))))))))))))))
+                         (runs-every-test :crowberto tests))))))))))))))
 
 ;;; ------------------------------------------------ Claim 2: a revert ------------------------------------------------
 

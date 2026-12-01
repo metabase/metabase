@@ -73,11 +73,16 @@
                  (mt/with-temp [model {test-id :id} {subject-key subject-id :name "A test"}]
                    (f (assoc spec :subject-id subject-id :test-id test-id))))))))))))
 
+(defn- hydrated
+  "The rows of `model` with `ids`, in that order, hydrated together with `k`."
+  [model ids k]
+  (t2/hydrate (mapv #(t2/select-one model :id %) ids) k))
+
 (defn- hydrated?
   "Whether the saved test `test-id` of `model`, hydrated with `k`, passes `check`, for `user`."
   [user model test-id k check]
   (mt/with-test-user user
-    (boolean (check (t2/hydrate (t2/select-one model :id test-id) k)))))
+    (boolean (check (first (hydrated model [test-id] k))))))
 
 (defn- can-update?
   "Whether `user` may make `changes` to `saved-test`."
@@ -148,8 +153,7 @@
         (perms/grant-collection-read-permissions! (perms/all-users-group) read-only)
         (let [batch (fn [user k check test-ids]
                       (mt/with-test-user user
-                        (mapv (comp boolean check)
-                              (t2/hydrate (mapv #(t2/select-one :model/CardTest :id %) test-ids) k))))]
+                        (mapv (comp boolean check) (hydrated :model/CardTest test-ids k))))]
           (testing "premise: hydrated alone, Rasta may write the test of the writable card and not the other"
             (is (true? (hydrated? :rasta :model/CardTest writable-test :can_write mi/can-write?)))
             (is (false? (hydrated? :rasta :model/CardTest read-only-test :can_write mi/can-write?))))
@@ -238,28 +242,22 @@
          (is (= [false false] (readable :rasta))))))))
 
 (deftest last-run-is-the-newest-run-of-the-test-itself-test
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
-    (doseq [{:keys [model test-type subject-key]} test-types
-            :let [other-type (if (= :card test-type) :transform :card)]]
-      (testing model
-        (do-with-subject!
-         test-type
-         (fn [subject-id]
-           ;; The run of another test type is the newest row, so a lookup that ignored the test type would find it.
-           (mt/with-temp [model              {test-id :id}  {subject-key subject-id :name "With runs"}
-                          model              {never-id :id} {subject-key subject-id :name "Never run"}
-                          :model/DataTestRun _              {:test_type test-type :test_id test-id}
-                          :model/DataTestRun {newest :id}   {:test_type test-type :test_id test-id}
-                          :model/DataTestRun _              {:test_type other-type :test_id test-id}]
-             (let [last-run-ids (fn [test-ids]
-                                  (mapv (comp :id :last_run)
-                                        (t2/hydrate (mapv #(t2/select-one model :id %) test-ids) :last_run)))]
-               (testing "the newest run of the test, not an older one or a run of another test type with the same id"
-                 (is (= [newest] (last-run-ids [test-id]))))
-               (testing "a test with no runs has none"
-                 (is (= [nil] (last-run-ids [never-id]))))
-               (testing "in one batch, each test gets its own newest run, or none"
-                 (is (= [nil newest] (last-run-ids [never-id test-id]))))))))))))
+  (do-with-each-test-type!
+   (fn [{:keys [model test-type subject-key subject-id] never-id :test-id}]
+     ;; The run of another test type is the newest row, so a lookup that ignored the test type would find it.
+     (mt/with-temp [model              {test-id :id} {subject-key subject-id :name "With runs"}
+                    :model/DataTestRun _             {:test_type test-type :test_id test-id}
+                    :model/DataTestRun {newest :id}  {:test_type test-type :test_id test-id}
+                    :model/DataTestRun _             {:test_type (if (= :card test-type) :transform :card)
+                                                      :test_id   test-id}]
+       (let [last-run-ids (fn [test-ids]
+                            (mapv (comp :id :last_run) (hydrated model test-ids :last_run)))]
+         (testing "the newest run of the test, not an older one or a run of another test type with the same id"
+           (is (= [newest] (last-run-ids [test-id]))))
+         (testing "a test with no runs has none"
+           (is (= [nil] (last-run-ids [never-id]))))
+         (testing "in one batch, each test gets its own newest run, or none"
+           (is (= [nil newest] (last-run-ids [never-id test-id])))))))))
 
 (deftest lifecycle-topics-and-run-cleanup-test
   (mt/with-premium-features #{:transforms-basic :transforms-testing}

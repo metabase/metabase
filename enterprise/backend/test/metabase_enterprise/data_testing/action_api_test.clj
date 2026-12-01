@@ -211,34 +211,48 @@
                     (t2/delete! :model/DataTestRun :test_type "action" :test_id (:id created))
                     (t2/delete! :model/ActionTest :id (:id created)))))))))))))
 
-(deftest permissions-test
+(defn- do-with-saved-test-and-no-permissions!
+  "Call `f` with the ids of a new collection, of an action in it that [[do-with-action!]] makes with `action-fn`, and of
+  a saved test of that action, while non-admins have no collection and no data permissions. Deletes the runs of the
+  test afterwards."
+  [action-fn f]
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection {coll-id :id} {}]
-          (do-with-action! coll-id (fn [action-id]
-                                     (mt/with-temp [:model/ActionTest {test-id :id} (assoc (body action-id) :created_at #t "2025-01-01T00:00:00Z")]
-                                       (let [path (str "ee/action-test/" test-id)]
-                                         (try
-                                           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                                         :perms/create-queries :query-builder-and-native}
-                                             (testing "no collection access to the action: 403 on get and on run"
-                                               (mt/user-http-request :rasta :get 403 path)
-                                               (mt/user-http-request :rasta :post 403 (str path "/run")))
-                                             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
-                                             (testing "collection access: get and run, but not create, update or delete, since only a superuser changes an action"
-                                               (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
-                                               (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
-                                               (mt/user-http-request :rasta :post 403 "ee/action-test" (body action-id))
-                                               (mt/user-http-request :rasta :put 403 path {:name "nope"})
-                                               (mt/user-http-request :rasta :delete 403 path)))
-                                           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                                         :perms/create-queries :query-builder}
-                                             (testing "no native queries on the action's database: get and run"
-                                               (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
-                                               (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))))
-                                           (finally
-                                             (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id))))))))))))
+          (do-with-action!
+           coll-id
+           action-fn
+           (fn [action-id]
+             (mt/with-temp [:model/ActionTest {test-id :id} (assoc (body action-id)
+                                                                   :created_at #t "2025-01-01T00:00:00Z")]
+               (try
+                 (f {:coll-id coll-id :action-id action-id :test-id test-id})
+                 (finally
+                   (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)))))))))))
+
+(deftest permissions-test
+  (do-with-saved-test-and-no-permissions!
+   (constantly {})
+   (fn [{:keys [coll-id action-id test-id]}]
+     (let [path (str "ee/action-test/" test-id)]
+       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                     :perms/create-queries :query-builder-and-native}
+         (testing "no collection access to the action: 403 on get and on run"
+           (mt/user-http-request :rasta :get 403 path)
+           (mt/user-http-request :rasta :post 403 (str path "/run")))
+         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+         (testing "collection access: get and run, but not create, update or delete, since only a superuser changes an action"
+           (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
+           (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
+           (mt/user-http-request :rasta :post 403 "ee/action-test" (body action-id))
+           (mt/user-http-request :rasta :put 403 path {:name "nope"})
+           (mt/user-http-request :rasta :delete 403 path)))
+       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                     :perms/create-queries :query-builder}
+         (testing "no native queries on the action's database: get and run"
+           (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
+           (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))))))))
 
 (deftest lists-show-only-the-tests-of-readable-actions-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
@@ -288,70 +302,53 @@
                                                         :card-id      card-id}}}}}))
 
 (deftest runs-of-an-action-including-an-unreadable-card-are-refused-test
-  (mt/with-premium-features #{:transforms-testing}
-    (mt/with-non-admin-groups-no-root-collection-perms
-      (perms.tu/with-no-data-perms-for-all-users!
-        (mt/with-temp [:model/Collection {coll-id :id}        {}
-                       :model/Collection {hidden-coll-id :id} {}]
-          (do-with-action!
-           coll-id
-           ;; The hidden card reads the private copy of the test data the action runs on, so it is made there.
-           #(action-including-card (t2/insert-returning-pk! :model/Card
-                                                            {:name          "Hidden"
-                                                             :collection_id hidden-coll-id
-                                                             :creator_id    (mt/user->id :crowberto)
-                                                             :display       :table
-                                                             :database_id   (mt/id)
-                                                             :dataset_query (mt/native-query {:query "SELECT id FROM categories"})
-                                                             :visualization_settings {}}))
-           (fn [action-id]
-             (let [hidden-id (t2/select-one-pk :model/Card :collection_id hidden-coll-id)]
-               (mt/with-temp [:model/ActionTest {test-id :id} (assoc (body action-id) :created_at #t "2025-01-01T00:00:00Z")]
-                 (let [run-path (str "ee/action-test/" test-id "/run")]
-                   (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
-                   (try
-                     ;; Without native queries: a run needs none, so the refusal is for the card.
-                     (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                   :perms/create-queries :query-builder}
-                       (testing "premise: the user can read the action, and cannot read the card its SQL includes"
-                         (is (= action-id (:id (mt/user-http-request :rasta :get 200 (str "action/" action-id)))))
-                         (mt/user-http-request :rasta :get 403 (str "card/" hidden-id)))
-                       (testing "a run by that user is refused"
-                         (is (= "You don't have permissions to do that." (mt/user-http-request :rasta :post run-path))))
-                       (testing "a test whose parameter values do not fit the action is refused as for any user"
-                         (t2/update! :model/ActionTest :id test-id {:parameters {"colour" "red"}})
-                         (is (= "action-test.invalid-parameters"
-                                (:error-code (mt/user-http-request :rasta :post 400 run-path))))
-                         (t2/update! :model/ActionTest :id test-id {:parameters parameters}))
-                       (perms/grant-collection-read-permissions! (perms-group/all-users) hidden-coll-id)
-                       (testing "once the included card is readable, the run passes"
-                         (is (= "passed" (:status (mt/user-http-request :rasta :post 200 run-path))))))
-                     (finally
-                       (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)
-                       (t2/delete! :model/Card :id hidden-id)))))))))))))
+  (mt/with-temp [:model/Collection {hidden-coll-id :id} {}]
+    (do-with-saved-test-and-no-permissions!
+     ;; The hidden card reads the private copy of the test data the action runs on, so it is made there.
+     #(action-including-card (t2/insert-returning-pk! :model/Card
+                                                      {:name          "Hidden"
+                                                       :collection_id hidden-coll-id
+                                                       :creator_id    (mt/user->id :crowberto)
+                                                       :display       :table
+                                                       :database_id   (mt/id)
+                                                       :dataset_query (mt/native-query {:query "SELECT id FROM categories"})
+                                                       :visualization_settings {}}))
+     (fn [{:keys [coll-id action-id test-id]}]
+       (let [hidden-id (t2/select-one-pk :model/Card :collection_id hidden-coll-id)
+             run-path  (str "ee/action-test/" test-id "/run")]
+         (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+         (try
+           ;; Without native queries: a run needs none, so the refusal is for the card.
+           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :query-builder}
+             (testing "premise: the user can read the action, and cannot read the card its SQL includes"
+               (is (= action-id (:id (mt/user-http-request :rasta :get 200 (str "action/" action-id)))))
+               (mt/user-http-request :rasta :get 403 (str "card/" hidden-id)))
+             (testing "a run by that user is refused"
+               (is (= "You don't have permissions to do that." (mt/user-http-request :rasta :post run-path))))
+             (testing "a test whose parameter values do not fit the action is refused as for any user"
+               (t2/update! :model/ActionTest :id test-id {:parameters {"colour" "red"}})
+               (is (= "action-test.invalid-parameters"
+                      (:error-code (mt/user-http-request :rasta :post 400 run-path))))
+               (t2/update! :model/ActionTest :id test-id {:parameters parameters}))
+             (perms/grant-collection-read-permissions! (perms-group/all-users) hidden-coll-id)
+             (testing "once the included card is readable, the run passes"
+               (is (= "passed" (:status (mt/user-http-request :rasta :post 200 run-path))))))
+           (finally
+             (t2/delete! :model/Card :id hidden-id))))))))
 
 (deftest runs-of-a-test-of-an-implicit-action-are-refused-as-unsupported-test
-  (mt/with-premium-features #{:transforms-testing}
-    (mt/with-non-admin-groups-no-root-collection-perms
-      (perms.tu/with-no-data-perms-for-all-users!
-        (mt/with-temp [:model/Collection {coll-id :id} {}]
-          (do-with-action!
-           coll-id
-           (constantly {:type :implicit :kind "row/update"})
-           (fn [action-id]
-             ;; The API refuses to save a test of an implicit action; an import can store one.
-             (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
-               (let [run-path (str "ee/action-test/" test-id "/run")]
-                 (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
-                 (try
-                   (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                 :perms/create-queries :query-builder-and-native}
-                     (doseq [user [:crowberto :rasta]]
-                       (testing (str "a run by " user " is refused: only query actions can be tested")
-                         (is (= "action-test.unsupported-action"
-                                (:error-code (mt/user-http-request user :post run-path)))))))
-                   (finally
-                     (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id))))))))))))
+  ;; The API refuses to save a test of an implicit action; an import can store one.
+  (do-with-saved-test-and-no-permissions!
+   (constantly {:type :implicit :kind "row/update"})
+   (fn [{:keys [coll-id test-id]}]
+     (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+     (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                   :perms/create-queries :query-builder-and-native}
+       (doseq [user [:crowberto :rasta]]
+         (testing (str "a run by " user " is refused: only query actions can be tested")
+           (is (= "action-test.unsupported-action"
+                  (:error-code (mt/user-http-request user :post (str "ee/action-test/" test-id "/run")))))))))))
 
 (deftest deleting-an-action-deletes-its-tests-test
   (mt/with-premium-features #{:transforms-testing}
