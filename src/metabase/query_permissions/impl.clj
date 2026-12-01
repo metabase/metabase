@@ -668,6 +668,21 @@
     (throw (perms-exception required-perms)))
   true)
 
+(def ^:private metadata-type->model
+  {:metadata/card                 :model/Card
+   :metadata/measure              :model/Measure
+   :metadata/native-query-snippet :model/NativeQuerySnippet
+   :metadata/segment              :model/Segment})
+
+(defn unreadable-ids
+  "The ids of the `entities` (Lib metadata of `metadata-type`) that the current user cannot read."
+  [metadata-type entities]
+  (let [model     (metadata-type->model metadata-type)
+        instances (mapv #(t2/instance model (update-keys % u/->snake_case_en)) entities)]
+    (into #{}
+          (comp (remove mi/can-read?) (map :id))
+          (t2/hydrate instances :can_read))))
+
 (defn check-data-perms
   "Checks whether the current user has sufficient view data and query permissions to run `query`. Returns `true` if the
   user has perms for the query, and throws an exception otherwise (exceptions can be disabled by setting

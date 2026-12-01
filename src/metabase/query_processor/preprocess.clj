@@ -1,6 +1,7 @@
 (ns metabase.query-processor.preprocess
   (:refer-clojure :exclude [not-empty])
   (:require
+   [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.lib.schema :as lib.schema]
    [metabase.query-processor.debug :as qp.debug]
@@ -118,6 +119,38 @@
     1000 ; this is egregious but we don't want to spam the logs with stuff like this in prod
     100))
 
+(defn- run-middleware [query middleware]
+  (transduce
+   identity
+   (fn
+     ([preprocessed]
+      preprocessed)
+     ([query middleware-fn]
+      (try
+        (assert (ifn? middleware-fn))
+        (let [start-timer (u/start-timer)]
+          ;; make sure the middleware returns a valid query... this should be dev-facing only so no need to i18n
+          (u/prog1 (middleware-fn query)
+            (let [duration-ms (u/since-ms start-timer)]
+              (when (> duration-ms slow-middleware-warning-threshold-ms)
+                (log/warnf "Slow middleware: %s took %s" middleware-fn (u/format-milliseconds duration-ms))))
+            (qp.debug/debug>
+              (when-not (= <> query)
+                (list middleware-fn '=> <>
+                      ^{:portal.viewer/default :portal.viewer/diff}
+                      [query <>])))
+            ;; make sure the middleware returns a valid query... this should be dev-facing only so no need to i18n
+            (when-not (map? <>)
+              (throw (ex-info "Middleware did not return a valid query."
+                              {:fn middleware-fn, :query query, :result <>, :type qp.error-type/qp})))))
+        (catch Throwable e
+          (let [middleware-fn middleware-fn]
+            (throw (ex-info (i18n/tru "Error preprocessing query in {0}: {1}" middleware-fn ((some-fn ex-message class) e))
+                            {:fn middleware-fn, :query query, :type qp.error-type/qp}
+                            e)))))))
+   query
+   middleware))
+
 (mu/defn preprocess :- ::lib.schema/query
   "Fully preprocess a query, but do not compile it to a native query or execute it."
   [query :- ::qp.schema/any-query]
@@ -125,36 +158,25 @@
     ((requiring-resolve 'mb.hawk.init/assert-tests-are-not-initializing) "do not preprocess queries in top-level forms"))
   (qp.setup/with-qp-setup [query query]
     (qp.debug/debug> (list `preprocess query))
-    (transduce
-     identity
-     (fn
-       ([preprocessed]
-        preprocessed)
-       ([query middleware-fn]
-        (try
-          (assert (ifn? middleware-fn))
-          (let [start-timer (u/start-timer)]
-            ;; make sure the middleware returns a valid query... this should be dev-facing only so no need to i18n
-            (u/prog1 (middleware-fn query)
-              (let [duration-ms (u/since-ms start-timer)]
-                (when (> duration-ms slow-middleware-warning-threshold-ms)
-                  (log/warnf "Slow middleware: %s took %s" middleware-fn (u/format-milliseconds duration-ms))))
-              (qp.debug/debug>
-                (when-not (= <> query)
-                  (list middleware-fn '=> <>
-                        ^{:portal.viewer/default :portal.viewer/diff}
-                        [query <>])))
-              ;; make sure the middleware returns a valid query... this should be dev-facing only so no need to i18n
-              (when-not (map? <>)
-                (throw (ex-info "Middleware did not return a valid query."
-                                {:fn middleware-fn, :query query, :result <>, :type qp.error-type/qp})))))
-          (catch Throwable e
-            (let [middleware-fn middleware-fn]
-              (throw (ex-info (i18n/tru "Error preprocessing query in {0}: {1}" middleware-fn ((some-fn ex-message class) e))
-                              {:fn middleware-fn, :query query, :type qp.error-type/qp}
-                              e)))))))
-     query
-     middleware)))
+    (run-middleware query middleware)))
+
+(def ^:private reference-inlining-middleware
+  [#'normalize/normalize-preprocessing-middleware
+   #'fetch-source-query/resolve-source-cards
+   #'expand-aggregations/expand-aggregations
+   #'metrics/adjust
+   #'measures/adjust
+   #'expand-macros/expand-macros])
+
+(mu/defn inline-mbql-references :- ::lib.schema/query
+  "Inline the source cards, joined cards, metrics, measures and segments in an MBQL `query`, skipping the rest of
+  preprocessing."
+  [query :- ::qp.schema/any-query]
+  (qp.setup/with-qp-setup [query query]
+    (-> (run-middleware query reference-inlining-middleware)
+        (dissoc :qp/source-card-id)
+        (m/dissoc-in [:info :card-id])
+        fetch-source-query/clear-qp-owned-keys)))
 
 (mu/defn query->expected-cols :- [:maybe ::qp.schema/result-metadata.columns]
   "Return the `:cols` you would normally see in MBQL query results by preprocessing the query and calling `annotate` on

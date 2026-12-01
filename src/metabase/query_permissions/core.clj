@@ -30,6 +30,7 @@
   resolved-source-ids-transform
   ResolvedSourceIds
   stamped-resolved-source-ids
+  unreadable-ids
   verified-resolved-source-ids])
 
 (defmacro with-card-instances
