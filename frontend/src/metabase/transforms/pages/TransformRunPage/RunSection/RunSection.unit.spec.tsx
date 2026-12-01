@@ -139,6 +139,23 @@ describe("RunSection run button", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows no tooltip in worktree when transform can be run", async () => {
+    setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      withRemoteSyncPlugin: true,
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: true,
+      }),
+    });
+
+    expect(screen.getByTestId("run-button")).toBeEnabled();
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
   it("shows no tooltip without reason for disabled run", async () => {
     setup({
       transform: createMockTransform({

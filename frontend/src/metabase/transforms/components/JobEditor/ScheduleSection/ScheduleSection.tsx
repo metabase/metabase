@@ -156,9 +156,7 @@ function RunButtonSection({ job }: RunButtonSectionProps) {
   const worktree = useSelector(PLUGIN_REMOTE_SYNC.getCurrentWorktree);
   const isSaved = job.id != null;
   const isRunDisabled = !isSaved || job.can_execute === false;
-  const disabledReason = isRunDisabled
-    ? getRunDisabledReason({ job, worktree })
-    : undefined;
+  const disabledReason = getRunDisabledReason({ job, worktree });
 
   const handleRun = async () => {
     if (job.id == null) {
@@ -189,7 +187,10 @@ function RunButtonSection({ job }: RunButtonSectionProps) {
 
   return (
     <>
-      <Tooltip label={disabledReason} disabled={disabledReason == null}>
+      <Tooltip
+        label={disabledReason}
+        disabled={!isRunDisabled || disabledReason == null}
+      >
         <RunButton
           id={job.id}
           run={job.last_run}

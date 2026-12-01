@@ -211,9 +211,7 @@ function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
     useState<TransformDagDirection | null>(null);
   const worktree = useSelector(PLUGIN_REMOTE_SYNC.getCurrentWorktree);
   const isRunDisabled = transform.can_execute === false;
-  const disabledReason = isRunDisabled
-    ? getRunDisabledReason({ worktree })
-    : undefined;
+  const disabledReason = getRunDisabledReason({ worktree });
 
   const handleRun = async () => {
     trackTransformTriggerManualRun({ transformId: transform.id });
@@ -256,7 +254,10 @@ function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
 
   return (
     <>
-      <Tooltip label={disabledReason} disabled={disabledReason == null}>
+      <Tooltip
+        label={disabledReason}
+        disabled={!isRunDisabled || disabledReason == null}
+      >
         <RunButton
           id={transform.id}
           run={transform.last_run}

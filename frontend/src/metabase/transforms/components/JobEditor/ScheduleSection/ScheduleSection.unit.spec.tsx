@@ -149,6 +149,19 @@ describe("ScheduleSection", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
+  it("should show no tooltip in worktree when job can be run", async () => {
+    setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      withRemoteSyncPlugin: true,
+      job: createMockTransformJob({ can_execute: true }),
+    });
+
+    const runButton = screen.getByRole("button", { name: "Run now" });
+    expect(runButton).toBeEnabled();
+    await userEvent.hover(runButton);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
   it("should allow cancelling a running job", async () => {
     const job = createMockTransformJob({
       id: 3,
