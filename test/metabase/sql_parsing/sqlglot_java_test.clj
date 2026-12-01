@@ -320,6 +320,21 @@
       (is (= (references :sqlglot) (references :sqlglot-java)) [dialect sql])
       (is (= #{"a" "b"} (into #{} (map :column) (:used-fields (references :sqlglot-java)))) [dialect sql]))))
 
+(deftest field-references-of-a-parenthesized-join-match-graalpy-test
+  (testing "both parsers place the qualifiers of the tables in a parenthesized join, and report the same dangling ones"
+    (doseq [dialect ["postgres" "mysql" "tsql"]
+            [sql dangling] {"SELECT p.id FROM (people p JOIN orders o ON o.id = p.id)"                                            #{}
+                            "SELECT people.id FROM (people JOIN orders ON orders.id = people.id)"                                 #{}
+                            "SELECT people.*, orders.* FROM (people JOIN orders ON orders.id = people.id) WHERE people.id > 0"    #{}
+                            "SELECT id FROM ((people JOIN orders ON orders.id = people.id) JOIN items ON items.id = people.id)"   #{}
+                            "SELECT items.id FROM people JOIN ((orders JOIN items ON items.id = orders.id)) ON orders.id = people.id" #{}
+                            "SELECT people.id FROM (people)"                                                                      #{}
+                            "SELECT nope.id FROM (people JOIN orders ON orders.id = nope.id)"                                     #{"nope"}}
+            :let           [references #(sql-parsing/field-references (sql-parsing/parser %) dialect sql)]]
+      (is (= (references :sqlglot) (references :sqlglot-java)) [dialect sql])
+      (is (= dangling (into #{} (keep #(when (= :missing-table-alias (:type %)) (:name %))) (:errors (references :sqlglot-java))))
+          [dialect sql]))))
+
 (deftest backend-dispatch-test
   (testing "every sql-tools multimethod has a :sqlglot method, and every sql-parsing backend dispatches to it"
     (is (= 11 (count (interface-multimethods))))

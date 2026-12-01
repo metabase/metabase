@@ -530,3 +530,34 @@
                  :message     #"The SQL of expectation \"reads the output\" holds a carriage return .*"}
                 (refusal-or-outcomes! (native-card (str "SELECT id FROM " venues))
                                       [{:type :empty :name "reads the output" :sql "SELECT *\rFROM {{output}}"}])))))))
+
+;;; --------------------------------------------- Parenthesized joins ---------------------------------------------
+
+(deftest tables-in-a-parenthesized-join-are-read-from-their-inputs-test
+  ;; The drivers this test has run on. The join is standard SQL.
+  (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
+    (let [people (qualified :people)
+          orders (qualified :orders)
+          inputs [(people-input "SELECT 1 AS id, 'abc' AS name UNION ALL SELECT 2 AS id, 'def' AS name")
+                  (orders-rows [:id :user_id] [[10 1]])]
+          run    (fn [sql rows]
+                   (outcomes (run-card-test! (native-card sql) inputs
+                                             [{:type :equals :name "the person with an order" :format :rows
+                                               :columns (id+name) :rows rows}])))]
+      (doseq [[form sql] {"each table under an alias"
+                          (str "SELECT p.id, p.name FROM (" people " p JOIN " orders " o ON o.user_id = p.id)")
+
+                          "each table under its own name"
+                          (str "SELECT people.id, people.name FROM (" people " JOIN " orders
+                               " ON orders.user_id = people.id) WHERE orders.id > 0")
+
+                          "a parenthesized join inside a JOIN"
+                          (str "SELECT people.id, people.name FROM " people " JOIN ((" orders
+                               ")) ON orders.user_id = people.id")}]
+        (testing form
+          (testing "the query runs on the inputs"
+            (is (= {"the person with an order" :passed}
+                   (run sql [{"id" 1 "name" "abc"}]))))
+          (testing "control: an expectation of another row fails"
+            (is (=? {"the person with an order" {:status :failed}}
+                    (run sql [{"id" 2 "name" "def"}])))))))))
