@@ -162,7 +162,10 @@ const SupportingTextComponent = ({
   return (
     <NodeViewWrapper
       ref={viewportRef}
-      className={cx(S.wrapper, { [S.selected]: selected })}
+      className={cx(S.wrapper, {
+        [S.editable]: canWrite,
+        [S.selected]: selected,
+      })}
       data-testid="document-card-supporting-text"
       data-type={SUPPORTING_TEXT_NODE_NAME}
       onDragOver={handleDragOver}
@@ -185,7 +188,7 @@ const SupportingTextComponent = ({
         </>
       )}
       <div className={S.scrollContainer}>
-        {isNodeEmpty(node) && (
+        {canWrite && isNodeEmpty(node) && (
           <div contentEditable={false} className={S.placeholder}>
             {t`Write whatever you'd like to`}
           </div>

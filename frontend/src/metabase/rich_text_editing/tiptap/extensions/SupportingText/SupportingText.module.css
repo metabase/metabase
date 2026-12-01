@@ -8,7 +8,7 @@
     background-color 150ms,
     border-color 150ms;
 
-  &:hover {
+  &.editable:hover {
     background-color: color-mix(
       in srgb,
       var(--mb-color-background_page-primary-inverse) 2%,
