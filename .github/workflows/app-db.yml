@@ -113,7 +113,7 @@ jobs:
             const shards = [
               {
                 name: 'Enterprise Tests',
-                'build-static-viz': false,
+                'build-static-viz': true,
                 'test-args': `:only '"enterprise/backend/test"' :exclude-tags '[${commonExcludes}]'`,
               },
               {
