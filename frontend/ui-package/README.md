@@ -47,12 +47,6 @@ Color names are the ones in Metabase's theme, such as `core-brand` and `text-pri
 <div style={{ color: "var(--mb-color-core-brand)" }} />
 ```
 
-### Tables and segmented controls
-
-`Table` exposes Mantine's semantic table parts and `Table.ScrollContainer`. It uses Metabase's border color and applies the themed row highlight only when you set `highlightOnHover`.
-
-Set `tooltip` on a labeled `SegmentedControl` option to show separate help on hover or keyboard focus. The visible label still names the option.
-
 ### Limits in 0.1.0
 
 - Browser only; no server-side rendering.
