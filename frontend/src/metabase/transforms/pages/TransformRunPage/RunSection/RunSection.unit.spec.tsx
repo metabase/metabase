@@ -5,6 +5,7 @@ import {
   setupListDagRunTransformRunsEndpoint,
   setupListDagTransformsEndpoint,
   setupListTransformJobsEndpoint,
+  setupListTransformRunsEndpoint,
   setupListTransformTagsEndpoint,
   setupListTransformsEndpoint,
   setupRunTransformDagEndpoint,
@@ -314,7 +315,7 @@ describe("RunSection run list link", () => {
     setupListTransformJobsEndpoint([]);
     setupUserMetabotPermissionsEndpoint();
     setupListTransformsEndpoint([MBQL_TRANSFORM, SQL_TRANSFORM]);
-    fetchMock.get("path:/api/transform/run", (call) => {
+    setupListTransformRunsEndpoint((call) => {
       const transformIds = new URL(call.url).searchParams
         .getAll("transform-ids")
         .map(Number);

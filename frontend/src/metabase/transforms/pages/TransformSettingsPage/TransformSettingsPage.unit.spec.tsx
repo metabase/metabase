@@ -2,7 +2,17 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
-import { setupUsersEndpoints } from "__support__/server-mocks";
+import {
+  setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+  setupDatabaseListEndpoint,
+  setupGetDatabaseEndpoint,
+  setupGetTransformEndpoint,
+  setupListDatabaseSchemasEndpoint,
+  setupLogRecentItemEndpoint,
+  setupUpdateTransformEndpoint,
+  setupUsersEndpoints,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -22,6 +32,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCollection,
+  createMockCollectionItemFromCollection,
   createMockDatabase,
   createMockTokenFeatures,
   createMockTransform,
@@ -122,32 +133,22 @@ type SetupOpts = {
 };
 
 function setupCollectionEndpoints() {
-  fetchMock.get(/\/api\/collection\/(\d+|root)(\?.*)?$/, ({ url }) => {
-    const { pathname, searchParams } = new URL(url);
-    if (searchParams.get("namespace") !== "transforms") {
-      return { status: 404, body: "Not found" };
-    }
-    const id = pathname.split("/").pop();
-    if (id === "root") {
-      return ROOT_COLLECTION;
-    }
-    const collection = COLLECTIONS.find((c) => String(c.id) === id);
-    return collection ?? { status: 404, body: "Not found" };
+  setupCollectionByIdEndpoint({
+    collections: [ROOT_COLLECTION, ...COLLECTIONS],
   });
-  fetchMock.get(/\/api\/collection\/(\d+|root)\/items/, ({ url }) => {
-    const { pathname, searchParams } = new URL(url);
-    const id = pathname.split("/")[3];
-    const data =
-      id === "root" && searchParams.get("namespace") === "transforms"
-        ? COLLECTIONS.map((collection) => ({
-            ...collection,
-            model: "collection",
-            here: ["collection"],
-            below: [],
-          }))
-        : [];
-    return { data, total: data.length, models: ["collection"] };
+  setupCollectionItemsEndpoint({
+    collection: ROOT_COLLECTION,
+    collectionItems: COLLECTIONS.map((collection) =>
+      createMockCollectionItemFromCollection({
+        ...collection,
+        here: ["collection"],
+        below: [],
+      }),
+    ),
   });
+  COLLECTIONS.forEach((collection) =>
+    setupCollectionItemsEndpoint({ collection, collectionItems: [] }),
+  );
 }
 
 function setup({
@@ -161,10 +162,8 @@ function setup({
   setupEnterprisePlugins();
   let storedTransform = transform;
 
-  fetchMock.get(`path:/api/transform/${transform.id}`, () => storedTransform, {
-    delay,
-  });
-  fetchMock.put(`path:/api/transform/${transform.id}`, async ({ options }) => {
+  setupGetTransformEndpoint(transform, () => storedTransform, { delay });
+  setupUpdateTransformEndpoint(transform.id, async ({ options }) => {
     if (updateStatus !== 200) {
       return {
         status: updateStatus,
@@ -183,15 +182,12 @@ function setup({
     };
     return storedTransform;
   });
-  fetchMock.get("path:/api/database", {
-    data: [database],
-    total: 1,
-  });
-  fetchMock.get(`path:/api/database/${database.id}`, database);
-  fetchMock.get(`path:/api/database/${database.id}/schemas`, schemas);
+  setupDatabaseListEndpoint([database]);
+  setupGetDatabaseEndpoint(database);
+  setupListDatabaseSchemasEndpoint(database.id, schemas);
   setupCollectionEndpoints();
   setupUsersEndpoints([createMockUser({ id: 1 })]);
-  fetchMock.post("path:/api/activity/recents", 200);
+  setupLogRecentItemEndpoint();
 
   const state = createMockState({
     settings: mockSettings({

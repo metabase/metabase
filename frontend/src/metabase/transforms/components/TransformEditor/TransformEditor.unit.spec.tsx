@@ -3,7 +3,10 @@ import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
-import { setupAdhocQueryMetadataEndpoint } from "__support__/server-mocks/dataset";
+import {
+  setupAdhocQueryEndpoint,
+  setupAdhocQueryMetadataEndpoint,
+} from "__support__/server-mocks/dataset";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -156,7 +159,7 @@ function setupDatasetEndpoint(
   dataset: DatasetFixture,
   matchesQuery: (body: unknown) => boolean,
 ) {
-  fetchMock.post("path:/api/dataset", ({ options }) => {
+  setupAdhocQueryEndpoint(({ options }) => {
     const body = JSON.parse(String(options.body));
     if (!hasPeopleSourceTable(body) || !matchesQuery(body)) {
       return createMockDataset({ data: { cols: [], rows: [] } });

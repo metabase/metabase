@@ -3,8 +3,10 @@ import fetchMock, { type CallLog } from "fetch-mock";
 import type { ReactNode } from "react";
 
 import {
+  setupBulkUpdateTransformJobsActiveEndpoint,
   setupDatabaseListEndpoint,
   setupDeleteTransformJobEndpoint,
+  setupGetTransformJobEndpoint,
   setupListTransformJobTransformsEndpoint,
   setupListTransformJobsEndpoint,
   setupListTransformTagsEndpoint,
@@ -245,7 +247,8 @@ const parseBody = (call: CallLog): unknown =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-const getJobId = (call: CallLog) => Number(call.expressParams?.id);
+const getJobId = (call: CallLog) =>
+  Number(new URL(call.url).pathname.split("/").pop());
 
 /**
  * An in-memory stand-in for the transform job endpoints. Each handler changes
@@ -256,9 +259,8 @@ function setupJobsServer(initialJobs: TransformJob[]) {
   let jobs = [...initialJobs];
   const findJob = (id: TransformJobId) => jobs.find((job) => job.id === id);
 
-  fetchMock.get("path:/api/transform-job", () => jobs);
-  // registered before the `:id` routes so that `active` is not read as an id
-  fetchMock.put("path:/api/transform-job/active", (call) => {
+  setupListTransformJobsEndpoint(() => jobs);
+  setupBulkUpdateTransformJobsActiveEndpoint((call) => {
     const body = parseBody(call);
     if (!isRecord(body) || typeof body.active !== "boolean") {
       return 400;
@@ -267,18 +269,21 @@ function setupJobsServer(initialJobs: TransformJob[]) {
     jobs = jobs.map((job) => ({ ...job, active }));
     return { updated: jobs.length, failed: 0 };
   });
-  fetchMock.get("express:/api/transform-job/:id", (call) => {
-    return findJob(getJobId(call)) ?? 404;
-  });
-  fetchMock.put("express:/api/transform-job/:id", (call) => {
-    const job = findJob(getJobId(call));
-    const body = parseBody(call);
-    if (job == null || !isRecord(body) || typeof body.active !== "boolean") {
-      return 404;
-    }
-    const updatedJob = { ...job, active: body.active };
-    jobs = jobs.map((job) => (job.id === updatedJob.id ? updatedJob : job));
-    return updatedJob;
+  initialJobs.forEach((initialJob) => {
+    setupGetTransformJobEndpoint(
+      initialJob,
+      () => findJob(initialJob.id) ?? 404,
+    );
+    setupUpdateTransformJobEndpoint(initialJob, (call) => {
+      const job = findJob(initialJob.id);
+      const body = parseBody(call);
+      if (job == null || !isRecord(body) || typeof body.active !== "boolean") {
+        return 404;
+      }
+      const updatedJob = { ...job, active: body.active };
+      jobs = jobs.map((job) => (job.id === updatedJob.id ? updatedJob : job));
+      return updatedJob;
+    });
   });
 }
 

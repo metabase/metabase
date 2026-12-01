@@ -6,9 +6,12 @@ import {
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import {
+  setupDeleteTransformJobEndpoint,
   setupGetTransformJobEndpoint,
   setupListTransformJobTransformsEndpoint,
+  setupListTransformJobsEndpoint,
   setupListTransformTagsEndpoint,
+  setupUpdateTransformJobEndpoint,
 } from "__support__/server-mocks/transform";
 import {
   act,
@@ -133,7 +136,8 @@ const parseBody = (call: CallLog): unknown =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-const getJobId = (call: CallLog) => Number(call.expressParams?.id);
+const getJobId = (call: CallLog) =>
+  Number(new URL(call.url).pathname.split("/").pop());
 
 function toJobPatch(body: unknown): Partial<TransformJob> {
   if (!isRecord(body)) {
@@ -167,27 +171,28 @@ function setupJobsServer(initialJobs: TransformJob[]) {
   let jobs = [...initialJobs];
   const findJob = (id: TransformJobId) => jobs.find((job) => job.id === id);
 
-  fetchMock.get("path:/api/transform-job", () => jobs);
-  fetchMock.get("express:/api/transform-job/:id", (call) => {
-    const job = findJob(getJobId(call));
-    return job ?? 404;
-  });
-  fetchMock.put("express:/api/transform-job/:id", (call) => {
-    const job = findJob(getJobId(call));
-    if (job == null) {
-      return 404;
-    }
-    const updatedJob = { ...job, ...toJobPatch(parseBody(call)) };
-    jobs = jobs.map((job) => (job.id === updatedJob.id ? updatedJob : job));
-    return updatedJob;
-  });
-  fetchMock.delete("express:/api/transform-job/:id", (call) => {
-    const job = findJob(getJobId(call));
-    if (job == null) {
-      return 404;
-    }
-    jobs = jobs.filter(({ id }) => id !== job.id);
-    return 204;
+  setupListTransformJobsEndpoint(() => jobs);
+  initialJobs.forEach((initialJob) => {
+    setupGetTransformJobEndpoint(
+      initialJob,
+      () => findJob(initialJob.id) ?? 404,
+    );
+    setupUpdateTransformJobEndpoint(initialJob, (call) => {
+      const job = findJob(initialJob.id);
+      if (job == null) {
+        return 404;
+      }
+      const updatedJob = { ...job, ...toJobPatch(parseBody(call)) };
+      jobs = jobs.map((job) => (job.id === updatedJob.id ? updatedJob : job));
+      return updatedJob;
+    });
+    setupDeleteTransformJobEndpoint(initialJob.id, () => {
+      if (findJob(initialJob.id) == null) {
+        return 404;
+      }
+      jobs = jobs.filter(({ id }) => id !== initialJob.id);
+      return 204;
+    });
   });
 }
 

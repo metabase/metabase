@@ -5,6 +5,7 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionTreeEndpoint,
   setupDatabaseListEndpoint,
+  setupEnableTransformsEndpoint,
   setupListTransformsEndpoint,
   setupPropertiesEndpoints,
   setupStoreEEBillingEndpoint,
@@ -98,15 +99,7 @@ const setup = ({
   const settings = mockSettings(settingsValues);
 
   setupPropertiesEndpoints(settingsValues);
-  // Stands in for the backend: enabling transforms also completes the setup.
-  fetchMock.put("path:/api/setting/transforms-enabled", () => {
-    setupPropertiesEndpoints({
-      ...settingsValues,
-      "transforms-enabled": true,
-      "transforms-setup-complete": true,
-    });
-    return 204;
-  });
+  setupEnableTransformsEndpoint(settingsValues);
 
   if (withTransformListPage) {
     setupCollectionTreeEndpoint([]);

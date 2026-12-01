@@ -3,7 +3,9 @@ import fetchMock, { type CallLog } from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  setupCreateTransformJobEndpoint,
   setupDatabaseListEndpoint,
+  setupGetTransformJobEndpoint,
   setupListTransformJobTransformsEndpoint,
   setupListTransformJobsEndpoint,
   setupListTransformTagsEndpoint,
@@ -61,7 +63,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 function setupJobsServer() {
   let createdJob: TransformJob | undefined;
 
-  fetchMock.post("path:/api/transform-job", (call) => {
+  setupCreateTransformJobEndpoint((call) => {
     const body = parseBody(call);
     if (!isRecord(body) || createdJob != null) {
       return 400;
@@ -77,7 +79,7 @@ function setupJobsServer() {
     });
     return createdJob;
   });
-  fetchMock.get(`path:/api/transform-job/${NEW_JOB_ID}`, () =>
+  setupGetTransformJobEndpoint({ id: NEW_JOB_ID }, () =>
     createdJob != null ? createdJob : 404,
   );
 }

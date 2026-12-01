@@ -286,7 +286,9 @@ function listRuns(searchParams: URLSearchParams): ListTransformRunsResponse {
 
 function setupWithFilters() {
   setupUserMetabotPermissionsEndpoint();
-  fetchMock.get(RUNS_PATH, (call) => listRuns(new URL(call.url).searchParams));
+  setupListTransformRunsEndpoint((call) =>
+    listRuns(new URL(call.url).searchParams),
+  );
   setupListTransformsEndpoint([MBQL_TRANSFORM, SQL_TRANSFORM]);
   setupListTransformTagsEndpoint(ALL_TAGS);
   mockGetBoundingClientRect({ width: 1200, height: 800 });

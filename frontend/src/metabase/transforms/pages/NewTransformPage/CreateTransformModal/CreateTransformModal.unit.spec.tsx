@@ -2,6 +2,15 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
+import {
+  setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+  setupCreateCollectionEndpoint,
+  setupCreateTransformEndpoint,
+  setupGetDatabaseEndpoint,
+  setupListSyncableDatabaseSchemasEndpoint,
+  setupLogRecentItemEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -22,6 +31,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCollection,
+  createMockCollectionItemFromCollection,
   createMockDatabase,
   createMockTokenFeatures,
   createMockTransform,
@@ -66,6 +76,14 @@ const ROOT_COLLECTION = createMockCollection({
   effective_ancestors: [],
 });
 
+function toCollectionItem(collection: Collection) {
+  return createMockCollectionItemFromCollection({
+    ...collection,
+    here: ["collection"],
+    below: [],
+  });
+}
+
 const SOURCE: TransformSource = {
   type: "query",
   // LegacyDatasetQuery is opaque; build the legacy MBQL query by hand
@@ -79,18 +97,16 @@ const SOURCE: TransformSource = {
 type SetupOpts = {
   database?: Database;
   schemas?: string[];
-  delay?: number;
 };
 
 function setup({
   database = POSTGRES_DB,
   schemas = ["Schema A", "Schema B"],
-  delay,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 40 });
   setupEnterprisePlugins();
 
-  const collections: Collection[] = [
+  const childCollections: Collection[] = [
     createMockCollection({
       id: 40,
       name: "Existing",
@@ -101,41 +117,17 @@ function setup({
     }),
   ];
 
-  fetchMock.get(`path:/api/database/${database.id}`, database, { delay });
-  fetchMock.get(`path:/api/database/${database.id}/syncable_schemas`, schemas, {
-    delay,
+  const collections = [ROOT_COLLECTION, ...childCollections];
+  const collectionItems = childCollections.map(toCollectionItem);
+
+  setupGetDatabaseEndpoint(database);
+  setupListSyncableDatabaseSchemasEndpoint(database.id, schemas);
+  setupCollectionByIdEndpoint({ collections });
+  setupCollectionItemsEndpoint({
+    collection: ROOT_COLLECTION,
+    collectionItems,
   });
-  fetchMock.get(/\/api\/collection\/(\d+|root)(\?.*)?$/, ({ url }) => {
-    const { pathname, searchParams } = new URL(url);
-    if (searchParams.get("namespace") !== "transforms") {
-      return { status: 404, body: "Not found" };
-    }
-    const id = pathname.split("/").pop();
-    if (id === "root") {
-      return ROOT_COLLECTION;
-    }
-    return (
-      collections.find((c) => String(c.id) === id) ?? {
-        status: 404,
-        body: "Not found",
-      }
-    );
-  });
-  fetchMock.get(/\/api\/collection\/(\d+|root)\/items/, ({ url }) => {
-    const { pathname, searchParams } = new URL(url);
-    const id = pathname.split("/")[3];
-    const data =
-      id === "root" && searchParams.get("namespace") === "transforms"
-        ? collections.map((collection) => ({
-            ...collection,
-            model: "collection",
-            here: ["collection"],
-            below: [],
-          }))
-        : [];
-    return { data, total: data.length, models: ["collection"] };
-  });
-  fetchMock.post("path:/api/collection", async ({ options }) => {
+  setupCreateCollectionEndpoint(async ({ options }) => {
     const body: CreateCollectionRequest = JSON.parse(String(options.body));
     const collection = createMockCollection({
       id: NEW_COLLECTION_ID,
@@ -146,9 +138,10 @@ function setup({
       effective_ancestors: [],
     });
     collections.push(collection);
+    collectionItems.push(toCollectionItem(collection));
     return collection;
   });
-  fetchMock.post("path:/api/transform", async ({ options }) => {
+  setupCreateTransformEndpoint(async ({ options }) => {
     const body: CreateTransformRequest = JSON.parse(String(options.body));
     return createMockTransform({
       name: body.name,
@@ -158,7 +151,7 @@ function setup({
       collection_id: body.collection_id ?? null,
     });
   });
-  fetchMock.post("path:/api/activity/recents", 200);
+  setupLogRecentItemEndpoint();
 
   const onCreate = jest.fn<void, [Transform]>();
   const onClose = jest.fn();

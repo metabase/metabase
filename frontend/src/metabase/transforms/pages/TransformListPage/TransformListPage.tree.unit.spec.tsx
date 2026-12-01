@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  setupCollectionTreeEndpoint,
   setupDatabaseListEndpoint,
   setupListTransformsEndpoint,
   setupUserMetabotPermissionsEndpoint,
@@ -36,29 +37,14 @@ type SetupOpts = {
   delay?: number;
 };
 
-function setupCollectionsTreeEndpoint(
-  collections: Collection[],
-  delay?: number,
-) {
-  fetchMock.get(
-    "path:/api/collection/tree",
-    ({ url }) => {
-      const params = new URL(url).searchParams;
-      return params.get("namespace") === "transforms" ? collections : [];
-    },
-    { delay },
-  );
-}
-
 async function setup({ collections, transforms, delay }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 40 });
   setupEnterprisePlugins();
-  setupCollectionsTreeEndpoint(collections, delay);
-  if (delay) {
-    fetchMock.get("path:/api/transform", transforms, { delay });
-  } else {
-    setupListTransformsEndpoint(transforms);
-  }
+  setupCollectionTreeEndpoint(collections, {
+    namespace: "transforms",
+    delay,
+  });
+  setupListTransformsEndpoint(transforms, { delay });
   setupDatabaseListEndpoint([
     createMockDatabase({ id: 1, transforms_permissions: "write" }),
   ]);

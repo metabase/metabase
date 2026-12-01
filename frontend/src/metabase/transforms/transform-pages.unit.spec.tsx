@@ -6,12 +6,18 @@ import {
   setupAdhocQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionTreeEndpoint,
+  setupCreateTransformEndpoint,
   setupDatabaseListEndpoint,
+  setupGetDatabaseEndpoint,
+  setupGetPythonLibraryEndpoint,
   setupGetTransformEndpoint,
   setupLibraryEndpoints,
+  setupListDatabaseSchemasEndpoint,
+  setupListSyncableDatabaseSchemasEndpoint,
   setupListTransformTagsEndpoint,
   setupListTransformsEndpoint,
   setupNativeQuerySnippetEndpoints,
+  setupSnippetCollectionsEndpoint,
   setupTableQueryMetadataEndpoint,
   setupUserMetabotPermissionsEndpoint,
   setupUsersEndpoints,
@@ -104,20 +110,16 @@ function setup({
   setupAdhocQueryMetadataEndpoint(
     createMockCardQueryMetadata({ databases: [database, ...extraDatabases] }),
   );
-  extraDatabases.forEach((db) =>
-    fetchMock.get(`path:/api/database/${db.id}`, db),
-  );
+  extraDatabases.forEach(setupGetDatabaseEndpoint);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
-  fetchMock.get(`path:/api/database/${SAMPLE_DB_ID}`, database);
-  fetchMock.get(`path:/api/database/${SAMPLE_DB_ID}/schemas`, [TARGET_SCHEMA]);
+  setupGetDatabaseEndpoint(database);
+  setupListDatabaseSchemasEndpoint(SAMPLE_DB_ID, [TARGET_SCHEMA]);
   setupCollectionTreeEndpoint([]);
   setupTableQueryMetadataEndpoint(createOrdersTable());
   setupNativeQuerySnippetEndpoints();
-  fetchMock.get("path:/api/collection", [], {
-    query: { namespace: "snippets" },
-  });
+  setupSnippetCollectionsEndpoint();
   setupLibraryEndpoints();
   setupCustomVizPluginListEndpoint([]);
   setupListTransformsEndpoint([TRANSFORM]);
@@ -125,7 +127,7 @@ function setup({
   setupListTransformTagsEndpoint([createMockTransformTag({ name: "daily" })]);
   setupUserMetabotPermissionsEndpoint();
   setupUsersEndpoints([]);
-  fetchMock.get("path:/api/ee/transforms-python/library/common.py", {
+  setupGetPythonLibraryEndpoint({
     path: "common.py",
     source: "def shared():\n    return 42\n",
   });
@@ -462,11 +464,11 @@ describe("new transform page (GDGT-2429)", () => {
       source: TRANSFORM.source,
       target: TRANSFORM.target,
     });
-    fetchMock.post("path:/api/transform", () => {
+    setupCreateTransformEndpoint(() => {
       setupGetTransformEndpoint(createdTransform);
       return createdTransform;
     });
-    fetchMock.get(`path:/api/database/${WRITABLE_DB.id}/syncable_schemas`, [
+    setupListSyncableDatabaseSchemasEndpoint(WRITABLE_DB.id, [
       "public",
       TARGET_SCHEMA,
     ]);

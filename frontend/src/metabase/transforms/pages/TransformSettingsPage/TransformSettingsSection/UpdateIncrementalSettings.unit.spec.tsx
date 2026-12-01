@@ -87,10 +87,7 @@ async function setup({
   });
   const queryMetadataResponse = defer<CardQueryMetadata>();
   if (holdQueryMetadata) {
-    fetchMock.post(
-      "path:/api/dataset/query_metadata",
-      () => queryMetadataResponse.promise,
-    );
+    setupAdhocQueryMetadataEndpoint(() => queryMetadataResponse.promise);
   } else {
     setupAdhocQueryMetadataEndpoint(queryMetadata);
   }

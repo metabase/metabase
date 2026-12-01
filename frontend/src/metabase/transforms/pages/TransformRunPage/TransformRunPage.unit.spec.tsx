@@ -4,8 +4,14 @@ import fetchMock, { type CallLog } from "fetch-mock";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupCollectionByIdEndpoint,
+  setupCreateTransformTagEndpoint,
   setupDatabasesEndpoints,
+  setupDeleteTransformTagEndpoint,
+  setupGetTransformEndpoint,
   setupListTransformJobsEndpoint,
+  setupListTransformTagsEndpoint,
+  setupUpdateTransformEndpoint,
+  setupUpdateTransformTagEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -69,7 +75,7 @@ function getRunPageUrl(transformId: TransformId) {
 }
 
 function getId(call: CallLog) {
-  return Number(call.expressParams?.id);
+  return Number(new URL(call.url).pathname.split("/").pop());
 }
 
 function getBody(call: CallLog) {
@@ -93,8 +99,8 @@ function setup({
     collections: [createMockCollection({ id: "root" })],
   });
 
-  fetchMock.get("path:/api/transform-tag", () => server.tags);
-  fetchMock.post("path:/api/transform-tag", (call) => {
+  setupListTransformTagsEndpoint(() => server.tags);
+  setupCreateTransformTagEndpoint((call) => {
     const tag = createMockTransformTag({
       id: NEW_TAG_ID,
       name: getBody(call).name,
@@ -102,45 +108,52 @@ function setup({
     server.tags = [...server.tags, tag];
     return tag;
   });
-  fetchMock.put("express:/api/transform-tag/:id", (call) => {
-    const id = getId(call);
-    const tag = server.tags.find((tag) => tag.id === id);
-    if (tag == null) {
-      return 404;
-    }
-    const updatedTag = { ...tag, ...getBody(call) };
-    server.tags = server.tags.map((tag) => (tag.id === id ? updatedTag : tag));
-    return updatedTag;
+  // NEW_TAG_ID is the id of the tag that the POST creates
+  [...tags, { id: NEW_TAG_ID }].forEach(({ id }) => {
+    setupUpdateTransformTagEndpoint(id, (call) => {
+      const tag = server.tags.find((tag) => tag.id === id);
+      if (tag == null) {
+        return 404;
+      }
+      const updatedTag = { ...tag, ...getBody(call) };
+      server.tags = server.tags.map((tag) =>
+        tag.id === id ? updatedTag : tag,
+      );
+      return updatedTag;
+    });
+    setupDeleteTransformTagEndpoint(id, () => {
+      if (!server.tags.some((tag) => tag.id === id)) {
+        return 404;
+      }
+      server.tags = server.tags.filter((tag) => tag.id !== id);
+      server.transforms = server.transforms.map((transform) => ({
+        ...transform,
+        tag_ids: transform.tag_ids?.filter((tagId) => tagId !== id),
+      }));
+      return 204;
+    });
   });
-  fetchMock.delete("express:/api/transform-tag/:id", (call) => {
-    const id = getId(call);
-    if (!server.tags.some((tag) => tag.id === id)) {
-      return 404;
-    }
-    server.tags = server.tags.filter((tag) => tag.id !== id);
-    server.transforms = server.transforms.map((transform) => ({
-      ...transform,
-      tag_ids: transform.tag_ids?.filter((tagId) => tagId !== id),
-    }));
-    return 204;
-  });
-  fetchMock.get("express:/api/transform/:id", (call) => {
-    const transform = server.transforms.find(({ id }) => id === getId(call));
-    return transform ?? 404;
-  });
-  fetchMock.put("express:/api/transform/:id", (call) => {
-    const id = getId(call);
-    const transform = server.transforms.find(
-      (transform) => transform.id === id,
+  transforms.forEach((initialTransform) => {
+    const { id } = initialTransform;
+    setupGetTransformEndpoint(
+      initialTransform,
+      () =>
+        server.transforms.find((transform) => transform.id === id) ??
+        initialTransform,
     );
-    if (transform == null) {
-      return 404;
-    }
-    const updatedTransform = { ...transform, ...getBody(call) };
-    server.transforms = server.transforms.map((transform) =>
-      transform.id === id ? updatedTransform : transform,
-    );
-    return updatedTransform;
+    setupUpdateTransformEndpoint(id, (call) => {
+      const transform = server.transforms.find(
+        (transform) => transform.id === id,
+      );
+      if (transform == null) {
+        return 404;
+      }
+      const updatedTransform = { ...transform, ...getBody(call) };
+      server.transforms = server.transforms.map((transform) =>
+        transform.id === id ? updatedTransform : transform,
+      );
+      return updatedTransform;
+    });
   });
 
   const state = createMockState({

@@ -6,11 +6,14 @@ import {
   setupAdhocQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
+  setupCreateTransformEndpoint,
   setupDatabasesEndpoints,
   setupLibraryEndpoints,
+  setupListSyncableDatabaseSchemasEndpoint,
   setupNativeQuerySnippetEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
+  setupSnippetCollectionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -143,22 +146,15 @@ function setup({
   const databases = [SAMPLE_DB, WRITABLE_DB];
   mockGetBoundingClientRect();
   // `empty_schema` holds no tables, so only the syncable schemas list it.
-  fetchMock.get(`path:/api/database/${WRITABLE_DB_ID}/syncable_schemas`, [
+  setupListSyncableDatabaseSchemasEndpoint(WRITABLE_DB_ID, [
     "Schema A",
     "empty_schema",
   ]);
   setupDatabasesEndpoints(databases);
-  fetchMock.post(
-    "path:/api/transform",
-    createMockTransform({ id: SAVED_TRANSFORM_ID }),
-  );
+  setupCreateTransformEndpoint(createMockTransform({ id: SAVED_TRANSFORM_ID }));
   setupAdhocQueryMetadataEndpoint(createMockCardQueryMetadata({ databases }));
   setupNativeQuerySnippetEndpoints();
-  fetchMock.get({
-    url: "path:/api/collection",
-    query: { namespace: "snippets" },
-    response: [],
-  });
+  setupSnippetCollectionsEndpoint();
   setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
   setupSearchEndpoints([]);
   setupCollectionByIdEndpoint({ collections: [ROOT] });
