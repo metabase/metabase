@@ -38,6 +38,7 @@
    ::errors/duplicate-input-table      400
    ::errors/unparseable-source         400
    ::errors/ambiguous-comment          400
+   ::errors/unreadable-statement       400
    ::errors/unremapped-reference       400
    ::errors/unreplaceable-reference    400
    ::errors/no-expectations            400
@@ -79,6 +80,7 @@
              ::errors/duplicate-input-table
              ::errors/unparseable-source
              ::errors/ambiguous-comment
+             ::errors/unreadable-statement
              ::errors/unremapped-reference
              ::errors/unreplaceable-reference
              ::errors/no-expectations
@@ -128,6 +130,7 @@
    ::errors/duplicate-input-table      "transform-test.duplicate-input-table"
    ::errors/unparseable-source         "transform-test.unparseable-source"
    ::errors/ambiguous-comment          "transform-test.ambiguous-comment"
+   ::errors/unreadable-statement       "transform-test.unreadable-statement"
    ::errors/unremapped-reference       "transform-test.unremapped-reference"
    ::errors/unreplaceable-reference    "transform-test.unreplaceable-reference"
    ::errors/no-expectations            "transform-test.no-expectations"
