@@ -281,6 +281,7 @@ function SettingsFormBody({
       ) : (
         <FormSwitch name="autoImport" label={t`Pull changes automatically`} />
       )}
+      {branchProtectionField}
     </>
   );
 
@@ -305,7 +306,6 @@ function SettingsFormBody({
       <Form>
         <Stack gap="lg">
           {connectionFields}
-          {branchProtectionField}
           {advancedFields}
           {footer}
         </Stack>
@@ -349,13 +349,6 @@ function SettingsFormBody({
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
           {connectionFields}
-        </SettingsSection>
-        <SettingsSection
-          title={t`Branch protection`}
-          titleProps={SETTINGS_CARD_TITLE_PROPS}
-          stackProps={SETTINGS_CARD_STACK_PROPS}
-        >
-          {branchProtectionField}
         </SettingsSection>
         {/* PROTOTYPE: only when the instance still has Official collections. */}
         <OfficialCollectionsMigration />
