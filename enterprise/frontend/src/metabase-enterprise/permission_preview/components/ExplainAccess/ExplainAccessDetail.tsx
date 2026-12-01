@@ -192,6 +192,9 @@ function TableResult({
     if (limits.length > 0) {
       return limits;
     }
+    if (permission === "create-queries") {
+      return [getExploreSentence(who, tableName, value, getSourceText(groups))];
+    }
     const permissionName = getPermissionName(permission);
     const valueLabel = PERMISSION_STATUSES[permission](value).label;
     const source = !isSameForAll(groups) && getSourceText(groups);
@@ -207,6 +210,26 @@ function TableResult({
       {[...new Set(getSentences())].join(" ")}
     </ResultCard>
   );
+}
+
+function getExploreSentence(
+  who: string,
+  tableName: string,
+  value: string,
+  source: string | null,
+) {
+  switch (value) {
+    case "query-builder-and-native":
+      return source
+        ? t`${who} can explore ${tableName} with the query builder and native queries, ${source}.`
+        : t`${who} can explore ${tableName} with the query builder and native queries.`;
+    case "query-builder":
+      return source
+        ? t`${who} can explore ${tableName} with the query builder, but not with native queries, ${source}.`
+        : t`${who} can explore ${tableName} with the query builder, but not with native queries.`;
+    default:
+      return t`${who} can't explore ${tableName}.`;
+  }
 }
 
 type TableGroupsProps = Pick<
