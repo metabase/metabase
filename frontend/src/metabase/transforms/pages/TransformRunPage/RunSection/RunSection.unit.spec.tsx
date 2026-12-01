@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupListDagRunTransformRunsEndpoint,
   setupListDagTransformsEndpoint,
@@ -8,6 +9,7 @@ import {
   setupListTransformTagsEndpoint,
   setupRunTransformDagEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
@@ -20,6 +22,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockRemoteSyncWorktree,
+  createMockTokenFeatures,
   createMockTransform,
   createMockTransformJob,
   createMockTransformRun,
@@ -47,6 +50,7 @@ type SetupOpts = {
   dagMembers?: TransformRunForJobRun[];
   jobs?: TransformJob[];
   noTitle?: boolean;
+  withRemoteSyncPlugin?: boolean;
 };
 
 function setup({
@@ -56,7 +60,20 @@ function setup({
   dagMembers = DEFAULT_DAG_MEMBERS,
   jobs = [],
   noTitle,
+  withRemoteSyncPlugin = false,
 }: SetupOpts = {}) {
+  const state = createMockState({
+    currentUser,
+    settings: mockSettings({
+      "token-features": createMockTokenFeatures({
+        remote_sync: withRemoteSyncPlugin,
+      }),
+    }),
+  });
+  if (withRemoteSyncPlugin) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+  }
+
   const testTransform =
     transform ?? createMockTransform({ id: TRANSFORM_ID, last_run: null });
 
@@ -75,7 +92,7 @@ function setup({
       <RunSection transform={testTransform} noTitle={noTitle} />
       <UndoListing />
     </>,
-    { storeInitialState: createMockState({ currentUser }) },
+    { storeInitialState: state },
   );
 }
 
@@ -105,6 +122,7 @@ describe("RunSection run button", () => {
   it("explains that transforms can't be run in worktree", async () => {
     setup({
       currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      withRemoteSyncPlugin: true,
       transform: createMockTransform({
         id: TRANSFORM_ID,
         last_run: null,

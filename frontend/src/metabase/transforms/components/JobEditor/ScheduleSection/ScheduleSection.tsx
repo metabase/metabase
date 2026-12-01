@@ -19,13 +19,16 @@ import { isScheduleCronValue } from "metabase/common/components/Schedule/domain"
 import type { ScheduleChangeEvent } from "metabase/common/components/Schedule/types";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { getUser } from "metabase/current-user";
+import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { Box, Divider, Group, Tooltip } from "metabase/ui";
 import { getScheduleExplanation } from "metabase/utils/cron";
 import { isResourceNotFoundError } from "metabase/utils/errors";
-import type { ScheduleDisplayType } from "metabase-types/api";
+import type {
+  RemoteSyncWorktree,
+  ScheduleDisplayType,
+} from "metabase-types/api";
 
 import { trackTransformJobTriggerManualRun } from "../../../analytics";
 import { RunButton } from "../../RunButton";
@@ -150,14 +153,11 @@ function RunButtonSection({ job }: RunButtonSectionProps) {
     isCancelModalOpen,
     { open: openCancelModal, close: closeCancelModal },
   ] = useDisclosure(false);
-  const isInWorktree = useSelector((state) => getUser(state)?.worktree != null);
+  const worktree = useSelector(PLUGIN_REMOTE_SYNC.getCurrentWorktree);
   const isSaved = job.id != null;
   const isRunDisabled = !isSaved || job.can_execute === false;
   const disabledReason = isRunDisabled
-    ? getRunDisabledReason({
-        isInWorktree,
-        hasTags: job.tag_ids != null && job.tag_ids.length > 0,
-      })
+    ? getRunDisabledReason({ job, worktree })
     : undefined;
 
   const handleRun = async () => {
@@ -216,18 +216,15 @@ function RunButtonSection({ job }: RunButtonSectionProps) {
 }
 
 type RunDisabledReasonOpts = {
-  isInWorktree: boolean;
-  hasTags: boolean;
+  job: TransformJobInfo;
+  worktree: RemoteSyncWorktree | null;
 };
 
-function getRunDisabledReason({
-  isInWorktree,
-  hasTags,
-}: RunDisabledReasonOpts) {
-  if (isInWorktree) {
+function getRunDisabledReason({ job, worktree }: RunDisabledReasonOpts) {
+  if (worktree != null) {
     return t`Transform jobs can't be run in a worktree`;
   }
-  if (!hasTags) {
+  if (job.tag_ids == null || job.tag_ids.length === 0) {
     return t`This job doesn't have tags to run.`;
   }
 }
