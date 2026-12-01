@@ -13,6 +13,7 @@
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.json-schema :as mu.json-schema]))
 
@@ -556,9 +557,9 @@
       (is (= []
              (for [tool                  (@#'registry/manifest)
                    :let                  [{:keys [properties required]} (::registry/standard-input-schema tool)
-                                          required?                     (set (map name required))]
+                                          required?                     (set (map u/qualified-name required))]
                    [arg-name arg-schema] properties
-                   :when                 (and (not (required? (name arg-name))) (null? arg-schema))]
+                   :when                 (and (not (required? (u/qualified-name arg-name))) (null? arg-schema))]
                [(:name tool) arg-name]))))))
 
 ;; not ^:parallel: flushes the shared manifest cache
