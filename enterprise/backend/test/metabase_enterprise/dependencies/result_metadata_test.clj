@@ -815,10 +815,11 @@
     (try
       (run-jobs!)
       (apply reprocess! ids)
-      (let [updated (atom 0)
-            counted (do-with-inference infer
-                                       #(mt/with-dynamic-fn-redefs [queries.card/update-cards! (fn [updates & _] (swap! updated + (count updates)) nil)]
-                                          (events.tu/real-statement-count! rederive!)))]
+      (let [updated       (atom 0)
+            count-updates (fn [updates & _] (swap! updated + (count updates)) nil)
+            counted       (do-with-inference infer
+                                             #(mt/with-dynamic-fn-redefs [queries.card/update-cards! count-updates]
+                                                (events.tu/real-statement-count! rederive!)))]
         {:count counted :updated @updated})
       (finally
         (t2/delete! :model/Card :id [:in ids])))))
@@ -841,8 +842,10 @@
         (rederive-statement-count! 2 infer)
         ;; fewer than one per extra card rather than none, since a write from an earlier test can land during the
         ;; batch; one cache per card runs about 5
-        (is (> 30 (- (:count (rederive-statement-count! 40 infer))
-                     (:count (rederive-statement-count! 10 infer)))))))))
+        (let [large (rederive-statement-count! 40 infer)
+              small (rederive-statement-count! 10 infer)]
+          (is (> 30 (- (:count large) (:count small))))
+          (is (= [10 40] [(:updated small) (:updated large)])))))))
 
 (deftest unreadable-card-fails-alone-in-batch-test
   (testing "a card the job can't read counts one failure, and the rest of its batch is re-derived"
