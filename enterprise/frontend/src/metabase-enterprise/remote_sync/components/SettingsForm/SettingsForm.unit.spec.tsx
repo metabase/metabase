@@ -13,6 +13,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
   RemoteSyncTaskId,
@@ -28,6 +29,7 @@ import {
   createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockSettingDefinition,
   createMockSettings,
+  createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -97,6 +99,13 @@ type SetupOpts = {
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
 };
 
+// The app subscribes to the session properties at its root, so they refetch
+// once a mutation invalidates them.
+function SessionPropertiesSubscription() {
+  useGetSettingsQuery();
+  return null;
+}
+
 function setup({
   isEnabled = false,
   url = "",
@@ -114,8 +123,9 @@ function setup({
     "remote-sync-branch": isEnabled ? "main" : null,
   });
   const onSaved = jest.fn<void, []>();
+  let serverSettings = settings;
 
-  setupPropertiesEndpoints(settings);
+  setupPropertiesEndpoints(() => serverSettings);
   setupSettingsEndpoints(
     (
       [
@@ -138,13 +148,23 @@ function setup({
       collectionItems: collections,
     });
   }
-  setupRemoteSyncEndpoints({ settingsTaskId });
+  setupRemoteSyncEndpoints();
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
+  } else {
+    setupRemoteSyncSettingsEndpoint(() => {
+      serverSettings = { ...serverSettings, "remote-sync-enabled": true };
+      return createMockUpdateRemoteSyncSettingsResponse(
+        settingsTaskId != null ? { task_id: settingsTaskId } : {},
+      );
+    });
   }
 
   renderWithProviders(
-    <SettingsForm triggeredFrom="admin-settings" onSaved={onSaved} />,
+    <>
+      <SessionPropertiesSubscription />
+      <SettingsForm triggeredFrom="admin-settings" onSaved={onSaved} />
+    </>,
     {
       withRouter: true,
       withUndos: true,
@@ -187,6 +207,9 @@ describe("SettingsForm", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(
       await screen.findByText("Remote sync settings saved"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Save changes" }),
     ).toBeInTheDocument();
     expect(await getSettingsRequestBody()).toEqual({
       "remote-sync-url": "https://github.com/acme/metabase.git",

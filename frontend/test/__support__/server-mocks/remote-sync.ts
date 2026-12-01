@@ -87,8 +87,11 @@ export function setupRemoteSyncStashEndpoint() {
   );
 }
 
+/** Pass a function to change server state when the settings are saved. */
 export function setupRemoteSyncSettingsEndpoint(
-  response: UpdateRemoteSyncSettingsResponse = createMockUpdateRemoteSyncSettingsResponse(),
+  response:
+    | UpdateRemoteSyncSettingsResponse
+    | (() => UpdateRemoteSyncSettingsResponse) = createMockUpdateRemoteSyncSettingsResponse(),
 ) {
   fetchMock.removeRoute(REMOTE_SYNC_SETTINGS_ROUTE);
   fetchMock.put("path:/api/ee/remote-sync/settings", response, {
