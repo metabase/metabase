@@ -598,6 +598,13 @@
         (maybe-adjust-open-range (date-str->unit-fn ((some-fn :start :end) range-raw)))
         format-date-range)))
 
+(mu/defn date-string-for-type :- :string
+  "Returns `date-string` without its times when `column-type` is date-only, since such a column cannot be bucketed by time."
+  [date-string :- :string
+   column-type :- [:maybe :keyword]]
+  (cond-> date-string
+    (isa? column-type :type/Date) (str/replace #"T[0-9:]+" "")))
+
 (mu/defn date-string->filter :- ::lib.schema.expression/boolean
   "Takes a string description of a *date* (not datetime) range such as 'lastmonth' or '2016-07-15~2016-08-6', or
   an absolute date *or datetime* string, and returns a corresponding MBQL filter clause for a given field reference."
