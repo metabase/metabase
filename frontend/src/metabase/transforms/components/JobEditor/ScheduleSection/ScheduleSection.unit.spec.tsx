@@ -83,6 +83,19 @@ describe("ScheduleSection", () => {
     ).toBeInTheDocument();
   });
 
+  it("should not allow to run a job in a worktree", async () => {
+    setup({ job: createMockTransformJob({ can_execute: false }) });
+
+    const runButton = screen.getByRole("button", { name: "Run now" });
+    expect(runButton).toBeDisabled();
+    await userEvent.hover(runButton);
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Transform jobs can't be run in a worktree",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("should allow cancelling a running job", async () => {
     const job = createMockTransformJob({
       id: 3,

@@ -28,6 +28,7 @@ import {
   Menu,
   Stack,
   Text,
+  Tooltip,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { isResourceNotFoundError } from "metabase/utils/errors";
@@ -220,7 +221,8 @@ function RunButtonSection({
   ] = useDisclosure(false);
   const [dagDirection, setDagDirection] =
     useState<TransformDagDirection | null>(null);
-  const isRunDisabled = permissionsReadOnly || transform.can_execute === false;
+  const canExecute = transform.can_execute !== false;
+  const isRunDisabled = permissionsReadOnly || !canExecute;
 
   const handleRun = async () => {
     trackTransformTriggerManualRun({ transformId: transform.id });
@@ -263,26 +265,31 @@ function RunButtonSection({
 
   return (
     <>
-      <RunButton
-        id={transform.id}
-        run={transform.last_run}
-        allowCancellation
-        onRun={handleRun}
-        onCancel={openConfirmModal}
-        isDisabled={isRunDisabled}
-        menuItems={
-          isRunDisabled ? undefined : (
-            <>
-              <Menu.Item onClick={() => setDagDirection("upstream")}>
-                {t`Run this and all upstream transforms`}
-              </Menu.Item>
-              <Menu.Item onClick={() => setDagDirection("downstream")}>
-                {t`Run this and all downstream transforms`}
-              </Menu.Item>
-            </>
-          )
-        }
-      />
+      <Tooltip
+        label={t`Transforms can't be run in a worktree`}
+        disabled={canExecute}
+      >
+        <RunButton
+          id={transform.id}
+          run={transform.last_run}
+          allowCancellation
+          onRun={handleRun}
+          onCancel={openConfirmModal}
+          isDisabled={isRunDisabled}
+          menuItems={
+            isRunDisabled ? undefined : (
+              <>
+                <Menu.Item onClick={() => setDagDirection("upstream")}>
+                  {t`Run this and all upstream transforms`}
+                </Menu.Item>
+                <Menu.Item onClick={() => setDagDirection("downstream")}>
+                  {t`Run this and all downstream transforms`}
+                </Menu.Item>
+              </>
+            )
+          }
+        />
+      </Tooltip>
       <RunDagConfirmModal
         transformId={transform.id}
         direction={dagDirection}

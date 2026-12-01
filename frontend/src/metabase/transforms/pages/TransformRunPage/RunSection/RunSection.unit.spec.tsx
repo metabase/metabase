@@ -92,6 +92,24 @@ describe("RunSection run button", () => {
     expect(screen.getByTestId("run-button")).toBeDisabled();
     expect(screen.queryByTestId("run-options-button")).not.toBeInTheDocument();
   });
+
+  it("explains that transforms can't be run in a worktree", async () => {
+    setup({
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: false,
+      }),
+    });
+
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Transforms can't be run in a worktree",
+      }),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("RunSection DAG run flow", () => {

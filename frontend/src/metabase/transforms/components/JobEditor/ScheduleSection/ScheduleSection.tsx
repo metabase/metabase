@@ -162,10 +162,14 @@ function RunButtonSection({
   ] = useDisclosure(false);
   const isSaved = job.id != null;
   const hasTags = job.tag_ids?.length !== 0;
+  const canExecute = job.can_execute !== false;
 
   const tooltipLabel = (() => {
     if (isCheckingPermissions) {
       return t`Checking permissions…`;
+    }
+    if (!canExecute) {
+      return t`Transform jobs can't be run in a worktree`;
     }
     if (!hasTags) {
       return t`This job doesn't have tags to run.`;
@@ -208,7 +212,7 @@ function RunButtonSection({
         <RunButton
           id={job.id}
           run={job.last_run}
-          isDisabled={!isSaved || !hasTags || readOnly}
+          isDisabled={!isSaved || !hasTags || readOnly || !canExecute}
           isLoading={isCheckingPermissions}
           allowCancellation
           onRun={handleRun}
