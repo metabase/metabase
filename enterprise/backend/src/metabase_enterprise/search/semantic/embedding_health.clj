@@ -48,10 +48,22 @@
         (request-circuit-recovery!)
         "embedder circuit open (probe reachable; breaker still guarding calls)"))))
 
-(def ^:private recovery-delay-ms 30000)
+(def ^:private base-recovery-delay-ms
+  "Delay before the first recovery trial, matching the breaker's open delay so the trial finds it half-open."
+  30000)
 
-(def ^:private recovery-cooldown-ns
-  (* recovery-delay-ms 1000000))
+(def ^:private max-recovery-delay-ms
+  "Longest delay between recovery trials."
+  (* 30 60 1000))
+
+(defn- recovery-delay-ms
+  "Delay before the next recovery trial: the base delay, doubled for each consecutive failed recovery, up to the
+  maximum.
+  Some failures never clear on their own, such as an instance token that lacks the feature the embedding service
+  requires, so retrying at a fixed rate would probe the service every 30 seconds indefinitely."
+  [failures]
+  (min max-recovery-delay-ms
+       (* base-recovery-delay-ms (bit-shift-left 1 (min failures 16)))))
 
 (defonce ^:private ^ScheduledExecutorService recovery-scheduler
   (Executors/newSingleThreadScheduledExecutor
@@ -60,17 +72,27 @@
        (doto (Thread. runnable "embedding-circuit-recovery")
          (.setDaemon true))))))
 
-(defonce ^:private recovery-state
-  (atom {:running? false, :last-start-ns nil}))
+(defonce ^{:private true
+           :doc "Recovery bookkeeping. A claim holds `:running?` from scheduling until the trial finishes, so other
+  requests can't add trials meanwhile. `:delay-ms` is the claimed trial's delay, which is also the cooldown before
+  the next claim, and `:failures` counts consecutive failed recoveries since the breaker last closed."}
+  recovery-state
+  (atom {:running? false, :last-start-ns nil, :delay-ms base-recovery-delay-ms, :failures 0}))
 
-(defn- claim-recovery! [now-ns]
+(defn- claim-recovery!
+  "Claim the next recovery trial, returning its delay in milliseconds, or nil when a trial is pending or the
+  cooldown since the last one hasn't passed."
+  [now-ns]
   (loop []
-    (let [{:keys [running? last-start-ns] :as state} @recovery-state]
+    (let [{:keys [running? last-start-ns delay-ms failures] :as state} @recovery-state]
       (cond
-        running? false
-        (and last-start-ns (< (- now-ns last-start-ns) recovery-cooldown-ns)) false
-        (compare-and-set! recovery-state state {:running? true, :last-start-ns now-ns}) true
-        :else (recur)))))
+        running? nil
+        (and last-start-ns (< (- now-ns last-start-ns) (* delay-ms 1000000))) nil
+        :else (let [next-delay-ms (recovery-delay-ms failures)]
+                (if (compare-and-set! recovery-state state
+                                      (assoc state :running? true, :last-start-ns now-ns, :delay-ms next-delay-ms))
+                  next-delay-ms
+                  (recur)))))))
 
 (defn- run-recovery-probe! []
   (embedding/get-embedding (embedding/get-configured-model)
@@ -92,19 +114,21 @@
       (swap! recovery-state assoc :running? false)))
   ;; A still-untrusted breaker needs another delayed trial even when no user traffic or health consumer runs.
   (when (embedding/embedder-circuit-untrusted?)
+    (swap! recovery-state update :failures inc)
     (request-circuit-recovery!)))
 
-(defn- schedule-recovery! [f]
-  (.schedule recovery-scheduler ^Runnable f (long recovery-delay-ms) TimeUnit/MILLISECONDS))
+(defn- schedule-recovery! [f delay-ms]
+  (.schedule recovery-scheduler ^Runnable f (long delay-ms) TimeUnit/MILLISECONDS))
 
 (defn request-circuit-recovery!
-  "Schedule a throttled breaker-controlled probe for the configured semantic-search embedder after the breaker's
-  open delay. Semantic search and library retrieval share this embedder. Returns promptly."
+  "Schedule a throttled breaker-controlled probe for the configured semantic-search embedder, after the breaker's
+  open delay at first and backing off while recoveries keep failing. Semantic search and library retrieval share
+  this embedder. Returns promptly."
   []
-  (when (and (embedding/embedder-circuit-untrusted?)
-             (claim-recovery! (System/nanoTime)))
+  (when-let [delay-ms (and (embedding/embedder-circuit-untrusted?)
+                           (claim-recovery! (System/nanoTime)))]
     (try
-      (schedule-recovery! recover-circuit!)
+      (schedule-recovery! recover-circuit! delay-ms)
       (catch Exception e
         (swap! recovery-state assoc :running? false)
         (log/errorf "Failed to schedule embedding service circuit recovery: %s" (ex-message e)))))
@@ -114,10 +138,15 @@
   (when (= :closed state)
     (memoize/memo-clear! embedding-service-reachable?*)))
 
+(defn- reset-recovery-backoff-on-close! [state]
+  (when (= :closed state)
+    (swap! recovery-state assoc :failures 0)))
+
 (defn- request-recovery-on-open! [state]
   (when (= :open state)
     (request-circuit-recovery!)))
 
 ;; Register the shared cache hook before either consumer registers its health-row hook.
 (swap! embedding/embedder-circuit-state-change-hooks conj #'clear-probe-cache-on-recovery!)
+(swap! embedding/embedder-circuit-state-change-hooks conj #'reset-recovery-backoff-on-close!)
 (swap! embedding/embedder-circuit-state-change-hooks conj #'request-recovery-on-open!)
