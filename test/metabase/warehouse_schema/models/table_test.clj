@@ -685,6 +685,20 @@
           (is (contains? hydrated :can_query))
           (is (boolean? (:can_query hydrated))))))))
 
+(deftest hidden-table-serdes-import-over-unhidden-table-test
+  (testing "Importing export of hidden table after table was un-hidden hides it again (#77628)"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                   :model/Table {table-id :id} {:db_id db-id}]
+      (t2/update! :model/Table :id table-id {:visibility_type :hidden})
+      (let [extracted (serdes/extract-one "Table" {} (t2/select-one :model/Table :id table-id))]
+        (t2/update! :model/Table :id table-id {:visibility_type nil})
+        (serdes/load-one! extracted (t2/select-one :model/Table :id table-id))
+        (is (= {:visibility_type :hidden :data_layer :hidden}
+               (t2/select-one [:model/Table :visibility_type :data_layer] :id table-id))))
+      (testing "update of both fields outside import is still rejected"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Cannot update both visibility_type and data_layer"
+                              (t2/update! :model/Table :id table-id {:visibility_type nil :data_layer :final})))))))
+
 (deftest serdes-descendants-includes-fields-and-segments-test
   (testing "Table descendants includes Fields and Segments"
     (mt/with-temp [:model/Database {db-id :id}      {:name "Test DB"}
