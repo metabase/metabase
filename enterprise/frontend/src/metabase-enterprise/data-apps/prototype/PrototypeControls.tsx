@@ -1,3 +1,4 @@
+/* eslint-disable i18next/no-literal-string -- PROTOTYPE: reviewer-only controls, removed before this ships. */
 import { Icon, Popover, SegmentedControl, Stack, Text } from "metabase/ui";
 
 import "./picker.module.css";

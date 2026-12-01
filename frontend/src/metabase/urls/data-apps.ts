@@ -21,6 +21,11 @@ export function dataApp(slug: string) {
   return `${DATA_APP_ROOT_URL}/${encodeURIComponent(slug)}`;
 }
 
+/** The guide to building a first data app, in the main app. */
+export function dataAppsGuide() {
+  return "/data-apps";
+}
+
 export function dataStudioDataApps() {
   return `/data-studio/${DATA_APP_URL_SEGMENT}`;
 }

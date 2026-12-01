@@ -3,8 +3,6 @@ import { useLocalStorage } from "@mantine/hooks";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 
-export const DATA_APPS_GUIDE_URL = "/data-apps";
-
 // PROTOTYPE: how many data apps the prototype pretends the instance has.
 export const DATA_APP_SIMULATIONS = [
   { id: "real", label: "Real" },

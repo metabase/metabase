@@ -7,9 +7,6 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
-import { SimpleGuideCard } from "metabase/prototypes/data-apps-discoverability/guide/SimpleGuideCard";
-import { getSimulatedDataApps } from "metabase/prototypes/data-apps-discoverability/simulated-data-apps";
-import { useSimulatedDataApps } from "metabase/prototypes/data-apps-discoverability/prototype-state";
 import { useNavigate } from "metabase/router";
 import {
   Card,
@@ -27,6 +24,9 @@ import * as Urls from "metabase/urls";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
 import type { DataApp } from "metabase-types/api";
 
+import { DataAppGuideCard } from "../../../guide/DataAppGuideCard";
+import { useSimulatedDataApps } from "../../../prototype/prototype-state";
+import { getSimulatedDataApps } from "../../../prototype/simulated-data-apps";
 import { getDataAppStatusLabel } from "../../../utils";
 import { DataAppMoreMenu } from "../../components/DataAppMoreMenu";
 
@@ -118,8 +118,7 @@ export function DataAppListPage() {
         }
       />
       {isEmpty ? (
-        // PROTOTYPE: the guide stands in for the empty state.
-        <SimpleGuideCard />
+        <DataAppGuideCard />
       ) : (
         <Stack style={{ overflow: "hidden" }}>
           {!isLoading && <DataAppBuildGuide />}

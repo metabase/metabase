@@ -27,6 +27,7 @@ import CS from "metabase/css/core/index.css";
 import { EmbedSetupModals } from "metabase/embedding/embedding-iframe-sdk-setup/components/EmbedSetupModals";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { APP_BAR_HEIGHT } from "metabase/nav/constants";
+import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setErrorPage } from "metabase/redux/app";
 import type { AppErrorDescriptor } from "metabase/redux/store";
@@ -45,7 +46,6 @@ import { trackPageView } from "./analytics";
 import { Metabot } from "./metabot/components/Metabot";
 import { NewModals } from "./new/components/NewModals/NewModals";
 import { Palette } from "./palette/components/Palette";
-import { PrototypeControls } from "./prototypes/data-apps-discoverability/PrototypeControls";
 
 const getErrorComponent = ({
   status,
@@ -164,7 +164,7 @@ export function App() {
             </Flex>
           </Flex>
           <Palette />
-          <PrototypeControls />
+          <PLUGIN_DATA_APPS.PrototypeControls />
         </AppKBarProvider>
       </ScrollToTop>
     </ErrorBoundary>

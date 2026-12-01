@@ -42,7 +42,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :global(.proto-picker)[data-ready] :global(.proto-picker-highlight) { transition: none; }
+  :global(.proto-picker)[data-ready] :global(.proto-picker-highlight) {
+    transition: none;
+  }
 }
 
 :global(.proto-picker-item) {
