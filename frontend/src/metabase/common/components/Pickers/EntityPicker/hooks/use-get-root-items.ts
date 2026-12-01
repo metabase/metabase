@@ -86,6 +86,7 @@ export const useRootItems = () => {
     personalCollection
       ? {
           id: personalCollection.id,
+          models: getValidCollectionItemModels(models),
           limit: 0, // we only want total number of items
         }
       : skipToken,
