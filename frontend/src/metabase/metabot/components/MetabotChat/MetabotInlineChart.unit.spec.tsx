@@ -146,6 +146,29 @@ describe("MetabotInlineChart", () => {
     );
   });
 
+  it("marks the run of a chart that mounts again as a rerun", async () => {
+    const { unmount } = setup({}, {}, { messageId: "msg-remount" });
+    expect(await screen.findByTestId("visualization")).toBeInTheDocument();
+    expect(getDatasetRequestHeaders().get("X-Metabase-Metabot-Rerun")).toBe(
+      "false",
+    );
+    unmount();
+    fetchMock.clearHistory();
+
+    renderWithProviders(
+      <MetabotInlineChart
+        value={value}
+        conversationId="convo-1"
+        messageId="msg-remount"
+        size="md"
+      />,
+    );
+    expect(await screen.findByTestId("visualization")).toBeInTheDocument();
+    expect(getDatasetRequestHeaders().get("X-Metabase-Metabot-Rerun")).toBe(
+      "true",
+    );
+  });
+
   it("waits for Run query to be clicked before running in readonly mode", async () => {
     setup({}, {}, { readonly: true });
     expect(fetchMock.callHistory.called("path:/api/dataset")).toBe(false);

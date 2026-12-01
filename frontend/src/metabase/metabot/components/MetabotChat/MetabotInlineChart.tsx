@@ -1,6 +1,6 @@
 import { useClipboard, useDisclosure } from "@mantine/hooks";
 import cx from "classnames";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 import { noop } from "underscore";
@@ -39,6 +39,13 @@ import { useSaveMetabotEntityMutation } from "../../api";
 import { useSavedChartCardId } from "../../hooks";
 
 import S from "./MetabotInlineChart.module.css";
+
+/**
+ * The charts whose query ran since the page loaded. A chart that mounts again,
+ * as after the Metabot sidebar closes and opens, runs its query again; that
+ * run is a rerun.
+ */
+const CHART_RUN_KEYS = new Set<string>();
 
 /**
  * Renders a Metabot-generated `card` entity as a live, read-only chart inline in
@@ -109,11 +116,17 @@ export function MetabotInlineChart({
   const shouldRunQuery = !readonly || isRunRequested;
   // Fixed at mount: a later change of the message's state must not start
   // another run of the query.
+  const chartRunKey = `${conversationId}:${messageId ?? ""}:${chartId}`;
   const [metabotRun] = useState<MetabotChartRun>(() => ({
     conversation_id: conversationId,
     message_id: messageId,
-    rerun: isRerun,
+    rerun: isRerun || CHART_RUN_KEYS.has(chartRunKey),
   }));
+  useEffect(() => {
+    if (shouldRunQuery) {
+      CHART_RUN_KEYS.add(chartRunKey);
+    }
+  }, [shouldRunQuery, chartRunKey]);
   const { data: dataset, error } = useGetAdhocQueryQuery(
     shouldRunQuery ? { ...datasetQuery, metabot_run: metabotRun } : skipToken,
   );
