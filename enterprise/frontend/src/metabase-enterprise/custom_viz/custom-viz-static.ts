@@ -9,22 +9,19 @@ import {
   PLUGIN_CUSTOM_VIZ,
 } from "metabase/plugins/oss/custom-viz";
 import MetabaseSettings from "metabase/utils/settings";
-import { formatValue as internalFormatValue } from "metabase/value-formatting";
-import {
-  getCustomVizSettingKeyPrefix,
-  registerVisualization,
-  visualizations,
-} from "metabase/viz-core";
+import { getCustomVizSettingKeyPrefix } from "metabase/viz-core";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 import type {
-  ColumnSettings,
   CustomVizDisplayType,
   CustomVizPluginId,
   CustomVizPluginRuntime,
 } from "metabase-types/api";
 
-import { customVizColumnTypes } from "./custom-viz-column-types";
-import { applyDefaultVisualizationProps } from "./custom-viz-common";
+import {
+  applyDefaultVisualizationProps,
+  registerOrReplaceVisualization,
+} from "./custom-viz-common";
+import { ensureVizApi } from "./custom-viz-globals";
 import { brandSettingDefinition } from "./custom-viz-settings";
 import { toPluginSeries, toPluginSettings } from "./plugin-view";
 
@@ -34,12 +31,6 @@ export const customVizRegistry: Map<
   CustomVizDisplayType,
   CustomVizStaticDefinition
 > = new Map();
-
-// Mirrors custom-viz-utils' formatValue without importing that module.
-function formatValue(value: unknown, options?: ColumnSettings): string {
-  const result = internalFormatValue(value, { ...options, jsx: false });
-  return String(result ?? "");
-}
 
 /**
  * The GraalJS context only receives the plugin's identifier and id. The
@@ -83,10 +74,7 @@ export function registerCustomVizPlugin(
   identifier: string,
   pluginId: CustomVizPluginId,
 ) {
-  window.__METABASE_VIZ_API__ = {
-    columnTypes: customVizColumnTypes,
-    formatValue,
-  };
+  ensureVizApi();
 
   const locale = MetabaseSettings.get("site-locale") ?? "en";
   const vizDef = factory({
@@ -113,14 +101,7 @@ export function registerCustomVizPlugin(
     prefix,
     plugin: toStaticPluginRuntime(identifier, pluginId),
   });
-
-  // Use registerVisualization for first load; overwrite directly for updates
-  // (registerVisualization throws on duplicate identifiers).
-  if (visualizations.has(display)) {
-    visualizations.set(display, Component);
-  } else {
-    registerVisualization(Component);
-  }
+  registerOrReplaceVisualization(Component);
 }
 
 export function applyCustomVizStaticOverride() {

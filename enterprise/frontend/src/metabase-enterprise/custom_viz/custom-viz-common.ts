@@ -6,7 +6,11 @@ import type {
   VisualizationPassThroughProps,
   VisualizationProps,
 } from "metabase/visualizations/types/visualization";
-import { columnSettings } from "metabase/viz-core";
+import {
+  columnSettings,
+  registerVisualization,
+  visualizations,
+} from "metabase/viz-core";
 import type {
   CustomVizDisplayType,
   CustomVizPluginRuntime,
@@ -69,6 +73,20 @@ export function applyDefaultVisualizationProps(
     getUiName: () => uiName,
     ...componentSettings,
   });
+}
+
+/**
+ * Register `Component`, replacing any visualization already registered under
+ * its identifier (`registerVisualization` throws on a duplicate). Checks the
+ * registry itself, not a loader cache, which HMR may reset while the registry
+ * keeps the old entry.
+ */
+export function registerOrReplaceVisualization(Component: Visualization) {
+  if (visualizations.has(Component.identifier)) {
+    visualizations.set(Component.identifier, Component);
+  } else {
+    registerVisualization(Component);
+  }
 }
 
 function resolveUiName(
