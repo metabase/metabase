@@ -1,39 +1,28 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { DateTime } from "metabase/common/components/DateTime";
-import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
-import { useNavigate } from "metabase/router";
 import {
   Card,
-  Ellipsified,
   Flex,
   Icon,
   Stack,
   TextInput,
-  TreeTable,
-  type TreeTableColumnDef,
   TreeTableSkeleton,
-  useTreeTableInstance,
 } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
-import type { DataApp } from "metabase-types/api";
 
 import { DataAppGuideCard } from "../../../guide/DataAppGuideCard";
 import { useSimulatedDataApps } from "../../../prototype/prototype-state";
 import { getSimulatedDataApps } from "../../../prototype/simulated-data-apps";
-import { getDataAppStatusLabel } from "../../../utils";
-import { DataAppMoreMenu } from "../../components/DataAppMoreMenu";
 
 import { DataAppBuildGuide } from "./DataAppBuildGuide";
+import { DataAppTable } from "./DataAppTable";
 
 export function DataAppListPage() {
-  const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState("");
   const realAppsQuery = useListDataAppsQuery();
   // PROTOTYPE: the picker can swap the real list for five fake apps, or for none.
@@ -45,64 +34,6 @@ export function DataAppListPage() {
   );
   const isLoading = !isSimulated && realAppsQuery.isLoading;
   const error = isSimulated ? undefined : realAppsQuery.error;
-
-  const handleRowActivate = useCallback(
-    (row: { original: DataApp }) => {
-      navigate(Urls.dataStudioDataApp(row.original.slug));
-    },
-    [navigate],
-  );
-
-  const columns = useMemo<TreeTableColumnDef<DataApp>[]>(
-    () => [
-      {
-        id: "name",
-        accessorKey: "name",
-        header: t`Name`,
-        minWidth: 160,
-        cell: ({ row }) => <Ellipsified>{row.original.name}</Ellipsified>,
-      },
-      {
-        id: "address",
-        accessorFn: (app) => Urls.dataApp(app.slug),
-        header: t`Address`,
-        minWidth: 160,
-        cell: ({ row }) => (
-          <Ellipsified>{Urls.dataApp(row.original.slug)}</Ellipsified>
-        ),
-      },
-      {
-        id: "status",
-        accessorFn: (app) => getDataAppStatusLabel(app),
-        header: t`Status`,
-        minWidth: 120,
-        cell: ({ row }) => getDataAppStatusLabel(row.original),
-      },
-      {
-        id: "updated_at",
-        accessorKey: "updated_at",
-        header: t`Last synced`,
-        minWidth: 160,
-        cell: ({ row }) => <DateTime value={row.original.updated_at} />,
-      },
-      {
-        id: "actions",
-        header: "",
-        width: 48,
-        cell: ({ row }) => <DataAppMoreMenu app={row.original} />,
-      },
-    ],
-    [],
-  );
-
-  const treeTableInstance = useTreeTableInstance({
-    data: apps,
-    columns,
-    getNodeId: (app) => app.slug,
-    globalFilter: searchQuery,
-    onGlobalFilterChange: setSearchQuery,
-    onRowActivate: handleRowActivate,
-  });
 
   if (error) {
     return <LoadingAndErrorWrapper loading={false} error={error} />;
@@ -134,14 +65,10 @@ export function DataAppListPage() {
               {isLoading ? (
                 <TreeTableSkeleton columnWidths={[0.3, 0.3, 0.15, 0.2, 0.05]} />
               ) : (
-                <TreeTable
-                  instance={treeTableInstance}
-                  emptyState={
-                    searchQuery ? (
-                      <ListEmptyState label={t`No data apps found`} />
-                    ) : null
-                  }
-                  onRowClick={handleRowActivate}
+                <DataAppTable
+                  apps={apps}
+                  searchQuery={searchQuery}
+                  onSearchQueryChange={setSearchQuery}
                 />
               )}
             </Card>
