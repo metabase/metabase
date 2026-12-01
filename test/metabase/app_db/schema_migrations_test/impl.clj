@@ -78,7 +78,7 @@
   (binding [custom-migrations.util/*allow-temp-scheduling* false
             data.impl/*skip-dataset-prewarm?*              true]
     (mdb/with-application-db (mdb.connection/application-db driver data-source)
-      (mdb/with-worktree-scope {:type :all}
+      (mdb/with-all-worktrees-scope
         (f)))))
 
 (defn do-with-temp-empty-app-db

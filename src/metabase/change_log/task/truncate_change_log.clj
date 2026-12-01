@@ -29,8 +29,9 @@
         (recur)))))
 
 (task/defjob TruncateChangeLog
-  "Deletes the entries of `change_log` older than 30 days."
-  {:saved-class "metabase.change_log.task.truncate_change_log.TruncateChangeLog"}
+  "Deletes the entries of `change_log` older than 30 days, in each remote sync worktree."
+  {:saved-class    "metabase.change_log.task.truncate_change_log.TruncateChangeLog"
+   :worktree-scope :each}
   [_]
   (truncate-change-log! batch-size))
 

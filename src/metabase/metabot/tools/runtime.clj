@@ -122,7 +122,7 @@
    [:failure [:map {:closed true}
               [:output :string]
               [:error  [:map {:closed true}
-                        [:class        [:enum :validation :recoverable :unrecoverable]]
+                        [:class        ::tools.error/error-class]
                         [:code         :keyword]
                         [:user-message {:optional true} :string]]]]]])
 

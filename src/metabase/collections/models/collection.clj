@@ -1028,11 +1028,13 @@
 
 (mu/defn user->personal-collection :- [:maybe (ms/InstanceOf :model/Collection)]
   "Return the Personal Collection for `user-or-id`, if it already exists; if not, create it and return it.
-  Personal collection should be created on user creation, but creates if missing for backwards compatibility"
+  Personal collection should be created on user creation, but creates if missing for backwards compatibility. A
+  remote sync worktree other than the default one has no personal collections, so this returns nil there."
   [user-or-id :- UserOrId]
-  (when (if (and (map? user-or-id) (contains? user-or-id :type))
-          (not= :api-key (:type user-or-id))
-          (contains? (collections.db/non-api-key-user-ids #{(u/the-id user-or-id)}) (u/the-id user-or-id)))
+  (when (and (not (mdb/non-default-worktree?))
+             (if (and (map? user-or-id) (contains? user-or-id :type))
+               (not= :api-key (:type user-or-id))
+               (contains? (collections.db/non-api-key-user-ids #{(u/the-id user-or-id)}) (u/the-id user-or-id))))
     (or (user->existing-personal-collection user-or-id)
         (try
           (first (create-collections! [{:name              (user->personal-collection-name (u/the-id user-or-id) :site)

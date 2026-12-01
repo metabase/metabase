@@ -420,7 +420,7 @@
     (let [search-term "Worktree search test card"]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
                      :model/Card               {main-card-id :id} {:name search-term}]
-        (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+        (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card {card-id :id} {:name search-term}]
             (testing "search in worktree uses in-place engine whatever engine it asks for"
               (is (= :search.engine/in-place (#'search.impl/parse-engine "appdb"))))

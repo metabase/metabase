@@ -17,6 +17,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { databaseApi } from "metabase/api";
 import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
 import { defer } from "metabase/utils/promise";
@@ -164,6 +165,12 @@ function findGenerateOption(prompt: string) {
   });
 }
 
+function findGeneratingOption(prompt: string) {
+  return screen.findByRole("option", {
+    name: new RegExp(`Generating “${prompt}”…`),
+  });
+}
+
 async function getLastRequestBody(): Promise<unknown> {
   const body = fetchMock.callHistory.lastCall(GENERATE_ROUTE)?.options.body;
   return typeof body === "string" ? JSON.parse(body) : undefined;
@@ -259,11 +266,16 @@ describe("summary formula generator", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(
-      await screen.findByRole("option", {
-        name: /Generating “revenue per customer”…/,
-      }),
+      await findGeneratingOption("revenue per customer"),
     ).toBeInTheDocument();
     expect(getInput("values")).toHaveAttribute("readonly");
+
+    const customOption = screen.getByRole("option", {
+      name: /Custom aggregation/,
+    });
+    expect(customOption).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(customOption);
+    expect(screen.queryByTestId("formula-editor")).not.toBeInTheDocument();
 
     response.resolve({ expression: "Average([Total])", name: "Average total" });
     await waitFor(() =>
@@ -279,9 +291,7 @@ describe("summary formula generator", () => {
 
     await userEvent.type(getInput("values"), "revenue per customer");
     await userEvent.keyboard("{Enter}");
-    const option = await screen.findByRole("option", {
-      name: /Generating “revenue per customer”…/,
-    });
+    const option = await findGeneratingOption("revenue per customer");
     await userEvent.keyboard("{Enter}");
     await userEvent.click(option);
     await userEvent.type(getInput("values"), " and more");
@@ -308,14 +318,12 @@ describe("summary formula generator", () => {
     await userEvent.type(getInput("values"), "revenue per customer");
     await userEvent.keyboard("{Enter}");
     expect(
-      await screen.findByRole("option", {
-        name: /Generating “revenue per customer”…/,
-      }),
+      await findGeneratingOption("revenue per customer"),
     ).toBeInTheDocument();
 
     await userEvent.type(getInput("columns"), "the day after the order");
     const columnsOption = await findGenerateOption("the day after the order");
-    expect(columnsOption).toHaveAttribute("data-combobox-disabled", "true");
+    expect(columnsOption).toHaveAttribute("aria-disabled", "true");
     expect(columnsOption).toHaveTextContent(
       "Wait for the other formula to finish generating",
     );
@@ -356,9 +364,7 @@ describe("summary formula generator", () => {
     await userEvent.type(getInput("values"), "revenue per customer");
     await userEvent.keyboard("{Enter}");
     expect(
-      await screen.findByRole("option", {
-        name: /Generating “revenue per customer”…/,
-      }),
+      await findGeneratingOption("revenue per customer"),
     ).toBeInTheDocument();
 
     await userEvent.click(
@@ -476,6 +482,43 @@ describe("summary formula generator", () => {
     );
     expect(fetchMock.callHistory.calls(GENERATE_ROUTE)).toHaveLength(0);
     expect(onQueryChange).not.toHaveBeenCalled();
+  });
+
+  it("preserves a draft opened in another well when the generated formula is invalid", async () => {
+    const response = defer<GenerateCustomExpressionResponse>();
+    const { onQueryChange } = await setup({ response: response.promise });
+
+    await userEvent.type(getInput("values"), "revenue per customer");
+    await userEvent.keyboard("{Enter}");
+    await findGeneratingOption("revenue per customer");
+
+    await userEvent.type(getInput("columns"), "zzz");
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Custom column/ }),
+    );
+    const editor = await screen.findByRole("textbox", { name: "Formula" });
+    await userEvent.type(editor, "1");
+
+    const source = `Average([${"x".repeat(250)}])`;
+    response.resolve({
+      expression: source,
+      name: "Average missing",
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `Invalid generated formula: ${source.slice(0, 200)}…`,
+    );
+    expect(screen.getByRole("textbox", { name: "Formula" })).toHaveTextContent(
+      "1",
+    );
+    expect(getInput("values")).toHaveValue("revenue per customer");
+    expect(onQueryChange).not.toHaveBeenCalled();
+
+    await userEvent.click(getInput("values"));
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(GENERATE_ROUTE)).toHaveLength(2),
+    );
   });
 
   it("opens a formula that doesn't compile in the formula bar", async () => {
@@ -662,5 +705,108 @@ describe("summary formula generator", () => {
     expect(
       within(document.body).queryByRole("option", { name: /Generate/ }),
     ).not.toBeInTheDocument();
+  });
+});
+
+function setupTracking() {
+  return jest.spyOn(Analytics, "trackSimpleEvent").mockClear();
+}
+
+describe("summary formula generator analytics", () => {
+  it("tracks a generated formula that is added, with the time it took", async () => {
+    const trackSimpleEvent = setupTracking();
+    const { getLastQuery } = await setup({
+      response: {
+        expression: "Average([Total])",
+        name: "Average total",
+      } satisfies GenerateCustomExpressionResponse,
+    });
+
+    await userEvent.type(getInput("values"), "revenue per customer");
+    await userEvent.click(await findGenerateOption("revenue per customer"));
+    await waitFor(() =>
+      expect(getLastQuery().values).toEqual(["Average total"]),
+    );
+
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [
+        {
+          event: "summary_formula_generated",
+          triggered_from: "values",
+          result: "success",
+          duration_ms: expect.any(Number),
+        },
+      ],
+    ]);
+  });
+
+  it("tracks a request that fails", async () => {
+    const trackSimpleEvent = setupTracking();
+    await setup({
+      response: {
+        status: 422,
+        body: { message: "Couldn't find a formula for that." },
+      },
+    });
+
+    await userEvent.type(getInput("columns"), "something odd");
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("alert");
+
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [
+        {
+          event: "summary_formula_generated",
+          triggered_from: "columns",
+          result: "failure",
+          duration_ms: expect.any(Number),
+        },
+      ],
+    ]);
+  });
+
+  it("tracks a formula that doesn't compile as a failure that opens the formula bar", async () => {
+    const trackSimpleEvent = setupTracking();
+    await setup({
+      response: {
+        expression: "Average([Unknown column])",
+        name: "Average unknown",
+      } satisfies GenerateCustomExpressionResponse,
+    });
+
+    await userEvent.type(getInput("values"), "average of something");
+    await userEvent.keyboard("{Enter}");
+    await screen.findByTestId("formula-editor");
+
+    expect(trackSimpleEvent.mock.calls).toEqual([
+      [
+        {
+          event: "summary_formula_generated",
+          triggered_from: "values",
+          result: "failure",
+          duration_ms: expect.any(Number),
+        },
+      ],
+      [
+        {
+          event: "formula_bar_opened",
+          triggered_from: "summary_values",
+          event_detail: "generated_formula",
+        },
+      ],
+    ]);
+  });
+
+  it("doesn't track a prompt that is never sent", async () => {
+    const trackSimpleEvent = setupTracking();
+    await setup();
+
+    await userEvent.click(getInput("values"));
+    await userEvent.paste("a".repeat(MAX_FORMULA_PROMPT_LENGTH + 10));
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("alert");
+
+    expect(fetchMock.callHistory.calls(GENERATE_ROUTE)).toHaveLength(0);
+    expect(trackSimpleEvent).not.toHaveBeenCalled();
   });
 });

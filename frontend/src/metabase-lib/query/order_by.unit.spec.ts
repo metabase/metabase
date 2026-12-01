@@ -53,7 +53,7 @@ describe("order by", () => {
             longDisplayName: "Orders",
             isSourceTable: true,
             schema: "PUBLIC",
-            visibilityType: null,
+            dataLayer: "internal",
           },
         }),
       );
@@ -80,7 +80,7 @@ describe("order by", () => {
             isSourceTable: false,
             description: "All of our products",
             schema: "PUBLIC",
-            visibilityType: null,
+            dataLayer: "internal",
           },
         }),
       );
