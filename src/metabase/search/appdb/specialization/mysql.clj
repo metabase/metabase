@@ -256,8 +256,9 @@
       (not (str/blank? search-string))
       (assoc :where (if-let [expr (:search-expr search-ctx)]
                       ;; MySQL reports the substring keyword flavour, so a structured query matches as substrings,
-                      ;; as on H2, rather than through the full-text index the plain search string uses.
-                      (query-expr/->like-predicate expr column)
+                      ;; as on H2, rather than through the full-text index the plain search string uses. The index
+                      ;; holds normalized text, so the leaves are normalized the same way.
+                      (query-expr/->like-predicate (query-expr/map-leaf-text normalize-text expr) column)
                       (let [clauses (query-terms search-string)
                             options (query-options)]
                         (if (seq clauses)

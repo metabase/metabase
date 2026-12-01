@@ -194,11 +194,16 @@
       [{:model "card" :id 1 :name "revenue forecast"}
        {:model "card" :id 2 :name "income statement"}
        {:model "card" :id 3 :name "gross margin by region"}
-       {:model "card" :id 4 :name "quarterly totals"}]
+       {:model "card" :id 4 :name "quarterly totals"}
+       {:model "card" :id 5 :name "order_items"}
+       {:model "card" :id 6 :name "o'brien report"}]
       (testing "a structured query matches the way its tree says, not as a string"
         (is (= #{1 2} (set (map second (expr-results {:op "or" :args ["revenue" "income"]})))))
         (is (= [] (expr-results {:op "and" :args ["region" {:op "not" :args [{:op "phrase" :text "gross margin"}]}]})))
         (is (= [3] (map second (expr-results {:op "and" :args ["region" {:op "phrase" :text "gross margin"}]})))))
+      (testing "a term with an underscore or an apostrophe matches it, though an engine may index it as a space"
+        (is (= [5] (map second (expr-results "order_items"))))
+        (is (= [6] (map second (expr-results "o'brien")))))
       (testing "a prefix matches the start of a word, not the middle of one"
         (is (= [4] (map second (expr-results {:op "prefix" :text "quart"}))))
         (is (= [4] (map second (expr-results {:op "prefix" :text "tot"}))))

@@ -136,6 +136,15 @@
   [leaf]
   (if (string? leaf) leaf (:text leaf)))
 
+(defn map-leaf-text
+  "`expr` with `f` applied to the text of every leaf.
+  An engine that normalizes the text it indexes uses this to normalize a query's leaves the same way."
+  [f expr]
+  (cond
+    (string? expr) (f expr)
+    (leaf? expr)   (update expr :text f)
+    :else          (update expr :args #(mapv (partial map-leaf-text f) %))))
+
 (defn limit-error
   "An error message when `expr` has more than [[max-leaves]] leaves, else nil. The schema enforces depth."
   [expr]
