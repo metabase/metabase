@@ -493,3 +493,16 @@
               (is (= (inc before) (count rows))
                   "exactly one new QueryExecution row")
               (is (= :metric (:context (first rows)))))))))))
+
+(deftest get-metric-keeps-updated-at-test
+  (testing "GET /api/metric/:id seeds the dimensions of a metric without changing its updated_at"
+    (let [mp (mt/metadata-provider)
+          q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                 (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
+        (let [before (t2/select-one :model/Card :id metric-id)]
+          (is (nil? (:dimensions before)))
+          (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
+          (let [after (t2/select-one :model/Card :id metric-id)]
+            (is (seq (:dimensions after)))
+            (is (= (:updated_at before) (:updated_at after)))))))))
