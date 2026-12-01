@@ -82,6 +82,7 @@ type SetupOpts = {
   syncType?: RemoteSyncType;
   collections?: CollectionItem[];
   dirty?: RemoteSyncDirtyItem[];
+  autoImportRate?: number;
   settingsTaskId?: RemoteSyncTaskId;
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData;
 };
@@ -92,6 +93,7 @@ function setup({
   syncType = "read-write",
   collections = [LIBRARY, MARKETING],
   dirty = [],
+  autoImportRate = 5,
   settingsTaskId,
   settingsError,
 }: SetupOpts = {}) {
@@ -100,6 +102,7 @@ function setup({
     "remote-sync-url": url,
     "remote-sync-type": syncType,
     "remote-sync-branch": isEnabled ? "main" : null,
+    "remote-sync-auto-import-rate": autoImportRate,
   });
   const onSaved = jest.fn<void, []>();
 
@@ -193,7 +196,7 @@ describe("SettingsForm", () => {
       screen.queryByRole("switch", { name: "Marketing" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("switch", { name: "Pull changes automatically" }),
+      screen.getByRole("switch", { name: /Pull changes automatically/ }),
     ).toBeInTheDocument();
 
     await userEvent.click(
@@ -206,6 +209,25 @@ describe("SettingsForm", () => {
       "remote-sync-type": "read-only",
       collections: null,
     });
+  });
+
+  it("explains how often read-only instances pull changes", async () => {
+    setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      syncType: "read-only",
+      autoImportRate: 15,
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Checks the branch for changes every 15 minutes.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("keeps main branch unprotected while changes aren't pushed", async () => {
