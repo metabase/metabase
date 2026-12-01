@@ -61,8 +61,10 @@
   (testing "a batch that analyzes entities leaves no info-level log line, so an idle instance does not fill its logs"
     (mt/with-premium-features #{:dependencies}
       (let [mp (mt/metadata-provider)]
-        (mt/with-temp [:model/Card _ {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :products)))}]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :products)))}]
           (mt/with-log-messages-for-level [messages [metabase-enterprise.dependencies :info]]
             (deps.test/synchronously-run-dependency-job!)
-            (is (some? (deps.test/run-analysis-finding-job!)))
+            (is (deps.test/analysis-finding-pending? :card card-id))
+            (deps.test/run-analysis-finding-job!)
+            (is (not (deps.test/analysis-finding-pending? :card card-id)))
             (is (empty? (messages)))))))))
