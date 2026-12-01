@@ -5,8 +5,10 @@ Metabase's UI components, theme, colors and icons, built from [`frontend/src/met
 ## Install
 
 ```sh
-bun add @metabase/ui react react-dom dayjs @mantine/core@~8.3.18 @mantine/hooks@~8.3.18 @mantine/dates@~8.3.18
+bun add @metabase/ui
 ```
+
+Bun and npm 7+ install missing peer dependencies automatically. Add compatible peers directly if your app imports them or your package manager doesn't install them automatically.
 
 Peer dependencies: `react` and `react-dom` `^19.0.0`, `dayjs` `^1.11.18`, and `@mantine/core`, `@mantine/hooks`, `@mantine/dates` `~8.3.18` (`styles.css` embeds that Mantine version's CSS).
 
