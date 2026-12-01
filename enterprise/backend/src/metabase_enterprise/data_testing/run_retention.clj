@@ -8,6 +8,7 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
+   [metabase-enterprise.data-testing.models.test-suite-run :as data-testing.models.test-suite-run]
    [metabase-enterprise.data-testing.settings :as data-testing.settings]
    [metabase.task.core :as task]
    [metabase.util.log :as log]
@@ -25,16 +26,18 @@
     (t/minus (t/offset-date-time) (t/days retention-days))))
 
 (mu/defn- in-batches! :- :int
-  "Call `batch-ids` for a set of at most [[batch-size]] ids and `handle-batch!` on them, which returns how many rows it
-  touched, until no ids are left or a batch touches none. Returns the total."
+  "Call `batch-ids` for a set of at most [[batch-size]] ids and `handle-batch!` on them, until no ids are left. Stops
+  when a batch comes back unchanged, since `handle-batch!` then left its rows as they were and would never finish.
+  Returns how many ids were handled."
   [batch-ids     :- [:=> [:cat] [:maybe [:set ms/PositiveInt]]]
-   handle-batch! :- [:=> [:cat [:sequential ms/PositiveInt]] :int]]
-  (loop [total 0]
-    (let [ids     (batch-ids)
-          handled (if (seq ids) (handle-batch! (vec ids)) 0)]
-      (if (pos? handled)
-        (recur (+ total handled))
-        total))))
+   handle-batch! :- [:=> [:cat [:sequential ms/PositiveInt]] :any]]
+  (loop [total 0, previous nil]
+    (let [ids (batch-ids)]
+      (if (or (empty? ids) (= ids previous))
+        total
+        (do
+          (handle-batch! (vec ids))
+          (recur (+ total (count ids)) ids))))))
 
 (mu/defn clear-expired-run-results! :- :int
   "Clear the stored result of every run that started more than `data-test-run-result-retention-days` days ago, and
@@ -54,23 +57,41 @@
                  data-testing.models.data-test-run/delete-data-test-runs!)
     0))
 
+(mu/defn delete-expired-suite-runs! :- :int
+  "Delete every finished suite run that started more than `data-test-run-retention-days` days ago, and return how many
+  were deleted. Deletes nothing when the setting is 0.
+
+  A suite run names the runs of its members, and starts no later than they do. Run before [[delete-expired-runs!]]
+  with the same retention period, this leaves no suite run that names a deleted run."
+  []
+  (if-let [cutoff (cutoff (data-testing.settings/data-test-run-retention-days))]
+    (in-batches! #(data-testing.db/expired-suite-run-ids cutoff batch-size)
+                 data-testing.models.test-suite-run/delete-test-suite-runs!)
+    0))
+
 (defn- logging-failure
-  "Call `prune!` and return what it returns, or log why it failed and return 0."
+  "Call `prune!` and return what it returns, or log why it failed and return 0. An `InterruptedException` is rethrown,
+  so that the thread can be stopped."
   [description prune!]
   (try
     (prune!)
+    (catch InterruptedException e
+      (throw e))
     (catch Throwable e
       (log/errorf e "Failed to %s" description)
       0)))
 
 (task/defjob PruneTestRuns
   "Delete the test runs older than their retention period, and clear the stored results of those older than theirs."
-  {:saved-class "metabase_enterprise.data_testing.run_retention.PruneTestRuns"}
+  {:saved-class    "metabase_enterprise.data_testing.run_retention.PruneTestRuns"
+   :worktree-scope :each}
   [_]
-  (let [deleted (logging-failure "delete expired test runs" delete-expired-runs!)
-        cleared (logging-failure "clear expired test run results" clear-expired-run-results!)]
-    (when (pos? (+ deleted cleared))
-      (log/infof "Deleted %d test runs and cleared the stored results of %d" deleted cleared))))
+  (let [suite-runs (logging-failure "delete expired suite runs" delete-expired-suite-runs!)
+        deleted    (logging-failure "delete expired test runs" delete-expired-runs!)
+        cleared    (logging-failure "clear expired test run results" clear-expired-run-results!)]
+    (when (pos? (+ suite-runs deleted cleared))
+      (log/infof "Deleted %d suite runs and %d test runs, and cleared the stored results of %d test runs"
+                 suite-runs deleted cleared))))
 
 (def ^:private job-key     "metabase.data-testing.run-retention.job")
 (def ^:private trigger-key "metabase.data-testing.run-retention.trigger")

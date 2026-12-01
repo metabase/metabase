@@ -76,7 +76,7 @@
   [run        :- ::data-testing.schema/stored-data-test-run
    saved-test :- ::data-testing.schema/saved-test]
   (boolean
-   (or api/*is-superuser?*
+   (or (mi/superuser?)
        (and (some? (:initiated_by run))
             (= (:initiated_by run) api/*current-user-id*)
             (mi/can-query? (t2/hydrate saved-test :can_query))))))

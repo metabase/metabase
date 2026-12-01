@@ -41,24 +41,26 @@
      (swap! active-runs conj (:id run))
      run)))
 
-(mu/defn finish-run!
+(defn finish-run!
   "Finish `run-id` with `status` and `result`, what the run reported or nil, if it is still started, then release this
   process's ownership. When the result cannot be stored, the run is finished without one.
 
-  The status guard prevents a late completion from overwriting a timeout assigned by the cluster reaper."
-  ([run-id :- ms/PositiveInt
-    status :- ::data-testing.schema/run-status]
+  The status guard prevents a late completion from overwriting a timeout assigned by the cluster reaper.
+
+  The arguments have no schema here: the write checks them inside the `try`, so a `result` that is not a stored run
+  result is one that cannot be stored, and the ownership is released whatever was passed."
+  ([run-id status]
    (finish-run! run-id status nil))
-  ([run-id :- ms/PositiveInt
-    status :- ::data-testing.schema/run-status
-    result :- [:maybe ::data-testing.schema/stored-run-result]]
+  ([run-id status result]
    (try
      (try
        (data-testing.models.data-test-run/finish-data-test-run! run-id status result)
+       (catch InterruptedException e
+         (throw e))
        (catch Throwable e
          (when-not result
            (throw e))
-         (log/warnf e "Failed to store the result of test run %s, finishing the run without it" run-id)
+         (log/warnf "Failed to store the result of test run %s, finishing the run without it: %s" run-id (ex-message e))
          (data-testing.models.data-test-run/finish-data-test-run! run-id status nil)))
      (finally
        (swap! active-runs disj run-id)))))

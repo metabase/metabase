@@ -3,10 +3,22 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.run-retention :as data-testing.run-retention]
+   [metabase.app-db.core :as mdb]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase_enterprise.data_testing.run_retention PruneTestRuns)))
 
 (set! *warn-on-reflection* true)
+
+;; Each test runs in a worktree of its own: the retention functions reach only the runs of their worktree, so no run
+;; another test left behind is pruned or counted.
+(use-fixtures :each
+  (fn [thunk]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch (mt/random-name)}]
+      (mdb/with-worktree-scope worktree-id
+        (thunk)))))
 
 (def ^:private result
   {:message "The query under test failed to run." :error-code "transform-test.query-failed"})
@@ -28,7 +40,7 @@
         (is (= result (stored-result old-id)))))
     (testing "the results of the runs older than the retention period are cleared, and the runs stay"
       (mt/with-temporary-setting-values [data-test-run-result-retention-days 7]
-        (data-testing.run-retention/clear-expired-run-results!)
+        (is (= 1 (data-testing.run-retention/clear-expired-run-results!)))
         (is (nil? (stored-result old-id)))
         (is (= :error (t2/select-one-fn :status :model/DataTestRun :id old-id)))
         (is (= result (stored-result recent-id)))))))
@@ -39,7 +51,7 @@
                  :model/DataTestRun {third-id :id}  {:status :error, :start_time (days-ago 10), :result result}]
     (mt/with-temporary-setting-values [data-test-run-result-retention-days 7]
       (with-redefs [data-testing.run-retention/batch-size 2]
-        (is (<= 3 (data-testing.run-retention/clear-expired-run-results!)))
+        (is (= 3 (data-testing.run-retention/clear-expired-run-results!)))
         (is (= [nil nil nil] (map stored-result [first-id second-id third-id])))))))
 
 (deftest delete-expired-runs-test
@@ -63,7 +75,7 @@
           (is (= 7 (count (remaining))))))
       (testing "runs older than the retention period are deleted"
         (mt/with-temporary-setting-values [data-test-run-retention-days 7]
-          (data-testing.run-retention/delete-expired-runs!)
+          (is (= 4 (data-testing.run-retention/delete-expired-runs!)))
           (testing "but not a recent run, the newest run of a test that has not run since, or a run still started"
             (is (= #{recent-id idle-last-id started-id} (remaining)))))))))
 
@@ -75,7 +87,7 @@
                  :model/DataTestRun   {earlier-id :id}   {:test_id test-id, :status :failed, :start_time (days-ago 9)}]
     (mt/with-temporary-setting-values [data-test-run-retention-days 7]
       (with-redefs [data-testing.run-retention/batch-size 1]
-        (data-testing.run-retention/delete-expired-runs!))
+        (is (= 2 (data-testing.run-retention/delete-expired-runs!))))
       (testing "the newest run of a test that no longer exists is deleted"
         (is (not (t2/exists? :model/DataTestRun :id gone-id))))
       (testing "and so is a run that started before the test with its id was created"
@@ -89,6 +101,61 @@
                    :model/DataTestRun   {first-id :id}     {:test_id test-id, :status :failed, :start_time start-time}
                    :model/DataTestRun   {second-id :id}    {:test_id test-id, :status :failed, :start_time start-time}]
       (mt/with-temporary-setting-values [data-test-run-retention-days 7]
-        (data-testing.run-retention/delete-expired-runs!)
+        (is (= 1 (data-testing.run-retention/delete-expired-runs!)))
         (is (= #{(max first-id second-id)}
                (t2/select-pks-set :model/DataTestRun :id [:in [first-id second-id]])))))))
+
+(deftest delete-expired-suite-runs-test
+  (mt/with-temp [:model/TestSuite    {suite-id :id}   {}
+                 :model/TestSuiteRun {old-id :id}     {:suite_id suite-id, :status :failed, :start_time (days-ago 9)}
+                 :model/TestSuiteRun {recent-id :id}  {:suite_id suite-id, :status :passed, :start_time (days-ago 6)}
+                 :model/TestSuiteRun {started-id :id} {:suite_id suite-id, :status :started, :start_time (days-ago 9)}
+                 :model/TestSuiteRun {orphan-id :id}  {:suite_id nil, :status :passed, :start_time (days-ago 9)}]
+    (let [remaining #(t2/select-pks-set :model/TestSuiteRun :id [:in [old-id recent-id started-id orphan-id]])]
+      (testing "with retention off, every suite run is kept"
+        (mt/with-temporary-setting-values [data-test-run-retention-days 0]
+          (is (zero? (data-testing.run-retention/delete-expired-suite-runs!)))
+          (is (= 4 (count (remaining))))))
+      (testing "finished suite runs older than the retention period are deleted, the only run of a suite included"
+        (mt/with-temporary-setting-values [data-test-run-retention-days 7]
+          (is (= 2 (data-testing.run-retention/delete-expired-suite-runs!)))
+          (is (= #{recent-id started-id} (remaining))))))))
+
+(deftest init-schedules-the-prune-job-test
+  (mt/with-temp-scheduler!
+    (task/init! ::data-testing.run-retention/PruneTestRuns)
+    (is (= [{:class    PruneTestRuns
+             :triggers [{:key           "metabase.data-testing.run-retention.trigger"
+                         :cron-schedule "0 0 0 * * ? *"}]}]
+           (for [job   (mt/scheduler-current-tasks)
+                 :when (= "metabase.data-testing.run-retention.job" (:key job))]
+             {:class    (:class job)
+              :triggers (mapv #(select-keys % [:key :cron-schedule]) (:triggers job))})))))
+
+(defn- run-job!
+  []
+  (.execute (PruneTestRuns.) nil))
+
+(deftest prune-job-prunes-the-runs-of-every-worktree-test
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (doseq [id [mdb/default-worktree-id worktree-id]]
+      (testing (str "worktree " id)
+        (mdb/with-worktree-scope id
+          (mt/with-temp [:model/Transform     {transform-id :id} {}
+                         :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                                  :created_at   (days-ago 60)}
+                         :model/DataTestRun   {last-id :id}      {:test_id    test-id
+                                                                  :status     :error
+                                                                  :start_time (days-ago 9)
+                                                                  :result     result}
+                         :model/DataTestRun   {orphan-id :id}    {:test_id    nil
+                                                                  :status     :error
+                                                                  :start_time (days-ago 9)}]
+            (mt/with-temporary-setting-values [data-test-run-retention-days        7
+                                               data-test-run-result-retention-days 7]
+              (mdb/with-default-worktree-scope
+                (run-job!)))
+            (testing "the last run of a test stays without its result"
+              (is (= [nil] (t2/select-fn-vec :result [:model/DataTestRun :result] :id last-id))))
+            (testing "an expired run is deleted"
+              (is (not (t2/exists? :model/DataTestRun :id orphan-id))))))))))

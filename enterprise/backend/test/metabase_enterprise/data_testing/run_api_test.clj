@@ -2,15 +2,18 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -152,6 +155,41 @@
                (listed-runs :crowberto :start-time "2001-01-01"))))
       (testing "without a test id, the caller needs data studio access"
         (mt/user-http-request :rasta :get 403 "ee/data-test-run" :test-type "transform")))))
+
+(deftest list-runs-of-every-test-type-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (let [created-at #t "2025-01-01T00:00:00Z"]
+      (mt/with-temp [:model/Transform     {transform-id :id}      {}
+                     :model/TransformTest {transform-test-id :id} {:transform_id transform-id :created_at created-at}
+                     :model/Card          {card-id :id}           {}
+                     :model/CardTest      {card-test-id :id}      {:card_id card-id :created_at created-at}
+                     :model/Segment       {segment-id :id}        (data-testing.test-util/from-google-segment)
+                     :model/SegmentTest   {segment-test-id :id}   {:segment_id segment-id :created_at created-at}]
+        (let [type->test-id {:transform transform-test-id :card card-test-id :segment segment-test-id}
+              listed-ids    (fn [test-type test-id & params]
+                              (->> (apply mt/user-http-request :crowberto :get 200 "ee/data-test-run"
+                                          :test-type (name test-type) :test-id test-id params)
+                                   :data
+                                   (mapv :id)))]
+          (testing "every test type has a test here, so that a new type is not left out of the run history"
+            (is (= (set (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
+                   (set (keys type->test-id)))))
+          (doseq [[test-type test-id] type->test-id]
+            (testing test-type
+              (let [{run-id :id} (data-testing.run-tracking/start-run! test-type test-id (mt/user->id :crowberto))]
+                (try
+                  (data-testing.run-tracking/finish-run! run-id :passed)
+                  (testing "a recorded run is listed under its test type"
+                    (is (= [run-id] (listed-ids test-type test-id)))
+                    (is (= [run-id] (listed-ids test-type test-id :statuses "passed")))
+                    (is (= [] (listed-ids test-type test-id :statuses "failed"))))
+                  (testing "and under no other test type"
+                    (doseq [[other-type other-id] (dissoc type->test-id test-type)]
+                      (is (= [] (listed-ids other-type other-id)))))
+                  (finally
+                    (t2/delete! :model/DataTestRun :id run-id)))))))
+        (testing "a test type that does not exist is refused"
+          (mt/user-http-request :crowberto :get 400 "ee/data-test-run" :test-type "no-such-type"))))))
 
 (deftest runs-outlive-their-test-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
@@ -330,6 +368,48 @@
             (is (=? {:status "error" :result (select-keys response [:message :error-code])}
                     (newest-run :card error-id)))))))))
 
+(deftest segment-test-run-stores-what-its-caller-received-test
+  (mt/test-driver :h2
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                     :model/SegmentTest {passed-id :id}  {:segment_id   segment-id
+                                                          :created_at   created-before-its-runs
+                                                          :inputs       data-testing.test-util/google-segment-inputs
+                                                          :expectations data-testing.test-util/google-segment-expectations}
+                     :model/SegmentTest {error-id :id}   {:segment_id   segment-id
+                                                          :created_at   created-before-its-runs
+                                                          :inputs       [{:table  {:schema "PUBLIC" :name "PEOPLE"}
+                                                                          :format :sql
+                                                                          :sql    "SELECT * FROM NO_SUCH_TABLE"}]
+                                                          :expectations data-testing.test-util/google-segment-expectations}]
+        (try
+          (testing "a passed run stores its result"
+            (let [response (mt/user-http-request :crowberto :post 200 (format "ee/segment-test/%d/run" passed-id))]
+              (is (=? {:status "passed" :result response}
+                      (newest-run :segment passed-id)))))
+          (testing "a refused run stores the error code of its own test type"
+            (let [response (mt/user-http-request :crowberto :post 422 (format "ee/segment-test/%d/run" error-id))]
+              (is (= "segment-test.setup-failed" (:error-code response)))
+              (is (=? {:status "error" :result (select-keys response [:message :error-code])}
+                      (newest-run :segment error-id)))))
+          (finally
+            (t2/delete! :model/DataTestRun :test_type "segment" :test_id [:in [passed-id error-id]])))))))
+
+(deftest stored-result-keeps-the-column-names-of-its-rows-test
+  (let [row    {"a/b" 1, "a/b/c" "x", "/leading" nil, "with space" true, ":colon" 1.5, "kebab-case" 2, "Mixed.Dot" "y"}
+        result {:status       :failed
+                :expectations [{:name      "odd names"
+                                :type      :empty
+                                :status    :failed
+                                :columns   (mapv (fn [column-name] {:name column-name :database_type "VARCHAR"})
+                                                 (keys row))
+                                :sample    [row]
+                                :truncated 0}]
+                :tables       {"mb_test/1" "PUBLIC.PEOPLE"}}]
+    (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+      (is (= result
+             (t2/select-one-fn :result [:model/DataTestRun :result] :id run-id))))))
+
 (deftest get-run-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
     (mt/with-temp [:model/Transform     {transform-id :id} {}
@@ -452,12 +532,45 @@
         (is (= {:message    (str (str/join (repeat 1000 "x")) "…")
                 :error-code "transform-test.query-failed"}
                (stored-result run-id)))))
-    (testing "a result that is still too large is not stored"
+    (testing "a result that is still too large is stored without its rows, which its expectations count as truncated"
+      (let [column-names (mapv #(str "C" %) (range 12))
+            columns      (mapv (fn [column-name] {:name column-name :database_type "VARCHAR"}) column-names)
+            rows         (fn [n] (vec (repeat n (zipmap column-names (repeat (str/join (repeat 1000 "x")))))))
+            equals       {:name            "rows"
+                          :type            :equals
+                          :status          :failed
+                          :columns         columns
+                          :row-counts      {:actual 60 :expected 57}
+                          :extra-rows      (rows 50)
+                          :missing-rows    (rows 50)
+                          :cell-mismatches []
+                          :truncated       17}
+            sample       {:name "none" :type :empty :status :failed :columns columns :sample (rows 2) :truncated 3}
+            passed       {:name "passed" :type :empty :status :passed}
+            result       {:status :failed :expectations [equals sample passed] :tables {"mb_test_1" "PEOPLE"}}]
+        (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+          (is (= (assoc result :expectations [(assoc equals :extra-rows [] :missing-rows [] :truncated 117)
+                                              (assoc sample :sample [] :truncated 5)
+                                              passed])
+                 (stored-result run-id))))))
+    (testing "a result that is too large without its rows as well is not stored"
       (with-redefs [data-testing.models.data-test-run/max-stored-result-length 10]
         (mt/with-temp [:model/DataTestRun {run-id :id} {:status :error
                                                         :result {:message    "The query under test failed to run."
                                                                  :error-code "transform-test.query-failed"}}]
           (is (nil? (stored-result run-id))))))))
+
+(deftest run-finishes-without-a-result-that-is-not-a-stored-run-result-test
+  (mt/with-temp [:model/Transform     {transform-id :id} {}
+                 :model/TransformTest {test-id :id}      {:transform_id transform-id}]
+    (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)]
+      (try
+        (data-testing.run-tracking/finish-run! run-id :failed {:bogus 1})
+        (is (=? {:status :failed :end_time some? :result nil}
+                (t2/select-one [:model/DataTestRun :*] :id run-id)))
+        (is (not (contains? @@#'data-testing.run-tracking/active-runs run-id)))
+        (finally
+          (t2/delete! :model/DataTestRun :id run-id))))))
 
 (deftest run-finishes-without-a-result-that-cannot-be-stored-test
   (mt/with-temp [:model/Transform     {transform-id :id} {}
@@ -473,5 +586,35 @@
                                                                  :error-code "transform-test.query-failed"}))
         (is (=? {:status :failed :end_time some? :result nil}
                 (t2/select-one [:model/DataTestRun :*] :id run-id)))
+        (finally
+          (t2/delete! :model/DataTestRun :id run-id))))))
+
+(deftest failed-write-of-a-result-keeps-its-rows-out-of-the-log-test
+  (mt/with-temp [:model/Transform     {transform-id :id} {}
+                 :model/TransformTest {test-id :id}      {:transform_id transform-id}]
+    (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)
+          finish!      (mt/original-fn #'data-testing.db/finish-started-test-run!)
+          row-value    "row-value-alice@example.com"]
+      (try
+        (mt/with-log-messages-for-level [messages [metabase-enterprise.data-testing :trace]]
+          ;; the app DB driver's exception carries the statement's parameters, the result among them
+          (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run! (fn [run-id status result]
+                                                                                 (when result
+                                                                                   (throw (ex-info "Packet too large"
+                                                                                                   {:params [result]})))
+                                                                                 (finish! run-id status result))]
+            (data-testing.run-tracking/finish-run! run-id :failed {:status       :failed
+                                                                   :expectations [{:name      "no rows"
+                                                                                   :type      :empty
+                                                                                   :status    :failed
+                                                                                   :columns   [{:name          "EMAIL"
+                                                                                                :database_type "VARCHAR"}]
+                                                                                   :sample    [{"EMAIL" row-value}]
+                                                                                   :truncated 0}]
+                                                                   :tables       {"mb_test_1" "PUBLIC.PEOPLE"}}))
+          (is (=? {:status :failed :result nil}
+                  (t2/select-one [:model/DataTestRun :*] :id run-id)))
+          (is (seq (messages)))
+          (is (not (str/includes? (pr-str (messages)) row-value))))
         (finally
           (t2/delete! :model/DataTestRun :id run-id))))))

@@ -171,6 +171,16 @@
                                   :limit    limit
                                   :offset   offset}))
 
+(mu/defn expired-suite-run-ids :- [:maybe [:set ms/PositiveInt]]
+  "The ids of at most `limit` finished TestSuiteRuns that started before `cutoff`, or nil when there are none."
+  [cutoff :- ms/TemporalInstant
+   limit  :- ms/PositiveInt]
+  (t2/select-pks-set [:model/TestSuiteRun :id]
+                     {:where [:and
+                              [:< :start_time cutoff]
+                              [:not= :status "started"]]
+                      :limit limit}))
+
 (mu/defn suite-run-count :- :int
   "The number of runs of the suite `suite-id`."
   [suite-id :- ms/PositiveInt]
@@ -212,6 +222,11 @@
 (def run-columns
   "Every DataTestRun column except the stored result, which can be large."
   [:id :test_type :test_id :initiated_by :start_time :end_time :status :last_heartbeat])
+
+(def ^:private run-without-result
+  "What a read of DataTestRuns selects. The model's default fields only drop the result from the rows a query returned,
+  so a read that names no column still loads every result."
+  (into [:model/DataTestRun] run-columns))
 
 (mu/defn insert-test-run! :- ::data-testing.schema/data-test-run
   "Insert a started DataTestRun of the `test-type` test `test-id` and return it."
@@ -274,11 +289,11 @@
    limit   :- ms/PositiveInt
    offset  :- ms/IntGreaterThanOrEqualToZero]
   (if (<= (count (:test-ids filters)) app-db/select-partition-size)
-    (t2/select :model/DataTestRun {:where    (run-filter-clause filters)
+    (t2/select run-without-result {:where    (run-filter-clause filters)
                                    :order-by [[:start_time :desc] [:id :desc]]
                                    :limit    limit
                                    :offset   offset})
-    (->> (app-db/select-batched #(t2/select :model/DataTestRun
+    (->> (app-db/select-batched #(t2/select run-without-result
                                             {:where    (run-filter-clause (assoc filters :test-ids (set %)))
                                              :order-by [[:start_time :desc] [:id :desc]]
                                              :limit    (+ offset limit)})
@@ -290,7 +305,7 @@
 (mu/defn test-run :- [:maybe ::data-testing.schema/stored-data-test-run]
   "The DataTestRun with `run-id` without its stored result, or nil."
   [run-id :- ms/PositiveInt]
-  (t2/select-one :model/DataTestRun :id run-id))
+  (t2/select-one run-without-result :id run-id))
 
 (mu/defn test-run-with-result :- [:maybe [:merge
                                           ::data-testing.schema/data-test-run
@@ -335,7 +350,7 @@
   [test-type :- ::data-testing.schema/test-type
    test-ids  :- [:set ms/PositiveInt]]
   (app-db/select-batched
-   #(t2/select :model/DataTestRun
+   #(t2/select run-without-result
                {:where [:and
                         (runs-of-tests-clause test-type (set %))
                         ;; A newer run starts no earlier than this one, so it passes the start-time guard too.
@@ -364,7 +379,7 @@
   are none."
   [cutoff :- ms/TemporalInstant
    limit  :- ms/PositiveInt]
-  (t2/select-pks-set :model/DataTestRun
+  (t2/select-pks-set [:model/DataTestRun :id]
                      {:where [:and
                               [:< (u/qualified-key (t2/table-name :model/DataTestRun) :start_time) cutoff]
                               [:not= (u/qualified-key (t2/table-name :model/DataTestRun) :result) nil]]
@@ -392,7 +407,7 @@
   that still exists, which stays as the test's last run. Nil when there are none."
   [cutoff :- ms/TemporalInstant
    limit  :- ms/PositiveInt]
-  (t2/select-pks-set :model/DataTestRun
+  (t2/select-pks-set [:model/DataTestRun :id]
                      {:where [:and
                               [:< (u/qualified-key (t2/table-name :model/DataTestRun) :start_time) cutoff]
                               [:not= (u/qualified-key (t2/table-name :model/DataTestRun) :status) "started"]
@@ -400,13 +415,6 @@
                                (test-of-run-gone-clause)
                                (newer-run-exists-clause)]]
                       :limit limit}))
-
-(mu/defn delete-test-runs! :- :int
-  "Delete the DataTestRuns with `run-ids` and return how many were deleted."
-  [run-ids :- [:sequential {:min 1} ms/PositiveInt]]
-  (app-db/sum-batched app-db/delete-partition-size
-                      #(t2/delete! :model/DataTestRun :id [:in %])
-                      run-ids))
 
 (mu/defn card
   "The Card with `card-id`, or nil."

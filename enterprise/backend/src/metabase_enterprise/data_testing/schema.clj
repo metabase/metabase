@@ -582,7 +582,10 @@
    [:error-code :string]])
 
 (mr/def ::stored-run-result
-  "What a finished run keeps of its outcome: the result its caller received, or the refusal that ended it."
+  "What a finished run keeps of its outcome: the result its caller received, or the refusal that ended it.
+
+  A result too large to store keeps every status, its columns and its row counts and loses its rows: the row lists
+  of each expectation are empty, and its `:truncated` counts the rows left out as well."
   [:or ::run-result ::run-refusal])
 
 (mr/def ::data-test-run.detail

@@ -5,6 +5,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.log :as log]
@@ -52,13 +53,35 @@
     (sequential? x) (mapv shortened x)
     :else           x))
 
-(defn- result-in
-  "The JSON to store for `result`, with its long strings cut, or nil when it is still too large to store."
+(defn- without-rows
+  "`result` with the rows of each expectation left out and counted in its `:truncated`, so that what remains is still
+  a result: every status, the columns and the row counts."
   [result]
-  (let [json (mi/json-in (shortened result))]
-    (if (> (count json) max-stored-result-length)
-      (log/warnf "Not storing the result of a test run: %d characters of JSON" (count json))
-      json)))
+  (letfn [(expectation-without-rows [expectation]
+            (let [dropped (transduce (map #(count (get expectation %))) + 0 [:extra-rows :missing-rows :sample])]
+              (cond-> (reduce (fn [expectation k]
+                                (cond-> expectation
+                                  (contains? expectation k) (assoc k [])))
+                              expectation
+                              [:extra-rows :missing-rows :sample :cell-mismatches])
+                (contains? expectation :truncated) (update :truncated + dropped))))]
+    (cond-> result
+      (:expectations result) (update :expectations #(mapv expectation-without-rows %)))))
+
+(defn- result-in
+  "The JSON to store for `result`, with its long strings cut. A result that is still too large is stored without its
+  rows, and not at all, as nil, when that is too large as well."
+  [result]
+  (let [result (shortened result)
+        json   (mi/json-in result)]
+    (if (<= (count json) max-stored-result-length)
+      json
+      (let [smaller (mi/json-in (without-rows result))]
+        (if (<= (count smaller) max-stored-result-length)
+          (do
+            (log/warnf "Storing the result of a test run without its rows: %d characters of JSON" (count json))
+            smaller)
+          (log/warnf "Not storing the result of a test run: %d characters of JSON" (count smaller)))))))
 
 (defn- result-out
   "The stored result read from the JSON `s`, or nil when it is not one this version can read."
@@ -69,7 +92,7 @@
         (if (mr/validate ::data-testing.schema/stored-run-result decoded)
           decoded
           (log/warn "Ignoring a data_test_run.result that is not a stored run result"))))
-    (catch Throwable e
+    (catch Exception e
       (log/warnf "Ignoring a data_test_run.result that cannot be read: %s" (ex-message e)))))
 
 (t2/deftransforms :model/DataTestRun
@@ -107,19 +130,20 @@
    result :- [:maybe ::data-testing.schema/stored-run-result]]
   (data-testing.db/finish-started-test-run! run-id status result))
 
-(mu/defn clear-results-of-runs! :- :int
-  "Set the stored result of the DataTestRuns with `run-ids` to nil, returning the number of rows updated."
-  [run-ids :- [:sequential ms/PositiveInt]]
-  (if (seq run-ids)
-    (data-testing.db/clear-test-run-results! (vec run-ids))
-    0))
+(mu/defn clear-results-of-runs! :- :nil
+  "Set the stored result of the DataTestRuns with `ids` to nil.
 
-(mu/defn delete-data-test-runs! :- :int
-  "Delete the DataTestRuns with `run-ids`, returning the number of rows deleted."
-  [run-ids :- [:sequential ms/PositiveInt]]
-  (if (seq run-ids)
-    (data-testing.db/delete-test-runs! (vec run-ids))
-    0))
+  Not an `update-batched!`, which reads the rows it updates: here those are the stored results being cleared for
+  their size."
+  [ids :- [:sequential ms/PositiveInt]]
+  (when (seq ids)
+    (data-testing.db/clear-test-run-results! (vec ids)))
+  nil)
+
+(mu/defn delete-data-test-runs! :- :nil
+  "Delete the DataTestRuns with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/delete-batched! :model/DataTestRun ids {}))
 
 (mu/defn clear-test-ids-of-runs!
   "Set the test id of the runs of the `test-type` tests with `test-ids` to nil, so that no run names a test after it is
