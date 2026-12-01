@@ -276,3 +276,65 @@
                                                      {:type :equals :name "rows match" :format :sql :sql "SELECT ID FROM PEOPLE"}
                                                      {:type    :equals :name "written rows" :format :rows
                                                       :columns [{:name "ID" :cast_type "integer"}] :rows [{"ID" 1}]}]))))))
+
+;;; ------------------------------------- The tables that expectation SQL reads -------------------------------------
+
+(defn- expectation-refusal
+  "The refusal of `validator/validate` on `driver` for a test of a query that reads `table`, in a database whose
+  default schema is `default-schema`, with an input for `table` and one expectation whose SQL is `expectation-sql`;
+  or the SQL a run executes for the expectation when nothing is refused."
+  [driver default-schema {:keys [schema name] :as table} expectation-sql]
+  (driver/the-initialized-driver driver)
+  (let [input        (sql-input schema name)
+        replacements (data-testing.compile/table-replacements [{:schema nil :name data-testing.compile/output-name}]
+                                                              {input "mb_in"} "mb_out" default-schema)
+        args         {:inputs            [input]
+                      :expectations      [{:type :empty :name "check" :sql expectation-sql}]
+                      :referenced-tables #{table}
+                      :rewritten-query   "SELECT id FROM mb_in"
+                      :replacements      replacements
+                      :output-token      "{{output}}"
+                      :default-schema    default-schema}]
+    (or (data-testing.test-util/refusal #(validator/validate driver args) :references :expectation)
+        (get (validator/validate driver args) "check"))))
+
+(deftest expectation-sql-reads-only-the-tables-the-test-stands-in-for-test
+  (let [people {:schema "public" :name "people"}]
+    (testing "control: an expectation that reads the input's table, qualified or bare, runs on the input"
+      (is (= "SELECT * FROM mb_in AS people"
+             (expectation-refusal :postgres "public" people "SELECT * FROM public.people")))
+      (is (= "SELECT * FROM mb_in AS people"
+             (expectation-refusal :postgres "public" people "SELECT * FROM people"))))
+    (testing "control: an expectation that reads the output and the input runs on both"
+      (is (= "SELECT * FROM mb_out AS __mb_output JOIN mb_in AS p ON p.id = __mb_output.id"
+             (expectation-refusal :postgres "public" people
+                                  "SELECT * FROM {{output}} JOIN public.people AS p ON p.id = __mb_output.id"))))
+    (testing "control: an expectation that reads a table with no input is refused"
+      (is (=? {:error-type  ::errors/unremapped-reference
+               :references  ["analytics.orders"]
+               :expectation "check"}
+              (expectation-refusal :postgres "public" people "SELECT * FROM analytics.orders"))))
+    (testing "an expectation that reads a table of the input's name in another schema is refused, naming the table"
+      (is (=? {:error-type  ::errors/unremapped-reference
+               :references  ["analytics.people"]
+               :expectation "check"
+               :message     "The SQL of expectation \"check\" reads table(s) this test does not stand in for: analytics.people. An expectation may only read the output of the query under test and its declared inputs."}
+              (expectation-refusal :postgres "public" people "SELECT * FROM analytics.people"))))
+    (testing "control: an input outside the default schema is not read by a bare name"
+      (is (=? {:error-type ::errors/unremapped-reference
+               :references ["people"]}
+              (expectation-refusal :postgres "public" {:schema "analytics" :name "people"} "SELECT * FROM people")))))
+  (testing "on MySQL, where a table has no schema in Metabase"
+    (let [orders {:schema nil :name "orders"}]
+      (testing "control: an expectation that reads the bare name runs on the input"
+        (is (= "SELECT * FROM mb_in AS orders"
+               (expectation-refusal :mysql nil orders "SELECT * FROM orders"))))
+      (testing "an expectation that qualifies the table with a database name is refused"
+        (is (=? {:error-type ::errors/unremapped-reference
+                 :references ["mydb.orders"]}
+                (expectation-refusal :mysql nil orders "SELECT * FROM mydb.orders"))))
+      (testing "the query under test is refused for the same reference: its input does not match"
+        (is (= [{:schema "mydb" :name "orders"}]
+               (#'validator/missing-inputs [(sql-input nil "orders")]
+                                           (data-testing.compile/referenced-tables :mysql "SELECT id FROM mydb.orders")
+                                           nil)))))))
