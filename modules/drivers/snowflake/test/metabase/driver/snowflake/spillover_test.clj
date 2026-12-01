@@ -60,6 +60,19 @@
                                            {})))
       (is (= "A" (spillover/pick-warehouse whs 2 {} {"A" 2, "B" 2, "C" 2}))))))
 
+(deftest ^:parallel least-loaded-warehouse-test
+  (let [whs ["A" "B" "C"]]
+    (testing "a warehouse with capacity loses to a less loaded one"
+      (is (= "C" (spillover/least-loaded-warehouse whs {"A" {:running 1, :queued 0}} {"B" 1}))))
+    (testing "queued queries count as load"
+      (is (= "B" (spillover/least-loaded-warehouse whs
+                                                   {"A" {:running 1, :queued 2}
+                                                    "B" {:running 2, :queued 0}
+                                                    "C" {:running 3, :queued 0}}
+                                                   {}))))
+    (testing "the first one on a tie"
+      (is (= "A" (spillover/least-loaded-warehouse whs {} {}))))))
+
 (deftest fetch-loads-test
   (with-redefs [jdbc/query (fn [_spec _sql]
                              [{:name "A", :running 3, :queued 1}
@@ -97,6 +110,32 @@
 
 (defn- queue-timeout-exception []
   (SQLException. "Statement reached its statement or warehouse queuing timeout" "57014" 642))
+
+(deftest retry-goes-to-least-loaded-warehouse-test
+  (let [used    (atom [])
+        calls   (atom 0)
+        details {:warehouse "a", :spillover-warehouses "b, c, d", :spillover-threshold 4, :spillover-queue-timeout 10}
+        conn    (reify Connection)
+        stmt    (reify Statement
+                  (getConnection [_] conn))
+        loads   {"B" {:running 2, :queued 0}
+                 "C" {:running 1, :queued 0}
+                 "D" {:running 0, :queued 0}}]
+    (mt/with-dynamic-fn-redefs [spillover/fetch-loads        (fn [_spec _whs] loads)
+                                spillover/use-warehouse!     (fn [_conn wh] (swap! used conj wh))
+                                spillover/set-queue-timeout! (fn [_stmt _seconds])]
+      (is (= ::rows
+             (spillover/do-with-warehouse
+              (rand-int Integer/MAX_VALUE) details conn
+              (fn [_conn]
+                (spillover/execute-with-queue-retry
+                 stmt
+                 (fn []
+                   (if (<= (swap! calls inc) 2)
+                     (throw (queue-timeout-exception))
+                     ::rows)))))))
+      (testing "B and C are under the threshold, but D is idle, and then C has less load than B"
+        (is (= ["A" "D" "C"] @used))))))
 
 (deftest execute-with-queue-retry-test
   (let [used     (atom [])

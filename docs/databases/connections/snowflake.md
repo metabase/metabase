@@ -109,7 +109,7 @@ Metabase sends each query to the first warehouse that has capacity, starting wit
 
 Metabase reads the load of each warehouse with `SHOW WAREHOUSES` at most once every five seconds, so queries from other tools on the same warehouses count too.
 
-A warehouse can also queue queries below that limit, for example when it runs a few heavy queries. To handle that case, set **Seconds in a warehouse queue before spillover**. When a query waits in the queue of a warehouse for that long, Metabase runs it on another warehouse from the list. The query on the last warehouse left to try has no time limit, so a query doesn't fail when all warehouses are busy. Leave the field empty to keep queued queries where they are.
+A warehouse can also queue queries below that limit, for example when it runs a few heavy queries. To handle that case, set **Seconds in a warehouse queue before spillover**. When a query waits in the queue of a warehouse for that long, Metabase moves it to the least loaded warehouse that the query hasn't tried yet. The query on the last warehouse left to try has no time limit, so a query doesn't fail when all warehouses are busy. Leave the field empty to keep queued queries where they are.
 
 The role Metabase uses needs the `USAGE` and `MONITOR` privileges on every warehouse in the list. If you use [connection impersonation](../../permissions/impersonation.md), each impersonated role needs them too.
 

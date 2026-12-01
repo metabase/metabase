@@ -66,16 +66,26 @@
                 (and (string? spillover-queue-timeout) (str/blank? spillover-queue-timeout)))
     (parse-pos-int spillover-queue-timeout (tru "Spillover queue timeout must be a positive integer."))))
 
-(defn pick-warehouse
-  "Pick the first warehouse that has no queue and is under `threshold`. When all are busy, pick the least loaded one.
+(defn- busy [loads in-flight wh]
+  (max (get-in loads [wh :running] 0) (get in-flight wh 0)))
+
+(defn- queued [loads wh]
+  (get-in loads [wh :queued] 0))
+
+(defn least-loaded-warehouse
+  "Pick the least loaded warehouse, and the first one in `whs` on a tie.
 
   `loads` is `{warehouse {:running n, :queued n}}` from Snowflake, `in-flight` is `{warehouse n}` from this instance."
+  [whs loads in-flight]
+  (first (sort-by #(+ (busy loads in-flight %) (queued loads %)) whs)))
+
+(defn pick-warehouse
+  "Pick the first warehouse that has no queue and is under `threshold`. When all are busy, pick the least loaded one.
+  See [[least-loaded-warehouse]] for `loads` and `in-flight`."
   [whs threshold loads in-flight]
-  (let [busy   (fn [wh] (max (get-in loads [wh :running] 0) (get in-flight wh 0)))
-        queued (fn [wh] (get-in loads [wh :queued] 0))
-        free?  (fn [wh] (and (zero? (queued wh)) (< (busy wh) threshold)))]
+  (let [free? (fn [wh] (and (zero? (queued loads wh)) (< (busy loads in-flight wh) threshold)))]
     (or (first (filter free? whs))
-        (first (sort-by #(+ (busy %) (queued %)) whs)))))
+        (least-loaded-warehouse whs loads in-flight))))
 
 (defn fetch-loads
   "Read `{warehouse {:running n, :queued n}}` for every warehouse the current role can see. Throws when one of `whs` is
@@ -118,14 +128,14 @@
     (.execute stmt)))
 
 (defn- pick-and-count!
-  "Pick a warehouse from `whs` and count one more query in flight on it. Both in one swap, so that concurrent queries
-  do not all pick the same warehouse."
-  [db-id whs limit loads]
+  "Call `(pick mine)`, where `mine` is `{warehouse n}` in flight for `whs`, and count one more query in flight on the
+  warehouse it returns. Both in one swap, so that concurrent queries do not all pick the same warehouse."
+  [db-id whs pick]
   (let [picked (volatile! nil)]
     (swap! in-flight
            (fn [counts]
              (let [mine (into {} (map (fn [wh] [wh (get counts [db-id wh] 0)])) whs)
-                   wh   (pick-warehouse whs limit loads mine)]
+                   wh   (pick mine)]
                (vreset! picked wh)
                (update counts [db-id wh] (fnil inc 0)))))
     @picked))
@@ -133,7 +143,7 @@
 (defn- release! [db-id wh]
   (swap! in-flight update [db-id wh] dec))
 
-;; Connection in use -> {:db-id, :conn, :whs, :limit, :queue-timeout, :tried (atom)}. The last warehouse in `:tried`
+;; Connection in use -> {:db-id, :conn, :whs, :queue-timeout, :tried (atom)}. The last warehouse in `:tried`
 ;; is the one the connection uses. A Statement returns the pooled Connection that made it, so it finds its entry here.
 (defonce ^:private checkouts (atom {}))
 
@@ -143,13 +153,13 @@
   [db-id details ^Connection conn f]
   (if-let [whs (warehouses details)]
     (let [limit (threshold details)
-          tried (atom [(pick-and-count! db-id whs limit (current-loads db-id conn whs))])]
+          loads (current-loads db-id conn whs)
+          tried (atom [(pick-and-count! db-id whs #(pick-warehouse whs limit loads %))])]
       (try
         (use-warehouse! conn (peek @tried))
         (swap! checkouts assoc conn {:db-id         db-id
                                      :conn          conn
                                      :whs           whs
-                                     :limit         limit
                                      :queue-timeout (queue-timeout details)
                                      :tried         tried})
         (f conn)
@@ -164,10 +174,12 @@
   (.setParameter ^SnowflakeStatement (.unwrap stmt SnowflakeStatement)
                  "STATEMENT_QUEUED_TIMEOUT_IN_SECONDS" (int seconds)))
 
-(defn- move-to-next-warehouse!
-  [{:keys [db-id conn limit tried]} untried]
-  (let [from (peek @tried)
-        to   (pick-and-count! db-id untried limit (current-loads db-id conn untried))]
+(defn- move-to-least-loaded-warehouse!
+  [{:keys [db-id conn tried]} untried]
+  ;; Not `pick-warehouse`: a warehouse under the threshold can still queue big queries.
+  (let [loads (current-loads db-id conn untried)
+        from  (peek @tried)
+        to    (pick-and-count! db-id untried #(least-loaded-warehouse untried loads %))]
     (release! db-id from)
     (swap! tried conj to)
     (log/infof "Snowflake query timed out in the queue of warehouse %s, moving it to %s" from to)
@@ -175,8 +187,9 @@
 
 (defn execute-with-queue-retry
   "Call `(execute!)`, which must execute `stmt`. When its connection has a queue timeout and Snowflake cancels the
-  statement because it stayed in the queue for that long, move the connection to another warehouse and call
-  `(execute!)` again. A statement canceled in the queue never ran, so it is safe to run again.
+  statement because it stayed in the queue for that long, move the connection to the least loaded untried warehouse
+  and call `(execute!)` again. The canceled statement can have run in part before it queued, so `(execute!)` must be
+  safe to run again.
 
   The attempt on the last untried warehouse has no queue timeout, so that a query does not fail when all are busy."
   [^Statement stmt execute!]
@@ -194,7 +207,7 @@
                           ::retry
                           (throw e))))]
         (if (= result ::retry)
-          (do (move-to-next-warehouse! checkout untried)
+          (do (move-to-least-loaded-warehouse! checkout untried)
               (recur))
           result)))
     (execute!)))
