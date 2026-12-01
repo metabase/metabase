@@ -6,6 +6,7 @@
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
    [metabase.search.ingestion.query :as search.ingestion.query]
+   [metabase.search.query-expr :as query-expr]
    [metabase.search.util :as search.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -253,11 +254,15 @@
     (cond-> {:select select-items
              :from   [[active-table :search_index]]}
       (not (str/blank? search-string))
-      (assoc :where (let [clauses (query-terms search-string)
-                          options (query-options)]
-                      (if (seq clauses)
-                        (into [:or] (map #(matching-clause column % options) clauses))
-                        [:= 1 0]))))))
+      (assoc :where (if-let [expr (:search-expr search-ctx)]
+                      ;; MySQL reports the substring keyword flavour, so a structured query matches as substrings,
+                      ;; as on H2, rather than through the full-text index the plain search string uses.
+                      (query-expr/->like-predicate expr column)
+                      (let [clauses (query-terms search-string)
+                            options (query-options)]
+                        (if (seq clauses)
+                          (into [:or] (map #(matching-clause column % options) clauses))
+                          [:= 1 0])))))))
 
 (defmethod specialization/text-score :mysql [{:keys [search-string]}]
   (let [positive-terms (remove :negated? (mapcat identity (query-terms search-string)))
