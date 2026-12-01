@@ -163,6 +163,31 @@ export function Status({ status }: { status: ValueStatus }) {
   );
 }
 
+interface StatusButtonProps {
+  status: ValueStatus;
+  /** The row's name, which tells one row's status button from another's */
+  rowName: string;
+  onClick: () => void;
+}
+
+/** A status that opens the reason for it */
+export function StatusButton({ status, rowName, onClick }: StatusButtonProps) {
+  return (
+    <UnstyledButton
+      display="flex"
+      mih="1.5rem"
+      flex="none"
+      aria-label={`${rowName}: ${status.label}`}
+      onClick={onClick}
+    >
+      <Flex align="center" gap="xs" wrap="nowrap">
+        <Status status={status} />
+        <Icon name="chevronright" c="text-secondary" />
+      </Flex>
+    </UnstyledButton>
+  );
+}
+
 interface ToggleRowProps {
   name: string;
   database?: string;
@@ -301,11 +326,14 @@ function UnknownExamples({ intro }: { intro: string }) {
 
 interface ItemLineProps {
   name: string;
+  icon: IconName;
+  /** A table's database, dimmed after its name */
+  database?: string;
   target: PreviewTarget;
 }
 
-/** The question the panel explains: its name wraps, with the person under it */
-export function ItemLine({ name, target }: ItemLineProps) {
+/** What the panel explains: its name wraps, with the person under it */
+export function ItemLine({ name, icon, database, target }: ItemLineProps) {
   const viewer =
     target.kind === "user"
       ? t`as ${target.user.common_name}`
@@ -313,10 +341,13 @@ export function ItemLine({ name, target }: ItemLineProps) {
 
   return (
     <Flex gap="sm" align="flex-start" wrap="nowrap">
-      <Icon name="table2" c="text-secondary" mt="xxs" flex="none" />
+      <Icon name={icon} c="text-secondary" mt="xxs" flex="none" />
       <Box miw={0}>
         <Text component="div" fz="lg" fw="bold" lh="1.375rem" c="text-primary">
           <span style={{ overflowWrap: "anywhere" }}>{name}</span>
+          {database && (
+            <Text component="span" c="text-secondary">{` · ${database}`}</Text>
+          )}
         </Text>
         <SmallText>{viewer}</SmallText>
       </Box>

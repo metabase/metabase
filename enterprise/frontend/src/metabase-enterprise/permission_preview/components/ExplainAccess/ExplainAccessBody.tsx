@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { jt, msgid, ngettext, t } from "ttag";
 
 import { Code, Flex, Stack } from "metabase/ui";
@@ -15,17 +15,20 @@ import type {
 import { AttributeChip } from "../AttributeChip";
 import type { PreviewTarget } from "../types";
 
+import type { ExplainDetail } from "./ExplainAccessDetail";
 import {
   BodyText,
   Row,
   SheetCard,
   SmallText,
   Status,
+  StatusButton,
   ToggleRow,
   VerdictView,
 } from "./ExplainAccessParts";
 import {
-  type QuestionAnswers,
+  type DataItemType,
+  type ItemAnswers,
   type TableStatus,
   getCollectionName,
   getEnforcedSandboxes,
@@ -43,19 +46,25 @@ import {
   getCreateQueriesStatus,
   getDownloadResultsStatus,
   getDownloadStatus,
+  getNotFilteredStatus,
   getTableStatusDisplay,
 } from "./labels";
 
 interface ExplainAccessBodyProps {
   target: PreviewTarget;
-  answers: QuestionAnswers;
-  download: PermissionDebugAnswer;
+  itemType: DataItemType;
+  answers: ItemAnswers;
+  /** A question's only: a dashboard has no Download row */
+  download?: PermissionDebugAnswer;
+  onOpenDetail: (detail: ExplainDetail) => void;
 }
 
 export function ExplainAccessBody({
   target,
+  itemType,
   answers,
   download,
+  onOpenDetail,
 }: ExplainAccessBodyProps) {
   const { read, query } = answers;
   const { collection } = read.reasons;
@@ -63,13 +72,34 @@ export function ExplainAccessBody({
 
   return (
     <Stack gap="xl">
-      <VerdictView verdict={getVerdict(target, answers)} />
-      {collection && <OpeningCard collection={collection} target={target} />}
+      <VerdictView verdict={getVerdict(target, answers, itemType)} />
+      {collection && (
+        <OpeningCard
+          itemType={itemType}
+          collection={collection}
+          target={target}
+          onOpenDetail={onOpenDetail}
+        />
+      )}
       {tables.length > 0 && (
         <>
-          <DataCard query={query} />
-          <ExploringCard tables={tables} />
-          <DownloadCard tables={tables} download={download} />
+          <DataCard
+            itemType={itemType}
+            query={query}
+            onOpenDetail={onOpenDetail}
+          />
+          <ExploringCard
+            itemType={itemType}
+            tables={tables}
+            onOpenDetail={onOpenDetail}
+          />
+          {download && (
+            <DownloadCard
+              tables={tables}
+              download={download}
+              onOpenDetail={onOpenDetail}
+            />
+          )}
         </>
       )}
     </Stack>
@@ -77,11 +107,18 @@ export function ExplainAccessBody({
 }
 
 interface OpeningCardProps {
+  itemType: DataItemType | "collection";
   collection: PermissionDebugCollection;
   target: PreviewTarget;
+  onOpenDetail: (detail: ExplainDetail) => void;
 }
 
-function OpeningCard({ collection, target }: OpeningCardProps) {
+export function OpeningCard({
+  itemType,
+  collection,
+  target,
+  onOpenDetail,
+}: OpeningCardProps) {
   const getDetail = () => {
     if (collection.value === "none") {
       return null;
@@ -90,27 +127,45 @@ function OpeningCard({ collection, target }: OpeningCardProps) {
       ? t`by rule`
       : getSourceText(collection.groups);
   };
+  const { title, info } = {
+    question: {
+      title: t`Opening this question`,
+      info: t`Questions don't have their own permissions. Anyone who can see the question's collection can open the question.`,
+    },
+    dashboard: {
+      title: t`Opening this dashboard`,
+      info: t`Dashboards don't have their own permissions. Anyone who can see the dashboard's collection can open the dashboard.`,
+    },
+    collection: {
+      title: t`Opening this collection`,
+      info: t`People get the most permissive collection access across all of their groups. Dashboards and questions in this collection get the same access. Open a dashboard or question to see which tables it uses.`,
+    },
+  }[itemType];
+  const name = getCollectionName(collection, target);
 
   return (
     <SheetCard
-      title={t`Opening this question`}
-      info={{
-        label: t`About collection permissions`,
-        text: t`Questions don't have their own permissions. Anyone who can see the question's collection can open the question.`,
-      }}
+      title={title}
+      info={{ label: t`About collection permissions`, text: info }}
     >
-      <Row
-        label={t`Collection`}
-        name={getCollectionName(collection, target)}
-        detail={getDetail()}
-      >
-        <Status status={getCollectionStatus(collection.value)} />
+      <Row label={t`Collection`} name={name} detail={getDetail()}>
+        <StatusButton
+          status={getCollectionStatus(collection.value)}
+          rowName={name}
+          onClick={() => onOpenDetail({ kind: "collection" })}
+        />
       </Row>
     </SheetCard>
   );
 }
 
-function DataCard({ query }: { query: PermissionDebugAnswer }) {
+interface DataCardProps {
+  itemType: DataItemType;
+  query: PermissionDebugAnswer;
+  onOpenDetail: (detail: ExplainDetail) => void;
+}
+
+function DataCard({ itemType, query, onOpenDetail }: DataCardProps) {
   const rows = getTablesWithStatus(query);
   const ofStatus = (wanted: TableStatus) =>
     rows.filter(({ status }) => status === wanted);
@@ -122,22 +177,43 @@ function DataCard({ query }: { query: PermissionDebugAnswer }) {
   const hasToggleRow =
     (ruled.length > 0 && !isLoneTable) ||
     [blocked, noSelfService, canView].some((fold) => fold.length > 1);
+  const { title, info } = {
+    question: {
+      title: t`Data in this question`,
+      info: t`View data on each table decides whether the question's results load. Row and column security shows only the rows that match the person's user attributes.`,
+    },
+    dashboard: {
+      title: t`Data in this dashboard`,
+      info: t`View data on each table decides whether the results of the cards that use it load. Row and column security shows only the rows that match the person's user attributes.`,
+    },
+  }[itemType];
+  const getStatusButton = (
+    table: PermissionDebugTable,
+    status: TableStatus,
+  ) => (
+    <StatusButton
+      status={getTableStatusDisplay(status)}
+      rowName={table.name}
+      onClick={() =>
+        onOpenDetail({
+          kind: "table",
+          permission: "view-data",
+          tableId: table["table-id"],
+        })
+      }
+    />
+  );
 
   return (
-    <SheetCard
-      title={t`Data in this question`}
-      info={{
-        label: t`About View data`,
-        text: t`View data on each table decides whether the question's results load. Row and column security shows only the rows that match the person's user attributes.`,
-      }}
-    >
+    <SheetCard title={title} info={{ label: t`About View data`, text: info }}>
       <FoldedRows
         rows={blocked}
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
+        getStatusButton={getStatusButton}
       />
       {ruled.map(({ table, status }) => {
-        const tableStatus = <Status status={getTableStatusDisplay(status)} />;
+        const tableStatus = getStatusButton(table, status);
         const rules = <TableRules table={table} reasons={query.reasons} />;
         // A lone table has nothing to fold away from, so its rules stay shown
         return isLoneTable ? (
@@ -163,18 +239,51 @@ function DataCard({ query }: { query: PermissionDebugAnswer }) {
         rows={noSelfService}
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
+        getStatusButton={getStatusButton}
       />
       <FoldedRows
         rows={canView}
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
+        getStatusButton={getStatusButton}
       />
       {usesSql(query.reasons) && (
-        <BodyText c="text-secondary" py="sm">
-          {t`Row and column security never applies to SQL questions.`}
-        </BodyText>
+        <>
+          {itemType === "dashboard" && (
+            <SqlCards reasons={query.reasons} hasChevronSlot={hasToggleRow} />
+          )}
+          <BodyText c="text-secondary" py="sm">
+            {t`Row and column security never applies to SQL questions.`}
+          </BodyText>
+        </>
       )}
     </SheetCard>
+  );
+}
+
+interface SqlCardsProps {
+  reasons: PermissionDebugReasons;
+  hasChevronSlot: boolean;
+}
+
+/** Which of a dashboard's cards are SQL, which no row and column security rule filters */
+function SqlCards({ reasons, hasChevronSlot }: SqlCardsProps) {
+  const cards = reasons["sql-cards"] ?? [];
+  const status = <Status status={getNotFilteredStatus()} />;
+
+  if (cards.length === 1) {
+    return (
+      <Row name={cards[0].name} hasChevronSlot={hasChevronSlot}>
+        {status}
+      </Row>
+    );
+  }
+  return (
+    <ToggleRow name={t`${cards.length} SQL cards`} status={status}>
+      {cards.map((card) => (
+        <Row key={card["card-id"]} name={card.name} />
+      ))}
+    </ToggleRow>
   );
 }
 
@@ -182,10 +291,19 @@ interface FoldedRowsProps {
   rows: { table: PermissionDebugTable; status: TableStatus }[];
   reasons: PermissionDebugReasons;
   hasChevronSlot: boolean;
+  getStatusButton: (
+    table: PermissionDebugTable,
+    status: TableStatus,
+  ) => ReactNode;
 }
 
 /** Tables with one status: two or more fold into a row, one stays its own */
-function FoldedRows({ rows, reasons, hasChevronSlot }: FoldedRowsProps) {
+function FoldedRows({
+  rows,
+  reasons,
+  hasChevronSlot,
+  getStatusButton,
+}: FoldedRowsProps) {
   const items = rows.map(({ table, status }) => (
     <Row
       key={table["table-id"]}
@@ -195,7 +313,7 @@ function FoldedRows({ rows, reasons, hasChevronSlot }: FoldedRowsProps) {
       note={<ConnectionNotes table={table} reasons={reasons} />}
       hasChevronSlot={rows.length === 1 && hasChevronSlot}
     >
-      <Status status={getTableStatusDisplay(status)} />
+      {getStatusButton(table, status)}
     </Row>
   ));
 
@@ -326,7 +444,13 @@ function ImpersonationSentence({ impersonation }: ImpersonationSentenceProps) {
   return jt`Impersonation: connects as the role ${role}, set by ${attribute}.`;
 }
 
-function ExploringCard({ tables }: { tables: PermissionDebugTable[] }) {
+interface ExploringCardProps {
+  itemType: DataItemType;
+  tables: PermissionDebugTable[];
+  onOpenDetail: (detail: ExplainDetail) => void;
+}
+
+function ExploringCard({ itemType, tables, onOpenDetail }: ExploringCardProps) {
   const values = new Set(tables.map((table) => table["create-queries"].value));
   const rows = tables.map((table) => (
     <Row
@@ -335,17 +459,34 @@ function ExploringCard({ tables }: { tables: PermissionDebugTable[] }) {
       database={table["db-name"]}
       detail={getSourceText(table["create-queries"].groups)}
     >
-      <Status status={getCreateQueriesStatus(table["create-queries"].value)} />
+      <StatusButton
+        status={getCreateQueriesStatus(table["create-queries"].value)}
+        rowName={table.name}
+        onClick={() =>
+          onOpenDetail({
+            kind: "table",
+            permission: "create-queries",
+            tableId: table["table-id"],
+          })
+        }
+      />
     </Row>
   ));
+  const { title, info } = {
+    question: {
+      title: t`Exploring this question`,
+      info: t`Create queries on each table decides whether the person can explore the question's results or start a new question from those results.`,
+    },
+    dashboard: {
+      title: t`Exploring this dashboard`,
+      info: t`Create queries on each table decides whether the person can explore the dashboard's results or start a new question from those results.`,
+    },
+  }[itemType];
 
   return (
     <SheetCard
-      title={t`Exploring this question`}
-      info={{
-        label: t`About Create queries`,
-        text: t`Create queries on each table decides whether the person can explore the question's results or start a new question from those results.`,
-      }}
+      title={title}
+      info={{ label: t`About Create queries`, text: info }}
     >
       {tables.length === 1 ? (
         rows
@@ -380,10 +521,11 @@ function ExploringCard({ tables }: { tables: PermissionDebugTable[] }) {
 interface DownloadCardProps {
   tables: PermissionDebugTable[];
   download: PermissionDebugAnswer;
+  onOpenDetail: (detail: ExplainDetail) => void;
 }
 
 /** What an export of the question gets, opening to what sets it */
-function DownloadCard({ tables, download }: DownloadCardProps) {
+function DownloadCard({ tables, download, onOpenDetail }: DownloadCardProps) {
   const reason = download.reasons.download;
   if (!reason) {
     return null;
@@ -412,7 +554,11 @@ function DownloadCard({ tables, download }: DownloadCardProps) {
         {reason.kind === "sql" ? (
           <SqlDownloadRows groups={reason.groups} />
         ) : (
-          <TableDownloadRows tables={tables} level={reason.value} />
+          <TableDownloadRows
+            tables={tables}
+            level={reason.value}
+            onOpenDetail={onOpenDetail}
+          />
         )}
       </ToggleRow>
       {isUndecided && <UndecidedDownloadNote />}
@@ -432,9 +578,14 @@ interface TableDownloadRowsProps {
   tables: PermissionDebugTable[];
   /** What the question's export gets */
   level: string;
+  onOpenDetail: (detail: ExplainDetail) => void;
 }
 
-function TableDownloadRows({ tables, level }: TableDownloadRowsProps) {
+function TableDownloadRows({
+  tables,
+  level,
+  onOpenDetail,
+}: TableDownloadRowsProps) {
   return (
     <>
       <BodyText c="text-secondary" py="sm">
@@ -456,7 +607,17 @@ function TableDownloadRows({ tables, level }: TableDownloadRowsProps) {
             database={table["db-name"]}
             detail={detail}
           >
-            <Status status={getDownloadResultsStatus(value)} />
+            <StatusButton
+              status={getDownloadResultsStatus(value)}
+              rowName={table.name}
+              onClick={() =>
+                onOpenDetail({
+                  kind: "table",
+                  permission: "download-results",
+                  tableId: table["table-id"],
+                })
+              }
+            />
           </Row>
         );
       })}

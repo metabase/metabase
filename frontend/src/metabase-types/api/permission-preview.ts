@@ -1,4 +1,6 @@
 import type { CardId } from "./card";
+import type { RegularCollectionId } from "./collection";
+import type { DashboardId } from "./dashboard";
 import type { DatabaseId } from "./database";
 import type { GroupId } from "./group";
 import type { TableId } from "./table";
@@ -21,11 +23,14 @@ export type PermissionPreviewSession = {
 export type PermissionDebugAction =
   | "card/read"
   | "card/query"
-  | "card/download-data";
+  | "card/download-data"
+  | "dashboard/read"
+  | "dashboard/query"
+  | "collection/read";
 
 export type PermissionDebugRequest = {
   user_id: UserId;
-  model_id: CardId;
+  model_id: CardId | DashboardId | RegularCollectionId;
   action_type: PermissionDebugAction;
 };
 
@@ -121,7 +126,7 @@ export type PermissionDebugDownload =
 
 export type PermissionDebugReasons = {
   collection?: PermissionDebugCollection;
-  /** A query check only: the question, when its query uses SQL */
+  /** A query check only: the questions whose query uses SQL */
   "sql-cards"?: { "card-id": CardId; name: string; "db-id": DatabaseId }[];
   tables?: PermissionDebugTable[];
   impersonations?: PermissionDebugImpersonation[];
@@ -134,4 +139,6 @@ export type PermissionDebugAnswer = {
   decision: PermissionDebugDecision;
   segment: ("sandboxed" | "impersonated" | "routed")[];
   reasons: PermissionDebugReasons;
+  /** A dashboard's query check counts its cards */
+  data: { "cards-total"?: number; "cards-blocked"?: number };
 };

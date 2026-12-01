@@ -50,6 +50,22 @@ export function getTableStatusDisplay(status: TableStatus): ValueStatus {
   }
 }
 
+export function getNotFilteredStatus(): ValueStatus {
+  return { label: t`Not filtered`, icon: "info", color: "text-secondary" };
+}
+
+/** A group's View data, in the words of the permissions page */
+export function getViewDataStatus(value: string): ValueStatus {
+  switch (value) {
+    case "blocked":
+      return getTableStatusDisplay("blocked");
+    case "legacy-no-self-service":
+      return getTableStatusDisplay("no-self-service");
+    default:
+      return getTableStatusDisplay("can-view");
+  }
+}
+
 export function getCreateQueriesStatus(value: string): ValueStatus {
   switch (value) {
     case "query-builder-and-native":

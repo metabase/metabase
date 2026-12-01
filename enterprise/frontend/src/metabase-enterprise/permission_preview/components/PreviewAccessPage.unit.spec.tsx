@@ -285,7 +285,7 @@ describe("PreviewAccessPage", () => {
 
     expect(
       await screen.findByText(
-        "Open a question to see why they can or can't open it.",
+        "Open a question, dashboard or collection to see why they can or can't open it.",
       ),
     ).toBeInTheDocument();
   });
@@ -474,39 +474,41 @@ describe("PreviewAccessPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows only the attribute chips the open question uses, and all chips while loading or on other pages", async () => {
-    const queryAnswer = defer<PermissionDebugAnswer>();
-    setupPermissionDebugEndpoints({
-      "card/read": createAnswer(),
-      "card/query": queryAnswer.promise,
-      "card/download-data": createAnswer(),
-    });
-    setup({ policyAttributes: ["region", "plan"] });
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
-    await userEvent.click(await screen.findByText("Sales"));
-    const frame = await getFrame("Sales");
-    sendMessage(createLocationMessage("question/13"), frame.contentWindow);
+  it.each([
+    { item: "question/13", action: "card/query" },
+    { item: "dashboard/3", action: "dashboard/query" },
+  ] as const)(
+    "shows only the attribute chips the open $item uses, and all chips while loading or on other pages",
+    async ({ item, action }) => {
+      const queryAnswer = defer<PermissionDebugAnswer>();
+      setupPermissionDebugEndpoints({ [action]: queryAnswer.promise });
+      setup({ policyAttributes: ["region", "plan"] });
+      await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+      await userEvent.click(await screen.findByText("Sales"));
+      const frame = await getFrame("Sales");
+      sendMessage(createLocationMessage(item), frame.contentWindow);
 
-    expect(
-      await screen.findByRole("button", { name: "plan: No value" }),
-    ).toBeInTheDocument();
-    queryAnswer.resolve(createRegionAnswer());
-
-    await waitFor(() =>
       expect(
-        screen.queryByRole("button", { name: "plan: No value" }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(
-      screen.getByRole("button", { name: "region: No value" }),
-    ).toBeInTheDocument();
+        await screen.findByRole("button", { name: "plan: No value" }),
+      ).toBeInTheDocument();
+      queryAnswer.resolve(createRegionAnswer());
 
-    sendMessage(createLocationMessage("dashboard/3"), frame.contentWindow);
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "plan: No value" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(
+        screen.getByRole("button", { name: "region: No value" }),
+      ).toBeInTheDocument();
 
-    expect(
-      await screen.findByRole("button", { name: "plan: No value" }),
-    ).toBeInTheDocument();
-  });
+      sendMessage(createLocationMessage("collection/5"), frame.contentWindow);
+
+      expect(
+        await screen.findByRole("button", { name: "plan: No value" }),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("keeps what was typed when it leads nowhere, and leaves the error to the frame", async () => {
     setup();

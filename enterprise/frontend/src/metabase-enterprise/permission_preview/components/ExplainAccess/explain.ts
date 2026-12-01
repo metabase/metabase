@@ -23,17 +23,24 @@ export type Verdict =
   | { kind: "success" | "filtered" | "warning" | "error"; text: string }
   | { kind: "unknown"; text: string; examplesIntro: string };
 
-/** The checks of one question: opening it and seeing its results */
-export type QuestionAnswers = {
+/** An item whose panel says whether its data loads, and how */
+export type DataItemType = "question" | "dashboard";
+
+/** The checks of one question or dashboard: opening it and seeing its results */
+export type ItemAnswers = {
   read: PermissionDebugAnswer;
   query: PermissionDebugAnswer;
 };
 
 export function getVerdict(
   target: PreviewTarget,
-  { read, query }: QuestionAnswers,
+  { read, query }: ItemAnswers,
+  itemType: DataItemType = "question",
 ): Verdict {
-  const sentences = getVerdictSentences(target);
+  const sentences = {
+    question: getQuestionVerdictSentences,
+    dashboard: getDashboardVerdictSentences,
+  }[itemType](target, query.data);
 
   if (read.decision === "denied") {
     return { kind: "error", text: sentences.cannotOpen };
@@ -61,7 +68,7 @@ export function getVerdict(
 }
 
 // Whole sentences per kind: a translator can't fit a name phrase into a shared one
-function getVerdictSentences(target: PreviewTarget) {
+function getQuestionVerdictSentences(target: PreviewTarget) {
   if (target.kind === "group") {
     const group = target.group.name;
     return {
@@ -80,6 +87,69 @@ function getVerdictSentences(target: PreviewTarget) {
   };
 }
 
+function getDashboardVerdictSentences(
+  target: PreviewTarget,
+  {
+    "cards-total": total = 0,
+    "cards-blocked": blocked = 0,
+  }: PermissionDebugAnswer["data"],
+) {
+  const seesNone = blocked === total;
+
+  if (target.kind === "group") {
+    const group = target.group.name;
+    return {
+      cannotOpen: t`A member of ${group} can't open this dashboard.`,
+      cannotSeeResults: seesNone
+        ? t`A member of ${group} can open this dashboard but can't see any of its cards.`
+        : t`A member of ${group} can open this dashboard but can't see ${blocked} of its ${total} cards.`,
+      canSee: t`A member of ${group} can see this dashboard.`,
+    };
+  }
+  const userName = target.user.common_name;
+  return {
+    cannotOpen: t`${userName} can't open this dashboard.`,
+    cannotSeeResults: seesNone
+      ? t`${userName} can open this dashboard but can't see any of its cards.`
+      : t`${userName} can open this dashboard but can't see ${blocked} of its ${total} cards.`,
+    canSee: t`${userName} can see this dashboard.`,
+  };
+}
+
+export function getCollectionVerdict(
+  target: PreviewTarget,
+  collection: PermissionDebugCollection,
+): Verdict {
+  if (target.kind === "group") {
+    const group = target.group.name;
+    const verdicts: Record<PermissionDebugCollection["value"], Verdict> = {
+      curate: {
+        kind: "success",
+        text: t`A member of ${group} can curate this collection.`,
+      },
+      view: {
+        kind: "success",
+        text: t`A member of ${group} can view this collection.`,
+      },
+      none: {
+        kind: "error",
+        text: t`A member of ${group} can't open this collection.`,
+      },
+    };
+    return verdicts[collection.value];
+  }
+  const userName = target.user.common_name;
+  const verdicts: Record<PermissionDebugCollection["value"], Verdict> = {
+    curate: {
+      kind: "success",
+      text: t`${userName} can curate this collection.`,
+    },
+    view: { kind: "success", text: t`${userName} can view this collection.` },
+    none: { kind: "error", text: t`${userName} can't open this collection.` },
+  };
+  return verdicts[collection.value];
+}
+
 /** The tables, the ones the person has the most trouble with first */
 export function getTablesWithStatus(query: PermissionDebugAnswer) {
   const order: Record<TableStatus, number> = {
@@ -96,7 +166,7 @@ export function getTablesWithStatus(query: PermissionDebugAnswer) {
 
 export function getTableStatus(
   table: PermissionDebugTable,
-  query: PermissionDebugAnswer,
+  query: Pick<PermissionDebugAnswer, "reasons">,
 ): TableStatus {
   const viewData = table["view-data"].value;
   if (viewData === "blocked") {

@@ -3,6 +3,8 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCardEndpoints,
+  setupCollectionByIdEndpoint,
+  setupDashboardEndpoints,
   setupPermissionDebugEndpoints,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
@@ -10,11 +12,17 @@ import { defer } from "metabase/utils/promise";
 import type {
   PermissionDebugAction,
   PermissionDebugAnswer,
+  PermissionDebugCollection,
   PermissionDebugDownload,
   PermissionDebugReasons,
+  PermissionDebugTable,
   UserId,
 } from "metabase-types/api";
-import { createMockCard } from "metabase-types/api/mocks";
+import {
+  createMockCard,
+  createMockCollection,
+  createMockDashboard,
+} from "metabase-types/api/mocks";
 
 import type { PreviewTarget } from "../types";
 
@@ -39,6 +47,7 @@ type Answers = Partial<
 >;
 
 interface SetupOpts {
+  item?: string;
   answers?: Answers;
   target?: PreviewTarget;
   /** `null` while the preview hasn't started */
@@ -46,6 +55,7 @@ interface SetupOpts {
 }
 
 function setup({
+  item = "question/12",
   answers = {},
   target = USER_TARGET,
   userId = 2,
@@ -58,7 +68,17 @@ function setup({
       kind: "query-builder",
       value: "one-million-rows",
     }),
+    "dashboard/read": createAnswer({
+      reasons: { collection: createCollection() },
+    }),
+    "dashboard/query": withTables({}),
     ...answers,
+  });
+  setupDashboardEndpoints(
+    createMockDashboard({ id: 3, name: "Sales dashboard" }),
+  );
+  setupCollectionByIdEndpoint({
+    collections: [createMockCollection({ id: 5, name: "Sales reports" })],
   });
 
   function renderItem(item: string) {
@@ -72,7 +92,7 @@ function setup({
       />
     );
   }
-  const { rerender } = renderWithProviders(renderItem("question/12"));
+  const { rerender } = renderWithProviders(renderItem(item));
 
   return { showItem: (item: string) => rerender(renderItem(item)) };
 }
@@ -592,13 +612,252 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Another question")).toBeInTheDocument();
 
-    showItem("dashboard/3");
+    showItem("collection/root");
 
     expect(
-      screen.getByText("Open a question to see why they can or can't open it."),
+      screen.getByText(
+        "Open a question, dashboard or collection to see why they can or can't open it.",
+      ),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("Sandy Sales can see this question."),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      cards: "some",
+      blocked: 1,
+      text: "Sandy Sales can open this dashboard but can't see 1 of its 3 cards.",
+    },
+    {
+      cards: "all",
+      blocked: 3,
+      text: "Sandy Sales can open this dashboard but can't see any of its cards.",
+    },
+  ])(
+    "says that the person can't see $cards of a dashboard's cards, with no Download row",
+    async ({ blocked, text }) => {
+      setup({
+        item: "dashboard/3",
+        answers: {
+          "dashboard/query": withTables(
+            {},
+            {
+              decision: "denied",
+              data: { "cards-total": 3, "cards-blocked": blocked },
+            },
+          ),
+        },
+      });
+
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.getByText("Sales dashboard")).toBeInTheDocument();
+      expect(screen.getByText("Data in this dashboard")).toBeInTheDocument();
+      expect(screen.queryByText("Download")).not.toBeInTheDocument();
+    },
+  );
+
+  it("lists a dashboard's SQL cards, which no row and column security rule filters", async () => {
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables({
+          "sql-cards": [
+            { "card-id": 12, name: "Orders by state", "db-id": 1 },
+            { "card-id": 13, name: "Orders by month", "db-id": 1 },
+          ],
+        }),
+      },
+    });
+
+    const sqlCards = await screen.findByRole("button", {
+      name: /2 SQL cards$/,
+    });
+    expect(screen.getByText("Not filtered")).toBeInTheDocument();
+    expect(screen.getByText(SQL_SENTENCE)).toBeInTheDocument();
+    expect(screen.queryByText("Orders by month")).not.toBeInTheDocument();
+
+    await userEvent.click(sqlCards);
+
+    expect(screen.getByText("Orders by state")).toBeInTheDocument();
+    expect(screen.getByText("Orders by month")).toBeInTheDocument();
+  });
+
+  it.each<{
+    collection: string;
+    opts: Partial<PermissionDebugCollection>;
+    verdict: string;
+    status: string;
+    name: string;
+  }>([
+    {
+      collection: "a collection they can curate",
+      opts: {},
+      verdict: "Sandy Sales can curate this collection.",
+      status: "Curate",
+      name: "Sales reports",
+    },
+    {
+      collection: "a collection they can view",
+      opts: { value: "view" },
+      verdict: "Sandy Sales can view this collection.",
+      status: "View",
+      name: "Sales reports",
+    },
+    {
+      collection: "a collection they have no access to",
+      opts: { value: "none" },
+      verdict: "Sandy Sales can't open this collection.",
+      status: "No access",
+      name: "Sales reports",
+    },
+    {
+      collection: "their own personal collection",
+      opts: { "personal?": true, "by-rule": true, groups: [] },
+      verdict: "Sandy Sales can curate this collection.",
+      status: "Curate",
+      name: "Sandy Sales's personal collection",
+    },
+  ])(
+    "explains the access to $collection",
+    async ({ opts, verdict, status, name }) => {
+      setup({
+        item: "collection/5",
+        answers: {
+          "collection/read": createAnswer({
+            reasons: { collection: createCollection(opts) },
+          }),
+        },
+      });
+
+      expect(await screen.findByText(verdict)).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: `${name}: ${status}` }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each<{
+    status: string;
+    table?: Partial<PermissionDebugTable>;
+    reasons?: PermissionDebugReasons;
+    button: string;
+    opens?: string;
+    results: string[];
+  }>([
+    {
+      status: "collection access",
+      button: "Sales reports: Curate",
+      results: [
+        "Sandy Sales has Curate access to the Sales reports collection, from Sales.",
+        "The most permissive group applies.",
+      ],
+    },
+    {
+      status: "a blocked table",
+      table: {
+        "view-data": {
+          value: "blocked",
+          groups: [createGroupValue("Sales", "blocked", true)],
+        },
+      },
+      button: "Orders: Blocked",
+      results: [
+        "Sandy Sales is blocked from Sample Database / Orders.",
+        "Sandy Sales is blocked in every group they're in. To let them see this table, give one of those groups access.",
+      ],
+    },
+    {
+      status: "filtered rows",
+      table: { sandboxes: [createSandbox()] },
+      button: "Orders: Row and column security",
+      results: [
+        "Sandy Sales sees only the Orders rows that match the user attributes below.",
+        "Row and column security",
+        "→ Products.Category",
+        "All columns",
+      ],
+    },
+    {
+      status: "an impersonated connection",
+      reasons: { impersonations: [createImpersonation()] },
+      button: "Orders: Impersonated",
+      results: [
+        "Sandy Sales queries Sample Database with the database role below.",
+        "Connection impersonation",
+        "sales_reader",
+      ],
+    },
+    {
+      status: "full access",
+      button: "Orders: Can view",
+      results: [
+        "Sandy Sales has View data set to Can view on Orders, from Sales.",
+        "The most permissive group applies.",
+      ],
+    },
+    {
+      status: "Create queries",
+      button: "Orders: Query builder only",
+      results: [
+        "Sandy Sales has Create queries set to Query builder only on Orders.",
+        "Sandy Sales has Create queries set to Query builder only in every group they're in.",
+      ],
+    },
+    {
+      status: "Download results",
+      button: "Orders: 1 million rows",
+      opens: "Query builder results",
+      results: [
+        "Sandy Sales has Download results set to 1 million rows on Orders.",
+      ],
+    },
+  ])(
+    "opens the reason for $status, and goes back",
+    async ({ table, reasons, button, opens, results }) => {
+      setup({
+        answers: {
+          "card/query": withTables({
+            tables: [createTable(table)],
+            ...reasons,
+          }),
+        },
+      });
+      const verdict = "Sandy Sales can see this question.";
+      expect(await screen.findByText(verdict)).toBeInTheDocument();
+      if (opens) {
+        await userEvent.click(
+          screen.getByRole("button", { name: new RegExp(`${opens}$`) }),
+        );
+      }
+
+      await userEvent.click(screen.getByRole("button", { name: button }));
+
+      for (const result of results) {
+        expect(screen.getByText(result)).toBeInTheDocument();
+      }
+      expect(screen.queryByText(verdict)).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: /Back$/ }));
+
+      expect(screen.getByText(verdict)).toBeInTheDocument();
+    },
+  );
+
+  it("starts from the cards again when the frame shows another item", async () => {
+    const { showItem } = setup();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Orders: Can view" }),
+    );
+
+    showItem("dashboard/3");
+
+    expect(
+      await screen.findByText("Sandy Sales can see this dashboard."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Back$/ }),
     ).not.toBeInTheDocument();
   });
 });

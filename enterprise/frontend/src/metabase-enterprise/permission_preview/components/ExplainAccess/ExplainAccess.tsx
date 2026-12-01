@@ -1,20 +1,37 @@
+import { useState } from "react";
 import { t } from "ttag";
 
-import { skipToken, useGetCardQuery } from "metabase/api";
+import {
+  skipToken,
+  useGetCardQuery,
+  useGetCollectionQuery,
+  useGetDashboardQuery,
+} from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { Sidesheet } from "metabase/common/components/Sidesheet";
 import {
   NOT_FOUND_ITEM,
   parseItem,
 } from "metabase/embedding/permission-preview/item";
-import { ActionIcon, Box, Flex, Icon, Stack, Title } from "metabase/ui";
+import { ActionIcon, Box, Button, Flex, Icon, Stack, Title } from "metabase/ui";
 import { useGetPermissionDebugQuery } from "metabase-enterprise/api";
-import type { CardId, PermissionDebugAction, UserId } from "metabase-types/api";
+import type {
+  IconName,
+  PermissionDebugAction,
+  PermissionDebugAnswer,
+  UserId,
+} from "metabase-types/api";
 
 import type { PreviewTarget } from "../types";
 
-import { ExplainAccessBody } from "./ExplainAccessBody";
-import { BodyText, ItemLine } from "./ExplainAccessParts";
+import { ExplainAccessBody, OpeningCard } from "./ExplainAccessBody";
+import {
+  CollectionDetail,
+  type ExplainDetail,
+  TableDetail,
+} from "./ExplainAccessDetail";
+import { BodyText, ItemLine, VerdictView } from "./ExplainAccessParts";
+import { type DataItemType, getCollectionVerdict } from "./explain";
 
 interface ExplainAccessProps {
   target: PreviewTarget;
@@ -27,7 +44,7 @@ interface ExplainAccessProps {
   onClose: () => void;
 }
 
-/** Says why the person can or can't open the question the frame shows */
+/** Says why the person can or can't open the item the frame shows */
 export function ExplainAccess({
   target,
   userId,
@@ -35,12 +52,33 @@ export function ExplainAccess({
   isSheet,
   onClose,
 }: ExplainAccessProps) {
+  const [opened, setOpened] = useState<{
+    item: string;
+    detail: ExplainDetail;
+  } | null>(null);
+  // Once the frame shows another item, its panel starts from the cards again
+  if (opened && opened.item !== item) {
+    setOpened(null);
+  }
+  const detail = opened?.item === item ? opened.detail : null;
+  const backButton = detail && (
+    <Button
+      variant="subtle"
+      size="compact-md"
+      leftSection={<Icon name="chevronleft" />}
+      onClick={() => setOpened(null)}
+    >
+      {t`Back`}
+    </Button>
+  );
   const content = (
     <ExplainAccessContent
       key={item}
       target={target}
       userId={userId}
       item={item}
+      detail={detail}
+      onOpenDetail={(detail) => setOpened({ item, detail })}
     />
   );
 
@@ -50,7 +88,12 @@ export function ExplainAccess({
         isOpen
         size="sm"
         withOverlay={false}
-        title={t`Explain access`}
+        title={
+          <Flex component="span" align="center" gap="sm">
+            {backButton}
+            {t`Explain access`}
+          </Flex>
+        }
         onClose={onClose}
       >
         {content}
@@ -70,7 +113,10 @@ export function ExplainAccess({
       }}
     >
       <Flex px="xl" pt="xl" pb="lg" align="center" justify="space-between">
-        <Title order={4} lh="1.25rem">{t`Explain access`}</Title>
+        <Flex align="center" gap="sm">
+          {backButton}
+          <Title order={4} lh="1.25rem">{t`Explain access`}</Title>
+        </Flex>
         <ActionIcon
           aria-label={t`Close`}
           variant="subtle"
@@ -90,64 +136,233 @@ export function ExplainAccess({
 type ExplainAccessContentProps = Pick<
   ExplainAccessProps,
   "target" | "userId" | "item"
->;
+> &
+  DetailProps;
+
+interface DetailProps {
+  /** The status whose reason is shown instead of the item's cards */
+  detail: ExplainDetail | null;
+  onOpenDetail: (detail: ExplainDetail) => void;
+}
 
 function ExplainAccessContent({
   target,
   userId,
   item,
+  detail,
+  onOpenDetail,
 }: ExplainAccessContentProps) {
   const parsed = parseItem(item);
+  const props = { target, userId, detail, onOpenDetail };
 
   if (parsed?.type === "question") {
-    return <ExplainedQuestion target={target} userId={userId} id={parsed.id} />;
+    return <ExplainedQuestion {...props} id={parsed.id} />;
+  }
+  if (parsed?.type === "dashboard") {
+    return <ExplainedDashboard {...props} id={parsed.id} />;
+  }
+  if (parsed?.type === "collection" && typeof parsed.id === "number") {
+    return <ExplainedCollection {...props} id={parsed.id} />;
   }
   return (
     <BodyText c="text-secondary">
       {item === NOT_FOUND_ITEM
         ? t`Couldn't explain this access.`
-        : t`Open a question to see why they can or can't open it.`}
+        : t`Open a question, dashboard or collection to see why they can or can't open it.`}
     </BodyText>
   );
 }
 
-interface ExplainedQuestionProps {
-  target: PreviewTarget;
-  userId: UserId | undefined;
-  id: CardId;
+type ExplainedItemProps = Pick<ExplainAccessProps, "target" | "userId"> &
+  DetailProps & { id: number };
+
+function getRequest(
+  userId: UserId | undefined,
+  id: number,
+  actionType: PermissionDebugAction,
+) {
+  return userId === undefined
+    ? skipToken
+    : { user_id: userId, model_id: id, action_type: actionType };
 }
 
-function ExplainedQuestion({ target, userId, id }: ExplainedQuestionProps) {
+function ExplainedQuestion({ userId, id, ...props }: ExplainedItemProps) {
   const card = useGetCardQuery({ id });
-  const getRequest = (actionType: PermissionDebugAction) =>
-    userId === undefined
-      ? skipToken
-      : { user_id: userId, model_id: id, action_type: actionType };
-  const read = useGetPermissionDebugQuery(getRequest("card/read"));
-  const query = useGetPermissionDebugQuery(getRequest("card/query"));
-  const download = useGetPermissionDebugQuery(getRequest("card/download-data"));
+  const read = useGetPermissionDebugQuery(getRequest(userId, id, "card/read"));
+  const query = useGetPermissionDebugQuery(
+    getRequest(userId, id, "card/query"),
+  );
+  const download = useGetPermissionDebugQuery(
+    getRequest(userId, id, "card/download-data"),
+  );
 
-  const error = read.error ?? query.error ?? download.error;
-  const answers = read.currentData &&
-    query.currentData && {
-      read: read.currentData,
-      query: query.currentData,
-    };
+  return (
+    <ExplainedData
+      {...props}
+      itemType="question"
+      name={card.currentData?.name ?? ""}
+      icon="table2"
+      error={read.error ?? query.error ?? download.error}
+      read={read.currentData}
+      query={query.currentData}
+      download={download.currentData}
+      isLoadingDownload={!download.currentData}
+    />
+  );
+}
+
+function ExplainedDashboard({ userId, id, ...props }: ExplainedItemProps) {
+  const dashboard = useGetDashboardQuery({ id });
+  const read = useGetPermissionDebugQuery(
+    getRequest(userId, id, "dashboard/read"),
+  );
+  const query = useGetPermissionDebugQuery(
+    getRequest(userId, id, "dashboard/query"),
+  );
+
+  return (
+    <ExplainedData
+      {...props}
+      itemType="dashboard"
+      name={dashboard.currentData?.name ?? ""}
+      icon="dashboard"
+      error={read.error ?? query.error}
+      read={read.currentData}
+      query={query.currentData}
+    />
+  );
+}
+
+interface ExplainedDataProps extends DetailProps {
+  target: PreviewTarget;
+  itemType: DataItemType;
+  name: string;
+  icon: IconName;
+  error: unknown;
+  read: PermissionDebugAnswer | undefined;
+  query: PermissionDebugAnswer | undefined;
+  download?: PermissionDebugAnswer;
+  isLoadingDownload?: boolean;
+}
+
+/** A question or a dashboard: its cards, or the reason for one of their statuses */
+function ExplainedData({
+  target,
+  itemType,
+  name,
+  icon,
+  error,
+  read,
+  query,
+  download,
+  isLoadingDownload = false,
+  detail,
+  onOpenDetail,
+}: ExplainedDataProps) {
+  const answers = read && query && { read, query };
+  const table =
+    detail?.kind === "table"
+      ? query?.reasons.tables?.find(
+          (table) => table["table-id"] === detail.tableId,
+        )
+      : undefined;
+  const getDetailView = () => {
+    if (detail?.kind === "collection" && read?.reasons.collection) {
+      return (
+        <CollectionDetail
+          target={target}
+          collection={read.reasons.collection}
+        />
+      );
+    }
+    if (detail?.kind === "table" && table && query) {
+      return (
+        <TableDetail
+          target={target}
+          permission={detail.permission}
+          table={table}
+          reasons={query.reasons}
+        />
+      );
+    }
+    return null;
+  };
 
   return (
     <Stack gap="xl">
-      <ItemLine name={card.currentData?.name ?? ""} target={target} />
+      {table ? (
+        <ItemLine
+          name={table.name}
+          database={table["db-name"]}
+          icon="table2"
+          target={target}
+        />
+      ) : (
+        <ItemLine name={name} icon={icon} target={target} />
+      )}
       <LoadingAndErrorWrapper
-        loading={!error && !(answers && download.currentData)}
+        loading={!error && !(answers && !isLoadingDownload)}
         error={error ? t`Couldn't explain this access.` : null}
       >
-        {answers && download.currentData && (
-          <ExplainAccessBody
-            target={target}
-            answers={answers}
-            download={download.currentData}
-          />
-        )}
+        {answers &&
+          !isLoadingDownload &&
+          (getDetailView() ?? (
+            <ExplainAccessBody
+              target={target}
+              itemType={itemType}
+              answers={answers}
+              download={download}
+              onOpenDetail={onOpenDetail}
+            />
+          ))}
+      </LoadingAndErrorWrapper>
+    </Stack>
+  );
+}
+
+function ExplainedCollection({
+  target,
+  userId,
+  id,
+  detail,
+  onOpenDetail,
+}: ExplainedItemProps) {
+  const collection = useGetCollectionQuery({ id });
+  const read = useGetPermissionDebugQuery(
+    getRequest(userId, id, "collection/read"),
+  );
+  const reasons = read.currentData?.reasons.collection;
+
+  return (
+    <Stack gap="xl">
+      <ItemLine
+        name={collection.currentData?.name ?? ""}
+        icon="collection"
+        target={target}
+      />
+      <LoadingAndErrorWrapper
+        loading={!read.error && !read.currentData}
+        // An answer with no collection means there is no such collection
+        error={
+          read.error || (read.currentData && !reasons)
+            ? t`Couldn't explain this access.`
+            : null
+        }
+      >
+        {reasons &&
+          (detail?.kind === "collection" ? (
+            <CollectionDetail target={target} collection={reasons} />
+          ) : (
+            <Stack gap="xl">
+              <VerdictView verdict={getCollectionVerdict(target, reasons)} />
+              <OpeningCard
+                itemType="collection"
+                collection={reasons}
+                target={target}
+                onOpenDetail={onOpenDetail}
+              />
+            </Stack>
+          ))}
       </LoadingAndErrorWrapper>
     </Stack>
   );
