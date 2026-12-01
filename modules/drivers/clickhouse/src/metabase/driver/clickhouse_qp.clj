@@ -259,12 +259,12 @@
   #{:week :month :quarter :year})
 
 (defn- relative-datetime-in-report-timezone
-  "Truncated relative datetime `expr` as a `DateTime` starting at midnight in the report timezone, when `unit`
+  "Truncated relative datetime `expr` as a `DateTime64` starting at midnight in the report timezone, when `unit`
   truncates to a `Date`."
   [unit expr]
   (let [report-timezone (get-report-timezone-id-safely)]
     (if (and report-timezone (date-valued-truncation-units unit))
-      [:'toDateTime expr (h2x/literal report-timezone)]
+      [:'toDateTime64 expr [:inline 0] (h2x/literal report-timezone)]
       expr)))
 
 (defmethod sql.qp/->honeysql [:clickhouse :relative-datetime]

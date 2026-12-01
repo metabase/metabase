@@ -1761,3 +1761,21 @@
                            (lib/with-fields [(lib.metadata/field mp (mt/id :events :label))]))]
             (is (= #{"start-of-previous-month" "end-of-previous-month"}
                    (into #{} (map first) (mt/rows (qp/process-query query)))))))))))
+
+(deftest next-hundred-years-filter-with-report-timezone-test
+  (mt/test-driver :clickhouse
+    (let [next-year (-> (java.time.LocalDateTime/now java.time.ZoneOffset/UTC) (.plusYears 1) (.withDayOfYear 100))]
+      (mt/dataset (mt/dataset-definition
+                   "next_hundred_years_report_tz"
+                   [["events"
+                     [{:field-name "label",       :base-type :type/Text}
+                      {:field-name "happened_at", :base-type {:native "DateTime('UTC')"}}]
+                     [["next-year" next-year]]]])
+        (mt/with-report-timezone-id! "US/Pacific"
+          (let [mp     (mt/metadata-provider)
+                column (lib.metadata/field mp (mt/id :events :happened_at))
+                query  (-> (lib/query mp (lib.metadata/table mp (mt/id :events)))
+                           (lib/filter (lib/time-interval column 100 :year))
+                           (lib/with-fields [(lib.metadata/field mp (mt/id :events :label))]))]
+            (is (= [["next-year"]]
+                   (mt/rows (qp/process-query query))))))))))
