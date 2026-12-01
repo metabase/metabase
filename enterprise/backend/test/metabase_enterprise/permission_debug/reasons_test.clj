@@ -446,3 +446,89 @@
                      (sort (map :group-name (:sandboxes (table-entry result "Venues"))))))
               (is (= (if (= :sandbox second-policy) [] ["Analysts"])
                      (map :group-name (-> result :reasons :impersonations)))))))))))
+
+(deftest dashboard-run-counts-the-cards-the-person-cant-see-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                   :model/User {user-id :id} {}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                   :model/Collection {hidden-id :id :as hidden} {}
+                   :model/Dashboard {dashboard-id :id} {}
+                   :model/Card {venues-id :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Card {checkins-id :id} {:dataset_query (mt/mbql-query checkins)}
+                   :model/Card {hidden-card-id :id} {:collection_id hidden-id :dataset_query (mt/mbql-query venues)}
+                   :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id :card_id venues-id}]
+      (grant-venues! group)
+      (perms/set-table-permission! group (mt/id :checkins) :perms/view-data :blocked)
+      (perms/revoke-collection-permissions! (perms/all-users-group) hidden)
+      (testing "every card allowed"
+        (is (=? {:decision "allow", :data {:cards-total 1, :cards-blocked 0}}
+                (debug :dashboard/query user-id dashboard-id))))
+      (mt/with-temp [:model/DashboardCardSeries _ {:dashboardcard_id dashcard-id :card_id checkins-id}]
+        (testing "one card on a blocked table, added as a series: run has no partial answer, only the counts"
+          (let [result (debug :dashboard/query user-id dashboard-id)]
+            (is (=? {:decision "denied", :data {:cards-total 2, :cards-blocked 1}} result))
+            (is (= "blocked" (-> (table-entry result "Checkins") :view-data :value)))
+            (is (= "unrestricted" (-> (table-entry result "Venues") :view-data :value)))))
+        (testing "a card in a collection they can't read is refused on the dashboard, so it counts as blocked"
+          (mt/with-temp [:model/DashboardCard {hidden-dashcard-id :id} {:dashboard_id dashboard-id
+                                                                        :card_id      hidden-card-id}]
+            (mt/user-http-request user-id :post 403 (format "dashboard/%d/dashcard/%d/card/%d/query"
+                                                            dashboard-id hidden-dashcard-id hidden-card-id))
+            (is (=? {:decision "denied", :data {:cards-total 3, :cards-blocked 2}}
+                    (debug :dashboard/query user-id dashboard-id)))))
+        (testing "one card whose run has no answer leaves the dashboard without one, a blocked card or not"
+          (mt/with-temp [:model/Card {outer-id :id} {:dataset_query (mt/mbql-query nil {:source-table
+                                                                                        (str "card__" venues-id)})}
+                         :model/DashboardCard _ {:dashboard_id dashboard-id :card_id outer-id}]
+            (is (=? {:decision "undecided", :data {:cards-total 3, :cards-blocked 1}}
+                    (debug :dashboard/query user-id dashboard-id)))))))))
+
+(deftest dashboard-reports-the-data-rules-on-its-cards-tables-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Sales"}
+                   :model/User {user-id :id} {:login_attributes {"category" "2" "role" "analyst" "destination" "a"}}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil} (category-sandbox))
+                   :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "role"}
+                   :model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "destination"}
+                   :model/Dashboard {dashboard-id :id} {}
+                   :model/Card {builder-id :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Card {sql-id :id} {:name "Venues in SQL" :dataset_query (sql-query)}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id builder-id}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id sql-id}]
+      (grant-venues! group)
+      (let [result (debug :dashboard/query user-id dashboard-id)]
+        (testing "row and column security, connection impersonation and database routing are all listed"
+          (is (=? [{:filters [{:attribute "category" :value "2"}]}]
+                  (:sandboxes (table-entry result "Venues"))))
+          (is (=? [{:attribute "role" :value "analyst"}] (-> result :reasons :impersonations)))
+          (is (=? [{:attribute "destination" :value "a"}] (-> result :reasons :routes))))
+        (testing "the SQL card is named, and every table of its database is listed"
+          (is (= ["Venues in SQL"] (map :name (-> result :reasons :sql-cards))))
+          (is (= (active-test-data-table-ids) (reason-table-ids result))))))))
+
+(deftest collection-access-verdict-test
+  (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                 :model/User {user-id :id} {}
+                 :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                 :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                 :model/Collection {collection-id :id :as collection} {}]
+    (perms/revoke-collection-permissions! (perms/all-users-group) collection)
+    (let [answer (fn [id]
+                   (let [{:keys [decision reasons]} (debug :collection/read user-id id)]
+                     [decision (-> reasons :collection :value)]))]
+      (testing "no access"
+        (is (= ["denied" "none"] (answer collection-id))))
+      (testing "view"
+        (perms/grant-collection-read-permissions! group collection)
+        (is (= ["allow" "view"] (answer collection-id))))
+      (testing "curate"
+        (perms/grant-collection-readwrite-permissions! group collection)
+        (is (= ["allow" "curate"] (answer collection-id))))
+      (testing "their own personal collection, which no group gives"
+        (is (= ["allow" "curate"] (answer (:id (collection/user->personal-collection user-id))))))
+      (testing "someone else's personal collection"
+        (is (= ["denied" "none"] (answer (:id (collection/user->personal-collection (mt/user->id :lucky))))))))))

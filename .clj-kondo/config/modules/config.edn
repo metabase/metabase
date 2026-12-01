@@ -4707,6 +4707,9 @@
    :model-imports #{:model/Card
                     :model/Collection
                     :model/ConnectionImpersonation
+                    :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
                     :model/Database
                     :model/DatabaseRouter
                     :model/Field

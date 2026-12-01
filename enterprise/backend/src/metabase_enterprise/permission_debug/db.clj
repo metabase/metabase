@@ -25,6 +25,20 @@
   [card-id :- ::lib.schema.id/card]
   (t2/select-one :model/Card :id card-id))
 
+(mu/defn dashboard
+  "The Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one :model/Dashboard :id dashboard-id))
+
+(mu/defn dashboard-cards
+  "The Cards the Dashboard with `dashboard-id` shows, each once, the added series of a chart included."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (let [dashcards (t2/select [:model/DashboardCard :id :card_id] :dashboard_id dashboard-id)
+        series    (when (seq dashcards)
+                    (t2/select-fn-set :card_id :model/DashboardCardSeries :dashboardcard_id [:in (map :id dashcards)]))]
+    (when-let [card-ids (not-empty (into (set (keep :card_id dashcards)) series))]
+      (t2/select :model/Card :id [:in card-ids] :archived false {:order-by [[:id :asc]]}))))
+
 (defn- blocked-tables-select
   [user-id tables-expr permissions-blocking permissions-granting]
   {:select [[:blocked.id :table_id] [:db.name :db_name] :blocked.schema [:blocked.name :table_name] [:pg.name :group_name]]
