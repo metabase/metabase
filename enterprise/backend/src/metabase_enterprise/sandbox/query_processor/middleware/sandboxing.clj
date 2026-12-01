@@ -278,6 +278,15 @@
                              (or (get table-by-id col-id)
                                  (get table-by-name col-name)
                                  (get table-by-flat-name col-name)))
+        hidden-col?        (fn [{col-id :id, col-name :name}]
+                             (some (fn [table-col]
+                                     (and (= :sensitive (:visibility-type table-col))
+                                          (or (and col-id (= col-id (:id table-col)))
+                                              (= col-name (:name table-col))
+                                              (= col-name (lib.field.util/parent-qualified-name
+                                                           metadata-providerable table-col)))))
+                                   (lib.metadata/active-fields metadata-providerable original-table-id
+                                                               {:include-sensitive? true})))
         fixed-cols         (remove (fn [{:keys [table-id], :as sandbox-col}]
                                      (if (and table-id
                                               (not= table-id original-table-id))
@@ -297,12 +306,22 @@
                                            (sandbox/check-column-types-match sandbox-col matching-table-col)
                                            false)
                                          (do
-                                           (log/warnf (str "Sandbox %s (Card %s) of Table %d returns column %s, which is not a"
-                                                           " visible column of that Table, so the column is left out.")
-                                                      sandbox-id
-                                                      card-id
-                                                      original-table-id
-                                                      (pr-str (:name sandbox-col)))
+                                           (if (hidden-col? sandbox-col)
+                                             (log/debugf (str "Sandbox %s (Card %s) of Table %d returns column %s, which is hidden"
+                                                              " (\"Do not include\") in the Table metadata, so the column is left out.")
+                                                         sandbox-id
+                                                         card-id
+                                                         original-table-id
+                                                         (pr-str (:name sandbox-col)))
+                                             (log/warnf (str "Sandbox %s (Card %s) of Table %d returns column %s, which that Table"
+                                                             " does not have (it may have been removed from the database), so the"
+                                                             " column is left out. To fix this, select only columns of the Table in"
+                                                             " Card %s, or re-save it.")
+                                                        sandbox-id
+                                                        card-id
+                                                        original-table-id
+                                                        (pr-str (:name sandbox-col))
+                                                        card-id))
                                            true))))
                                    sandbox-cols)]
     (if (= fixed-cols sandbox-cols)

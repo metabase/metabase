@@ -2077,28 +2077,33 @@
                  (set (map :id (lib/returned-columns result))))))))))
 
 (deftest project-only-columns-from-original-table-logs-dropped-column-names-test
-  (testing "Dropping native sandbox columns logs column name and sandbox (#85688)"
+  (testing "Dropping native sandbox columns warns about missing columns only (#85688)"
     (let [mp            (lib.tu/mock-metadata-provider
                          {:database {:id 1 :name "db" :engine :h2}
                           :tables   [{:id 100 :name "customers" :db-id 1}]
                           :fields   [{:id 1001 :name "id" :base-type :type/Integer :table-id 100
-                                      :semantic-type :type/PK}]})
+                                      :semantic-type :type/PK}
+                                     {:id 1002 :name "hidden_col" :base-type :type/Text :table-id 100
+                                      :visibility-type :sensitive}]})
           sandbox-query (lib/update-query-stage (lib/native-query mp "SELECT * FROM customers")
                                                 0 assoc :lib/stage-metadata
                                                 (lib/->normalized-stage-metadata
                                                  [{:name "id" :display_name "ID" :base_type :type/Integer}
+                                                  {:name "hidden_col" :display_name "Hidden" :base_type :type/Text}
                                                   {:name "secret_col" :display_name "Secret" :base_type :type/Text}]))
           sandbox       {:id 7, :card_id 8, :table_id 100}]
-      (mt/with-log-messages-for-level [messages [metabase-enterprise.sandbox.query-processor.middleware.sandboxing :warn]]
+      (mt/with-log-messages-for-level [messages [metabase-enterprise.sandbox.query-processor.middleware.sandboxing :debug]]
         (let [result (#'sandboxing/project-only-columns-from-original-table mp sandbox-query sandbox)]
           (is (= ["id"] (map :name (lib/returned-columns result)))))
-        (is (some (fn [{:keys [message]}]
-                    (and (str/includes? message "secret_col")
-                         (str/includes? message "Sandbox 7")
-                         (str/includes? message "Card 8")
-                         (str/includes? message "Table 100")))
-                  (messages))
-            (pr-str (messages)))))))
+        (let [warnings (filter #(= :warn (:level %)) (messages))]
+          (testing "missing column is named with sandbox, card, table and fix"
+            (is (=? [{:message #"Sandbox 7 \(Card 8\) of Table 100 returns column \"secret_col\".*select only columns of the Table in Card 8, or re-save it\."}]
+                    warnings)))
+          (testing "hidden column is logged at debug level only"
+            (is (some #(and (= :debug (:level %))
+                            (str/includes? (:message %) "\"hidden_col\", which is hidden"))
+                      (messages))
+                (pr-str (messages)))))))))
 
 (deftest sandboxing-throws-on-ee-without-token
   (mt/test-drivers (e2e-test-drivers)
