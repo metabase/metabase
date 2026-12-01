@@ -148,9 +148,19 @@
         (is (=? {:signatures_folded true, :truncated false} result))
         (is (str/includes? (:inventory result) "t (3 cols: id, user_id, created_at)"))
         (is (str/includes? (:inventory result) "u (4 cols: id, user_id, created_at, ...)"))))
+    (testing "then the longest schemas are folded to one line, and every schema stays in the text"
+      (let [result (inventory/inventory "db" (concat tables [(table "zz" "last" users)]) :max-tokens 500)]
+        (is (=? {:signatures_folded true, :schemas_folded 1, :truncated false, :tables 201} result))
+        (is (re-find #"(?m)^public:\n  \d+ table lines: a_table_, \.\.\. \(\+\d+ more\)$" (:inventory result)))
+        (is (str/ends-with? (:inventory result) "zz:\n  last (2 cols: id, email)"))))
+    (testing "a text that fits has no folded schema"
+      (is (=? {:schemas_folded 0} (inventory/inventory "db" tables))))
     (testing "then lines are cut"
-      (let [result (inventory/inventory "db" tables :max-tokens 500)]
-        (is (=? {:signatures_folded true, :truncated true} result))
+      (let [result (inventory/inventory "db"
+                                        (for [i (range 300)]
+                                          (table (format "schema_%s" (apply str (repeat (inc i) "y"))) "t" events))
+                                        :max-tokens 500)]
+        (is (=? {:signatures_folded true, :schemas_folded 0, :truncated true} result))
         (is (<= (:estimated_tokens result) 500))
         (is (re-find #"# TRUNCATED: \d+ more lines do not fit in max_tokens$" (:inventory result)))))))
 

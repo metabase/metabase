@@ -536,6 +536,7 @@
    [:entries           {:description "Number of table lines in the text. One line can stand for many tables."} :int]
    [:estimated_tokens  {:description "Length of the text in characters, divided by four."} :int]
    [:signatures_folded {:description "True when column types were left out to fit max-tokens."} :boolean]
+   [:schemas_folded    {:description "Number of schemas whose tables were folded to one line to fit max-tokens."} :int]
    [:truncated         {:description "True when lines were cut from the end to fit max-tokens."} :boolean]
    [:structure         {:optional    true
                         :description "With include-structure: the schema groups and table families behind the text."}
@@ -613,8 +614,9 @@
   Only tables the current user can read are included, without sensitive columns. Hidden tables are left out unless
   `include-hidden=true`.
 
-  When the text is longer than `max-tokens`, column types are left out first (`signatures_folded`), then lines are cut
-  from the end (`truncated`).
+  When the text is longer than `max-tokens`, column types are left out first (`signatures_folded`), then the longest
+  schemas are folded to one line of table names each (`schemas_folded`), then lines are cut from the end
+  (`truncated`).
 
   With `include-structure=true` the response also has `structure`: the same schema groups and table families as data,
   each family with a representative table, its columns and keys, and the row estimate. It is never cut."

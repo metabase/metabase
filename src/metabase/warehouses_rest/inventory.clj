@@ -462,18 +462,71 @@
       (str (count columns) " cols: " (str/join ", " (map first (take 3 columns))) (when (> (count columns) 3) ", ..."))
       (str/join ", " (map (fn [[column-name type]] (str column-name ":" type)) columns)))))
 
+(defn- item-text
+  "The line of one item. `labels` is the result of [[signature-labels]]."
+  [item labels display-order fold?]
+  (if (string? item)
+    item
+    (let [[_ prefix [text signature]] item]
+      (str prefix text " ("
+           (or (labels signature) (columns-text signature display-order fold?))
+           ")"))))
+
+(def ^:private min-lines-to-fold-schema
+  "A schema block with fewer table lines than this is not folded: the folded line would not be shorter."
+  5)
+
+(def ^:private folded-names-length
+  "About how many characters of table names the line of a folded schema holds."
+  150)
+
+(defn- foldable-block?
+  "True for a schema block that is written in full (not as a copy or as a diff) and is long enough to fold."
+  [[block-header & items]]
+  (and (str/ends-with? block-header ":")
+       (>= (count items) min-lines-to-fold-schema)
+       (every? vector? items)))
+
+(defn- folded-block
+  "Replace the table lines of a schema block with one line: how many there are and the first names."
+  [[block-header & items]]
+  (let [names (map (fn [[_ _ [text]]] (first (str/split text #" \["))) items)
+        shown (->> (map vector names (reductions + (map #(+ 2 (count %)) names)))
+                   (take-while (fn [[_ length]] (<= length folded-names-length)))
+                   (map first))
+        shown (if (seq shown) shown (take 1 names))
+        more  (- (count names) (count shown))]
+    [block-header
+     (str "  " (count names) " table lines: " (str/join ", " shown)
+          (when (pos? more) (str ", ... (+" more " more)")))]))
+
+(defn- fold-schemas
+  "Fold the longest schema blocks, one at a time, until the text fits in `max-tokens` or no block is left to fold.
+  Every schema stays in the text. Returns `[items number-of-folded-schemas]`."
+  [{:keys [bases schemas] :as items} display-order max-tokens total-chars]
+  (let [labels     (signature-labels (concat (apply concat bases) (apply concat schemas)))
+        block-size (fn [block]
+                     (reduce + (map #(inc (count (item-text % labels display-order true))) block)))
+        budget     (* 4 max-tokens)
+        candidates (->> (map-indexed vector schemas)
+                        (filter (comp foldable-block? second))
+                        (sort-by (fn [[i block]] [(- (block-size block)) i])))]
+    (loop [schemas (vec schemas), total total-chars, candidates candidates, folded 0]
+      (if (or (<= total budget) (empty? candidates))
+        [(assoc items :schemas schemas) folded]
+        (let [[i block] (first candidates)
+              shorter   (folded-block block)]
+          (recur (assoc schemas i shorter)
+                 (- total (- (block-size block) (block-size shorter)))
+                 (rest candidates)
+                 (inc folded)))))))
+
 (defn- render
   "Write the items as lines of text."
   [header {:keys [bases schemas]} display-order fold?]
   (let [items     (concat (apply concat bases) (apply concat schemas))
         labels    (signature-labels items)
-        item-line (fn [item]
-                    (if (string? item)
-                      item
-                      (let [[_ prefix [text signature]] item]
-                        (str prefix text " ("
-                             (or (labels signature) (columns-text signature display-order fold?))
-                             ")"))))]
+        item-line #(item-text % labels display-order fold?)]
     (concat
      [header]
      (when (seq labels)
@@ -581,7 +634,8 @@
   Options:
 
   - `:max-tokens` (default [[default-max-tokens]]): when the text is longer, the column signatures are folded to
-    counts and the first column names. When it is still longer, lines are cut from the end.
+    counts and the first column names. When it is still longer, the longest schemas are folded to one line of table
+    names each, so that every schema stays in the text. When it is still longer, lines are cut from the end.
   - `:structure?` (default false): also return `:structure`, the schema groups and table families as data. It is
     never folded or cut. For it, tables can also have `:id`, `:estimated_row_count`, `:entity_type`, `:data_layer`,
     `:data_authority`, `:data_source` and `:transform_target`, and fields `:semantic_type`, `:database_is_pk` and
@@ -595,6 +649,7 @@
   - `:entries`            number of table lines in the text; one line can stand for many tables
   - `:estimated_tokens`   length of the text divided by four
   - `:signatures_folded`  true when the column types were left out to fit `:max-tokens`
+  - `:schemas_folded`     number of schemas whose table lines were folded to one line to fit `:max-tokens`
   - `:truncated`          true when lines were cut to fit `:max-tokens`
   - `:structure`          only with `:structure?`"
   [database-name tables & {:keys [max-tokens structure?] :or {max-tokens default-max-tokens}}]
@@ -618,6 +673,10 @@
         full          (render header items display-order false)
         fold?         (> (estimate-tokens full) max-tokens)
         lines         (if fold? (render header items display-order true) full)
+        [items folded] (if (> (estimate-tokens lines) max-tokens)
+                         (fold-schemas items display-order max-tokens (* 4 (estimate-tokens lines)))
+                         [items 0])
+        lines         (if (pos? folded) (render header items display-order true) lines)
         truncate?     (> (estimate-tokens lines) max-tokens)
         lines         (if truncate? (truncate lines max-tokens) lines)]
     (cond-> {:inventory         (str/join "\n" lines)
@@ -626,5 +685,6 @@
              :entries           entry-count
              :estimated_tokens  (estimate-tokens lines)
              :signatures_folded fold?
+             :schemas_folded    folded
              :truncated         truncate?}
       structure? (assoc :structure (structure tables schemas (comp signature-of :fields))))))
