@@ -173,6 +173,16 @@
         (is (= 1 (index-hits "satisfaction and customer")))
         (is (= 2 (index-hits "satisfaction -customer")))))))
 
+(deftest slash-separated-words-test
+  (with-index
+    (with-fulltext-filtering
+      (mt/with-temp [:model/Card _ {:name "Mentions water/liquid/coffee"}]
+        (search.engine/reindex! :search.engine/appdb {:in-place? true})
+        (testing "Words after a slash are found on their own (#74218)"
+          (doseq [term ["water" "liquid" "coffee" "water/coffee" "liquid/coffee"]]
+            (testing term
+              (is (= #{"Mentions water/liquid/coffee"} (index-names term))))))))))
+
 (defn- postgres-major-version
   "The major version of the Postgres app DB."
   []

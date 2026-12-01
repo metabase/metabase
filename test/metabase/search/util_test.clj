@@ -77,7 +77,12 @@
     (is (= "'test\\\\':*" (search-expr "test\\"))))
   (testing "single quotes"
     (is (= "'you''re':*"
-           (search-expr "you're")))))
+           (search-expr "you're"))))
+  (testing "slashes separate words"
+    (is (= "'water' & 'liquid' & 'coffee':*"
+           (search-expr "water/liquid/coffee")))
+    (is (= "'water' <-> 'coffee'"
+           (search-expr "\"water/coffee\"")))))
 
 (deftest available-tsv-languages-test
   (when (= :postgres (mdb/db-type))

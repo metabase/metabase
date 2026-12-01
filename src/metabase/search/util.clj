@@ -171,12 +171,17 @@
        (remove empty?)
        (mapv vec)))
 
+(defn- separate-path-words
+  "Replace slashes with spaces, since the Postgres text-search parser keeps `a/b/c` as one path token."
+  [text]
+  (str/replace text "/" " "))
+
 (defn to-tsquery-expr
   "Given the user input, construct a query in the Postgres tsvector query language."
   [input]
   (str
    (when input
-     (let [trimmed        (str/trim input)
+     (let [trimmed        (str/trim (separate-path-words input))
            complete?      (not (str/ends-with? trimmed "\""))
            ;; TODO also only complete if the :context is appropriate
            maybe-complete (if complete? complete-last-word identity)]
@@ -198,5 +203,5 @@
    ;; resolve either overload from an `?` parameter bound as `varchar`
    [:setweight
     [:to_tsvector [:literal lang]
-     [:cast (u.str/limit-bytes text search.ingestion.query/max-searchable-value-length) :text]]
+     [:cast (u.str/limit-bytes (separate-path-words text) search.ingestion.query/max-searchable-value-length) :text]]
     [:literal weight]]))
