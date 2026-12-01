@@ -205,3 +205,20 @@
                {:name "dt" :database-position 1}}
              (set (map #(select-keys % [:name :database-position])
                        (:fields (driver/describe-table :sparksql {} {:name "t" :schema "s"})))))))))
+
+(deftest describe-table-reads-columns-after-hash-named-column-test
+  (testing "column whose name starts with `#` does not end column list"
+    (with-redefs [sql-jdbc.execute/do-with-connection-with-options (fn [_driver _db _opts f] (f nil))
+                  jdbc/query                                       (constantly
+                                                                    [{:col_name "id" :data_type "int"}
+                                                                     {:col_name "#tag" :data_type "string"}
+                                                                     {:col_name "amount" :data_type "double"}
+                                                                     {:col_name "dt" :data_type "string"}
+                                                                     {:col_name "# Partition Information" :data_type ""}
+                                                                     {:col_name "# col_name" :data_type "data_type"}
+                                                                     {:col_name "dt" :data_type "string"}])]
+      (is (= #{{:name "id" :database-position 0}
+               {:name "amount" :database-position 2}
+               {:name "dt" :database-position 3}}
+             (set (map #(select-keys % [:name :database-position])
+                       (:fields (driver/describe-table :sparksql {} {:name "t" :schema "s"})))))))))

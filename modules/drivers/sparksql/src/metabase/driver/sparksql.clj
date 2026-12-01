@@ -150,9 +150,10 @@
           [col_name data_type]))
 
 (defn- describe-table-section-header?
-  "Whether a describe row starts a section, such as `# Partition Information`, that repeats or follows the columns."
-  [{:keys [col_name]}]
-  (some-> col_name (str/starts-with? "#")))
+  "Whether a describe row is a typeless `#` row, such as `# Partition Information`, that starts a section after the columns."
+  [{:keys [col_name data_type]}]
+  (and (some-> col_name (str/starts-with? "#"))
+       (str/blank? data_type)))
 
 ;; workaround for SPARK-9686 Spark Thrift server doesn't return correct JDBC metadata
 (defmethod driver/describe-table :sparksql
