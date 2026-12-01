@@ -67,7 +67,7 @@
       (is (thrown-with-msg? java.io.InvalidClassException #"(?i)filter"
                             (read-through f unlisted-bytes))))))
 
-(deftest read-object-names-the-rejected-class-test
+(deftest ^:parallel read-object-names-the-rejected-class-test
   (testing "read-object-bytes names the class the allow-list refused, so a log of the failure says what to look at"
     (is (thrown-with-msg? java.io.InvalidClassException
                           #"com\.mchange\.v2\.c3p0\.PoolBackedDataSource; not in the deserialization allow-list"
@@ -80,7 +80,7 @@
   ^bytes [^bytes bs ^String from ^String to]
   (.getBytes (.replace (String. bs "ISO-8859-1") from to) "ISO-8859-1"))
 
-(deftest read-object-refuses-an-absent-class-by-name-test
+(deftest ^:parallel read-object-refuses-an-absent-class-by-name-test
   (testing "an unlisted class is refused by name even when absent; an absent class under a listed prefix is not"
     (let [point-bytes (serialize-bytes {:p (java.awt.Point. 1 2)})
           read-it     (fn [bs prefixes]
@@ -97,7 +97,7 @@
               :listed-absent   (read-it (rename-class point-bytes "java.awt.Point" "java.awt.Poinx")
                                         (conj dal/clojure-data-prefixes "java.awt."))})))))
 
-(deftest refusal?-test
+(deftest ^:parallel refusal?-test
   (testing "only the reader's own refusal counts, not another InvalidClassException"
     (is (= {:refusal true, :jvm-wide-filter false, :serial-version false, :other-exception false}
            {:refusal         (dal/refusal? (#'dal/refusal "java.awt.Point" (Exception.)))

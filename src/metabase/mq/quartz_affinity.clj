@@ -14,7 +14,7 @@
   exactly as before.
 
   The subclass replaces Metabase's secure delegate, so it also overrides `getObjectFromBlob` to read job data
-  through the same allow-list ([[metabase.task.secure-delegate.core]])."
+  through the same allow-list, with the read functions in [[metabase.task.secure-delegate.core]]."
   (:require
    [clojure.string :as str]
    [metabase.classloader.core :as classloader]
@@ -117,9 +117,7 @@
    "metabase.mq.QueueAffinityStdDelegate"      'metabase.mq.quartz-affinity-delegate-std})
 
 (defn- class-loadable? [^String class-name]
-  (try
-    (boolean (Class/forName class-name false (classloader/the-classloader)))
-    (catch ClassNotFoundException _ false)))
+  (secure-delegate/class-loadable? class-name))
 
 (defn- compile-delegate! [ns-sym]
   (classloader/compile-to-temp-dir! "mb-quartz-delegate" ns-sym))
@@ -143,7 +141,7 @@
   Must run before the scheduler initializes.
   If the affinity delegate can't be loaded or compiled, leaves the delegate already set, Metabase's secure per-DB
   delegate, in place (node affinity disabled), so the scheduler still starts.
-  Returns the class name Quartz will use."
+  Returns the class name it leaves set, which a later check in `metabase.app-db.quartz` may still replace."
   [db-type]
   (try
     (let [class-name (ensure-delegate-loadable! db-type)]
