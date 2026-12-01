@@ -3,7 +3,8 @@
 
   Talks to the OpenAI- and Anthropic-compatible \"v1\" surfaces of a customer's Azure resource
   (`https://<resource>.services.ai.azure.com/{openai|anthropic}`, or the `*.openai.azure.com`
-  equivalent), authenticating with `api-key: {llm-azure-api-key}`:
+  equivalent), authenticating with `x-api-key: {llm-azure-api-key}` on the Anthropic route and
+  `api-key: {llm-azure-api-key}` on the OpenAI routes:
 
     - `POST {base-url}/v1/messages`  — Anthropic Messages API, for `anthropic/*` models
     - `POST {base-url}/v1/responses` — OpenAI Responses API, for `openai/*` models
@@ -132,10 +133,12 @@
   credentials)
 
 (defn- azure-auth
-  "Azure's `:auth`: validates the whole credential pair up front, then sends the key in the `api-key` header."
-  [{:keys [slug display-name]} {:keys [credentials ai-proxy?]}]
-  (let [{:keys [api-key base-url]} (ensure-credentials credentials)]
-    (core/resolve-auth slug display-name {:url base-url :headers {"api-key" api-key}} ai-proxy?)))
+  "Azure's `:auth`: validates the whole credential pair up front, then sends the key in the header the route
+  documents, `x-api-key` for the Anthropic Messages API and `api-key` for the OpenAI-compatible routes."
+  [{:keys [slug display-name]} {:keys [credentials ai-proxy? path]}]
+  (let [{:keys [api-key base-url]} (ensure-credentials credentials)
+        header                     (if (= "/v1/messages" path) "x-api-key" "api-key")]
+    (core/resolve-auth slug display-name {:url base-url :headers {header api-key}} ai-proxy?)))
 
 (def ^:private provider
   (adapter/provider

@@ -74,9 +74,10 @@
         (is (=? {:method  :post
                  :url     "https://my-resource.services.ai.azure.com/anthropic/v1/messages"
                  :body    "{}"
-                 :headers {"api-key"           "override-key"
+                 :headers {"x-api-key"         "override-key"
                            "anthropic-version" "2023-06-01"}}
-                @captured))))))
+                @captured))
+        (is (not-any? #(contains? (:headers @captured) %) ["api-key" "Authorization"]))))))
 
 (deftest list-models-anthropic-family-still-rejects-bad-keys-test
   (testing "auth is checked before routing on the anthropic surface, so a bad key 401s and is translated"
@@ -125,10 +126,12 @@
                                      :input  [{:role :user :content "hi"}]})
         body (json/decode+kw (:body req))]
     (is (= "https://my-resource.services.ai.azure.com/anthropic/v1/messages" (:url req)))
-    (is (=? {"api-key"           "azure-key"
+    (is (=? {"x-api-key"         "azure-key"
              "anthropic-version" "2023-06-01"
              "Content-Type"      "application/json"}
             (:headers req)))
+    (testing "the key goes out in no other header"
+      (is (not-any? #(contains? (:headers req) %) ["api-key" "Authorization"])))
     (testing "the body is the shared Anthropic Messages request with the deployment name as the model"
       (is (=? {:model    "my-claude-deployment"
                :stream   true
