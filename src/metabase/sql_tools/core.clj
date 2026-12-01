@@ -301,6 +301,13 @@
    sql    :- :string]
   (sql-parsing/ambiguous-comment (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
 
+(mu/defn unparsed-commands :- [:sequential :string]
+  "The command word of each statement, or part of one, in `sql` that the SQL parser keeps as text and lists no table
+  for, in order; empty when `sql` holds none. See [[metabase.sql-parsing.core/unparsed-commands]]."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/unparsed-commands (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
 (defn classify-stmt
   "Whether `sql` is a single statement of `stmt-type` for `driver`'s dialect, for a caller that only reads
   the verdict and never executes its `:sql`. Cheaper and more permissive about the dialect than

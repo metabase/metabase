@@ -551,6 +551,16 @@
   [parser dialect sql]
   (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
 
+(defn unparsed-commands
+  "The command word of each unparsed command in `sql`, in order, as a vector of strings; empty when `sql` holds none.
+  An unparsed command is a statement, or a part of one, that sqlglot keeps as text and does not read: it lists no
+  table for it, whatever tables the text names. `CALL` is one in every dialect, as are MySQL's `REPLACE INTO`,
+  `RENAME TABLE`, `LOCK TABLES` and `OPTIMIZE TABLE`, and Postgres's `LOCK TABLE`, `REFRESH MATERIALIZED VIEW`,
+  `REINDEX`, `VACUUM` and `DO`. The word is as sqlglot gives it, in upper case: `\"REPLACE\"`, `\"LOCK TABLES\"`.
+  Throws a parse error when `sql` does not parse."
+  [parser dialect sql]
+  (vec (protocol/unparsed-commands parser dialect sql)))
+
 ;;; --------------------------------------- Single-statement classification ----------------------------------------
 
 ;; Parsing time and memory grow with the length of the SQL, whatever it holds.

@@ -2364,6 +2364,16 @@ def ambiguous_comment(sql: str, dialect: str = None) -> str:
     return json.dumps(_ambiguous_comment(sql, dialect))
 
 
+def unparsed_commands(sql: str, dialect: str = None) -> str:
+    """The command word of each unparsed command in `sql`, in order, as a JSON array; empty when `sql` holds none.
+    An unparsed command is a statement, or a part of one, that sqlglot keeps as text (`exp.Command`) and lists no
+    table for: `CALL`, MySQL's `REPLACE INTO`, Postgres's `VACUUM`. The word is as sqlglot gives it, in upper case:
+    `"LOCK TABLES"` for MySQL's `LOCK TABLES`, `"LOCK"` for Postgres's `LOCK TABLE`."""
+    return json.dumps(
+        [str(command.this) for ast in statements(sql, dialect) for command in ast.find_all(exp.Command)]
+    )
+
+
 def _hidden_sql(sql: str, dialect: str, select: bool):
     """`(reason, detail)` when `sql` holds text its database would run and sqlglot would not parse as a statement of
     its own, else None.
