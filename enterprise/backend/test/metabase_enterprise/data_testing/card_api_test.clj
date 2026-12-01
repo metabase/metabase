@@ -529,3 +529,64 @@
                 (is (= "No inputs" (t2/select-one-fn :name :model/CardTest :id test-id)))))
             (finally
               (t2/delete! :model/CardTest :id test-id))))))))
+
+(deftest a-test-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (let [call        "CALL data_test_no_such_procedure()"
+            native-card (fn [sql]
+                          (assoc (card) :dataset_query (lib/native-query (mt/metadata-provider) sql)))
+            calls       (fn [sql]
+                          [{:type "empty" :name "calls" :sql sql}])
+            refused     (fn [whose word]
+                          {:error-code "card-test.unreadable-statement"
+                           :statements [word]
+                           :message    (data-testing.test-util/unreadable-statement-message whose word)})
+            card-runs   #(t2/count :model/DataTestRun :test_type "card")]
+        (mt/with-temp [:model/Card {card-id :id}  (card)
+                       :model/Card {call-id :id}  (native-card call)
+                       :model/Card {after-id :id} (native-card (str "SELECT id, name FROM public.people; " call))]
+          (mt/with-model-cleanup [:model/CardTest]
+            (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/card-test" (body card-id))
+                  path          (str "ee/card-test/" test-id)
+                  tests-before  (t2/count :model/CardTest)]
+              (try
+                (testing "control: a test of a SELECT, with an expectation that is a SELECT, is saved and runs"
+                  (is (=? {:status "passed"} (mt/user-http-request :crowberto :post 200 (str path "/run")))))
+                (testing "the save refuses a test of a card whose SQL is such a statement"
+                  (is (= (refused "the query under test" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/card-test"
+                                               (assoc (body call-id) :inputs [])))))
+                (testing "and of a card whose SQL holds one after a SELECT"
+                  (is (= (refused "the query under test" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/card-test" (body after-id)))))
+                (testing "the save refuses an expectation whose SQL is, or holds, such a statement, naming the expectation"
+                  (is (= (refused "expectation \"calls\"" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/card-test"
+                                               (assoc (body card-id) :expectations (calls call)))))
+                  (is (= (refused "expectation \"calls\"" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/card-test"
+                                               (assoc (body card-id)
+                                                      :expectations (calls (str "SELECT * FROM {{output}} WHERE id <> 1; " call))))))
+                  (is (= (refused "expectation \"calls\"" "SHOW")
+                         (mt/user-http-request :crowberto :post 400 "ee/card-test"
+                                               (assoc (body card-id) :expectations (calls "SHOW search_path"))))))
+                (testing "an update that gives the test such an expectation is refused, and the test keeps its expectations"
+                  (is (= (refused "expectation \"calls\"" "CALL")
+                         (mt/user-http-request :crowberto :put 400 path {:expectations (calls call)})))
+                  (is (= ["no other rows"] (map :name (t2/select-one-fn :expectations :model/CardTest :id test-id)))))
+                (testing "the refused saves stored no test"
+                  (is (= tests-before (t2/count :model/CardTest))))
+                (testing "the run of a stored test is refused the same way, and records no run"
+                  (mt/with-temp [:model/CardTest {of-call :id}      {:card_id call-id :inputs [] :expectations expectations}
+                                 :model/CardTest {calling :id}      {:card_id      card-id
+                                                                     :inputs       inputs
+                                                                     :expectations (calls call)}]
+                    (let [runs-before (card-runs)]
+                      (is (= (refused "the query under test" "CALL")
+                             (mt/user-http-request :crowberto :post 400 (format "ee/card-test/%d/run" of-call))))
+                      (is (= (refused "expectation \"calls\"" "CALL")
+                             (mt/user-http-request :crowberto :post 400 (format "ee/card-test/%d/run" calling))))
+                      (is (= runs-before (card-runs))))))
+                (finally
+                  (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))

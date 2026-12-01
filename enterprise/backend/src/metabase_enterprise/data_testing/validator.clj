@@ -16,13 +16,13 @@
     carries the author's own SQL.
 
   The parser reports the table an INSERT, UPDATE or DELETE writes among the tables a query reads, so both guards cover
-  the tables a subject modifies. The parser keeps some statements as text and reports no table for them, such as
-  `CALL` or MySQL's `REPLACE INTO`; a subject that modifies tables is refused when its SQL holds one
-  ([[check-statements]]).
+  the tables a subject modifies.
 
-  Both guards and the swap find tables by the SQL parser's reading. SQL of the query under test or of an expectation
-  that holds a comment form the database reads differently is refused first ([[check-comments]]): a table named in
-  such text would be neither replaced nor seen by a guard.
+  Both guards and the swap find tables by the SQL parser's reading, so SQL of the query under test or of an
+  expectation is refused before them for text that the parser does not read as the database does. First, a comment
+  form the database reads differently ([[check-comments]]). Then, once the SQL has parsed, a statement the parser
+  keeps as text and reports no table for, such as `CALL` or MySQL's `REPLACE INTO` ([[check-statements]]). A table
+  named in such text would be neither replaced nor seen by a guard.
 
   No guard reads what a statement does. An input's SQL runs as written, and the query under test and each
   expectation's SQL run as written apart from their table references: what they may do is up to the database
@@ -183,23 +183,27 @@
                 source (assoc :expectation (second source))))))))
 
 (mu/defn check-statements :- :nil
-  "Throw `::data-testing.errors/unreadable-statement` when `sql`, the SQL of a query under test that modifies tables,
-  holds a statement, or a part of one, that the SQL parser keeps as text ([[sql-tools/unparsed-commands]]). The parser
-  lists no table for such a statement, so no guard sees the tables it names and the swap does not replace them. The
-  refusal names each such statement by its command word, and gives the words under `:statements` in its data. Throws
-  the parser's own error when `sql` does not parse."
+  "Throw `::data-testing.errors/unreadable-statement` when `sql`, the SQL of `source`, holds a statement, or a part of
+  one, that the SQL parser keeps as text ([[sql-tools/unparsed-commands]]). The parser lists no table for such a
+  statement, so no guard sees the tables it names and the swap does not replace them. The refusal names `source` and
+  each such statement by its command word, and gives the words under `:statements` in its data. Throws the parser's
+  own error when `sql` does not parse."
   [driver :- :keyword
+   source :- ::sql-source
    sql    :- :string]
   (when-let [commands (seq (sql-tools/unparsed-commands driver sql))]
-    (let [words (into [] (comp (remove str/blank?) (distinct)) commands)]
+    (let [words (into [] (comp (remove str/blank?) (distinct)) commands)
+          whose (sql-source-label source)]
       (throw (data-testing.errors/ex
               ::data-testing.errors/unreadable-statement
               (if (seq words)
-                (tru "The query under test holds statement(s) that the test cannot read: {0}. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."
-                     (str/join ", " words))
-                (tru "The query under test holds a statement that the test cannot read. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."))
-              {:statements    words
-               :response/keys #{:statements}})))))
+                (tru "The SQL of {0} holds statement(s) that the test cannot read: {1}. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."
+                     whose (str/join ", " words))
+                (tru "The SQL of {0} holds a statement that the test cannot read. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."
+                     whose))
+              (cond-> {:statements    words
+                       :response/keys #{:statements}}
+                source (assoc :expectation (second source))))))))
 
 (mu/defn- unremapped-reference :- (ms/InstanceOfClass clojure.lang.ExceptionInfo)
   "The `::data-testing.errors/unremapped-reference` refusal of the SQL of `source`, which reads `references`, labels
@@ -244,10 +248,11 @@
 
 (mu/defn- check-expectation-sql :- :string
   "The SQL the run executes for the expectation named `expectation-name`, whose SQL is `sql`: `sql` reading the temp
-  tables of `replacements` and `output-token`, otherwise as written. Throws when `sql` holds a comment form that
-  [[check-comments]] refuses, when it reads a table that no key of `replacements` names (matched as [[table-match?]]
-  matches), or when the SQL the run executes reads a table outside `temp-tables`. Its SQL is the author's, so SQL the
-  parser cannot read is a refusal naming the expectation rather than the parser's own escape."
+  tables of `replacements` and `output-token`, otherwise as written. Throws, in this order, when `sql` holds a comment
+  form that [[check-comments]] refuses, when it holds a statement that [[check-statements]] refuses, when it reads a
+  table that no key of `replacements` names (matched as [[table-match?]] matches), or when the SQL the run executes
+  reads a table outside `temp-tables`. Its SQL is the author's, so SQL the parser cannot read is a refusal naming the
+  expectation rather than the parser's own escape."
   [driver           :- :keyword
    expectation-name :- :string
    sql              :- :string
@@ -259,6 +264,7 @@
     (check-comments driver [:expectation expectation-name] sql)
     (let [sql (cond-> sql
                 output-token (data-testing.compile/replace-output-token output-token))]
+      (check-statements driver [:expectation expectation-name] sql)
       (check-expectation-tables driver expectation-name sql replacements default-schema)
       (let [query (data-testing.compile/replace-tables driver sql replacements nil
                                                        (sql-source-label [:expectation expectation-name]))]

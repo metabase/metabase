@@ -448,3 +448,40 @@
                 (is (= "No data-testing.test-util/google-segment-inputs" (t2/select-one-fn :name :model/SegmentTest :id test-id)))))
             (finally
               (t2/delete! :model/SegmentTest :id test-id))))))))
+
+(deftest a-test-with-an-expectation-that-is-a-statement-the-parser-keeps-as-text-is-refused-test
+  ;; A segment's query is compiled from its filter, so only an expectation of a segment test can hold such a statement.
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (let [call    "CALL data_test_no_such_procedure()"
+            calls   (fn [sql]
+                      [{:type "empty" :name "calls" :sql sql}])
+            refused {:error-code "segment-test.unreadable-statement"
+                     :statements ["CALL"]
+                     :message    (data-testing.test-util/unreadable-statement-message "expectation \"calls\"" "CALL")}]
+        (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
+          (mt/with-model-cleanup [:model/SegmentTest]
+            (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/segment-test" (body segment-id))
+                  path          (str "ee/segment-test/" test-id)
+                  tests-before  (t2/count :model/SegmentTest)]
+              (try
+                (testing "control: a test with an expectation that is a SELECT is saved and runs"
+                  (is (=? {:status "passed"} (mt/user-http-request :crowberto :post 200 (str path "/run")))))
+                (testing "the save refuses an expectation whose SQL is, or holds, such a statement, naming the expectation"
+                  (is (= refused
+                         (mt/user-http-request :crowberto :post 400 "ee/segment-test"
+                                               (assoc (body segment-id) :expectations (calls call)))))
+                  (is (= refused
+                         (mt/user-http-request :crowberto :post 400 "ee/segment-test"
+                                               (assoc (body segment-id)
+                                                      :expectations (calls (str "SELECT * FROM {{output}} WHERE 1 = 0; " call))))))
+                  (is (= tests-before (t2/count :model/SegmentTest))))
+                (testing "the run of a stored test with such an expectation is refused, and records no run"
+                  (mt/with-temp [:model/SegmentTest {calling :id} (assoc (body segment-id) :expectations (calls call))]
+                    (let [segment-runs #(t2/count :model/DataTestRun :test_type "segment")
+                          runs-before  (segment-runs)]
+                      (is (= refused
+                             (mt/user-http-request :crowberto :post 400 (format "ee/segment-test/%d/run" calling))))
+                      (is (= runs-before (segment-runs))))))
+                (finally
+                  (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))))

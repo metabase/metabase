@@ -407,13 +407,15 @@
 
 (deftest a-statement-the-parser-keeps-as-text-is-refused-test
   (let [refusal (fn [driver sql]
-                  (data-testing.test-util/refusal #(validator/check-statements driver sql) :statements))]
+                  (data-testing.test-util/refusal #(validator/check-statements driver nil sql) :statements))]
     (doseq [[driver statements] {:postgres {"LOCK TABLE orders"                        "LOCK"
                                             "REFRESH MATERIALIZED VIEW order_totals"   "REFRESH"
                                             "REINDEX TABLE orders"                     "REINDEX"
                                             "VACUUM orders"                            "VACUUM"
                                             "CALL refund_order(1)"                     "CALL"
-                                            "DO $$ BEGIN DELETE FROM orders; END $$"   "DO"}
+                                            "DO $$ BEGIN DELETE FROM orders; END $$"   "DO"
+                                            "SHOW search_path"                         "SHOW"
+                                            "EXPLAIN SELECT * FROM orders"             "EXPLAIN"}
                                  :mysql    {"REPLACE INTO orders (id) VALUES (1)"      "REPLACE"
                                             "RENAME TABLE orders TO orders_old"        "RENAME"
                                             "LOCK TABLES orders WRITE"                 "LOCK TABLES"
@@ -423,13 +425,13 @@
       (testing (str driver ": " sql)
         (is (= {:error-type ::errors/unreadable-statement
                 :statements [word]
-                :message    (str "The query under test holds statement(s) that the test cannot read: " word ". "
-                                 "The test cannot find the tables that such a statement names, so it cannot put test "
-                                 "tables in their place. A test cannot run such a statement; remove it.")}
+                :message    (data-testing.test-util/unreadable-statement-message "the query under test" word)}
                (refusal driver sql)))))
     (testing "control: statements whose tables the parser lists are not refused"
       (doseq [driver [:postgres :mysql]
-              sql    ["INSERT INTO orders (id) VALUES (1)"
+              sql    ["SELECT * FROM orders"
+                      "SELECT * FROM orders; SELECT * FROM people"
+                      "INSERT INTO orders (id) VALUES (1)"
                       "UPDATE orders SET total = 0 WHERE id = 1"
                       "DELETE FROM orders WHERE id = 1"
                       "TRUNCATE TABLE orders"
@@ -440,12 +442,76 @@
         (testing (str driver ": " sql)
           (is (nil? (refusal driver sql)))))
       (is (nil? (refusal :postgres "MERGE INTO orders o USING staging s ON o.id = s.id WHEN MATCHED THEN UPDATE SET total = s.total")))
-      (is (nil? (refusal :postgres "COPY orders FROM '/tmp/orders.csv'"))))
+      (is (nil? (refusal :postgres "COPY orders FROM '/tmp/orders.csv'")))
+      (is (nil? (refusal :mysql "SHOW TABLES")))
+      (is (nil? (refusal :mysql "EXPLAIN SELECT * FROM orders"))))
     (testing "several statements, one of them kept as text: the refusal names that one"
       (is (=? {:error-type ::errors/unreadable-statement :statements ["CALL"]}
-              (refusal :postgres "UPDATE orders SET total = 0 WHERE id = 1; CALL audit()"))))
+              (refusal :postgres "UPDATE orders SET total = 0 WHERE id = 1; CALL audit()")))
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["CALL"]}
+              (refusal :postgres "SELECT * FROM orders; CALL audit()"))))
     (testing "each kind of statement kept as text is named once"
       (is (=? {:error-type ::errors/unreadable-statement :statements ["VACUUM" "CALL"]}
               (refusal :postgres "VACUUM orders; CALL audit(); VACUUM people"))))
+    (testing "the refusal names the expectation whose SQL holds the statement"
+      (is (= {:error-type  ::errors/unreadable-statement
+              :statements  ["CALL"]
+              :expectation "check"
+              :message     (data-testing.test-util/unreadable-statement-message "expectation \"check\"" "CALL")}
+             (data-testing.test-util/refusal #(validator/check-statements :postgres [:expectation "check"] "CALL audit()")
+                                             :statements :expectation))))
     (testing "the refusal is a 400"
       (is (= 400 (errors/status-code ::errors/unreadable-statement))))))
+
+(deftest expectation-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  (let [checked (fn [driver expectation]
+                  (driver/the-initialized-driver driver)
+                  (let [args (assoc complete-test :expectations [(merge {:type :empty :name "check"} expectation)])]
+                    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                                       :statements :expectation)))
+        refused (fn [& words]
+                  {:error-type  ::errors/unreadable-statement
+                   :statements  (vec words)
+                   :expectation "check"
+                   :message     (data-testing.test-util/unreadable-statement-message "expectation \"check\"" (str/join ", " words))})]
+    (doseq [driver [:postgres :mysql]]
+      (testing driver
+        (testing "control: a SELECT is not refused"
+          (is (= "SELECT * FROM MB_T1 AS PEOPLE WHERE ID < 0"
+                 (checked driver {:sql "SELECT * FROM PEOPLE WHERE ID < 0"}))))
+        (testing "control: several statements, each read by the parser, are not refused"
+          (is (= "SELECT * FROM MB_T1 AS PEOPLE; SELECT * FROM MB_T1 AS PEOPLE"
+                 (checked driver {:sql "SELECT * FROM PEOPLE; SELECT * FROM PEOPLE"}))))
+        (testing "a statement the parser keeps as text is refused, naming the statement and the expectation"
+          (is (= (refused "CALL")
+                 (checked driver {:sql "CALL refund_order(1)"}))))
+        (testing "and after a statement the parser reads"
+          (is (= (refused "CALL")
+                 (checked driver {:sql "SELECT * FROM PEOPLE; CALL refund_order(1)"}))))
+        (testing "and in an expectation that compares the output with the rows of its SQL"
+          (is (= (refused "CALL")
+                 (checked driver {:type :equals :format :sql :sql "CALL refund_order(1)"}))))
+        (testing "SQL with a comment form that some database reads another way is refused for the comment first"
+          (is (=? {:error-type ::errors/ambiguous-comment :expectation "check"}
+                  (checked driver {:sql "CALL refund_order(1)\rSELECT * FROM PEOPLE"}))))
+        (testing "SQL that does not parse is refused as SQL that does not parse"
+          (is (=? {:error-type ::errors/unparseable-source :expectation "check"}
+                  (checked driver {:sql "SELECT * FROM (; CALL refund_order(1)"}))))
+        (testing "the statement is refused before the tables the SQL reads are checked"
+          (is (= (refused "CALL")
+                 (checked driver {:sql "SELECT * FROM ORDERS; CALL refund_order(1)"}))))))
+    (testing "on Postgres, SHOW and EXPLAIN are statements the parser keeps as text"
+      (is (= (refused "SHOW") (checked :postgres {:sql "SHOW search_path"})))
+      (is (= (refused "EXPLAIN") (checked :postgres {:sql "EXPLAIN SELECT * FROM PEOPLE"}))))
+    (testing "control: on MySQL, the parser reads SHOW TABLES and EXPLAIN, and they are not refused"
+      (is (= "SHOW TABLES" (checked :mysql {:sql "SHOW TABLES"})))
+      (is (= "EXPLAIN SELECT * FROM MB_T1 AS PEOPLE" (checked :mysql {:sql "EXPLAIN SELECT * FROM PEOPLE"}))))
+    (testing "an expectation that names the output is checked with the output's name in place"
+      (driver/the-initialized-driver :postgres)
+      (let [args (-> complete-test
+                     (assoc :expectations [{:type :empty :name "check" :sql "EXPLAIN SELECT * FROM {{output}}"}]
+                            :output-token "{{output}}")
+                     (assoc-in [:replacements {:table data-testing.compile/output-name}]
+                               {:db nil :schema nil :table "MB_OUT"}))]
+        (is (= (refused "EXPLAIN")
+               (data-testing.test-util/refusal #(validator/validate :postgres args) :statements :expectation)))))))

@@ -452,7 +452,7 @@
           unreadable (fn [& words]
                        {:error-type ::data-testing.errors/unreadable-statement
                         :statements (vec words)
-                        :message    #"The query under test holds statement\(s\) that the test cannot read: .*\. The test cannot find the tables that such a statement names.*"})]
+                        :message    #"The SQL of the query under test holds statement\(s\) that the test cannot read: .*\. The test cannot find the tables that such a statement names.*"})]
       (testing "control: an UPDATE of a table with an input is saved and runs"
         (is (= [nil nil]
                (refused (str "UPDATE " people " SET name = 'refunded' WHERE id = 1") [(people-rows)]
