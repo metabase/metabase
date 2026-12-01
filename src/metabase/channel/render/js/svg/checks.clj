@@ -12,7 +12,7 @@
    (java.util Base64)
    (javax.imageio ImageIO ImageReader)
    (org.apache.batik.anim.dom SVGOMDocument)
-   (org.apache.batik.util SVGConstants)
+   (org.apache.batik.util ParsedURL SVGConstants)
    (org.w3c.dom Element Node NodeList Text)))
 
 (set! *warn-on-reflection* true)
@@ -24,10 +24,17 @@
     (throw (ex-info (i18n/tru "SVG documents must not declare a DOCTYPE or entities")
                     {:type ::doctype-refused}))))
 
-(def loadable-media-types
+(def ^:private loadable-media-types
   "The only resources Batik may load: raster images embedded as `data:` URIs, in a format it can decode. Files, URLs,
   and nested svg documents, whose DOCTYPE would skip [[refuse-doctype!]], are refused however they are referenced."
   #{"image/png" "image/jpeg"})
+
+(defn loadable-data-uri?
+  "Whether Batik may load `url`: a `data:` URI with one of the [[loadable-media-types]], parsed as Batik's own loader
+  parses it."
+  [^ParsedURL url]
+  (and (= "data" (.getProtocol url))
+       (contains? loadable-media-types (some-> (.getContentType url) u/lower-case-en))))
 
 (def ^:private max-embedded-image-pixels
   "Budget for the decoded size of the raster images an svg embeds as `data:` URIs, summed across the document."
@@ -40,11 +47,6 @@
     (let [[header data] (str/split href #"," 2)]
       (when (and data (str/ends-with? header ";base64"))
         (.decode (Base64/getMimeDecoder) ^String data)))))
-
-(defn- data-uri-media-type
-  "The media type of a `data:` URI, parameters included, as Batik matches it against [[loadable-media-types]]."
-  [^String href]
-  (some-> (re-find #"^data:([^,]*?)(?:;base64)?," href) second u/lower-case-en))
 
 (defn- image-dimensions
   "`[width height]` of the PNG or JPEG image encoded in `bytes`, read from its header without decoding pixels, or nil
@@ -110,11 +112,12 @@
                                         (when-not (contains? #{"image" "feImage"} tag)
                                           (refuse! (i18n/tru "Only image elements may embed data: URIs, not <{0}>" tag)
                                                    {:element tag}))
-                                        (let [[w h] (when (contains? loadable-media-types (data-uri-media-type href))
+                                        (let [url   (ParsedURL. href)
+                                              [w h] (when (loadable-data-uri? url)
                                                       (some-> (data-uri-bytes href) image-dimensions))]
                                           (when-not w
                                             (refuse! (i18n/tru "Embedded images must be base64 PNG or JPEG data: URIs")
-                                                     {:media-type (data-uri-media-type href)}))
+                                                     {:media-type (.getContentType url)}))
                                           (+ total (* (long w) (long h))))))))
                                 0
                                 elements)]

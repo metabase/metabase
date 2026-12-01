@@ -353,6 +353,21 @@
   (log/warnf "static-viz: untrusted %s context hit a sandbox limit (cancelled=%s resource-exhausted=%s). %s"
              label (.isCancelled e) (.isResourceExhausted e) (.getMessage e)))
 
+(defn- run-render
+  "Run `f` with `context` under a fresh [[max-cpu-time]] budget. On a sandbox-limit hit, which leaves the context
+  permanently unusable, call `on-limit-hit`, then record the hit under `label`, and rethrow."
+  [^Context context label on-limit-hit f]
+  ;; restart the CPU-time count so `sandbox.MaxCPUTime` is a per-render deadline, not spent on earlier renders or on
+  ;; parsing the bundle
+  (.resetLimits context)
+  (try
+    (f context)
+    (catch PolyglotException e
+      (when (sandbox-limit-hit? e)
+        (on-limit-hit)
+        (record-sandbox-limit-hit! label e))
+      (throw e))))
+
 (defn- do-with-pooled-context
   "Borrow a context from `pool` and run `f` with it under a fresh [[max-cpu-time]] budget. The context is
   disposed instead of released when a sandbox-limit hit leaves it permanently unusable. `label` only tags
@@ -361,17 +376,9 @@
   (let [^Context context (.acquire pool pool-key)
         disposed?        (volatile! false)]
     (try
-      ;; restart the CPU-time count so `sandbox.MaxCPUTime` is a per-render deadline
-      (.resetLimits context)
-      (f context)
-      (catch PolyglotException e
-        ;; dispose a dead context so the pool regenerates a fresh one rather than handing it to the next render;
-        ;; before recording, so a throwing metric or log can't send the dead context back to the pool
-        (when (sandbox-limit-hit? e)
-          (vreset! disposed? true)
-          (.dispose pool pool-key context)
-          (record-sandbox-limit-hit! label e))
-        (throw e))
+      ;; dispose a dead context so the pool regenerates a fresh one rather than handing it to the next render;
+      ;; before recording, so a throwing metric or log can't send the dead context back to the pool
+      (run-render context label #(do (vreset! disposed? true) (.dispose pool pool-key context)) f)
       (finally
         (when-not @disposed?
           (.release pool pool-key context))))))
@@ -385,13 +392,7 @@
     (try
       (let [^Context context (generate-untrusted-context! bundle-path)]
         (try
-          ;; generating the context spent CPU time parsing the bundle; give the render its whole budget
-          (.resetLimits context)
-          (f context)
-          (catch PolyglotException e
-            (when (sandbox-limit-hit? e)
-              (record-sandbox-limit-hit! label e))
-            (throw e))
+          (run-render context label (constantly nil) f)
           (finally
             (destroy-untrusted-context! context))))
       (finally

@@ -232,19 +232,15 @@
     (createBridgeContext [^SVGOMDocument doc]
       (filterless-bridge-context (.get user-agent-field this) (.isSVG12 doc)))))
 
-(defn- loadable-resource? [^ParsedURL url]
-  (and (= "data" (.getProtocol url))
-       (contains? svg.checks/loadable-media-types (some-> (.getContentType url) u/lower-case-en))))
-
 (defn- restrict-resource-loads!
-  "Give `transcoder` a user agent that refuses to load anything but [[loadable-resource?]]. Every load Batik makes
+  "Give `transcoder` a user agent that refuses to load anything but [[svg.checks/loadable-data-uri?]]. Every load Batik makes
   (`href`, CSS `url()` and `@import`, fonts, color profiles) asks the user agent first, so this holds for references
   the markup checks miss. The constructor creates the user agent, too early for a proxy override, so it is replaced."
   [^SVGAbstractTranscoder transcoder]
   (.set user-agent-field transcoder
         (proxy [SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent] [transcoder]
           (checkLoadExternalResource [^ParsedURL resource-url _document-url]
-            (when-not (loadable-resource? resource-url)
+            (when-not (svg.checks/loadable-data-uri? resource-url)
               (throw (SecurityException. (str "Refused to load " (.getProtocol resource-url) " resource"))))))))
 
 (def ^:private max-transcode-ms
