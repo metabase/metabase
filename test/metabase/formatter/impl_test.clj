@@ -332,7 +332,7 @@
                  (assoc json-col :base_type :type/* :effective_type :type/JSON)]]
       (let [format (formatter/create-formatter "UTC" col {})]
         (is (= "{\"a.b\":1,\"c\":[\"x\",\"y\"]}"
-               (format (java.util.LinkedHashMap. {"a.b" 1, "c" ["x" "y"]}))))
+               (format (doto (java.util.LinkedHashMap.) (.put "a.b" 1) (.put "c" ["x" "y"])))))
         (is (= "{\"a\":{\"b\":1}}"
                (format {:a {:b 1}}))))))
   (testing "String values and NULL in JSON columns do not change"

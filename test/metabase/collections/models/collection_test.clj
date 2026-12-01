@@ -2391,20 +2391,21 @@
                 (mt/with-test-user :crowberto
                   (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read)))))
                 (mt/with-test-user :rasta
-                  (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read)))))))))))))
-  (defn- collection-permissions-call-count!
-    "The number of statements hydrating the permissions of `n` fresh Collections issues for rasta while the audit app is
+                  (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read))))))))))))))
+
+(defn- collection-permissions-call-count!
+  "The number of statements hydrating the permissions of `n` fresh Collections issues for rasta while the audit app is
   off."
-    [n]
-    (mt/with-model-cleanup [:model/Collection]
-      (let [ids         (t2/insert-returning-pks! :model/Collection (for [i (range n)]
-                                                                      {:name (str "Fresh " i) :location "/"}))
-            collections (t2/select :model/Collection :id [:in ids])]
-        (mt/with-premium-features #{}
-          (mt/with-test-user :rasta
-            (t2/with-call-count [call-count]
-              (is (= n (count (doall (t2/hydrate collections :can_read :can_write)))))
-              (call-count))))))))
+  [n]
+  (mt/with-model-cleanup [:model/Collection]
+    (let [ids         (t2/insert-returning-pks! :model/Collection (for [i (range n)]
+                                                                    {:name (str "Fresh " i) :location "/"}))
+          collections (t2/select :model/Collection :id [:in ids])]
+      (mt/with-premium-features #{}
+        (mt/with-test-user :rasta
+          (t2/with-call-count [call-count]
+            (is (= n (count (doall (t2/hydrate collections :can_read :can_write)))))
+            (call-count)))))))
 
 (deftest collection-permissions-call-count-test
   (testing "hydrating the permissions of more fresh Collections issues no more statements"
