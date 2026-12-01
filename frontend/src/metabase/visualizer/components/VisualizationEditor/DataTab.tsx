@@ -133,7 +133,7 @@ export function DataTab({
 
   if (view === "add-series" && axis) {
     return (
-      <InspectorSection withBorder={false}>
+      <InspectorSection withBorder={false} fill>
         <QuestionPicker
           isEmbedded
           axis={axis}
@@ -179,7 +179,7 @@ export function DataTab({
       <InspectorSection>
         <Flex className={S.SectionHeader}>
           <Text className={S.SectionTitle}>{t`Group by`}</Text>
-          {canChangeAxis && categories.length > MAX_SHARED_DIMENSIONS && (
+          {canChangeAxis && (
             <Button
               variant="subtle"
               size="compact-md"

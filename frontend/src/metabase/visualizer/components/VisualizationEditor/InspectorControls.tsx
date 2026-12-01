@@ -14,16 +14,20 @@ export function InspectorSection({
   children,
   flush = false,
   withBorder = true,
+  fill = false,
 }: {
   children: ReactNode;
   flush?: boolean;
   withBorder?: boolean;
+  /** The section is at least as tall as the panel. */
+  fill?: boolean;
 }) {
   return (
     <Box
       className={cx(S.Section, {
         [S.flush]: flush,
         [S.withBorder]: withBorder,
+        [S.fill]: fill,
       })}
     >
       {children}

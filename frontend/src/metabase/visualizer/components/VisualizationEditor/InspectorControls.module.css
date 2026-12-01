@@ -24,6 +24,11 @@
   border-bottom: 1px solid var(--mb-color-border-neutral);
 }
 
+/* A block that is at least as tall as the panel */
+.Section.fill {
+  min-height: 100%;
+}
+
 /* A block joined to the one above it: no space on top */
 .Section.flush {
   padding-top: 0;

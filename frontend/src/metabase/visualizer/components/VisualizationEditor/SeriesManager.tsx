@@ -21,6 +21,7 @@ import {
   Badge,
   Box,
   Button,
+  Center,
   Flex,
   Icon,
   Loader,
@@ -225,8 +226,10 @@ export function useSeriesBySource() {
   return useMemo(() => {
     const result: Partial<Record<VisualizerDataSourceId, SeriesItem[]>> = {};
     const hasMultipleCards = rawSeries.length > 1;
-    const colors: Record<string, string> =
-      computedSettings["series_settings.colors"] ?? {};
+    const colors =
+      // The computed settings have no type for this key. viz-core computes
+      // it as a map from the series key to its color.
+      (computedSettings["series_settings.colors"] as SeriesColors) ?? {};
     rawSeries.forEach(({ card, data }, index) => {
       const metrics = (card.visualization_settings["graph.metrics"] ?? [])
         .filter((name): name is string => name != null)
@@ -783,25 +786,24 @@ function SourceRow({
   );
 }
 
+// The colors of the series, by series key
+type SeriesColors = Record<string, string> | undefined;
+
 type PickerItem = {
   id: number;
   name: string;
+  /** The dashboard of a dashboard question, otherwise its collection */
+  location: { name: string; icon: IconName } | undefined;
   options: CardDimensionOptions | undefined;
 };
 
-function getRegroupNote(item: PickerItem) {
-  const options = item.options;
-  const match = options?.supported ? options.axis : undefined;
-  if (!options?.supported || match?.status !== "regroup") {
-    return undefined;
-  }
-  const from = options.current?.displayName;
+// The name of the x-axis, with its time unit when it has one, e.g. "Time: Month"
+function getAxisName(axis: VisualizerDimensionAxis) {
   const unit = getTemporalUnits().find(
-    ({ value }) => value === match.override.temporalUnit,
+    ({ value }) => value === axis.temporalUnit,
   );
-  const column = match.column.displayName;
-  const to = unit ? `${column}: ${unit.label}` : column;
-  return from ? t`Regrouped by ${to} instead of ${from}` : t`Grouped by ${to}`;
+  const name = axis.displayName ?? "";
+  return unit ? `${name}: ${unit.label}` : name;
 }
 
 function getIncompatibleReason(item: PickerItem) {
@@ -852,7 +854,15 @@ export function QuestionPicker({
             !usedSourceIds.includes(`card:${Number(item.id)}`) &&
             (!item.dashboard || item.dashboard.id === dashboardId),
         )
-        .map((item) => ({ id: Number(item.id), name: item.name }))
+        .map((item) => ({
+          id: Number(item.id),
+          name: item.name,
+          location: item.dashboard
+            ? { name: item.dashboard.name, icon: "dashboard" as const }
+            : item.collection?.name
+              ? { name: item.collection.name, icon: "folder" as const }
+              : undefined,
+        }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [searchData, usedSourceIds, dashboardId],
   );
@@ -898,7 +908,7 @@ export function QuestionPicker({
   return (
     <Stack
       gap="xs"
-      className={isEmbedded ? undefined : S.Picker}
+      className={isEmbedded ? S.PickerEmbedded : S.Picker}
       p={isEmbedded ? 0 : "sm"}
     >
       <Flex align="center" gap="xs">
@@ -918,7 +928,9 @@ export function QuestionPicker({
       </Flex>
 
       {isPending ? (
-        <Loader size="sm" />
+        <Center className={isEmbedded ? S.PickerLoader : undefined}>
+          <Loader size={isEmbedded ? "xl" : "sm"} />
+        </Center>
       ) : (
         <>
           <PickerGroup
@@ -927,10 +939,9 @@ export function QuestionPicker({
             onAdd={handleAdd}
           />
           <PickerGroup
-            title={t`Can be regrouped onto this x-axis`}
+            title={t`Can be regrouped by ${getAxisName(axis)}`}
             items={regrouped}
             onAdd={handleAdd}
-            getNote={getRegroupNote}
           />
           {matching.length === 0 && regrouped.length === 0 && (
             <Text c="text-secondary" p="sm">
@@ -973,12 +984,10 @@ function PickerGroup({
   title,
   items,
   onAdd,
-  getNote,
 }: {
   title: string;
   items: PickerItem[];
   onAdd: (item: PickerItem) => void;
-  getNote?: (item: PickerItem) => string | undefined;
 }) {
   if (items.length === 0) {
     return null;
@@ -988,28 +997,28 @@ function PickerGroup({
       <Text size="xs" fw="bold" c="text-secondary" px="sm" pt="xs">
         {title}
       </Text>
-      {items.map((item) => {
-        const note = getNote?.(item);
-        return (
-          <UnstyledButton
-            key={item.id}
-            className={S.PickerItem}
-            onClick={() => onAdd(item)}
-          >
-            <Flex align="flex-start" gap="sm">
-              <Icon name="add" c="text-brand" mt={2} />
-              <Stack gap={0} miw={0}>
-                <Text truncate>{item.name}</Text>
-                {note && (
-                  <Text size="xs" c="text-secondary">
-                    {note}
+      {items.map((item) => (
+        <UnstyledButton
+          key={item.id}
+          className={S.PickerItem}
+          onClick={() => onAdd(item)}
+        >
+          <Flex align="flex-start" gap="sm">
+            <Icon name="add" c="text-brand" mt={2} />
+            <Stack gap={0} miw={0}>
+              <Text truncate>{item.name}</Text>
+              {item.location && (
+                <Flex align="center" gap={4} c="text-secondary" miw={0}>
+                  <Icon name={item.location.icon} size={12} />
+                  <Text size="xs" c="inherit" truncate>
+                    {item.location.name}
                   </Text>
-                )}
-              </Stack>
-            </Flex>
-          </UnstyledButton>
-        );
-      })}
+                </Flex>
+              )}
+            </Stack>
+          </Flex>
+        </UnstyledButton>
+      ))}
     </Stack>
   );
 }
