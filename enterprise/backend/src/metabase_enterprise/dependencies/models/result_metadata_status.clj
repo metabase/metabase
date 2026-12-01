@@ -32,8 +32,7 @@
 (mu/defn take-pending-result-metadata-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` MBQL cards Metabase did not create itself without a ResultMetadataStatus, or whose status counts a
   write or records a version of the logic below `current-version`, and whose dependencies the dependency logic of
-  `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards; with
-  `depended-on-only?`, only the ones something depends on."
+  `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards."
   [batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
    dependency-version :- ms/PositiveInt

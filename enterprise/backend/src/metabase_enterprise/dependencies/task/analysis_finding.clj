@@ -46,8 +46,7 @@
    :run-batch!       #'run-batch!})
 
 (mu/defn run-batch-in-place! :- ::task.util/batch-outcome
-  "Run a batch of the UpdateAnalysisFindings job now rather than on its schedule; with `reported-only?`, of only the
-  entities that are neither archived nor internal content."
+  "Run a batch of the UpdateAnalysisFindings job now rather than on its schedule."
   [opts :- ::dependencies.schema/job-opts]
   (task.util/run-batch-in-place! (assoc job :run-batch! #(run-batch! (merge % opts)))))
 

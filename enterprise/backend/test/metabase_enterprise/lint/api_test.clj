@@ -168,15 +168,68 @@
      (fn [_model-card [archived-card internal-card]]
        (card/update-cards! [{:id (:id archived-card) :archived true}])
        (t2/update! :model/Card :id (:id internal-card) {:creator_id config/internal-mb-user-id})
-       (let [report (lint-report)]
+       (let [analyzed?       #(t2/exists? :model/AnalysisFinding :entity_type "card" :entity_id (:id %))
+             metadata-status #(t2/select-one
+                               [:model/ResultMetadataStatus :stale :fail_count :terminal :analysis_version]
+                               :entity_type "card" :entity_id (:id archived-card))
+             status-before   (metadata-status)
+             report          (lint-report)]
          (doseq [card [archived-card internal-card]]
            (is (= [] (card-results report card)))
            (is (not (contains? (:entities report) (keyword (:entity_id card)))))
-           (testing "and leaves their analysis to the scheduled job"
-             (is (not (t2/exists? :model/AnalysisFinding :entity_type "card" :entity_id (:id card))))))
-         (testing "and doesn't re-derive the result metadata of an archived card nothing depends on"
-           (is (not (t2/exists? :model/ResultMetadataStatus
-                                :entity_type "card" :entity_id (:id archived-card) :stale 0)))))))))
+           (is (not (analyzed? card))))
+         (testing "and doesn't try to re-derive the result metadata of an archived card nothing depends on"
+           (is (= status-before (metadata-status))))
+         (testing "and leaves their analysis to the scheduled job"
+           (deps.analysis-finding/analyze-batch! 1000 {})
+           (is (= [true true] (map analyzed? [archived-card internal-card])))))))))
+
+(deftest ^:synchronized archived-segment-left-out-test
+  (testing "POST /api/ee/lint leaves the analysis of an archived segment to the scheduled job"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-model-cleanup cleanup-models
+        (let [mp         (mt/metadata-provider)
+              definition (lib/query mp (lib.metadata/table mp (mt/id :products)))
+              analyzed?  #(t2/exists? :model/AnalysisFinding :entity_type "segment" :entity_id %)]
+          (mt/with-temp [:model/Segment {live-id :id}     {:table_id (mt/id :products) :definition definition}
+                         :model/Segment {archived-id :id} {:table_id   (mt/id :products)
+                                                           :definition definition
+                                                           :archived   true}]
+            (lint-report)
+            (is (= [true false] (map analyzed? [live-id archived-id])))))))))
+
+(deftest ^:synchronized result-metadata-re-derived-for-analysis-only-test
+  (testing (str "POST /api/ee/lint re-derives the result metadata of a card that an analyzed entity reads, also "
+                "through a snippet, and not that of a card only a dashboard depends on")
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/User user {:email "lint@test.com"}]
+        (mt/with-model-cleanup cleanup-models
+          (let [[on-dashboard in-snippet] (lib-be/with-metadata-provider-cache
+                                            (mapv #(create-card! user % :question (deps.test/table-query :orders))
+                                                  ["Lint on dashboard" "Lint in snippet"]))
+                tag                       (str "#" (:id in-snippet))
+                snippet                   {:name          "lint_card_snippet"
+                                           :content       (format "SELECT * FROM {{%s}}" tag)
+                                           :template_tags {tag {:id           (str (random-uuid))
+                                                                :name         tag
+                                                                :display-name tag
+                                                                :type         :card
+                                                                :card-id      (:id in-snippet)}}}
+                depends-on?               (fn [from-type from-id card]
+                                            (t2/exists? :model/Dependency
+                                                        :from_entity_type from-type :from_entity_id from-id
+                                                        :to_entity_type :card :to_entity_id (:id card)))]
+            (mt/with-temp [:model/Dashboard          {dashboard-id :id} {}
+                           :model/DashboardCard      _ {:dashboard_id dashboard-id :card_id (:id on-dashboard)}
+                           :model/NativeQuerySnippet {snippet-id :id} snippet]
+              (lint-report)
+              (is (depends-on? :dashboard dashboard-id on-dashboard))
+              (is (depends-on? :snippet snippet-id in-snippet))
+              (is (= {"Lint on dashboard" nil "Lint in snippet" 0}
+                     (into {}
+                           (map (juxt :name #(t2/select-one-fn :stale :model/ResultMetadataStatus
+                                                               :entity_type "card" :entity_id (:id %))))
+                           [on-dashboard in-snippet]))))))))))
 
 (deftest ^:synchronized fixed-entity-no-longer-reported-test
   (testing "POST /api/ee/lint stops reporting an entity once it is fixed"

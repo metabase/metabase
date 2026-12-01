@@ -655,16 +655,22 @@
     (conj [:= (u/qualified-key table-alias :archived) false])))
 
 (mu/defn- depended-on-clause
-  "Whether something depends on the entity of `entity-type` with `id-field`, as Honey SQL."
+  "Whether an entity the analysis checks, or one that such an entity expands inline, depends on the entity of
+  `entity-type` with `id-field`, as Honey SQL."
   [entity-type :- ::deps.dependency-types/dependency-types
    id-field    :- :keyword]
-  [:exists ^:allow-subquery {:select [1]
-                             :from   [[(t2/table-name :model/Dependency) :dep]]
-                             :where  [:and
-                                      [:= :dep.to_entity_type (name entity-type)]
-                                      [:= :dep.to_entity_id id-field]]}])
+  (let [from-types (for [[from-type model] (dependencies/type->model)
+                         :let              [spec (dependencies/spec model)]
+                         :when             (or (:analysis spec) (:inlined? spec))]
+                     (name from-type))]
+    [:exists ^:allow-subquery {:select [1]
+                               :from   [[(t2/table-name :model/Dependency) :dep]]
+                               :where  [:and
+                                        [:= :dep.to_entity_type (name entity-type)]
+                                        [:= :dep.to_entity_id id-field]
+                                        [:in :dep.from_entity_type from-types]]}]))
 
-(def ^:private PendingStatusesOpts
+(mr/def ::pending-statuses-opts
   [:merge ::dependencies.schema/job-opts
    [:map {:closed true}
     [:user-mbql-only?    {:optional true} :boolean]
@@ -675,12 +681,13 @@
   given up on and that counts a write or records a version of the job's logic below `current-version`, those last,
   with their `stale` counts, nil without a status; `user-mbql-only?` narrows cards to MBQL ones that Metabase did not create itself, and `dependency-version`
   to the entities whose dependencies are current. `reported-only?` narrows them to the ones that are neither archived
-  nor internal content, and `depended-on-only?` to the ones something depends on."
+  nor internal content, and `depended-on-only?` to the ones that an entity the analysis checks depends on, directly
+  or through what it expands inline."
   [entity-type     :- ::deps.dependency-types/dependency-types
    status-model    :- StatusModel
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
-   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only?]} :- PendingStatusesOpts]
+   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only?]} :- ::pending-statuses-opts]
   (let [table-name (t2/table-name (dependencies/entity-model entity-type))
         id-field   (u/qualified-key table-name :id)
         outdated   [:< :status.analysis_version current-version]]
@@ -710,7 +717,7 @@
    status-model    :- StatusModel
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
-   opts            :- PendingStatusesOpts]
+   opts            :- ::pending-statuses-opts]
   (let [statuses (pending-statuses entity-type status-model batch-size current-version opts)
         missing  (remove :stale statuses)]
     (when (seq missing)
@@ -798,8 +805,7 @@
 (mu/defn take-pending-result-metadata-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` MBQL cards Metabase did not create itself without a ResultMetadataStatus, or whose status counts a
   write or records a version of the logic below `current-version`, and whose dependencies the dependency logic of
-  `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards; with
-  `depended-on-only?`, only the ones something depends on."
+  `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards."
   [batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
    dependency-version :- ms/PositiveInt
@@ -921,8 +927,7 @@
 (mu/defn take-pending-analysis-finding-statuses! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` entities of the type `entity-type` without an AnalysisFindingStatus, or whose status counts a
   write or records an analysis below `current-version`, and whose dependencies the analysis of `dependency-version`
-  computed, outdated ones last, with the `stale` count the job clears afterwards; with `reported-only?`, only the ones
-  that are neither archived nor internal content."
+  computed, outdated ones last, with the `stale` count the job clears afterwards."
   [entity-type        :- ::deps.dependency-types/dependency-types
    batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt

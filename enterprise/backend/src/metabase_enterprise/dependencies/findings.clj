@@ -23,9 +23,10 @@
 
 (def ^:private job-batches
   "The jobs' batches, in the order work flows between them. The last two take only what [[failed-entities]] can depend
-  on, leaving the rest to their scheduled runs: an entity's analysis reads its upstreams' result metadata, never its
-  own. Dependencies are computed for every entity, since they say which cards something depends on."
-  [task.dependency/run-batch-in-place!
+  on, leaving the rest to their scheduled runs."
+  [;; of every entity, since dependencies say which cards something depends on
+   task.dependency/run-batch-in-place!
+   ;; an entity's analysis reads its upstreams' result metadata, never its own
    #(task.result-metadata/run-batch-in-place! {:depended-on-only? true})
    #(task.analysis-finding/run-batch-in-place! {:reported-only? true})])
 
