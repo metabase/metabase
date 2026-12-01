@@ -4,6 +4,7 @@
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.change-log.task.truncate-change-log :as task.truncate-change-log]
+   [metabase.config.core :as config]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
@@ -29,14 +30,15 @@
         (is (= [kept] (t2/select-fn-vec :id :model/ChangeLog :id [:in (conj old kept)])))))))
 
 (deftest truncate-job-sweeps-every-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (let [old-row {:table_name "test_table" :row_id 1 :action "update"
-                   :created_at (t/minus (t/offset-date-time) (t/days 31))}]
-      (mt/with-temp [:model/ChangeLog {main-row-id :id} old-row]
-        (mdb/with-worktree-scope worktree-id
-          (mt/with-temp [:model/ChangeLog {worktree-row-id :id} old-row]
-            (task.tu/execute-job! (TruncateChangeLog.))
-            (testing "old entry of main app is deleted"
-              (is (not (mdb/with-default-worktree-scope (t2/exists? :model/ChangeLog :id main-row-id)))))
-            (testing "old entry of worktree is deleted"
-              (is (not (t2/exists? :model/ChangeLog :id worktree-row-id))))))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [old-row {:table_name "test_table" :row_id 1 :action "update"
+                     :created_at (t/minus (t/offset-date-time) (t/days 31))}]
+        (mt/with-temp [:model/ChangeLog {main-row-id :id} old-row]
+          (mdb/with-worktree-scope worktree-id
+            (mt/with-temp [:model/ChangeLog {worktree-row-id :id} old-row]
+              (task.tu/execute-job! (TruncateChangeLog.))
+              (testing "old entry of main app is deleted"
+                (is (not (mdb/with-default-worktree-scope (t2/exists? :model/ChangeLog :id main-row-id)))))
+              (testing "old entry of worktree is deleted"
+                (is (not (t2/exists? :model/ChangeLog :id worktree-row-id)))))))))))

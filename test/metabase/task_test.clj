@@ -8,6 +8,7 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
+   [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
@@ -613,26 +614,28 @@
   (swap! each-scope-job-scopes conj (mdb/worktree-id)))
 
 (deftest each-worktree-job-runs-in-every-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (worktree.tu/with-worktree [other-worktree-id]
-      (reset! each-scope-job-scopes [])
-      (mdb/with-worktree-scope worktree-id
-        (task.tu/execute-job! (EachScopeJob.)))
-      (let [scopes @each-scope-job-scopes]
-        (testing "job runs in default worktree first"
-          (is (= mdb/default-worktree-id (first scopes))))
-        (testing "job runs once in each worktree, whatever worktree its thread works in"
-          (is (= 1 (count (filter #{worktree-id} scopes))))
-          (is (= 1 (count (filter #{other-worktree-id} scopes))))
-          (is (= (count scopes) (count (distinct scopes)))))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (worktree.tu/with-worktree [other-worktree-id]
+        (reset! each-scope-job-scopes [])
+        (mdb/with-worktree-scope worktree-id
+          (task.tu/execute-job! (EachScopeJob.)))
+        (let [scopes @each-scope-job-scopes]
+          (testing "job runs in default worktree first"
+            (is (= mdb/default-worktree-id (first scopes))))
+          (testing "job runs once in each worktree, whatever worktree its thread works in"
+            (is (= 1 (count (filter #{worktree-id} scopes))))
+            (is (= 1 (count (filter #{other-worktree-id} scopes))))
+            (is (= (count scopes) (count (distinct scopes))))))))))
 
 (deftest each-worktree-job-runs-in-every-worktree-when-one-throws-test
-  (worktree.tu/with-worktree [worktree-id]
-    (let [scopes (atom [])]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"default worktree failed"
-                            (task.impl/run-in-each-worktree
-                             (fn []
-                               (swap! scopes conj (mdb/worktree-id))
-                               (when (= mdb/default-worktree-id (mdb/worktree-id))
-                                 (throw (ex-info "default worktree failed" {})))))))
-      (is (some #{worktree-id} @scopes)))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [scopes (atom [])]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"default worktree failed"
+                              (task.impl/run-in-each-worktree
+                               (fn []
+                                 (swap! scopes conj (mdb/worktree-id))
+                                 (when (= mdb/default-worktree-id (mdb/worktree-id))
+                                   (throw (ex-info "default worktree failed" {})))))))
+        (is (some #{worktree-id} @scopes))))))

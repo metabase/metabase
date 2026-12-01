@@ -3,6 +3,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.example-question-generator :as metabot.example-question-generator]
@@ -423,12 +424,13 @@
                   (is (not (contains? prompts "Restricted prompt"))))))))))))
 
 (deftest update-metabot-refuses-worktree-collection-test
-  (worktree.tu/with-worktree [worktree-id]
-    (let [opts                (worktree.tu/worktree-request-options worktree-id)
-          {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
-          {metabot-id :id
-           :as metabot}       (t2/select-one :model/Metabot)]
-      (is (= "A Metabot can only use a Collection of the default worktree."
-             (mt/user-http-request :crowberto :put 400 (format "metabot/metabot/%d" metabot-id) opts
-                                   {:collection_id collection-id})))
-      (is (= (:collection_id metabot) (t2/select-one-fn :collection_id :model/Metabot :id metabot-id))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [opts                (worktree.tu/worktree-request-options worktree-id)
+            {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
+            {metabot-id :id
+             :as metabot}       (t2/select-one :model/Metabot)]
+        (is (= "A Metabot can only use a Collection of the default worktree."
+               (mt/user-http-request :crowberto :put 400 (format "metabot/metabot/%d" metabot-id) opts
+                                     {:collection_id collection-id})))
+        (is (= (:collection_id metabot) (t2/select-one-fn :collection_id :model/Metabot :id metabot-id)))))))

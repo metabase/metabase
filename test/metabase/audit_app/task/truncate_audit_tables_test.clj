@@ -4,6 +4,7 @@
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.task.truncate-audit-tables :as task.truncate-audit-tables]
+   [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.util :as qp.util]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
@@ -89,17 +90,18 @@
           (is (< (counted 10) (counted 2))))))))
 
 (deftest truncate-job-sweeps-every-worktree-test
-  (when-not (= :postgres (mdb/db-type))
-    (worktree.tu/with-worktree [worktree-id]
-      (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
-        (mt/with-temp-env-var-value! [mb-audit-max-retention-days 30]
-          (let [old-execution (merge (query-execution-defaults) {:started_at (t/minus (t/offset-date-time) (t/years 1))})]
-            (mt/with-temp [:model/QueryExecution {main-id :id} old-execution]
-              (mdb/with-worktree-scope worktree-id
-                (mt/with-temp [:model/QueryExecution {worktree-execution-id :id} old-execution]
-                  (mdb/with-default-worktree-scope
-                    (task.tu/execute-job! (TruncateAuditTables.))
-                    (testing "old row of main app is deleted"
-                      (is (not (t2/exists? :model/QueryExecution :id main-id)))))
-                  (testing "old row of worktree is deleted"
-                    (is (not (t2/exists? :model/QueryExecution :id worktree-execution-id)))))))))))))
+  (when config/ee-available?
+    (when-not (= :postgres (mdb/db-type))
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
+          (mt/with-temp-env-var-value! [mb-audit-max-retention-days 30]
+            (let [old-execution (merge (query-execution-defaults) {:started_at (t/minus (t/offset-date-time) (t/years 1))})]
+              (mt/with-temp [:model/QueryExecution {main-id :id} old-execution]
+                (mdb/with-worktree-scope worktree-id
+                  (mt/with-temp [:model/QueryExecution {worktree-execution-id :id} old-execution]
+                    (mdb/with-default-worktree-scope
+                      (task.tu/execute-job! (TruncateAuditTables.))
+                      (testing "old row of main app is deleted"
+                        (is (not (t2/exists? :model/QueryExecution :id main-id)))))
+                    (testing "old row of worktree is deleted"
+                      (is (not (t2/exists? :model/QueryExecution :id worktree-execution-id))))))))))))))

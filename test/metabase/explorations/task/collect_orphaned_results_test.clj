@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.documents.prose-mirror :as prose-mirror]
    [metabase.explorations.task.collect-orphaned-results :as collect]
    [metabase.lib.core :as lib]
@@ -186,14 +187,33 @@
       (is (false? (t2/exists? :model/StoredResult :id composite))))))
 
 (deftest collects-blobs-of-every-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope worktree-id
-      (let [{:keys [query-id]} (exploration-with-query!)
-            live               (blob!)
-            orphan             (blob!)]
-        (mt/with-temp [:model/ExplorationQueryResult _ {:exploration_query_id query-id :stored_result_id live}]
-          (task.tu/execute-job! (CollectOrphanedExplorationResults.))
-          (testing "blob worktree exploration reaches is kept"
-            (is (t2/exists? :model/StoredResult :id live)))
-          (testing "unreferenced blob of worktree is collected"
-            (is (not (t2/exists? :model/StoredResult :id orphan)))))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (let [creator (mt/user->id :lucky)
+              blob    {:result_data       (byte-array [7 7 7])
+                       :creator_id        creator
+                       :database_id       (mt/id)
+                       :dataset_query     {}
+                       :row_count         1
+                       :data_access_token {}
+                       :created_at        (t/minus (t/offset-date-time) (t/hours 6))}]
+          (mt/with-temp [:model/Card                  {card :id}      {:name "m" :type :metric :creator_id creator
+                                                                       :database_id (mt/id) :dataset_query (venues-count-query)
+                                                                       :display "table" :visualization_settings {}}
+                         :model/Exploration           {expl :id}      {:name "sweep" :creator_id creator}
+                         :model/ExplorationThread     {thread :id}    {:exploration_id expl :position 0}
+                         :model/ExplorationBlock      {block :id}     {:exploration_thread_id thread}
+                         :model/ExplorationPage       {page :id}      {:exploration_block_id block :card_id card
+                                                                       :dimension_id "d1" :query_type "default"}
+                         :model/ExplorationQuery      {query-id :id}  {:exploration_thread_id thread :card_id card :page_id page
+                                                                       :database_id (mt/id) :dimension_id "d1"
+                                                                       :status "done" :position 0}
+                         :model/StoredResult          {live :id}      blob
+                         :model/StoredResult          {orphan :id}    blob
+                         :model/ExplorationQueryResult _              {:exploration_query_id query-id :stored_result_id live}]
+            (task.tu/execute-job! (CollectOrphanedExplorationResults.))
+            (testing "blob worktree exploration reaches is kept"
+              (is (t2/exists? :model/StoredResult :id live)))
+            (testing "unreferenced blob of worktree is collected"
+              (is (not (t2/exists? :model/StoredResult :id orphan))))))))))

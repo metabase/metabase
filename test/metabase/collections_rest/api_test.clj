@@ -4458,25 +4458,27 @@
                  (-> item :last-edit-info :id))))))))
 
 (deftest create-collection-in-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mt/with-model-cleanup [:model/Collection]
-      (testing "collection created in worktree gets no permissions"
-        (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection"
-                                                        (worktree.tu/worktree-request-options worktree-id)
-                                                        {:name "Worktree collection"})]
-          (is (not (t2/exists? :model/Permissions :collection_id collection-id)))))
-      (testing "collection created in main app gets permissions of its parent"
-        (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" {:name "Main collection"})]
-          (is (t2/exists? :model/Permissions :collection_id collection-id)))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-model-cleanup [:model/Collection]
+        (testing "collection created in worktree gets no permissions"
+          (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection"
+                                                          (worktree.tu/worktree-request-options worktree-id)
+                                                          {:name "Worktree collection"})]
+            (is (not (t2/exists? :model/Permissions :collection_id collection-id)))))
+        (testing "collection created in main app gets permissions of its parent"
+          (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" {:name "Main collection"})]
+            (is (t2/exists? :model/Permissions :collection_id collection-id))))))))
 
 (deftest collection-graph-refuses-worktree-collection-test
-  (worktree.tu/with-worktree [worktree-id]
-    (let [opts (worktree.tu/worktree-request-options worktree-id)
-          {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
-          group-id            (u/the-id (perms-group/all-users))]
-      (testing "permissions on worktree collection are refused"
-        (let [graph (mt/user-http-request :crowberto :get 200 "collection/graph" opts)]
-          (is (= "Permissions can only be granted on a Collection of the default worktree."
-                 (mt/user-http-request :crowberto :put 400 "collection/graph" opts
-                                       (assoc graph :groups {group-id {collection-id "read"}})))))
-        (is (not (t2/exists? :model/Permissions :collection_id collection-id)))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [opts (worktree.tu/worktree-request-options worktree-id)
+            {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
+            group-id            (u/the-id (perms-group/all-users))]
+        (testing "permissions on worktree collection are refused"
+          (let [graph (mt/user-http-request :crowberto :get 200 "collection/graph" opts)]
+            (is (= "Permissions can only be granted on a Collection of the default worktree."
+                   (mt/user-http-request :crowberto :put 400 "collection/graph" opts
+                                         (assoc graph :groups {group-id {collection-id "read"}})))))
+          (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))

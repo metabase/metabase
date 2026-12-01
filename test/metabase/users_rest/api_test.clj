@@ -562,18 +562,19 @@
                 (mt/user-http-request :rasta :get 200 "user/current")))))))
 
 (deftest get-current-user-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (testing "admin without checkout works in main app"
-      (is (=? {:worktree nil} (mt/user-http-request :crowberto :get 200 "user/current"))))
-    (testing "admin who checked out worktree sees it"
-      (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
-      (try
-        (is (=? {:worktree {:id worktree-id :branch "test-branch"}}
-                (mt/user-http-request :crowberto :get 200 "user/current")))
-        (finally
-          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))))
-    (testing "checkout back to main app clears it"
-      (is (=? {:worktree nil} (mt/user-http-request :crowberto :get 200 "user/current"))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (testing "admin without checkout works in main app"
+        (is (=? {:worktree nil} (mt/user-http-request :crowberto :get 200 "user/current"))))
+      (testing "admin who checked out worktree sees it"
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (try
+          (is (=? {:worktree {:id worktree-id :branch "test-branch"}}
+                  (mt/user-http-request :crowberto :get 200 "user/current")))
+          (finally
+            (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))))
+      (testing "checkout back to main app clears it"
+        (is (=? {:worktree nil} (mt/user-http-request :crowberto :get 200 "user/current")))))))
 
 (deftest get-current-user-custom-homepage-test
   (testing "GET /api/user/current"
@@ -908,13 +909,14 @@
                        (:user_group_memberships resp)))))))))))
 
 (deftest create-user-in-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (let [email "worktree-user@example.com"]
-      (mt/with-model-cleanup [:model/User]
-        (is (= "Users can only be added in the default worktree."
-               (mt/user-http-request :crowberto :post 400 "user" (worktree.tu/worktree-request-options worktree-id)
-                                     {:first_name "Test" :last_name "User" :email email})))
-        (is (not (t2/exists? :model/User :email email)))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [email "worktree-user@example.com"]
+        (mt/with-model-cleanup [:model/User]
+          (is (= "Users can only be added in the default worktree."
+                 (mt/user-http-request :crowberto :post 400 "user" (worktree.tu/worktree-request-options worktree-id)
+                                       {:first_name "Test" :last_name "User" :email email})))
+          (is (not (t2/exists? :model/User :email email))))))))
 
 (deftest create-user-creates-personal-collection-test
   (testing "POST /api/user"

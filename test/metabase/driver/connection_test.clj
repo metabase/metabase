@@ -4,6 +4,7 @@
    [mb.hawk.assert-exprs.approximately-equal :as =?]
    [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.connection.workspaces :as driver.w]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
@@ -308,13 +309,14 @@
                                                            {:connection-type "write-data"})))))))))
 
 (deftest write-connections-only-in-default-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (testing "default worktree writes"
-      (is (= :written (driver.conn/with-write-connection :written)))
-      (is (= :written (driver.conn/with-transform-connection :written))))
-    (mdb/with-worktree-scope worktree-id
-      (testing "worktree is refused write and transform connections"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                              (driver.conn/with-write-connection :written)))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
-                              (driver.conn/with-transform-connection :written)))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (testing "default worktree writes"
+        (is (= :written (driver.conn/with-write-connection :written)))
+        (is (= :written (driver.conn/with-transform-connection :written))))
+      (mdb/with-worktree-scope worktree-id
+        (testing "worktree is refused write and transform connections"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
+                                (driver.conn/with-write-connection :written)))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
+                                (driver.conn/with-transform-connection :written))))))))

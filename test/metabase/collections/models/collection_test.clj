@@ -2477,10 +2477,11 @@
                    (:values (hydrate 6))))))))))
 
 (deftest worktree-has-no-personal-collections-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope worktree-id
-      (is (nil? (collection/user->personal-collection (mt/user->id :rasta))))
-      (is (not (t2/exists? :model/Collection :personal_owner_id (mt/user->id :rasta)))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (nil? (collection/user->personal-collection (mt/user->id :rasta))))
+        (is (not (t2/exists? :model/Collection :personal_owner_id (mt/user->id :rasta))))))))
 
 (deftest worktree-collections-get-no-permissions-test
   (when config/ee-available?

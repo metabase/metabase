@@ -946,13 +946,14 @@
            (is (= before (t2/count :model/Pulse)))))))))
 
 (deftest pulses-are-not-created-in-worktree-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope worktree-id
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                            #"Subscriptions and alerts can only be created in the default worktree"
-                            (models.pulse/create-pulses! [{:name          "Worktree pulse"
-                                                           :creator_id    (mt/user->id :rasta)
-                                                           :skip_if_empty false
-                                                           :cards         []
-                                                           :channels      []}])))
-      (is (not (t2/exists? :model/Pulse :name "Worktree pulse"))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"Subscriptions and alerts can only be created in the default worktree"
+                              (models.pulse/create-pulses! [{:name          "Worktree pulse"
+                                                             :creator_id    (mt/user->id :rasta)
+                                                             :skip_if_empty false
+                                                             :cards         []
+                                                             :channels      []}])))
+        (is (not (t2/exists? :model/Pulse :name "Worktree pulse")))))))

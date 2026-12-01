@@ -7,6 +7,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.channel.email.messages :as messages]
    [metabase.channel.init]
+   [metabase.config.core :as config]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.events.core :as events]
@@ -419,9 +420,10 @@
           (is (re-find #"Scheduled" body)))))))
 
 (deftest worktree-ignores-model-persistence-test
-  (worktree.tu/with-worktree [worktree-id]
-    (mdb/with-worktree-scope worktree-id
-      (mt/with-temp [:model/Card model {:type :model}]
-        (is (nil? (persisted-info/turn-on-model! (mt/user->id :crowberto) model)))
-        (persisted-info/turn-on-models! (mt/user->id :crowberto) [model])
-        (is (not (t2/exists? :model/PersistedInfo :card_id (:id model))))))))
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (mt/with-temp [:model/Card model {:type :model}]
+          (is (nil? (persisted-info/turn-on-model! (mt/user->id :crowberto) model)))
+          (persisted-info/turn-on-models! (mt/user->id :crowberto) [model])
+          (is (not (t2/exists? :model/PersistedInfo :card_id (:id model)))))))))
