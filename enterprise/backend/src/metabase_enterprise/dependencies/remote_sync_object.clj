@@ -199,7 +199,7 @@
   []
   (loop [pending (remote-sync/exported-models) model-parents {}]
     (if-let [model (first pending)]
-      (let [children (remove model-parents (vals (serialization/children model)))]
+      (let [children (remove model-parents (map :model (vals (serialization/children model))))]
         (recur (into (rest pending) children)
                (into model-parents (map (juxt identity serialization/parent)) children)))
       model-parents)))

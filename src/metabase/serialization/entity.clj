@@ -45,7 +45,7 @@
   "`entity`, an entity of `model`, and its nested children with only their [[external-keys]], dropping the keys their
   specs do not read."
   [model entity]
-  (reduce-kv (fn [entity k child-model]
+  (reduce-kv (fn [entity k {child-model :model}]
                (cond-> entity
                  (sequential? (get entity k)) (update k (partial mapv #(external-entity child-model %)))))
              (select-keys entity (external-keys model))
@@ -54,6 +54,15 @@
 (def ^:private with-optional-keys
   "`schema` with the keys `ks` optional, compiled once for each schema and keys."
   (memoize (fn [schema ks] (mut/optional-keys schema ks))))
+
+(defn- invalid-entity
+  "The error of `entity`, an entity of `model` that its spec refuses, explained by `error`, a humanized explanation, or
+  else by the message of `cause`."
+  [model entity error cause]
+  (ex-info (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
+                   (pr-str (or error (ex-message cause))))
+           {:model model :error error}
+           cause))
 
 (defn check-entity
   "`entity`, an entity of `model` as serialization writes it, normalized by the `:schema` of its spec and throwing when
@@ -66,11 +75,7 @@
      (try
        (lib/normalize schema entity {:throw? true})
        (catch Exception e
-         (let [error (some-> (ex-data e) :error :explain mu.humanize/humanize)]
-           (throw (ex-info (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
-                                   (pr-str (or error (ex-message e))))
-                           {:model model :error error}
-                           e))))))))
+         (throw (invalid-entity model entity (some-> (ex-data e) :error :explain mu.humanize/humanize) e)))))))
 
 (defn validate-export
   "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec."
@@ -98,31 +103,32 @@
 (declare serialize-rows)
 
 (defn- serialize-children
-  "For each of `rows`, rows of `model`, the vector of the exported rows of `child-model` whose parent it is, sorted by
-  the `:order` of its parent, or by entity id."
-  [model child-model store rows]
-  (let [pk                    (serialization.spec/primary-key model)
+  "For each of `rows`, rows of `model`, the vector of the exported rows of the model of `child` whose parent it is,
+  sorted by the `:order` of its parent, or by entity id, or nil when the `:when` of `child` refuses the row."
+  [model {child-model :model applies? :when} store rows]
+  (let [applies?              (or applies? (constantly true))
+        pk                    (serialization.spec/primary-key model)
         {k :key order :order} (serialization.spec/parent child-model)
-        parent-pks            (into #{} (keep #(get % pk)) rows)
+        parent-pks            (into #{} (comp (filter applies?) (keep #(get % pk))) rows)
         children              (when (seq parent-pks)
                                 (sort-by (or order :entity_id)
                                          (protocol/select-by-parent-pks store child-model parent-pks nil)))
         exported              (serialize-rows child-model store (vec children))
         by-parent             (group-by #(get (nth children %) k) (range (count children)))]
-    (mapv (fn [row] (mapv exported (get by-parent (get row pk)))) rows)))
+    (mapv (fn [row] (when (applies? row) (mapv exported (get by-parent (get row pk))))) rows)))
 
 (defn serialize-rows
   "The `rows` of `model` exported as entities by its spec, with their database ids resolved to references in `store`
   all at once, leaving out the columns that are nil or at their default, and with their children nested under the keys
-  of its spec's `:children`, but those that are `:import-only?`."
+  of its spec's `:children`, but those that are `:import-only?` and those whose `:when` refuses the row."
   [model store rows]
   (let [defaults (serialization.spec/defaults model)
         columns  (concat (for [[k transform] (serialization.spec/transforms model)
                                :when (:export transform)]
                            [(:as transform k) (transformed store rows k {} (:export transform))])
-                         (for [[k child-model] (serialization.spec/children model)
-                               :when (not (:import-only? (serialization.spec/parent child-model)))]
-                           [k (serialize-children model child-model store rows)]))
+                         (for [[k child] (serialization.spec/children model)
+                               :when (not (:import-only? (serialization.spec/parent (:model child))))]
+                           [k (serialize-children model child store rows)]))
         exported (fn [i row]
                    (reduce (fn [entity [k values]]
                              (let [v (nth values i)]
@@ -133,12 +139,27 @@
                            columns))]
     (vec (map-indexed exported rows))))
 
+(defn- check-child-keys
+  "Throws, as for an entity that does not match its schema, for the first of `entities`, entities of `model`, that
+  holds the key of a child whose `:when` refuses the row of `rows` it deserializes to."
+  [model entities rows]
+  (when-let [conditional (not-empty (into {} (filter (comp :when val)) (serialization.spec/children model)))]
+    (doseq [[entity row] (map vector entities rows)
+            :let  [refused (into {}
+                                 (keep (fn [[k {applies? :when}]]
+                                         (when (and (contains? entity k) (not (applies? row)))
+                                           [k ["disallowed key"]])))
+                                 conditional)]
+            :when (seq refused)]
+      (throw (invalid-entity model entity refused nil)))))
+
 (defn deserialize-entities
   "The `entities` of `model` as the rows to insert, each cut to its [[external-entity]] and passed through
   [[check-entity]], or only normalized by the `:schema` of its spec when `opts` has `:skip-schema-validation?` or
   `:nested?`, with their references resolved to database ids in `store` with `opts` all at once, setting each column the
   spec copies or exports to the value of the entity, else its default, else nil, a column it only imports only when the
-  entity holds a value, and leaving out the columns imported after insert."
+  entity holds a value, and leaving out the columns imported after insert. Unless `opts` has
+  `:skip-schema-validation?`, an entity that holds the key of a child whose `:when` refuses its row is invalid."
   [model store entities opts]
   (let [defaults   (serialization.spec/defaults model)
         transforms (serialization.spec/transforms model)
@@ -163,8 +184,11 @@
                                (cond-> row
                                  (or (some? v) exported) (assoc k v))))
                            {}
-                           columns))]
-    (mapv row (range (count entities)))))
+                           columns))
+        rows     (mapv row (range (count entities)))]
+    (when-not (:skip-schema-validation? opts)
+      (check-child-keys model entities rows))
+    rows))
 
 (defn- table-ref
   "The `[db-name schema table-name]` ref of the Table on a full `:serdes/meta` `path`, with a nil schema for a
