@@ -603,7 +603,8 @@
 
 (deftest an-older-senders-visibility-type-is-read-as-data-layer-test
   (testing "an older sender's visibility_type hides the Table, and a user-set one makes data_layer user-set"
-    ;; `null_layer` is a Table whose user set its data_layer to NULL, which an older sender sends as no value.
+    ;; The users of `null_layer` and `cruft_null_layer` set their data_layer to NULL, which an older sender sends as no
+    ;; value.
     (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
       (let [answer (-> (one-table-answer receiver-id)
                        (update-in [:batches 0 :tables 0] assoc
@@ -626,18 +627,26 @@
                                    :name        "null_layer"
                                    :description "d"
                                    :user_set    ["data_layer" "description"]
-                                   :fields      []}))]
+                                   :fields      []}
+                                  {:schema          "PUBLIC"
+                                   :name            "cruft_null_layer"
+                                   :description     "d"
+                                   :visibility_type "cruft"
+                                   :user_set        ["data_layer" "description"]
+                                   :fields          []}))]
         (receive/apply-response! receiver-id answer)
         (is (= {"bird_sightings"             :hidden
                 "plain"                      :internal
                 "made_visible"               :final
                 "made_visible_without_layer" :internal
-                "null_layer"                 :internal}
+                "null_layer"                 :internal
+                "cruft_null_layer"           :hidden}
                (t2/select-fn->fn :name :data_layer :model/Table :db_id receiver-id)))
         (is (= {"bird_sightings"             [:hidden true]
                 "made_visible"               [:final true]
                 "made_visible_without_layer" [:internal true]
-                "null_layer"                 [nil false]}
+                "null_layer"                 [nil false]
+                "cruft_null_layer"           [nil false]}
                (t2/select-fn->fn #(t2/select-one-fn :name :model/Table :id (:table_id %))
                                  (juxt :data_layer :data_layer_set)
                                  :model/TableUserSettings

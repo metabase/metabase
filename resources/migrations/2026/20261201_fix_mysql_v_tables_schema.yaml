@@ -6,14 +6,13 @@ databaseChangeLog:
   - changeSet:
       id: qfcwbx
       author: crisptrutski
+      dbms: mysql,mariadb
       comment: Usage analytics; select the schema column of v_tables on MySQL and MariaDB
       changes:
         - sqlFile:
-            dbms: mysql,mariadb
             path: ../instance_analytics_views/tables/v5/mysql-tables.sql
             relativeToChangelogFile: true
       rollback:
         - sqlFile:
-            dbms: mysql,mariadb
             path: ../instance_analytics_views/tables/v4/mysql-tables.sql
             relativeToChangelogFile: true

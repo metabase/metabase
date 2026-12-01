@@ -385,11 +385,32 @@
               :else                                             loaded)))
         entities))
 
-(defn- imported-updates
-  "The settings `rows` an import updates, without the nil `data_layer` an import gives an entity that leaves it unset."
+(defn- unset-data-layer?
+  "Whether the settings `row` of an import is of an entity that leaves `data_layer` unset, which it reads as nil."
+  [row]
+  (and (contains? row :data_layer) (nil? (:data_layer row))))
+
+(defn- clear-data-layers!
+  "Unset the `data_layer` of the TableUserSettings with `ids`, its value and its flag, deleting the settings this
+  leaves without a user value, and publish the writes."
+  [ids]
+  (when-let [stored (not-empty (into []
+                                     (filter #(or (some? (:data_layer %)) (:data_layer_set %)))
+                                     (vals (user-settings-writes/settings-by-id writes-spec ids))))]
+    (-> {}
+        (update-settings! (for [settings stored] [settings {:data_layer nil, :data_layer_set false}]))
+        (user-settings-writes/delete-empty! writes-spec (map :table_id stored))
+        (user-settings-writes/publish-writes! writes-spec))))
+
+(defn- update-imported-settings!
+  "Apply the settings `rows` an import updates, storing a nil `data_layer` for those of entities that leave it unset, so
+  that their next export leaves it out too."
   [rows]
-  ;; [[loaded-entities]] already clears the flag of such an entity, and settings writes refuse a nil `data_layer`.
-  (mapv #(cond-> % (and (contains? % :data_layer) (nil? (:data_layer %))) (dissoc :data_layer)) rows))
+  ;; Settings writes refuse a nil `data_layer`, so the nil and its flag go in through a write of their own.
+  (t2/with-transaction [_conn]
+    (update-table-user-settings! (mapv #(cond-> % (unset-data-layer? %) (dissoc :data_layer :data_layer_set)) rows))
+    (clear-data-layers! (into [] (comp (filter unset-data-layer?) (map :id)) rows)))
+  rows)
 
 (defmethod serialization/spec :model/TableUserSettings [_]
   {:schema              ::warehouse-schema.schema/external-table-user-settings
@@ -409,7 +430,7 @@
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
    :insert!             create-table-user-settings!
-   :update!             #(do (update-table-user-settings! (imported-updates %)) %)
+   :update!             update-imported-settings!
    :delete!             delete-table-user-settings!
    :after-load          after-load
    :loaded-entities     loaded-entities

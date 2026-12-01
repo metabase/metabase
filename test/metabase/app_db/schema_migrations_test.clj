@@ -5771,7 +5771,8 @@
 
 ;; Changeset `qfcwbx` runs only on MySQL and MariaDB, so this checks something only under the MySQL driver.
 (deftest v-tables-schema-test
-  (impl/test-migrations ["qfcwbx"] [migrate!]
+  ;; No start or end at qfcwbx: it is in the changelog on MySQL and MariaDB only, so the range starts before it.
+  (impl/test-migrations ["hv0d6e"] [migrate!]
     (let [table-id (insert-data-layer-test-table! (insert-data-layer-test-database!) {:schema "PUBLIC"})]
       (migrate!)
       (is (= "PUBLIC" (t2/select-one-fn :schema :v_tables :entity_id table-id))))))

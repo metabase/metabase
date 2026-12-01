@@ -225,19 +225,19 @@
   "The Table entry `entry` with an older sender's `visibility_type` read as `data_layer`.
   A non-nil one hides the Table, and a user-set one makes `data_layer` user-set, internal when the entry has none.
   A user-set `data_layer` the entry has no value for, a NULL an older sender stored, is no longer user-set."
-  [{:keys [visibility_type user_set] :as entry}]
-  (let [mapped (cond-> (dissoc entry :visibility_type)
-                 (some? visibility_type)
-                 (assoc :data_layer "hidden")
+  [{:keys [visibility_type data_layer user_set] :as entry}]
+  (let [user-set (cond->> user_set
+                   (nil? data_layer) (into [] (remove #{"data_layer"})))]
+    (cond-> (dissoc entry :visibility_type)
+      (not= user-set user_set)
+      (assoc :user_set user-set)
 
-                 (some #{"visibility_type"} user_set)
-                 (-> (update :data_layer #(or % "internal"))
-                     (assoc :user_set (into []
-                                            (comp (replace {"visibility_type" "data_layer"}) (distinct))
-                                            user_set))))]
-    (cond-> mapped
-      (and (nil? (:data_layer mapped)) (some #{"data_layer"} (:user_set mapped)))
-      (update :user_set #(into [] (remove #{"data_layer"}) %)))))
+      (some? visibility_type)
+      (assoc :data_layer "hidden")
+
+      (some #{"visibility_type"} user-set)
+      (-> (update :data_layer #(or % "internal"))
+          (assoc :user_set (into [] (comp (replace {"visibility_type" "data_layer"}) (distinct)) user-set))))))
 
 (defn- accepted-table
   "`[entry dropped]` for the Table entry `entry` as this Metabase takes it for the Database with `database-id`, with

@@ -234,8 +234,11 @@
         (table-user-settings/update-table-user-settings!
          [{:id (t2/select-one-pk :model/TableUserSettings :table_id table-id), :data_layer :hidden}])
         (serialization/load :model/TableUserSettings [exported])
-        (is (= {:table :hidden, :settings [:hidden false]}
-               (layer-of-table-and-settings table-id)))))))
+        (is (= {:table :hidden, :settings [nil false]}
+               (layer-of-table-and-settings table-id)))
+        (testing "and exports as it was imported"
+          (let [settings (t2/select-one :model/TableUserSettings :table_id table-id)]
+            (is (= exported (first (serialization/export-batch :model/TableUserSettings [settings]))))))))))
 
 (deftest null-data-layer-refused-test
   (mt/with-temp [:model/Table {table-id :id :as table} {}]
