@@ -5769,9 +5769,9 @@
         (is (= "final"
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id null-set)))))))
 
-;; Changeset `qfcwbx` runs only on MySQL and MariaDB, so this checks something only under the MySQL driver.
+;; Changeset `qfcwbx` is in the changelog on MySQL and MariaDB only: the range starts before it, and the test checks
+;; something only under the MySQL driver.
 (deftest v-tables-schema-test
-  ;; No start or end at qfcwbx: it is in the changelog on MySQL and MariaDB only, so the range starts before it.
   (impl/test-migrations ["hv0d6e"] [migrate!]
     (let [table-id (insert-data-layer-test-table! (insert-data-layer-test-database!) {:schema "PUBLIC"})]
       (migrate!)

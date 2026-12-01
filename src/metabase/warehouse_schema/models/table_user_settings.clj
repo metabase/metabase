@@ -381,12 +381,13 @@
           (let [loaded (dissoc entity :visibility_type :visibility_type_set)]
             (cond
               (and visibility_type_set (some? visibility_type)) (assoc loaded :data_layer "hidden" :data_layer_set true)
-              (nil? data_layer)                                 (dissoc loaded :data_layer :data_layer_set)
+              ;; An import gives the column nil anyway; without the flag, an insert does not mark that nil user-set.
+              (nil? data_layer)                                 (dissoc loaded :data_layer_set)
               :else                                             loaded)))
         entities))
 
 (defn- unset-data-layer?
-  "Whether the settings `row` of an import is of an entity that leaves `data_layer` unset, which it reads as nil."
+  "Whether the settings `row` of an import holds the nil `data_layer` of an entity that leaves it unset."
   [row]
   (and (contains? row :data_layer) (nil? (:data_layer row))))
 

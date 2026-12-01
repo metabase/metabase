@@ -670,8 +670,8 @@
         entities))
 
 (defn- imported-updates
-  "The Table `rows` an import updates, without the nil `data_layer` of an entity from an export from before
-  `data_layer`, so that the Table keeps its own."
+  "The Table `rows` an import updates, without the nil `data_layer` of an export from before `data_layer`, so the
+  Table keeps its own."
   [rows]
   ;; An insert leaves the nil out too, and the column's default applies.
   (mapv #(cond-> % (and (contains? % :data_layer) (nil? (:data_layer %))) (dissoc :data_layer)) rows))

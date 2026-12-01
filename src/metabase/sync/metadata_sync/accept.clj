@@ -226,10 +226,11 @@
   A non-nil one hides the Table, and a user-set one makes `data_layer` user-set, internal when the entry has none.
   A user-set `data_layer` the entry has no value for, a NULL an older sender stored, is no longer user-set."
   [{:keys [visibility_type data_layer user_set] :as entry}]
-  (let [user-set (cond->> user_set
-                   (nil? data_layer) (into [] (remove #{"data_layer"})))]
+  (let [null-choice? (and (nil? data_layer) (some #{"data_layer"} user_set))
+        user-set     (cond->> user_set
+                       null-choice? (into [] (remove #{"data_layer"})))]
     (cond-> (dissoc entry :visibility_type)
-      (not= user-set user_set)
+      null-choice?
       (assoc :user_set user-set)
 
       (some? visibility_type)
