@@ -18,6 +18,7 @@ import { X_AXIS_DATA_KEY } from "../constants/dataset";
 
 import {
   computeSplit,
+  getTimeSeriesXAxisModel,
   getXAxisDateRangeFromSortedXAxisValues,
   getXAxisModel,
   getYAxesModels,
@@ -175,6 +176,39 @@ describe("getXAxisModel", () => {
       const model = getTimeSeriesModel("+08:00");
       expect(model.toEChartsAxisValue("2025-03-30T00:00:00+08:00")).toBe(
         "2025-03-30T08:00:00+08:00",
+      );
+    });
+
+    it("should place convertTimezone values at their converted wall clock (#86946)", () => {
+      const convertedColumn = createMockDatetimeColumn({
+        unit: "hour",
+        converted_timezone: "Asia/Tokyo",
+      });
+      const dataset = [
+        { [X_AXIS_DATA_KEY]: "2026-09-09T09:00:00+09:00", "0": 10 },
+        { [X_AXIS_DATA_KEY]: "2026-09-09T10:00:00+09:00", "0": 20 },
+      ];
+      const rawSeries = [
+        createMockSingleSeries(
+          { display: "line" },
+          { data: { results_timezone: "UTC" } },
+        ),
+      ];
+      const model = getTimeSeriesXAxisModel(
+        {
+          column: convertedColumn,
+          columnIndex: 0,
+          columnByCardId: { 1: convertedColumn },
+          columns: [convertedColumn],
+        },
+        rawSeries,
+        dataset,
+        settings,
+        undefined,
+      );
+
+      expect(model.toEChartsAxisValue("2026-09-09T09:00:00+09:00")).toBe(
+        "2026-09-09T09:00:00Z",
       );
     });
   });

@@ -520,6 +520,7 @@ export const DEFAULT_TIMEZONE = "Etc/UTC";
 export function getTimezoneOrOffset(
   series: RawSeries,
   showWarning?: ShowWarning,
+  convertedTimezone?: string,
 ): { timezone?: string; offsetMinutes?: number } {
   // Dashboard multiseries cards might have series with different timezones.
   const timezones = Array.from(
@@ -536,13 +537,12 @@ export function getTimezoneOrOffset(
     );
   }
 
+  const valuesTimezone = convertedTimezone ?? results_timezone;
   const offsetMinutes =
-    results_timezone != null
-      ? tryParseOffsetMinutes(results_timezone)
-      : undefined;
+    valuesTimezone != null ? tryParseOffsetMinutes(valuesTimezone) : undefined;
 
   const timezone =
-    offsetMinutes == null ? results_timezone || DEFAULT_TIMEZONE : undefined;
+    offsetMinutes == null ? valuesTimezone || DEFAULT_TIMEZONE : undefined;
 
   return {
     timezone,
