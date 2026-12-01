@@ -30,6 +30,10 @@
 
 (def ^:private anthropic-version "2023-06-01")
 
+(def ^:private anthropic-messages-path
+  "The Anthropic Messages API route, which takes the key in `x-api-key` instead of `api-key`."
+  "/v1/messages")
+
 ;;; --------------------------------------------- API family dispatch -------------------------------------------
 
 (defn- model-family
@@ -137,7 +141,7 @@
   documents, `x-api-key` for the Anthropic Messages API and `api-key` for the OpenAI-compatible routes."
   [{:keys [slug display-name]} {:keys [credentials ai-proxy? path]}]
   (let [{:keys [api-key base-url]} (ensure-credentials credentials)
-        header                     (if (= "/v1/messages" path) "x-api-key" "api-key")]
+        header                     (if (= anthropic-messages-path path) "x-api-key" "api-key")]
     (core/resolve-auth slug display-name {:url base-url :headers {header api-key}} ai-proxy?)))
 
 (def ^:private provider
@@ -173,7 +177,7 @@
   [credentials ai-proxy?]
   (try
     (adapter/request! provider {:method      :post
-                                :path        "/v1/messages"
+                                :path        anthropic-messages-path
                                 :body        "{}"
                                 :headers     {"anthropic-version" anthropic-version}
                                 :credentials credentials
@@ -222,7 +226,7 @@
         deployed (assoc opts :model (model->deployment model) :fast? false)
         {:keys [path headers req]}
         (case family
-          :anthropic {:path    "/v1/messages"
+          :anthropic {:path    anthropic-messages-path
                       :headers {"anthropic-version" anthropic-version}
                       :req     (claude/claude-request-body deployed)}
           :openai    {:path "/v1/responses"
