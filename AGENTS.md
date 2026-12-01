@@ -132,7 +132,8 @@ Hand-written backend lines are for exceptions, such as plugin code or a single f
 
 Don't add new process-wide mutable state, or a running resource, as a `defonce` atom, a `delay` or a dynamic var.
 Leave existing ones alone unless the task is to move them. Store new state as a component of the
-global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a shutdown stops it.
+global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a component started
+through the system is stopped at shutdown.
 
 - Make a handle with `(system/mutable-component-handle ::my-thing (constantly nil))`, and deref it to read the value.
   Write with `mc/swap!` and `mc/reset!` from `metabase.global-system.mutable-component`.
