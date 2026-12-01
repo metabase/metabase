@@ -199,8 +199,13 @@
   box-shadow: var(--mantine-shadow-sm_outline);
 }
 
+.isFormulaChip {
+  cursor: pointer;
+}
+
 .isDragging {
   opacity: 0.4;
+  cursor: grabbing;
 }
 
 .isSelected {
