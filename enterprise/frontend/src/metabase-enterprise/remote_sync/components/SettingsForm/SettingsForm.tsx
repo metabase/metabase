@@ -1,19 +1,18 @@
 import { useFormikContext } from "formik";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { skipToken } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import {
   Form,
   FormErrorMessage,
   FormProvider,
-  FormRadioGroup,
   FormSubmitButton,
   FormSwitch,
   FormTextInput,
 } from "metabase/forms";
+import { useUserContentSettingVisible } from "metabase/nav/prototype/use-user-content-setting-visible";
 import { useGetAdminSettingsDetailsQuery, useSetting } from "metabase/settings";
 import {
   CollapsibleSettingsSection,
@@ -21,10 +20,17 @@ import {
   SETTINGS_CARD_TITLE_PROPS,
   SettingsSection,
 } from "metabase/settings-components";
-import { Button, Divider, Group, Loader, Radio, Stack } from "metabase/ui";
+import {
+  Button,
+  Divider,
+  Group,
+  Loader,
+  Radio,
+  Stack,
+  Switch,
+} from "metabase/ui";
 import {
   useCreateLibraryMutation,
-  useGetRemoteSyncIsDirtyQuery,
   useTestRemoteSyncConnectionMutation,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
@@ -44,6 +50,7 @@ import { SyncActions } from "../SyncActions";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { CollectionsField } from "./CollectionsField";
+import { OfficialCollectionsMigration } from "./OfficialCollectionsMigration/OfficialCollectionsMigration";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import {
   type SyncableCollections,
@@ -200,25 +207,18 @@ function SettingsFormBody({
   onCancel,
 }: SettingsFormBodyProps) {
   const isTenantsEnabled = useSetting("use-tenants");
-  const { values, dirty, setFieldValue } =
-    useFormikContext<SettingsFormValues>();
+  const { values, dirty } = useFormikContext<SettingsFormValues>();
   const isEnabled = useSetting("remote-sync-enabled");
-  const savedType = useSetting("remote-sync-type");
   const isReadWrite = values.type === "read-write";
-  const isDirtyChecked = isEnabled === true && savedType === "read-write";
-  const { data: dirtyState } = useGetRemoteSyncIsDirtyQuery(
-    isDirtyChecked ? undefined : skipToken,
-  );
-  const hasUnpushedChanges = dirtyState?.is_dirty === true;
-  const isReadOnlyBlocked = isDirtyChecked && dirtyState?.is_dirty !== false;
   // PROTOTYPE: mocked. There's no setting for this yet, so it isn't saved.
   const [userContentAccess, setUserContentAccess] = useState("allowed");
-
-  useEffect(() => {
-    if (isReadOnlyBlocked && values.type === "read-only") {
-      setFieldValue("type", "read-write");
-    }
-  }, [isReadOnlyBlocked, values, setFieldValue]);
+  const { isVisible: isUserContentSettingVisible } =
+    useUserContentSettingVisible();
+  // PROTOTYPE: mocked. With git worktrees replacing the read-only vs.
+  // read-write modes, the main branch can be protected instead. There's no
+  // setting for this yet, so it isn't saved; the existing sync mode is left
+  // as it is.
+  const [isMainBranchProtected, setIsMainBranchProtected] = useState(true);
 
   const isCards = layout === "cards";
 
@@ -234,37 +234,24 @@ function SettingsFormBody({
         type="password"
         label={t`Access token`}
         description={t`Required for private repositories, and for git-backed version control, which needs write access.`}
+        // PROTOTYPE: the saved token never comes back to the browser, so once
+        // a repository is connected, bullets in the placeholder stand in for
+        // it. They aren't a value: leaving the field empty keeps the token.
+        placeholder={isEnabled ? "••••••••••••••••••••" : undefined}
       />
       <TestConnectionButton />
     </>
   );
 
-  const modeField = (
-    <FormRadioGroup
-      name="type"
-      label={isCards ? undefined : t`How do you want to sync with git?`}
-      aria-label={t`How do you want to sync with git?`}
-    >
-      <Stack gap="md" mt={isCards ? 0 : "xs"}>
-        <Radio
-          value="read-only"
-          label={t`Publish from Git`}
-          description={
-            hasUnpushedChanges
-              ? t`Push your changes first: switching discards changes that aren't pushed yet.`
-              : // eslint-disable-next-line metabase/no-literal-metabase-strings -- Git integration settings are admin-only.
-                t`Content from your synced git repo will appear in Metabase’s navigation, and won’t be editable.`
-          }
-          disabled={isReadOnlyBlocked}
-        />
-        <Radio
-          value="read-write"
-          label={t`Use git-backed version control`}
-          // eslint-disable-next-line metabase/no-literal-metabase-strings -- Git integration settings are admin-only.
-          description={t`Metabase acts as a git client, allowing both pushing and pulling to the git repo.`}
-        />
-      </Stack>
-    </FormRadioGroup>
+  const branchProtectionField = (
+    <Switch
+      label={t`Protect the main branch`}
+      description={t`Changes are made on separate branches in their own worktrees, and only reach the main branch through a reviewed pull request.`}
+      checked={isMainBranchProtected}
+      onChange={(event) =>
+        setIsMainBranchProtected(event.currentTarget.checked)
+      }
+    />
   );
 
   // Settings the design doesn't place: they live under Advanced.
@@ -318,7 +305,7 @@ function SettingsFormBody({
       <Form>
         <Stack gap="lg">
           {connectionFields}
-          {modeField}
+          {branchProtectionField}
           {advancedFields}
           {footer}
         </Stack>
@@ -329,37 +316,33 @@ function SettingsFormBody({
   return (
     <Form>
       <Stack gap="xl">
-        <SettingsSection
-          title={t`How do you want to sync with git?`}
-          titleProps={SETTINGS_CARD_TITLE_PROPS}
-          stackProps={SETTINGS_CARD_STACK_PROPS}
-        >
-          {modeField}
-        </SettingsSection>
-        <SettingsSection
-          title={t`Also allow user-generated content?`}
-          titleProps={SETTINGS_CARD_TITLE_PROPS}
-          stackProps={SETTINGS_CARD_STACK_PROPS}
-        >
-          <Radio.Group
-            value={userContentAccess}
-            onChange={setUserContentAccess}
-            aria-label={t`Also allow user-generated content?`}
+        {/* PROTOTYPE: hidden unless turned on in the prototype controls. */}
+        {isUserContentSettingVisible && (
+          <SettingsSection
+            title={t`Also allow user-generated content?`}
+            titleProps={SETTINGS_CARD_TITLE_PROPS}
+            stackProps={SETTINGS_CARD_STACK_PROPS}
           >
-            <Stack gap="md">
-              <Radio
-                value="allowed"
-                label={t`Yes`}
-                description={t`Content from your git repo will coexist with user-generated content, which will appear in a separate section of the nav.`}
-              />
-              <Radio
-                value="blocked"
-                label={t`No`}
-                description={t`Only content from the synced repository will appear. Users won’t be able to save dashboards, documents, or reports. Existing user generated content will be hidden, not deleted.`}
-              />
-            </Stack>
-          </Radio.Group>
-        </SettingsSection>
+            <Radio.Group
+              value={userContentAccess}
+              onChange={setUserContentAccess}
+              aria-label={t`Also allow user-generated content?`}
+            >
+              <Stack gap="md">
+                <Radio
+                  value="allowed"
+                  label={t`Yes`}
+                  description={t`Content from your git repo will coexist with user-generated content, which will appear in a separate section of the nav.`}
+                />
+                <Radio
+                  value="blocked"
+                  label={t`No`}
+                  description={t`Only content from the synced repository will appear. Users won’t be able to save dashboards, documents, or reports. Existing user generated content will be hidden, not deleted.`}
+                />
+              </Stack>
+            </Radio.Group>
+          </SettingsSection>
+        )}
         <SettingsSection
           title={t`Connect to a repository`}
           titleProps={SETTINGS_CARD_TITLE_PROPS}
@@ -367,6 +350,15 @@ function SettingsFormBody({
         >
           {connectionFields}
         </SettingsSection>
+        <SettingsSection
+          title={t`Branch protection`}
+          titleProps={SETTINGS_CARD_TITLE_PROPS}
+          stackProps={SETTINGS_CARD_STACK_PROPS}
+        >
+          {branchProtectionField}
+        </SettingsSection>
+        {/* PROTOTYPE: only when the instance still has Official collections. */}
+        <OfficialCollectionsMigration />
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={t`By default, this instance will regularly auto-sync with the main branch in git.`}

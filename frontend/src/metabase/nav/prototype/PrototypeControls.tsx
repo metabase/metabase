@@ -4,6 +4,7 @@ import { Icon, Popover, Stack, Switch, Text } from "metabase/ui";
 
 import { useGitIntegrationEnabled } from "./use-git-integration-enabled";
 import { useTenantsEnabled } from "./use-tenants-enabled";
+import { useUserContentSettingVisible } from "./use-user-content-setting-visible";
 
 /**
  * PROTOTYPE: switches for simulating app states while reviewing the prototype.
@@ -12,6 +13,7 @@ import { useTenantsEnabled } from "./use-tenants-enabled";
 export function PrototypeControls() {
   const gitIntegration = useGitIntegrationEnabled();
   const tenants = useTenantsEnabled();
+  const userContentSetting = useUserContentSettingVisible();
 
   return (
     <Popover position="top-end" offset={12} shadow="md">
@@ -50,6 +52,14 @@ export function PrototypeControls() {
             checked={tenants.isEnabled}
             onChange={(event) =>
               tenants.setIsSimulatedOn(event.currentTarget.checked)
+            }
+          />
+          <Switch
+            label={t`User-generated content setting`}
+            description={t`Shows “Also allow user-generated content?” in the git integration admin settings.`}
+            checked={userContentSetting.isVisible}
+            onChange={(event) =>
+              userContentSetting.setIsVisible(event.currentTarget.checked)
             }
           />
         </Stack>

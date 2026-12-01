@@ -126,7 +126,11 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
         ref={ref}
       >
         <TreeNode.ExpandToggleButton
-          c="core-brand"
+          // PROTOTYPE: the same color as the row's icon (secondary in the tab
+          // variants' lists, brand elsewhere and when hovered or selected).
+          style={{
+            color: "var(--nav-item-icon-color, var(--mb-color-core-brand))",
+          }}
           py="xxs"
           pl="xxxs"
           pr={0}
