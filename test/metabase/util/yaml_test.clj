@@ -44,3 +44,30 @@
           s    (yaml/generate-string deep)]
       (with-open [r (StringReader. s)]
         (is (= deep (yaml/parse-stream r)))))))
+
+(defn- large-settings
+  "A map like a serialized `settings.yaml` holding a data URI of `n` characters, more than SnakeYAML's default
+  limit of 3145728 code points per document (see #61165)."
+  [n]
+  {:settings {:login-page-illustration-custom (str "data:image/png;base64," (apply str (repeat n \A)))}})
+
+(deftest ^:parallel parse-string-allows-large-documents-test
+  (testing "parse-string allows documents larger than SnakeYAML's default limit of 3145728 code points (#61165)"
+    (let [large (large-settings 4000000)]
+      (is (= large
+             (-> large yaml/generate-string yaml/parse-string)))))
+  (testing "callers may still tighten the limit via :code-point-limit"
+    (is (thrown-with-msg? Exception #"exceeds the limit"
+                          (-> (large-settings 1000)
+                              yaml/generate-string
+                              (yaml/parse-string :code-point-limit 100))))))
+
+(deftest ^:parallel from-file-allows-large-documents-test
+  (testing "from-file allows documents larger than SnakeYAML's default limit (this is the serdes import path)"
+    (let [large     (large-settings 4000000)
+          ^File tmp (File/createTempFile "large-yaml" ".yaml")]
+      (try
+        (spit tmp (yaml/generate-string large))
+        (is (= large (yaml/from-file tmp)))
+        (finally
+          (.delete tmp))))))

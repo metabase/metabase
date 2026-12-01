@@ -27,10 +27,24 @@
   sanity guard against pathological/malicious input. Callers may override via the `:nesting-depth-limit` opt."
   10000)
 
+(def ^:const code-point-limit
+  "Maximum number of code points (characters) in one YAML document allowed when parsing.
+
+  SnakeYAML defaults to 3 MiB (3145728), which a serialized `settings.yaml` can exceed. Six exported settings can hold
+  an uploaded image as a base64 data URI (the application logo and favicon, and the four custom illustrations), and
+  each upload may be up to 2MB, about 2.8 million characters once encoded. With a few large images the export
+  succeeds but the import fails with \"The incoming YAML document exceeds the limit\" (see #61165).
+
+  Like [[nesting-depth-limit]], we raise the limit so that anything Metabase can export can also be re-imported, while
+  keeping a finite bound as a sanity guard. Callers may override via the `:code-point-limit` opt."
+  (* 64 1024 1024))
+
 (defn- with-parse-defaults
   "Merges Metabase's default parsing options into `opts`; preserving any values the caller supplied."
   [opts]
-  (merge {:nesting-depth-limit nesting-depth-limit} opts))
+  (merge {:nesting-depth-limit nesting-depth-limit
+          :code-point-limit    code-point-limit}
+         opts))
 
 (defn parse-stream
   "Returns Clojure data structures for a stream of YAML read from `reader`, with opts passed to
