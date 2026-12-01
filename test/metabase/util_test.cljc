@@ -782,3 +782,23 @@
       (is (= 1 @calls))))
   (testing "no rows, no calls"
     (is (= [] (u/map-by-key-set (fn [_] (throw (ex-info "called" {}))) [])))))
+
+#?(:clj
+   (deftest ^:parallel deadline-test
+     (testing "a nil deadline was never set, so it is due"
+       (is (true? (u/deadline-passed? nil))))
+     (testing "a deadline in the future has not passed, and one at or before now has"
+       (is (= {:future false, :now true, :past true}
+              {:future (u/deadline-passed? (u/deadline-in 60000))
+               :now    (u/deadline-passed? (u/deadline-in 0))
+               :past   (u/deadline-passed? (u/deadline-in -1000))})))
+     (testing "a deadline passes once its time has gone by"
+       (let [d (u/deadline-in 20)]
+         (is (false? (u/deadline-passed? d)))
+         (Thread/sleep 30)
+         (is (true? (u/deadline-passed? d)))))
+     (testing "a huge span, Long/MAX_VALUE included, is capped and never passes"
+       (is (= [false false]
+              (mapv (comp u/deadline-passed? u/deadline-in) [Long/MAX_VALUE 1e300]))))
+     (testing "a nil span is rejected"
+       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not nil" (u/deadline-in nil))))))

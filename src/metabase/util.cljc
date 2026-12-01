@@ -1222,6 +1222,32 @@
      (/ (- (System/nanoTime) timer) 1e6)))
 
 #?(:clj
+   (defn deadline-in
+     "Return a deadline `ms` milliseconds from now, for [[deadline-passed?]].
+     Treat the deadline as an opaque object, the implementation may change.
+     Throws on a nil `ms`.
+     A zero or negative `ms` has already passed.
+     An `ms` beyond about 292 years, `Long/MAX_VALUE` included, is capped there, so it never passes in practice."
+     [ms]
+     (when (nil? ms)
+       (throw (ex-info "deadline-in needs a number of milliseconds, not nil" {:ms ms})))
+     ;; The monotonic clock wraps, so the deadline and the check below use unchecked arithmetic and compare differences,
+     ;; as the `System/nanoTime` docs prescribe; that is exact for any span below 2^63 nanoseconds.
+     (let [nanos (if (>= ms (/ Long/MAX_VALUE 1e6))
+                   Long/MAX_VALUE
+                   (long (* 1e6 ms)))]
+       (unchecked-add (System/nanoTime) nanos))))
+
+#?(:clj
+   (defn deadline-passed?
+     "Whether deadline `d`, from [[deadline-in]], has passed. True from the deadline on.
+     A nil `d` counts as passed: a deadline that was never set is due.
+     That is the opposite of a nil timeout, which elsewhere means no limit."
+     [d]
+     (or (nil? d)
+         (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
+
+#?(:clj
    (defn since-ms-wall-clock
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."
