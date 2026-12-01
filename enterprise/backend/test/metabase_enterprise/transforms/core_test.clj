@@ -21,6 +21,15 @@
     (is (= "transform-advanced"
            (premium-features/transform-metered-as :native)
            (premium-features/transform-metered-as :mbql))))
+  (testing "the :writable-connection-basic feature of Pro/EE plans doesn't meter transforms as advanced"
+    (mt/with-premium-features #{:hosting :transforms-basic :writable-connection-basic}
+      (is (= "transform-basic"
+             (premium-features/transform-metered-as :native)
+             (premium-features/transform-metered-as :mbql))))
+    (mt/with-premium-features #{:transforms-basic :writable-connection-basic}
+      (is (= nil
+             (premium-features/transform-metered-as :native)
+             (premium-features/transform-metered-as :mbql)))))
   (mt/with-premium-features #{:hosting :transforms-basic}
     (is (= "transform-basic"
            (premium-features/transform-metered-as :native)

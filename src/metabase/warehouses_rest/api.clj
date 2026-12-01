@@ -913,7 +913,8 @@
                     {:status-code 400})))
   ;; TODO - ensure that custom schedules and let-user-control-scheduling go in lockstep
   (when (some? write_data_details)
-    (premium-features/assert-has-feature :writable-connection (tru "Writable Connection")))
+    (premium-features/assert-has-any-features [:writable-connection :writable-connection-basic]
+                                              (tru "Writable Connection")))
   (when (some? admin_details)
     (premium-features/assert-has-feature :workspaces (tru "Admin Connection")))
   (when (:write-data-connection details)

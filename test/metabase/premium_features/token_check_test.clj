@@ -1043,3 +1043,13 @@
           (.join 5000)))
       (is (= {:user-id nil, :same-state? true, :app-db @app-db}
              (deref seen 1000 ::not-run))))))
+
+(deftest enable-writable-connection-test
+  (mt/when-ee-evailable
+   (testing "Writable Connection comes with the Advanced Transforms add-on or with Pro and Enterprise plans"
+     (doseq [[features expected] {#{}                           false
+                                  #{:writable-connection}       true
+                                  #{:writable-connection-basic} true}]
+       (mt/with-premium-features features
+         (is (= expected (premium-features/enable-writable-connection?)))
+         (is (= expected (:writable_connection (premium-features/token-features)))))))))

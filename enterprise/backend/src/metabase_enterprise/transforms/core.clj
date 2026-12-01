@@ -43,7 +43,8 @@
       (:native :mbql) (cond
                         ;; These transforms are metered differently based on plan and addons status:
                         ;; - the advanced transforms addon adds the writable-connection feature, which
-                        ;;   augments what they can do and meters them as advanced
+                        ;;   augments what they can do and meters them as advanced; the
+                        ;;   writable-connection-basic feature of Pro/EE plans doesn't
                         (and basic? writable?) "transform-advanced"
                         ;; - hosted instances with basic transforms get these metered as basic
                         (and basic? hosted?)   "transform-basic"
