@@ -42,7 +42,7 @@
    [:entity_id     :string]
    [:name          :string]
    [:kind          :string]
-   [:collection_id [:maybe ms/PositiveInt]]])
+   [:collection_id [:maybe ::lib.schema.id/collection]]])
 
 (mr/def ::untested-opts
   [:map {:closed true}
@@ -114,8 +114,12 @@
                                                  [:in :segment_table.db_id database-ids]]}]]
             synced-only?))
 
-(mu/defn databases :- [:sequential [:map [:id ::lib.schema.id/database] [:engine :keyword]]]
-  "The id and engine of every Database."
+(mu/defn databases :- [:sequential [:map
+                                    [:id       ::lib.schema.id/database]
+                                    [:engine   :keyword]
+                                    [:features {:optional true} [:set :keyword]]]]
+  "The id and engine of every Database, with the features its driver supports when that driver is loaded: the model
+  adds them to a row read with its id and engine."
   []
   (t2/select [:model/Database :id :engine]))
 

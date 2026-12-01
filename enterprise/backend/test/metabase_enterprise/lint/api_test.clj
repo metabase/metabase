@@ -509,7 +509,9 @@
   (testing "POST /api/ee/lint warns on each testable entity with no saved test"
     (with-testing-features
       (mt/with-temp [:model/Transform transform (assoc (data-testing.tu/id-transform :orders) :name "Lint transform")
-                     :model/Card      model     {:name "Lint model" :type :model :dataset_query (deps.test/table-query :orders)}
+                     :model/Card      model     {:name          "Lint model"
+                                                 :type          :model
+                                                 :dataset_query (deps.test/table-query :orders)}
                      :model/Card      metric    {:name "Lint metric" :type :metric :dataset_query (metric-query)}
                      :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")]
         (let [report (lint-report)]
@@ -532,7 +534,9 @@
   (testing "POST /api/ee/lint doesn't warn on tested content, content no test can run, or archived or internal content"
     (with-testing-features
       (mt/with-temp [:model/Transform   tested-transform (data-testing.tu/id-transform :orders)
-                     :model/TransformTest _              {:transform_id (:id tested-transform) :inputs [] :expectations []}
+                     :model/TransformTest _              {:transform_id (:id tested-transform)
+                                                          :inputs       []
+                                                          :expectations []}
                      :model/Card        tested-model     {:type :model :dataset_query (deps.test/table-query :orders)}
                      :model/CardTest    _                {:card_id (:id tested-model)}
                      :model/Segment     tested-segment   (data-testing.tu/segment-on (mt/id :people) "Lint tested")
@@ -545,13 +549,18 @@
                                                                                       :schema      "PUBLIC"
                                                                                       :table       "ORDERS"
                                                                                       :table_id    (mt/id :orders)}]
-                                                                   :body            "def transform(orders):\n    return orders"}}
-                     :model/Card        question         {:type :question :dataset_query (deps.test/table-query :orders)}
-                     :model/Card        archived-model   {:type :model :archived true :dataset_query (deps.test/table-query :orders)}
+                                                                   :body            (str "def transform(orders):\n"
+                                                                                         "    return orders")}}
+                     :model/Card        question         {:type          :question
+                                                          :dataset_query (deps.test/table-query :orders)}
+                     :model/Card        archived-model   {:type          :model
+                                                          :archived      true
+                                                          :dataset_query (deps.test/table-query :orders)}
                      :model/Card        internal-model   {:type          :model
                                                           :creator_id    config/internal-mb-user-id
                                                           :dataset_query (deps.test/table-query :orders)}
-                     :model/Segment     archived-segment (assoc (data-testing.tu/segment-on (mt/id :people) "Lint archived")
+                     :model/Segment     archived-segment (assoc (data-testing.tu/segment-on (mt/id :people)
+                                                                                            "Lint archived")
                                                                 :archived true)
                      :model/Table       inactive-table   {:db_id (mt/id) :name "LINT_INACTIVE" :active false}
                      :model/Segment     inactive-segment (data-testing.tu/segment-on (mt/id :people) "Lint inactive")
@@ -560,7 +569,9 @@
         (t2/query-one {:update (t2/table-name :model/Segment)
                        :set    {:table_id (:id inactive-table)}
                        :where  [:= :id (:id inactive-segment)]})
-        (t2/query-one {:update (t2/table-name :model/Card) :set {:dataset_query "{}"} :where [:= :id (:id empty-model)]})
+        (t2/query-one {:update (t2/table-name :model/Card)
+                       :set    {:dataset_query "{}"}
+                       :where  [:= :id (:id empty-model)]})
         (data-testing.tu/empty-segment-definition! (:id empty-segment))
         (let [warned (warned-entity-ids (lint-report))]
           (doseq [entity [tested-transform tested-model tested-segment python-transform question archived-model
@@ -571,11 +582,23 @@
 (deftest ^:synchronized untested-content-on-untestable-database-not-warned-test
   (testing "POST /api/ee/lint doesn't warn on content of a database whose driver can't run tests"
     (with-testing-features
-      (mt/with-temp [:model/Card model {:type :model :dataset_query (deps.test/table-query :orders)}]
-        (let [features (mt/original-fn #'driver.u/features)]
+      (mt/with-temp [:model/Database  testable  {:engine :h2}
+                     :model/Transform transform (data-testing.tu/id-transform :orders)
+                     :model/Card      model     {:type :model :dataset_query (deps.test/table-query :orders)}
+                     :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")]
+        (let [features      (mt/original-fn #'driver.u/features)
+              untestable-id (mt/id)]
           (mt/with-dynamic-fn-redefs [driver.u/features (fn [driver database]
-                                                          (disj (features driver database) :transforms/testing))]
-            (is (not (contains? (warned-entity-ids (lint-report)) (:entity_id model))))))))))
+                                                          (cond-> (features driver database)
+                                                            (= untestable-id (:id database))
+                                                            (disj :transforms/testing)))]
+            (testing "while another database's driver can"
+              (is (= [true false]
+                     (map #(contains? (set (#'data-testing/testable-database-ids)) %)
+                          [(:id testable) untestable-id]))))
+            (is (= #{}
+                   (set/intersection (warned-entity-ids (lint-report))
+                                     (set (map :entity_id [transform model segment])))))))))))
 
 (deftest ^:synchronized untested-content-needs-testing-feature-test
   (testing "POST /api/ee/lint warns on no untested content without the transforms testing feature"
@@ -604,6 +627,8 @@
                           (data-testing/untested-subjects {:synced-only? false})
                           (call-count))]
         (mt/with-temp [:model/Card _ {:type :model :dataset_query (deps.test/table-query :orders)}]
+          ;; the first call also runs whatever statements only a first read does
+          (statements)
           (let [one (statements)]
             (mt/with-temp [:model/Card _ {:type :model :dataset_query (deps.test/table-query :orders)}
                            :model/Card _ {:type :model :dataset_query (deps.test/table-query :orders)}]

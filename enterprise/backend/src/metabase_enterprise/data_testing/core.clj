@@ -5,12 +5,10 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :as premium-features]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
-
-(set! *warn-on-reflection* true)
+   [metabase.util.malli.registry :as mr]))
 
 (mr/def ::untested-subject
   [:merge
@@ -18,7 +16,7 @@
    [:map {:closed true}
     [:type ::data-testing.schema/test-type]]])
 
-(mu/defn- testable-database-ids :- [:sequential ms/PositiveInt]
+(mu/defn- testable-database-ids :- [:sequential ::lib.schema.id/database]
   []
   (into []
         (comp (filter #(contains? (:features %) :transforms/testing))

@@ -131,20 +131,19 @@
    :cause     (:cause error)})
 
 (mu/defn- untested-result :- ::result
-  [{:keys [kind entity_id]} :- ::data-testing/untested-subject]
+  [{:keys [kind], entity-id :entity_id} :- ::data-testing/untested-subject]
   {:ruleId    :no-tests
-   :entity_id entity_id
+   :entity_id entity-id
    :message   (str "The " kind " has no tests")
    :detail    nil
    :cause     nil})
 
-(mu/defn- entity :- [:tuple :string ::entity]
-  [{:keys [entity_id id type collection_id], entity-name :name} :- [:or
-                                                                    ::deps.findings/failed-entity
-                                                                    ::data-testing/untested-subject]]
-  [entity_id {:id   id
-              :type type
-              :data {:name entity-name :collection_id collection_id}}])
+(mu/defn- entity-entry :- [:tuple :string ::entity]
+  [{:keys [id], entity-id :entity_id, entity-type :type, collection-id :collection_id, entity-name :name}
+   :- [:or ::deps.findings/failed-entity ::data-testing/untested-subject]]
+  [entity-id {:id   id
+              :type entity-type
+              :data {:name entity-name :collection_id collection-id}}])
 
 (mu/defn- report :- ::report
   "`summary.entities` counts the entities with at least one result."
@@ -154,7 +153,7 @@
                        (map untested-result)
                        untested)
         counts   (frequencies (map #(get-in rules [(:ruleId %) :severity]) results))
-        entities (into {} (map entity) (concat failed untested))]
+        entities (into {} (map entity-entry) (concat failed untested))]
     {:status   (if (:error counts) :failed :passed)
      :summary  {:errors   (:error counts 0)
                 :warnings (:warning counts 0)
