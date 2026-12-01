@@ -62,6 +62,11 @@
   [{:keys [schema name]} :- ::data-testing.compile/output-table]
   (if schema (str schema \. name) name))
 
+(defn- unmatched
+  "The tables of `refs` that match none of `tables`, as [[table-match?]] matches a reference with a declared table."
+  [refs tables default-schema]
+  (remove (fn [ref] (some #(table-match? ref % default-schema) tables)) refs))
+
 (mu/defn- missing-inputs :- [:sequential ::data-testing.schema/table]
   "The tables in `referenced-tables` with no matching declared input — reads that would fall
   through to a real table. Empty means every read is faked (the safety-critical direction)."
@@ -69,7 +74,7 @@
    referenced-tables :- [:set ::data-testing.schema/table]
    default-schema    :- [:maybe :string]]
   (let [declared (into #{} (map :table) inputs)]
-    (into [] (remove (fn [ref] (some #(table-match? ref % default-schema) declared))) referenced-tables)))
+    (vec (unmatched referenced-tables declared default-schema))))
 
 (mu/defn- unused-inputs :- [:sequential ::data-testing.schema/table]
   "The declared inputs the query under test does not read — a fake for a table the query never touches
@@ -210,8 +215,7 @@
    replacements     :- ::data-testing.compile/table-replacements
    default-schema   :- [:maybe :string]]
   (let [replaced (map (fn [{:keys [schema table]}] {:schema schema :name table}) (keys replacements))]
-    (when-let [others (seq (remove (fn [ref] (some #(table-match? ref % default-schema) replaced))
-                                   (data-testing.compile/referenced-tables driver sql)))]
+    (when-let [others (seq (unmatched (data-testing.compile/referenced-tables driver sql) replaced default-schema))]
       (throw (unremapped-reference [:expectation expectation-name] (vec (sort (map table-label others))))))))
 
 (mu/defn- check-expectation-sql :- :string
@@ -229,14 +233,13 @@
    default-schema   :- [:maybe :string]]
   (try
     (check-comments driver [:expectation expectation-name] sql)
-    (check-expectation-tables driver expectation-name
-                              (cond-> sql
-                                output-token (data-testing.compile/replace-output-token output-token))
-                              replacements default-schema)
-    (let [query (data-testing.compile/replace-tables driver sql replacements output-token
-                                                     (sql-source-label [:expectation expectation-name]))]
-      (check-rewrite driver query temp-tables [:expectation expectation-name])
-      query)
+    (let [sql (cond-> sql
+                output-token (data-testing.compile/replace-output-token output-token))]
+      (check-expectation-tables driver expectation-name sql replacements default-schema)
+      (let [query (data-testing.compile/replace-tables driver sql replacements nil
+                                                       (sql-source-label [:expectation expectation-name]))]
+        (check-rewrite driver query temp-tables [:expectation expectation-name])
+        query))
     (catch Exception e
       (cond
         (sql-parsing/parse-error? e)

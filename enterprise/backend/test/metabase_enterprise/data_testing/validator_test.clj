@@ -296,8 +296,8 @@
                       :replacements      replacements
                       :output-token      "{{output}}"
                       :default-schema    default-schema}]
-    (or (data-testing.test-util/refusal #(validator/validate driver args) :references :expectation)
-        (get (validator/validate driver args) "check"))))
+    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                       :references :expectation)))
 
 (deftest expectation-sql-reads-only-the-tables-the-test-stands-in-for-test
   (let [people {:schema "public" :name "people"}]
@@ -346,8 +346,8 @@
   (let [checked (fn [driver sql]
                   (driver/the-initialized-driver driver)
                   (let [args (assoc complete-test :expectations [{:type :empty :name "check" :sql sql}])]
-                    (or (data-testing.test-util/refusal #(validator/validate driver args) :form :expectation)
-                        (get (validator/validate driver args) "check"))))
+                    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                                       :form :expectation)))
         refused (fn [form]
                   {:error-type ::errors/ambiguous-comment :form form :expectation "check"})]
     (testing "control: on MySQL, a comment that MySQL reads as a comment too is not refused"

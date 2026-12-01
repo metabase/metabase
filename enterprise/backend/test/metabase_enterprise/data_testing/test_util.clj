@@ -29,11 +29,15 @@
     {:schema schema :name name}))
 
 (defn qualified
-  "`schema.name` for native SQL, or `name` alone when `schema` is blank (a MySQL table has none)."
-  [schema name]
-  (if (str/blank? schema)
-    name
-    (str schema "." name)))
+  "`schema.name` for native SQL, or `name` alone when `schema` is blank (a MySQL table has none). With `table-key`
+  alone, the schema and name are those of that test-data table."
+  ([table-key]
+   (let [{:keys [schema name]} (table-ref table-key)]
+     (qualified schema name)))
+  ([schema name]
+   (if (str/blank? schema)
+     name
+     (str schema "." name))))
 
 (defn data-test-drivers
   "The test drivers that run data tests: every driver with `:transforms/testing` but H2, which data tests refuse until
@@ -57,6 +61,14 @@
       (merge {:error-type (:error-type (ex-data e))
               :message    (ex-message e)}
              (select-keys (ex-data e) data-keys)))))
+
+(defn refusal-or
+  "The refusal that `thunk` throws, as [[refusal]] gives it with `data-keys`, or, when `thunk` does not throw, what `f`
+  returns for the value of `thunk`. Calls `thunk` once."
+  [thunk f & data-keys]
+  (let [value (volatile! nil)]
+    (or (apply refusal #(vreset! value (thunk)) data-keys)
+        (f @value))))
 
 (defn people-rows-input
   "A rows input standing in for Postgres's `public.people`, declaring `column-names` as text, with no rows."

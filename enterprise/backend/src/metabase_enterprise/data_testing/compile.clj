@@ -127,22 +127,33 @@
   "The `::data-testing.errors/unreplaceable-reference` refusal for the `reason` and `detail` that
   [[sql-tools/swap-tables]] gives. `source-label`, when given, names whose SQL was refused."
   [reason detail source-label]
-  (let [whose-sql (if source-label
-                    (tru "the SQL of {0}" source-label)
-                    (tru "the SQL"))]
-    (data-testing.errors/ex
-     ::data-testing.errors/unreplaceable-reference
-     (case reason
-       "ambiguous-table-name"
-       (tru "The test stands in for each table with a table of its own, and {0} reads more than one table named {1} without an alias. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
-            whose-sql detail)
-       (if detail
-         (tru "The test could not point the reference to {0} in {1} at a test table: it could not find the reference exactly in the text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
-              detail whose-sql)
-         (tru "The test could not point {0} at its test tables: it could not find a table reference exactly in the text."
-              whose-sql)))
-     (cond-> {:reason reason}
-       detail (assoc :detail detail)))))
+  (data-testing.errors/ex
+   ::data-testing.errors/unreplaceable-reference
+   ;; Each message is one whole string, with and without `source-label`, so that a translator sees the sentence.
+   (case reason
+     "ambiguous-table-name"
+     (if source-label
+       (tru "The test stands in for each table with a table of its own, and the SQL of {0} reads more than one table named {1} without an alias. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
+            source-label detail)
+       (tru "The test stands in for each table with a table of its own, and the SQL reads more than one table named {0} without an alias. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
+            detail))
+     (cond
+       (and detail source-label)
+       (tru "The test could not point the reference to {0} in the SQL of {1} at a test table: it could not find the reference exactly in the text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
+            detail source-label)
+
+       detail
+       (tru "The test could not point the reference to {0} in the SQL at a test table: it could not find the reference exactly in the text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
+            detail)
+
+       source-label
+       (tru "The test could not point the SQL of {0} at its test tables: it could not find a table reference exactly in the text."
+            source-label)
+
+       :else
+       (tru "The test could not point the SQL at its test tables: it could not find a table reference exactly in the text.")))
+   (cond-> {:reason reason}
+     detail (assoc :detail detail))))
 
 (mu/defn replace-tables :- :string
   "`sql` reading from the temp tables of `replacements` instead of the tables they replace, and every other character

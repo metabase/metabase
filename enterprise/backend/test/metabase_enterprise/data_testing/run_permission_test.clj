@@ -17,12 +17,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- qualified
-  "`schema.name` of the test-data table `table-key`, for native SQL."
-  [table-key]
-  (let [{:keys [schema name]} (data-testing.test-util/table-ref table-key)]
-    (data-testing.test-util/qualified schema name)))
-
 (defn- venues-card
   "An MBQL card in the collection `collection-id` selecting the id, name and price of the venues, with `f` applied to
   its query."
@@ -101,16 +95,16 @@
             (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
               ;; An input table holds what the input SQL read on the default connection, unfiltered, and an expectation
               ;; may read it. A sandboxed user must not be able to run a test that shows it.
-              (let [input   [(venues-input (str "SELECT * FROM " (qualified :venues)))]
+              (let [input   [(venues-input (str "SELECT * FROM " (data-testing.test-util/qualified :venues)))]
                     test-id (create-card-test! card-id input
                                                [{:type :empty
                                                  :name "every venue reaches the output"
-                                                 :sql  (str "SELECT * FROM " (qualified :venues)
+                                                 :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues)
                                                             " WHERE id NOT IN (SELECT id FROM {{output}})")}])
                     probe   (create-card-test! card-id input
                                                [{:type :empty
                                                  :name "no venue costs more than 1"
-                                                 :sql  (str "SELECT * FROM " (qualified :venues) " WHERE price <> 1")}])
+                                                 :sql  (str "SELECT * FROM " (data-testing.test-util/qualified :venues) " WHERE price <> 1")}])
                     hidden  (set/difference (admin-names :venues)
                                             (set (map second (card-rows :rasta card-id))))]
                 (testing "premise: the sandbox hides venues from rasta in the ordinary query"
@@ -137,7 +131,7 @@
                                                                               #(lib/filter % (lib/< (lib.metadata/field (mt/metadata-provider) (mt/id :venues :id)) 0)))]
                 (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
                 (mt/with-model-cleanup [:model/CardTest :model/DataTestRun]
-                  (let [users-sql (str "SELECT id, name, 1 AS price FROM " (qualified :users))
+                  (let [users-sql (str "SELECT id, name, 1 AS price FROM " (data-testing.test-util/qualified :users))
                         hidden    (admin-names :users)]
                     (testing "premise: rasta may not read the users table through the query processor"
                       (is (not= "completed"

@@ -22,12 +22,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- qualified
-  "`schema.name` of the test-data table `table-key`, for native SQL."
-  [table-key]
-  (let [{:keys [schema name]} (data-testing.test-util/table-ref table-key)]
-    (data-testing.test-util/qualified schema name)))
-
 (defn- table-query
   "An MBQL query of the test-data table `table-key`."
   [table-key]
@@ -48,7 +42,7 @@
 (defn- people-card
   "A native card selecting `id` and `name` from the people table."
   []
-  (native-card (str "SELECT id, name FROM " (qualified :people))))
+  (native-card (str "SELECT id, name FROM " (data-testing.test-util/qualified :people))))
 
 (def ^:private one-person
   "SELECT 1 AS id, 'abc' AS name")
@@ -161,14 +155,14 @@
                (run! (sql "name only" "SELECT 'abc' AS name")))))
       (testing "the expected query reads the input and the output through the run's temp tables"
         (is (= {"from the input" :passed "from the output" :passed}
-               (run! (sql "from the input" (str "SELECT id, name FROM " (qualified :people)))
+               (run! (sql "from the input" (str "SELECT id, name FROM " (data-testing.test-util/qualified :people)))
                      (sql "from the output" "SELECT id, name FROM {{output}}")))))
       (testing "a column the output lacks makes that expectation an error"
         (is (= ::data-testing.errors/unknown-column
                (get-in (run! (sql "no such column" "SELECT 1 AS nope")) ["no such column" :error :type]))))
       (testing "an expected query that reads a table the test does not stand in for is refused before it runs"
         (is (= ::data-testing.errors/unremapped-reference
-               (:error-type (data-testing.test-util/refusal #(run! (sql "real table" (str "SELECT id FROM " (qualified :orders))))))))))))
+               (:error-type (data-testing.test-util/refusal #(run! (sql "real table" (str "SELECT id FROM " (data-testing.test-util/qualified :orders))))))))))))
 
 (deftest equals-sql-matches-columns-across-case-and-reports-the-expected-spelling-test
   (mt/test-drivers #{:postgres}
@@ -203,7 +197,7 @@
           (is (= ::data-testing.errors/colliding-columns type))
           (is (re-find #"(?i)\bid\b" message) message)))
       (testing "a compared column that takes the name of the comparison's own column is refused"
-        (let [{:keys [type message]} (error-of (native-card (str "SELECT id AS __mb_src FROM " (qualified :people)))
+        (let [{:keys [type message]} (error-of (native-card (str "SELECT id AS __mb_src FROM " (data-testing.test-util/qualified :people)))
                                                "SELECT 1 AS __mb_src")]
           (is (= ::data-testing.errors/colliding-columns type))
           (is (re-find #"(?i)__mb_src" message) message)))
@@ -215,7 +209,7 @@
 (deftest card-with-a-repeated-column-name-is-refused-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (let [run!   (fn [sql]
-                   (data-testing.test-util/refusal #(run-card-test! (native-card (str sql " FROM " (qualified :people)))
+                   (data-testing.test-util/refusal #(run-card-test! (native-card (str sql " FROM " (data-testing.test-util/qualified :people)))
                                                                     [(people-input one-person)]
                                                                     [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}])))
           names? (fn [message] (boolean (re-find #"(?i)named: id\." message)))]
@@ -231,7 +225,7 @@
     (testing "a database that keeps the case of quoted names stores both columns, so the test runs"
       (is (= :passed
              (:status (run-card-test! (native-card (str "SELECT id AS \"id\", name AS \"ID\" FROM "
-                                                        (qualified :people)))
+                                                        (data-testing.test-util/qualified :people)))
                                       [(people-input one-person)]
                                       [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}])))))))
 
@@ -354,7 +348,7 @@
              (:error-type (data-testing.test-util/refusal #(run-card-test! (people-card)
                                                                            [(people-input one-person)]
                                                                            [{:type :empty :name "reads orders"
-                                                                             :sql  (str "SELECT * FROM {{output}} o JOIN " (qualified :orders)
+                                                                             :sql  (str "SELECT * FROM {{output}} o JOIN " (data-testing.test-util/qualified :orders)
                                                                                         " r ON o.id = r.id")}]))))))))
 
 (deftest date-column-under-a-report-timezone-test
@@ -431,7 +425,7 @@
         (testing "a card whose SQL fails on the warehouse is refused as `query-failed`"
           (is (= ::data-testing.errors/query-failed
                  (:error-type (data-testing.test-util/refusal #(run-card-test! (native-card (str "SELECT id, name, no_such_column FROM "
-                                                                                                 (qualified :people)))
+                                                                                                 (data-testing.test-util/qualified :people)))
                                                                                [(people-input one-person)]
                                                                                [{:type :empty :name "never reached" :sql "SELECT * FROM {{output}}"}]))))))
         (testing "every temp table the run created is dropped"
@@ -449,8 +443,8 @@
   "The `:error-type`, `:form` and `:expectation` of the refusal of the run of `card`'s test, or the [[outcomes]] of
   the run when it is not refused."
   [card expectations]
-  (or (data-testing.test-util/refusal #(run-card-test! card [(venues-input)] expectations) :form :expectation)
-      (outcomes (run-card-test! card [(venues-input)] expectations))))
+  (data-testing.test-util/refusal-or #(run-card-test! card [(venues-input)] expectations) outcomes
+                                     :form :expectation))
 
 (defn- refused-for
   "The refusal of SQL that holds the comment form `form`, in the SQL of the expectation named `expectation-name` when
@@ -510,7 +504,7 @@
 
 (deftest a-carriage-return-with-no-line-feed-is-refused-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
-    (let [venues (qualified :venues)]
+    (let [venues (data-testing.test-util/qualified :venues)]
       (testing "control: a carriage return before a line feed is not refused"
         (is (= {"only the input's row" :passed}
                (refusal-or-outcomes! (native-card (str "SELECT id\r\nFROM " venues))
@@ -540,7 +534,7 @@
   ;; The drivers this test has run on.
   (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
     (let [[int-type] (data-testing.test-util/cast-types)
-          venues     (qualified :venues)
+          venues     (data-testing.test-util/qualified :venues)
           quoted     (fn [column-name]
                        (if (= :mysql driver/*driver*)
                          (str "`" column-name "`")
@@ -614,8 +608,8 @@
 (deftest tables-in-a-parenthesized-join-are-read-from-their-inputs-test
   ;; The drivers this test has run on. The join is standard SQL.
   (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
-    (let [people (qualified :people)
-          orders (qualified :orders)
+    (let [people (data-testing.test-util/qualified :people)
+          orders (data-testing.test-util/qualified :orders)
           inputs [(people-input "SELECT 1 AS id, 'abc' AS name UNION ALL SELECT 2 AS id, 'def' AS name")
                   (orders-rows [:id :user_id] [[10 1]])]
           run    (fn [sql rows]
