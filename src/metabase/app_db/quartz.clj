@@ -94,5 +94,7 @@
         (log/warnf "A registered Quartz JDBC property setter failed; continuing: %s" (ex-message t)))))
   (let [installed (System/getProperty secure-delegate/driver-delegate-property)]
     (when-not (secure-delegate/refuses-unlisted-classes? installed)
-      (log/errorf "Quartz delegate %s cannot be loaded or does not refuse classes outside the allow-list; using %s"
-                  installed (secure-delegate/install! db-type)))))
+      ;; installed before logging: a log call evaluates its arguments only when its level is enabled
+      (let [reinstalled (secure-delegate/install! db-type)]
+        (log/errorf "Quartz delegate %s cannot be loaded or does not refuse classes outside the allow-list; using %s"
+                    installed reinstalled)))))

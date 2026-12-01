@@ -293,3 +293,19 @@
                   (installed-delegate-reads! :h2 (unlisted-object))))
            (finally
              (reset! setters saved))))))))
+
+(deftest installed-delegate-replaces-a-setter-that-drops-the-allow-list-with-error-logging-off-test
+  (testing "the secure delegate goes back in even when the log call that reports it is not evaluated"
+    (let [setters @#'mdb.quartz/jdbc-property-setters
+          saved   @setters]
+      (do-with-saved-delegate-property!
+       (fn []
+         (try
+           (swap! setters conj (fn [_db-type]
+                                 (System/setProperty secure-delegate/driver-delegate-property
+                                                     "org.quartz.impl.jdbcjobstore.StdJDBCDelegate")))
+           (mt/with-log-level [metabase.app-db.quartz :fatal]
+             (is (= {:class "metabase.task.secure_delegate.SecureStdDelegate", :result :refused}
+                    (installed-delegate-reads! :h2 (unlisted-object)))))
+           (finally
+             (reset! setters saved))))))))
