@@ -187,6 +187,22 @@ describe("DataStep", () => {
     ).toBeInTheDocument(); // search input
   });
 
+  it("should not open data picker in read-only mode without source table (metabase#76815)", async () => {
+    const question = Question.create({
+      metadata: createMockMetadata(),
+      DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+    });
+    await setup({
+      step: createMockNotebookStep({ query: question.query() }),
+      readOnly: true,
+    });
+
+    expect(
+      screen.getByPlaceholderText(/search for tables and more/i),
+    ).toBeDisabled();
+    expect(screen.queryByTestId("mini-picker")).not.toBeInTheDocument();
+  });
+
   it("should render with a selected table", async () => {
     await setup();
 
