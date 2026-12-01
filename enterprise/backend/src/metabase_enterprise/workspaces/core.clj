@@ -470,13 +470,18 @@
     (u/reduce! (fn [marked wsd]
                  (when-not (pos? (workspace-database/transition-workspace-database-at!
                                   (:id wsd) (:status wsd) :deprovisioning now))
-                   (let [^Throwable busy (workspace-busy-exception workspace-id)]
-                     ;; each marked row gets its attempt, and the caller still gets the 409
-                     (doseq [m marked]
-                       (try
-                         (restore-workspace-database-status! m)
-                         (catch Throwable t
-                           (.addSuppressed busy t))))
+                   ;; each marked row gets its attempt, and the caller still gets the 409
+                   (let [failures        (into [] (keep #(try
+                                                           (restore-workspace-database-status! %)
+                                                           nil
+                                                           (catch Throwable t t)))
+                                               marked)
+                         ^Throwable busy (if (empty? failures)
+                                           (workspace-busy-exception workspace-id)
+                                           (ex-info (str "Workspace is busy: another request is changing it, and some of its"
+                                                         " databases could not be set back. Retry in 15 minutes.")
+                                                    (ex-data (workspace-busy-exception workspace-id))))]
+                     (run! #(.addSuppressed busy %) failures)
                      (throw busy)))
                  (conj marked wsd))
                []

@@ -837,6 +837,7 @@
               after       (rows)
               [failed restored] @marked]
           (is (=? {:status-code 409 :error-code "workspace_busy"} (ex-data e)))
+          (is (re-find #"could not be set back" (ex-message e)))
           (is (= ["app db down"] (map ex-message (.getSuppressed ^Throwable e))))
           (is (= :deprovisioning (first (after failed))))
           (is (= (before restored) (after restored)))
