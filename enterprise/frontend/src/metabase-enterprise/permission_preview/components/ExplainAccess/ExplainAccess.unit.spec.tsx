@@ -98,6 +98,10 @@ function chipLine(text: string) {
 }
 
 const SANDBOXED = createTable({ sandboxes: [createSandbox()] });
+const SQL_ONLY_SANDBOXED = createTable({
+  sandboxes: [createSandbox()],
+  "sql-only?": true,
+});
 
 describe("ExplainAccess", () => {
   it("says it can't explain the access, with no verdict, when the run check fails", async () => {
@@ -355,14 +359,14 @@ describe("ExplainAccess", () => {
   }>([
     {
       case: "a row and column security rule",
-      reasons: { tables: [SANDBOXED] },
+      reasons: { tables: [SQL_ONLY_SANDBOXED] },
       status: "Full access",
       hasWarning: true,
     },
     {
       case: "a rule and an enforced impersonation",
       reasons: {
-        tables: [SANDBOXED],
+        tables: [SQL_ONLY_SANDBOXED],
         impersonations: [createImpersonation()],
       },
       status: "Rows filtered",

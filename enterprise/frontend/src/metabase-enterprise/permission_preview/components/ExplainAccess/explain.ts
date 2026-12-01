@@ -83,17 +83,12 @@ export function getTableStatus(
     return "blocked";
   }
   const isImpersonated = getImpersonations(table, query.reasons).length > 0;
-  return areRowsFiltered(table, query) || isImpersonated
-    ? "filtered"
-    : "full-access";
+  return areRowsFiltered(table) || isImpersonated ? "filtered" : "full-access";
 }
 
 // Read from the rules, not from what preparing the query did, which fails for an unset attribute
-function areRowsFiltered(
-  table: PermissionDebugTable,
-  { reasons }: PermissionDebugAnswer,
-) {
-  return getEnforcedSandboxes(table).length > 0 && !usesSql(reasons);
+function areRowsFiltered(table: PermissionDebugTable) {
+  return getEnforcedSandboxes(table).length > 0 && !table["sql-only?"];
 }
 
 export function getEnforcedSandboxes(table: PermissionDebugTable) {

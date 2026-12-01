@@ -199,20 +199,24 @@
 
 (defn- card-tables
   "The Tables the query of `card` reads for the User with `user-id`:
-  `{:card :query :native? :sql? :sandboxed? :database-id :table-ids}`. `:native?` is true when the query runs SQL for
-  them, the SQL of their policies included, and `:sql?` only when the card's own query does."
+  `{:card :query :native? :sql? :builder-table-ids :sandboxed? :database-id :table-ids}`. `:native?` is true when the
+  query runs SQL for them, the SQL of their policies included, and `:sql?` only when the card's own query does, in which
+  case `:builder-table-ids` are the Tables it also reads through the query builder, as a join does."
   [user-id card]
-  (let [query   (expanded-query user-id card)
-        native? (native-query? query)]
-    {:card        card
-     :query       query
-     :native?     native?
+  (let [query     (expanded-query user-id card)
+        native?   (native-query? query)
+        ;; preprocessed as the admin who asks, so none of the person's policies is part of it
+        own-query (when native? (qp.preprocess/preprocess (:dataset_query card)))
+        sql?      (and native? (native-query? own-query))]
+    {:card              card
+     :query             query
+     :native?           native?
      ;; the mark row and column security leaves on what it rewrites, which is also what makes results `is_sandboxed`
-     :sandboxed?  (boolean (match/match-one query {:query-permissions/sandboxed-table &truthy} true))
-     ;; preprocessed as the admin who asks, so none of the person's policies is part of it
-     :sql?        (and native? (native-query? (qp.preprocess/preprocess (:dataset_query card))))
-     :database-id (:database_id card)
-     :table-ids   (lib/all-source-table-ids query)}))
+     :sandboxed?        (boolean (match/match-one query {:query-permissions/sandboxed-table &truthy} true))
+     :sql?              sql?
+     :builder-table-ids (if sql? (lib/all-source-table-ids own-query) #{})
+     :database-id       (:database_id card)
+     :table-ids         (lib/all-source-table-ids query)}))
 
 (defn- sql-cards
   "The `{:card-id :name :db-id}` of the cards of `cards-tables`, as [[card-tables]] returns them, that are SQL ones."
@@ -277,6 +281,14 @@
     (some :enforced? impersonations)        (conj "impersonated")
     (some #(= "routed" (:status %)) routes) (conj "routed")))
 
+(defn- mark-sql-only
+  "Mark each of the `table-entries` with whether only the SQL of `card-tables` could read it, which row and column
+  security therefore never filters."
+  [table-entries {:keys [sql? builder-table-ids]}]
+  (mapv (fn [{:keys [table-id] :as entry}]
+          (assoc entry :sql-only? (and sql? (not (contains? builder-table-ids table-id)))))
+        table-entries))
+
 (mu/defmethod debug-permissions :card/query :- DebuggerSchema
   [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
   (merge-permission-check
@@ -286,8 +298,9 @@
          blocked-by-group (check-table-permissions user-id tables
                                                    {:perms/view-data :blocked}
                                                    {:perms/view-data :legacy-no-self-service})
-         reasons          (assoc (permission-debug.reasons/table-reasons user-id (reason-table-ids user-id tables))
-                                 :sql-cards (sql-cards [tables]))]
+         reasons          (-> (permission-debug.reasons/table-reasons user-id (reason-table-ids user-id tables))
+                              (update :tables mark-sql-only tables)
+                              (assoc :sql-cards (sql-cards [tables])))]
      {:decision    (if (seq blocked-by-group) "denied" "allow")
       :segment     (segments tables reasons)
       :model-type  "card"
