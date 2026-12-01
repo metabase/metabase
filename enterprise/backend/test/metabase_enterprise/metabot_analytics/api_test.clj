@@ -22,7 +22,8 @@
 
 (defn- insert-message!
   [{:keys [conversation-id created-at role profile-id total-tokens data data-version
-           deleted-at external-id finished finish-reason context-window-full finished-at]
+           deleted-at external-id finished finish-reason context-window-full finished-at
+           forked-from-message-id]
     :as   options
     :or   {data-version 2}}]
   (first (t2/insert-returning-pks!
@@ -37,6 +38,7 @@
             created-at          (assoc :created_at created-at)
             deleted-at          (assoc :deleted_at deleted-at)
             finished-at         (assoc :finished_at finished-at)
+            forked-from-message-id (assoc :forked_from_message_id forked-from-message-id)
             finish-reason       (assoc :finish_reason finish-reason)
             context-window-full (assoc :context_window_full context-window-full)
             (contains? options :finished) (assoc :finished finished)))))
@@ -643,6 +645,35 @@
                  ;; the test client parses `:created_at` into an OffsetDateTime
                  (map (juxt :role #(instant (:created_at %)))
                       (:messages (fetch))))))))))
+
+(deftest get-conversation-detail-forked-message-created-at-test
+  (testing "a message that a fork copied has no time: the insert time of its row is the time of the fork"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at      #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              instant (fn [^java.time.OffsetDateTime t] (some-> t .toInstant))]
+          (mt/with-temp [:model/MetabotConversation {source-id :id} {:user_id (mt/user->id :crowberto)}
+                         :model/MetabotMessage {source-user :id} {:conversation_id source-id
+                                                                  :role            "user"
+                                                                  :profile_id      "p"
+                                                                  :total_tokens    1
+                                                                  :data            [{:type "text" :text "q"}]}
+                         :model/MetabotMessage {source-reply :id} {:conversation_id source-id
+                                                                   :role            "assistant"
+                                                                   :profile_id      "internal"
+                                                                   :total_tokens    1
+                                                                   :data            [{:type "text" :text "a"}]}]
+            (insert! {:created-at (at "10") :role "user" :profile-id "p" :total-tokens 0
+                      :data [{:type "text" :text "q"}] :forked-from-message-id source-user})
+            (insert! {:created-at (at "10") :role "assistant" :profile-id "internal" :total-tokens 0
+                      :data [{:type "text" :text "a"}] :forked-from-message-id source-reply})
+            (insert! {:created-at (at "20") :role "user" :profile-id "p" :total-tokens 1
+                      :data [{:type "text" :text "q2"}]})
+            (is (= [["user" nil]
+                    ["agent" nil]
+                    ["user" (instant (at "20"))]]
+                   (map (juxt :role #(instant (:created_at %)))
+                        (:messages (fetch)))))))))))
 
 (deftest get-conversation-detail-timings-test
   (testing "a reply with a recorded end and call records has a timing"

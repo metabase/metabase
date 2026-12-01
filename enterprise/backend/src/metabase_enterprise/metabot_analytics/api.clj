@@ -110,7 +110,7 @@
    ::metabot.schema/client-message
    [:map
     [:parent_message_id [:maybe :string]]
-    [:created_at        ms/TemporalInstant]]])
+    [:created_at        [:maybe ms/TemporalInstant]]]])
 
 (def ^:private LlmCallTiming
   "Schema for the timing of one LLM call attempt of a reply. `:duration_ms` is nil while the attempt runs.

@@ -121,9 +121,15 @@
 
 (defn- with-created-at
   "Add `:created_at`, the insert time of its MetabotMessage in `rows`, to each of the `client-messages`. A client
-  message has the id `external_id` of its row, or the row id as a string when the row has none."
+  message has the id `external_id` of its row, or the row id as a string when the row has none.
+
+  A message that a fork copied has a nil `:created_at`. The insert time of its row is the time of the fork, not the
+  time of the message."
   [client-messages rows]
-  (let [created-at-by-id (into {} (map (juxt #(or (:external_id %) (str (:id %))) :created_at)) rows)]
+  (let [created-at-by-id (into {}
+                               (map (juxt #(or (:external_id %) (str (:id %)))
+                                          #(when-not (:forked_from_message_id %) (:created_at %))))
+                               rows)]
     (mapv #(assoc % :created_at (created-at-by-id (:id %))) client-messages)))
 
 (defn fetch-conversation-detail

@@ -123,9 +123,12 @@ export type MessageTiming = {
   tool_calls: ToolCallTiming[];
 };
 
-/** A message of the conversation tree, with the time the server stored it. */
+/**
+ * A message of the conversation tree, with the time the server stored it. A
+ * message that a fork copied has no time.
+ */
 export type ConversationMessage = ParentedMessage & {
-  created_at: string;
+  created_at: string | null;
 };
 
 export type ConversationDetail = {
