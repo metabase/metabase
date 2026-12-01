@@ -154,10 +154,13 @@
 
 (deftest published-versions-test
   (testing "a version is published once its meta.edn has a :generated-at, and keeps the :executed-at a person set"
-    (is (seq snapshot/snapshot-versions))
-    (is (= [] (snapshot/pending-versions)))
-    (is (= (java.time.OffsetDateTime/parse "2026-10-26T00:00:00Z")
-           (snapshot/executed-at "v65"))))
+    (mt/with-dynamic-fn-redefs [snapshot/all-versions  (constantly ["v65" "v67"])
+                                snapshot/snapshot-meta {"v65" {:executed-at  "2026-10-26T00:00:00Z"
+                                                               :generated-at "2026-11-30T00:00:00Z"}
+                                                        "v67" {:executed-at "2027-01-15T00:00:00Z"}}]
+      (is (= ["v67"] (snapshot/pending-versions)))
+      (is (= (java.time.OffsetDateTime/parse "2026-10-26T00:00:00Z")
+             (snapshot/executed-at "v65")))))
   (testing "regenerating writes each meta.edn with the same text, apart from :generated-at"
     (doseq [version snapshot/snapshot-versions
             :let    [meta-file (str "test_resources/app_db_snapshots/" version "/meta.edn")

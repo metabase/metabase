@@ -105,7 +105,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
         run: |
-          pr=$(gh pr list --head "$BRANCH_NAME" --state all --json number,state --jq '.[0] // empty | "\(.number) \(.state)"')
+          pr=$(gh pr list --base master --head "$BRANCH_NAME" --state all --json number,state,isCrossRepository \
+            --jq 'map(select(.isCrossRepository == false)) | .[0] // empty | "\(.number) \(.state)"')
           read -r number state <<< "$pr"
           if [[ -z $number ]]; then
             url=$(gh pr create \

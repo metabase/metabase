@@ -48,8 +48,8 @@ done
 [[ ${unreachable:-0} == 0 ]] || { printf 000; echo 'curl: (7) Failed to connect' >&2; exit 7; }
 [[ $url == https://d3rmfk6uwjyg5s.cloudfront.net/* && -z ${fail_cdn:-} ]] || {
   printf '%s' "${fail_cdn:-404}"
-  echo "curl: (22) ${fail_cdn:-404}" >&2
-  exit 22
+  echo "curl: (${curl_exit:-22}) ${fail_cdn:-404}" >&2
+  exit "${curl_exit:-22}"
 }
 cat "$remote/${url#https://d3rmfk6uwjyg5s.cloudfront.net/}" > "$out"
 printf 200
@@ -94,6 +94,8 @@ expect_exit() {
 }
 expect_exit 1 env fail_cdn=404 "$fetch" "$name"
 grep -q 'The CDN refused .*(HTTP 404)' "$temp/err"
+expect_exit 1 env fail_cdn=403 curl_exit=56 "$fetch" "$name"
+grep -q 'The CDN refused .*(HTTP 403)' "$temp/err"
 expect_exit 2 env fail_cdn=503 "$fetch" "$name"
 grep -q 'The CDN could not serve .*(HTTP 503)' "$temp/err"
 expect_exit 2 env fail_cdn=429 "$fetch" "$name"

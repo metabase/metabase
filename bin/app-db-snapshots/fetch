@@ -24,12 +24,10 @@ fetch_one() (
     status=0
     code=$(curl -fsS --max-time 10 -w '%{http_code}' -o "$temp/snapshot.gz" "$cdn/$key" 2> "$temp/curl-error") \
       || status=$?
-    case $status in
-      0) ;;
-      22) case $code in
-            5??|408|429) unreachable "The CDN could not serve $cdn/$key (HTTP $code): $(cat "$temp/curl-error")" ;;
-            *) die "The CDN refused $cdn/$key (HTTP $code): $(cat "$temp/curl-error")" ;;
-          esac ;;
+    case $status:$code in
+      0:*) ;;
+      *:408|*:429|*:5??) unreachable "The CDN could not serve $cdn/$key (HTTP $code): $(cat "$temp/curl-error")" ;;
+      *:4??) die "The CDN refused $cdn/$key (HTTP $code): $(cat "$temp/curl-error")" ;;
       *) unreachable "Could not download $cdn/$key (curl exit $status): $(cat "$temp/curl-error")" ;;
     esac
     gzip -dc "$temp/snapshot.gz" > "$temp/snapshot.sql" || die "$cdn/$key is not a valid gzip file"
