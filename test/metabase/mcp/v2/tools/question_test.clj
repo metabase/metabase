@@ -294,6 +294,57 @@
         (is (=? {:type :number} tag))
         (is (not-any? tag [:dimension :field-id :widget-type]))))))
 
+(deftest update-native-tag-keeps-unnamed-field-filter-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [field-id (mt/id :orders :total)
+            scopes   #{"agent:content:write" "agent:sql:run"}
+            created  (call-tool scopes (str (random-uuid)) "question_write"
+                                {:method "create"
+                                 :name   "Orders by total"
+                                 :native {:database_id   (mt/id)
+                                          :sql           "SELECT * FROM orders WHERE {{d}} LIMIT {{lim}}"
+                                          :template_tags {:d   {:type        "dimension"
+                                                                :widget_type "number/="
+                                                                :field_id    field-id}
+                                                          :lim {:type "number"}}}})
+            card-id  (:id (payload created))
+            updated  (call-tool scopes (str (random-uuid)) "question_write"
+                                {:method "update"
+                                 :id     card-id
+                                 :native {:database_id   (mt/id)
+                                          :sql           "SELECT * FROM orders WHERE {{d}} LIMIT {{lim}}"
+                                          :template_tags {:lim {:type "number" :display_name "Row limit"}}}})
+            query    (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+        (is (not (:isError updated)) (-> updated :content first :text))
+        (is (=? {:type :dimension :field-id field-id :widget-type :number/=}
+                (tag-by-name query "d")))
+        (is (=? {:type :number :display-name "Row limit"}
+                (tag-by-name query "lim")))))))
+
+(deftest update-native-sql-new-tag-is-text-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [scopes  #{"agent:content:write" "agent:sql:run"}
+            created (call-tool scopes (str (random-uuid)) "question_write"
+                               {:method "create"
+                                :name   "Orders by total"
+                                :native {:database_id   (mt/id)
+                                         :sql           "SELECT * FROM orders WHERE {{d}} LIMIT 50"
+                                         :template_tags {:d {:type        "dimension"
+                                                             :widget_type "number/="
+                                                             :field_id    (mt/id :orders :total)}}}})
+            card-id (:id (payload created))
+            updated (call-tool scopes (str (random-uuid)) "question_write"
+                               {:method "update"
+                                :id     card-id
+                                :native {:database_id (mt/id)
+                                         :sql         "SELECT * FROM orders WHERE total > {{min_total}} LIMIT 50"}})
+            query   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+        (is (not (:isError updated)) (-> updated :content first :text))
+        (is (= [{:name "min_total" :type :text}]
+               (mapv #(select-keys % [:name :type :field-id]) (lib/template-tags query))))))))
+
 (deftest create-question-happy-path-test
   (mt/with-model-cleanup [:model/Card]
     (mt/with-current-user (mt/user->id :crowberto)

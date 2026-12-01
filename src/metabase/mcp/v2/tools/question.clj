@@ -403,6 +403,12 @@
                                   "it — archive and move are separate operations.")])))
             (assoc updates :archived false :archived_directly false)))))
 
+(defn- keep-stored-template-tags
+  "Give each tag of native `query` that `template_tags` does not name the settings of the `stored-query` tag with the same name."
+  [query stored-query template_tags]
+  (let [named (into #{} (map name) (keys template_tags))]
+    (lib/with-template-tags query (remove #(contains? named (:name %)) (lib/template-tags stored-query)))))
+
 (defn- update!
   "Write-check the existing card, patch only the caller-supplied fields (archiving/restoring via
    `archived`; moving into a dashboard via `dashboard_id`, which forces the card's collection to
@@ -432,11 +438,9 @@
         new-query    (when (or (:query_handle args) (:query args) (:native args))
                        (resolve-query-source args session-id token-scopes))
         new-query    (if (and (:native args)
-                              (not (contains? (:native args) :template_tags))
                               (lib/native-only-query? (:dataset_query card-before))
                               (= (lib/database-id (:dataset_query card-before)) (lib/database-id new-query)))
-                       (lib/with-native-query (lib/query new-query (:dataset_query card-before))
-                         (lib/raw-native-query new-query))
+                       (keep-stored-template-tags new-query (:dataset_query card-before) (:template_tags (:native args)))
                        new-query)
         raw-updates  (cond-> {}
                        (contains? args :name)                   (assoc :name name)
