@@ -136,8 +136,11 @@
 (defmethod metrics/save-dimensions! :metadata/metric
   [metric dimensions dimension-mappings]
   (when-let [metric-id (:id metric)]
-    (update-cards! [{:id metric-id :dimensions         dimensions
-                     :dimension_mappings dimension-mappings}])))
+    (update-cards! [{:id                 metric-id
+                     :dimensions         dimensions
+                     :dimension_mappings dimension-mappings
+                     :updated_at         :updated_at}]
+                   {:writer :sync})))
 
 (defmethod metrics/dimensions-initialized? :metadata/metric
   [metric]
@@ -152,8 +155,12 @@
   (update-cards! (into []
                        (keep (fn [[metric dimensions dimension-mappings]]
                                (when-let [metric-id (:id metric)]
-                                 {:id metric-id :dimensions dimensions :dimension_mappings dimension-mappings})))
-                       changes)))
+                                 {:id                 metric-id
+                                  :dimensions         dimensions
+                                  :dimension_mappings dimension-mappings
+                                  :updated_at         :updated_at})))
+                       changes)
+                 {:writer :sync}))
 
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
