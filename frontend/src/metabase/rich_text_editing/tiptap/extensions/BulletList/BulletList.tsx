@@ -8,6 +8,7 @@ import { NodeViewContent, ReactNodeViewRenderer } from "@tiptap/react";
 
 import { createIdAttribute, createProseMirrorPlugin } from "../NodeIds";
 import { type BlockNodeOptions, DefaultBlockShell } from "../shared/BlockShell";
+import { createJoinAdjacentListsPlugin } from "../shared/join-adjacent-lists";
 
 export const CustomBulletList = BulletList.extend<
   BulletListOptions & BlockNodeOptions
@@ -23,7 +24,10 @@ export const CustomBulletList = BulletList.extend<
   },
 
   addProseMirrorPlugins() {
-    return [createProseMirrorPlugin(BulletList.name)];
+    return [
+      createProseMirrorPlugin(BulletList.name),
+      createJoinAdjacentListsPlugin(BulletList.name),
+    ];
   },
 });
 

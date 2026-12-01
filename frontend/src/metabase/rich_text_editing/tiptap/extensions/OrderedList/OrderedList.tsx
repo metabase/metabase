@@ -8,6 +8,7 @@ import { NodeViewContent, ReactNodeViewRenderer } from "@tiptap/react";
 
 import { createIdAttribute, createProseMirrorPlugin } from "../NodeIds";
 import { type BlockNodeOptions, DefaultBlockShell } from "../shared/BlockShell";
+import { createJoinAdjacentListsPlugin } from "../shared/join-adjacent-lists";
 
 export const CustomOrderedList = OrderedList.extend<
   OrderedListOptions & BlockNodeOptions
@@ -35,7 +36,10 @@ export const CustomOrderedList = OrderedList.extend<
   },
 
   addProseMirrorPlugins() {
-    return [createProseMirrorPlugin(OrderedList.name)];
+    return [
+      createProseMirrorPlugin(OrderedList.name),
+      createJoinAdjacentListsPlugin(OrderedList.name),
+    ];
   },
 });
 
