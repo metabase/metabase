@@ -26,6 +26,7 @@ export const ResizeNode: Node<{
   content: "(flexContainer|cardEmbed)",
   draggable: false,
   selectable: false,
+  isolating: true,
   disableDropCursor: true,
 
   addAttributes() {
