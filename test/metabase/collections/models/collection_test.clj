@@ -21,6 +21,7 @@
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -2475,10 +2476,17 @@
                          roots)
                    (:values (hydrate 6))))))))))
 
+(deftest worktree-has-no-personal-collections-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (nil? (collection/user->personal-collection (mt/user->id :rasta))))
+        (is (not (t2/exists? :model/Collection :personal_owner_id (mt/user->id :rasta))))))))
+
 (deftest worktree-collections-get-no-permissions-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (remote-sync/ensure-built-ins!)
         (let [[{collection-id :id}] (collection/create-collections! [{:name "Test Collection"}])]
           (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))

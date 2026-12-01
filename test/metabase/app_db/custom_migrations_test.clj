@@ -87,7 +87,8 @@
              versions)))))
 
 (task/defjob AbandonmentEmail
-  {:saved-class "metabase.app_db.custom_migrations_test.AbandonmentEmail"}
+  {:saved-class "metabase.app_db.custom_migrations_test.AbandonmentEmail"
+   :worktree-scope :main}
   [_]
   :default)
 
