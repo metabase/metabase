@@ -1,7 +1,5 @@
 import fetchMock from "fetch-mock";
 
-import { setupPropertiesEndpoints } from "./session";
-
 import type {
   MaskedScimApiKey,
   UnmaskedScimApiKey,
@@ -12,6 +10,8 @@ import type {
   EnterpriseSettings,
   SettingDefinition,
 } from "metabase-types/api";
+
+import { setupPropertiesEndpoints } from "./session";
 
 export function setupSettingsEndpoints(settings: SettingDefinition[]) {
   fetchMock.get("path:/api/setting", settings, { name: "settings-list" });
