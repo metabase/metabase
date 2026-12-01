@@ -76,7 +76,9 @@
 
   Only query actions can be tested, on a database with actions enabled. A run sends the action's SQL to the database
   as written, with the test's tables in place of the tables it names. An `equals` expectation is refused: an action
-  has no output to compare."
+  has no output to compare. An action whose SQL is, or holds, a statement that the SQL parser keeps as text and lists
+  no table for, such as `CALL` or MySQL's `REPLACE INTO`, is refused: the test cannot find the tables that such a
+  statement names."
   [_route-params
    _query-params
    {:keys [action_id] :as body} :- ::create-request]
@@ -111,10 +113,10 @@
   "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,
   and unrestricted view-data permission on every table of the action's database, with no row and column security
   there. A run on a database with actions turned off is refused.
-  The action's SQL runs as written against the test's tables, in a transaction that is rolled back, on the database's
-  default connection. A rollback does not undo every change that SQL can make: where the default connection's login
-  can write to the database, a run can change real data. A persisted model that the action's SQL includes runs as its
-  query, not from its cache table.
+  The action's SQL runs as written on the database's default connection, with temp tables in place of the tables it
+  names, in a transaction that rolls back. A rollback does not undo every change that SQL can make: where the default
+  connection's login can write to the database's own tables, a run can change real data. A persisted model that the
+  action's SQL includes runs as its query, not from its cache table.
   The run is recorded in the test's run history and in the audit log as an action-test run, not as an execution of the
   action.
 
