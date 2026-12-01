@@ -141,7 +141,7 @@ runs:
     # so it matches exactly one artifact, whose files land at `target/failed-tests` and
     # `target/passed-tests`. A pattern that ever matched two would nest them under their
     # artifact names instead, leaving the files absent and falling back to the full suite.
-    - name: Restore previously-failed tests
+    - name: Restore the previous attempt's test lists
       if: ${{ inputs.granular-rerun == 'true' && github.run_attempt != '1' }}
       continue-on-error: true
       uses: actions/download-artifact@v8
@@ -169,13 +169,14 @@ runs:
             return
           fi
           local remaining=$((TEST_DEADLINE_EPOCH - $(date +%s)))
-          local rc=0
           if [ "$remaining" -le 0 ]; then
-            rc=124
-          else
-            echo "Tests stop in $((remaining / 60)) minutes if they are still running."
-            timeout --signal=TERM --kill-after=60 "$remaining" "$@" || rc=$?
+            echo "::error::No time was left before the test deadline, so no tests ran. Re-run this job to run the tests that have not passed yet."
+            echo "timed-out=true" >> "$GITHUB_OUTPUT"
+            return 124
           fi
+          echo "Tests stop in $((remaining / 60)) minutes if they are still running."
+          local rc=0
+          timeout --signal=TERM --kill-after=60 "$remaining" "$@" || rc=$?
           # 124: stopped by TERM; 137: needed the KILL that follows it.
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
             echo "::error::The tests reached the deadline before the job's timeout and were stopped. Re-run this job to run the tests that have not passed yet."
@@ -257,7 +258,7 @@ runs:
     # with the restored set from earlier attempts. A run that stopped at the
     # deadline records only that, since the tests it never started have no JUnit
     # entry and a failed-only rerun would skip them.
-    - name: Collect failed tests for rerun
+    - name: Collect tests for rerun
       if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
       continue-on-error: true
       shell: bash
@@ -272,7 +273,7 @@ runs:
           bun release/ci-conductor/src/collect-passed-backend.ts
         fi
 
-    - name: Upload failed tests for rerun
+    - name: Upload tests for rerun
       if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
       continue-on-error: true
       uses: actions/upload-artifact@v7

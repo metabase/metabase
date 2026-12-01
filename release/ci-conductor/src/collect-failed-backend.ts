@@ -35,8 +35,8 @@ import { log } from "./util.ts";
 // passed straight through:  clojure -X ... :only "$(cat target/failed-tests)"
 const OUTPUT_FILE = process.env.FAILED_TESTS_FILE || "target/failed-tests";
 
-/** `ns/var` selector for one failing test, or null if it can't be attributed. */
-function selector(test: NormalizedTest): string | null {
+/** `ns/var` selector for one test, or null if it can't be attributed to a var. */
+export function selector(test: NormalizedTest): string | null {
   const ns = (test.path || "").trim();
   const name = (test.name || "").trim();
   return ns && name ? `${ns}/${name}` : null;

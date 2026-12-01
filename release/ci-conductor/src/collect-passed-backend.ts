@@ -21,16 +21,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 import { normalizeBackendJunit } from "./adapters/backend.ts";
+import { selector } from "./collect-failed-backend.ts";
 import type { NormalizedTest } from "./contract.ts";
 import { log } from "./util.ts";
 
 const OUTPUT_FILE = process.env.PASSED_TESTS_FILE || "target/passed-tests";
-
-const selector = (test: NormalizedTest): string | null => {
-  const ns = (test.path || "").trim();
-  const name = (test.name || "").trim();
-  return ns && name ? `${ns}/${name}` : null;
-};
 
 /**
  * Merge the names that passed in this attempt into those `previous` attempts
@@ -41,22 +36,15 @@ export function mergePassedTests(
   previous: string[],
   tests: NormalizedTest[],
 ): string[] {
-  const failed = new Set(
-    tests
-      .filter((test) => test.status !== "passed")
-      .map(selector)
-      .filter((s): s is string => s !== null),
-  );
-  const passed = tests
-    .filter((test) => test.status === "passed")
-    .map(selector)
-    .filter((s): s is string => s !== null);
-  const names = new Set(
-    [...previous, ...passed]
-      .map((s) => s.trim())
-      .filter((s) => s !== "" && !failed.has(s)),
-  );
-  return [...names].sort();
+  const passed = new Set(previous.map((s) => s.trim()).filter((s) => s !== ""));
+  const failed = new Set<string>();
+  for (const test of tests) {
+    const name = selector(test);
+    if (name !== null) {
+      (test.status === "passed" ? passed : failed).add(name);
+    }
+  }
+  return [...passed].filter((name) => !failed.has(name)).sort();
 }
 
 function main(): void {
