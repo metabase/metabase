@@ -2487,6 +2487,15 @@
         (is (nil? (collection/user->personal-collection (mt/user->id :rasta))))
         (is (not (t2/exists? :model/Collection :personal_owner_id (mt/user->id :rasta))))))))
 
+(deftest worktree-library-gets-no-permissions-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (let [library (collection/create-library-collection!)
+              ids     (cons (:id library) (map :id (collection/descendants library)))]
+          (is (= 3 (count ids)))
+          (is (not (t2/exists? :model/Permissions :collection_id [:in ids]))))))))
+
 (deftest worktree-collections-get-no-permissions-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]

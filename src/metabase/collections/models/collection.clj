@@ -270,7 +270,8 @@
   (perms/grant-collection-readwrite-permissions! (perms/data-analyst-group) collection))
 
 (defn create-library-collection!
-  "Create the remote-synced Library collection and its Data and Metrics collections, throwing if it already exists."
+  "Create the remote-synced Library collection and its Data and Metrics collections, throwing if it already exists, with
+  no permissions in a remote sync worktree other than the default one, whose Collections have none."
   []
   (let [[library]       (create-collections! [{:name             "Library"
                                                :type             library-collection-type
@@ -288,7 +289,8 @@
                                                :location         base-location
                                                :entity_id        library-metrics-entity-id
                                                :is_remote_synced true}])]
-    (run! grant-library-collection-permissions! [library data metrics])
+    (when-not (mdb/non-default-worktree?)
+      (run! grant-library-collection-permissions! [library data metrics]))
     library))
 
 (methodical/defmethod t2/table-name :model/Collection [_model] :collection)
