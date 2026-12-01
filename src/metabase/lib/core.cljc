@@ -1518,7 +1518,6 @@
   ->legacy-MBQL-ref
   ->legacy-native-query
   ->mbql5
-  legacy-default-join-alias
   without-cleaning]
  [metabase.lib.convert.metadata-to-legacy
   lib-metadata-column->legacy-metadata-column

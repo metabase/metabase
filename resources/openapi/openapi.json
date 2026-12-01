@@ -16854,9 +16854,6 @@
           "qp/is-implicit-join" : {
             "type" : "boolean"
           },
-          "qp/keep-default-join-alias" : {
-            "type" : "boolean"
-          },
           "stages" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.stages"
           },

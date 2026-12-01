@@ -105,7 +105,8 @@ summary: Changes to the Metabase driver interface, listed by release.
   `aggregation-at-index`, `assoc-field-options`, `expression-with-name`, `field-options`, `normalize-token`,
   `query->source-table-id`, and `update-field-options`.
 
-- `->legacy-MBQL` has been removed from the `driver-api`. Converting queries to Legacy MBQL is no longer supported.
+- `->legacy-MBQL` has been removed from the `driver-api`, and `metabase.lib.core/->legacy-MBQL` and
+  `metabase.lib.convert/->legacy-MBQL` no longer exist. Converting queries to Legacy MBQL is no longer supported.
 
 - `driver-api/add-alias-info` now only supports MBQL 5 queries.
 
