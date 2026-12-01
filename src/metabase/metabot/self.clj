@@ -840,14 +840,19 @@
 (defn- structured-output-in-text
   "JSON matching `json-schema` in the text reply of a model that didn't call the structured-output tool.
   Tries the whole reply, then each fenced code block in it from the last one back. Nil when none of them matches.
-  Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]])."
-  [parts json-schema]
+  Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]]).
+
+  [[json-schema->malli]] reads only part of JSON Schema, so a caller that knows the full rule passes it as `valid?`,
+  a predicate of the value in that form. A candidate must then pass both."
+  [parts json-schema valid?]
   (let [text   (str/join (keep #(when (= :text (:type %)) (:text %)) parts))
         schema (json-schema->malli json-schema)]
     (some (fn [candidate]
             (let [value (try (json/decode-document+kw candidate) (catch Exception _ nil))]
               (when (mr/validate schema value)
-                (core/stringify-nested-keys value))))
+                (let [value (core/stringify-nested-keys value)]
+                  (when (valid? value)
+                    value)))))
           (cons text (reverse (map second (re-seq #"(?is)```(?:json)?\s*(.*?)```" text)))))))
 
 (defn- incomplete-structured-output-error
@@ -881,8 +886,9 @@
   checks first, such as [[metabase.metabot.ai/call-llm!]].
 
   `opts` also takes `:max-attempts`, the attempt count for transient failures, `:fast?`, which asks for the
-  provider's fast mode, and `:deadline-nanos`, the `System/nanoTime` by which the call must finish: each request's
-  timeouts are no longer than the time left, and no retry waits past it."
+  provider's fast mode, `:deadline-nanos`, the `System/nanoTime` by which the call must finish: each request's
+  timeouts are no longer than the time left, and no retry waits past it, and `:answer-valid?`, a predicate that JSON
+  found in a text reply must also pass (see [[structured-output-in-text]])."
   [provider-and-model messages json-schema temperature max-tokens opts]
   (let [{:keys [provider stream-fn model credentials ai-proxy?]} (parse-provider-model provider-and-model)
         [system-msg input] (if (= "system" (some-> messages first :role name))
@@ -893,7 +899,7 @@
                                                            :msg-count (count input)
                                                            :ai-proxy? ai-proxy?})
         tracking-opts  (-> opts
-                           (dissoc :required-permission :fast?)
+                           (dissoc :required-permission :fast? :answer-valid?)
                            (assoc :model provider-and-model :provider provider :model-name model
                                   :ai-proxy? ai-proxy?))
         streaming-opts (cond-> {:model       model
@@ -965,7 +971,7 @@
               ;; stopped early: JSON that the model completed before the stop, in the whole reply or in
               ;; a fenced block, is usable.
               :else
-              (if-let [output (structured-output-in-text parts json-schema)]
+              (if-let [output (structured-output-in-text parts json-schema (:answer-valid? opts (constantly true)))]
                 (do (log/info "LLM answered in text instead of calling the structured-output tool"
                               {:provider          provider
                                :model             model

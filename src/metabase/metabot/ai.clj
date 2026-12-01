@@ -351,6 +351,11 @@
   [schema answer]
   ((answer-decoder schema) (perf/keywordize-keys answer)))
 
+(defn- answer-valid?
+  "Whether `answer`, as the structured call returns it, matches `schema` once decoded."
+  [schema answer]
+  (mr/validate schema (decode-answer schema answer)))
+
 (defn- check-answer
   "The `answer` with keyword keys at every level, decoded from JSON, once it matches `schema`.
   Throws `:metabot/structured-output-invalid` when it doesn't."
@@ -566,9 +571,10 @@
                                     (:untrusted prompt) (update :untrusted perf/update-vals value-text))
         messages                  (render-prompt prompt (new-boundary (:untrusted prompt)))
         _                         (check-prompt-size! feature-id (:model entry) messages)
-        tracking-opts             (cond-> {:source     (:source entry)
-                                           :tag        (:source entry)
-                                           :request-id (or request-id (str (random-uuid)))}
+        tracking-opts             (cond-> {:source        (:source entry)
+                                           :tag           (:source entry)
+                                           :request-id    (or request-id (str (random-uuid)))
+                                           :answer-valid? (partial answer-valid? schema)}
                                     conversation-id (assoc :session-id conversation-id)
                                     max-attempts    (assoc :max-attempts max-attempts)
                                     deadline-nanos  (assoc :deadline-nanos deadline-nanos)
