@@ -4,13 +4,14 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [compojure.core :refer [GET]]
-   [metabase.api.docs.regenerate]
+   [metabase.api.docs.regenerate :as docs.regenerate]
    [metabase.api.open-api :as open-api]
    [metabase.api.util.handlers :as handlers]
    [metabase.config.core :as config]
    [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.memoize :as u.memo]
    [potemkin :as p]
    [ring.middleware.content-type :as content-type]
    [ring.util.response :as response]))
@@ -19,8 +20,7 @@
 
 ;; kept on this namespace so existing callers (metabase.api-routes.cmd) are unaffected by the split
 (p/import-vars
- [metabase.api.docs.regenerate
-  generate-openapi-spec
+ [docs.regenerate
   openapi-file-path
   request-spec-regeneration!
   write-openapi-spec-to-file!])
@@ -65,40 +65,34 @@
   ;; any run mode, `e2e` included, has fixed endpoints.
   (config/jar?))
 
-(defn- cached-spec-json
-  "The JSON text of the spec for `root-handler`, in English, built on first use and kept in `cache`, an atom.
-  Concurrent first requests wait for one build.
-  A build that throws is not kept, so the next request tries again."
-  [cache root-handler]
-  (or @cache
-      (locking cache
-        (or @cache
-            ;; The spec holds translated validation text, and the cache serves every caller, so it is never built in
-            ;; the locale of whoever asked first.
-            (let [spec-json (binding [i18n/*user-locale* "en"]
-                              (json/encode (generate-openapi-spec root-handler)))]
-              (log/info "Built the OpenAPI specification")
-              (reset! cache spec-json))))))
+(defn- spec-json
+  "The JSON text of the spec for `root-handler`, in English."
+  [root-handler]
+  ;; The spec holds translated validation text, and the cached copy serves every caller, so it is never built in the
+  ;; locale of whoever asked first.
+  (let [spec-json (binding [i18n/*user-locale* "en"]
+                    (json/encode (docs.regenerate/generate-openapi-spec root-handler)))]
+    (log/info "Built the OpenAPI specification")
+    spec-json))
 
 (defn- json-handler
   "Given the [[metabase.api-routes.core/routes]] handler, return a Ring handler that returns `openapi.json`.
   Reads the local file when `MB_ENABLE_OPENAPI_AUTO_REGEN` is set and the file is there.
-  Otherwise it generates the spec: once per handler, in English, when running from a jar, and on each request, in the
-  caller's locale, when running from source."
+  Otherwise it serves [[spec-json]], built once per handler, when [[cache-spec?]] says so, and a spec built per request
+  in the caller's locale when it does not."
   [root-handler]
-  (let [cache (atom nil)]
+  ;; `fast-memo` is a `ConcurrentHashMap.computeIfAbsent`: concurrent first requests wait for one build, and a build
+  ;; that throws keeps nothing, so the next request tries again.
+  (let [cached-spec-json (u.memo/fast-memo spec-json)]
     (fn handler*
       ([_request]
        (if-let [spec (when (config/config-bool :mb-enable-openapi-auto-regen)
                        (read-openapi-spec-from-file))]
-         {:status 200
-          :body   spec}
+         (response/response spec)
          (if (cache-spec?)
-           {:status  200
-            :headers {"Content-Type" "application/json; charset=utf-8"}
-            :body    (cached-spec-json cache root-handler)}
-           {:status 200
-            :body   (generate-openapi-spec root-handler)})))
+           (-> (response/response (cached-spec-json root-handler))
+               (response/content-type "application/json; charset=utf-8"))
+           (response/response (docs.regenerate/generate-openapi-spec root-handler)))))
 
       ([request respond raise]
        (try
