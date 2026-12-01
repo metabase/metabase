@@ -843,3 +843,12 @@
   [:and
    [:ref ::query]
    [:fn {:error/message "native-only query"} native-only-query?]])
+
+(mr/def ::product-analysis
+  [:map {:closed true}
+   [:kind [:enum {:decode/normalize keyword} :habit]]
+   [:base-query ::query]
+   [:columns.person :string]
+   [:columns.timestamp :string]
+   [:habit.values {:optional? true :decode/normalize keyword} [:enum :count :percent]]
+   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]])
