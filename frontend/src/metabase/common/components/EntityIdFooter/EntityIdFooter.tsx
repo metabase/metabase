@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -34,6 +34,7 @@ type EntityIdFooterProps = {
 export function EntityIdFooter({ items }: EntityIdFooterProps) {
   const hasSerialization = useHasTokenFeature("serialization");
   const [isOpen, setIsOpen] = useState(false);
+  const contentId = useId();
 
   if (!hasSerialization || isWithinIframe()) {
     return null;
@@ -46,6 +47,7 @@ export function EntityIdFooter({ items }: EntityIdFooterProps) {
         px={SIDESHEET_HORIZONTAL_PADDING}
         py="md"
         aria-expanded={isOpen}
+        aria-controls={contentId}
         onClick={() => setIsOpen((isOpen) => !isOpen)}
       >
         <Group justify="space-between" wrap="nowrap">
@@ -58,7 +60,7 @@ export function EntityIdFooter({ items }: EntityIdFooterProps) {
           />
         </Group>
       </UnstyledButton>
-      <Collapse in={isOpen}>
+      <Collapse id={contentId} in={isOpen}>
         <Stack gap="md" px={SIDESHEET_HORIZONTAL_PADDING} pb="lg">
           <EntityIdExplanation />
           <Box component="dl" m={0} className={S.EntityIdGrid}>
