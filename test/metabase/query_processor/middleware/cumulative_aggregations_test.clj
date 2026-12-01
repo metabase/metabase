@@ -36,14 +36,6 @@
       [nil] [nil] [0]
       [1]   [nil] [1])))
 
-(deftest ^:parallel diff-indicies-test
-  (testing "collections are the same"
-    (is (= #{}
-           (#'qp.cumulative-aggregations/diff-indexes [:a :b :c] [:a :b :c]))))
-  (testing "one index is different"
-    (is (= #{1}
-           (#'qp.cumulative-aggregations/diff-indexes [:a :b :c] [:a 100 :c])))))
-
 (defn- sum-rows [replaced-indexes rows]
   (let [rf (#'qp.cumulative-aggregations/cumulative-ags-xform 0 replaced-indexes (fn
                                                                                    ([] [])

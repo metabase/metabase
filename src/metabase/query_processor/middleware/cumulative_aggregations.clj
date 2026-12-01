@@ -30,38 +30,37 @@
 
 ;;;; Pre-processing
 
-(defn- diff-indexes
-  "Given two sequential collections, return indices that are different between the two."
-  [coll-1 coll-2]
-  (into #{}
-        (keep-indexed (fn [i transformed?]
-                        (when transformed?
-                          i)))
-        (map not= coll-1 coll-2)))
-
 (defn- update-clause [clause]
   (match/match-one clause
     ;; cumulative count doesn't necessarily have a field-id arg
-    [:cum-count opts]       [:count opts]
-    [:cum-count opts field] [:count opts field]
-    [:cum-sum   opts field] [:sum   opts field]
+    [:cum-count opts]       [:count (assoc opts ::cumulative? true)]
+    [:cum-count opts field] [:count (assoc opts ::cumulative? true) field]
+    [:cum-sum   opts field] [:sum   (assoc opts ::cumulative? true) field]
     _                       nil))
 
 (defn- update-aggregations [aggregations]
   (lib.walk/walk-clauses* aggregations update-clause))
 
+(defn- cumulative-aggregation?
+  "Whether `aggregation` has a clause rewritten by [[update-clause]], here or when a metric definition was preprocessed."
+  [aggregation]
+  (boolean (match/match-one aggregation
+             [_ {::cumulative? true} & _] true)))
+
 (defn- update-stage [{breakouts :breakout, :as stage}]
   (when-let [updated-stage (m/update-existing stage :aggregation update-aggregations)]
     ;; figure out which indexes are being changed in the results. Since breakouts always get included in
     ;; results first we need to offset the indexes to change by the number of breakouts
-    (let [replaced-indexes (set (for [i (diff-indexes (:aggregation stage)
-                                                      (:aggregation updated-stage))]
-                                  (+ (count breakouts) i)))]
+    (let [replaced-indexes (into #{}
+                                 (keep-indexed (fn [i aggregation]
+                                                 (when (cumulative-aggregation? aggregation)
+                                                   (+ (count breakouts) i))))
+                                 (:aggregation updated-stage))]
       (assoc updated-stage ::replaced-indexes replaced-indexes))))
 
 (mu/defn rewrite-cumulative-aggregations :- ::lib.schema/query
-  "Pre-processing middleware. Rewrite `:cum-count` and `:cum-sum` aggregations as `:count` and `:sum` respectively. Add
-  information about the indices of the replaced aggregations under the `::replaced-indexes` key."
+  "Pre-processing middleware. Rewrite `:cum-count` and `:cum-sum` aggregations as `:count` and `:sum` respectively,
+  marked `::cumulative?`, and add the indices of the marked aggregations under the `::replaced-indexes` key."
   [query :- ::lib.schema/query]
   (if (driver.u/supports? driver/*driver*
                           :window-functions/cumulative

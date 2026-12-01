@@ -7,6 +7,7 @@
    [mb.hawk.assert-exprs.approximately-equal :as =?]
    [medley.core :as m]
    [metabase.driver :as driver]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.hierarchy :as lib.hierarchy]
@@ -1064,8 +1065,6 @@
                                                                       (lib/filterable-columns query))
                                                         30))))}
    ;; WITH FEATURE FLAG
-   ;; Computing cumulative aggregations with use of post processing middlewareware is not compatible with metrics.
-   ;; For details see the https://github.com/metabase/metabase/issues/56390
    {:operator :cum-count
     :feature :window-functions/cumulative
     :aggregate (fn [query] (lib/aggregate query (lib/cum-count)))}
@@ -1211,3 +1210,28 @@
                  (disj (descendants @lib.hierarchy/hierarchy :metabase.lib.schema.aggregation/aggregation-clause-tag)
                        :aggregation :metric :measure :offset)
                  (set (map :operator tested-aggregations)))))))
+
+(deftest metric-with-cumulative-count-without-window-functions-test
+  (mt/test-driver :h2
+    (testing "cumulative count metric accumulates when driver lacks :window-functions/cumulative (#56390)"
+      (let [mp             (mt/metadata-provider)
+            created-at     (fn [q] (lib/with-temporal-bucket
+                                     (m/find-first (comp #{"Created At"} :display-name) (lib/breakoutable-columns q))
+                                     :month))
+            base           (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+            mp             (lib.tu/mock-metadata-provider
+                            mp
+                            {:cards [{:id            1
+                                      :type          :metric
+                                      :dataset-query (lib/aggregate base (lib/cum-count))}]})
+            direct         (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                               (lib/aggregate (lib/cum-count)))
+            direct         (lib/breakout direct (created-at direct))
+            via-metric     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                               (lib/aggregate (lib.metadata/metric mp 1)))
+            via-metric     (lib/breakout via-metric (created-at via-metric))]
+        (mt/with-dynamic-fn-redefs [driver.u/supports? (fn [driver feature db]
+                                                         (and (not= feature :window-functions/cumulative)
+                                                              ((mt/original-fn #'driver.u/supports?) driver feature db)))]
+          (is (= (mt/rows (qp/process-query direct))
+                 (mt/rows (qp/process-query via-metric)))))))))
