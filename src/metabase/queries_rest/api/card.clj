@@ -835,14 +835,14 @@
        [:axis            {:optional true} [:maybe qp.dashboard/DimensionAxis]]
        [:preferred       {:optional true} [:maybe [:sequential qp.dashboard/PreferredDimension]]]
        [:include_columns {:optional true} [:maybe :boolean]]]]
-  (let [card-id->preferred (into {} (map (juxt :cardId :override)) preferred)]
+  (let [card-id->preferred (into {} (map (juxt :cardId :override)) preferred)
+        ;; `mi/readable` hydrates `:can_read`, which `mi/can-read?` needs.
+        cards              (mi/readable (keep queries-rest.db/card (distinct card_ids)))]
     (into {}
-          (keep (fn [card-id]
-                  (when-let [card (queries-rest.db/card card-id)]
-                    (when (mi/can-read? card)
-                      [(keyword (str card-id))
-                       (qp.dashboard/card-dimension-options card axis (card-id->preferred card-id) include_columns)]))))
-          (distinct card_ids))))
+          (map (fn [{card-id :id :as card}]
+                 [(keyword (str card-id))
+                  (qp.dashboard/card-dimension-options card axis (card-id->preferred card-id) include_columns)]))
+          cards)))
 
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/:card-id/query"
