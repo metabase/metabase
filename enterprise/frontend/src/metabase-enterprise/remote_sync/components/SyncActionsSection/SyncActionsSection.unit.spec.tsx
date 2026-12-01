@@ -9,7 +9,6 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import { trackSimpleEvent } from "metabase/analytics";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { useGetSettingsQuery } from "metabase/settings";
 import type { RemoteSyncType } from "metabase-types/api";
@@ -20,6 +19,10 @@ import {
 } from "metabase-types/api/mocks";
 
 import { SyncActionsSection } from "./SyncActionsSection";
+
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
 
 type SetupOpts = {
   isEnabled?: boolean;
