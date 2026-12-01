@@ -188,10 +188,12 @@ runs:
             echo "Tests stop in $((remaining / 60)) minutes if they are still running."
             timeout --signal=TERM --kill-after=60 "$remaining" "$@" || rc=$?
           fi
-          local jvms=1 summaries
-          [ -z "$TEST_RUNNER_INDEX" ] || jvms="$TEST_JVMS_PER_RUNNER"
-          summaries=$(find target/junit -name mb_hawk_summary.json 2>/dev/null | wc -l)
-          if [ "$rc" -ne 0 ] && [ "$summaries" -lt "$jvms" ]; then
+          # The JVM can die before creating target/junit; find would then fail the step under errexit.
+          local summaries=0
+          if [ -d target/junit ]; then
+            summaries=$(find target/junit -name mb_hawk_summary.json | wc -l)
+          fi
+          if [ "$rc" -ne 0 ] && [ "$summaries" -lt "$expected_summaries" ]; then
             local what="exited with code $rc before finishing" rerun="the full suite again"
             if [ -n "$TEST_DEADLINE_EPOCH" ]; then
               rerun="the tests that have not passed yet"
@@ -202,6 +204,8 @@ runs:
           fi
           return "$rc"
         }
+        # One summary per JVM: only run-backend-test-jvms.sh starts more than one.
+        expected_summaries=1
         ALIASES="dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
         BASE="clojure -X:dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
         # `:profile-tests` overrides `:test`'s exec-fn, so it has to come last. See dev.profile-tests.
@@ -224,6 +228,7 @@ runs:
           run_tests clojure -X:"$ALIASES" :only "$(cat target/failed-tests)"
         elif [ -n "$TEST_RUNNER_INDEX" ]; then
           export CLOJURE_ALIASES="$ALIASES"
+          expected_summaries="$TEST_JVMS_PER_RUNNER"
           run_tests ./.github/scripts/run-backend-test-jvms.sh ${{ inputs.test-args }}
         elif [ -n "$TEST_DEADLINE_EPOCH" ] && [ "${{ github.run_attempt }}" != "1" ] && [ -s target/passed-tests ]; then
           echo "Resuming: skipping $(wc -l < target/passed-tests) tests that passed on earlier attempts."
