@@ -1,3 +1,8 @@
+import type {
+  CreateCustomVisualization,
+  CustomStaticVisualizationProps,
+  CustomVisualization,
+} from "custom-viz";
 import type { ComponentType } from "react";
 
 import type { ToastArgs } from "metabase/common/hooks";
@@ -6,14 +11,36 @@ import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder
 import type { Dispatch } from "metabase/redux/store";
 import type { CustomVizSettingWidgetProps } from "metabase/viz-core";
 import type {
+  CustomVizDisplayType,
   CustomVizPluginId,
   CustomVizPluginRuntime,
+  Series,
   VisualizationDisplay,
+  VisualizationSettings,
   WidgetMount,
 } from "metabase-types/api";
 import { isCustomVizDisplay } from "metabase-types/guards";
 
 import { definePluginSlot } from "../slot";
+
+/**
+ * What `renderCustomStaticVisualization` passes a registered static renderer:
+ * the host's series and computed (namespaced) settings, not the plugin's view.
+ */
+export type CustomVizHostStaticProps = Omit<
+  CustomStaticVisualizationProps<Record<string, unknown>>,
+  "series" | "settings"
+> & {
+  series: Series;
+  settings: VisualizationSettings;
+};
+
+export type CustomVizStaticDefinition = Omit<
+  CustomVisualization<Record<string, unknown>>,
+  "StaticVisualizationComponent" | "renderStatic"
+> & {
+  renderStatic?: (props: CustomVizHostStaticProps) => string;
+};
 
 export type LoadCustomVizPluginForDisplayResult =
   | { status: "loaded"; display: VisualizationDisplay }
@@ -95,6 +122,21 @@ const getDefaultPluginCustomViz = () => ({
     mount: WidgetMount<CustomVizSettingWidgetProps>;
     widgetProps: CustomVizSettingWidgetProps;
   }>,
+
+  // Static viz rendering (GraalJS context)
+  customVizRegistry: new Map<CustomVizDisplayType, CustomVizStaticDefinition>(),
+  // The backend sends a plugin only when custom viz is enabled, which also
+  // installs the EE override, so reaching this means an OSS build or a missing
+  // token feature. Throwing keeps the render from quietly falling back to a table.
+  registerCustomVizPlugin: (
+    _factory: CreateCustomVisualization<Record<string, unknown>>,
+    identifier: string,
+    _pluginId: CustomVizPluginId,
+  ): void => {
+    throw new Error(
+      `Can't register custom viz plugin "${identifier}": this static-viz context has no custom viz support (an OSS build, or the custom-viz token feature is off).`,
+    );
+  },
 });
 
 export const PLUGIN_CUSTOM_VIZ = definePluginSlot(getDefaultPluginCustomViz);

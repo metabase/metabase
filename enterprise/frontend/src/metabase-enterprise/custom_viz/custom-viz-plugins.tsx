@@ -3,7 +3,6 @@ import type {
   CreateCustomVisualizationProps,
   CustomVisualization,
   CustomVisualizationProps,
-  CustomVisualizationSettingDefinition,
 } from "custom-viz";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
@@ -29,7 +28,6 @@ import { useBrowserRenderingContext } from "metabase/visualizations/hooks/use-br
 import type { VisualizationProps } from "metabase/visualizations/types/visualization";
 import {
   getCustomVizSettingKeyPrefix,
-  registerVisualization,
   visualizations,
 } from "metabase/viz-core";
 import { useListCustomVizPluginsQuery } from "metabase-enterprise/api";
@@ -43,8 +41,12 @@ import { isObject } from "metabase-types/guards";
 import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
 import { type PluginClickObject, toHostClickObject } from "./click-object";
-import { applyDefaultVisualizationProps } from "./custom-viz-common";
+import {
+  applyDefaultVisualizationProps,
+  registerOrReplaceVisualization,
+} from "./custom-viz-common";
 import { ensureVizApi } from "./custom-viz-globals";
+import { brandSettingDefinition } from "./custom-viz-settings";
 import { type PluginHoverObject, toHostHoverObject } from "./hover-object";
 import { toPluginSeries, toPluginSettings } from "./plugin-view";
 import type { SandboxMode } from "./sandbox";
@@ -408,10 +410,7 @@ async function fetchAndRegisterCustomVizPlugin(
 
     const props: CreateCustomVisualizationProps<Record<string, unknown>> = {
       defineSetting(definition) {
-        // Unjustified type cast. FIXME
-        return definition as unknown as CustomVisualizationSettingDefinition<
-          Record<string, unknown>
-        >;
+        return brandSettingDefinition(definition);
       },
       locale:
         window.MetabaseUserLocalization?.headers?.language ??
@@ -463,15 +462,7 @@ async function fetchAndRegisterCustomVizPlugin(
       return identifier;
     }
 
-    // Use registerVisualization for first load; overwrite directly for updates
-    // (registerVisualization throws on duplicate identifiers).
-    // Check visualizations map directly (not loadedPlugins) because HMR may
-    // reset loadedPlugins while the visualizations map retains registrations.
-    if (visualizations.has(identifier)) {
-      visualizations.set(identifier, Component);
-    } else {
-      registerVisualization(Component);
-    }
+    registerOrReplaceVisualization(Component);
     loadedPlugins.set(plugin.id, {
       identifier,
       hash: currentHash,

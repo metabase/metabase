@@ -133,6 +133,7 @@
      collection-items
      collections
      content-verification
+     custom-viz-plugin
      core.initialization-status
      core.version
      dashboards

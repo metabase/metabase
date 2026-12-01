@@ -31,7 +31,9 @@ jobs:
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
-      static_viz: ${{ steps.static_viz.outputs.static_viz }}
+      static_viz: >-
+        ${{ steps.static_viz.outputs.static_viz == 'true'
+        || steps.static_viz.outputs.static_viz_custom == 'true' }}
     steps:
       - uses: actions/checkout@v7
       # Needed here for the list of sources
@@ -39,6 +41,11 @@ jobs:
         uses: ./.github/actions/download-static-viz
         with:
           edition: ee
+      # One filter file per bundle; paths-filter takes a single file, so merge them.
+      - name: Merge static-viz source filters
+        run: |
+          cat .github/static-viz-sources.yaml .github/static-viz-custom-sources.yaml \
+            > "$RUNNER_TEMP/static-viz-sources.yaml"
       - name: Check for static viz changes
         uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
         id: static_viz
@@ -46,7 +53,7 @@ jobs:
           # An empty token switches paths-filter to git, which is the only way to honor `base`.
           token: ${{ needs.gate.outputs.diff-base == '' && github.token || '' }}
           base: ${{ needs.gate.outputs.diff-base }}
-          filters: .github/static-viz-sources.yaml
+          filters: ${{ runner.temp }}/static-viz-sources.yaml
 
   project-checks:
     name: 'Project tests: Suites'

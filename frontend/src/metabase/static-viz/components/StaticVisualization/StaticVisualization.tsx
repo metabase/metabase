@@ -7,6 +7,7 @@ import {
   getComputedSettingsForSeries,
   getVisualizationTransformed,
 } from "metabase/viz-core";
+import { isCustomVizDisplay } from "metabase-types/guards";
 
 import { BoxPlotChart } from "../BoxPlotChart/BoxPlotChart";
 import { ComboChart } from "../ComboChart";
@@ -31,7 +32,7 @@ export const StaticVisualization = ({
   height,
   fitWithinBounds,
   gridSize,
-}: StaticVisualizationProps): JSX.Element => {
+}: StaticVisualizationProps): JSX.Element | null => {
   const display = rawSeries[0].card.display;
   const transformedSeries = getVisualizationTransformed(rawSeries).series;
   const settings = resolveGoalSettings(
@@ -77,6 +78,12 @@ export const StaticVisualization = ({
       return <TreemapChart {...props} />;
     case "progress":
       return <ProgressBar {...props} />;
+  }
+
+  // Plugins render only in the custom-viz bundle, so an empty result here
+  // makes the backend fall back to a table.
+  if (isCustomVizDisplay(display)) {
+    return null;
   }
 
   throw new Error(`Unsupported display type: ${display}`);

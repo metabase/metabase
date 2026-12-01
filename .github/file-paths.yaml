@@ -48,6 +48,7 @@ frontend_configs: &frontend_configs
   - "rspack.embedding-sdk-package.config.js"
   - "rspack.embedding-sdk-bundle.config.js"
   - "rspack.static-viz.config.js"
+  - "rspack.static-viz-custom.config.js"
   - ".nvmrc"
 
 frontend_sources: &frontend_sources

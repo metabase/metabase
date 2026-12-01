@@ -1,6 +1,7 @@
 import type { ColumnTypes, CreateCustomVisualization } from "custom-viz";
 
-import { formatValue } from "metabase/visualizations/custom-visualizations/custom-viz-utils";
+import { formatValue as internalFormatValue } from "metabase/value-formatting";
+import type { ColumnSettings } from "metabase-types/api";
 
 import { customVizColumnTypes } from "./custom-viz-column-types";
 
@@ -12,6 +13,11 @@ declare global {
     };
     __customVizPlugin__?: CreateCustomVisualization<Record<string, unknown>>;
   }
+}
+
+function formatValue(value: unknown, options?: ColumnSettings): string {
+  const result = internalFormatValue(value, { ...options, jsx: false });
+  return String(result ?? "");
 }
 
 export function ensureVizApi() {

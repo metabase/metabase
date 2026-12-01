@@ -1,19 +1,9 @@
 import { getSubpathSafeUrl } from "metabase/urls";
-import { formatValue as internalFormatValue } from "metabase/value-formatting";
 import type {
-  ColumnSettings,
   CustomVizDisplayType,
   CustomVizPluginId,
   CustomVizPluginRuntime,
 } from "metabase-types/api";
-
-export function formatValue(value: unknown, options?: ColumnSettings): string {
-  const result = internalFormatValue(value, {
-    ...options,
-    jsx: false,
-  });
-  return String(result ?? "");
-}
 
 /**
  * Build a URL for a plugin's static asset.

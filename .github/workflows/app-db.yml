@@ -113,23 +113,19 @@ jobs:
             const shards = [
               {
                 name: 'Enterprise Tests',
-                'build-static-viz': false,
                 'test-args': `:only '"enterprise/backend/test"' :exclude-tags '[${commonExcludes}]'`,
               },
               {
                 name: 'EE App DB Tests (Part 1)', // migrations shard
-                'build-static-viz': true,
                 'snapshot-drift': snapshotDrift ? 'true' : 'false',
                 'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
               },
               {
                 name: 'EE App DB Tests (Part 2)',
-                'build-static-viz': true,
                 'test-args': `:only '"test"' :partition/total 2 :partition/index 0 :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
               },
               {
                 name: 'EE App DB Tests (Part 3)',
-                'build-static-viz': true,
                 'test-args': `:only '"test"' :partition/total 2 :partition/index 1 :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
               },
             ];
@@ -204,7 +200,7 @@ jobs:
         id: test-driver
         uses: ./.github/actions/test-driver
         with:
-          build-static-viz: ${{ matrix.job.build-static-viz }}
+          build-static-viz: true
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.job.name }}
           test-args: ${{ matrix.job.test-args }}

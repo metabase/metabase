@@ -17,6 +17,7 @@
    [metabase.channel.render.pdf :as pdf]
    [metabase.channel.render.pdf.font :as font]
    [metabase.channel.render.pdf.typeset :as typeset]
+   [metabase.channel.render.util :as render.util]
    [metabase.channel.shared :as channel.shared]
    [metabase.notification.payload.temp-storage :as temp-storage]
    [metabase.notification.settings :as notification.settings]
@@ -1048,6 +1049,23 @@
       (testing "and the no-results placeholder was not used"
         (is (false? @no-results-called))))))
 
+(deftest ^:parallel chart-fills-cell?-test
+  (let [fills? #'pdf/chart-fills-cell?]
+    (testing "rectangular visualizations always fill"
+      (is (true? (fills? :bar :javascript_visualization)))
+      (is (true? (fills? :line :javascript_visualization)))
+      (is (true? (fills? :treemap :javascript_visualization))))
+    (testing "custom viz fills when it renders statically (:javascript_visualization)"
+      (is (true? (fills? :custom:heatmap :javascript_visualization))))
+    (testing "custom viz that falls back to a table (no static support) does not fill"
+      (is (false? (fills? :custom:heatmap :table))))
+    (testing "pie always fills"
+      (is (true? (fills? :pie :javascript_visualization))))
+    (testing "fixed-size displays (scalar, gauge, funnel) never fill"
+      (is (false? (fills? :scalar :javascript_visualization)))
+      (is (false? (fills? :gauge :javascript_visualization)))
+      (is (false? (fills? :funnel :javascript_visualization))))))
+
 (deftest ^:parallel sized-chart-unresolved-goal-warning-test
   (let [card     {:id                     1
                   :display                :line
@@ -1058,7 +1076,7 @@
         goal-values {"card" {"42" {:status "failed" :error "boom"}}}
         warnings (fn [chart]
                    (mt/with-log-messages-for-level [messages [metabase.channel.render :warn]]
-                     (binding [js.svg/*javascript-visualization* (fn [_cards-with-data _viz] chart)]
+                     (binding [js.svg/*javascript-visualization* (fn [_cards-with-data _viz _custom-viz-bundles] chart)]
                        (#'pdf/sized-chart-png card {:id 3 :card_id 1} data goal-values 400 300))
                      (mapv :message (messages))))]
     (testing "a drawn rectangular chart warns once about a goal that can't resolve"
@@ -1068,6 +1086,32 @@
                         :content "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"></svg>"}))))
     (testing "a chart that draws no SVG leaves the warning to the card-body fallback"
       (is (empty? (warnings {:type :html :content "<div></div>"}))))))
+
+(deftest ^:synchronized custom-viz-without-svg-draws-native-table-test
+  (testing "a custom viz that draws no SVG runs its bundle once, then draws the native table card like email's fallback"
+    (let [part     {:card     {:id 1 :display :custom:html-viz}
+                    :dashcard {:id 3 :card_id 1}
+                    :result   {:data {:cols [{:name "n" :display_name "N" :base_type :type/Integer}]
+                                      :rows [[1]]}}}
+          viz-runs (atom 0)
+          rendered (atom [])
+          orig     body/render]
+      (with-redefs [render.util/custom-viz-static-support? (constantly true)
+                    body/custom-viz-bundles                (constantly nil)
+                    body/render                            (fn [chart-type & args]
+                                                             (swap! rendered conj chart-type)
+                                                             (apply orig chart-type args))]
+        (binding [js.svg/*javascript-visualization* (fn [& _]
+                                                      (swap! viz-runs inc)
+                                                      {:type :html :content "<div></div>"})]
+          (with-open [doc (PDDocument.)]
+            (binding [font/*fonts* (#'font/load-fonts! doc)]
+              (let [page (PDPage. PDRectangle/A4)]
+                (.addPage doc page)
+                (with-open [cs (PDPageContentStream. doc page)]
+                  (#'pdf/render-card-cell! doc cs nil part 36.0 760.0 480.0 360.0)))))))
+      (is (= 1 @viz-runs))
+      (is (= [:table] @rendered)))))
 
 (deftest ^:parallel sized-chart-resolves-dynamic-goals-test
   (testing "the chart is handed goal values substituted from the part's goal values, not references"
@@ -1082,7 +1126,7 @@
                                      :data   {:cols [{:name "target" :base_type :type/Integer}]
                                               :rows [[80]]}}}}
           captured    (atom nil)]
-      (binding [js.svg/*javascript-visualization* (fn [cards-with-data viz]
+      (binding [js.svg/*javascript-visualization* (fn [cards-with-data viz _custom-viz-bundles]
                                                     (reset! captured {:cards cards-with-data :viz viz})
                                                     {:type    :svg
                                                      :content "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"></svg>"})]

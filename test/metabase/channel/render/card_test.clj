@@ -601,7 +601,7 @@
                                                :base_type    :type/Integer
                                                :source       :aggregation}]
                         :rows                [["a" 1] ["b" 2]]}]
-          (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings]
+          (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings _custom-viz-bundles]
                                                         (reset! captured viz-settings)
                                                         {:type :svg :content "<svg></svg>"})]
             (channel.render/render-pulse-card-for-display nil card {:data data} {:channel.render/goal-values goal-values}))
@@ -627,7 +627,7 @@
                                              :base_type    :type/Integer
                                              :source       :aggregation}]
                       :rows                [["a" 1] ["b" 2]]}]
-        (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings]
+        (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings _custom-viz-bundles]
                                                       (reset! captured viz-settings)
                                                       {:type :svg :content "<svg></svg>"})]
           (channel.render/render-pulse-card :inline nil card dashcard {:data data}
@@ -664,7 +664,7 @@
                                                  :base_type    :type/Integer
                                                  :source       :aggregation}]
                           :rows                [["a" 1] ["b" 2]]}]
-            (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings]
+            (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings _custom-viz-bundles]
                                                           (reset! captured viz-settings)
                                                           {:type :svg :content "<svg></svg>"})]
               (channel.render/render-pulse-card :inline nil card dashcard {:data data}
@@ -681,7 +681,7 @@
                     :visualization_settings {:progress.goal goal-ref}}
           data     {:cols                [{:name "count" :display_name "Count" :base_type :type/Integer}]
                     :rows                [[42]]}]
-      (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings]
+      (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings _custom-viz-bundles]
                                                     (reset! captured viz-settings)
                                                     {:type :svg :content "<svg></svg>"})]
         (channel.render/render-pulse-card-for-display nil card {:data data} {:channel.render/goal-values goal-values}))
@@ -694,7 +694,7 @@
   (let [captured (atom nil)
         part     (notification.execute/execute-card (mt/user->id :crowberto) (:id card))
         result   (:result part)]
-    (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings]
+    (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings _custom-viz-bundles]
                                                   (reset! captured viz-settings)
                                                   {:type :svg :content "<svg></svg>"})]
       (channel.render/render-pulse-card-for-display nil card result {:channel.render/goal-values (:goal-values part)}))
@@ -831,7 +831,7 @@
                   :viz-settings        {:graph.show_goal  show-goal
                                         :graph.goal_value goal-ref}}]
     (mt/with-log-messages-for-level [messages [metabase.channel.render :warn]]
-      (let [html (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings]
+      (let [html (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings _custom-viz-bundles]
                                                                (reset! captured viz-settings)
                                                                {:type :svg :content stub-svg})]
                    ;; render-pulse-card-for-display returns the content hiccup directly
@@ -885,7 +885,7 @@
           card     {:id 1 :name "line with broken goal" :display :line :visualization_settings viz}
           warnings (fn [data]
                      (mt/with-log-messages-for-level [messages [metabase.channel.render :warn]]
-                       (binding [js.svg/*javascript-visualization* (fn [_cards-with-data _viz]
+                       (binding [js.svg/*javascript-visualization* (fn [_cards-with-data _viz _custom-viz-bundles]
                                                                      {:type :svg :content stub-svg})]
                          (channel.render/render-pulse-card-for-display
                           nil card {:data (assoc data :viz-settings viz)}

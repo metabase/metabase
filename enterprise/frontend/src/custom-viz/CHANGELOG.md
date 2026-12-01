@@ -2,10 +2,12 @@
 
 This changelog covers the `@metabase/custom-viz` npm package — the API and CLI for building custom visualizations for Metabase. Changes to how Metabase itself hosts custom visualization plugins are covered by the [Metabase changelog](https://www.metabase.com/changelog).
 
-## Unreleased
+## 2.1.0
 
 ### Features
 
+- New optional `StaticVisualizationComponent` on the visualization definition renders the visualization in email, Slack, and PDF exports. It receives `CustomStaticVisualizationProps` and must return an `<svg>` root element. It renders with the plugin's own React, so React 18 and React 19 projects both work. Without one, the card falls back to a table in those exports, as before ([#78440](https://github.com/metabase/metabase/pull/78440)).
+- Scaffolded projects use React 19 ([#78440](https://github.com/metabase/metabase/pull/78440)).
 - `FormatValueOptions` and `ColumnVisualizationSettings` include the duration options `duration_unit`, `duration_style` and `duration_precision`, used when `number_style` is `"duration"` ([#87151](https://github.com/metabase/metabase/pull/87151)).
 
 ## 2.0.1

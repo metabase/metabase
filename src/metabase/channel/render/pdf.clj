@@ -100,6 +100,18 @@
   natively-framed table path (see [[draw-table-card!]]) instead of the aspect-fit, centered image path."
   #{:table :pivot :object})
 
+(defn- chart-fills-cell?
+  "Whether a chart of `display`/`chart-type` should be rendered to exactly fill its body area (like the frontend
+  dashcard) rather than rendered at its natural size and aspect-fit.
+  - Rectangular ECharts/visx charts and pies always fill; the pie's static-viz component then places its legend
+    to the side (wide box) or below (tall box)
+  - custom viz fill when they render statically"
+  [display chart-type]
+  (or (contains? rectangular-displays display)
+      (= :pie display)
+      (and (render.util/custom-viz-display? display)
+           (= chart-type :javascript_visualization))))
+
 ;; --------------------------------------------------------------------------------------------
 ;; Page geometry
 ;; --------------------------------------------------------------------------------------------
@@ -659,11 +671,12 @@
     (let [[card' dashcard' data'] (dynamic-goals/resolve-drawn-goals card dashcard data goal-values)
           viz                    (or (:visualization_settings dashcard')
                                      (:visualization_settings card'))
-          {:keys [content type]} (js.svg/*javascript-visualization* (cards-with-data card' dashcard' data') viz)]
+          {:keys [content type builtin?]} (js.svg/*javascript-visualization* (cards-with-data card' dashcard' data') viz
+                                                                             (body/custom-viz-bundles card))]
       (when (= :svg type)
         ;; without an SVG the card-body fallback warns instead
         (render.card/log-unresolved-goals! card dashcard data goal-values)
-        (js.svg/svg-string->bytes content)))))
+        (js.svg/svg-string->bytes content {:builtin? builtin?})))))
 
 (defn- param-entries
   "Name/value strings for each parameter carrying a non-blank formatted value (via `value-string`,
@@ -1133,11 +1146,8 @@
         body-top   (- top-y header)
         body-h     (- cell-h header)
         display    (effective-display card dashcard)
-        ;; Rectangular charts and pies both fill their box exactly; the pie's static-viz component
-        ;; then places its legend to the side (wide box) or below (tall box).
-        fill?      (or (contains? rectangular-displays display)
-                       (= :pie display))
         chart-type (render.card/detect-pulse-chart-type card dashcard data)
+        fill?      (chart-fills-cell? display chart-type)
         tabular?   (contains? table-like-chart-types chart-type)
         ;; a no-row result detects as :empty regardless of display -> no-results placeholder
         empty?     (= :empty chart-type)
@@ -1181,6 +1191,13 @@
 
           tabular?
           (draw-table-card! doc cs timezone chart-type part x body-top cell-w body-h)
+
+          ;; a custom viz that drew no SVG: the table email falls back to, without running the plugin again
+          (and fill? (render.util/custom-viz-display? display))
+          (do
+            (log/warnf "Custom viz plugin for card %s (%s) produced no SVG static visualization; falling back to table rendering."
+                       (:id card) display)
+            (draw-table-card! doc cs timezone :table part x body-top cell-w body-h))
 
           ;; other types (and charts whose render produced no SVG): title-less body PNG,
           ;; fit preserving aspect
