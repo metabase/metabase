@@ -160,3 +160,53 @@
            :tables    0
            :entries   0}
           (inventory/inventory "db" []))))
+
+(deftest ^:parallel structure-test
+  (let [users   (fn [schema]
+                  {:schema schema, :name "users", :estimated_row_count 10
+                   :entity_type :entity/UserTable, :data_layer :final
+                   :fields [{:name "id", :base_type :type/BigInteger, :semantic_type :type/PK, :database_is_pk true}
+                            {:name "email", :base_type :type/Text}]})
+        event   (fn [schema day]
+                  {:schema schema, :name (format "events_202601%02d" day), :estimated_row_count 100
+                   :fields [{:name "id", :base_type :type/BigInteger}
+                            {:name "user_id", :base_type :type/BigInteger, :semantic_type :type/FK
+                             :fk_target {:table_id 1, :schema schema, :table "users", :field "id"}}]})
+        ;; ids 1 to 6 are in t_1 (users, then the events), 7 to 12 in t_2, and so on
+        tables  (map-indexed
+                 (fn [i table] (assoc table :id (inc i)))
+                 (concat (for [schema ["t_1" "t_2" "t_3" "t_4"]
+                               table  (cons (users schema) (map #(event schema %) (range 1 6)))]
+                           table)
+                         [(table "other" "notes" [{:name "body", :base_type :type/Text}])]))
+        result  (inventory/inventory "db" tables :structure? true)]
+    (testing "without :structure? there is no structure"
+      (is (not (contains? (inventory/inventory "db" tables) :structure))))
+    (testing "one group for the schemas with the same tables, one family for each line of the text"
+      (is (=? {:schema_groups [{:schemas  ["other"]
+                                :families [{:template "notes", :tables 1, :members [{:schema "other", :name "notes"}]
+                                            :copies [], :columns [{:name "body", :base_type "Text"}]}]}
+                               {:schemas  ["t_1" "t_2" "t_3" "t_4"]
+                                :families [{:template       "events_{YYYY}{MM}{DD} [2026-01-01..2026-01-05, n=5]"
+                                            :tables         5
+                                            :members        [{:id 2, :schema "t_1", :name "events_20260101"}
+                                                             {:id 4, :schema "t_1", :name "events_20260103"}
+                                                             {:id 6, :schema "t_1", :name "events_20260105"}]
+                                            :copies         [{:id 14, :schema "t_3", :name "events_20260101"}
+                                                             {:id 20, :schema "t_4", :name "events_20260101"}]
+                                            :estimated_rows 500
+                                            :columns        [{:name "id", :base_type "BigInteger"}
+                                                             {:name "user_id", :base_type "BigInteger", :semantic_type "FK"
+                                                              :fk_target {:schema "t_1", :table "users", :field "id"}}]}
+                                           {:template       "users"
+                                            :tables         1
+                                            :members        [{:id 1, :schema "t_1", :name "users"}]
+                                            :estimated_rows 10
+                                            :entity_type    "entity/UserTable"
+                                            :data_layer     "final"
+                                            :columns        [{:name "id", :base_type "BigInteger", :semantic_type "PK", :pk true}
+                                                             {:name "email", :base_type "Text"}]}]}]}
+              (:structure result))))
+    (testing "the families of the structure are the entries of the text"
+      (is (= (:entries result)
+             (count (mapcat :families (:schema_groups (:structure result)))))))))

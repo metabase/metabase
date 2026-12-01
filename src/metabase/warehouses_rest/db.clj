@@ -25,10 +25,11 @@
                       database-ids))
 
 (mu/defn active-top-level-fields-for-tables
-  "The id, Table id, name and base type of the active, top-level Fields of the Tables with `table-ids` that are not
-  sensitive or retired, in position order within each Table."
+  "The id, Table id, name, types and key columns of the active, top-level Fields of the Tables with `table-ids` that
+  are not sensitive or retired, in position order within each Table."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (mdb/select-batched #(t2/select [:model/Field :id :table_id :name :base_type :position]
+  (mdb/select-batched #(t2/select [:model/Field :id :table_id :name :base_type :position
+                                   :semantic_type :database_is_pk :fk_target_field_id]
                                   :table_id        [:in %]
                                   :active          true
                                   :parent_id       nil

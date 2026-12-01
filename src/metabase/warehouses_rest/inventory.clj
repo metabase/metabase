@@ -15,6 +15,7 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.util :as u])
   (:import
    (java.time LocalDate)
@@ -159,16 +160,17 @@
 (defn- group->template
   "Make one template from the token vectors of names that have the same [[token-key]]s."
   [token-vectors max-runs]
-  (let [n (count token-vectors)]
+  (let [n     (count token-vectors)
+        names (mapv #(str/join (map :text %)) token-vectors)]
     (if (= n 1)
-      {:parts (mapv :text (first token-vectors)), :n 1}
+      {:parts (mapv :text (first token-vectors)), :n 1, :names names}
       (let [parts (vec (for [i (range (count (first token-vectors)))
                              :let [column (map #(nth % i) token-vectors)
                                    {:keys [kind fmt text]} (first column)]]
                          (if (or (= kind :lit) (apply = (map :text column)))
                            text
                            (slot kind fmt (map #(or (:value %) (:text %)) column) max-runs))))]
-        {:parts parts, :n n}))))
+        {:parts parts, :n n, :names names}))))
 
 (defn- word? [part]
   (and (string? part) (re-matches #"[A-Za-z]+" part)))
@@ -193,14 +195,15 @@
                              [{:parts (assoc (:parts (first group)) i
                                              {:cardinality (count words)
                                               :inline      (str "{" (str/join "|" words) "}")})
-                               :n     (reduce + (map :n group))}]))))
+                               :n     (reduce + (map :n group))
+                               :names (into [] (mapcat :names) group)}]))))
                (group-by (fn [{:keys [parts n]}] [(assoc parts i ::any) n]) candidates))))
      templates
      (range max-length))))
 
 (defn- render-template
-  "Write a template as text. Returns `{:text ... :n ...}`."
-  [{:keys [parts n]}]
+  "Write a template as text. Returns `{:text ... :n ... :names ...}`."
+  [{:keys [parts n names]}]
   (let [slots    (filter map? parts)
         product  (reduce * 1 (map :cardinality slots))
         gaps?    (or (some :lossy? slots) (< n product))
@@ -210,14 +213,11 @@
     {:text (str (str/join (map #(if (map? %) (:inline %) %) parts))
                 (when (seq brackets)
                   (str " [" (str/join ", " brackets) "]")))
-     :n    n}))
+     :n     n
+     :names (vec (sort names))}))
 
-(defn mine-templates
-  "Collapse `names` into templates. Returns a sorted sequence of `{:text ... :n ...}`, where `:n` is how many names
-  the template stands for.
-
-  `max-runs` is the largest number of value runs that a slot lists. Above it, the slot is written as a range and the
-  template is marked `with gaps`. Pass `nil` to list every run, which keeps every name recoverable."
+(defn- templates-with-names
+  "Collapse `names` into templates. Each template has the sorted `:names` it stands for."
   [names max-runs]
   (let [max-runs (or max-runs Long/MAX_VALUE)]
     (->> (map tokenize names)
@@ -228,6 +228,15 @@
          merge-on-one-word
          (map render-template)
          (sort-by :text))))
+
+(defn mine-templates
+  "Collapse `names` into templates. Returns a sorted sequence of `{:text ... :n ...}`, where `:n` is how many names
+  the template stands for.
+
+  `max-runs` is the largest number of value runs that a slot lists. Above it, the slot is written as a range and the
+  template is marked `with gaps`. Pass `nil` to list every run, which keeps every name recoverable."
+  [names max-runs]
+  (map #(dissoc % :names) (templates-with-names names max-runs)))
 
 ;;; ------------------------------------------ Stages 1 and 3: signatures, dedup ------------------------------------------
 
@@ -494,6 +503,74 @@
     (concat (take kept lines)
             [(str "# TRUNCATED: " (- (count lines) kept) " more lines do not fit in max_tokens")])))
 
+;;; ----------------------------------------------------- Structure -----------------------------------------------------
+
+(defn- first-middle-last
+  "At most three items of `xs`: the first, the middle and the last."
+  [xs]
+  (let [xs (vec xs)
+        n  (count xs)]
+    (vec (distinct (map xs (cond
+                             (zero? n) []
+                             (= n 1)   [0]
+                             (= n 2)   [0 1]
+                             :else     [0 (quot n 2) (dec n)]))))))
+
+(defn- text-of [x]
+  (cond
+    (nil? x)     nil
+    (keyword? x) (u/qualified-name x)
+    :else        (str x)))
+
+(defn- structure-column [{:keys [base_type semantic_type database_is_pk fk_target], column-name :name}]
+  (m/assoc-some {:name column-name, :base_type (type-name base_type)}
+                :semantic_type (some-> semantic_type type-name)
+                :pk            (when (or database_is_pk (= "PK" (some-> semantic_type type-name))) true)
+                :fk_target     fk_target))
+
+(defn- structure-family
+  "One table family of a schema group, as data. `table-of` finds a table by schema and name."
+  [{:keys [text n names]} first-schema sample-schemas table-of]
+  (let [members        (keep #(table-of first-schema %) (first-middle-last names))
+        representative (first members)
+        estimates      (keep #(:estimated_row_count (table-of first-schema %)) names)]
+    (m/assoc-some {:template text
+                   :tables   n
+                   :members  (mapv #(select-keys % [:id :schema :name]) members)
+                   ;; the representative table in the other sampled schemas of the group
+                   :copies   (vec (for [schema (rest sample-schemas)
+                                        :let   [table (table-of schema (:name representative))]
+                                        :when  table]
+                                    (select-keys table [:id :schema :name])))
+                   :columns  (mapv structure-column (:fields representative))}
+                  :estimated_rows   (when (seq estimates) (reduce + estimates))
+                  :entity_type      (text-of (:entity_type representative))
+                  :data_layer       (text-of (:data_layer representative))
+                  :data_authority   (text-of (:data_authority representative))
+                  :data_source      (text-of (:data_source representative))
+                  :transform_target (when (:transform_target representative) true))))
+
+(defn- structure
+  "The schema groups and table families behind the text, as data. One schema group holds the schemas that have exactly
+  the same entries. Its families are read from its first schema.
+
+  A family has the `:template` text, the number of `:tables` it stands for in one schema, up to three `:members` (the
+  first, middle and last table by name; the first is the representative), the `:columns` of the representative, and
+  the representative's table in up to two other schemas of the group (`:copies`)."
+  [tables distinct-schemas signature-of]
+  (let [table-of (let [index (into {} (map (juxt (juxt #(or (:schema %) "") :name) identity)) tables)]
+                   (fn [schema table-name] (index [schema table-name])))
+        tables-of (group-by #(or (:schema %) "") tables)]
+    {:schema_groups
+     (vec (for [{:keys [schemas]} distinct-schemas
+                :let [first-schema (first schemas)
+                      samples      (first-middle-last schemas)]]
+            {:schemas  schemas
+             :families (vec (sort-by :template
+                                     (for [[_ same-columns] (group-by (comp signature-of :fields) (tables-of first-schema))
+                                           template         (templates-with-names (map :name same-columns) max-listed-runs)]
+                                       (structure-family template first-schema samples table-of))))}))}))
+
 (defn inventory
   "Compress `tables` into a text inventory of the Database `database-name`.
 
@@ -505,6 +582,10 @@
 
   - `:max-tokens` (default [[default-max-tokens]]): when the text is longer, the column signatures are folded to
     counts and the first column names. When it is still longer, lines are cut from the end.
+  - `:structure?` (default false): also return `:structure`, the schema groups and table families as data. It is
+    never folded or cut. For it, tables can also have `:id`, `:estimated_row_count`, `:entity_type`, `:data_layer`,
+    `:data_authority`, `:data_source` and `:transform_target`, and fields `:semantic_type`, `:database_is_pk` and
+    `:fk_target`.
 
   Returns:
 
@@ -514,8 +595,9 @@
   - `:entries`            number of table lines in the text; one line can stand for many tables
   - `:estimated_tokens`   length of the text divided by four
   - `:signatures_folded`  true when the column types were left out to fit `:max-tokens`
-  - `:truncated`          true when lines were cut to fit `:max-tokens`"
-  [database-name tables & {:keys [max-tokens] :or {max-tokens default-max-tokens}}]
+  - `:truncated`          true when lines were cut to fit `:max-tokens`
+  - `:structure`          only with `:structure?`"
+  [database-name tables & {:keys [max-tokens structure?] :or {max-tokens default-max-tokens}}]
   (let [;; tables with the same fields in the same order share one vector, so the sort runs once for each shape
         pairs-of      (memoize (fn [fields] (mapv (juxt :name (comp type-name :base_type)) fields)))
         signature-of  (memoize (fn [fields] (column-signature fields)))
@@ -538,10 +620,11 @@
         lines         (if fold? (render header items display-order true) full)
         truncate?     (> (estimate-tokens lines) max-tokens)
         lines         (if truncate? (truncate lines max-tokens) lines)]
-    {:inventory         (str/join "\n" lines)
-     :schemas           schema-count
-     :tables            (count tables)
-     :entries           entry-count
-     :estimated_tokens  (estimate-tokens lines)
-     :signatures_folded fold?
-     :truncated         truncate?}))
+    (cond-> {:inventory         (str/join "\n" lines)
+             :schemas           schema-count
+             :tables            (count tables)
+             :entries           entry-count
+             :estimated_tokens  (estimate-tokens lines)
+             :signatures_folded fold?
+             :truncated         truncate?}
+      structure? (assoc :structure (structure tables schemas (comp signature-of :fields))))))

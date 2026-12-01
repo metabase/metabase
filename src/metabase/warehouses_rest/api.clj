@@ -536,7 +536,49 @@
    [:entries           {:description "Number of table lines in the text. One line can stand for many tables."} :int]
    [:estimated_tokens  {:description "Length of the text in characters, divided by four."} :int]
    [:signatures_folded {:description "True when column types were left out to fit max-tokens."} :boolean]
-   [:truncated         {:description "True when lines were cut from the end to fit max-tokens."} :boolean]])
+   [:truncated         {:description "True when lines were cut from the end to fit max-tokens."} :boolean]
+   [:structure         {:optional    true
+                        :description "With include-structure: the schema groups and table families behind the text."}
+    [:map {:closed true}
+     [:schema_groups
+      [:sequential
+       [:map {:closed true}
+        [:schemas  {:description "The schemas that have exactly these table families."} [:sequential :string]]
+        [:families [:sequential ::inventory-family]]]]]]]])
+
+(mr/def ::inventory-table-ref
+  [:map {:closed true}
+   [:id     ::lib.schema.id/table]
+   [:schema [:maybe :string]]
+   [:name   :string]])
+
+(mr/def ::inventory-family
+  [:map {:closed true}
+   [:template         {:description "The line of the text inventory that stands for these tables."} :string]
+   [:tables           {:description "Number of tables of the family in one schema."} :int]
+   [:members          {:description "The first, middle and last table by name. The first is the representative."}
+    [:sequential ::inventory-table-ref]]
+   [:copies           {:description "The representative table in up to two other schemas of the group."}
+    [:sequential ::inventory-table-ref]]
+   [:columns          {:description "The columns of the representative table."}
+    [:sequential
+     [:map {:closed true}
+      [:name          :string]
+      [:base_type     :string]
+      [:semantic_type {:optional true} :string]
+      [:pk            {:optional true} :boolean]
+      [:fk_target     {:optional true}
+       [:map {:closed true}
+        [:table_id ::lib.schema.id/table]
+        [:schema   [:maybe :string]]
+        [:table    :string]
+        [:field    :string]]]]]]
+   [:estimated_rows   {:optional true, :description "Sum of the row estimates of the tables in one schema."} :int]
+   [:entity_type      {:optional true} :string]
+   [:data_layer       {:optional true} :string]
+   [:data_authority   {:optional true} :string]
+   [:data_source      {:optional true} :string]
+   [:transform_target {:optional true} :boolean]])
 
 (defn- inventory-tables
   "The Tables of Database `id` that the current user can read, each with the `:fields` the user can see."
@@ -544,7 +586,20 @@
   (let [tables           (cond->> (mi/readable (warehouses-rest.db/active-tables-for-database id))
                            (not include-hidden?) (remove :visibility_type)
                            true                  vec)
-        table-id->fields (group-by :table_id (warehouses-rest.db/active-top-level-fields-for-tables (mapv :id tables)))]
+        fields           (warehouses-rest.db/active-top-level-fields-for-tables (mapv :id tables))
+        id->table        (m/index-by :id tables)
+        ;; a foreign key to a field the user cannot see has no target here
+        id->target       (into {}
+                               (map (fn [{field-id :id, :keys [table_id], field-name :name}]
+                                      (let [table (id->table table_id)]
+                                        [field-id {:table_id table_id
+                                                   :schema   (:schema table)
+                                                   :table    (:name table)
+                                                   :field    field-name}])))
+                               fields)
+        table-id->fields (group-by :table_id
+                                   (for [field fields]
+                                     (m/assoc-some field :fk_target (id->target (:fk_target_field_id field)))))]
     (apply-sandbox-column-filter
      (for [table tables]
        (assoc table :fields (get table-id->fields (:id table) []))))))
@@ -559,17 +614,22 @@
   `include-hidden=true`.
 
   When the text is longer than `max-tokens`, column types are left out first (`signatures_folded`), then lines are cut
-  from the end (`truncated`)."
+  from the end (`truncated`).
+
+  With `include-structure=true` the response also has `structure`: the same schema groups and table families as data,
+  each family with a representative table, its columns and keys, and the row estimate. It is never cut."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ::lib.schema.id/database]]
-   {:keys [include-hidden max-tokens]}
+   {:keys [include-hidden include-structure max-tokens]}
    :- [:map {:closed true}
-       [:include-hidden {:default false} [:maybe ms/BooleanValue]]
-       [:max-tokens     {:default warehouses-rest.inventory/default-max-tokens} ms/PositiveInt]]]
+       [:include-hidden    {:default false} [:maybe ms/BooleanValue]]
+       [:include-structure {:default false} [:maybe ms/BooleanValue]]
+       [:max-tokens        {:default warehouses-rest.inventory/default-max-tokens} ms/PositiveInt]]]
   (let [db (warehouses/get-database id)]
     (warehouses-rest.inventory/inventory (:name db)
                                          (inventory-tables id (boolean include-hidden))
-                                         :max-tokens max-tokens)))
+                                         :max-tokens max-tokens
+                                         :structure? (boolean include-structure))))
 
 ;;; --------------------------------- GET /api/database/:id/autocomplete_suggestions ---------------------------------
 

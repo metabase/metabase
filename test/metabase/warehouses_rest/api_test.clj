@@ -1124,7 +1124,22 @@
       (is (re-find #"(?m)^  VENUES \(ID:BigInteger, NAME:Text, " (:inventory result))))
     (testing "max-tokens"
       (is (=? {:truncated true}
-              (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id)) :max-tokens 30))))))
+              (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id)) :max-tokens 30))))
+    (testing "include-structure=true"
+      (let [result   (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id))
+                                           :include-structure true)
+            families (mapcat :families (get-in result [:structure :schema_groups]))
+            orders   (m/find-first #(= "ORDERS" (:template %)) families)]
+        (is (= (:entries result) (count families)))
+        (is (=? {:tables  1
+                 :members [{:id (mt/id :orders), :schema "PUBLIC", :name "ORDERS"}]
+                 :copies  []}
+                orders))
+        (is (=? {:name "ID", :semantic_type "PK", :pk true}
+                (m/find-first #(= "ID" (:name %)) (:columns orders))))
+        (is (=? {:name      "USER_ID"
+                 :fk_target {:table_id (mt/id :people), :schema "PUBLIC", :table "PEOPLE", :field "ID"}}
+                (m/find-first #(= "USER_ID" (:name %)) (:columns orders))))))))
 
 (deftest fetch-database-inventory-permissions-test
   (testing "GET /api/database/:id/inventory"
