@@ -28,8 +28,8 @@
    (java.time Duration Instant)
    (java.util Date)
    (java.util.concurrent LinkedBlockingQueue TimeUnit)
-   (org.quartz CronTrigger InterruptableJob Job JobDetail JobExecutionContext Scheduler SchedulerException
-               Trigger TriggerKey)))
+   (org.quartz CronTrigger InterruptableJob Job JobDetail JobExecutionContext JobKey Scheduler
+               SchedulerException Trigger TriggerKey)))
 
 (set! *warn-on-reflection* true)
 
@@ -840,6 +840,12 @@
                                                    (messages)))}))))
         (finally
           (delete-test-rows!))))))
+
+(deftest delete-job-at-startup-survives-errors-from-reading-triggers-test
+  (testing "an exhausted stack or a class that cannot link, from reading a trigger, leaves the job and startup goes on"
+    (doseq [error [(StackOverflowError.) (NoClassDefFoundError. "x/MissingSuperclass")]]
+      (mt/with-dynamic-fn-redefs [qs/delete-job (fn [_scheduler _job-key] (throw error))]
+        (is (nil? (#'task.impl/delete-job-at-startup! (reify Scheduler) (JobKey. "metabase.task-test.job"))))))))
 
 (deftest init-scheduler-deletes-unreadable-jobs-before-checking-triggers-test
   (testing "init deletes unreadable jobs, and so their triggers, before it checks the remaining triggers"

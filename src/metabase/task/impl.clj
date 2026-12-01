@@ -150,7 +150,13 @@
   ;; makes the delete fail. [[check-triggers-at-startup!]] handles that trigger next.
   (try
     (qs/delete-job scheduler job-key)
+    ;; Quartz lets an Error from reading a trigger through, such as exhausted stack or a class that cannot link; those
+    ;; are the trigger's data, which the startup pass handles, so they do not stop startup either.
     (catch Exception e
+      (log/warnf e "Could not delete Quartz job %s at startup; leaving it" job-key))
+    (catch StackOverflowError e
+      (log/warnf e "Could not delete Quartz job %s at startup; leaving it" job-key))
+    (catch LinkageError e
       (log/warnf e "Could not delete Quartz job %s at startup; leaving it" job-key))))
 
 (defn- delete-unreadable-jobs!
