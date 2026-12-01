@@ -1837,3 +1837,16 @@
               (let [result (qp.pivot/run-pivot-query (qp.core/userland-query (assoc query :pivot-rows [] :pivot-cols [])))]
                 (is (= :completed (:status result)))
                 (is (not (some #{"pivot-grouping"} (map :name (mt/cols result)))))))))))))
+
+(deftest pivot-query-with-only-aggregations-keeps-pivot-grouping-column-test
+  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
+    (testing "multi-query pivot of aggregation-only query keeps pivot-grouping as its first column"
+      (qp.pivot.test-util/with-multi-query-pivot!
+        (let [mp     (mt/metadata-provider)
+              query  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/aggregate (lib/count))
+                         (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :orders :total)))))
+              result (qp.pivot/run-pivot-query (qp.core/userland-query (assoc query :pivot-rows [] :pivot-cols [])))]
+          (is (= :completed (:status result)))
+          (is (= ["pivot-grouping" "count" "sum"] (map :name (mt/cols result))))
+          (is (= [0] (map first (mt/rows result)))))))))
