@@ -8,7 +8,8 @@
   - Guard A (pre-rewrite): every table the query under test reads must have a declared input, and every declared
     input must be read, and no two inputs may be ones a reference cannot tell apart. A read with no input would leave
     that table reading the real table, since the swap leaves a reference it has no replacement for — a false green
-    that reads production data into a passing test.
+    that reads production data into a passing test. Every table an expectation's SQL reads must likewise be an input's
+    table or the output, matched by the same rule ([[table-match?]]).
   - Guard B (post-rewrite): every table the rewritten queries read must be one of the run's temp tables. A leftover
     real table means the swap missed a reference (e.g. a reference shape the parser could not match), and running it
     would hit the real table or error at execution. This covers the query under test and every expectation that
@@ -28,7 +29,8 @@
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -140,6 +142,21 @@
     nil          (tru "the query under test")
     :expectation (tru "expectation {0}" (pr-str x))))
 
+(mu/defn- unremapped-reference :- (ms/InstanceOfClass clojure.lang.ExceptionInfo)
+  "The `::data-testing.errors/unremapped-reference` refusal of the SQL of `source`, which reads `references`, labels
+  of tables that the test does not stand in for."
+  [source     :- ::sql-source
+   references :- [:sequential :string]]
+  (data-testing.errors/ex
+   ::data-testing.errors/unremapped-reference
+   (if source
+     (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the output of the query under test and its declared inputs."
+          (sql-source-label source) (str/join ", " references))
+     (tru "The test could not fully remap the query under test to test tables; these reference(s) remain: {0}. The test replaces a table only where the query names it plainly in FROM or a JOIN. Alias each such table and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
+          (str/join ", " references)))
+   (cond-> {:references (vec references)}
+     source (assoc :expectation (second source)))))
+
 (mu/defn- check-rewrite
   "Throw unless every table that `rewritten` reads is one of `temp-tables`. `rewritten` is the rewritten SQL of
   `source`: nil for the query under test, or an expectation."
@@ -151,28 +168,40 @@
                              (data-testing.compile/referenced-tables driver rewritten)
                              temp-tables
                              (data-testing.compile/dangling-qualifiers driver rewritten)))]
-    (throw (data-testing.errors/ex
-            ::data-testing.errors/unremapped-reference
-            (if source
-              (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the output of the query under test and its declared inputs."
-                   (sql-source-label source) (str/join ", " surviving))
-              (tru "The test could not fully remap the query under test to test tables; these reference(s) remain: {0}. The test replaces a table only where the query names it plainly in FROM or a JOIN. Alias each such table and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
-                   (str/join ", " surviving)))
-            (cond-> {:references (vec surviving)}
-              source (assoc :expectation (second source)))))))
+    (throw (unremapped-reference source (vec surviving)))))
+
+(mu/defn- check-expectation-tables
+  "Throw unless every table that `sql`, the SQL of the expectation named `expectation-name`, reads is one that a key
+  of `replacements` names, as [[table-match?]] matches a reference with a declared table. A key without a schema
+  names a table that only a reference without a schema reads."
+  [driver           :- :keyword
+   expectation-name :- :string
+   sql              :- :string
+   replacements     :- ::data-testing.compile/table-replacements
+   default-schema   :- [:maybe :string]]
+  (let [replaced (map (fn [{:keys [schema table]}] {:schema schema :name table}) (keys replacements))]
+    (when-let [others (seq (remove (fn [ref] (some #(table-match? ref % default-schema) replaced))
+                                   (data-testing.compile/referenced-tables driver sql)))]
+      (throw (unremapped-reference [:expectation expectation-name] (vec (sort (map table-label others))))))))
 
 (mu/defn- check-expectation-sql :- :string
   "The SQL the run executes for the expectation named `expectation-name`, whose SQL is `sql`: `sql` reading the temp
-  tables of `replacements` and `output-token`, otherwise as written. Throws unless it reads only `temp-tables`. Its
-  SQL is the author's, so SQL the parser cannot read is a refusal naming the expectation rather than the parser's own
-  escape."
+  tables of `replacements` and `output-token`, otherwise as written. Throws unless every table `sql` reads is one
+  that `replacements` names, a reference without a schema reading the table of that name in `default-schema`, and
+  unless the SQL the run executes reads only `temp-tables`. Its SQL is the author's, so SQL the parser cannot read is
+  a refusal naming the expectation rather than the parser's own escape."
   [driver           :- :keyword
    expectation-name :- :string
    sql              :- :string
    replacements     :- ::data-testing.compile/table-replacements
    output-token     :- [:maybe ::data-testing.compile/output-token]
-   temp-tables      :- [:set :string]]
+   temp-tables      :- [:set :string]
+   default-schema   :- [:maybe :string]]
   (try
+    (check-expectation-tables driver expectation-name
+                              (cond-> sql
+                                output-token (data-testing.compile/replace-output-token output-token))
+                              replacements default-schema)
     (let [query (data-testing.compile/replace-tables driver sql replacements output-token
                                                      (sql-source-label [:expectation expectation-name]))]
       (check-rewrite driver query temp-tables [:expectation expectation-name])
@@ -329,7 +358,7 @@
                                            (when output-token
                                              (check-placeholders name sql output-token))
                                            [name (check-expectation-sql driver name sql replacements output-token
-                                                                        temp-tables)])))
+                                                                        temp-tables default-schema)])))
                                  expectations)]
     (when (empty? expectations)
       (throw (data-testing.errors/ex
