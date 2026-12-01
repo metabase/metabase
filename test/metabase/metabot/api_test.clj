@@ -1145,6 +1145,25 @@
             (is (= (streamed-message-id third-response)
                    (metabot.persistence/leaf-external-id conversation-id)))))))))
 
+(deftest agent-streaming-keeps-in-flight-turn-test
+  (testing "resubmit whose parent points before still-streaming turn is rejected"
+    (with-mock-streaming-provider!
+      (fn []
+        (let [conversation-id (str (random-uuid))
+              first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                    (agent-request conversation-id "first"))
+              parent-1        (streamed-message-id first-response)]
+          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                (agent-request conversation-id "second (in flight)"
+                                               :parent_message_id parent-1))
+          (t2/update! :model/MetabotMessage
+                      :id (:id (last (filter #(= :assistant (:role %)) (conversation-rows conversation-id))))
+                      {:finished nil})
+          (mt/user-http-request :rasta :post 409 "metabot/agent-streaming"
+                                (agent-request conversation-id "third"
+                                               :parent_message_id parent-1))
+          (is (empty? (filter :deleted_at (conversation-rows conversation-id)))))))))
+
 (deftest agent-streaming-retry-test
   (testing "retry_message_id regenerates the response without inserting a new user row"
     (with-mock-streaming-provider!
