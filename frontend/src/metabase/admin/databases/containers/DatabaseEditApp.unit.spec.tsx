@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
@@ -325,6 +326,32 @@ describe("DatabaseEditApp", () => {
     });
 
     expect(await screen.findByLabelText("Data actions")).toBeChecked();
+  });
+
+  it("keeps removal modal open with server error when database removal fails (metabase#69309)", async () => {
+    const database = createMockDatabase({ name: "Test Database" });
+    setup({ database });
+    fetchMock.delete(`path:/api/database/${database.id}`, {
+      status: 400,
+      body: { message: "Cannot remove this database" },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove this database" }),
+    );
+    const modal = await screen.findByRole("dialog");
+    await userEvent.type(
+      within(modal).getByPlaceholderText("Are you completely sure?"),
+      database.name,
+    );
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(
+      await within(modal).findByText("Cannot remove this database"),
+    ).toBeInTheDocument();
+    expect(modal).toBeInTheDocument();
   });
 
   it("shows an error instead of the database sections when the database does not exist (metabase#11037)", async () => {
