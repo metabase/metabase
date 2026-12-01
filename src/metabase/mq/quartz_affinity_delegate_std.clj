@@ -5,8 +5,9 @@
   [[metabase.mq.quartz-affinity]] for why.
 
   This is `gen-class`, so it is AOT-compiled in the uberjar and runtime-compiled in dev by
-  [[metabase.mq.quartz-affinity/install-delegate!]]. Keep this namespace tiny — all logic lives in
-  [[metabase.mq.quartz-affinity]] — and keep it in sync with [[metabase.mq.quartz-affinity-delegate-postgres]].
+  [[metabase.mq.quartz-affinity/install-delegate!]]. Keep this namespace tiny: the acquire logic lives in
+  [[metabase.mq.quartz-affinity]] and the BLOB read in [[metabase.task.secure-delegate.core]]. Keep it in sync with
+  [[metabase.mq.quartz-affinity-delegate-postgres]].
   The two differ in their base class and in the BLOB reader each calls, which matches how its base class reads."
   (:gen-class :extends org.quartz.impl.jdbcjobstore.StdJDBCDelegate
               :name metabase.mq.QueueAffinityStdDelegate

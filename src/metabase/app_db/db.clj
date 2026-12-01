@@ -784,7 +784,8 @@
   "A reducible of the `ERROR`, `WAITING` and `BLOCKED` triggers of Quartz scheduler `sched-name`, in every group, each
   a map of `:trigger_name`, `:trigger_group`, `:trigger_state`, `:job_name` and `:job_data`, the stored job data as a
   byte array or nil.
-  It streams the rows, so a reduction holds one row's job data at a time."
+  It streams the rows with a fetch size of 500, so the driver holds up to 500 rows' job data at a time on Postgres.
+  MySQL without `useCursorFetch` reads the whole result first."
   [sched-name :- :string]
   ;; The bytes are read inside the reduction, while the result set that holds a `Blob` is still open.
   (eduction (map (fn [row]
