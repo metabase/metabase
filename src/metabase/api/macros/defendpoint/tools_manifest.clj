@@ -261,6 +261,7 @@
   The server still accepts an explicit `null`, and fields nested in an argument keep theirs."
   [{:keys [properties required] :as schema}]
   ;; Copilot Studio asks the user for every required argument it can't fill, and truncates a schema at a type array.
+  ;; Unions and nested nullable fields still produce type arrays, so some tools can still be cut short there.
   (m/assoc-some schema :properties (standard-properties properties required)))
 
 (defn- nullable-malli?

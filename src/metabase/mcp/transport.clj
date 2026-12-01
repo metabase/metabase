@@ -82,7 +82,9 @@
 (def ^:private standard-input-schema-client-names
   "Words, or runs of words, in a lowercased `clientInfo.name` that mark a client known to read the standard MCP input
   schemas."
-  ["claude" "codex" "cursor" "visual studio code" "vs code" "vscode" "zed"])
+  ;; VS Code's Copilot is left out: it coerces a `null` argument to `false`, `0` or `""` before sending the call, while
+  ;; the strict schemas type that argument with `null`, which it leaves alone.
+  ["claude" "codex" "cursor" "zed"])
 
 (defn- standard-input-schema-client?
   "True when `client-name`, from the `initialize` handshake, names a client known to read the standard input schemas.

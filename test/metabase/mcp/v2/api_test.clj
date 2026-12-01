@@ -642,13 +642,15 @@
    v2.tu/all-scopes
    (fn [auth]
      (testing "clients known to read standard schemas are sent only the required arguments"
-       (doseq [client-name ["mcs" "claude-code" "codex-mcp-client" "Visual Studio Code" "VS Code" "Zed"]]
+       (doseq [client-name ["mcs" "claude-code" "codex-mcp-client" "Zed"]]
          (testing client-name
            (is (=? {:required   ["id"]
                     :properties {:row_limit {:type "integer"}}}
                    (listed-input-schema auth client-name "run_saved_question"))))))
      (testing "every other client is sent the strict schemas"
-       (doseq [client-name ["openai-mcp" "ChatGPT" "mcp" "some-new-client" "standardized-client" "mcs-proxy"]]
+       ;; VS Code among them, since its Copilot coerces a `null` argument that a standard schema types without `null`
+       (doseq [client-name ["openai-mcp" "ChatGPT" "mcp" "some-new-client" "standardized-client" "mcs-proxy"
+                            "Visual Studio Code"]]
          (testing client-name
            (is (=? {:required   ["id" "parameters" "row_limit"]
                     :properties {:row_limit {:type ["integer" "null"]}}}
