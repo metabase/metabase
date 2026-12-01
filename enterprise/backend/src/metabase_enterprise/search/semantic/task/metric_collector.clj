@@ -85,7 +85,8 @@
 (task/defjob SemanticMetricCollector
   "Collect expensive semantic search metrics"
   {:saved-class "metabase_enterprise.semantic_search.task.metric_collector.SemanticMetricCollector"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (collect-metrics!))
 

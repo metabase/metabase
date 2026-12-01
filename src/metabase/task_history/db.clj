@@ -133,9 +133,10 @@
                                      (when started-at-end [:< :started_at started-at-end])])}))
 
 (mu/defn nth-newest-task-history-ended-at
-  "The `ended_at` of the TaskHistory row `offset` rows from the most recently ended, or nil."
+  "The `ended_at` of the ended TaskHistory row `offset` rows from the most recently ended, or nil."
   [offset :- ms/IntGreaterThanOrEqualToZero]
-  (t2/select-one-fn :ended_at :model/TaskHistory {:limit    1
+  (t2/select-one-fn :ended_at :model/TaskHistory {:where    [:not= :ended_at nil]
+                                                  :limit    1
                                                   :offset   offset
                                                   :order-by [[:ended_at :desc]]}))
 

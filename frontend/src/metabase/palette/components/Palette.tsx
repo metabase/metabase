@@ -1,5 +1,5 @@
 import { KBarPortal, VisualState, useKBar } from "kbar";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { useOnClickOutside } from "metabase/common/hooks/use-on-click-outside";
@@ -18,6 +18,7 @@ import {
   Tooltip,
   rem,
 } from "metabase/ui";
+import { useBlockShortcuts } from "metabase/ui/hooks/use-block-shortcuts";
 import { type SearchQuery, parseSearchQuery } from "metabase/utils/browser";
 import { isWithinIframe } from "metabase/utils/iframe";
 
@@ -46,11 +47,8 @@ export const Palette = () => {
 
   useCommandPaletteBasicActions({ location, params, isLoggedIn });
 
-  const { query } = useKBar();
   const disabled = isWithinIframe() || !isLoggedIn || isDisabledForPath;
-  useEffect(() => {
-    query.disable(disabled);
-  }, [disabled, query]);
+  useBlockShortcuts(disabled);
 
   return (
     <KBarPortal>
