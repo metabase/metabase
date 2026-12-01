@@ -437,6 +437,8 @@ describe("RunListPage filtering and sorting", () => {
 
     await expectLastRunsQuery({ "transform-ids": [String(SQL_TRANSFORM.id)] });
     await expectRunNames(["SQL transform"]);
+    expect(within(getRunTable()).getByText("Failed")).toBeInTheDocument();
+    expect(within(getRunTable()).getByText("Manual")).toBeInTheDocument();
     expect(
       within(getFilterWidget("Transform")).getByText("SQL transform"),
     ).toBeInTheDocument();

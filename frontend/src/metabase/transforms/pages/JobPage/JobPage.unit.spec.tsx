@@ -393,6 +393,17 @@ describe("JobPage editing", () => {
     ).toHaveLength(1);
   });
 
+  it("goes back to the job list from the Jobs breadcrumb", async () => {
+    const { router } = setupWithJobsServer({ job });
+
+    const header = await screen.findByTestId("jobs-header");
+    await userEvent.click(within(header).getByRole("link", { name: "Jobs" }));
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(Urls.transformJobList()),
+    );
+  });
+
   it("disables and re-enables the job from the job options menu", async () => {
     setupWithJobsServer({ job: { ...job, active: true } });
 

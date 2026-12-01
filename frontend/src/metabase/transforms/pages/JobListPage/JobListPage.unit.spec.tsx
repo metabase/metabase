@@ -278,6 +278,13 @@ function setupJobsServer(initialJobs: TransformJob[]) {
       jobs = jobs.map((job) => (job.id === updatedJob.id ? updatedJob : job));
       return updatedJob;
     });
+    setupDeleteTransformJobEndpoint(initialJob.id, () => {
+      if (findJob(initialJob.id) == null) {
+        return 404;
+      }
+      jobs = jobs.filter((job) => job.id !== initialJob.id);
+      return 204;
+    });
   });
 }
 
@@ -391,6 +398,22 @@ describe("JobListPage active flag", () => {
     await waitFor(() =>
       expect(router?.location.pathname).toBe(Urls.transformJob(jobB.id)),
     );
+  });
+
+  it("removes a deleted job from the list", async () => {
+    setupWithJobsServer([jobA, jobB]);
+
+    await clickRowMenuItem(jobB.id, "Delete");
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Delete job",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByText("Job B")).not.toBeInTheDocument(),
+    );
+    expect(await findRow(jobA.id)).toBeInTheDocument();
   });
 
   it("opens the new job page from the New link", async () => {
