@@ -19,8 +19,10 @@
    [metabase.permissions.models.collection-permission-graph-revision :as c-perm-revision]
    [metabase.permissions.models.collection.graph :as graph]
    [metabase.permissions.models.collection.graph-test :as graph.test]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.test-util :as revisions.tu]
@@ -1851,7 +1853,7 @@
     (doseq [app-db [:mysql :h2 :postgres]]
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.name :asc]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:official-collections-first? true} app-db))))))
 
@@ -1859,9 +1861,9 @@
   (testing "Sorting by last-edited-at"
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
-            [:%isnull.last_edit_timestamp]
+            [[:isnull :last_edit_timestamp]]
             [:last_edit_timestamp :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-at
                                                    :sort-direction :asc
@@ -1873,7 +1875,7 @@
             [:type :asc-nulls-first]
             [:last_edit_timestamp :nulls-last]
             [:last_edit_timestamp :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-at
                                                    :sort-direction :asc
@@ -1887,7 +1889,7 @@
             [:last_edit_last_name :asc]
             [:last_edit_first_name :nulls-last]
             [:last_edit_first_name :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-by
                                                    :sort-direction :asc
@@ -1897,11 +1899,11 @@
   (testing "Sorting by last-edited-by"
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
-            [:%isnull.last_edit_last_name]
+            [[:isnull :last_edit_last_name]]
             [:last_edit_last_name :asc]
-            [:%isnull.last_edit_first_name]
+            [[:isnull :last_edit_first_name]]
             [:last_edit_first_name :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-by
                                                    :sort-direction :asc
@@ -1912,7 +1914,7 @@
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
             [:model_ranking :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :model
                                                    :sort-direction :asc
@@ -1923,7 +1925,7 @@
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
             [:model_ranking :desc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :model
                                                    :sort-direction :desc
@@ -1934,8 +1936,8 @@
     (testing "ascending"
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.description :asc-nulls-last]
-              [:%lower.name :asc]
+              [[:lower :description] :asc-nulls-last]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:sort-column :description
                                                      :sort-direction :asc
@@ -1943,8 +1945,8 @@
     (testing "descending"
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.description :desc-nulls-last]
-              [:%lower.name :asc]
+              [[:lower :description] :desc-nulls-last]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:sort-column :description
                                                      :sort-direction :desc
@@ -4454,3 +4456,29 @@
           (is (some? item))
           (is (= (mt/user->id :rasta)
                  (-> item :last-edit-info :id))))))))
+
+(deftest create-collection-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-model-cleanup [:model/Collection]
+        (testing "collection created in worktree gets no permissions"
+          (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection"
+                                                          (worktree.tu/worktree-request-options worktree-id)
+                                                          {:name "Worktree collection"})]
+            (is (not (t2/exists? :model/Permissions :collection_id collection-id)))))
+        (testing "collection created in main app gets permissions of its parent"
+          (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" {:name "Main collection"})]
+            (is (t2/exists? :model/Permissions :collection_id collection-id))))))))
+
+(deftest collection-graph-refuses-worktree-collection-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [opts (worktree.tu/worktree-request-options worktree-id)
+            {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
+            group-id            (u/the-id (perms-group/all-users))]
+        (testing "permissions on worktree collection are refused"
+          (let [graph (mt/user-http-request :crowberto :get 200 "collection/graph" opts)]
+            (is (= "Permissions can only be granted on a Collection of the default worktree."
+                   (mt/user-http-request :crowberto :put 400 "collection/graph" opts
+                                         (assoc graph :groups {group-id {collection-id "read"}})))))
+          (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))
