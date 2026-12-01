@@ -26,6 +26,7 @@
    [clojure.string :as str]
    [malli.error :as me]
    [metabase.config.core :as config]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]))
 
@@ -97,9 +98,9 @@
   :metabase.util.malli/value)
 
 (mr/def ::error-class
-  "The class of a failed tool call, as the name of its `metabase.metabot.tools.runtime` keyword. `:errorClass` and
+  "The class of a failed tool call, as the name of its `metabase.metabot.tools.error` keyword. `:errorClass` and
   `:errorCode` on an `output-error` part are Metabase keys, not AI SDK ones: history replays them to the agent."
-  [:enum "validation" "recoverable" "unrecoverable"])
+  (into [:enum] (map name) tools.error/error-classes))
 
 (mr/def ::error-code
   "The code of a failed tool call, as the qualified name of its keyword.

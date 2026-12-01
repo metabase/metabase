@@ -2,12 +2,17 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
+   [malli.core :as mc]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.persistence :as metabot-persistence]
    [metabase.metabot.schema :as metabot.schema]
+   [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.self.core :as self.core]
+   [metabase.metabot.tools.error :as tools.error]
+   [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.used-tables :as used-tables]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -1845,6 +1850,24 @@
                        (comp (filter #(= :tool (:role %)))
                              (map (juxt :tool_call_id :error)))
                        (metabot-persistence/history (metabot-persistence/live-messages conversation-id))))))))))
+
+(deftest ^:parallel every-tool-error-class-is-stored-and-replayed-test
+  (testing "each class of a ToolError is stored, replayed, and accepted by every schema on the way"
+    (doseq [class (map first (mc/children (mr/resolve-schema ::tools.error/tool-error)))]
+      (testing class
+        (let [error        {:class class :code :some-code}
+              outcome      {:output "failed" :error error}
+              stored       (#'metabot-persistence/storable-error error)
+              part         (merge {:type "tool-search" :toolCallId "c1" :state "output-error" :input {}
+                                   :errorText "failed"}
+                                  stored)
+              tool-message (second (metabot-persistence/tool-part->llm-messages part))]
+          (is (= {:errorClass (name class) :errorCode "some-code"} stored))
+          (is (nil? (mr/explain ::schema.v2/ui-message-part part)))
+          (is (= error (:error tool-message)))
+          (is (nil? (mr/explain ::agent/tool-message tool-message)))
+          (is (nil? (mr/explain ::tools.runtime/outcome outcome)))
+          (is (nil? (mr/explain @#'self.core/ToolResult outcome))))))))
 
 (deftest ^:parallel history-replays-invalid-stored-failure-as-the-fixed-failure-test
   (testing "a stored failure without a valid class and code replays no :error, so the agent uses its fixed one"

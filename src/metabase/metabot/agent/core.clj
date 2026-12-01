@@ -27,6 +27,7 @@
    [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tools :as tools]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared :as shared]
    [metabase.util :as u]
@@ -153,7 +154,7 @@
    [:content :string]
    [:is_error {:optional true} :boolean]
    [:error {:optional true} [:map {:closed true}
-                             [:class [:enum :validation :recoverable :unrecoverable]]
+                             [:class ::tools.error/error-class]
                              [:code :keyword]]]])
 
 (mr/def ::message

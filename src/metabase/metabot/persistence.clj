@@ -16,6 +16,7 @@
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.used-tables :as used-tables]
    [metabase.util :as u]
@@ -66,8 +67,8 @@
     result))
 
 (def ^:private error-classes
-  "The classes of a failed tool call, as `metabase.metabot.tools.runtime` writes them."
-  #{:validation :recoverable :unrecoverable})
+  "`metabase.metabot.tools.error/error-classes`, as a set."
+  (set tools.error/error-classes))
 
 (defn- storable-error
   "The `:errorClass` and `:errorCode` strings that a stored `output-error` part keeps for the tool `error`.
