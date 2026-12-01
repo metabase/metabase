@@ -836,7 +836,7 @@ describe("ExplainAccess", () => {
       status: "Create queries",
       button: "Orders: Query builder only",
       results: [
-        "Sandy Sales has Create queries set to Query builder only on Orders.",
+        "Sandy Sales can explore Orders with the query builder, but not with native queries, from Sales.",
         "Sandy Sales has Create queries set to Query builder only in every group they're in.",
       ],
     },
