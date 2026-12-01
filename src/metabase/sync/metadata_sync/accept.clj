@@ -223,15 +223,21 @@
 
 (defn- with-legacy-visibility
   "The Table entry `entry` with an older sender's `visibility_type` read as `data_layer`.
-  A non-nil one hides the Table, and a user-set one makes `data_layer` user-set, internal when the entry has none."
+  A non-nil one hides the Table, and a user-set one makes `data_layer` user-set, internal when the entry has none.
+  A user-set `data_layer` the entry has no value for, a NULL an older sender stored, is no longer user-set."
   [{:keys [visibility_type user_set] :as entry}]
-  (cond-> (dissoc entry :visibility_type)
-    (some? visibility_type)
-    (assoc :data_layer "hidden")
+  (let [mapped (cond-> (dissoc entry :visibility_type)
+                 (some? visibility_type)
+                 (assoc :data_layer "hidden")
 
-    (some #{"visibility_type"} user_set)
-    (-> (update :data_layer #(or % "internal"))
-        (assoc :user_set (into [] (comp (replace {"visibility_type" "data_layer"}) (distinct)) user_set)))))
+                 (some #{"visibility_type"} user_set)
+                 (-> (update :data_layer #(or % "internal"))
+                     (assoc :user_set (into []
+                                            (comp (replace {"visibility_type" "data_layer"}) (distinct))
+                                            user_set))))]
+    (cond-> mapped
+      (and (nil? (:data_layer mapped)) (some #{"data_layer"} (:user_set mapped)))
+      (update :user_set #(into [] (remove #{"data_layer"}) %)))))
 
 (defn- accepted-table
   "`[entry dropped]` for the Table entry `entry` as this Metabase takes it for the Database with `database-id`, with

@@ -803,10 +803,13 @@
       (testing "export with null visibility_type keeps its data_layer"
         (serialization/load :model/Table [(assoc (export-of visible-id) :visibility_type nil)])
         (is (= :internal (layer visible-id))))
-      (testing "export from before data_layer loads a visible table as internal"
+      (testing "export from before data_layer keeps the data_layer of a visible table"
         (t2/update! :model/Table :id visible-id {:data_layer :final})
         (serialization/load :model/Table [(dissoc (export-of visible-id) :data_layer)])
-        (is (= :internal (layer visible-id)))))))
+        (is (= :final (layer visible-id))))
+      (testing "export from before data_layer creates a visible table as internal"
+        (serialization/load :model/Table [(-> (export-of visible-id) (dissoc :data_layer) (assoc :name "new_t"))])
+        (is (= :internal (t2/select-one-fn :data_layer :model/Table :db_id db-id :name "new_t")))))))
 
 (deftest retired-authoritative-data-authority-serdes-import-test
   (testing "Importing the retired authoritative data_authority maps it as the app DB migration does (BOT-2735)"

@@ -662,13 +662,19 @@
 ;; An older export says that a cruft Table is hidden only through its `visibility_type`.
 (defn- loaded-entities
   "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
-  `visibility_type`.
-  The others that an export from before `data_layer` leaves without one load as internal."
+  `visibility_type`."
   [entities]
-  (mapv (fn [{:keys [visibility_type data_layer] :as entity}]
-          (assoc (dissoc entity :visibility_type)
-                 :data_layer (if (some? visibility_type) "hidden" (or data_layer "internal"))))
+  (mapv (fn [{:keys [visibility_type] :as entity}]
+          (cond-> (dissoc entity :visibility_type)
+            (some? visibility_type) (assoc :data_layer "hidden")))
         entities))
+
+(defn- imported-updates
+  "The Table `rows` an import updates, without the nil `data_layer` of an entity from an export from before
+  `data_layer`, so that the Table keeps its own."
+  [rows]
+  ;; An insert leaves the nil out too, and the column's default applies.
+  (mapv #(cond-> % (and (contains? % :data_layer) (nil? (:data_layer %))) (dissoc :data_layer)) rows))
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
@@ -689,7 +695,7 @@
    :storage-paths       storage-paths
    :loaded-entities     loaded-entities
    :insert!             create-tables!
-   :update!             #(do (update-tables! %) %)
+   :update!             #(do (update-tables! (imported-updates %)) %)
    :delete!             delete-tables!
    :rows-by-refs        serialization/table-rows-by-refs})
 
