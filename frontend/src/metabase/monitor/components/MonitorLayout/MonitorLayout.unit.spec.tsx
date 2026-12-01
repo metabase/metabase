@@ -14,7 +14,7 @@ import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { EnterpriseSettings } from "metabase-types/api";
+import type { EnterpriseSettings, User } from "metabase-types/api";
 import {
   createMockSettings,
   createMockTokenFeatures,
@@ -33,12 +33,12 @@ const { trackMonitorSectionClicked } = jest.requireMock(
 );
 
 interface SetupOpts {
+  currentUser?: User;
   settings?: EnterpriseSettings;
   isNavbarOpened?: boolean;
   withDataAppsPlugin?: boolean;
   withRemoteSyncPlugin?: boolean;
   initialRoute?: string;
-  user?: ReturnType<typeof createMockUser>;
   children?: ReactNode;
 }
 
@@ -80,16 +80,16 @@ function TestSidebarToggle({ onRender }: { onRender: () => void }) {
 }
 
 const setup = ({
+  currentUser = createMockUser({ is_superuser: true }),
   settings = createMockSettings(),
   isNavbarOpened = true,
   withDataAppsPlugin = false,
   withRemoteSyncPlugin = false,
   initialRoute = "/monitor",
-  user = createMockUser({ is_superuser: true }),
   children = <div data-testid="content">{"Content"}</div>,
 }: SetupOpts = {}) => {
   const state = createMockState({
-    currentUser: user,
+    currentUser,
     settings: mockSettings(settings),
   });
   if (withDataAppsPlugin) {
@@ -317,15 +317,15 @@ describe("MonitorLayout", () => {
 
   it("hides the migrated Tools tabs for an analyst without the monitoring permission", async () => {
     setup({
+      currentUser: createMockUser({
+        is_superuser: false,
+        is_data_analyst: true,
+        permissions: { can_access_monitoring: false },
+      }),
       settings: createMockSettings({
         "token-features": createMockTokenFeatures({
           advanced_permissions: true,
         }),
-      }),
-      user: createMockUser({
-        is_superuser: false,
-        is_data_analyst: true,
-        permissions: { can_access_monitoring: false },
       }),
     });
 
@@ -354,7 +354,7 @@ describe("MonitorLayout", () => {
 
   it("hides Dependency diagnostics for a monitoring-only user, and hides Alerts management and API key usage (admin-only)", async () => {
     setup({
-      user: createMockUser({
+      currentUser: createMockUser({
         is_superuser: false,
         is_data_analyst: false,
         permissions: { can_access_monitoring: true },
@@ -385,15 +385,15 @@ describe("MonitorLayout", () => {
 
   it("hides Alerts management for an analyst even with the monitoring permission", async () => {
     setup({
+      currentUser: createMockUser({
+        is_superuser: false,
+        is_data_analyst: true,
+        permissions: { can_access_monitoring: true },
+      }),
       settings: createMockSettings({
         "token-features": createMockTokenFeatures({
           advanced_permissions: true,
         }),
-      }),
-      user: createMockUser({
-        is_superuser: false,
-        is_data_analyst: true,
-        permissions: { can_access_monitoring: true },
       }),
     });
 
@@ -482,19 +482,22 @@ describe("MonitorLayout", () => {
   it.each([
     {
       description: "an analyst",
-      user: createMockUser({ is_superuser: false, is_data_analyst: true }),
+      currentUser: createMockUser({
+        is_superuser: false,
+        is_data_analyst: true,
+      }),
     },
     {
       description: "a non-admin with the monitoring permission",
-      user: createMockUser({
+      currentUser: createMockUser({
         is_superuser: false,
         permissions: { can_access_monitoring: true },
       }),
     },
   ])(
     "hides Session management (admin-only) for $description",
-    async ({ user }) => {
-      setup({ user });
+    async ({ currentUser }) => {
+      setup({ currentUser });
 
       await waitFor(() => {
         expect(screen.getByTestId("monitor-nav")).toBeInTheDocument();
@@ -901,16 +904,16 @@ describe("MonitorLayout", () => {
 
   it("hides the AI Auditing group for a non-admin user", async () => {
     setup({
+      currentUser: createMockUser({
+        is_superuser: false,
+        is_data_analyst: true,
+        permissions: { can_access_monitoring: true },
+      }),
       settings: createMockSettings({
         "token-features": createMockTokenFeatures({
           audit_app: true,
           ai_controls: true,
         }),
-      }),
-      user: createMockUser({
-        is_superuser: false,
-        is_data_analyst: true,
-        permissions: { can_access_monitoring: true },
       }),
     });
 
