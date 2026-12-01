@@ -13,7 +13,7 @@
 
 (set! *warn-on-reflection* true)
 
-(defmacro ^:private with-sync-settings-restored
+(defmacro ^:private with-sync-settings-restored!
   "Run `body`, restoring the settings that `sync-and-evaluate!` writes afterwards."
   [& body]
   `(mt/with-temporary-setting-values [~'security-center-last-synced-at         nil
@@ -33,7 +33,7 @@
   (testing "runs fetch then evaluate"
     (let [called (atom [])]
       (mt/with-premium-features #{:admin-security-center}
-        (with-sync-settings-restored
+        (with-sync-settings-restored!
           (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
                                       fetch/sync-advisories!                    #(swap! called conj :fetch)
                                       matching/evaluate-all-advisories!         #(swap! called conj :evaluate)]
@@ -42,7 +42,7 @@
   (testing "evaluate still runs when fetch throws"
     (let [called (atom [])]
       (mt/with-premium-features #{:admin-security-center}
-        (with-sync-settings-restored
+        (with-sync-settings-restored!
           (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
                                       fetch/sync-advisories!                    #(throw (Exception. "fetch failed"))
                                       matching/evaluate-all-advisories!         #(swap! called conj :evaluate)]
@@ -51,7 +51,7 @@
 
 (deftest sync-and-evaluate-last-sync-attempt-test
   (mt/with-premium-features #{:admin-security-center}
-    (with-sync-settings-restored
+    (with-sync-settings-restored!
       (testing "failed fetch bumps last-sync-attempted-at and records the error"
         (let [previous #t "2026-01-01T00:00:00Z"]
           (mt/with-temporary-setting-values [security-center-last-synced-at         previous
@@ -82,7 +82,7 @@
     (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
       (mt/with-premium-features #{:admin-security-center}
         (mt/test-helpers-set-global-values!
-          (with-sync-settings-restored
+          (with-sync-settings-restored!
             (mt/with-temp [:model/SecurityAdvisory advisory
                            {:advisory_id       "SC-E2E-001"
                             :severity          "critical"
@@ -146,7 +146,7 @@
 
 (deftest sync-and-evaluate-records-evaluated-version-test
   (mt/with-premium-features #{:admin-security-center}
-    (with-sync-settings-restored
+    (with-sync-settings-restored!
       (mt/with-temporary-setting-values [security-center-last-evaluated-version "v1.64.3"]
         (testing "records the running version"
           (sync-and-evaluate-on! "v1.64.4")
