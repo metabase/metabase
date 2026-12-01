@@ -182,14 +182,10 @@
   "Calls Slack API `users.list` endpoint and returns the list of available users with their @ prefix. Note the call
   to [[paged-list-request]] will only fetch the first [[max-list-results]] items."
   [& {:as query-parameters}]
-  (->> (paged-list-request "users.list"
-                           ;; response -> user names
-                           #(->> % :members (map user-transform))
-                           query-parameters)
-       ;; remove deleted users and bots. At the time of this writing there's no way to do this in the Slack API
-       ;; itself so we need to do it after the fact.
-       (remove :deleted)
-       (remove :is_bot)))
+  (paged-list-request "users.list"
+                      ;; the Slack API can't filter out deleted users and bots, so drop them before user-transform
+                      #(->> % :members (remove :deleted) (remove :is_bot) (map user-transform))
+                      query-parameters))
 
 (defonce ^:private refresh-lock (Object.))
 
