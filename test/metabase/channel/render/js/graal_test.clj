@@ -124,6 +124,21 @@
      (testing "a syntax error is a failure too"
        (is (= :guest-threw (guard-failure #(#'graal/eval-untrusted! context "function (" "bad.js"))))))))
 
+(deftest guard-removes-finalization-registry-test
+  (testing "a plugin can't register a FinalizationRegistry callback, whose throw would reach the host after the guard
+            returns"
+    (do-with-untrusted-context!
+     (fn [^Context context]
+       (is (= :guest-threw
+              (bounded "finalizer"
+                       #(#'graal/eval-untrusted!
+                         context
+                         (str "const fr = new FinalizationRegistry(() => { throw new Error('e'.repeat(17 * 1024 * 1024)) });"
+                              "for (let i = 0; i < 100000; i++) fr.register({a: new Array(100)}, i);")
+                         "finreg.js"))))
+       (testing "WeakRef, which has no callback and the bundle uses, stays"
+         (is (= "function" (.asString (.eval context "js" "typeof WeakRef")))))))))
+
 (deftest guard-survives-plugin-tampering-test
   (testing "a plugin that replaces built-ins, throws from a getter, or attacks the guard global still can't get an
             unbounded string past the guard"

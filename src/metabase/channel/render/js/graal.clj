@@ -91,8 +91,13 @@
   before any host code runs; GraalJS's `js.string-length-limit` is experimental and rejected under
   `SandboxPolicy/UNTRUSTED`; and `sandbox.MaxHeapMemory` doesn't bound the transfer — `a + b` is a lazy tree that
   is only flattened on the way out (a 256M-char one under a 32 MB cap took the JVM down). `length` is exact for a
-  lazy tree without flattening it."
+  lazy tree without flattening it.
+
+  `FinalizationRegistry` is deleted because its callbacks run after the guard's call returns, outside its
+  `try`/`catch`, so their throw would reach the host unbounded. Promise jobs, the only other work that runs then,
+  swallow their throws."
   (str "(() => {"
+       "  delete globalThis.FinalizationRegistry;"
        "  const evalFn = eval, apply = Reflect.apply;"
        "  const OK = 0, NOT_A_FUNCTION = 1, NOT_A_STRING = 2, TOO_LARGE = 3, THREW = 4;"
        "  const call = (name, max, ...args) => {"
