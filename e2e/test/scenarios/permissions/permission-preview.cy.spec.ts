@@ -1,5 +1,5 @@
 const { H } = cy;
-import { USERS, USER_GROUPS } from "e2e/support/cypress_data";
+import { SAMPLE_DB_ID, USERS, USER_GROUPS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { ADMINISTRATORS_GROUP_ID } from "e2e/support/cypress_sample_instance_data";
 import type {
@@ -8,7 +8,7 @@ import type {
 } from "metabase-types/api";
 
 const { ORDERS, ORDERS_ID, PEOPLE, PEOPLE_ID } = SAMPLE_DATABASE;
-const { ALL_USERS_GROUP, COLLECTION_GROUP } = USER_GROUPS;
+const { ALL_USERS_GROUP, COLLECTION_GROUP, DATA_GROUP } = USER_GROUPS;
 
 const START_PREVIEW_PATH = "/api/ee/permission_debug/preview/session";
 const END_PREVIEW_PATH = `${START_PREVIEW_PATH}/*`;
@@ -131,6 +131,56 @@ describe("scenarios > admin > permissions > preview access", () => {
     previewFrameBody("dashboard/999999")
       .findByText("This preview is read-only, so your change wasn't saved.")
       .should("be.visible");
+
+    leavePreviewAccessTab();
+  });
+
+  it("explains a dashboard with a blocked card, and opens why its table is blocked", () => {
+    const blockPeople = {
+      [SAMPLE_DB_ID]: {
+        "view-data": {
+          PUBLIC: { [ORDERS_ID]: "unrestricted", [PEOPLE_ID]: "blocked" },
+        },
+      },
+    } as const;
+    cy.updatePermissionsGraph({
+      [ALL_USERS_GROUP]: blockPeople,
+      [COLLECTION_GROUP]: blockPeople,
+      [DATA_GROUP]: blockPeople,
+    });
+    H.createDashboardWithQuestions({
+      dashboardDetails: { name: "Customers and orders" },
+      questions: [
+        {
+          name: "Orders count",
+          display: "scalar",
+          query: { "source-table": ORDERS_ID, aggregation: [["count"]] },
+        },
+        {
+          name: "People count",
+          display: "scalar",
+          query: { "source-table": PEOPLE_ID, aggregation: [["count"]] },
+        },
+      ],
+    }).then(({ dashboard }) => cy.wrap(dashboard.id).as("dashboardId"));
+
+    openPreviewAccessTab();
+    cy.findByRole("button", { name: NORMAL_USER_NAME }).click();
+    cy.wait("@startPreview");
+    cy.get("@dashboardId").then((id) => openInAddressBox(`/dashboard/${id}`));
+    cy.findByRole("button", { name: "Explain access" }).click();
+
+    const verdict = `${NORMAL_USER_NAME} can open this dashboard but can't see 1 of its 2 cards.`;
+    cy.findByRole("complementary", { name: "Explain access" }).within(() => {
+      cy.findByText(verdict).should("be.visible");
+      cy.findByRole("button", { name: "People: Blocked" }).click();
+
+      cy.findByText(
+        `${NORMAL_USER_NAME} is blocked from Sample Database / People.`,
+      ).should("be.visible");
+      cy.findByRole("button", { name: /Back$/ }).click();
+      cy.findByText(verdict).should("be.visible");
+    });
 
     leavePreviewAccessTab();
   });
