@@ -105,6 +105,9 @@ summary: Changes to the Metabase driver interface, listed by release.
   `aggregation-at-index`, `assoc-field-options`, `expression-with-name`, `field-options`, `normalize-token`,
   `query->source-table-id`, and `update-field-options`.
 
+- `metabase.driver-api.core/query->max-rows-limit` and `metabase.legacy-mbql.util/query->max-rows-limit`, deprecated
+  in 0.57.0, have been removed. Use `metabase.lib.limit/max-rows-limit` instead, which is the MBQL 5 equivalent.
+
 - `->legacy-MBQL` has been removed from the `driver-api`, and `metabase.lib.core/->legacy-MBQL` and
   `metabase.lib.convert/->legacy-MBQL` no longer exist. Converting queries to Legacy MBQL is no longer supported.
 

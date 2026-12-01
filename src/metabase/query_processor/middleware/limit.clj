@@ -42,8 +42,8 @@
 (mu/defn determine-query-max-rows
   "Given a `query`, return the max rows that should be returned. This is the minimum of:
 
-  1. the output of [[metabase.legacy-mbql.util/query->max-rows-limit]] when called on the given query (for a legacy
-     MBQL query) or [[metabase.lib.core/max-rows-limit]] (for an MBQL 5 query)
+  1. the output of [[metabase.lib.core/max-rows-limit]] when called on the given query (a legacy MBQL query is
+     converted to MBQL 5 first)
 
   2. the value of [[download-row-limit]] if this is for a download
 

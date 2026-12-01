@@ -13,7 +13,6 @@
    [metabase.driver-api.impl]
    [metabase.events.core :as events]
    [metabase.legacy-mbql.schema :as mbql.s]
-   [metabase.legacy-mbql.util :as mbql.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -127,7 +126,6 @@
  limit/absolute-max-results
  limit/determine-query-max-rows
  logger/level-enabled?
- mbql.u/query->max-rows-limit
  mdb/clob->str
  mdb/data-source
  mdb/make-subname

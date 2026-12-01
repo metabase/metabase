@@ -134,7 +134,7 @@
                     :info  {:context context}})))))))))
 
 (deftest ^:parallel download-row-limit-test-2
-  (testing "Apply appropriate maximum when download-row-limit is unset, but `(mbql.u/query->max-rows-limit query)` returns a value above absolute-max-results"
+  (testing "Apply appropriate maximum when download-row-limit is unset, but `(lib/max-rows-limit query)` returns a value above absolute-max-results"
     (doseq [[limit expected context] [[1000 1000 :csv-download]
                                       [1000 1000 :json-download]
                                       [1000 1000 :xlsx-download]
@@ -151,7 +151,7 @@
                 (add-default-limit
                  {:type        :query
                   :query       {:source-table (meta/id :venues)}
-                  ;; setting a constraint here will result in `(mbql.u/query->max-rows-limit query)` returning that limit
+                  ;; setting a constraint here will result in `(lib/max-rows-limit query)` returning that limit
                   ;; so we can use this to check the behaviour of `add-default-limit` when download-row-limit is unset
                   :constraints (when limit {:max-results-bare-rows limit})
                   :info        {:context context}}))))))))
