@@ -460,7 +460,8 @@
 
   Two concurrent deletes cannot both mark a row. This one reads the rows before the busy check, and each mark is
   conditional on the status it read. So another delete's mark either shows in the busy check, or makes a mark here
-  update no row. Then this delete sets back the rows it marked and refuses. A workspace whose rows are all older
+  update no row. Then this delete sets back the rows it marked and refuses. An error from setting a row back is
+  attached to the 409 as suppressed, and that row stays `:deprovisioning`. A workspace whose rows are all older
   than [[in-flight-stale-after]] is not covered: two deletes can both take over a stale `:deprovisioning` row."
   [workspace-id]
   (let [wsds (ws.db/workspace-databases workspace-id)
@@ -469,8 +470,14 @@
     (u/reduce! (fn [marked wsd]
                  (when-not (pos? (workspace-database/transition-workspace-database-at!
                                   (:id wsd) (:status wsd) :deprovisioning now))
-                   (run! restore-workspace-database-status! marked)
-                   (throw (workspace-busy-exception workspace-id)))
+                   (let [^Throwable busy (workspace-busy-exception workspace-id)]
+                     ;; each marked row gets its attempt, and the caller still gets the 409
+                     (doseq [m marked]
+                       (try
+                         (restore-workspace-database-status! m)
+                         (catch Throwable t
+                           (.addSuppressed busy t))))
+                     (throw busy)))
                  (conj marked wsd))
                []
                (remove #(= :never_started (:status %)) wsds))
