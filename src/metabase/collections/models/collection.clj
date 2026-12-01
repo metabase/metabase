@@ -1176,15 +1176,14 @@
        [:and
         ;; an effective child is a descendant of the parent collection
         [:like (->col "location") (str (children-location parent-coll) "%")]
-        ;; but NOT a child of any OTHER visible collection.
+        ;; but NOT a descendant of any OTHER visible collection below the parent.
         [:not [:exists ^:allow-subquery {:select 1
                                          :from [[(t2/table-name :model/Collection) :c2]]
                                          :where [:and
                                                  (perms/visible-collections-filter-clause :c2.id (api/current-user-info)
                                                                                           visibility-config)
-                                                 [:= (->col "location") [:concat :c2.location :c2.id [:literal "/"]]]
-                                                 (when-not (collection.root/is-root-collection? parent-coll)
-                                                   [:not= :c2.id [:inline (u/the-id parent-coll)]])]}]]])]))
+                                                 [:like :c2.location (str (children-location parent-coll) "%")]
+                                                 [:like (->col "location") [:concat :c2.location :c2.id [:literal "/%"]]]]}]]])]))
 
 (defn visible-collection-ids
   "The ids among `collection-ids` of the Collections the current user can see at `permission-level`, `:read` or

@@ -885,6 +885,22 @@
                (with-current-user-perms-for-collections! [b d e f g]
                  (effective-children collection/root-collection))))))))
 
+(deftest effective-children-skip-descendants-of-visible-collection-below-hidden-one-test
+  (testing "Collection below hidden one is effective child only of its nearest visible ancestor (#50598)"
+    (with-collection-hierarchy! [{:keys [a b c d e f g]}]
+      (let [effective-children (fn [collection]
+                                 (->> (collection/effective-children collection)
+                                      (filter #(contains? (set (map :id [a b c d e f g])) (:id %)))
+                                      (map :name)
+                                      set))]
+        (with-current-user-perms-for-collections! [a c g]
+          (is (= #{"C"}
+                 (effective-children a)))
+          (is (= #{"G"}
+                 (effective-children c)))
+          (is (= #{"A"}
+                 (effective-children collection/root-collection))))))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                Nested Collections: Perms for Moving & Archiving                                |
 ;;; +----------------------------------------------------------------------------------------------------------------+
