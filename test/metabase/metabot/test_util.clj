@@ -240,12 +240,12 @@
   "Throw an app DB lookup error without leaving the surrounding transaction aborted."
   [& _]
   (t2/with-transaction [_conn]
-    (t2/query ["SELECT no_such_column FROM metabase_field"])))
+    (t2/query {:select [:no_such_column] :from [(t2/table-name :model/Field)]})))
 
 (def internal-failure
   "What the model reads when a call fails inside Metabase in a way no tool declared."
-  {:output (str "This call failed with an unexpected error. Don't retry the same call. "
-                "Try another approach, or tell the user it failed.")
+  {:output (str "This call failed with an unexpected error. Don't retry the same call before the user's next "
+                "message: try another approach, or tell the user it failed.")
    :error  {:class :unrecoverable :code :internal}})
 
 ;;; ──────────────────────────────────────────────────────────────────

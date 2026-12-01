@@ -141,7 +141,7 @@
 
 (def ^:private table-detailed-keys
   (into table-concise-keys
-        [:entity_type :view_count :active :field_order :is_upload :visibility_type
+        [:entity_type :view_count :active :field_order :is_upload :data_layer
          :initial_sync_status :created_at :updated_at]))
 
 (register-key-projection! :table table-concise-keys

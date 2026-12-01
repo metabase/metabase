@@ -276,7 +276,8 @@ The `defjob` macro in `metabase.task.impl` automatically wraps every Quartz job 
 
 ```clojure
 (task/defjob SessionCleanup
-  {:saved-class "metabase.session.task.session_cleanup.SessionCleanup"}
+  {:saved-class    "metabase.session.task.session_cleanup.SessionCleanup"
+   :worktree-scope :main}
   [_]
   (cleanup-sessions!))
 ;; Automatically creates span: "task.SessionCleanup" {:task/name "SessionCleanup"}

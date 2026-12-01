@@ -5,13 +5,18 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.cache.task.refresh-cache-configs :as task.cache]
+   [metabase.app-db.core :as mdb]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.util :as qp.util]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase_enterprise.cache.task.refresh_cache_configs Cache)))
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
@@ -157,6 +162,10 @@
           (is (nil? (@#'task.cache/scheduled-base-query-to-rerun card-id)))))
       (testing "We don't rerun a cache refresh query execution"
         (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query) {:context :cache-refresh})]
+          (is (nil? (@#'task.cache/scheduled-base-query-to-rerun card-id)))))
+      (testing "We don't rerun a query execution that ran the card as a dynamic goal"
+        (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query) {:card_id card-id
+                                                                                         :context :dynamic-goal})]
           (is (nil? (@#'task.cache/scheduled-base-query-to-rerun card-id)))))
       (testing "We don't rerun an errored query execution"
         (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query) {:error "Error"})]
@@ -688,3 +697,10 @@
               (is (true? (premium-features/enable-preemptive-caching?)))
               (@#'task.cache/refresh-cache-configs!)
               (is (= 2 @call-count)))))))))
+
+(deftest refresh-job-runs-in-every-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (let [scopes (atom #{})]
+      (mt/with-dynamic-fn-redefs [task.cache/select-ready-to-run (fn [& _] (swap! scopes conj (mdb/worktree-id)) [])]
+        (task.tu/execute-job! (Cache.)))
+      (is (= #{mdb/default-worktree-id worktree-id} @scopes)))))
