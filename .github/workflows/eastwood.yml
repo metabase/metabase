@@ -177,7 +177,11 @@ jobs:
           bun .github/scripts/eastwood-report.ts report findings.json bisected.txt report/findings.json reports
           cp eastwood/eastwood-source/warnings.txt report/warnings-source.txt
           cp eastwood/eastwood-tests/warnings.txt report/warnings-tests.txt
-          cat reports/source.md reports/tests.md >> "$GITHUB_STEP_SUMMARY"
+          # The reports end without a newline, so each is followed by one to keep them apart.
+          for target in source tests; do
+            cat "reports/$target.md"
+            printf '\n\n'
+          done >> "$GITHUB_STEP_SUMMARY"
 
       # The next run compares with this one.
       - uses: actions/upload-artifact@v7
