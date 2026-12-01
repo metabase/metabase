@@ -542,7 +542,7 @@
   with no newline after it, where sqlglot ends a `--` or `#` comment and MySQL does not), and in the MySQL family
   `:executable-comment` (`/*!` or `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything
   but whitespace or the end of `sql`, which the server does not read as a comment). The tables that sqlglot reads in
-  such SQL may not be those the database reads. The forms are looked for in the raw text, string literals included."
+  such SQL may not be those the database reads. A form inside a string literal or a quoted name does not count."
   [parser dialect sql]
   (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
 

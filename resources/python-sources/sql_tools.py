@@ -2196,35 +2196,80 @@ _TSQL_STATEMENT_WORDS = frozenset(
 _MYSQL_FAMILY_DIALECTS = frozenset({"mysql", "mariadb", "singlestore", "starrocks", "doris", "tidb"})
 
 
-def _ambiguous_comment(sql: str, dialect: str):
+# The token types of a string literal or a quoted name. A dollar-quoted string is a HEREDOC_STRING or a RAW_STRING.
+_QUOTED_TOKEN_TYPES = frozenset(
+    {
+        sqlglot.TokenType.STRING,
+        sqlglot.TokenType.NATIONAL_STRING,
+        sqlglot.TokenType.BYTE_STRING,
+        sqlglot.TokenType.RAW_STRING,
+        sqlglot.TokenType.HEREDOC_STRING,
+        sqlglot.TokenType.UNICODE_STRING,
+        sqlglot.TokenType.HEX_STRING,
+        sqlglot.TokenType.BIT_STRING,
+        sqlglot.TokenType.IDENTIFIER,
+    }
+)
+
+
+def _quoted_spans(sql: str, dialect: str):
+    """`(start, end)` of each string literal and quoted name that sqlglot reads in `sql`, in order, `end` exclusive.
+    Empty when `sql` does not tokenize."""
+    try:
+        tokens = sqlglot.tokenize(sql, read=dialect)
+    except Exception:
+        return []
+    # After a command word such as SHOW or EXECUTE, sqlglot gives the rest of the statement as one STRING token whose
+    # text is that SQL as written. Only a token that is longer in `sql` than its text, by its quotes, is quoted text.
+    return [
+        (token.start, token.end + 1)
+        for token in tokens
+        if token.token_type in _QUOTED_TOKEN_TYPES and token.end + 1 - token.start >= len(token.text) + 2
+    ]
+
+
+def _outside(pattern, sql: str, spans) -> bool:
+    """Whether `pattern` matches in `sql` somewhere not wholly inside one of `spans`, which are in order."""
+    i, n = 0, len(spans)
+    for match in pattern.finditer(sql):
+        while i < n and spans[i][1] < match.end():
+            i += 1
+        if i == n or match.start() < spans[i][0]:
+            return True
+    return False
+
+
+_LONE_CARRIAGE_RETURN = re.compile(r"\r(?!\n)")
+_EXECUTABLE_COMMENT = re.compile(r"/\*M?!")
+# MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also matches
+# non-ASCII spaces such as U+00A0, so the characters are spelled out.
+_BARE_DASH_COMMENT = re.compile(r"--(?![ \t\n\r\f\v]|\Z)")
+
+
+def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
     """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, so that text
-    is a comment to one and SQL to the other, else None.
-
-    "lone-carriage-return", in every dialect: a carriage return with no newline after it. sqlglot ends a `--` or `#`
-    comment at one, and MySQL does not.
-
-    In the MySQL family, "executable-comment": `/*!` or `/*M!`, which opens a comment whose body the server runs; and
-    "bare-dash-comment": `--` before anything but whitespace or the end of `sql`, which the server does not read as
-    the start of a comment.
-
-    The forms are looked for in the raw text, string literals included. Finding where a literal ends would need the
-    parser again, and MySQL's `NO_BACKSLASH_ESCAPES` mode ends one where sqlglot does not.
-    """
-    if re.search(r"\r(?!\n)", sql) is not None:
-        return "lone-carriage-return"
+    is a comment to one and SQL to the other, else None: "lone-carriage-return" in every dialect (a carriage return
+    with no newline after it), and in the MySQL family "executable-comment" (`/*!` or `/*M!`) and "bare-dash-comment"
+    (`--` before anything but whitespace or the end of `sql`). A form inside a string literal or a quoted name counts
+    only when `in_quotes`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
+    `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does
+    not."""
+    forms = [("lone-carriage-return", _LONE_CARRIAGE_RETURN)]
     if dialect in _MYSQL_FAMILY_DIALECTS:
-        if "/*!" in sql or "/*M!" in sql:
-            return "executable-comment"
-        # MySQL reads `--` as a comment only before ASCII whitespace or a control character. Python's `\s` also
-        # matches non-ASCII spaces such as U+00A0, so the characters are spelled out.
-        if re.search(r"--(?![ \t\n\r\f\v]|\Z)", sql) is not None:
-            return "bare-dash-comment"
+        forms += [("executable-comment", _EXECUTABLE_COMMENT), ("bare-dash-comment", _BARE_DASH_COMMENT)]
+    forms = [(name, pattern) for name, pattern in forms if pattern.search(sql) is not None]
+    if not forms:
+        return None
+    spans = [] if in_quotes else _quoted_spans(sql, dialect)
+    for name, pattern in forms:
+        if _outside(pattern, sql, spans):
+            return name
     return None
 
 
 def ambiguous_comment(sql: str, dialect: str = None) -> str:
-    """The name of a comment form in `sql` that sqlglot and the database of `dialect` read differently, or null, as
-    JSON. The forms are those of `_ambiguous_comment`."""
+    """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and the
+    database of `dialect` read differently, or null, as JSON. The forms are those of `_ambiguous_comment`."""
     return json.dumps(_ambiguous_comment(sql, dialect))
 
 
@@ -2232,7 +2277,8 @@ def _hidden_sql(sql: str, dialect: str, select: bool):
     """`(reason, detail)` when `sql` holds text its database would run and sqlglot would not parse as a statement of
     its own, else None.
 
-    A comment form of `_ambiguous_comment` is refused, with the form's name as the reason.
+    A comment form of `_ambiguous_comment` is refused, with the form's name as the reason, inside a string literal
+    or a quoted name too.
 
     In the MySQL family, a backslash before a quote is refused, in the raw text. MySQL's `NO_BACKSLASH_ESCAPES` mode
     ends a literal where sqlglot does not: after a backslash, sqlglot reads a quote as part of the literal and MySQL
@@ -2245,7 +2291,7 @@ def _hidden_sql(sql: str, dialect: str, select: bool):
     The T-SQL statement words are looked for only when `select` says the statement is a SELECT, since a write
     statement starts with one.
     """
-    comment = _ambiguous_comment(sql, dialect)
+    comment = _ambiguous_comment(sql, dialect, in_quotes=True)
     if comment is not None:
         return (comment, None)
     if re.search(r"(?<![\w\$])[uU]&\"", sql) is not None:

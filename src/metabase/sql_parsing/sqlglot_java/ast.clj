@@ -51,9 +51,9 @@
   (.sqlPretty (Generator/forDialect dialect) expr))
 
 (defn tokenize
-  "`sql` as `[token-type text start]` triples (`sqlglot.tokenize`)."
+  "`sql` as `[token-type text start end]` tuples (`sqlglot.tokenize`), `end` exclusive."
   [^String sql ^String dialect]
-  (mapv (fn [^Token token] [(str (.type token)) (.text token) (.start token)])
+  (mapv (fn [^Token token] [(str (.type token)) (.text token) (.start token) (.end token)])
         (.tokenize (Tokenizer. dialect) sql)))
 
 (defn token-spans
