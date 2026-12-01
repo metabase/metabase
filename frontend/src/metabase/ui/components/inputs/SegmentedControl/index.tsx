@@ -6,7 +6,14 @@ import {
   SegmentedControl as MantineSegmentedControl,
   getSpacing,
 } from "@mantine/core";
-import type { FocusEvent, KeyboardEvent, ReactElement } from "react";
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactElement,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 
 import type { IconName } from "metabase-types/api/icon";
 
@@ -27,6 +34,8 @@ type SegmentedControlIcon = IconName | ReactElement;
 type SegmentedControlItemContent =
   | {
       label: string;
+      /** Explains the option on hover and keyboard focus. */
+      tooltip?: string;
       icon?: SegmentedControlIcon;
       ariaLabel?: never;
       withTooltip?: never;
@@ -35,6 +44,7 @@ type SegmentedControlItemContent =
       ariaLabel: string;
       icon: SegmentedControlIcon;
       label?: never;
+      tooltip?: never;
       /** Shows `ariaLabel` as a tooltip on hover and keyboard focus. */
       withTooltip?: boolean;
     };
@@ -105,6 +115,7 @@ export function SegmentedControl<Value extends string = string>({
   const items = data.map((item) => {
     const { onMouseEnter, onMouseLeave, opened } = tooltip.getTargetProps(
       item.value,
+      Boolean(item.tooltip),
     );
     return {
       value: item.value,
@@ -152,21 +163,48 @@ function SegmentedControlItemBody({
   onMouseLeave,
 }: SegmentedControlItemBodyProps) {
   const hasLabel = content.label !== undefined;
+  const help = content.tooltip;
+  const helpId = useId();
+  const helpRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    // Mantine has no per-option input props. The native label identifies its radio.
+    const control = helpRef.current?.closest("label")?.control;
+    if (!help || !control) {
+      return;
+    }
+    control.setAttribute("aria-describedby", helpId);
+    return () => control.removeAttribute("aria-describedby");
+  }, [help, helpId]);
   const { ref: labelTextRef, isTruncated } = useIsTruncated<HTMLSpanElement>({
     disabled: !hasLabel,
     ignoreHeightTruncation: true,
   });
-  const hasTooltip = hasLabel ? isTruncated : (content.withTooltip ?? false);
+  const tooltipLabel = hasLabel
+    ? content.tooltip || (isTruncated ? content.label : undefined)
+    : content.withTooltip
+      ? content.ariaLabel
+      : undefined;
 
   return (
     <Tooltip
-      label={content.label ?? content.ariaLabel}
-      opened={hasTooltip && opened}
-      disabled={!hasTooltip}
+      label={
+        help ? (
+          <div onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+            {isTruncated && <div>{content.label}</div>}
+            {help}
+          </div>
+        ) : (
+          tooltipLabel
+        )
+      }
+      style={help ? { pointerEvents: "auto" } : undefined}
+      opened={Boolean(tooltipLabel) && opened}
+      disabled={!tooltipLabel}
     >
       <span
         className={S.SegmentedControlItemBody}
-        // The tooltip repeats the accessible name, so it mustn't also describe it.
+        // The tooltip target is a span inside the radio's label.
         aria-describedby={undefined}
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
@@ -182,6 +220,11 @@ function SegmentedControlItemBody({
             <span ref={labelTextRef} className={S.SegmentedControlLabelText}>
               {content.label}
             </span>
+            {help && (
+              <span id={helpId} ref={helpRef} hidden>
+                {help}
+              </span>
+            )}
           </>
         ) : (
           <SegmentedControlItemIcon
