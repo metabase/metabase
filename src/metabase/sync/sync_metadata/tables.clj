@@ -34,12 +34,9 @@
 
 ;;; ------------------------------------------------ "Crufty" Tables -------------------------------------------------
 
-;; Crufty tables are ones we know are from frameworks like Rails or Django and thus automatically mark as `:cruft`
-
 (def ^:private crufty-table-patterns
-  "Regular expressions that match Tables that should automatically given the `visibility-type` of `:cruft`.
-   This means they are automatically hidden to users (but can be unhidden in the admin panel).
-   These `Tables` are known to not contain useful data, such as migration or web framework internal tables."
+  "Regular expressions that match Tables that sync hides, such as migration or web framework internal tables, which
+  hold no useful data."
   #{;; Django
     #"^auth_group$"
     #"^auth_group_permissions$"
@@ -129,14 +126,14 @@
                      false
                      (crufty/name? table-name (into crufty-table-patterns
                                                     (some-> database :settings :auto-cruft-tables))))]
-    {:initial_sync_status (cond
-                            ;; if we're updating a table, we don't overwrite the initial sync status, so that it remain
-                            ;; "complete" during the sync. See:
-                            ;; [[metabase.sync.util-test/initial-sync-status-table-only-test]]
-                            (= sync-stage ::update) (:initial_sync_status table)
-                            is-crufty?              "complete"
-                            :else                   "incomplete")
-     :visibility_type     (when is-crufty? :cruft)}))
+    (cond-> {:initial_sync_status (cond
+                                    ;; if we're updating a table, we don't overwrite the initial sync status, so that it remain
+                                    ;; "complete" during the sync. See:
+                                    ;; [[metabase.sync.util-test/initial-sync-status-table-only-test]]
+                                    (= sync-stage ::update) (:initial_sync_status table)
+                                    is-crufty?              "complete"
+                                    :else                   "incomplete")}
+      is-crufty? (assoc :data_layer :hidden))))
 
 (mu/defn- new-table-row :- :map
   "The row of a new table in `database`, ready to be synced; `:sample?` is whether `database` is the Sample Database."
@@ -183,12 +180,9 @@
   [database          :- ::lib.schema.metadata/database
    existing          :- ::warehouse-schema.schema/table
    {:keys [sample?]} :- [:map {:closed true} [:sample? :boolean]]]
-  (cond-> (cruft-dependent-cols existing database ::reactivate)
-    ;; do not unhide tables w/ cruft settings
-    (some? (:visibility_type existing)) (dissoc :visibility_type)
-    true                                (assoc :active true)
-    sample?                             (assoc :data_authority :ingested
-                                               :data_source    :ingested)))
+  (cond-> (assoc (cruft-dependent-cols existing database ::reactivate) :active true)
+    sample? (assoc :data_authority :ingested
+                   :data_source    :ingested)))
 
 (mu/defn- reactivate-tables!
   "Mark the existing inactive Tables `existing`, Table instances we already hold, active again with one call,
@@ -270,11 +264,11 @@
     (table/update-tables! (for [id (vec table-ids)] {:id id :active false}))))
 
 (def ^:private keys-to-update
-  [:description :database_require_filter :estimated_row_count :visibility_type :initial_sync_status :is_writable])
+  [:description :database_require_filter :estimated_row_count :data_layer :initial_sync_status :is_writable])
 
 (mu/defn- table-metadata-changes
   "The changes to make to the table metadata if it has changed, as a pair of `metabase-table` and its changes, or nil
-  when nothing changes, without writing them."
+  when nothing changes, without writing them. The changes hold `data_layer` only when they hide the Table."
   [table-metadata :- ::sync.schema/database-metadata-table
    metabase-table :- ::warehouse-schema.schema/table
    metabase-database :- ::lib.schema.metadata/database]
@@ -291,12 +285,8 @@
                                   (some? (:description old-table))
                                   (dissoc changes :description)
 
-                                  (or
-                                   ;; don't unhide tables that were hidden w/ cruft settings
-                                   (some? (:visibility_type old-table))
-                                   ;; noop
-                                   (= (:visibility_type new-table) (:visibility_type old-table)))
-                                  (dissoc changes :visibility_type)
+                                  (not= :hidden (:data_layer new-table))
+                                  (dissoc :data_layer)
 
                                   ;; don't mark computed tables as writable — they are derived
                                   ;; and should never be editable, regardless of what the driver reports

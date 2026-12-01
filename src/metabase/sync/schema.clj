@@ -17,7 +17,6 @@
    [:estimated_row_count      {:optional true} [:maybe :int]]
    [:database_require_filter {:optional true} [:maybe :boolean]]
    [:description             {:optional true} [:maybe :string]]
-   [:visibility_type         {:optional true} [:maybe [:or :keyword :string]]]
    [:display_name            {:optional true} [:maybe :string]]
    [:initial_sync_status     {:optional true} [:maybe :string]]
    [:field_order             {:optional true} [:maybe :keyword]]
@@ -49,8 +48,7 @@
    ;; for databases that support forcing query to include a filter (e.g: partitioned table on bigquery)
    [:database_require_filter {:optional true} [:maybe :boolean]]
    ;; `:description` in this case should be a column/remark on the Table, if there is one.
-   [:description             {:optional true} [:maybe :string]]
-   [:visibility_type         {:optional true} [:maybe :string]]])
+   [:description             {:optional true} [:maybe :string]]])
 
 (mr/def ::database-metadata
   "Schema for the expected output of `describe-database`."
