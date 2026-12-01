@@ -71,11 +71,7 @@
    body :- ::update-request]
   (let [transform-test (api/read-check :model/TransformTest id)]
     (api/update-check transform-test body)
-    (when (some #(contains? body %) (cons :transform_id data-testing.runner/definition-keys))
-      (let [{:keys [transform_id] :as merged} (merge transform-test body)]
-        (refusing #(data-testing.runner/validate-test :transform
-                                                      (data-testing.db/transform transform_id)
-                                                      (data-testing.runner/test-definition merged)))))
+    (refusing #(data-testing.models/check-edit :model/TransformTest (merge transform-test body) (vec (keys body))))
     (when (seq body)
       (data-testing.models/update-transform-tests! [(assoc body :id id)])))
   (data-testing.db/transform-test id))
