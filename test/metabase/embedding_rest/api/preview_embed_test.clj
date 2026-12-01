@@ -919,11 +919,24 @@
                   :latField (tiles.api-test/encoded-implicit-join-field-ref :latitude)
                   :lonField (tiles.api-test/encoded-implicit-join-field-ref :longitude)))))))))
 
+(deftest preview-question-download-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true]
+    (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues {:limit 1})}]
+      (let [url (str (card-query-url card) "/json")]
+        (is (seq (mt/user-http-request :crowberto :get 200 url)))
+        (is (= "You don't have permissions to do that."
+               (mt/user-http-request :rasta :get 403 url)))
+        (embed-test/with-embedding-enabled-and-new-secret-key!
+          (is (= "Preview tokens must use alg none and an empty signature."
+                 (mt/user-http-request :crowberto :get 400
+                                       (str "preview_embed/card/" (embed-test/card-token card) "/query/json")))))))))
+
 (deftest preview-authorization-before-decoding-test
   (mt/with-temporary-setting-values [enable-embedding-modular true]
     (doseq [token [(jwt-test/unsecured-token {:resource {:question 1 :dashboard 1} :params {}}) "invalid.token."]
             path [(str "card/" token)
                   (str "card/" token "/query")
+                  (str "card/" token "/query/csv")
                   (str "card/" token "/params/p/values")
                   (str "card/" token "/params/p/remapping")
                   (str "dashboard/" token)
@@ -944,3 +957,34 @@
       (mt/with-temporary-setting-values [enable-embedding-modular false]
         (is (= "Embedding is not enabled."
                (apply mt/user-http-request :crowberto :get 400 url args)))))))
+
+(deftest preview-download-formatting-test
+  (mt/with-temporary-setting-values [enable-embedding-modular true]
+    (mt/with-temp [:model/Card card {:dataset_query {:database (mt/id)
+                                                     :type :native
+                                                     :native {:query "SELECT 2000 AS number"}}}]
+      (doseq [[formatted? expected] [[true "2,000"] [false 2000]]]
+        (is (= expected
+               (-> (mt/user-http-request :crowberto :get 200
+                                         (str (card-query-url card) "/json") :format_rows formatted?)
+                   last :NUMBER)))))))
+
+(deftest preview-download-locked-parameter-test
+  (embed-test/with-embedding-enabled-and-new-secret-key!
+    (embed-test/with-temp-card [card]
+      (is (= "You can only specify a value for venue_id in the JWT."
+             (mt/user-http-request :crowberto :get 400
+                                   (str (card-query-url card {:_embedding_params {:venue_id "locked"}
+                                                              :params {:venue_id 100}}) "/csv")
+                                   :venue_id 200))))))
+
+(deftest preview-download-pivot-test
+  (mt/test-drivers (api.pivots/applicable-drivers)
+    (mt/dataset test-data
+      (mt/with-temporary-setting-values [enable-embedding-modular true]
+        (mt/with-temp [:model/Card card (assoc (api.pivots/pivot-card) :display :pivot)]
+          (let [url (str (card-query-url card) "/csv")
+                normal (mt/user-http-request :crowberto :get 200 url)
+                pivoted (mt/user-http-request :crowberto :get 200 url :pivot_results true)]
+            (is (seq pivoted))
+            (is (not= normal pivoted))))))))
