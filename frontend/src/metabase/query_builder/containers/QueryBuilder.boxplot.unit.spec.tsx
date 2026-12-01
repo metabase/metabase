@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import Color from "color";
 import fetchMock, { type CallLog } from "fetch-mock";
 
 import {
@@ -76,10 +77,13 @@ const OUTLIER_COUNT = 600;
 const OUTLIER_BIN = 70;
 
 const isBox: ChartElementMatcher = ({ type }) => type === "boxplotBoxPath";
+// an animated box has its stroke written as `rgba(…)` rather than hex
 const isBoxOfColor =
   (color: string): ChartElementMatcher =>
   (element) =>
-    isBox(element) && element.style.stroke === color;
+    isBox(element) &&
+    typeof element.style.stroke === "string" &&
+    Color(element.style.stroke).hex() === Color(color).hex();
 const isPoint = isSymbol("circle");
 const isMeanMarker = isSymbol("diamond");
 
@@ -560,6 +564,12 @@ describe("QueryBuilder > box plot", () => {
           YEARS.length * CATEGORIES.length,
         ),
       );
+      // the shown series animates back in
+      await waitFor(() =>
+        expect(countElements(chart, isBoxOfColor(GIZMO_COLOR))).toBe(
+          YEARS.length,
+        ),
+      );
 
       setupDrillThroughEndpoint(
         (filters) =>
@@ -651,6 +661,12 @@ describe("QueryBuilder > box plot", () => {
       );
       await waitFor(() =>
         expect(countElements(chart, isBox)).toBe(YEARS.length * 2),
+      );
+      // the shown series animates back in
+      await waitFor(() =>
+        expect(countElements(chart, isBoxOfColor(FIRST_SERIES_COLOR))).toBe(
+          YEARS.length,
+        ),
       );
 
       setupDrillThroughEndpoint(
