@@ -622,6 +622,83 @@ describe("DashboardApp > parameters", () => {
     );
   });
 
+  it("should undo moving a filter from a card to the header and back", async () => {
+    await setup({
+      dashboard: {
+        parameters: [CATEGORY_PARAMETER, COUNT_PARAMETER],
+        dashcards: [
+          createQuestionDashcard({
+            id: QUESTION_DASHCARD_ID,
+            inlineParameters: [CATEGORY_PARAMETER.id],
+            mappings: [
+              { parameterId: CATEGORY_PARAMETER.id, target: CATEGORY_TARGET },
+              { parameterId: COUNT_PARAMETER.id, target: COUNT_TARGET },
+            ],
+          }),
+        ],
+      },
+    });
+    const getHeaderNames = () =>
+      queryEditingWidgetNames(getEditingHeaderFilters());
+    // Undo the move from its toast, and wait for that toast to go away so
+    // that a later move gets a toast of its own
+    const undoFilterMove = async () => {
+      const [toast] = await waitFor(() => {
+        const toasts = screen
+          .getAllByTestId("toast-undo")
+          .filter((element) => within(element).queryByText("Filter moved"));
+        expect(toasts).toHaveLength(1);
+        return toasts;
+      });
+      await userEvent.click(
+        within(toast).getByRole("button", { name: "Undo" }),
+      );
+      await waitFor(() => expect(toast).not.toBeInTheDocument());
+    };
+
+    await startEditing();
+    expect(getHeaderNames()).toEqual([expect.stringMatching(/^Count/)]);
+    expect(queryEditingWidgetNames(getDashcard(0))).toEqual([
+      expect.stringMatching(/^Category/),
+    ]);
+
+    await userEvent.click(getEditingWidget(getDashcard(0), "Category"));
+    await moveFilter("Top of page");
+    // the header lists filters in the order of the dashboard parameters
+    expect(getHeaderNames()).toEqual([
+      expect.stringMatching(/^Category/),
+      expect.stringMatching(/^Count/),
+    ]);
+    expect(queryEditingWidgetNames(getDashcard(0))).toEqual([]);
+
+    await undoFilterMove();
+    await waitFor(() =>
+      expect(queryEditingWidgetNames(getDashcard(0))).toEqual([
+        expect.stringMatching(/^Category/),
+      ]),
+    );
+    expect(getHeaderNames()).toEqual([expect.stringMatching(/^Count/)]);
+
+    await userEvent.click(getEditingWidget(getEditingHeaderFilters(), "Count"));
+    await moveFilter(ORDERS_COUNT_BY_CATEGORY_CARD.name);
+    await clickDone();
+    expect(queryEditingWidgetNames(getDashcard(0))).toEqual([
+      expect.stringMatching(/^Category/),
+      expect.stringMatching(/^Count/),
+    ]);
+    expect(
+      screen.queryByTestId("edit-dashboard-parameters-widget-container"),
+    ).not.toBeInTheDocument();
+
+    await undoFilterMove();
+    await waitFor(() =>
+      expect(queryEditingWidgetNames(getDashcard(0))).toEqual([
+        expect.stringMatching(/^Category/),
+      ]),
+    );
+    expect(getHeaderNames()).toEqual([expect.stringMatching(/^Count/)]);
+  });
+
   it("should track dashboard_filter_created and dashboard_filter_moved events", async () => {
     const trackSelfDescribingEvent = jest.mocked(
       Snowplow.trackSelfDescribingEvent,
