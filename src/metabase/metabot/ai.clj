@@ -385,16 +385,16 @@
    :metabot/structured-output-invalid    "the answer doesn't match the schema"})
 
 (defn- provider-failure-error
-  [feature-id kind e]
-  (let [{:keys [message error-code]} (when (instance? clojure.lang.ExceptionInfo e) (self/provider-error e))]
+  [feature-id model-ref kind e]
+  (let [{:keys [message error-code]} (when (instance? clojure.lang.ExceptionInfo e) (self/provider-error e model-ref))]
     (log/warnf e "AI feature %s: provider call failed (kind=%s)" feature-id kind)
     (error :metabot/provider-failure (if (= :rate-limit kind) 429 502) (or error-code "ai_provider_failure")
            (or message (tru "The AI provider couldn''t answer. Please try again in a moment."))
            {:feature-id feature-id, :provider-failure kind} e)))
 
 (defn- typed-call-error
-  "The typed error of [[call-llm!]] for `e`, thrown by the structured call."
-  [feature-id ^Throwable e]
+  "The typed error of [[call-llm!]] for `e`, thrown by the structured call to `model-ref`."
+  [feature-id model-ref ^Throwable e]
   (let [data         (ex-data e)
         call-failure (self/call-failure e)]
     (cond
@@ -409,7 +409,7 @@
              (tru "AI isn''t set up yet. Please contact your administrator.") {:feature-id feature-id} e)
 
       call-failure
-      (provider-failure-error feature-id call-failure e)
+      (provider-failure-error feature-id model-ref call-failure e)
 
       (= "structured-output-incomplete" (:error-code data))
       (error :metabot/structured-output-incomplete 502 "structured-output-incomplete"
@@ -420,7 +420,7 @@
       (= "llm-stream-error" (:error-code data))
       (if (= self.core/context-full-error-code (:error-code (:error data)))
         (prompt-too-large-error {:feature-id feature-id} e)
-        (provider-failure-error feature-id
+        (provider-failure-error feature-id model-ref
                                 (some #(when (= :error (:type %)) (:provider-failure %)) (:parts data))
                                 e))
 
@@ -430,11 +430,11 @@
 
       ;; A transport failure that outlasted the retries.
       (instance? java.io.IOException e)
-      (provider-failure-error feature-id :request-failed e)
+      (provider-failure-error feature-id model-ref :request-failed e)
 
       ;; An HTTP error with no failure kind, such as a rejected request. Its body stays in the cause.
       (:api-error data)
-      (provider-failure-error feature-id nil e)
+      (provider-failure-error feature-id model-ref nil e)
 
       :else
       e)))
@@ -588,5 +588,5 @@
                        (:result (self/call-llm-structured-unchecked
                                  model-ref messages json-schema temperature max-tokens tracking-opts))
                        (catch Exception e
-                         (throw (typed-call-error feature-id e))))]
+                         (throw (typed-call-error feature-id model-ref e))))]
           (check-answer feature-id schema answer))))))

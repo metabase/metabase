@@ -346,6 +346,21 @@
     (reify clojure.lang.IReduceInit
       (reduce [_ rf init] (reduce rf init chunks)))))
 
+(deftest provider-failure-message-follows-the-call's-model-test
+  (testing "the message depends on the connection of the model the call used, not of the default model"
+    (mut/with-fake-llm! [_ (ex-info "no credits" {:api-error  true
+                                                  :error-code :provider-api-error
+                                                  :provider   "openrouter"
+                                                  :status     402
+                                                  :body       {:error {:message "no credits"}}})]
+      (mt/with-temporary-setting-values [llm-metabot-provider "metabase/anthropic/claude-sonnet-4-6"]
+        (binding [api/*is-superuser?* true]
+          (mt/with-log-level [metabase.metabot :fatal]
+            (is (=? {:type       :metabot/provider-failure
+                     :error-code "ai_provider_billing"
+                     :message    #"OpenRouter rejected the request because of a billing issue.*"}
+                    (error-data #(metabot.ai/call-llm! :filters/ask-ai (opts :max-attempts 1)))))))))))
+
 (deftest streamed-provider-failure-test
   (mut/with-fake-llm! [_ good-answer]
     (mt/with-log-level [metabase.metabot :fatal]
