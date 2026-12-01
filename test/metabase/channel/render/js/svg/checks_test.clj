@@ -126,9 +126,40 @@
                     (format "<g id=\"a%d\"><use xlink:href=\"#a%d\"/><use xlink:href=\"#a%d\"/></g>" i (dec i) (dec i))))
        (format "</defs><use xlink:href=\"#a%d\"/></svg>" (dec depth))))
 
+(defn- svg
+  [& body]
+  (apply str "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"100\" height=\"100\">"
+         (concat body ["</svg>"])))
+
 (deftest check-expanded-size!-test
   (testing "an svg whose nested <use>s expand past the element budget is refused"
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"expands to more than"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"expands to more than .* elements"
                           (svg.checks/check-expanded-size! (parse-svg (nested-use-svg 30))))))
   (testing "modest <use> nesting passes"
-    (is (pos-int? (svg.checks/check-expanded-size! (parse-svg (nested-use-svg 8)))))))
+    (is (pos-int? (first (svg.checks/check-expanded-size! (parse-svg (nested-use-svg 8)))))))
+  (testing "text past the character budget is refused, counting each <use> and <tref> as a copy (Batik keeps ~1.3 KB
+            per character, and lays out <clipPath> text while it builds the document)"
+    (let [text (str "<text id=\"t\" y=\"10\">" (apply str (repeat 1000 "a")) "</text>")]
+      (doseq [[label body] [["one long text" (str "<text y=\"10\">" (apply str (repeat 60000 "a")) "</text>")]
+                            ["<clipPath>" (str "<clipPath id=\"c\"><text y=\"10\">" (apply str (repeat 60000 "a"))
+                                               "</text></clipPath>")]
+                            ["<use>" (str "<defs>" text "</defs>" (apply str (repeat 60 "<use xlink:href=\"#t\"/>")))]
+                            ["<tref>" (str "<defs>" text "</defs>"
+                                           (apply str (repeat 60 "<text y=\"10\"><tref xlink:href=\"#t\"/></text>")))]]]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"more than .* characters of text"
+                              (svg.checks/check-expanded-size! (parse-svg (svg body))))
+            label))))
+  (testing "text within the budget passes, and a <style>, which is cleared before the render, doesn't count"
+    (is (= [3 5000]
+           (svg.checks/check-expanded-size!
+            (parse-svg (svg "<style>" (apply str (repeat 60000 " ")) "</style>"
+                            "<text y=\"10\">" (apply str (repeat 5000 "a")) "</text>")))))))
+
+(deftest refuse-svg-fonts!-test
+  (testing "an SVG font is refused: Batik paints glyph content for every character without a chance to halt"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SVG fonts are not supported"
+                          (svg.checks/refuse-svg-fonts!
+                           (parse-svg (svg "<defs><font><glyph unicode=\"a\"><path d=\"M0 0 L1 0\"/></glyph></font></defs>"
+                                           "<text y=\"10\">a</text>"))))))
+  (testing "text in a regular font passes"
+    (is (nil? (svg.checks/refuse-svg-fonts! (parse-svg (svg "<text y=\"10\">a</text>")))))))

@@ -1,7 +1,8 @@
 (ns metabase.channel.render.js.svg.checks
   "Checks that refuse an svg before Batik renders it: a DOCTYPE or entity, `data:` URIs other than PNG or JPEG images
-  on `<image>`/`<feImage>`, non-local `url()` references and CSS escapes, too many embedded image pixels, and too many
-  elements once every `<use>` is expanded. Each throws an `ex-info` whose `:type` names the refusal."
+  on `<image>`/`<feImage>`, non-local `url()` references and CSS escapes, too many embedded image pixels, too many
+  elements or too much text once every `<use>` is expanded, and SVG fonts. Each throws an `ex-info` whose `:type` names
+  the refusal."
   (:require
    [clojure.string :as str]
    [metabase.util :as u]
@@ -11,7 +12,8 @@
    (java.util Base64)
    (javax.imageio ImageIO ImageReader)
    (org.apache.batik.anim.dom SVGOMDocument)
-   (org.w3c.dom Element Node NodeList)))
+   (org.apache.batik.util SVGConstants)
+   (org.w3c.dom Element Node NodeList Text)))
 
 (set! *warn-on-reflection* true)
 
@@ -121,32 +123,63 @@
                          total max-embedded-image-pixels)
                {:pixels total}))))
 
+(defn refuse-svg-fonts!
+  "Fail the render if the svg defines an SVG font. Batik paints a glyph's child elements for every character inside a
+  single node, where it can't halt, and browsers don't support SVG fonts, so a plugin can't rely on them."
+  [^SVGOMDocument svg-document]
+  (doseq [tag ["font" "glyph"]]
+    (when (pos? (.getLength (.getElementsByTagNameNS svg-document SVGConstants/SVG_NAMESPACE_URI tag)))
+      (throw (ex-info (i18n/tru "SVG fonts are not supported")
+                      {:type ::svg-font-refused})))))
+
 (def ^:private max-expanded-elements
   "Budget for the svg's element count, counting each `<use>` as a copy of what it references."
   200000)
 
+(def ^:private max-expanded-text-chars
+  "Budget for the svg's text, in characters, counting each `<use>` and `<tref>` as a copy of what it references. Batik
+  keeps about 1.3 KB of layout per character, and lays out `<clipPath>` text while it builds the document."
+  50000)
+
 (defn check-expanded-size!
-  "Fail the render if the svg's element count, with every `<use>` expanded, exceeds [[max-expanded-elements]]. Nested
-  `<use>`s multiply, so a svg of a few hundred bytes can otherwise expand to billions of elements in Batik."
+  "Fail the render if the svg, with every `<use>` and `<tref>` expanded, has more than [[max-expanded-elements]]
+  elements or more than [[max-expanded-text-chars]] characters of text. Nested `<use>`s multiply, so a svg of a few
+  hundred bytes can otherwise expand to billions of elements in Batik. Returns `[elements chars]`."
   [^SVGOMDocument svg-document]
   (let [sizes (volatile! {})
         size  (fn size [^Element el]
                 (or (@sizes el)
                     (do
                       ;; seeded so a `<use>` cycle terminates; Batik refuses cycles itself
-                      (vswap! sizes assoc el 0)
-                      (let [href     (when (= "use" (.getLocalName el)) (element-href el))
-                            target   (when (some-> href (str/starts-with? "#"))
-                                       (.getElementById svg-document (subs href 1)))
-                            children (.getChildNodes el)
-                            n        (reduce (fn [n i]
-                                               (let [child (.item children i)]
-                                                 (cond-> n (instance? Element child) (+ (size child)))))
-                                             (inc (if target (size target) 0))
-                                             (range (.getLength children)))]
+                      (vswap! sizes assoc el [0 0])
+                      (let [tag       (.getLocalName el)
+                            href      (when (contains? #{"use" "tref"} tag) (element-href el))
+                            target    (when (some-> href (str/starts-with? "#"))
+                                        (.getElementById svg-document (subs href 1)))
+                            children  (.getChildNodes el)
+                            [n chars] (reduce (fn [[n chars] i]
+                                                (let [child (.item children i)]
+                                                  (cond
+                                                    (instance? Element child)
+                                                    (let [[n' chars'] (size child)]
+                                                      [(+ n n') (+ chars chars')])
+
+                                                    ;; `<style>` text is cleared before the render
+                                                    (and (instance? Text child) (not= "style" tag))
+                                                    [n (+ chars (.getLength ^Text child))]
+
+                                                    :else
+                                                    [n chars])))
+                                              (let [[n chars] (if target (size target) [0 0])]
+                                                [(inc n) chars])
+                                              (range (.getLength children)))]
                         (when (> n (long max-expanded-elements))
                           (throw (ex-info (i18n/tru "SVG expands to more than {0} elements" max-expanded-elements)
                                           {:type ::too-many-elements})))
-                        (vswap! sizes assoc el n)
-                        n))))]
+                        (when (> chars (long max-expanded-text-chars))
+                          (throw (ex-info (i18n/tru "SVG expands to more than {0} characters of text"
+                                                    max-expanded-text-chars)
+                                          {:type ::too-much-text})))
+                        (vswap! sizes assoc el [n chars])
+                        [n chars]))))]
     (size (.getDocumentElement svg-document))))

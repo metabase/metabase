@@ -23,10 +23,12 @@
    (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
    (org.apache.batik.bridge Bridge BridgeContext FilterBridge UserAgent)
    (org.apache.batik.bridge.svg12 SVG12BridgeContext)
+   (org.apache.batik.css.parser DefaultDocumentHandler Parser)
    (org.apache.batik.gvt GraphicsNode)
    (org.apache.batik.transcoder SVGAbstractTranscoder SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent TranscoderInput TranscoderOutput)
    (org.apache.batik.transcoder.image PNGTranscoder)
    (org.apache.batik.util HaltingThread ParsedURL SVGConstants)
+   (org.w3c.css.sac CSSException)
    (org.w3c.dom Element Node)))
 
 (set! *warn-on-reflection* true)
@@ -73,6 +75,48 @@
       (doto ^Element node
         (.setTextContent ""))
       node)))
+
+(def ^:private costly-style-properties
+  "Properties Batik draws at a cost the svg's size doesn't bound. A dash pattern cuts a stroke into path length / pattern
+  length dashes and holds the outline of every one at once (a 180-character path took GBs of heap), and a marker is
+  drawn again at every vertex."
+  #{"stroke-dasharray" "marker" "marker-start" "marker-mid" "marker-end"})
+
+(defn- style-properties
+  "Names of the properties Batik's CSS parser reads from `style`, lower-cased."
+  [^String style]
+  (let [names  (volatile! #{})
+        parser (doto (Parser.)
+                 (.setDocumentHandler (proxy [DefaultDocumentHandler] []
+                                        (property [property-name _value _important?]
+                                          (vswap! names conj (u/lower-case-en property-name))))))]
+    (try
+      (.parseStyleDeclaration parser style)
+      (catch CSSException _
+        ;; Batik fails the render on a style it can't parse; refuse it here, since the names read so far may be partial
+        (throw (ex-info (i18n/tru "SVG has a style attribute that can''t be parsed")
+                        {:type ::style-refused}))))
+    @names))
+
+(defn- strip-costly-styles
+  "Remove [[costly-style-properties]] from a plugin's svg element, so dashed lines are drawn solid and markers not at
+  all. `<style>` elements are cleared and external stylesheets refused, so the attributes and the `style` attribute of
+  each element are the only places they can be set."
+  [^Node node]
+  (when (instance? Element node)
+    (let [^Element el node]
+      (run! #(.removeAttribute el %) costly-style-properties)
+      (when (.hasAttribute el "style")
+        (let [kept (->> (str/split (.getAttribute el "style") #";")
+                        (remove #(contains? costly-style-properties
+                                            (u/lower-case-en (str/trim (first (str/split % #":" 2))))))
+                        (str/join ";"))]
+          (.setAttribute el "style" kept)
+          ;; the split above doesn't know CSS strings and comments; check what Batik's own parser reads
+          (when (some costly-style-properties (style-properties kept))
+            (throw (ex-info (i18n/tru "SVG style attributes must not hide stroke-dasharray or marker properties")
+                            {:type ::style-refused})))))))
+  node)
 
 (defn- sanitize-svg
   "Using a regex of negated allowed characters according to the XML 1.0 spec, replace disallowed characters with an
@@ -230,11 +274,13 @@
       (throw e))))
 
 (defn- render-svg
-  ^bytes [^SVGOMDocument svg-document]
+  ^bytes [^SVGOMDocument svg-document builtin?]
   (style/register-fonts-if-needed!)
   (svg.checks/check-embedded-resources! svg-document)
   (with-open [os (ByteArrayOutputStream.)]
-    (let [^SVGOMDocument fixed-svg-doc (post-process svg-document fix-fill clear-style-node)
+    (let [^SVGOMDocument fixed-svg-doc (if builtin?
+                                         (post-process svg-document fix-fill clear-style-node)
+                                         (post-process svg-document fix-fill clear-style-node strip-costly-styles))
           in                           (TranscoderInput. fixed-svg-doc)
           out                          (TranscoderOutput. os)
           acquired                     (atom nil)
@@ -257,14 +303,15 @@
 
 (defn svg-string->bytes
   "Convert a string (from svg rendering) an svg document then return the bytes. Pass `:builtin? true` only for svg our
-  own charts produced; it skips the element budget meant for svg from custom-viz plugins."
+  own charts produced; it skips the budgets and the dash and marker stripping meant for svg from custom-viz plugins."
   ([s]
    (svg-string->bytes s nil))
   ([s {:keys [builtin?]}]
    (let [svg-document (parse-svg-string s)]
      (when-not builtin?
+       (svg.checks/refuse-svg-fonts! svg-document)
        (svg.checks/check-expanded-size! svg-document))
-     (render-svg svg-document))))
+     (render-svg svg-document builtin?))))
 
 (defn funnel
   "Clojure entrypoint to render a funnel chart. Data should be vec of [[Step Measure]] where Step is
@@ -281,7 +328,7 @@
                           :settings      settings
                           :tokenFeatures (premium-features/token-features)})
       :content
-      svg-string->bytes))
+      (svg-string->bytes {:builtin? true})))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defn ^:dynamic *javascript-visualization*
@@ -318,7 +365,7 @@
                           :data          data
                           :tokenFeatures (premium-features/token-features)})
       :content
-      svg-string->bytes))
+      (svg-string->bytes {:builtin? true})))
 
 (def ^:private icon-paths
   {:dashboard "M32 28a4 4 0 0 1-4 4H4a4.002 4.002 0 0 1-3.874-3H0V4a4 4 0 0 1 4-4h25a3 3 0 0 1 3 3v25zm-4 0V8H4v20h24zM7.273 18.91h10.182v4.363H7.273v-4.364zm0-6.82h17.454v4.365H7.273V12.09zm13.09 6.82h4.364v4.363h-4.363v-4.364z"
@@ -339,4 +386,4 @@
     (binding [*svg-render-width*       (float 33)
               *svg-render-height*      (float 33)
               *svg-background-color*   nil]
-      (svg-string->bytes svg-string))))
+      (svg-string->bytes svg-string {:builtin? true}))))

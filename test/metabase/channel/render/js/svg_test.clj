@@ -192,6 +192,32 @@
                             (js.svg/svg-string->bytes (nested-use-svg 6))))
       (is (bytes? (js.svg/svg-string->bytes (nested-use-svg 6) {:builtin? true}))))))
 
+(defn- line-svg [defs path-attrs]
+  (str "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">" defs
+       "<path d=\"M10 50 L50 50 L90 50\" stroke=\"black\" stroke-width=\"4\" " path-attrs "/></svg>"))
+
+(def ^:private marker-defs
+  "<defs><marker id=\"m\" markerWidth=\"10\" markerHeight=\"10\"><rect width=\"10\" height=\"10\" fill=\"red\"/></marker></defs>")
+
+(deftest svg-string->bytes-strips-dashes-and-markers-test
+  (testing "plugin svg is drawn with solid strokes and no markers, however a dash pattern or marker reaches the path
+            (Batik holds every dash at once, so a 180-character path took GBs of heap)"
+    (let [solid (js.svg/svg-string->bytes (line-svg marker-defs ""))]
+      (doseq [[label svg] [["attribute" (line-svg "" "stroke-dasharray=\"2\"")]
+                           ["style" (line-svg "" "style=\"fill: none; STROKE-DASHARRAY: 2\"")]
+                           ["inherited" (str "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">"
+                                             "<g style=\"stroke-dasharray: 2\"><path d=\"M10 50 L50 50 L90 50\" "
+                                             "stroke=\"black\" stroke-width=\"4\"/></g></svg>")]
+                           ["markers" (line-svg marker-defs "marker-mid=\"url(#m)\" style=\"marker-end: url(#m)\"")]]]
+        (testing label
+          (is (= (seq solid) (seq (js.svg/svg-string->bytes svg)))))))
+    (testing "our own charts keep theirs"
+      (is (not= (seq (js.svg/svg-string->bytes (line-svg "" "") {:builtin? true}))
+                (seq (js.svg/svg-string->bytes (line-svg "" "stroke-dasharray=\"2\"") {:builtin? true}))))))
+  (testing "a dash pattern the declaration split misses, behind a comment, is refused"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must not hide stroke-dasharray"
+                          (js.svg/svg-string->bytes (line-svg "" "style=\"fill: none; /**/stroke-dasharray: 2\""))))))
+
 (deftest svg-string->bytes-times-out-test
   (testing "a transcode past the deadline is halted and the render fails"
     (with-redefs [svg.checks/max-expanded-elements Long/MAX_VALUE
