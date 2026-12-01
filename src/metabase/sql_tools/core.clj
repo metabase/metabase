@@ -285,9 +285,9 @@
 (mu/defn swap-tables :- [:or
                          [:map {:closed true} [:sql :string]]
                          [:map {:closed true} [:reason :string] [:detail [:maybe :string]]]]
-  "`sql` with each table reference that `tables`, a [[replace-names]] `:tables` map, replaces written as its
-  replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when a
-  reference cannot be replaced in the text. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
+  its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
+  a reference cannot be replaced in the text. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the
   reasons."
   [driver :- :keyword
    sql    :- :string

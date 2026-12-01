@@ -265,6 +265,13 @@
     (get m k)
     (throw (ast/python-error "KeyError" (str "'" k "'")))))
 
+(defn- table-replacement-map
+  "The `tables` of a replacements map as `[db schema table]` -> replacement. `db` is the catalog (BigQuery project,
+  ClickHouse database), nil when the key names none. Port of `_table_map`."
+  [replacements]
+  (into {} (for [[k new-name] (get replacements "tables")]
+             [[(get k "db") (get k "schema") (required k "table")] new-name])))
+
 (defn replace-names
   "`sql` with the schema, table and column names in `replacements` replaced:
 
@@ -276,13 +283,11 @@
   single identifier is quoted whole (see [[set-identifier!]]). Callers still pass system-generated names: the GraalPy
   backend does not quote them. Port of `replace_names`."
   [dialect sql replacements]
-  (let [{:strs [schemas tables columns]} replacements
+  (let [{:strs [schemas columns]} replacements
         schemas  (or schemas {})
         context  {:schemas        schemas
                   :folded-schemas (fold-keys (map (fn [[k v]] [[k] v]) schemas))
-                  ;; (db schema table) -> replacement; db is the catalog (BigQuery project, ClickHouse database)
-                  :table-map      (into {} (for [[k new-name] tables]
-                                             [[(get k "db") (get k "schema") (required k "table")] new-name]))
+                  :table-map      (table-replacement-map replacements)
                   ;; (schema table column) -> new name, in the order the keys came: the first matching key wins
                   :column-map     (ordered-entries (for [[k new-name] columns]
                                                      [[(get k "schema") (get k "table") (required k "column")] new-name]))}
@@ -323,8 +328,9 @@
     (when (and (every? some? spans)
                (every? (fn [[[_ previous-end] [next-start _]]]
                          (and (<= previous-end next-start)
-                              ;; `(?U)`: Python's `\s` matches every Unicode space.
-                              (re-matches #"(?U)\s*\.\s*" (subs sql previous-end next-start))))
+                              ;; `(?U)`: Python's `\s` matches every Unicode space, and U+001C to U+001F, which
+                              ;; Java's does not.
+                              (re-matches #"(?U)[\s\x1C-\x1F]*\.[\s\x1C-\x1F]*" (subs sql previous-end next-start))))
                        (partition 2 1 spans)))
       spans)))
 
@@ -352,6 +358,38 @@
 (defn- refusal [reason detail]
   {:refusal {:reason reason :reason_detail detail}})
 
+(def ^:private pg-reserved-words
+  "The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
+  those it allows only as function or type names. The port's generator knows the reserved words of MySQL and Redshift,
+  and has no list for Postgres. Port of `_PG_RESERVED_WORDS`."
+  #{"all" "analyse" "analyze" "and" "any" "array" "as" "asc" "asymmetric" "authorization" "binary" "both" "case" "cast"
+    "check" "collate" "collation" "column" "concurrently" "constraint" "create" "cross" "current_catalog"
+    "current_date" "current_role" "current_schema" "current_time" "current_timestamp" "current_user" "default"
+    "deferrable" "desc" "distinct" "do" "else" "end" "except" "false" "fetch" "for" "foreign" "freeze" "from" "full"
+    "grant" "group" "having" "ilike" "in" "initially" "inner" "intersect" "into" "is" "isnull" "join" "lateral"
+    "leading" "left" "like" "limit" "localtime" "localtimestamp" "natural" "not" "notnull" "null" "offset" "on" "only"
+    "or" "order" "outer" "overlaps" "placing" "primary" "references" "returning" "right" "select" "session_user"
+    "similar" "some" "symmetric" "system_user" "table" "tablesample" "then" "to" "trailing" "true" "union" "unique"
+    "user" "using" "variadic" "verbose" "when" "where" "window" "with"})
+
+(def ^:private lower-folding-dialects
+  "The dialects whose database folds an unquoted name to lower case and reads a quoted name as written."
+  #{"postgres" "redshift"})
+
+(defn- table-alias
+  "The alias that names what the table name `identifier` names, which the SQL holds as `written`: `written`, or, when
+  `identifier` is an unquoted word that `dialect` reserves, the word quoted, in the case the database folds an
+  unquoted name to. Port of `_table_alias`."
+  [identifier written dialect]
+  (if (ast/quoted? identifier)
+    written
+    (let [ident-name (ast/node-name identifier)
+          folded     (cond-> ident-name (lower-folding-dialects dialect) ast/lower)
+          reserved?  (and (= dialect "postgres") (contains? pg-reserved-words (ast/lower ident-name)))
+          ;; The generator also quotes a word its own dialect reserves.
+          alias      (ast/sql (ast/identifier folded reserved?) dialect)]
+      (if (= alias folded) written alias))))
+
 (defn- not-located [label]
   (refusal "reference-not-located" label))
 
@@ -371,18 +409,24 @@
                         name-end
                         (cond-> (swapped-name table "this" replacement dialect)
                           ;; Oracle takes no AS before a table alias.
-                          aliased? (str (if (= dialect "oracle") " " " AS ") (subs sql name-start name-end)))]}
+                          aliased? (str (if (= dialect "oracle") " " " AS ")
+                                        (table-alias (ast/this table) (subs sql name-start name-end) dialect)))]}
           aliased? (assoc :alias [table-name replacement]))))))
 
 (defn- qualifier-edit
   "For `column`, whose qualifier names a table that `replacement` replaces: `{:edit [start end text]}`, or
   `{:refusal result}`. When `renamed?`, the qualifier becomes the replacement's name; otherwise it loses its schema,
-  for the alias its table took."
+  for the alias its table took, and the table name is written as [[table-alias]] writes it."
   [column replacement renamed? ^String sql token-spans inserts dialect]
   (if-let [spans (located-parts column ["catalog" "db" "table"] sql token-spans inserts)]
-    {:edit (if renamed?
-             [(ffirst spans) (second (peek spans)) (swapped-name column "table" replacement dialect)]
-             [(ffirst spans) (first (peek spans)) ""])}
+    (let [[name-start name-end] (peek spans)]
+      {:edit (if renamed?
+               [(ffirst spans) name-end (swapped-name column "table" replacement dialect)]
+               (let [written (subs sql name-start name-end)
+                     alias   (table-alias (ast/arg column "table") written dialect)]
+                 (if (= alias written)
+                   [(ffirst spans) name-start ""]
+                   [(ffirst spans) name-end alias])))})
     (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))))
 
 (defn- statement-edits
@@ -447,16 +491,34 @@
        result))))
 
 (defn swap-tables
-  "`sql` with each table reference that the `tables` of `replacements` replace (as [[replace-names]] reads them, and
-  for the same references) written as its replacement, and every other character as given: `{:sql ...}`, or
-  `{:reason ... :reason_detail ...}` when a reference cannot be replaced in the text. A `replacements` holding
-  `schemas` or `columns` is a ValueError. Port of `swap_tables`, whose docstring says what changes in the text and
-  gives the reasons."
+  "`sql` with each table reference that [[replace-names]] would replace under the `tables` of `replacements` written
+  as its replacement, and every other character as given: `{:sql ...}`, or
+  `{:reason ... :reason_detail ...}` when a reference cannot be replaced in the text. Nothing in `sql` is
+  reconstructed from the parsed tree: the tree only says where each name is.
+
+  What changes in the text:
+  - The whole name of a replaced reference becomes the name [[replace-names]] would give it.
+  - A replaced reference in FROM or a JOIN that has no alias takes its own table name, as written, as its alias, so
+    that column qualifiers naming the table resolve as they did.
+  - A column qualifier that names a replaced table with its schema loses the schema.
+  - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema, in the
+    case the database folds it to.
+  - A replaced reference that has no alias and stands where it can take none, as the table a statement writes does,
+    makes its table name a renamed one in its statement: no reference without an alias to a replaced table of that
+    name takes an alias there, and each column qualifier that names such a table becomes the replacement's name.
+
+  Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
+  no position for a name part, the text there is not that name, something other than a dot stands between two parts,
+  or the reference is a T-SQL `#` temp table); `\"ambiguous-table-name\"`, detail the table name (two references in
+  FROM or a JOIN without an alias have the same table name and different replacements, or a column qualifier without
+  a schema has a renamed name that two replaced tables with different replacements have); and
+  `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema has a renamed name that the
+  statement also gives to an alias, a CTE or a table that is not replaced). A `replacements` holding `schemas` or
+  `columns` is a ValueError. Port of `swap_tables`."
   [dialect ^String sql replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
-  (let [table-map   (into {} (for [[k new-name] (get replacements "tables")]
-                               [[(get k "db") (get k "schema") (required k "table")] new-name]))
+  (let [table-map   (table-replacement-map replacements)
         inserts     (statements/placeholder-cast-offsets sql dialect)
         token-spans (ast/token-spans sql dialect)
         results     (vec

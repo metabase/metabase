@@ -914,8 +914,8 @@
   (native-perms-database-ids db-ids query-perm-types))
 
 (mu/defn native-results-database-ids :- [:set ::lib.schema.id/database]
-  "The set of those of `db-ids` where the current user may see what a native query of no Cards returns that someone
-  else wrote: what [[native-query-database-ids]] asks, less the permission to write such a query."
+  "The set of those of `db-ids` where the current user may see the results of a native query of no Cards written by
+  someone else: what [[native-query-database-ids]] asks, less the permission to write such a query."
   [db-ids :- [:sequential ::lib.schema.id/database]]
   (native-perms-database-ids db-ids [:perms/view-data]))
 

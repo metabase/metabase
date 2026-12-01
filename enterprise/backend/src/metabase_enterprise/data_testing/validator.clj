@@ -7,12 +7,12 @@
 
   - Guard A (pre-rewrite): every table the query under test reads must have a declared input, and every declared
     input must be read, and no two inputs may be ones a reference cannot tell apart. A read with no input would leave
-    that table pointing at the REAL table (via `replace-names` `:allow-unused?`) — a false-green that reads production
-    data into a passing test.
+    that table reading the real table, since the swap leaves a reference it has no replacement for — a false green
+    that reads production data into a passing test.
   - Guard B (post-rewrite): every table the rewritten queries read must be one of the run's temp tables. A leftover
-    real table means `replace-names` did not rewrite something it should have (e.g. a reference shape the parser
-    could not match), and running it would hit the real table or error at execution. This covers the query under test
-    and every expectation that carries the author's own SQL.
+    real table means the swap missed a reference (e.g. a reference shape the parser could not match), and running it
+    would hit the real table or error at execution. This covers the query under test and every expectation that
+    carries the author's own SQL.
 
   The parser reports the table an INSERT, UPDATE or DELETE writes among the tables a query reads, so both guards cover
   the tables a subject modifies.
@@ -82,14 +82,16 @@
 (mu/defn- surviving-references :- [:sequential :string]
   "Guard B: the real-table references still in the *rewritten* query, as labels for the author.
   After the rewrite every reference should be a temp table we created; a leftover means
-  `replace-names` did not remap something and running it would read the real table or error at
+  the swap missed a reference and running it would read the real table or error at
   execution. Two ways a reference survives, both caught here:
 
   - a real *table* reference (`rewritten-tables` not in `temp-tables`) — a relation the rewrite
     missed entirely;
   - a *column qualified by a table name* that is no longer a FROM alias (`dangling-qualifiers`,
-    from the parser's `:missing-table-alias` errors) — e.g. `people.id` after `FROM people` was
-    rewritten to a temp table, which the table-level parse does not see as a reference.
+    from the parser's `:missing-table-alias` errors) — e.g. `people.id` after `FROM (people JOIN
+    orders ...)`: the swap gives `people` no alias and writes its temp table's name into the
+    qualifier, and the parser takes no table inside the parentheses for a FROM table. The
+    table-level parse does not see the qualifier as a reference.
 
   Empty means the rewrite was total. Deduplicated, sorted, rendered as names for the 400 message."
   [rewritten-tables    :- [:set ::data-testing.schema/table]
@@ -143,12 +145,12 @@
     :expectation (tru "expectation {0}" (pr-str x))))
 
 (mu/defn- check-rewrite
-  "Throw unless every table `rewritten`, the rewritten SQL of `source`, reads is one of `temp-tables`. `source` is nil, the
-  query under test, or an expectation."
+  "Throw unless every table that `rewritten` reads is one of `temp-tables`. `rewritten` is the rewritten SQL of
+  `source`: nil for the query under test, or an expectation."
   [driver      :- :keyword
    rewritten   :- :string
    temp-tables :- [:set :string]
-   source      :- [:maybe [:tuple [:= :expectation] :string]]]
+   source      :- ::sql-source]
   (when-let [surviving (seq (surviving-references
                              (data-testing.compile/referenced-tables driver rewritten)
                              temp-tables
@@ -158,7 +160,7 @@
             (if source
               (tru "The SQL of {0} reads table(s) this test does not stand in for: {1}. An expectation may only read the output of the query under test and its declared inputs."
                    (sql-source-label source) (str/join ", " surviving))
-              (tru "The test could not fully remap the query under test to test tables; these reference(s) remain: {0}. Alias each source table and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`), not by the table name."
+              (tru "The test could not fully remap the query under test to test tables; these reference(s) remain: {0}. The test replaces a table only where the query names it plainly in FROM or a JOIN. Alias each such table and qualify its columns by the alias (e.g. `FROM my_table t ... t.col`)."
                    (str/join ", " surviving)))
             (cond-> {:references (vec surviving)}
               source (assoc :expectation (second source)))))))
@@ -175,7 +177,8 @@
    output-token     :- [:maybe ::data-testing.compile/output-token]
    temp-tables      :- [:set :string]]
   (try
-    (let [query (data-testing.compile/replace-tables driver sql replacements output-token)]
+    (let [query (data-testing.compile/replace-tables driver sql replacements output-token
+                                                     (sql-source-label [:expectation expectation-name]))]
       (check-rewrite driver query temp-tables [:expectation expectation-name])
       query)
     (catch Exception e
@@ -188,8 +191,7 @@
                 {:expectation expectation-name}))
 
         (= ::data-testing.errors/unreplaceable-reference (:error-type (ex-data e)))
-        (throw (ex-info (tru "In the SQL of {0}: {1}" (sql-source-label [:expectation expectation-name]) (ex-message e))
-                        (assoc (ex-data e) :expectation expectation-name)))
+        (throw (ex-info (ex-message e) (assoc (ex-data e) :expectation expectation-name)))
 
         :else
         (throw e)))))

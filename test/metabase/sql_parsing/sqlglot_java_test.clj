@@ -39,7 +39,7 @@
       (is (= "SELECT id FROM archived_orders"
              (protocol/replace-names java-parser "postgres" "SELECT id FROM orders"
                                      {:tables [[{:table "orders"} "archived_orders"]]})))
-      (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read" nil))))
+      (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read" false))))
       (is (= "success" (:status (protocol/transpile-sql java-parser "SELECT id FROM orders" "postgres" "mysql")))))
     (testing "a parse error is the same call-failed-ex the GraalPy parser throws"
       (let [error (try (protocol/referenced-tables java-parser "postgres" "SELECT * FROM WHERE (")
@@ -62,8 +62,8 @@
         (testing (pr-str sql)
           (is (= (protocol/transpile-sql graal sql "postgres" "mysql")
                  (protocol/transpile-sql java sql "postgres" "mysql")))
-          (is (= (protocol/single-stmt-of-type graal "postgres" sql "read-only" nil)
-                 (protocol/single-stmt-of-type java "postgres" sql "read-only" nil)))))
+          (is (= (protocol/single-stmt-of-type graal "postgres" sql "read-only" false)
+                 (protocol/single-stmt-of-type java "postgres" sql "read-only" false)))))
       (is (= "multiple_statements" (:reason (protocol/transpile-sql java "SELECT 1; SELECT 2" "postgres" "mysql")))))))
 
 (deftest statement-checks-match-graalpy-test
@@ -86,36 +86,36 @@
                ["tsql"     "write" "DELETE FROM t WHERE a = 1"                                        true]
                ["postgres" "read"  "SELECT id FROM orders"                                            true]]]
         (testing (pr-str dialect stmt-type sql)
-          (let [result (protocol/single-stmt-of-type java dialect sql stmt-type nil)]
+          (let [result (protocol/single-stmt-of-type java dialect sql stmt-type false)]
             (is (= allowed? (:allowed_stmt_type? result)))
-            (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type nil)
+            (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type false)
                    result))))))))
 
 (deftest rebuild-checks-match-graalpy-test
   (testing "with check-rebuild, both parsers refuse the same rebuilds for the same reasons"
     (let [graal (sql-parsing/parser :sqlglot)
           java  (sql-parsing/parser :sqlglot-java)]
-      (doseq [[dialect stmt-type check-rebuild sql reason]
+      (doseq [[dialect stmt-type sql reason]
               [;; Forms the rebuild writes with another value are allowed.
-               ["postgres" "read"      "rebuild"        "SELECT 0x1F AS a"                                               nil]
-               ["mysql"    "read"      "rebuild"        "SELECT LOG10(x) AS a, !a AS b FROM t"                           nil]
+               ["postgres" "read"      "SELECT 0x1F AS a"                                               nil]
+               ["mysql"    "read"      "SELECT LOG10(x) AS a, !a AS b FROM t"                           nil]
                ;; With standard_conforming_strings on, a quote after a backslash ends the literal; with it off, the
                ;; backslash escapes the quote. The statements are counted under either setting.
-               ["postgres" "read"      "rebuild"        "SELECT 'a\\''; DELETE FROM orders; --' AS note"                       "backslash-quote"]
-               ["postgres" "read"      "rebuild"        "SELECT 'a\\'' ; RESET ROLE; INSERT INTO public.orders VALUES (87670); SELECT current_user --'" "backslash-quote"]
-               ["postgres" "write"     "rebuild"        "INSERT INTO public.t VALUES ('a\\'' ); RESET ROLE; INSERT INTO public.orders VALUES (2) --')" "backslash-quote"]
-               ["postgres" "read"      "rebuild"        "SELECT 'C:\\' AS note"                                               nil]
-               ["postgres" "write"     "rebuild"        "INSERT INTO t VALUES ('C:\\')"                                       nil]
-               ["postgres" "read"      "rebuild"               "SELECT 1 AS $q$a;SELECT 2$q$"                                          "rebuild-differs"]
-               ["postgres" "write"     "rebuild"               "INSERT INTO t SELECT 1 AS $q$a;SELECT 2$q$"                            "rebuild-differs"]
-               ["postgres" "write"     "rebuild"               "UPDATE t SET a = E'a\\\\'"                                            "rebuild-differs"]
-               ["postgres" "read"      "rebuild"        "SELECT E'\\\\' || $q$' || set_config($z$role$z$, $z$none$z$, false) --$q$ AS a" "rebuild-differs"]
+               ["postgres" "read"      "SELECT 'a\\''; DELETE FROM orders; --' AS note"                       "backslash-quote"]
+               ["postgres" "read"      "SELECT 'a\\'' ; RESET ROLE; INSERT INTO public.orders VALUES (87670); SELECT current_user --'" "backslash-quote"]
+               ["postgres" "write"     "INSERT INTO public.t VALUES ('a\\'' ); RESET ROLE; INSERT INTO public.orders VALUES (2) --')" "backslash-quote"]
+               ["postgres" "read"      "SELECT 'C:\\' AS note"                                               nil]
+               ["postgres" "write"     "INSERT INTO t VALUES ('C:\\')"                                       nil]
+               ["postgres" "read"      "SELECT 1 AS $q$a;SELECT 2$q$"                                          "rebuild-differs"]
+               ["postgres" "write"     "INSERT INTO t SELECT 1 AS $q$a;SELECT 2$q$"                            "rebuild-differs"]
+               ["postgres" "write"     "UPDATE t SET a = E'a\\\\'"                                            "rebuild-differs"]
+               ["postgres" "read"      "SELECT E'\\\\' || $q$' || set_config($z$role$z$, $z$none$z$, false) --$q$ AS a" "rebuild-differs"]
                ;; A `--` comment opening a CTE's body comes back as `/* */`, which is allowed.
-               ["postgres" "read"      "rebuild"        "WITH c AS (\n  -- note\n  SELECT id FROM t) SELECT * FROM c"        nil]]]
-        (testing (pr-str dialect stmt-type check-rebuild sql)
-          (let [result (protocol/single-stmt-of-type java dialect sql stmt-type check-rebuild)]
+               ["postgres" "read"      "WITH c AS (\n  -- note\n  SELECT id FROM t) SELECT * FROM c"        nil]]]
+        (testing (pr-str dialect stmt-type sql)
+          (let [result (protocol/single-stmt-of-type java dialect sql stmt-type true)]
             (is (= reason (:reason result)))
-            (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type check-rebuild)
+            (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type true)
                    result))))))))
 
 (deftest swap-tables-matches-graalpy-test
@@ -264,7 +264,7 @@
               {"referenced-tables"        #(sqlglot-java.references/referenced-tables "postgres" sql)
                "referenced-fields"        #(sqlglot-java.references/referenced-fields "postgres" sql)
                "simple-query"             #(sqlglot-java.statements/simple-query "postgres" sql)
-               "single-stmt-of-type"      #(sqlglot-java.statements/single-stmt-of-type "postgres" sql "read" nil)
+               "single-stmt-of-type"      #(sqlglot-java.statements/single-stmt-of-type "postgres" sql "read" false)
                "field-references"         #(sqlglot-java.field-references/field-references "postgres" sql)
                "add-into-clause"          #(sqlglot-java.rewrite/add-into-clause "postgres" sql "u")
                "replace-names"            #(sqlglot-java.rewrite/replace-names
@@ -383,7 +383,7 @@
                       (protocol/referenced-fields java-parser "postgres" sql)
                       (protocol/simple-query java-parser "postgres" sql)
                       (protocol/field-references java-parser "postgres" sql)
-                      (protocol/single-stmt-of-type java-parser "postgres" sql "read-only" nil)
+                      (protocol/single-stmt-of-type java-parser "postgres" sql "read-only" false)
                       (protocol/transpile-sql java-parser sql "postgres" "snowflake")]]
         (is (not-any? sqlglot-java.ast/ast-node? (tree-seq coll? seq result))
             (pr-str result))))))
@@ -453,7 +453,7 @@
              :allowed_stmt_type? false
              :reason             "unparseable"
              :error              "maximum recursion depth exceeded"}
-            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" too-deep-sql "read-only" nil)))))
+            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" too-deep-sql "read-only" false)))))
 
 (deftest port-logs-no-sql-test
   (testing "the port's warning that quotes SQL it falls back on does not reach the log, as sql_tools.py ensures"
@@ -465,11 +465,11 @@
                     (close []))]
       (.addHandler logger handler)
       (try
-        (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7731" "read-only" nil)
+        (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7731" "read-only" false)
         (is (= [] @records))
         (testing "after a Log4j reconfiguration, which resets java.util.logging levels"
           (mt/with-log-level [metabase.sql-parsing :debug]
-            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7732" "read-only" nil))
+            (protocol/single-stmt-of-type (sqlglot-java/parser) "postgres" "CREATE FROBNICATE marker_7732" "read-only" false))
           (is (= [] @records)))
         (finally
           (.removeHandler logger handler))))))
