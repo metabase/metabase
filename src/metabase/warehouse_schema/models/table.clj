@@ -196,7 +196,8 @@
                  (= new-data-source :metabase-transform))
         (throw (ex-info "Cannot set data_source to metabase-transform"
                         {:status-code 400})))))
-  (when (and (contains? changes :visibility_type)
+  (when (and (not mi/*deserializing?*)
+             (contains? changes :visibility_type)
              (contains? changes :data_layer)
              (not= (keyword (:visibility_type changes)) (keyword (:visibility_type original-table)))
              (not= (keyword (:data_layer changes)) (keyword (:data_layer original-table))))
@@ -215,6 +216,9 @@
                           (not= (keyword data_layer)
                                 (keyword original-v2)))]
     (cond
+      (and v1-changing? v2-changing? mi/*deserializing?*)
+      changes
+
       ;; Error: don't allow updating both at once
       (and v1-changing? v2-changing?)
       (throw (ex-info "Cannot update both visibility_type and data_layer"
