@@ -5660,15 +5660,15 @@
   (impl/test-migrations ["i1e0dd" "b9k3yf"] [migrate!]
     (let [db-id  (t2/insert-returning-pk! :metabase_database {:name       "Data Layer DB"
                                                               :engine     "h2"
-                                                              :created_at :%now
-                                                              :updated_at :%now
+                                                              :created_at [:now]
+                                                              :updated_at [:now]
                                                               :details    "{}"})
           table! (fn [values]
                    (t2/insert-returning-pk! :metabase_table (merge {:active     true
                                                                     :db_id      db-id
                                                                     :name       (mt/random-name)
-                                                                    :created_at :%now
-                                                                    :updated_at :%now}
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]}
                                                                    values)))
           rows   {(table! {:visibility_type "cruft" :data_layer "internal"})    "hidden"
                   (table! {:visibility_type "technical" :data_layer "final"})   "hidden"
@@ -5691,20 +5691,20 @@
   (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                  :engine     "h2"
-                                                                 :created_at :%now
-                                                                 :updated_at :%now
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
                                                                  :details    "{}"})
           table!    (fn [values]
                       (t2/insert-returning-pk! :metabase_table (merge {:active     true
                                                                        :db_id      db-id
                                                                        :name       (mt/random-name)
-                                                                       :created_at :%now
-                                                                       :updated_at :%now}
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
                                                                       values)))
           settings! (fn [table-id values]
                       (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
-                                                                        :created_at :%now
-                                                                        :updated_at :%now}
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
                                                                        values)))
           hidden    (table! {:visibility_type "hidden" :data_layer "hidden"})
           visible   (table! {:data_layer "final"})
@@ -5735,23 +5735,23 @@
   (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
-                                                                :created_at :%now
-                                                                :updated_at :%now
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
                                                                 :details    "{}"})
           table-id (t2/insert-returning-pk! :metabase_table {:active          true
                                                              :db_id           db-id
                                                              :name            (mt/random-name)
                                                              :visibility_type "hidden"
                                                              :data_layer      "hidden"
-                                                             :created_at      :%now
-                                                             :updated_at      :%now})]
+                                                             :created_at      [:now]
+                                                             :updated_at      [:now]})]
       (t2/insert! :metabase_table_user_settings {:table_id            table-id
                                                  :visibility_type     "hidden"
                                                  :visibility_type_set true
                                                  :data_layer          "final"
                                                  :data_layer_set      true
-                                                 :created_at          :%now
-                                                 :updated_at          :%now})
+                                                 :created_at          [:now]
+                                                 :updated_at          [:now]})
       (migrate!)
       (testing "user setting of hidden visibility_type wins over user-set data_layer"
         (is (= ["hidden" true]
@@ -5765,19 +5765,19 @@
   (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
     (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
                                                                 :engine     "h2"
-                                                                :created_at :%now
-                                                                :updated_at :%now
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
                                                                 :details    "{}"})
           table-id (t2/insert-returning-pk! :metabase_table {:active     true
                                                              :db_id      db-id
                                                              :name       (mt/random-name)
                                                              :data_layer "final"
-                                                             :created_at :%now
-                                                             :updated_at :%now})]
+                                                             :created_at [:now]
+                                                             :updated_at [:now]})]
       (t2/insert! :metabase_table_user_settings {:table_id            table-id
                                                  :visibility_type_set true
-                                                 :created_at          :%now
-                                                 :updated_at          :%now})
+                                                 :created_at          [:now]
+                                                 :updated_at          [:now]})
       (migrate!)
       (testing "user setting of visible records data_layer of table"
         (is (= ["final" true]
