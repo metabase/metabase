@@ -1,5 +1,4 @@
 import { useField } from "formik";
-import { useEffect } from "react";
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
@@ -22,12 +21,6 @@ export function ProtectMainBranchSwitch() {
   const hasUnpushedChanges = dirtyState?.is_dirty === true;
   const isProtectionBlocked = isDirtyChecked && dirtyState?.is_dirty !== false;
   const isProtected = type === "read-only";
-
-  useEffect(() => {
-    if (isProtectionBlocked && isProtected) {
-      setType("read-write");
-    }
-  }, [isProtectionBlocked, isProtected, setType]);
 
   return (
     <Stack gap="sm">
