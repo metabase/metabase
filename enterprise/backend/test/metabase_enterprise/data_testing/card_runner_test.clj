@@ -531,6 +531,84 @@
                 (refusal-or-outcomes! (native-card (str "SELECT id FROM " venues))
                                       [{:type :empty :name "reads the output" :sql "SELECT *\rFROM {{output}}"}])))))))
 
+(defn- text-type
+  "The `cast_type` of a text column on the current driver."
+  []
+  (second (data-testing.test-util/cast-types)))
+
+(deftest a-comment-form-inside-a-string-literal-or-quoted-name-runs-test
+  ;; The drivers this test has run on.
+  (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
+    (let [[int-type] (data-testing.test-util/cast-types)
+          venues     (qualified :venues)
+          quoted     (fn [column-name]
+                       (if (= :mysql driver/*driver*)
+                         (str "`" column-name "`")
+                         (str "\"" column-name "\"")))
+          run!       (fn [sql columns row]
+                       (refusal-or-outcomes!
+                        (native-card sql)
+                        [{:type :equals :name "the input's row" :format :rows :columns columns :rows [row]}
+                         {:type    :equals :name "another row" :format :rows :columns columns
+                          :rows    [(assoc row "id" -2)]}]))
+          passes     {"the input's row" :passed}]
+      (testing "a carriage return with no line feed after it, in a string literal and in a quoted name"
+        (is (=? passes
+                (run! (str "SELECT id, 'a\rb' AS s, id AS " (quoted "c\rd") " FROM " venues)
+                      [{:name "id" :cast_type int-type} {:name "s" :cast_type (text-type)}
+                       {:name "c\rd" :cast_type int-type}]
+                      {"id" -1 "s" "a\rb" "c\rd" -1}))))
+      (testing "the row comparison can fail: the second expectation, with another id, fails in the same run"
+        (is (=? {"another row" {:status :failed}}
+                (run! (str "SELECT id, 'a\rb' AS s FROM " venues)
+                      [{:name "id" :cast_type int-type} {:name "s" :cast_type (text-type)}]
+                      {"id" -1 "s" "a\rb"}))))
+      (testing "an expectation's SQL with the carriage return in a string literal runs too"
+        (is (= {"reads the output" :passed}
+               (refusal-or-outcomes! (native-card (str "SELECT id, 'a\rb' AS s FROM " venues))
+                                     [{:type :empty
+                                       :name "reads the output"
+                                       :sql  "SELECT * FROM {{output}} WHERE s <> 'a\rb' OR id <> -1"}]))))
+      (testing "control: after the string literal ends, the carriage return is refused"
+        (is (=? (refused-for "lone-carriage-return")
+                (refusal-or-outcomes! (native-card (str "SELECT id, 'a\rb' AS s\rFROM " venues))
+                                      [{:type :empty :name "never reached" :sql "SELECT * FROM {{output}}"}]))))
+      (when (= :mysql driver/*driver*)
+        (testing "on MySQL, `--` with no space after it and `/*!`, in string literals and in quoted names"
+          (is (=? passes
+                  (run! (str "SELECT id, COALESCE(NULL, '--') AS a, 'x--y' AS b, \"--z\" AS c, 'it\\'s --1' AS d,"
+                             " '/*! UNION ALL SELECT id FROM categories */' AS e, id AS `f--g`, id AS `/*!h*/`"
+                             " FROM venues")
+                        (into [{:name "id" :cast_type int-type}]
+                              cat
+                              [(for [column-name ["a" "b" "c" "d" "e"]]
+                                 {:name column-name :cast_type (text-type)})
+                               (for [column-name ["f--g" "/*!h*/"]]
+                                 {:name column-name :cast_type int-type})])
+                        {"id" -1 "a" "--" "b" "x--y" "c" "--z" "d" "it's --1"
+                         "e" "/*! UNION ALL SELECT id FROM categories */" "f--g" -1 "/*!h*/" -1}))))
+        (testing "on MySQL, an expectation's SQL with the forms in string literals runs too"
+          (is (= {"reads the output" :passed}
+                 (refusal-or-outcomes! (native-card "SELECT id, '--x' AS a FROM venues")
+                                       [{:type :empty
+                                         :name "reads the output"
+                                         :sql  "SELECT * FROM {{output}} WHERE a <> '--x' OR a = '/*! y */' OR id <> -1"}]))))
+        (testing "control: on MySQL, the forms after a string literal that holds an escaped quote are refused"
+          (is (=? (refused-for "bare-dash-comment")
+                  (refusal-or-outcomes!
+                   (native-card "SELECT id, 'it\\'s' --1 + (SELECT max(id) FROM categories)\n AS a, 'x' AS b FROM venues")
+                   [{:type :empty :name "never reached" :sql "SELECT * FROM {{output}}"}])))
+          (is (=? (refused-for "executable-comment")
+                  (refusal-or-outcomes!
+                   (native-card "SELECT id, 'it''s' AS a FROM venues /*! UNION ALL SELECT id, 'x' FROM categories */")
+                   [{:type :empty :name "never reached" :sql "SELECT * FROM {{output}}"}])))
+          (is (=? (refused-for "executable-comment" "reads the output")
+                  (refusal-or-outcomes!
+                   (native-card "SELECT id FROM venues")
+                   [{:type :empty
+                     :name "reads the output"
+                     :sql  "SELECT id FROM {{output}} WHERE id <> -1 -- it's\n/*! UNION ALL SELECT id FROM categories */ -- '\n"}]))))))))
+
 ;;; --------------------------------------------- Parenthesized joins ---------------------------------------------
 
 (deftest tables-in-a-parenthesized-join-are-read-from-their-inputs-test
