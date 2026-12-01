@@ -31,8 +31,6 @@ For a nonce-based `style-src` Content Security Policy, install `get-nonce` in th
 
 The package can be imported in Node.js without browser globals. This does not imply support for server-side rendering or hydration.
 
-For one icon without the full icon registry, import the SVG component directly, for example `import TableIcon from "@metabase/ui/icons/table"`. These are raw SVG components. Pass standard SVG sizing and accessibility props instead of the legacy `Icon` component's `size`, `name` or `tooltip` props. `Icon` remains available for name-based lookup.
-
 The provider sets up the theme, the color variables, the font variable and what overlays (modals, tooltips, popovers) need. Wrap your app in it once.
 
 | Prop          | Type                               | Default                     |
@@ -42,6 +40,24 @@ The provider sets up the theme, the color variables, the font variable and what 
 | `theme`       | `MetabaseUIProviderProps["theme"]` | none                        |
 
 `theme` extends Metabase's Mantine theme. The provider owns `fontFamily`, `colors`, `fn` and `other.colorScheme`; use the top-level props for font family and color scheme. The provider raises the default tooltip z-index above a custom `other.popover.zIndex` when needed. An explicit tooltip z-index takes precedence. Other keys, such as `components`, `headings`, `fontFamilyMonospace` and `primaryColor`, can still be overridden. `fonts.css` doesn't include the default monospace font.
+
+### Icons
+
+If you know which icon you need, import it directly to avoid loading the full icon registry. The icon is an SVG component, so use `width` and `height` to size it. Here the text already labels the button, so the icon is decorative:
+
+```tsx
+import TableIcon from "@metabase/ui/icons/table";
+
+export function ViewTableButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button onClick={onClick} type="button">
+      <TableIcon width={16} height={16} aria-hidden="true" /> View table
+    </button>
+  );
+}
+```
+
+If the icon name is only known at runtime, use the name-based `Icon` component instead.
 
 ### Colors
 
