@@ -20,6 +20,11 @@ const noopHandlers: DataGridSelection["handlers"] = {
 
 type CellsMap = Record<string, CellId[]>;
 
+const isEditableTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+    target.isContentEditable);
+
 /**
  * Configuration options for the cell selection hook.
  */
@@ -327,6 +332,10 @@ export const useCellSelection = ({
     }
 
     const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) {
+        return;
+      }
+
       let handled = false;
 
       switch (e.key) {

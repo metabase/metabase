@@ -446,6 +446,40 @@ describe("DataGrid", () => {
     expect(lines[2]).toBe("Item 2\tClothing");
   });
 
+  it("leaves arrow keys to focused text input (#75571)", () => {
+    renderWithProviders(
+      <>
+        <input aria-label="Filter value" />
+        <TestDataGrid enableSelection={true} />
+      </>,
+    );
+
+    act(() => {
+      jest.runAllTimers();
+    });
+
+    const itemCell = screen.getByRole("gridcell", { name: "Item 1" });
+    const nextRowCell = screen.getByRole("gridcell", { name: "Item 2" });
+    fireEvent.mouseDown(itemCell);
+    fireEvent.mouseUp(itemCell);
+    expect(itemCell).toHaveAttribute("aria-selected", "true");
+
+    const input = screen.getByRole("textbox", { name: "Filter value" });
+    act(() => {
+      input.focus();
+    });
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(true);
+    expect(itemCell).toHaveAttribute("aria-selected", "true");
+    expect(nextRowCell).toHaveAttribute("aria-selected", "false");
+
+    act(() => {
+      input.blur();
+    });
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(itemCell).toHaveAttribute("aria-selected", "false");
+    expect(nextRowCell).toHaveAttribute("aria-selected", "true");
+  });
+
   it("uses correct ARIA roles for grid structure (#70547)", () => {
     renderWithProviders(<TestDataGrid />);
 
