@@ -140,6 +140,14 @@
                 (is (not (t2/exists? :model/Collection :id (:id library))))
                 (is (not (t2/exists? :model/Card :id (:id card))))))))))))
 
+(deftest settings-null-url-turns-off-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (is (true? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
+      (testing "a null URL, which the Turn off button sends, turns remote sync off"
+        (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:remote-sync-url nil})
+        (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))))))
+
 (deftest test-connection-test
   (remote-sync.tu/with-repository [url]
     (testing "a reachable repository passes"
