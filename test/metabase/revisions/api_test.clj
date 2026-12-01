@@ -1272,7 +1272,7 @@
                   (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dc-id))))))))
 
 (deftest revert-dashboard-with-a-connected-filter-test
-  (testing "POST /api/revision/revert restores dashcards and their filter connections from the saved revisions"
+  (testing "POST /api/revision/revert restores dashcards and their filter connections from an earlier revision"
     ;; The stored snapshot holds each connection's target with string clause heads, so the revert must decode them
     ;; before it writes the dashcards.
     (let [mp           (mt/metadata-provider)
