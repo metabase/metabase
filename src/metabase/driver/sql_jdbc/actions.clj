@@ -475,6 +475,8 @@
     (next-method action context inputs)))
 
 ;;; Added as a function rather than with `methodical/defmethod`, which would define its var once for each action.
+;;; Adding it through the `driver-api` re-export reaches the multimethod's defining var, since Methodical follows
+;;; Potemkin's alias to it. The `table.row` failure tests in `metabase.actions.actions-test` fail without it.
 (doseq [action [:model.row/create :model.row/update :model.row/delete
                 :table.row/create :table.row/update :table.row/delete]]
   (methodical/add-primary-method! #'driver-api/perform-action!* [:sql-jdbc action] perform-row-action-in-transaction))
