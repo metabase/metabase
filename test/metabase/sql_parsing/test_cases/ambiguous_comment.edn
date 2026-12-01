@@ -50,7 +50,7 @@
               "SELECT id FROM people --, orders\n"
               "SELECT id FROM people ---- note\n"
               ;; U+00A0 is not whitespace to MySQL.
-              "SELECT id FROM people -- , orders\n"]
+              "SELECT id FROM people --\u00A0, orders\n"]
    :form     "bare-dash-comment"}
 
   {:name     "the same text opens a comment outside the MySQL family"
