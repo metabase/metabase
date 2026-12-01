@@ -143,7 +143,7 @@
   Must run before the scheduler initializes.
   If the affinity delegate can't be loaded or compiled, leaves the delegate already set, Metabase's secure per-DB
   delegate, in place (node affinity disabled), so the scheduler still starts.
-  Returns the class name it leaves set, which a later check in `metabase.app-db.quartz` may still replace."
+  Returns the class name it leaves set, which a later check in [[metabase.app-db.quartz]] may still replace."
   [db-type]
   (try
     (let [class-name (ensure-delegate-loadable! db-type)]
@@ -151,6 +151,6 @@
       class-name)
     (catch Throwable t
       (let [current (System/getProperty secure-delegate/driver-delegate-property)]
-        (log/warn (str "Could not install Quartz queue-affinity delegate; keeping " current
-                       " (queue node-affinity disabled): " (ex-message t)))
+        (log/warnf t "Could not install Quartz queue-affinity delegate; keeping %s (queue node-affinity disabled)"
+                   current)
         current))))

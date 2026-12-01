@@ -30,8 +30,9 @@
 (def blob-allowed-prefixes
   "Classes job data serializes to: the EDN value space plus Quartz's own wrappers (`org.quartz.*`,
   e.g. `JobDataMap`)."
-  ;; Widening this list needs care in a cluster: a node that refuses a class sets triggers holding it to ERROR at
-  ;; startup (`metabase.task.impl`). Ship the wider reader in one release before anything writes the new class.
+  ;; Widening this list needs care in a cluster. A node that refuses a class fails trigger acquisition on job data
+  ;; holding it, and at startup ([[metabase.task.impl]]) deletes jobs and sets triggers to ERROR over it. Ship the
+  ;; wider reader in one release before anything writes the new class.
   (conj deserialization-allowlist/clojure-data-prefixes "org.quartz."))
 
 (defn object-from-blob-std
@@ -68,8 +69,8 @@
               :ns    'metabase.task.secure-delegate.std}})
 
 (defn- find-class
-  "The class named `class-name`, unlinked, from Metabase's classloader, or nil when there is none or `class-name` is
-  nil."
+  "The class named `class-name` from Metabase's classloader, without initializing it.
+  Returns nil when there is none, or when `class-name` is nil."
   ^Class [^String class-name]
   (when class-name
     (try
@@ -77,7 +78,7 @@
       (catch ClassNotFoundException _ nil))))
 
 (defn class-loadable?
-  "Whether the class named `class-name` can be found by Metabase's classloader, without linking it."
+  "Whether the class named `class-name` can be found by Metabase's classloader, without initializing it."
   [^String class-name]
   (some? (find-class class-name)))
 
@@ -151,7 +152,7 @@
 
 (defn refuses-unlisted-classes?
   "Whether the `DriverDelegate` class named `class-name` refuses a class outside the allow-list when it reads a BLOB.
-  False when the class cannot be loaded, built or called, or reads that class."
+  False when the class cannot be loaded, built or called, reads that class, or refuses it some other way."
   [^String class-name]
   (boolean (some-> (find-class class-name) class-refuses-unlisted-classes?)))
 

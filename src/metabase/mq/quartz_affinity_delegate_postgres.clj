@@ -5,7 +5,7 @@
   `WHERE` clause, and its `getObjectFromBlob` reads job data through the allow-list; see
   [[metabase.mq.quartz-affinity]] for why.
 
-  Keep in sync with `metabase.mq.quartz-affinity-delegate-std`.
+  Keep in sync with [[metabase.mq.quartz-affinity-delegate-std]].
   The two differ in their base class and in the BLOB reader each calls, which matches how its base class reads."
   (:gen-class :extends org.quartz.impl.jdbcjobstore.PostgreSQLDelegate
               :name metabase.mq.QueueAffinityPostgresDelegate

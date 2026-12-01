@@ -82,9 +82,9 @@
   allow-list, or nil otherwise."
   [e]
   (when (instance? InvalidClassException e)
-    (let [message (ex-message e)]
-      (when (and message (.endsWith ^String message refusal-suffix))
-        (subs message 0 (- (count message) (count refusal-suffix)))))))
+    (let [^String message (ex-message e)]
+      (when (and message (.endsWith message refusal-suffix))
+        (.-classname ^InvalidClassException e)))))
 
 (defn- relabel-filter-rejection
   "`e`, an `InvalidClassException` thrown while reading, as a refusal of `rejected-name` when it is the JDK's own
@@ -96,6 +96,18 @@
   (if (and rejected-name (= "filter status: REJECTED" (ex-message e)))
     (refusal rejected-name e)
     e))
+
+(defn- refuse-missing-class
+  "`e`, the `ClassNotFoundException` for a class this JVM lacks, as a refusal when the class is outside
+  `allowed-prefixes`, or `e` itself otherwise."
+  ^Exception [^ClassNotFoundException e allowed-prefixes]
+  ;; A class this JVM lacks never reaches the filter by name: the JDK passes the filter a nil class after the lookup
+  ;; fails. The exception names the class, so one outside the allow-list is refused here instead, and every node gives
+  ;; the same answer for the same bytes.
+  (let [class-name (ex-message e)]
+    (if (and class-name (not (allowed-name? allowed-prefixes class-name)))
+      (refusal class-name e)
+      e)))
 
 (defn refusal?
   "Whether `e` is the exception [[read-object]] throws for a class outside the allow-list, and not another
@@ -120,13 +132,7 @@
         (catch InvalidClassException e
           (throw (relabel-filter-rejection e @rejected)))
         (catch ClassNotFoundException e
-          ;; A class this JVM lacks never reaches the filter by name: the JDK passes the filter a nil class after the
-          ;; lookup fails. The exception names the class, so one outside the allow-list is refused here instead, and
-          ;; every node gives the same answer for the same bytes.
-          (let [class-name (ex-message e)]
-            (throw (if (and class-name (not (allowed-name? allowed-prefixes class-name)))
-                     (refusal class-name e)
-                     e))))))))
+          (throw (refuse-missing-class e allowed-prefixes)))))))
 
 (defn read-object-bytes
   "Like [[read-object]] but from a byte array. Returns nil for nil or empty `ba`."
