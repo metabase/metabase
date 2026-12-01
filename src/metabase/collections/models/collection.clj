@@ -270,21 +270,24 @@
   (perms/grant-collection-readwrite-permissions! (perms/data-analyst-group) collection))
 
 (defn create-library-collection!
-  "Create the Library collection. Returns Created collection. Throws if it already exists."
+  "Create the remote-synced Library collection and its Data and Metrics collections, throwing if it already exists."
   []
-  (let [[library]       (create-collections! [{:name      "Library"
-                                               :type      library-collection-type
-                                               :location  "/"
-                                               :entity_id library-entity-id}])
+  (let [[library]       (create-collections! [{:name             "Library"
+                                               :type             library-collection-type
+                                               :location         "/"
+                                               :entity_id        library-entity-id
+                                               :is_remote_synced true}])
         base-location   (str "/" (:id library) "/")
-        [data metrics]  (create-collections! [{:name      "Data"
-                                               :type      library-data-collection-type
-                                               :location  base-location
-                                               :entity_id library-data-entity-id}
-                                              {:name      "Metrics"
-                                               :type      library-metrics-collection-type
-                                               :location  base-location
-                                               :entity_id library-metrics-entity-id}])]
+        [data metrics]  (create-collections! [{:name             "Data"
+                                               :type             library-data-collection-type
+                                               :location         base-location
+                                               :entity_id        library-data-entity-id
+                                               :is_remote_synced true}
+                                              {:name             "Metrics"
+                                               :type             library-metrics-collection-type
+                                               :location         base-location
+                                               :entity_id        library-metrics-entity-id
+                                               :is_remote_synced true}])]
     (run! grant-library-collection-permissions! [library data metrics])
     library))
 

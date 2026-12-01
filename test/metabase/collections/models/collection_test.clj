@@ -2102,6 +2102,10 @@
       (let [library (collection/create-library-collection!)]
         (is (= "Library" (:name library)))
         (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants library)))))
+        (testing "Library and its collections are remote-synced"
+          (is (= #{true}
+                 (t2/select-fn-set :is_remote_synced :model/Collection
+                                   :id [:in (cons (:id library) (map :id (collection/descendants library)))]))))
         (testing "Only admins can write to the library, all users can read"
           (mt/with-current-user (mt/user->id :rasta)
             (is (true? (mi/can-read? (t2/hydrate (t2/select-one :model/Collection :id (:id library)) :can_read))))
