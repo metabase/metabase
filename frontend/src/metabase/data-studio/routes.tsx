@@ -112,7 +112,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           <Route path="guide" element={<GuidePage />} />
           <Route path="data" element={<CanAccessDataModel />}>
             <Route lazy={dataSectionLayout}>
-              {getDataStudioMetadataRoutes(CanAccessDataStudio)}
+              {getDataStudioMetadataRoutes()}
             </Route>
           </Route>
           <Route path="transforms" lazy={transformsSectionLayout}>
@@ -130,7 +130,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           )}
           {getDataStudioSettingsRoutes()}
           {PLUGIN_LIBRARY.isEnabled ? (
-            PLUGIN_LIBRARY.getDataStudioLibraryRoutes(CanAccessDataStudio)
+            PLUGIN_LIBRARY.getDataStudioLibraryRoutes()
           ) : (
             <Route path="library" lazy={libraryUpsellPage} />
           )}

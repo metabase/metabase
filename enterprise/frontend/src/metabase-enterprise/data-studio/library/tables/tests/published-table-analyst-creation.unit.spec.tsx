@@ -23,8 +23,8 @@ describe("measure creation of a published table for a data analyst", () => {
       isPublished: true,
       initialRoute: `${PUBLISHED_ORDERS_URL}/measures`,
       routes: (
-        <Route path="data-studio/library">
-          {getDataStudioTableRoutes(CanAccessDataStudio)}
+        <Route element={<CanAccessDataStudio />}>
+          <Route path="data-studio/library">{getDataStudioTableRoutes()}</Route>
         </Route>
       ),
     });
