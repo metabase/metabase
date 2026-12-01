@@ -5,11 +5,12 @@
 (defprotocol MutableComponentHandle
   "Handle for reading and mutating a single component's stored value.
    Deref the handle to read the value currently visible to this thread."
-  (binding [handle new-value thunk]
+  (binding* [handle new-value thunk]
     "Calls `thunk` with the value rebound to `new-value` for the dynamic extent of the call.
      The binding is visible to `thunk`, the code it calls, and threads that inherit its bindings, such as a `future`.
      Those threads share the binding, so a write from any of them is seen by all.
-     Returns what `thunk` returns.")
+     Returns what `thunk` returns.
+     Prefer [[binding]], unless you already have the thunk.")
   (swap-vals!* [handle f args]
     "Atomically sets the value in the slot this thread reads to `(apply f old args)`, and returns `[old new]`.
      Inside a [[binding]] that slot is the bound value; otherwise it is the root, which every unbound thread sees.
@@ -62,6 +63,24 @@
   "Like [[clojure.core/reset!]]: sets the value and returns it."
   [handle new-value]
   (second (reset-vals! handle new-value)))
+
+(defmacro binding
+  "Like [[clojure.core/binding]], for components: runs `body` with each handle's value rebound, as by [[binding*]].
+   Takes a vector of handle and value pairs, as in `(binding [handle value, other-handle other-value] ...)`.
+   Every handle and value is evaluated, in order, before any of them is bound.
+   Returns what `body` returns."
+  [bindings & body]
+  (assert (vector? bindings) "binding requires a vector of handle and value pairs")
+  (assert (even? (count bindings)) "binding requires an even number of forms in its vector")
+  (let [pairs   (partition 2 bindings)
+        symbols (map (fn [_] [(gensym "handle") (gensym "value")]) pairs)]
+    `(let [~@(mapcat (fn [[handle value] [handle-sym value-sym]] [handle-sym handle value-sym value]) pairs symbols)]
+       ;; the discouragement is for callers of this macro, not for the call it expands to
+       #_{:clj-kondo/ignore [:discouraged-var]}
+       ~(reduce (fn [inner [handle-sym value-sym]]
+                  `(binding* ~handle-sym ~value-sym (fn [] ~inner)))
+                `(do ~@body)
+                (reverse symbols)))))
 
 (defmacro with-slot-lock
   "Runs `body` holding the [[slot-lock]] of `handle`.
