@@ -250,8 +250,28 @@ function assertTooltipRow(
 }
 
 /** `header` matches the whole header text */
+/**
+ * The tooltip renders in the shared overlay on the page body, fixed to the
+ * viewport (metabase#51904) and stacked above overlays such as modals
+ * (metabase#52732), not inside the chart.
+ */
+function assertTooltipPlacement(tooltip: HTMLElement) {
+  // eslint-disable-next-line testing-library/no-node-access -- the overlay is a plain div with no role or label
+  const overlay = tooltip.closest(".echarts-tooltip-container");
+  expect(overlay).not.toBeNull();
+  // eslint-disable-next-line testing-library/no-node-access -- the overlay must be a direct child of the page body
+  expect(overlay?.parentElement).toBe(document.body);
+  expect(overlay).toHaveStyle({ position: "fixed" });
+  expect(overlay).toHaveStyle({
+    zIndex: "calc(var(--mb-overlay-z-index) + 1)",
+  });
+  expect(screen.getByTestId("chart-container").contains(tooltip)).toBe(false);
+}
+
 async function assertOnboardingTooltip(header: RegExp) {
+  // getBy fails unless exactly one tooltip is in the page
   const tooltip = await screen.findByTestId("echarts-tooltip");
+  assertTooltipPlacement(tooltip);
   await waitFor(() =>
     expect(
       within(tooltip).getByTestId("echarts-tooltip-header"),
