@@ -56,7 +56,7 @@ export function ArchiveCollectionModal({
   const { data: collection } = useGetCollectionQuery(
     collectionId != null ? { id: collectionId } : skipToken,
   );
-  if (!collection) {
+  if (!collection?.can_write) {
     return null;
   }
   return (

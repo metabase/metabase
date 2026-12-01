@@ -170,4 +170,22 @@ describe("ArchiveCollectionModal", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByText("Trashed collection")).not.toBeInTheDocument();
   });
+
+  it("renders nothing when user cannot write to collection (#15354)", async () => {
+    setupCollectionByIdEndpoint({
+      collections: [{ ...TEST_COLLECTION, can_write: false }],
+    });
+
+    setup();
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/collection/1"),
+      ).toHaveLength(1);
+    });
+
+    expect(
+      screen.queryByText("Move this collection to trash?"),
+    ).not.toBeInTheDocument();
+  });
 });
