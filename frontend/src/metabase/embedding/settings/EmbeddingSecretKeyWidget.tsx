@@ -1,37 +1,33 @@
-import { useDisclosure } from "@mantine/hooks";
+import { useState } from "react";
 import { t } from "ttag";
 
-import { useLazyGenerateRandomTokenQuery } from "metabase/api/util";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
-import { CopyButton } from "metabase/common/components/CopyButton";
+import { SecretKeyModal } from "metabase/forms/components/FormSecretKey";
 import { useAdminSetting } from "metabase/settings";
 import {
   SetByEnvVarWrapper,
   SettingHeader,
 } from "metabase/settings-components";
-import { Box, Button, Flex, TextInputBlurChange } from "metabase/ui";
+import { Box, Button, Flex, TextInput } from "metabase/ui";
 
 export const EmbeddingSecretKeyWidget = () => {
-  const [modalOpened, { open: openModal, close: closeModal }] =
-    useDisclosure(false);
-
-  const { value, updateSetting, settingDetails } = useAdminSetting(
+  const [openModal, setOpenModal] = useState<
+    "confirm-regenerate" | "create-key" | "store-new-key" | null
+  >(null);
+  const { updateSetting, settingDetails } = useAdminSetting(
     "embedding-secret-key",
   );
-  // Avoid turning controlled input into uncontrolled because value could be `null`
-  const embeddingSecretKey = value ?? "";
-  const [generateRandomToken] = useLazyGenerateRandomTokenQuery();
+  const embeddingSecretKey = settingDetails?.value ?? "";
+  const closeModal = () => setOpenModal(null);
 
-  const handleChange = async (newToken: string) => {
-    updateSetting({
+  const saveSecretKey = async (secretKey: string) => {
+    const response = await updateSetting({
       key: "embedding-secret-key",
-      value: newToken,
+      value: secretKey,
     });
-  };
-
-  const generateToken = async () => {
-    const result = await generateRandomToken().unwrap();
-    handleChange(result.token);
+    if (!response.error) {
+      closeModal();
+    }
   };
 
   return (
@@ -47,27 +43,19 @@ export const EmbeddingSecretKeyWidget = () => {
         settingKey="embedding-secret-key"
       >
         <Flex gap="lg" w="100%">
-          <TextInputBlurChange
-            value={embeddingSecretKey}
-            onBlurChange={(e) => handleChange(e.target.value)}
-            rightSection={
-              embeddingSecretKey && <CopyButton value={embeddingSecretKey} />
-            }
-            w="100%"
-          />
+          <TextInput value={embeddingSecretKey} readOnly w="100%" />
           {embeddingSecretKey ? (
             <>
               <Button
-                onClick={openModal}
+                onClick={() => setOpenModal("confirm-regenerate")}
                 style={{ flexShrink: 0 }}
               >{t`Regenerate key`}</Button>
               <ConfirmModal
-                opened={modalOpened}
+                opened={openModal === "confirm-regenerate"}
                 title={t`Regenerate embedding key?`}
                 content={t`This will cause existing embeds to stop working until they are updated with the new key.`}
                 onConfirm={() => {
-                  generateToken();
-                  closeModal();
+                  setOpenModal("store-new-key");
                 }}
                 onClose={closeModal}
               />
@@ -75,12 +63,25 @@ export const EmbeddingSecretKeyWidget = () => {
           ) : (
             <Button
               variant="filled"
-              onClick={generateToken}
+              onClick={() => setOpenModal("create-key")}
               style={{ flexShrink: 0 }}
             >{t`Generate key`}</Button>
           )}
         </Flex>
       </SetByEnvVarWrapper>
+      {(openModal === "create-key" || openModal === "store-new-key") && (
+        <SecretKeyModal
+          title={
+            openModal === "create-key"
+              ? t`Create a secret key`
+              : t`Store your new key`
+          }
+          confirmLabel={openModal === "create-key" ? t`Create` : t`Done`}
+          withCancelButton={openModal === "create-key"}
+          onConfirm={saveSecretKey}
+          onClose={closeModal}
+        />
+      )}
     </Box>
   );
 };

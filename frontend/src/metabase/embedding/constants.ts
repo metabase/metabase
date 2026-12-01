@@ -9,3 +9,5 @@ export const GUEST_EMBED_EMBEDDING_TYPE: EmbeddingType = "guest-embed";
  * guide and should offer a "return to setup guide" affordance on completion.
  */
 export const RETURN_TO_SETUP_GUIDE_PARAM = "returnToEmbeddingSetupGuide";
+
+export const EMBEDDING_SECRET_PLACEHOLDER = "YOUR_EMBEDDING_SECRET";

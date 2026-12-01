@@ -5,6 +5,7 @@ import { t } from "ttag";
 import CS from "metabase/css/core/index.css";
 import { getPreviewParamsBySlug } from "metabase/embedding/components/EmbedModal/StaticEmbedSetupPane/lib/get-preview-params-by-slug";
 import { getStaticEmbedSetupPublishHandlers } from "metabase/embedding/components/EmbedModal/StaticEmbedSetupPane/lib/get-static-embed-setup-publish-handlers";
+import { EMBEDDING_SECRET_PLACEHOLDER } from "metabase/embedding/constants";
 import { trackStaticEmbedCodeCopied } from "metabase/embedding/lib/analytics";
 import { getPreviewToken } from "metabase/embedding/lib/auth/get-preview-token";
 import { getEmbedServerCodeExampleOptions } from "metabase/embedding/lib/code";
@@ -21,7 +22,6 @@ import { useSelector } from "metabase/redux";
 import { getCanWhitelabel } from "metabase/selectors/whitelabel";
 import { useSetting } from "metabase/settings";
 import { Paper, Stack, Tabs } from "metabase/ui";
-import { checkNotNull } from "metabase/utils/types";
 import type { EmbeddingParameters } from "metabase-types/api";
 
 import { EmbedModalContentStatusBar } from "./EmbedModalContentStatusBar";
@@ -59,7 +59,7 @@ export const StaticEmbedSetupPane = ({
   const [activePane, setActivePane] = useState<ActivePreviewPane>("code");
 
   const siteUrl = useSetting("site-url");
-  const secretKey = checkNotNull(useSetting("embedding-secret-key"));
+  const secretKey = EMBEDDING_SECRET_PLACEHOLDER;
   const exampleDashboardId = useSetting("example-dashboard-id");
   const initialEmbeddingParams = getDefaultEmbeddingParams(
     resource,

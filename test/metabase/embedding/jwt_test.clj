@@ -55,6 +55,14 @@
                        (jwt/sign claims (u.random/secure-hex 32))]]
         (is (thrown? clojure.lang.ExceptionInfo (embed/unsign-for-preview invalid)))))))
 
+(deftest embedding-secret-is-hidden-test
+  (let [secret (apply str (repeat 64 "a"))]
+    (mt/with-temporary-setting-values [embedding-secret-key secret]
+      (let [settings (mt/user-http-request :crowberto :get 200 "setting")
+            properties (mt/user-http-request :crowberto :get 200 "session/properties")]
+        (is (= "**********aa" (:value (some #(when (= "embedding-secret-key" (:key %)) %) settings))))
+        (is (not (contains? properties :embedding-secret-key)))))))
+
 (deftest public-call-paths-refuse-preview-test
   (mt/with-temporary-setting-values [embedding-secret-key (u.random/secure-hex 32)
                                      enable-embedding-modular true]
