@@ -112,7 +112,8 @@
   "Whether `e`, thrown reading job data bytes that the allow-list did not refuse, could be read on another node."
   [^Throwable e]
   (or (instance? ClassNotFoundException e)
-      ;; a `serialVersionUID` mismatch: another node may have the class version that wrote the bytes
+      ;; a `serialVersionUID` mismatch, or a rejection by this node's JVM-wide filter: another node may have the class
+      ;; version that wrote the bytes, or another filter
       (instance? InvalidClassException e)
       ;; a dropped connection, say, which says nothing about the bytes
       (some #(instance? SQLException %) (u/full-exception-chain e))))
@@ -254,12 +255,16 @@
   ;; The rows are read in one streaming query, and the few that need action are acted on after it, outside its
   ;; transaction.
   (let [to-check (into []
-                       (keep (fn [{:keys [trigger_name trigger_group trigger_state job_name job_data]}]
-                               (let [{:keys [verdict error]} (read-trigger-job-data job_data)]
-                                 (when (or (= "ERROR" trigger_state) (not= :readable verdict))
-                                   {:trigger-key (TriggerKey. trigger_name trigger_group)
-                                    :job-name    job_name
-                                    :state       trigger_state
+                       (keep (fn [{trigger-name  :trigger_name
+                                   trigger-group :trigger_group
+                                   state         :trigger_state
+                                   job-name      :job_name
+                                   job-data      :job_data}]
+                               (let [{:keys [verdict error]} (read-trigger-job-data job-data)]
+                                 (when (or (= "ERROR" state) (not= :readable verdict))
+                                   {:trigger-key (TriggerKey. trigger-name trigger-group)
+                                    :job-name    job-name
+                                    :state       state
                                     :verdict     verdict
                                     :error       error}))))
                        (mdb/reducible-quartz-trigger-job-data (.getSchedulerName scheduler)))]

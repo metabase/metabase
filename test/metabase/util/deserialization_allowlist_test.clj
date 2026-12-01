@@ -1,10 +1,11 @@
 (ns metabase.util.deserialization-allowlist-test
   (:require
    [clojure.test :refer :all]
+   [metabase.test :as mt]
    [metabase.util.deserialization-allowlist :as dal])
   (:import
-   (java.io ByteArrayInputStream ByteArrayOutputStream ObjectInputFilter ObjectInputFilter$Status
-            ObjectInputStream ObjectOutputStream)))
+   (java.io ByteArrayInputStream ByteArrayOutputStream ObjectInputFilter ObjectInputFilter$Config
+            ObjectInputFilter$Status ObjectInputStream ObjectOutputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -167,3 +168,32 @@
                                              (rename-class "java.awt.Point" "java.awt.Poinx")))
                :nested-at-limit (read-it (serialize-bytes (nested-vectors 90)))
                :nested-too-deep (read-it (serialize-bytes (nested-vectors 150)))})))))
+
+(deftest ^:parallel read-object-applies-the-jvm-wide-filter-test
+  (testing "an operator's JVM-wide filter still applies, and what only it rejects is not an allow-list refusal"
+    (let [read-it (fn [obj]
+                    (try
+                      (dal/read-object-bytes (serialize-bytes obj) dal/clojure-data-prefixes)
+                      :read
+                      (catch java.io.InvalidClassException e
+                        (if (dal/refusal? e) [:refused (dal/refused-class-name e)] :jvm-filter))))
+          cases   (fn []
+                    {:allowed    (read-it {:k [1 2]})
+                     :array-list (read-it {:k (java.util.ArrayList. [1 2])})
+                     ;; above the filter's limit of 40, which leaves room for Clojure's arrays of 32
+                     :long-array (read-it {:k (int-array 50)})
+                     :unlisted   (read-it {:k (java.awt.Point. 1 2)})})]
+      (is (= {:without-jvm-filter {:allowed    :read
+                                   :array-list :read
+                                   :long-array :read
+                                   :unlisted   [:refused "java.awt.Point"]}
+              :with-jvm-filter    {:allowed    :read
+                                   :array-list :jvm-filter
+                                   :long-array :jvm-filter
+                                   :unlisted   [:refused "java.awt.Point"]}}
+             {:without-jvm-filter (mt/with-dynamic-fn-redefs [dal/jvm-serial-filter (constantly nil)]
+                                    (cases))
+              :with-jvm-filter    (mt/with-dynamic-fn-redefs [dal/jvm-serial-filter
+                                                              (constantly (ObjectInputFilter$Config/createFilter
+                                                                           "maxarray=40;!java.util.ArrayList"))]
+                                    (cases))})))))

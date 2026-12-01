@@ -11,8 +11,8 @@
   Apply the filter to a single `ObjectInputStream` you control — not process-wide — so it constrains
   only your reads. Leaf namespace (JDK only), usable from any module."
   (:import
-   (java.io ByteArrayInputStream InputStream InvalidClassException ObjectInputFilter ObjectInputFilter$FilterInfo
-            ObjectInputFilter$Status ObjectInputStream)))
+   (java.io ByteArrayInputStream InputStream InvalidClassException ObjectInputFilter ObjectInputFilter$Config
+            ObjectInputFilter$FilterInfo ObjectInputFilter$Status ObjectInputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -151,11 +151,29 @@
   [e]
   (some? (refused-class-name e)))
 
+(defn- jvm-serial-filter
+  "The JVM-wide deserialization filter an operator set, such as with `jdk.serialFilter`, or nil when there is none."
+  ^ObjectInputFilter []
+  (ObjectInputFilter$Config/getSerialFilter))
+
+(defn- stream-filter
+  "The filter for one stream: an [[allow-list-filter]] of `allowed-prefixes` that calls `on-reject`, merged with the
+  JVM-wide filter when there is one, so the stream rejects what either rejects."
+  ^ObjectInputFilter [allowed-prefixes on-reject]
+  ;; Setting a stream's filter replaces the JVM-wide one the stream started with, which would drop an operator's limits
+  ;; and rejected classes.
+  (let [ours (allow-list-filter allowed-prefixes on-reject)]
+    (if-let [jvm (jvm-serial-filter)]
+      (ObjectInputFilter/merge ours jvm)
+      ours)))
+
 (defn read-object
   "Read one object from `in` through an [[allow-list-filter]] of `allowed-prefixes`, closing the stream.
   A class outside the allow-list throws an `InvalidClassException` that [[refusal?]] recognizes, naming the class,
   rather than being constructed, whether or not this JVM has the class.
   So does an array longer than [[max-array-length]] or nesting deeper than [[max-depth]], naming what was over.
+  A JVM-wide filter, when an operator set one, applies too; what only it rejects throws the JDK's own
+  `InvalidClassException`, which [[refusal?]] does not recognize.
   Returns nil for a nil or empty stream."
   [^InputStream in allowed-prefixes]
   (when (and in
@@ -164,7 +182,7 @@
     (let [rejected (volatile! nil)]
       (try
         (with-open [ois (doto (ObjectInputStream. in)
-                          (.setObjectInputFilter (allow-list-filter allowed-prefixes #(vreset! rejected %))))]
+                          (.setObjectInputFilter (stream-filter allowed-prefixes #(vreset! rejected %))))]
           (.readObject ois))
         (catch InvalidClassException e
           (throw (relabel-filter-rejection e @rejected)))

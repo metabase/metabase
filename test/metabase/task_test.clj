@@ -946,6 +946,13 @@
               :invalid-object (read-throwing (java.io.InvalidObjectException. "failed validation"))
               :runtime        (read-throwing (IllegalStateException. "from a readObject"))})))))
 
+(deftest ^:parallel read-trigger-job-data-jvm-filter-test
+  (testing "a rejection by this node's JVM-wide filter may read on a node with another filter"
+    (mt/with-dynamic-fn-redefs [dal/jvm-serial-filter (constantly (java.io.ObjectInputFilter$Config/createFilter
+                                                                   "!java.util.ArrayList"))]
+      (is (= :maybe-readable
+             (:verdict (#'task.impl/read-trigger-job-data (serialize-job-data {"l" (java.util.ArrayList. [1])}))))))))
+
 (defn- fake-trigger-rows
   "`mdb/reducible-quartz-trigger-job-data` rows for `specs`, each `[trigger-name group state job-data]`."
   [specs]
