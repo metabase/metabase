@@ -37,6 +37,8 @@
    [metabase-enterprise.data-complexity-score.representation :as rep]
    [metabase.util.json :as json]))
 
+(set! *warn-on-reflection* true)
+
 ;;; -------------------------------- math --------------------------------
 
 (defn- dot ^double [^floats a ^floats b]
@@ -205,6 +207,7 @@
       true (merge metrics))))
 
 (defn run!
+  "Cluster one catalog's embeddings at `threshold`, by HAC when `hac?` says so, and write the report to `output`."
   [{:keys [dump-dir embeddings catalog threshold top-n output hac?]
     :or   {threshold 0.90 top-n 15 catalog :library hac? :auto}}]
   (let [emb-path (str dump-dir "/embeddings/" embeddings)

@@ -15,6 +15,8 @@
    [metabase.util :as u]
    [metabase.util.json :as json]))
 
+(set! *warn-on-reflection* true)
+
 (defn- split-name [s]
   (-> s
       (str/replace #"([a-z])([A-Z])" "$1 $2")

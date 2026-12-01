@@ -19,39 +19,37 @@
    [semantic-layer.analysis.cluster-analysis-v2 :as clusters]
    [semantic-layer.analysis.sample-pairs :as sample-pairs]))
 
+(set! *warn-on-reflection* true)
+
 (def ^:private configs
   "All analysis runs to produce. Each entry defines the output subdirectory structure and parameters."
   [;; Arctic-L: names
    {:model "arctic-l" :text "names" :emb-file "names_arctic-l_1024d.json"
     :thresholds [0.80 0.85 0.90 0.95]}
-
    ;; Arctic-L: names-split
    {:model "arctic-l" :text "names-split" :emb-file "names_split_arctic-l_1024d.json"
     :thresholds [0.80 0.85 0.90 0.95]}
-
    ;; NOTE: no :search-text variant — generate_embeddings.clj no longer produces a search-text
    ;; embedding file (dropped as dump-unsupported), so running it here would fail on a missing input.
 
    ;; Arctic-L: typed-split
    {:model "arctic-l" :text "typed-split" :emb-file "typed_split_arctic-l_1024d.json"
     :thresholds [0.80 0.85 0.90 0.95]}
-
    ;; MiniLM: names-split (lower threshold range)
    {:model "minilm" :text "names-split" :emb-file "names_split_minilm-l6v2_384d.json"
     :thresholds [0.20 0.30 0.40 0.50 0.60 0.70]}
-
    ;; MiniLM: typed-split (lower threshold range)
    {:model "minilm" :text "typed-split" :emb-file "typed_split_minilm-l6v2_384d.json"
     :thresholds [0.20 0.30 0.40 0.50 0.60 0.70]}])
 
 (defn generate-all!
+  "Write the cluster reports and sample pairs for every embedding config and catalog under `dump-dir`."
   [{:keys [dump-dir]}]
   (let [out-base (str dump-dir "/../analysis/output/")]
     (doseq [{:keys [model text emb-file thresholds]} configs
             catalog [:library :universe]]
       (let [dir (str out-base model "/" text "/" (name catalog) "/")]
         (.mkdirs (java.io.File. dir))
-
         ;; Sample pairs (one per model×text×catalog)
         (println (format "\n=== sample_pairs: %s/%s/%s ===" model text (name catalog)))
         (sample-pairs/run!
@@ -60,7 +58,6 @@
           :catalog    catalog
           :per-band   100
           :output     (str dir "sample_pairs.edn")})
-
         ;; Clusters at each threshold
         (doseq [threshold thresholds]
           (let [tag (format "%03d" (int (* threshold 100)))]

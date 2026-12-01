@@ -18,6 +18,8 @@
    [metabase-enterprise.data-complexity-score.representation :as rep]
    [metabase.util.json :as json]))
 
+(set! *warn-on-reflection* true)
+
 (defn- dot ^double [^floats a ^floats b]
   (let [len (alength a)]
     (loop [i 0 acc 0.0]

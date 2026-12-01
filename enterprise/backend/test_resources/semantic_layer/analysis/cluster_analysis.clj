@@ -22,6 +22,8 @@
    [metabase-enterprise.data-complexity-score.representation :as rep]
    [metabase.util.json :as json]))
 
+(set! *warn-on-reflection* true)
+
 ;;; -------------------------------- math --------------------------------
 
 (defn- dot ^double [^floats a ^floats b]
@@ -140,6 +142,7 @@
 ;;; --------------------------------- run ---------------------------------
 
 (defn run!
+  "Cluster one catalog's embeddings at `threshold` and write the report to `output`."
   [{:keys [dump-dir embeddings catalog threshold top-n output]
     :or   {threshold 0.80 top-n 10 catalog :library}}]
   (let [emb-path (str dump-dir "/embeddings/" embeddings)
