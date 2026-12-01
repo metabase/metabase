@@ -401,9 +401,6 @@
     (let [people (data-testing.test-util/qualified :people)]
       (testing "control: one UPDATE runs"
         (is (nil? (run-refusal! (refund-1) ["refunded" 1]))))
-      (testing "a statement that names no table is refused for the input it does not read, as any subject is"
-        (is (= ::data-testing.errors/unused-inputs
-               (:error-type (run-refusal! "CALL refund_order(?)" [1])))))
       (testing "a SELECT is sent as written, and the JDBC driver decides whether a statement that returns rows may run as a write"
         (let [refusal (run-refusal! (str "SELECT * FROM " people " WHERE id = ?") [1])]
           (case driver/*driver*
@@ -411,6 +408,102 @@
                         (is (= ::data-testing.errors/query-failed (:error-type refusal))))
             :mysql    (testing "MySQL's and MariaDB's runs it, and it changes no row"
                         (is (nil? refusal)))))))))
+
+(def ^:private reads-no-table
+  "An expectation whose SQL reads no table, for a test with no inputs."
+  {:type :empty :name "nothing" :sql "SELECT 1 AS x WHERE 1 = 0"})
+
+(deftest write-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-drivers (drivers-that-write)
+    (let [people   (data-testing.test-util/qualified :people)
+          executed (atom [])
+          execute! (mt/original-fn #'data-testing.executor/execute!)
+          ;; The refusal of a test of the write `sql`, with `inputs` and `expectations`, at the save, then at the run.
+          refused  (fn [sql inputs expectations]
+                     (do-with-write-subject!
+                      sql []
+                      (fn [card _asked]
+                        [(data-testing.test-util/refusal
+                          #(mt/with-test-user :crowberto
+                             (data-testing.runner/validate-test :card card {:inputs       inputs
+                                                                            :expectations expectations}))
+                          :statements)
+                         (mt/with-dynamic-fn-redefs [data-testing.executor/execute! (fn [driver conn query]
+                                                                                      (swap! executed conj (:query query))
+                                                                                      (execute! driver conn query))]
+                           (data-testing.test-util/refusal #(run-write! sql [] inputs expectations) :statements))])))
+          unreadable (fn [& words]
+                       {:error-type ::data-testing.errors/unreadable-statement
+                        :statements (vec words)
+                        :message    #"The query under test holds statement\(s\) that the test cannot read: .*\. The test cannot find the tables that such a statement names.*"})]
+      (testing "control: an UPDATE of a table with an input is saved and runs"
+        (is (= [nil nil]
+               (refused (str "UPDATE " people " SET name = 'refunded' WHERE id = 1") [(people-rows)]
+                        [(reading refunded-only-1)])))
+        (is (= 1 (count @executed))))
+      (reset! executed [])
+      (testing "a test with no inputs, of a statement that names a real table and that the parser keeps as text"
+        ;; The save opens no connection. The run is asked for only two of the statements, which change nothing where
+        ;; they do reach the database: the procedure does not exist, and a lock ends with the transaction.
+        (doseq [sql (case driver/*driver*
+                      :postgres [(str "LOCK TABLE " people)
+                                 "CALL data_test_no_such_procedure()"]
+                      :mysql    ["CALL data_test_no_such_procedure()"])]
+          (testing sql
+            (let [[at-save at-run] (refused sql [] [reads-no-table])
+                  word             (first (str/split sql #" "))]
+              (testing "is refused at the save"
+                (is (=? (unreadable word) at-save)))
+              (testing "is refused at the run"
+                (is (=? (unreadable word) at-run)))))))
+      (testing "the save refuses each such statement"
+        (doseq [[sql word] (case driver/*driver*
+                             :postgres {"REFRESH MATERIALIZED VIEW order_totals"     "REFRESH"
+                                        (str "REINDEX TABLE " people)                "REINDEX"
+                                        (str "VACUUM " people)                       "VACUUM"
+                                        (str "DO $$ BEGIN DELETE FROM " people "; END $$") "DO"}
+                             :mysql    {(str "REPLACE INTO " people " (id) VALUES (1)")   "REPLACE"
+                                        (str "RENAME TABLE " people " TO people_old")     "RENAME"
+                                        (str "LOCK TABLES " people " WRITE")              "LOCK TABLES"
+                                        (str "OPTIMIZE TABLE " people)                    "OPTIMIZE"})]
+          (testing sql
+            (do-with-write-subject!
+             sql []
+             (fn [card _asked]
+               (is (=? (unreadable word)
+                       (data-testing.test-util/refusal
+                        #(mt/with-test-user :crowberto
+                           (data-testing.runner/validate-test :card card {:inputs       []
+                                                                          :expectations [reads-no-table]}))
+                        :statements))))))))
+      (testing "with an input, the statement is refused for itself, not for the input it does not read"
+        (is (=? [(unreadable "CALL") (unreadable "CALL")]
+                (refused "CALL data_test_no_such_procedure()" [(people-rows)] [(reading refunded-only-1)]))))
+      (testing "no refused statement reached the database"
+        (is (= [] @executed)))
+      (when (= :postgres driver/*driver*)
+        (testing "control: several statements, each read by the parser, run"
+          (is (= [nil nil]
+                 (refused (str "UPDATE " people " SET name = 'refunded' WHERE id = 1; "
+                               "UPDATE " people " SET name = 'paid' WHERE id = 2")
+                          [(people-rows)] [(reading refunded-only-1)]))))
+        (reset! executed [])
+        (testing "several statements, one of them kept as text, are refused"
+          (is (=? [(unreadable "CALL") (unreadable "CALL")]
+                  (refused (str "UPDATE " people " SET name = 'refunded' WHERE id = 1; CALL data_test_no_such_procedure()")
+                           [(people-rows)] [(reading refunded-only-1)])))
+          (is (= [] @executed))))
+      (testing "control: a TRUNCATE of a table with an input is not refused as a statement the test cannot read"
+        (do-with-write-subject!
+         (str "TRUNCATE TABLE " people) []
+         (fn [card _asked]
+           (is (not= ::data-testing.errors/unreadable-statement
+                     (:error-type (data-testing.test-util/refusal
+                                   #(mt/with-test-user :crowberto
+                                      (data-testing.runner/validate-test
+                                       :card card
+                                       {:inputs       [(people-rows)]
+                                        :expectations [(reading {:type :empty :name "no one is left" :sql "SELECT * FROM %s"})]}))))))))))))
 
 (deftest write-returning-rows-fails-at-the-database-test
   (mt/test-driver :postgres

@@ -404,3 +404,48 @@
               (checked :mysql "SELECT 'it''s' AS C FROM PEOPLE /*! UNION ALL SELECT 'x' FROM ORDERS */")))
       (is (=? (refused "lone-carriage-return")
               (checked :postgres "SELECT 'a\rb' AS C\rFROM PEOPLE"))))))
+
+(deftest a-statement-the-parser-keeps-as-text-is-refused-test
+  (let [refusal (fn [driver sql]
+                  (data-testing.test-util/refusal #(validator/check-statements driver sql) :statements))]
+    (doseq [[driver statements] {:postgres {"LOCK TABLE orders"                        "LOCK"
+                                            "REFRESH MATERIALIZED VIEW order_totals"   "REFRESH"
+                                            "REINDEX TABLE orders"                     "REINDEX"
+                                            "VACUUM orders"                            "VACUUM"
+                                            "CALL refund_order(1)"                     "CALL"
+                                            "DO $$ BEGIN DELETE FROM orders; END $$"   "DO"}
+                                 :mysql    {"REPLACE INTO orders (id) VALUES (1)"      "REPLACE"
+                                            "RENAME TABLE orders TO orders_old"        "RENAME"
+                                            "LOCK TABLES orders WRITE"                 "LOCK TABLES"
+                                            "OPTIMIZE TABLE orders"                    "OPTIMIZE"
+                                            "CALL refund_order(1)"                     "CALL"}}
+            [sql word]          statements]
+      (testing (str driver ": " sql)
+        (is (= {:error-type ::errors/unreadable-statement
+                :statements [word]
+                :message    (str "The query under test holds statement(s) that the test cannot read: " word ". "
+                                 "The test cannot find the tables that such a statement names, so it cannot put test "
+                                 "tables in their place. A test cannot run such a statement; remove it.")}
+               (refusal driver sql)))))
+    (testing "control: statements whose tables the parser lists are not refused"
+      (doseq [driver [:postgres :mysql]
+              sql    ["INSERT INTO orders (id) VALUES (1)"
+                      "UPDATE orders SET total = 0 WHERE id = 1"
+                      "DELETE FROM orders WHERE id = 1"
+                      "TRUNCATE TABLE orders"
+                      "DROP TABLE orders"
+                      "ALTER TABLE orders ADD COLUMN note INT"
+                      "CREATE TABLE orders_copy AS SELECT * FROM orders"
+                      "UPDATE orders SET total = 0; DELETE FROM orders WHERE id = 1"]]
+        (testing (str driver ": " sql)
+          (is (nil? (refusal driver sql)))))
+      (is (nil? (refusal :postgres "MERGE INTO orders o USING staging s ON o.id = s.id WHEN MATCHED THEN UPDATE SET total = s.total")))
+      (is (nil? (refusal :postgres "COPY orders FROM '/tmp/orders.csv'"))))
+    (testing "several statements, one of them kept as text: the refusal names that one"
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["CALL"]}
+              (refusal :postgres "UPDATE orders SET total = 0 WHERE id = 1; CALL audit()"))))
+    (testing "each kind of statement kept as text is named once"
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["VACUUM" "CALL"]}
+              (refusal :postgres "VACUUM orders; CALL audit(); VACUUM people"))))
+    (testing "the refusal is a 400"
+      (is (= 400 (errors/status-code ::errors/unreadable-statement))))))

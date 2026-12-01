@@ -16,7 +16,9 @@
     carries the author's own SQL.
 
   The parser reports the table an INSERT, UPDATE or DELETE writes among the tables a query reads, so both guards cover
-  the tables a subject modifies.
+  the tables a subject modifies. The parser keeps some statements as text and reports no table for them, such as
+  `CALL` or MySQL's `REPLACE INTO`; a subject that modifies tables is refused when its SQL holds one
+  ([[check-statements]]).
 
   Both guards and the swap find tables by the SQL parser's reading. SQL of the query under test or of an expectation
   that holds a comment form the database reads differently is refused first ([[check-comments]]): a table named in
@@ -179,6 +181,25 @@
               (cond-> {:form          (name form)
                        :response/keys #{:form}}
                 source (assoc :expectation (second source))))))))
+
+(mu/defn check-statements :- :nil
+  "Throw `::data-testing.errors/unreadable-statement` when `sql`, the SQL of a query under test that modifies tables,
+  holds a statement, or a part of one, that the SQL parser keeps as text ([[sql-tools/unparsed-commands]]). The parser
+  lists no table for such a statement, so no guard sees the tables it names and the swap does not replace them. The
+  refusal names each such statement by its command word, and gives the words under `:statements` in its data. Throws
+  the parser's own error when `sql` does not parse."
+  [driver :- :keyword
+   sql    :- :string]
+  (when-let [commands (seq (sql-tools/unparsed-commands driver sql))]
+    (let [words (into [] (comp (remove str/blank?) (distinct)) commands)]
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/unreadable-statement
+              (if (seq words)
+                (tru "The query under test holds statement(s) that the test cannot read: {0}. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."
+                     (str/join ", " words))
+                (tru "The query under test holds a statement that the test cannot read. The test cannot find the tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a statement; remove it."))
+              {:statements    words
+               :response/keys #{:statements}})))))
 
 (mu/defn- unremapped-reference :- (ms/InstanceOfClass clojure.lang.ExceptionInfo)
   "The `::data-testing.errors/unremapped-reference` refusal of the SQL of `source`, which reads `references`, labels
