@@ -85,6 +85,24 @@
               (add-default-limit query))
           "Preprocessed query should have :limit added to it"))))
 
+(deftest ^:parallel determine-query-max-rows-compiled-from-mbql-test
+  (testing "A query compiled from MBQL reaches the driver as a native query; its limit still comes from the MBQL"
+    (let [original-stages (:stages (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                                       (lib/limit 7)))]
+      (testing "in the MBQL 5 shape"
+        (is (= 7
+               (limit/determine-query-max-rows
+                (-> (lib/native-query meta/metadata-provider "SELECT * FROM VENUES LIMIT 7")
+                    (assoc :qp/original-stages original-stages))))))
+      (testing "in the legacy shape, for a driver that does not support :mbql-5-native-query-execution"
+        (mt/with-metadata-provider meta/metadata-provider
+          (is (= 7
+                 (limit/determine-query-max-rows
+                  {:database           (meta/id)
+                   :type               :native
+                   :native             {:query "SELECT * FROM VENUES LIMIT 7"}
+                   :qp/original-stages original-stages}))))))))
+
 (deftest ^:parallel download-row-max-results-test
   (testing "Apply `absolute-max-results` when `download-row-limit` is not set."
     (let [query {:type  :query

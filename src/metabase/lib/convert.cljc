@@ -797,6 +797,39 @@
                       {:query query}
                       e)))))
 
+(mr/def ::legacy-native-query
+  "A native query in the legacy MBQL shape, as returned by [[->legacy-native-query]]. Not closed: it keeps the other
+  keys of the MBQL 5 query and of its native stage."
+  [:map
+   [:type   [:= :native]]
+   [:native [:map
+             [:query {:optional true} ::lib.schema/driver-native-query]]]])
+
+(mu/defn ->legacy-native-query :- ::legacy-native-query
+  "Convert a native-only MBQL 5 `query` to the legacy MBQL native query shape, so a driver that does not yet support
+  `:mbql-5-native-query-execution` can execute it:
+
+    {:lib/type :mbql/query
+     :database 1
+     :stages   [{:lib/type :mbql.stage/native, :native \"SELECT * FROM table WHERE id = ?\", :params [1]}]}
+    =>
+    {:database 1
+     :type     :native
+     :native   {:query \"SELECT * FROM table WHERE id = ?\", :params [1]}}
+
+  Only the shape changes. `:lib/` keys are dropped, and every other key of the query and of its stage is kept as it
+  is, so nothing inside them is converted to legacy MBQL.
+
+  DEPRECATED: this exists only so the Query Processor can execute queries with those drivers. It will be removed once
+  every driver is required to execute MBQL 5 native queries directly. Do not use it for anything else."
+  {:deprecated "0.66.0"}
+  [query :- ::lib.schema/native-only-query]
+  (let [[stage] (:stages query)]
+    (-> (disqualify query)
+        (dissoc :stages :lib.convert/converted?)
+        (assoc :type   :native
+               :native (set/rename-keys (disqualify stage) {:native :query})))))
+
 ;; TODO: Look into whether this function can be refactored away - it's called from several places but I (Braden) think
 ;; legacy refs shouldn't make it out of `lib.js`.
 (mr/def ::unnormalized-legacy-ref

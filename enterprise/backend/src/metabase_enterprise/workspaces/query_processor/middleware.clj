@@ -195,7 +195,7 @@
    The stage's `:native` is the **source of truth** for native-origin SQL.
    `[[metabase.query-processor.execute/run]]` hands a native-only query to the driver
    immediately before driver dispatch: as it is for drivers that support
-   `:mbql-5-native-query-execution`, or converted with `[[lib/->legacy-MBQL]]` otherwise,
+   `:mbql-5-native-query-execution`, or converted with `[[lib/->legacy-native-query]]` otherwise,
    which rebuilds the legacy top-level `:native` from `(get-in query [:stages -1 :native])`.
    Either way, patching the stage is what reaches the driver."
   [driver stages remappings]
@@ -245,10 +245,9 @@
    driver feature, which every JDBC driver supports:
 
      - supported: the MBQL 5 query, with the SQL in `[:stages 0 :native]`.
-     - not supported: `qp.execute/run` converts with `lib/->legacy-MBQL`, which
-       re-derives the legacy top-level `(:native query :query)` from the stage for
-       native-origin queries, and assocs `:qp/compiled` as `:native` for MBQL-origin
-       ones.
+     - not supported: `qp.execute/run` converts that same native-only query with
+       `lib/->legacy-native-query`, which re-derives the legacy top-level
+       `(:native query :query)` from `[:stages 0 :native]`.
 
    Either way the SQL that reaches the warehouse comes from one of the two carriers
    above. Anything `qp.execute/run` derives from them is rebuilt after this middleware

@@ -1,5 +1,6 @@
 (ns metabase.lib.convert-test
-  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.lib.convert/->legacy-MBQL {:namespaces [metabase.lib.convert-test]}}}}}}
+  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.lib.convert/->legacy-MBQL         {:namespaces [metabase.lib.convert-test]}
+                                                            metabase.lib.convert/->legacy-native-query {:namespaces [metabase.lib.convert-test]}}}}}}
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [are deftest is testing]]
@@ -1341,7 +1342,7 @@
                         {:lib/type :mbql.stage/mbql}]}
             (lib/->mbql5 query)))
     (is (=? query
-            (-> query lib/->mbql5 lib/->legacy-MBQL)))))
+            (-> query lib/->mbql5 lib.convert/->legacy-MBQL)))))
 
 ;;; TODO (Cam 8/8/25) -- mentioned in `->mbql5` for `:mbql/join` but we don't even actually ever attach `:parameters`
 ;;; to a join's top-level IRL, so this not something we ACTUALLY need to support.
@@ -1386,7 +1387,7 @@
                                           :condition    [:=
                                                          [:field 33402 nil]
                                                          [:field 33100 {:join-alias "c"}]]}]}}
-              (-> query lib/->mbql5 lib/->legacy-MBQL))))))
+              (-> query lib/->mbql5 lib.convert/->legacy-MBQL))))))
 
 (deftest ^:parallel join-parameters-test-2
   (testing "If join has top-level :parameters and its source query has :parameters, splice them together"
@@ -1441,7 +1442,7 @@
                                           :source-table (symbol "nil #_\"key is not present.\"")
                                           :filter       (symbol "nil #_\"key is not present.\"")}]
                           :source-table 33040}}
-              (lib/->legacy-MBQL query))))))
+              (lib.convert/->legacy-MBQL query))))))
 
 (deftest ^:parallel convert-join-with-fields-test
   (let [query {:lib/type :mbql/query
@@ -1473,7 +1474,7 @@
                                         :source-query {:source-table 33010
                                                        :fields       [[:field 33101 nil]]}}]
                         :source-table 33040}}
-            (lib/->legacy-MBQL query)))))
+            (lib.convert/->legacy-MBQL query)))))
 
 (deftest ^:parallel join-native-source-query->legacy-test-2
   (testing "join :source-query should rename :query to :native for native stages"
@@ -1756,6 +1757,47 @@
                                             :type         :dimension
                                             :widget-type  :date/all-options
                                             :field-id     2}}}))))
+
+(deftest ^:parallel ->legacy-native-query-test
+  (testing "A native-only MBQL 5 query is converted to the legacy MBQL native query shape"
+    (is (= {:database (meta/id)
+            :type     :native
+            :native   {:query "SELECT * FROM venues WHERE id = ?", :params [1]}}
+           (lib.convert/->legacy-native-query
+            {:lib/type     :mbql/query
+             :lib/metadata meta/metadata-provider
+             :database     (meta/id)
+             :stages       [{:lib/type :mbql.stage/native
+                             :native   "SELECT * FROM venues WHERE id = ?"
+                             :params   [1]}]})))))
+
+(deftest ^:parallel ->legacy-native-query-keep-other-keys-test
+  (testing "Other keys of the query and of its native stage are kept as they are, with nothing converted"
+    (let [pipeline        [{"$match" {"price" {"$eq" 1}}}
+                           {"$group" {"_id" nil, "count" {"$sum" 1}}}]
+          original-stages [{:lib/type     :mbql.stage/mbql
+                            :source-table (meta/id :venues)
+                            :aggregation  [[:count {:lib/uuid "00000000-0000-0000-0000-000000000001"}]]
+                            :filters      [[:=
+                                            {:lib/uuid "00000000-0000-0000-0000-000000000002"}
+                                            [:field {:lib/uuid "00000000-0000-0000-0000-000000000003"} (meta/id :venues :price)]
+                                            1]]}]]
+      (is (= {:database           (meta/id)
+              :type               :native
+              :native             {:query pipeline, :collection "venues", :projections ["count"], :mbql? true}
+              :info               {:context :ad-hoc}
+              :qp/original-stages original-stages}
+             (lib.convert/->legacy-native-query
+              {:lib/type           :mbql/query
+               :lib/metadata       meta/metadata-provider
+               :database           (meta/id)
+               :stages             [{:lib/type    :mbql.stage/native
+                                     :native      pipeline
+                                     :collection  "venues"
+                                     :projections ["count"]
+                                     :mbql?       true}]
+               :info               {:context :ad-hoc}
+               :qp/original-stages original-stages}))))))
 
 (deftest ^:parallel round-trip-offset-inside-case-inside-aggregation-test
   (testing "#42377 sum(case([Total] > 0, offset([Total], -1))) survives the legacy <-> MBQL 5 round-trip"

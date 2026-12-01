@@ -721,12 +721,15 @@
      :qp/original-stages <original MBQL stages if this was compiled from MBQL>
      :info               ...}
 
-  Otherwise `query` is in a Legacy MBQL shape:
+  Otherwise `query` is the same native query in the Legacy MBQL shape:
 
-    {:native {:query  \"SELECT * FROM table WHERE id = ?\"
-              :params [1]}
-     :query  <original legacy MBQL 'inner query' if this was compiled from MBQL>
-     :info   ...}
+    {:type               :native
+     :native             {:query  \"SELECT * FROM table WHERE id = ?\"
+                          :params [1]}
+     :qp/original-stages <original MBQL stages if this was compiled from MBQL>
+     :info               ...}
+
+  In both shapes `:qp/original-stages` are MBQL 5 stages; the original MBQL is not converted to Legacy MBQL.
 
   Note that in 69 or later `query` will always be in an MBQL 5 shape as legacy shapes will be unsupported.
 

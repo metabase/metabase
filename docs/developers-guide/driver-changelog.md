@@ -96,6 +96,11 @@ summary: Changes to the Metabase driver interface, listed by release.
 
   See notes in `metabase.driver/execute-reducible-query`'s docstring on the differences between the two shapes.
 
+- A driver that does not support `:mbql-5-native-query-execution` is now handed only the native query in the legacy
+  MBQL shape, `{:type :native, :native {:query ..., :params ...}}`. A query that was compiled from MBQL no longer has
+  `:type :query` or the legacy MBQL inner query under `:query`. The MBQL 5 stages it was compiled from are under
+  `:qp/original-stages`, the same as in the MBQL 5 shape.
+
 - Various legacy MBQL utility functions that were deprecated in 57 have been removed from `driver-api`:
   `aggregation-at-index`, `assoc-field-options`, `expression-with-name`, `field-options`, `normalize-token`,
   `query->source-table-id`, and `update-field-options`.
