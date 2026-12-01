@@ -184,7 +184,7 @@ function DataCard({ itemType, query, onOpenDetail }: DataCardProps) {
     },
     dashboard: {
       title: t`Data in this dashboard`,
-      info: t`View data on each table decides whether the results of the cards that use it load. Row and column security shows only the rows that match the person's user attributes.`,
+      info: t`View data on each table decides whether the dashboard's results load. Row and column security shows only the rows that match the person's user attributes.`,
     },
   }[itemType];
   const getStatusButton = (
