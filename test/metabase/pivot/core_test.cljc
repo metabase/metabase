@@ -3,7 +3,8 @@
    #?@(:cljs
        [[metabase.test-runner.assert-exprs.approximately-equal]])
    [clojure.test :refer [deftest is testing]]
-   [metabase.pivot.core :as pivot]))
+   [metabase.pivot.core :as pivot]
+   [metabase.util :as u]))
 
 (def ^:private pivot-test-data
   "A minimal example of pivot data for testing."
@@ -572,20 +573,20 @@
     ;; because the frontend has no way to enrich the click with the aggregation
     ;; column, and the backend drill therefore can't find the aggregation UUID.
     (let [values-by-key {["A" 1] {:values (object-array [10 20])
-                                  :valueColNames ["count" "sum"]
                                   :row [1 "A" 10 20]}}
           subtotal-values {[1] {[1] [100 200]}}
           value-formatters [#(str "$" %) #(str % "%")]
           col-indexes [1]
           row-indexes [0]
           val-indexes [2 3]
+          value-col-names ["count" "sum"]
           col-paths [["A"]]
           row-paths [[1]]
           color-getter (constantly "blue")
           ;; columns 0 and 1 (breakout values "1" and "A") are the breakout columns
           breakout-col-indexes [0 1]
           getter (#'pivot/create-row-section-getter values-by-key subtotal-values value-formatters
-                                                    col-indexes row-indexes val-indexes
+                                                    col-indexes row-indexes val-indexes value-col-names
                                                     col-paths row-paths color-getter
                                                     breakout-col-indexes)
           result (getter 0 0)]
@@ -611,6 +612,27 @@
                          :value 20}}]
              #?(:cljs (js->clj result :keywordize-keys true)
                 :clj result))))))
+
+(deftest process-pivot-table-colors-empty-cells-as-null-test
+  (testing "Cells with no result row behind them get color of rules matching null values (#41708)"
+    (let [data (update pivot-test-data :rows #(remove #{[1 "A" "Y" 0 1]} %))
+          columns (pivot/columns-without-pivot-group (:cols data))
+          make-color-getter (fn [& _]
+                              (fn [value _index col-name]
+                                (when (nil? value)
+                                  (str col-name " is null"))))
+          {:keys [rowIndex columnIndex getRowSection]}
+          (pivot/process-pivot-table data [0 1] [2] [3] columns [str] [str str] [str] true {} [{} {} {} {}]
+                                     make-color-getter)
+          cell (fn [col-path row-path]
+                 (let [result (getRowSection (u/index-of #{col-path} columnIndex)
+                                             (u/index-of #{row-path} rowIndex))]
+                   #?(:cljs (js->clj result :keywordize-keys true)
+                      :clj result)))]
+      (is (= [{:value nil :backgroundColor "count is null"}]
+             (cell ["Y"] [1 "A"])))
+      (is (=? [{:value "1" :backgroundColor nil}]
+              (cell ["Z"] [1 "A"]))))))
 
 (deftest tree-to-array-test
   (testing "Correctly flattens a tree to array with position information"
