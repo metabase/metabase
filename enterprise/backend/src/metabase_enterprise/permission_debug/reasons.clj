@@ -1,12 +1,11 @@
 (ns metabase-enterprise.permission-debug.reasons
   "The reasons behind a permission debugging answer, per group: what each group the person is in gives on a Collection
   and on the Tables a query reads, which row and column security, connection impersonation and database routing
-  apply to them, and what keeps those from working."
+  apply to them."
   (:require
    [metabase-enterprise.permission-debug.db :as permission-debug.db]
    [metabase.api.common :as api]
    [metabase.permissions.core :as perms]
-   [metabase.query-processor.error-type :as qp.error-type]
    [metabase.request.core :as request]
    [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
@@ -132,7 +131,7 @@
   (try
     (boolean (perms/impersonation-enforced-for-db? database-id))
     (catch clojure.lang.ExceptionInfo _
-      ;; the policies conflict, which `sandbox-and-impersonation` problems report
+      ;; thrown when the policies conflict: the impersonation is still set
       true)))
 
 (defn- impersonation-reasons
@@ -168,92 +167,12 @@
              :destination-name (:name destination)}))
         (permission-debug.db/routers database-ids)))
 
-(defn- conflicting-sandbox-causes
-  [sandboxes]
-  (for [[table-id table-sandboxes] (group-by :table-id sandboxes)
-        :when (> (count table-sandboxes) 1)]
-    {:type "conflicting-sandboxes" :table-id table-id :group-ids (mapv :group-id table-sandboxes)}))
-
-(defn- missing-sandbox-attribute-causes
-  [sandboxes]
-  (for [{:keys [table-id filters]} sandboxes
-        {:keys [attribute missing?]} filters
-        :when missing?]
-    {:type "missing-attribute" :attribute attribute :table-id table-id}))
-
-(defn- missing-role-attribute-causes
-  [database-id impersonations]
-  (distinct
-   (for [{:keys [db-id attribute missing? enforced?]} impersonations
-         :when (and (= database-id db-id) enforced? missing?)]
-     {:type "missing-attribute" :attribute attribute :db-id database-id})))
-
-(defn- conflict-causes
-  "Row and column security anywhere in the Database with `database-id`, of the groups named by `sandbox-group-names`,
-  with connection impersonation on it."
-  [database-id impersonations sandbox-group-names]
-  (let [on-database (filter #(= database-id (:db-id %)) impersonations)]
-    (when (and (seq on-database) (seq sandbox-group-names))
-      [{:type                      "sandbox-and-impersonation"
-        :db-id                     database-id
-        :sandbox-group-names       sandbox-group-names
-        :impersonation-group-names (vec (distinct (map :group-name on-database)))}])))
-
-(defn- routing-causes
-  "The ways `routes` can't pick a destination Database."
-  [routes]
-  (for [{:keys [db-id attribute status]} routes
-        :when (#{"missing-value" "no-destination"} status)]
-    {:type      (if (= status "missing-value") "routing-missing-value" "routing-no-destination")
-     :attribute attribute
-     :db-id     db-id}))
-
-(defn- refusal-causes
-  "The causes that explain the error preprocessing threw: those of the policy whose middleware threw it, narrowed by
-  the data of the error that middleware raised."
-  [middleware data database-id tables impersonations routes sandbox-group-names]
-  (case middleware
-    "apply-sandboxing"
-    (let [sandboxes (filter :enforced? (mapcat :sandboxes tables))]
-      (cond
-        (:group-ids data)                                    (conflicting-sandbox-causes
-                                                              (filter #(= (:table-id data) (:table-id %)) sandboxes))
-        (= qp.error-type/missing-required-parameter (:type data)) (missing-sandbox-attribute-causes sandboxes)))
-
-    "apply-impersonation"
-    (if-let [policies (:conn-impersonations data)]
-      ;; a role it can't use: only a missing value has a cause of its own, and only with one attribute to miss
-      (when (apply = (map :attribute policies))
-        (missing-role-attribute-causes database-id impersonations))
-      (conflict-causes database-id impersonations sandbox-group-names))
-
-    "attach-destination-db-middleware"
-    (routing-causes routes)
-
-    nil))
-
-(defn- problems
-  "What keeps the query from running: nothing unless preprocessing it threw `error`. The policies only explain that
-  error, and its own message stands when none of them does."
-  [{:keys [database-id error]} tables impersonations routes sandbox-group-names]
-  (if-not error
-    []
-    ;; the query processor wraps what a middleware throws in an error naming the middleware
-    (let [middleware (some-> error ex-data :fn meta :name name)
-          thrown     (last (take-while some? (iterate ex-cause error)))
-          causes     (vec (refusal-causes middleware (ex-data thrown) database-id
-                                          tables impersonations routes sandbox-group-names))]
-      (if (seq causes)
-        causes
-        [{:type "query-error" :db-id database-id :message (ex-message thrown)}]))))
-
 (defn table-reasons
   "The reasons for the Tables with `table-ids` for the User with `user-id`: per Table, what each group gives for View
-  data, Create queries and Download results and the row and column security that applies; per Database, the
-  connection impersonation and the routing; and the `:problems` that explain the `outcome` of the query: its
-  `:database-id`, with the `:error` preprocessing it threw, if any."
-  [user-id table-ids {:keys [database-id] :as outcome}]
-  (let [tables         (permission-debug.db/tables-with-database (set table-ids))
+  data, Create queries and Download results and the row and column security that applies; and per Database, the
+  connection impersonation and the routing."
+  [user-id table-ids]
+  (let [tables        (permission-debug.db/tables-with-database (set table-ids))
         table->db      (into {} (map (juxt :id :db_id)) tables)
         database-ids   (set (vals table->db))
         database-names (into {} (map (juxt :db_id :db_name)) tables)
@@ -277,14 +196,7 @@
         entries        (mapv (partial table-entry groups names table->db user-info group-values sandboxes) tables)
         impersonations (request/with-current-user user-id
                          (impersonation-reasons group-ids names database-ids database-names attributes))
-        routes         (route-reasons database-ids attributes)
-        sandbox-groups (->> (permission-debug.db/sandboxes group-ids
-                                                           (permission-debug.db/table-ids-of-database database-id))
-                            (filter (comp enforced-ids :id))
-                            (map (comp names :group_id))
-                            distinct
-                            vec)]
+        routes         (route-reasons database-ids attributes)]
     {:tables         entries
      :impersonations impersonations
-     :routes         routes
-     :problems       (problems outcome entries impersonations routes sandbox-groups)}))
+     :routes         routes}))

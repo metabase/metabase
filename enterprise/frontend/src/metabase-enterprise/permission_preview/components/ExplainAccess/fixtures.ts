@@ -144,7 +144,6 @@ export function createAnswer(
 ): PermissionDebugAnswer {
   return {
     decision: "allow",
-    outcome: "allowed",
     segment: [],
     reasons: {},
     ...opts,

@@ -4692,7 +4692,6 @@
    :api #{metabase-enterprise.permission-debug.api}
    :uses #{api
            app-db
-           driver
            lib
            lib.schema
            models

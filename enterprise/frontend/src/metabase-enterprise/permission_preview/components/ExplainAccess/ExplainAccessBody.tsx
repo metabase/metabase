@@ -31,7 +31,6 @@ import {
   getEnforcedSandboxes,
   getImpersonations,
   getSourceText,
-  getTableProblemNotes,
   getTablesWithStatus,
   getVerdict,
   shouldWarnAboutSql,
@@ -64,7 +63,7 @@ export function ExplainAccessBody({
       {collection && <OpeningCard collection={collection} target={target} />}
       {tables.length > 0 && (
         <>
-          <DataCard query={query} target={target} />
+          <DataCard query={query} />
           <ExploringCard tables={tables} />
           <DownloadCard tables={tables} download={download} />
         </>
@@ -107,17 +106,12 @@ function OpeningCard({ collection, target }: OpeningCardProps) {
   );
 }
 
-interface DataCardProps {
-  query: PermissionDebugAnswer;
-  target: PreviewTarget;
-}
-
-function DataCard({ query, target }: DataCardProps) {
+function DataCard({ query }: { query: PermissionDebugAnswer }) {
   const rows = getTablesWithStatus(query);
-  const ofStatus = (...statuses: TableStatus[]) =>
-    rows.filter(({ status }) => statuses.includes(status));
+  const ofStatus = (wanted: TableStatus) =>
+    rows.filter(({ status }) => status === wanted);
   const blocked = ofStatus("blocked");
-  const limited = ofStatus("cant-load", "filtered");
+  const limited = ofStatus("filtered");
   const fullAccess = ofStatus("full-access");
   const isLoneTable = rows.length === 1;
   const hasToggleRow =
@@ -140,9 +134,7 @@ function DataCard({ query, target }: DataCardProps) {
       />
       {limited.map(({ table, status }) => {
         const tableStatus = <Status status={getTableStatusDisplay(status)} />;
-        const rules = (
-          <TableRules table={table} reasons={query.reasons} target={target} />
-        );
+        const rules = <TableRules table={table} reasons={query.reasons} />;
         // A lone table has nothing to fold away from, so its rules stay shown
         return isLoneTable ? (
           <Fragment key={table["table-id"]}>
@@ -214,11 +206,10 @@ function FoldedRows({ rows, reasons, hasChevronSlot }: FoldedRowsProps) {
 interface TableRulesProps {
   table: PermissionDebugTable;
   reasons: PermissionDebugReasons;
-  target: PreviewTarget;
 }
 
-/** What limits a table: why it fails, one line per attribute, and who set the rule */
-function TableRules({ table, reasons, target }: TableRulesProps) {
+/** What limits a table: how it connects, one line per attribute, and who set the rule */
+function TableRules({ table, reasons }: TableRulesProps) {
   const sandboxes = getEnforcedSandboxes(table);
   const groups = [
     ...new Set(sandboxes.map((sandbox) => sandbox["group-name"])),
@@ -227,9 +218,6 @@ function TableRules({ table, reasons, target }: TableRulesProps) {
   return (
     <Stack gap="sm" pb="sm">
       <ConnectionNotes table={table} reasons={reasons} />
-      {getTableProblemNotes(table, reasons, target).map((note) => (
-        <BodyText key={note}>{note}</BodyText>
-      ))}
       {sandboxes.flatMap((sandbox) =>
         sandbox.filters.map((filter) => (
           <Flex
@@ -260,13 +248,7 @@ function ConnectionNotes({ table, reasons }: ConnectionNotesProps) {
   const routes = (reasons.routes ?? []).filter(
     (route) => route["db-id"] === table["db-id"],
   );
-  // A role without a value, or on a database with a problem, connects nowhere, and the table's problem says why
-  const hasDatabaseProblem = (reasons.problems ?? []).some(
-    (problem) => "db-id" in problem && problem["db-id"] === table["db-id"],
-  );
-  const impersonations = getImpersonations(table, reasons).filter(
-    (impersonation) => !impersonation["missing?"] && !hasDatabaseProblem,
-  );
+  const impersonations = getImpersonations(table, reasons);
 
   return (
     <>
@@ -298,9 +280,14 @@ function RouteSentence({ route }: { route: PermissionDebugRoute }) {
     case "router":
       return jt`Database routing: queries stay on this database (${attribute} = ${value}).`;
     case "missing-value":
-      return jt`Database routing: every query fails, because there is no value for ${attribute}.`;
     case "no-destination":
-      return jt`Database routing: every query fails, because no database is named ${value}.`;
+      return jt`Database routing: ${(
+        <AttributeTag
+          key="attribute"
+          name={route.attribute}
+          value={route.value}
+        />
+      )}`;
   }
 }
 
@@ -309,6 +296,16 @@ interface ImpersonationSentenceProps {
 }
 
 function ImpersonationSentence({ impersonation }: ImpersonationSentenceProps) {
+  // Without a value there is no role to name
+  if (!impersonation.value?.trim()) {
+    return jt`Impersonation: ${(
+      <AttributeTag
+        key="attribute"
+        name={impersonation.attribute}
+        value={null}
+      />
+    )}`;
+  }
   const attribute = <Code key="attribute">{impersonation.attribute}</Code>;
   const role = <Code key="role">{impersonation.value}</Code>;
   return jt`Impersonation: connects as the role ${role}, set by ${attribute}.`;

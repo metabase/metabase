@@ -422,10 +422,7 @@ describe("PreviewAccessPage", () => {
     setupCardEndpoints(createMockCard({ id: 13, name: "Orders by region" }));
     setupPermissionDebugEndpoints({
       "card/read": createAnswer(),
-      "card/query": createRegionAnswer({
-        decision: "denied",
-        outcome: "broken",
-      }),
+      "card/query": createRegionAnswer({ decision: "denied" }),
       "card/download-data": createAnswer(),
     });
     const { holdNextStarts, releaseStart } = setup();
@@ -437,7 +434,9 @@ describe("PreviewAccessPage", () => {
       screen.getByRole("button", { name: "Explain access" }),
     );
     expect(
-      await screen.findByText("Queries fail for a member of Sales."),
+      await screen.findByText(
+        "A member of Sales can open this question but can't see its results.",
+      ),
     ).toBeInTheDocument();
 
     const secondAnswer = defer<PermissionDebugAnswer>();
@@ -455,7 +454,7 @@ describe("PreviewAccessPage", () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByText("Queries fail for a member of Sales."),
+        screen.queryByText(/can't see its results/),
       ).not.toBeInTheDocument(),
     );
     releaseStart();
@@ -467,9 +466,7 @@ describe("PreviewAccessPage", () => {
         }),
       ).toHaveLength(2),
     );
-    expect(
-      screen.queryByText("Queries fail for a member of Sales."),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/can't see its results/)).not.toBeInTheDocument();
     secondAnswer.resolve(createAnswer());
 
     expect(
