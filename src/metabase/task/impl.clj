@@ -161,11 +161,13 @@
 
 (defn- delete-unreadable-jobs!
   "Delete any jobs in the default group that this node cannot load: its class, or a class its job data names, is
-  missing, or its job data holds a class the allow-list refuses.
+  missing, its job data holds a class the allow-list refuses, or reading it exhausts the stack.
+  Log and leave a job whose job data names a class this node finds but cannot link.
   [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
   (when-let [scheduler (scheduler)]
     (doseq [job-key (.getJobKeys scheduler nil)]
+      ;; Quartz catches only Exception around the read, so an Error from the job data arrives as it is.
       (try
         (qs/get-job scheduler job-key)
         (catch JobPersistenceException e
@@ -178,7 +180,14 @@
             (refused-job-data? e)
             (do
               (log/errorf e "Deleting Quartz job %s: its job data holds a class the allow-list refuses" job-key)
-              (delete-job-at-startup! scheduler job-key))))))))
+              (delete-job-at-startup! scheduler job-key))))
+        ;; nesting that deep fails on every node, like a refused class
+        (catch StackOverflowError e
+          (log/errorf e "Deleting Quartz job %s: reading its job data exhausts the stack" job-key)
+          (delete-job-at-startup! scheduler job-key))
+        ;; depends on this node's classpath, so another node may load the job
+        (catch LinkageError e
+          (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key))))))
 
 (defn- task-will-not-run-note
   "The end of a log line about the unreadable trigger `trigger-key` of the job `job-name`.

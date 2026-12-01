@@ -847,6 +847,20 @@
       (mt/with-dynamic-fn-redefs [qs/delete-job (fn [_scheduler _job-key] (throw error))]
         (is (nil? (#'task.impl/delete-job-at-startup! (reify Scheduler) (JobKey. "metabase.task-test.job"))))))))
 
+(deftest delete-unreadable-jobs-survives-errors-from-reading-job-data-test
+  (testing "a job whose job data exhausts the stack is deleted; one with a class that cannot link is left"
+    (doseq [[error expected] [[(StackOverflowError.) ["metabase.task-test.job"]]
+                              [(NoClassDefFoundError. "x/MissingSuperclass") []]]]
+      (let [deleted (atom [])]
+        (mc/binding (task.impl/scheduler-handle) (reify Scheduler
+                                                   (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
+                    (fn []
+                      (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key] (throw error))
+                                                  qs/delete-job (fn [_scheduler job-key]
+                                                                  (swap! deleted conj (.getName ^JobKey job-key)))]
+                        (#'task.impl/delete-unreadable-jobs!)
+                        (is (= expected @deleted) (str (class error))))))))))
+
 (deftest init-scheduler-deletes-unreadable-jobs-before-checking-triggers-test
   (testing "init deletes unreadable jobs, and so their triggers, before it checks the remaining triggers"
     (let [quartz (reify Scheduler
