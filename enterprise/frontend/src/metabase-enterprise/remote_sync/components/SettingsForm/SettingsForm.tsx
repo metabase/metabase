@@ -36,10 +36,16 @@ import {
 import type { SettingsFormValues, SyncableCollection } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
-import { ConnectionFields } from "./ConnectionFields";
+import { AutoImportSwitch } from "./AutoImportSwitch";
+import { BranchInput } from "./BranchInput";
+import { MainCollectionsField } from "./MainCollectionsField";
+import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { SyncActions } from "./SyncActions";
-import { SyncFields } from "./SyncFields";
+import { TenantCollectionsField } from "./TenantCollectionsField";
+import { TestConnectionButton } from "./TestConnectionButton";
+import { TokenInput } from "./TokenInput";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
+import { UrlInput } from "./UrlInput";
 import {
   type SyncableCollections,
   useSettingsFormValues,
@@ -205,14 +211,18 @@ function PageFormBody({
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <ConnectionFields />
+          <UrlInput />
+          <TokenInput />
+          <TestConnectionButton />
         </SettingsSection>
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={t`By default, this instance will regularly auto-sync with the main branch in git.`}
         >
           <Stack gap="xl">
-            <SyncFields
+            <BranchInput />
+            <ProtectMainBranchSwitch />
+            <SyncTypeFields
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
             />
@@ -239,8 +249,12 @@ function ModalFormBody({
   return (
     <Form>
       <Stack gap="lg">
-        <ConnectionFields />
-        <SyncFields
+        <UrlInput />
+        <TokenInput />
+        <TestConnectionButton />
+        <BranchInput />
+        <ProtectMainBranchSwitch />
+        <SyncTypeFields
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
         />
@@ -248,6 +262,31 @@ function ModalFormBody({
       </Stack>
     </Form>
   );
+}
+
+type SyncTypeFieldsProps = {
+  regularCollections: SyncableCollection[];
+  tenantCollections: SyncableCollection[];
+};
+
+function SyncTypeFields({
+  regularCollections,
+  tenantCollections,
+}: SyncTypeFieldsProps) {
+  const { values } = useFormikContext<SettingsFormValues>();
+  const isTenantsEnabled = useSetting("use-tenants");
+
+  return match(values.type)
+    .with("read-write", () => (
+      <>
+        <MainCollectionsField collections={regularCollections} />
+        {isTenantsEnabled && (
+          <TenantCollectionsField collections={tenantCollections} />
+        )}
+      </>
+    ))
+    .with("read-only", () => <AutoImportSwitch />)
+    .exhaustive();
 }
 
 type FormFooterProps = {

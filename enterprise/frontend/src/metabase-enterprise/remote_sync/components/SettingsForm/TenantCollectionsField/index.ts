@@ -1,0 +1,1 @@
+export { TenantCollectionsField } from "./TenantCollectionsField";
