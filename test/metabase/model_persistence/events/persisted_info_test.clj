@@ -74,6 +74,35 @@
           (is (=? {:state "deletable" :active false :database_id (u/the-id db-1)}
                   (t2/select-one :model/PersistedInfo :card_id (u/the-id card)))))))))
 
+(deftest turning-on-moved-model-waits-for-prune-test
+  (doseq [[features state] [[#{} "persisted"] [#{:cache-granular-controls} "off"]]]
+    (testing (str "PersistedInfo " state)
+      (mt/with-premium-features features
+        (mt/with-temporary-setting-values [persisted-models-enabled true]
+          (mt/with-temp [:model/Database      db-1 {:settings {:persist-models-enabled true}}
+                         :model/Database      db-2 {:settings {:persist-models-enabled true}}
+                         :model/Card          card {:type          :model
+                                                    :dataset_query (lib/native-query
+                                                                    (lib-be/application-database-metadata-provider (u/the-id db-1))
+                                                                    "SELECT 1")}
+                         :model/PersistedInfo pi   {:card_id (u/the-id card) :database_id (u/the-id db-1)
+                                                    :state   state           :active      (= state "persisted")}]
+            (mt/with-current-user (mt/user->id :crowberto)
+              (card/update-cards! [{:id            (u/the-id card)
+                                    :dataset_query (lib/native-query
+                                                    (lib-be/application-database-metadata-provider (u/the-id db-2))
+                                                    "SELECT 1")}]))
+            (testing "turning model on before prune keeps its PersistedInfo deletable on old database"
+              (is (nil? (persisted-info/turn-on-model! (mt/user->id :crowberto)
+                                                       (t2/select-one :model/Card :id (u/the-id card)))))
+              (is (=? {:state "deletable" :active false :database_id (u/the-id db-1)}
+                      (t2/select-one :model/PersistedInfo :card_id (u/the-id card)))))
+            (testing "turning model on after prune persists it on new database"
+              (persisted-info/delete-persisted-infos! [(u/the-id pi)])
+              (is (=? {:database_id (u/the-id db-2)}
+                      (persisted-info/turn-on-model! (mt/user->id :crowberto)
+                                                     (t2/select-one :model/Card :id (u/the-id card))))))))))))
+
 (deftest ^:synchronized model-cards-across-partitions-are-persisted-test
   (testing "an event with more model Cards than one batch persists every one of them"
     (mt/with-premium-features #{}
