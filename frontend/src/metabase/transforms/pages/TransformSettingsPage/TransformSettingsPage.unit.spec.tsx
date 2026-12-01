@@ -339,9 +339,16 @@ describe("TransformSettingsPage", () => {
         },
       });
 
-      const schemaLink = await screen.findByTestId("schema-link");
-      await waitForTextContent(schemaLink, "custom_schema");
-      expect(schemaLink).toHaveAttribute("aria-disabled", "true");
+      // The link remounts when its tooltip appears, so query it on each retry.
+      await waitFor(() =>
+        expect(screen.getByTestId("schema-link")).toHaveTextContent(
+          "custom_schema",
+        ),
+      );
+      expect(screen.getByTestId("schema-link")).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
       const tableLink = screen.getByTestId("table-link");
       expect(tableLink).toHaveTextContent("transform_table_2");
       expect(tableLink).toHaveAttribute("aria-disabled", "true");
@@ -421,8 +428,4 @@ async function waitForNoText(text: string) {
   await waitFor(() =>
     expect(within(getBreadcrumbs()).queryByText(text)).not.toBeInTheDocument(),
   );
-}
-
-async function waitForTextContent(element: HTMLElement, text: string) {
-  await waitFor(() => expect(element).toHaveTextContent(text));
 }
