@@ -83,10 +83,10 @@
     (loop []
       (let [r (exec c ready)]
         (cond
-          (zero? (.getExitCode r))                    :ready
-          (< ready-timeout-ms (u/since-ms timer))     (throw (ex-info "Database container never became ready"
-                                                                      {:command ready, :err (.getStderr r)}))
-          :else                                       (do (Thread/sleep 500) (recur)))))))
+          (zero? (.getExitCode r))                   :ready
+          (< ready-timeout-ms (u/since-ms timer))    (throw (ex-info "Database container never became ready"
+                                                                     {:command ready, :err (.getStderr r)}))
+          :else                                      (do (Thread/sleep 500) (recur)))))))
 
 (defn do-with-server!
   "Start the pinned server for `flavor`, call `(f server)`, and stop it again.

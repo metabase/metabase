@@ -221,8 +221,8 @@
         indexing-state (semantic.indexer/init-indexing-state metadata-row)
         call-counter   (atom {:idle 0 :step 0})
         wait-for-calls (fn []
-                         (let [ocalls @call-counter
-                               timer  (u/start-timer)]
+                         (let [ocalls   @call-counter
+                               timer    (u/start-timer)]
                            (loop []
                              (cond
                                (not= ocalls @call-counter) true
