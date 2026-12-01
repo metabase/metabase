@@ -50,10 +50,13 @@
   200)
 
 (defn- array-name
-  "A readable name for the array class `c`, such as `int[]`."
+  "A readable name for the array class `c`, such as `int[]`, or `an array` when `c` is nil, as it is for an array of a
+  class this JVM lacks."
   ^String [^Class c]
-  (loop [^Class k c, suffix ""]
-    (if (.isArray k) (recur (.componentType k) (str suffix "[]")) (str (.getName k) suffix))))
+  (if (nil? c)
+    "an array"
+    (loop [^Class k c, suffix ""]
+      (if (.isArray k) (recur (.componentType k) (str suffix "[]")) (str (.getName k) suffix)))))
 
 (defn- over-limit
   "What the filter `info` describes that is over [[max-array-length]] or [[max-depth]], or nil when nothing is."

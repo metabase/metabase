@@ -128,6 +128,17 @@
       (aset-byte bs (+ at i) (unchecked-byte (bit-shift-right n (* 8 (- 3 i))))))
     bs))
 
+(defn- forge-point-array-length
+  "`bs`, serialized data holding one `java.awt.Point[]` of 3 elements, with that array's length set to `n`."
+  ^bytes [^bytes bs n]
+  (let [bs   (aclone bs)
+        text (String. bs "ISO-8859-1")
+        ;; the length follows the array's class descriptor, which ends with TC_ENDBLOCKDATA and a null superclass
+        at   (+ (.indexOf text "\u0078\u0070\u0000\u0000\u0000\u0003" (.indexOf text "[Ljava.awt.Point;")) 2)]
+    (doseq [i (range 4)]
+      (aset-byte bs (+ at i) (unchecked-byte (bit-shift-right n (* 8 (- 3 i))))))
+    bs))
+
 (defn- nested-vectors
   "A vector nested `n` levels deep around 1."
   [n]
@@ -144,9 +155,15 @@
                             (dal/refused-class-name e))))]
       (is (=? {:array-at-limit  :read
                :forged-length   #"int\[\] of 2147483632 elements"
+               :absent-class    #"an array of 2147483632 elements"
                :nested-at-limit :read
                :nested-too-deep #".* nested 201 deep"}
               {:array-at-limit  (read-it (serialize-bytes {:a (int-array dal/max-array-length)}))
                :forged-length   (read-it (forge-int-array-length array-bytes 0x7FFFFFF0))
+               ;; an array of a class this JVM lacks reaches the filter without its class
+               :absent-class    (read-it (-> {:a (into-array java.awt.Point (repeat 3 (java.awt.Point.)))}
+                                             serialize-bytes
+                                             (forge-point-array-length 0x7FFFFFF0)
+                                             (rename-class "java.awt.Point" "java.awt.Poinx")))
                :nested-at-limit (read-it (serialize-bytes (nested-vectors 90)))
                :nested-too-deep (read-it (serialize-bytes (nested-vectors 150)))})))))
