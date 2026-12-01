@@ -486,7 +486,7 @@
 
 (deftest a-carriage-return-with-no-line-feed-is-refused-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
-    (let [venues (qualified :venues)]
+    (let [venues (data-testing.test-util/qualified :venues)]
       (testing "control: a carriage return before a line feed is not refused"
         (is (= {"only the input's row" :passed}
                (refusal-or-outcomes! (native-card (str "SELECT id\r\nFROM " venues))
@@ -512,14 +512,14 @@
 (deftest tables-in-a-parenthesized-join-are-read-from-their-inputs-test
   ;; The drivers this test has run on. The join is standard SQL.
   (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
-    (let [people (qualified :people)
-          orders (qualified :orders)
+    (let [people (data-testing.test-util/qualified :people)
+          orders (data-testing.test-util/qualified :orders)
           inputs [(people-input "SELECT 1 AS id, 'abc' AS name UNION ALL SELECT 2 AS id, 'def' AS name")
                   (orders-rows [:id :user_id] [[10 1]])]
           run    (fn [sql rows]
                    (outcomes (run-card-test! (native-card sql) inputs
                                              [{:type :equals :name "the person with an order" :format :rows
-                                               :columns (id+name) :rows rows}])))]
+                                               :columns (data-testing.test-util/id+name) :rows rows}])))]
       (doseq [[form sql] {"each table under an alias"
                           (str "SELECT p.id, p.name FROM (" people " p JOIN " orders " o ON o.user_id = p.id)")
 
