@@ -1,6 +1,7 @@
 (ns ^:mb/driver-tests metabase-enterprise.data-testing.action-api-test
   "`/api/ee/action-test`. A run modifies tables, and data tests are refused on H2, so these run on Postgres."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.workspaces.core :as ws]
@@ -154,6 +155,68 @@
                                             (:error-code (mt/user-http-request :crowberto :post 422 (str path "/run")))))))
                                  (finally
                                    (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)))))))))
+
+(defn- renames-category
+  "SQL for a query action that renames category `id` to `<name> Shop`, its three lines joined by `line-end`."
+  [line-end]
+  (str "UPDATE categories" line-end "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')" line-end "WHERE id = {{id}}"))
+
+(deftest an-action-whose-sql-holds-a-comment-form-the-database-reads-another-way-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (testing "control: a test of an action whose lines end with a carriage return and a line feed is saved and runs"
+      (do-with-action!
+       nil #(data-testing.test-util/query-action-with-sql (renames-category "\r\n"))
+       (fn [action-id]
+         (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
+           (try
+             (is (=? {:status "passed"}
+                     (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" test-id "/run"))))
+             (finally
+               (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)
+               (t2/delete! :model/ActionTest :id test-id)))))))
+    (testing "a test of an action whose SQL holds a carriage return with no line feed after it"
+      (do-with-action!
+       nil #(data-testing.test-util/query-action-with-sql (renames-category "\r"))
+       (fn [action-id]
+         (let [refusal {:error-code "action-test.ambiguous-comment"
+                        :form       "lone-carriage-return"
+                        :message    #"The SQL of the query under test holds a carriage return .*"}]
+           (testing "is refused when it is saved"
+             (is (=? refusal (mt/user-http-request :crowberto :post 400 "ee/action-test" (body action-id))))
+             (is (not (t2/exists? :model/ActionTest :action_id action-id))))
+           ;; The API refuses to save such a test; an import can store one, and the action can change after the save.
+           (testing "is refused when it is run"
+             (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+               (is (=? refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run"))))
+               (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id)))))))))
+    (testing "an expectation of an action test with such a carriage return is refused, and the refusal names it"
+      (do-with-action!
+       nil (fn [action-id]
+             (is (=? {:error-code "action-test.ambiguous-comment"
+                      :form       "lone-carriage-return"
+                      :message    #"The SQL of expectation \"1 is Wood Shop and 2 is Food\" holds a carriage return .*"}
+                     (mt/user-http-request :crowberto :post 400 "ee/action-test"
+                                           (update-in (body action-id) [:expectations 0 :sql]
+                                                      str/replace " WHERE " "\rWHERE ")))))))))
+
+(deftest an-expectation-of-an-action-test-reads-only-the-tables-the-test-stands-in-for-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil (fn [action-id]
+           (let [reading (fn [table]
+                           (assoc-in (body action-id) [:expectations 0 :sql]
+                                     (str "SELECT * FROM " table " WHERE id NOT IN (1, 2)")))
+                 refusal {:error-code "action-test.unremapped-reference"
+                          :message    #"The SQL of expectation \"1 is Wood Shop and 2 is Food\" reads table\(s\) this test does not stand in for: elsewhere\.categories\..*"}]
+             (testing "control: a test whose expectation reads the input's table, with its schema and without, is saved"
+               (doseq [table [(data-testing.test-util/qualified :categories) "categories"]]
+                 (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (reading table))]
+                   (t2/delete! :model/ActionTest :id test-id))))
+             (testing "a test whose expectation reads a table of the input's name in another schema is refused at the save"
+               (is (=? refusal (mt/user-http-request :crowberto :post 400 "ee/action-test" (reading "elsewhere.categories")))))
+             (testing "and at the run"
+               (mt/with-temp [:model/ActionTest {test-id :id} (reading "elsewhere.categories")]
+                 (is (=? refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run")))))))))))
 
 (defn- do-in-workspace-mode!
   "Call `thunk` with this instance in workspace mode, the test database in the workspace, and the real categories table

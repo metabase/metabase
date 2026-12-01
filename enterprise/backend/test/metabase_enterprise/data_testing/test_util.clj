@@ -187,6 +187,15 @@
                       " OR id NOT IN (1, 2)")
                  (qualified :categories) name-1 name-2)})
 
+(defn query-action-with-sql
+  "What makes the default query action of the actions test helpers run `sql`, which holds its `id` and `name` tags."
+  [sql]
+  {:dataset_query {:database (mt/id)
+                   :type     :native
+                   :native   {:query         sql
+                              :template-tags {"id"   {:name "id" :display-name "ID" :type :number :required true}
+                                              "name" {:name "name" :display-name "Name" :type :text :required false}}}}})
+
 (defn add-members!
   "Insert `refs`, `[test-type entity-id]` pairs, as members of the suite `suite-id` at positions 0, 1, ..."
   [suite-id refs]
