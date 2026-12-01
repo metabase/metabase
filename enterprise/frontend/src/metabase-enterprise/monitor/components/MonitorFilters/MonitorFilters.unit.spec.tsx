@@ -194,7 +194,7 @@ describe("MonitorFilters selects", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("names the tenant and user selects for assistive technology", () => {
+  it("names the tenant, group and user selects for assistive technology", () => {
     const filter = {
       value: null,
       options: [{ value: "1", label: "Option" }],
@@ -202,11 +202,22 @@ describe("MonitorFilters selects", () => {
     };
     setup({
       retentionDays: null,
-      filters: { tenantFilter: filter, userFilter: filter },
+      filters: {
+        tenantFilter: filter,
+        groupFilter: {
+          ...filter,
+          options: [{ value: "1", label: "All groups" }],
+          noFilterValue: "1",
+        },
+        userFilter: filter,
+      },
     });
 
     expect(screen.getByRole("textbox", { name: "Tenant" })).toHaveValue(
       "All tenants",
+    );
+    expect(screen.getByRole("textbox", { name: "Group" })).toHaveValue(
+      "All groups",
     );
     expect(screen.getByRole("textbox", { name: "User" })).toHaveValue(
       "All users",

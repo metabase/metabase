@@ -262,6 +262,7 @@ export function MonitorFilters({
           searchable
           w={filterWidth}
           bdrs="xs"
+          aria-label={t`Group`}
           data-testid="monitor-filters-group-select"
         />
       )}
