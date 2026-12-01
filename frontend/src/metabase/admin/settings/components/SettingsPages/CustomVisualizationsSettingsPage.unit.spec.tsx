@@ -10,6 +10,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { api } from "metabase/api/client";
 import { Route } from "metabase/router";
 import type { CustomVizPlugin } from "metabase-types/api";
 import {
@@ -105,16 +106,21 @@ function getBundleInput() {
 }
 
 /**
- * jsdom serializes a multipart body to "[object FormData]", so the request
- * itself cannot show which file was sent. Record the files appended to any
- * FormData instead, and pair them with the requests sent to the endpoint.
+ * jsdom serializes a multipart body to "[object FormData]" once it reaches
+ * fetch, so read the body one step earlier: spy on the API client without
+ * replacing it, and return the file of each request with this method and URL.
+ * A request without a FormData body, or without a file, shows up as null.
  */
-function recordAppendedFiles() {
-  const append = jest.spyOn(FormData.prototype, "append");
-  return () =>
-    append.mock.calls.flatMap(([name, value]) =>
-      name === "file" && value instanceof File ? [value.name] : [],
-    );
+function recordUploads() {
+  const request = jest.spyOn(api, "request");
+  return (method: "POST" | "PUT", url: string) =>
+    request.mock.calls
+      .map(([options]) => options)
+      .filter((options) => options.method === method && options.url === url)
+      .map(({ body }) => {
+        const file = body instanceof FormData ? body.get("file") : null;
+        return file instanceof File ? file.name : null;
+      });
 }
 
 function countUploads(method: "POST" | "PUT", path: string) {
@@ -137,7 +143,7 @@ describe("custom visualizations settings pages", () => {
         status: 400,
         body: { message: INVALID_ARCHIVE_MESSAGE },
       });
-      const getUploadedFiles = recordAppendedFiles();
+      const getUploadedFiles = recordUploads();
       const { router } = await setup({ initialRoute: `${LIST_PATH}/new` });
 
       const submit = await screen.findByRole("button", {
@@ -156,7 +162,9 @@ describe("custom visualizations settings pages", () => {
         await within(form).findByText(/Bundle is not a valid tar\.gz archive/),
       ).toBeInTheDocument();
       expect(countUploads("POST", "/api/ee/custom-viz-plugin")).toBe(1);
-      expect(getUploadedFiles()).toEqual(["broken.tgz"]);
+      expect(getUploadedFiles("POST", "/api/ee/custom-viz-plugin")).toEqual([
+        "broken.tgz",
+      ]);
       expect(router.location.pathname).toBe(`${LIST_PATH}/new`);
     });
   });
@@ -167,7 +175,7 @@ describe("custom visualizations settings pages", () => {
         status: 400,
         body: { message: IDENTIFIER_MISMATCH_MESSAGE },
       });
-      const getUploadedFiles = recordAppendedFiles();
+      const getUploadedFiles = recordUploads();
       const { router } = await setup({
         initialRoute: `${LIST_PATH}/edit/${DEMO_VIZ_2.id}`,
       });
@@ -194,7 +202,12 @@ describe("custom visualizations settings pages", () => {
           `/api/ee/custom-viz-plugin/${DEMO_VIZ_2.id}/bundle`,
         ),
       ).toBe(1);
-      expect(getUploadedFiles()).toEqual(["demo-viz.tgz"]);
+      expect(
+        getUploadedFiles(
+          "PUT",
+          `/api/ee/custom-viz-plugin/${DEMO_VIZ_2.id}/bundle`,
+        ),
+      ).toEqual(["demo-viz.tgz"]);
       expect(router.location.pathname).toBe(
         `${LIST_PATH}/edit/${DEMO_VIZ_2.id}`,
       );
