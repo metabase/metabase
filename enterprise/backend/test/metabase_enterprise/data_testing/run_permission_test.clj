@@ -410,7 +410,6 @@
   [user {:keys [entity model path subject-key create! skip-input-edits?]} on-a on-b]
   (let [test-a  (create! on-a)
         test-b  (create! on-b)
-        inputs  [(venues-input "SELECT 2 AS id, 'two' AS name, 2 AS price")]
         subject #(t2/select-one-fn subject-key model :id %)
         put!    (fn [who status test-id body]
                   (mt/user-http-request who :put status (str path test-id) body))
@@ -418,10 +417,11 @@
                   (mt/user-http-request who :post status "revision/revert"
                                         {:entity entity :id test-id :revision_id (:id revision)}))]
     (when-not skip-input-edits?
-      (testing "control: the user edits the inputs of the test whose subject is on A"
-        (put! user 200 test-a {:inputs inputs}))
-      (testing "control: the user's edit of the inputs of the test whose subject is on B is refused"
-        (put! user 403 test-b {:inputs inputs})))
+      (let [inputs [(venues-input "SELECT 2 AS id, 'two' AS name, 2 AS price")]]
+        (testing "control: the user edits the inputs of the test whose subject is on A"
+          (put! user 200 test-a {:inputs inputs}))
+        (testing "control: the user's edit of the inputs of the test whose subject is on B is refused"
+          (put! user 403 test-b {:inputs inputs}))))
     (testing "the user's change of the subject to the one on B is refused, and the subject stays"
       (put! user 403 test-a {subject-key on-b})
       (is (= on-a (subject test-a))))
