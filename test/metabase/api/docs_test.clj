@@ -3,6 +3,9 @@
    [clojure.test :refer :all]
    [metabase.api.docs :as api.docs]
    [metabase.api.open-api :as open-api]
+   [metabase.api.util.handlers :as handlers]
+   [metabase.mcp.http-handler :as mcp.http-handler]
+   [metabase.server.core :as server]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.i18n :as i18n]
@@ -10,7 +13,25 @@
 
 (set! *warn-on-reflection* true)
 
+;; The server's middleware answers 503 until the web server's initialization marks Metabase as ready.
 (use-fixtures :once (fixtures/initialize :web-server))
+
+(def ^:private mock-spec
+  {:openapi "3.1.0", :paths {}})
+
+(def ^:private spec-json
+  (json/encode (assoc mock-spec :servers [{:url "", :description "Metabase API"}])))
+
+(defn- do-with-mock-spec
+  "Call `thunk` with spec building replaced by `build`, a no-argument fn whose result is ignored, and with
+  [[api.docs/cache-spec?]] returning `cache?`.
+  Each build returns [[mock-spec]] unless `build` throws."
+  [cache? build thunk]
+  (mt/with-dynamic-fn-redefs [open-api/root-open-api-object (fn [_root-handler]
+                                                              (build)
+                                                              mock-spec)
+                              api.docs/cache-spec?          (constantly cache?)]
+    (thunk)))
 
 (defn- run-requests
   "Send one request per entry of `build-throws` to a fresh `openapi.json` handler.
@@ -20,27 +41,23 @@
   (let [calls   (atom 0)
         fail?   (atom false)
         handler (#'api.docs/json-handler ::root-handler)]
-    (mt/with-dynamic-fn-redefs [open-api/root-open-api-object (fn [_root-handler]
-                                                                (swap! calls inc)
-                                                                (when @fail?
-                                                                  (throw (ex-info "build failed" {})))
-                                                                {:openapi "3.1.0", :paths {}})
-                                api.docs/cache-spec?          (constantly cache?)]
-      (let [responses (mapv (fn [throws?]
-                              (reset! fail? throws?)
-                              (try
-                                (handler {})
-                                (catch clojure.lang.ExceptionInfo _ :threw)))
-                            build-throws)]
-        {:builds    @calls
-         :responses responses}))))
+    (do-with-mock-spec
+     cache?
+     (fn []
+       (swap! calls inc)
+       (when @fail?
+         (throw (ex-info "build failed" {}))))
+     (fn []
+       (let [responses (mapv (fn [throws?]
+                               (reset! fail? throws?)
+                               (try
+                                 (handler {})
+                                 (catch clojure.lang.ExceptionInfo _ :threw)))
+                             build-throws)]
+         {:builds    @calls
+          :responses responses})))))
 
-(def ^:private spec-json
-  (json/encode {:openapi "3.1.0"
-                :paths   {}
-                :servers [{:url "", :description "Metabase API"}]}))
-
-(deftest json-handler-builds-the-spec-once-from-a-jar-test
+(deftest ^:parallel json-handler-builds-the-spec-once-from-a-jar-test
   (let [json-response {:status  200
                        :headers {"Content-Type" "application/json; charset=utf-8"}
                        :body    spec-json}]
@@ -48,64 +65,114 @@
             :responses [json-response json-response json-response]}
            (run-requests true [false false false])))))
 
-(deftest json-handler-retries-a-failed-build-test
+(deftest ^:parallel json-handler-retries-a-failed-build-test
   (testing "a build that throws is not kept, so the next request builds again, and that result is kept"
     (is (=? {:builds    2
              :responses [:threw {:status 200, :body spec-json} {:status 200, :body spec-json}]}
             (run-requests true [true false false])))))
 
-(deftest json-handler-rebuilds-each-request-in-development-test
+(deftest ^:parallel json-handler-rebuilds-each-request-in-development-test
   (is (=? {:builds    2
-           :responses [{:status 200, :body {:openapi "3.1.0"}} {:status 200, :body {:openapi "3.1.0"}}]}
+           :responses [{:status 200, :body mock-spec} {:status 200, :body mock-spec}]}
           (run-requests false [false false]))))
 
-(deftest json-handler-builds-once-for-concurrent-first-requests-test
+(defn- await-blocked
+  "Wait until `threads`, an atom, holds `n` threads that are all `BLOCKED`, for at most `timeout-ms`.
+  Returns whether they were."
+  [threads n timeout-ms]
+  (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+    (loop []
+      (let [ts @threads]
+        (cond
+          (and (= n (count ts))
+               (every? #(= Thread$State/BLOCKED (.getState ^Thread %)) ts)) true
+          (> (System/currentTimeMillis) deadline)                           false
+          :else                                                             (do (Thread/yield) (recur)))))))
+
+(deftest ^:parallel json-handler-builds-once-for-concurrent-first-requests-test
   (testing "requests that arrive while the first build runs wait for it rather than building again"
     (let [calls   (atom 0)
           started (promise)
           finish  (promise)
+          threads (atom [])
           handler (#'api.docs/json-handler ::root-handler)]
-      (mt/with-dynamic-fn-redefs [open-api/root-open-api-object (fn [_root-handler]
-                                                                  (swap! calls inc)
-                                                                  (deliver started true)
-                                                                  @finish
-                                                                  {:openapi "3.1.0", :paths {}})
-                                  api.docs/cache-spec?          (constantly true)]
-        (let [first-request (future (handler {}))
-              _             (deref started 10000 ::timeout)
-              others        (mapv (fn [_] (future (handler {}))) (range 3))]
-          ;; Let the other requests reach the cache while the first build is still running.
-          (Thread/sleep 200)
-          (deliver finish true)
-          (is (= {:builds 1
-                  :bodies (repeat 4 spec-json)}
-                 {:builds @calls
-                  :bodies (map (comp :body deref) (cons first-request others))})))))))
+      (do-with-mock-spec
+       true
+       (fn []
+         (swap! calls inc)
+         (deliver started true)
+         (deref finish 10000 ::timeout))
+       (fn []
+         (let [first-request (future (handler {}))
+               started?      (deref started 10000 ::timeout)
+               others        (mapv (fn [_]
+                                     (future
+                                       (swap! threads conj (Thread/currentThread))
+                                       (handler {})))
+                                   (range 3))
+               ;; The other requests must be waiting on the first build, not finding the cache already full.
+               waited?       (await-blocked threads 3 10000)]
+           (deliver finish true)
+           (is (= {:started? true
+                   :waited?  true
+                   :builds   1
+                   :bodies   (repeat 4 spec-json)}
+                  {:started? started?
+                   :waited?  waited?
+                   :builds   @calls
+                   :bodies   (map #(:body (deref % 10000 ::timeout)) (cons first-request others))}))))))))
 
-(deftest json-handler-builds-the-cached-spec-in-english-test
+(deftest ^:parallel json-handler-builds-the-cached-spec-in-english-test
   (testing "the first caller's locale does not decide the language of the spec every later caller gets"
     (let [locales (atom [])
           handler (#'api.docs/json-handler ::root-handler)]
-      (mt/with-dynamic-fn-redefs [open-api/root-open-api-object (fn [_root-handler]
-                                                                  (swap! locales conj (i18n/user-locale-string))
-                                                                  {:openapi "3.1.0", :paths {}})
-                                  api.docs/cache-spec?          (constantly true)]
-        (binding [i18n/*user-locale* "es"]
-          (handler {}))
-        (is (= ["en"] @locales))))))
+      (do-with-mock-spec
+       true
+       #(swap! locales conj (i18n/user-locale-string))
+       (fn []
+         (binding [i18n/*user-locale* "es"]
+           (handler {}))
+         (is (= ["en"] @locales)))))))
+
+(defn- server-handler
+  "The server's handler and middleware, around a fresh `/api/docs` route whose cache starts empty."
+  []
+  (let [no-routes (fn [_request respond _raise] (respond nil))]
+    (server/make-handler (server/make-routes {:api        (handlers/route-map-handler
+                                                           {"/docs" (api.docs/make-routes ::root-handler)})
+                                              :auth       no-routes
+                                              :oauth      no-routes
+                                              :well-known no-routes})
+                         #'mcp.http-handler/options)))
+
+(defn- get-openapi-json
+  "Send `GET /api/docs/openapi.json` to `handler` and return the response, with its body decoded."
+  [handler]
+  (let [response (promise)]
+    (handler {:request-method :get
+              :uri            "/api/docs/openapi.json"
+              :headers        {}
+              :remote-addr    "127.0.0.1"}
+             #(deliver response %)
+             #(deliver response %))
+    (let [result (deref response 10000 ::timeout)]
+      (cond-> result
+        (map? result) (update :body #(json/decode+kw (if (string? %) % (slurp %))))))))
 
 (deftest openapi-json-serves-the-cached-spec-through-the-middleware-test
   (testing "the cached JSON text goes through the server's middleware unchanged, and later requests reuse it"
-    (let [calls (atom 0)]
-      ;; The mock client handles each request on a `future`, which sees these redefinitions.
-      (mt/with-dynamic-fn-redefs [open-api/root-open-api-object (fn [_root-handler]
-                                                                  (swap! calls inc)
-                                                                  {:openapi "3.1.0", :paths {}})
-                                  api.docs/cache-spec?          (constantly true)]
-        (let [responses (doall (repeatedly 2 #(mt/client-full-response :get 200 "docs/openapi.json")))]
-          (is (=? {:builds    1
-                   :responses [{:headers {"Content-Type" #"application/json.*"}
-                                :body    {:openapi "3.1.0", :paths {}}}
-                               {:body {:openapi "3.1.0", :paths {}}}]}
-                  {:builds    @calls
-                   :responses responses})))))))
+    (let [calls   (atom 0)
+          handler (server-handler)]
+      (do-with-mock-spec
+       true
+       #(swap! calls inc)
+       (fn []
+         (let [responses (doall (repeatedly 2 #(get-openapi-json handler)))]
+           (is (=? {:builds    1
+                    :responses [{:status  200
+                                 :headers {"Content-Type" #"application/json.*"}
+                                 :body    mock-spec}
+                                {:status 200
+                                 :body   mock-spec}]}
+                   {:builds    @calls
+                    :responses responses}))))))))
