@@ -1764,7 +1764,10 @@
 
 (deftest next-hundred-years-filter-with-report-timezone-test
   (mt/test-driver :clickhouse
-    (let [next-year (-> (java.time.LocalDateTime/now java.time.ZoneOffset/UTC) (.plusYears 1) (.withDayOfYear 100))]
+    (let [next-year (-> (java.time.LocalDateTime/now java.time.ZoneOffset/UTC)
+                        (.plusYears 1)
+                        (.withDayOfYear 100)
+                        (.truncatedTo java.time.temporal.ChronoUnit/DAYS))]
       (mt/dataset (mt/dataset-definition
                    "next_hundred_years_report_tz"
                    [["events"
