@@ -7,6 +7,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase.driver :as driver]
+   [metabase.driver.mongo.execute :as mongo.execute]
    [metabase.driver.mongo.query-processor :as mongo.qp]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -923,3 +924,27 @@
                     ["American" 3 4]
                     ["Artisan" 2 2]]
                    (mt/rows (qp/process-query query))))))))))
+
+(deftest breakout-on-field-nested-in-id-test
+  (mt/test-driver :mongo
+    (testing "breaking out by a field nested in a document _id groups by it (#34577)"
+      (let [mp        (lib.tu/mock-metadata-provider
+                       (mt/metadata-provider)
+                       {:tables [{:id 1000 :name "widgets" :db-id (mt/id)}]
+                        :fields [{:id 1000 :table-id 1000 :name "_id"
+                                  :base-type :type/Dictionary :effective-type :type/Dictionary}
+                                 {:id 1001 :table-id 1000 :name "widgetType" :parent-id 1000 :nfc-path ["_id" "widgetType"]
+                                  :base-type :type/Text :effective-type :type/Text}
+                                 {:id 1002 :table-id 1000 :name "impressions"
+                                  :base-type :type/Integer :effective-type :type/Integer}]})
+            documents [{"_id" {"offerId" "1" "widgetType" "7"} "impressions" 1}
+                       {"_id" {"offerId" "2" "widgetType" "7"} "impressions" 2}
+                       {"_id" {"offerId" "3" "widgetType" "8"} "impressions" 5}]
+            query     (-> (lib/query mp (lib.metadata/table mp 1000))
+                          (lib/aggregate (lib/sum (lib.metadata/field mp 1002)))
+                          (lib/breakout (lib.metadata/field mp 1001)))]
+        (binding [mongo.execute/*aggregate* (fn [db _coll session stages timeout-ms]
+                                              (mongo.execute/aggregate-database
+                                               db session (into [{"$documents" documents}] stages) timeout-ms))]
+          (is (= [["7" 3] ["8" 5]]
+                 (mt/rows (qp/process-query query)))))))))

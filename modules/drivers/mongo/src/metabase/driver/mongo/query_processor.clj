@@ -2035,6 +2035,14 @@ function(bin) {
    (ordered-map/ordered-map)
    (lib/breakouts query stage-number)))
 
+(defn- project-stage
+  "Return a `$project` stage of `projections` excluding `_id`, unless one writes inside `_id` (a Mongo path collision)."
+  [projections]
+  {$project (into (if (some #(str/starts-with? (first %) "_id.") projections)
+                    (ordered-map/ordered-map)
+                    (ordered-map/ordered-map "_id" false))
+                  projections)})
+
 (defn- breakouts-and-ags->pipeline-stages
   "Return a sequeunce of aggregation pipeline stages needed to implement MBQL breakouts and aggregations."
   [query stage-number projected-fields]
@@ -2049,9 +2057,7 @@ function(bin) {
     [ ;; Sort by _id (group)
      {$sort {"_id" 1}}
      ;; now project back to the fields we expect
-     {$project (into
-                (ordered-map/ordered-map "_id" false)
-                projected-fields)}]]))
+     (project-stage projected-fields)]]))
 
 (mu/defn- query->collection-name :- [:maybe :string]
   "Return `:collection` from a source query, if it exists."
@@ -2162,15 +2168,15 @@ function(bin) {
                                   group-id       (when (seq kept-breakouts)
                                                    (projection-group-map branch-query stage-number))
                                   group-stages   (group-and-post-aggregations branch-query stage-number group-id)
-                                  branch-project (into (ordered-map/ordered-map "_id" false)
-                                                       cat
-                                                       [(map-indexed
-                                                         (fn [i [alias src]]
-                                                           [alias (if (kept-set i) src {$literal nil})])
-                                                         breakout-projs)
-                                                        [[lib.pivot/pivot-grouping-column-name {$literal bitmask}]]
-                                                        agg-projs])]
-                              (conj (vec group-stages) {$project branch-project})))
+                                  branch-project (project-stage
+                                                  (concat
+                                                   (map-indexed
+                                                    (fn [i [alias src]]
+                                                      [alias (if (kept-set i) src {$literal nil})])
+                                                    breakout-projs)
+                                                   [[lib.pivot/pivot-grouping-column-name {$literal bitmask}]]
+                                                   agg-projs))]
+                              (conj (vec group-stages) branch-project)))
         branch-pipelines  (mapv compile-branch combos)
         ;; `-1` (DESC) sorts rollups first so a `:max-results` truncation drops detail rows rather than totals.
         outer-sort        (into (ordered-map/ordered-map)
@@ -2367,9 +2373,7 @@ function(bin) {
             ;; we think we want in :projections so that we know to look for them all once we get data back.
             (assoc :projections (mapv (partial field-alias query stage-number) fields))
             ;; add project _id = false to keep _id from getting automatically returned unless explicitly specified
-            (update :query conj {$project (into
-                                           (ordered-map/ordered-map "_id" false)
-                                           new-projections)}))))))
+            (update :query conj (project-stage new-projections)))))))
 
 ;;; ----------------------------------------------------- limit ------------------------------------------------------
 
