@@ -7,6 +7,8 @@
    [metabase.lib.core :as lib]
    [metabase.test :as mt]))
 
+(set! *warn-on-reflection* true)
+
 (defn- format-with-field-id
   [value viz]
   (str ((formatter/number-formatter {:id 1 :field_ref [:field 1 nil]}
