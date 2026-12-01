@@ -197,22 +197,23 @@
   identity)
 
 (defonce ^:private pull-collector-last-runs
-  ;; id -> epoch-ms the collector's function last ran, used to enforce its :min-interval-s
+  ;; id -> a [[u/start-timer]] started when the collector's function last ran, used to enforce its :min-interval-s
   (atom {}))
 
 (def ^:private product-pull-collectors
   "Registered collector that runs the [[pull-collector]] implementations at scrape time, each throttled to
   its own `:min-interval-s`. A throwing function is skipped without failing the scrape."
   (letfn [(run-all! []
-            (let [now (System/currentTimeMillis)]
-              (doseq [id (keys (methods pull-collector))]
-                (try
-                  (let [{:keys [min-interval-s f]} (pull-collector id)]
-                    (when (>= (- now (get @pull-collector-last-runs id 0)) (long (* 1000 min-interval-s)))
-                      (swap! pull-collector-last-runs assoc id now)
-                      (f)))
-                  (catch Throwable e
-                    (log/warn "Error running pull collector" id (ex-message e))))))
+            (doseq [id (keys (methods pull-collector))]
+              (try
+                (let [{:keys [min-interval-s f]} (pull-collector id)
+                      last-run                    (get @pull-collector-last-runs id)]
+                  (when (or (nil? last-run)
+                            (>= (u/since-ms last-run) (* 1000 min-interval-s)))
+                    (swap! pull-collector-last-runs assoc id (u/start-timer))
+                    (f)))
+                (catch Throwable e
+                  (log/warn "Error running pull collector" id (ex-message e)))))
             [])]
     (delay
       (collector/named

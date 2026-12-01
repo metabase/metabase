@@ -146,12 +146,13 @@
   "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap records the
   time."
   [last-logged method]
-  (let [now            (System/currentTimeMillis)
-        [before after] (swap-vals! last-logged
+  (let [[before after] (swap-vals! last-logged
                                    (fn [logged]
-                                     (cond-> logged
-                                       (<= difference-log-interval-ms (- now (get logged method 0)))
-                                       (assoc method now))))]
+                                     (let [last-log (get logged method)]
+                                       (cond-> logged
+                                         (or (nil? last-log)
+                                             (<= difference-log-interval-ms (u/since-ms last-log)))
+                                         (assoc method (u/start-timer))))))]
     (not= before after)))
 
 (defn- sampled?

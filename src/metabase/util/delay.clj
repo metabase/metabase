@@ -1,5 +1,7 @@
 (ns metabase.util.delay
   "Re-implementation of `delay` with custom behavior."
+  (:require
+   [metabase.util :as u])
   (:import
    (java.util.concurrent.locks ReentrantLock)))
 
@@ -9,11 +11,11 @@
   clojure.lang.IDeref
   (deref [_]
     (.lock lock)
-    (try (let [[deadline val] @state
-               now (System/currentTimeMillis)]
-           (if (or (nil? deadline) (> now deadline))
-             (let [new-val (f)]
-               (reset! state [(+ now ttl-ms) new-val])
+    (try (let [[computed val] @state]
+           (if (or (nil? computed) (> (u/since-ms computed) ttl-ms))
+             (let [timer   (u/start-timer)
+                   new-val (f)]
+               (reset! state [timer new-val])
                new-val)
              val))
          (finally (.unlock lock)))))

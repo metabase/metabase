@@ -570,13 +570,14 @@
   is over its fast-mode limits or not enrolled at all."
   (* 5 60 1000))
 
-(def ^:private fast-mode-cooldown-until
-  "Epoch millis until which fast mode is skipped. Process-local, resets on restart."
-  (atom 0))
+(def ^:private fast-mode-cooldown-started
+  "A [[u/start-timer]] started when Anthropic last rejected fast mode, or nil. Process-local, resets on restart."
+  (atom nil))
 
 (defn- fast-mode-cooling-down?
   []
-  (< (System/currentTimeMillis) @fast-mode-cooldown-until))
+  (boolean (when-let [started @fast-mode-cooldown-started]
+             (< (u/since-ms started) fast-mode-cooldown-ms))))
 
 (defn- fast-mode-retry-or-throw!
   "The `:on-request-error` handler for [[claude-raw]]. Retries the request at standard speed when Anthropic
@@ -593,7 +594,7 @@
                     (core/decode-error-body e))
         rejected? (and res (or (not= 400 status) (fast-mode-rejection? res)))]
     (when rejected?
-      (reset! fast-mode-cooldown-until (+ (System/currentTimeMillis) fast-mode-cooldown-ms))
+      (reset! fast-mode-cooldown-started (u/start-timer))
       (log/warn "Anthropic rejected the fast-mode request; falling back to standard speed" {:status status}))
     (if (and rejected? (not= 529 status))
       (retry!)
