@@ -26,10 +26,15 @@ type Cause = { sha: string; subject: string };
 export type Author = { login: string; linearUrl?: string };
 
 /** What each target lints, as its report names it. */
-export const TARGETS: Record<string, string> = {
+export const TARGETS = {
   source: "source code",
   tests: "tests",
-};
+} as const;
+
+export type Target = keyof typeof TARGETS;
+
+const isTarget = (target: string): target is Target =>
+  Object.hasOwn(TARGETS, target);
 
 export type Finding = {
   target: string;
@@ -176,7 +181,7 @@ export function applyBisected(
 
 type ReportContext = {
   /** The target the findings come from. */
-  target: string;
+  target: Target;
   date: string;
   runUrl: string;
   /** `https://github.com/<owner>/<repo>` */
@@ -190,13 +195,21 @@ type ReportContext = {
 
 const short = (sha: string) => sha.slice(0, 11);
 
+/** The pull request a squash merge's subject ends with, as in `Fix things (#123)`, and the title before it. */
+function pullRequestOf(
+  subject: string,
+): { title: string; number: string } | undefined {
+  const match = /^(.*) \(#(\d+)\)$/.exec(subject);
+  return match ? { title: match[1], number: match[2] } : undefined;
+}
+
 function causeLink(cause: Cause | undefined, repoUrl: string): string {
   if (!cause) {
     return "Cause not found";
   }
-  const pr = /^(.*) \(#(\d+)\)$/.exec(cause.subject);
+  const pr = pullRequestOf(cause.subject);
   return pr
-    ? `[#${pr[2]}](${repoUrl}/pull/${pr[2]}) ${pr[1]}`
+    ? `[#${pr.number}](${repoUrl}/pull/${pr.number}) ${pr.title}`
     : `[\`${short(cause.sha)}\`](${repoUrl}/commit/${cause.sha}) ${cause.subject}`;
 }
 
@@ -254,7 +267,7 @@ export function formatReport(
   context: ReportContext,
 ): string {
   const { date, runUrl, repoUrl, baseSha } = context;
-  const scope = TARGETS[context.target] ?? context.target;
+  const scope = TARGETS[context.target];
   const fresh = findings.filter((finding) => !finding.carried);
   const open = findings.filter((finding) => finding.carried);
 
@@ -298,6 +311,23 @@ export function formatReport(
     lines.push("", `…and ${findings.length - MAX_LISTED} more in the run.`);
   }
   return lines.join("\n");
+}
+
+/**
+ * The report for each target, from its own findings.
+ * A target without findings gets an empty report, which closes its issue.
+ */
+export function reportsByTarget(
+  findings: Finding[],
+  context: Omit<ReportContext, "target">,
+): Record<Target, string> {
+  const report = (target: Target) => {
+    const ofTarget = findings.filter((finding) => finding.target === target);
+    return ofTarget.length === 0
+      ? ""
+      : formatReport(ofTarget, { ...context, target });
+  };
+  return { source: report("source"), tests: report("tests") };
 }
 
 function git(...args: string[]): string {
@@ -395,14 +425,16 @@ async function github<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-type GitHubUser = { login: string; id: number; type: string } | null;
+type GitHubUser = { login: string; id: number; type: string };
 
 /** The pull request's author when the subject names one, as a squash merge does, else the commit's. */
 async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor | undefined> {
-  const pr = /\(#(\d+)\)$/.exec(cause.subject);
+  const pr = pullRequestOf(cause.subject);
+  // A commit's author is null when its email belongs to no GitHub account.
   const user = pr
-    ? (await github<{ user: GitHubUser }>(`pulls/${pr[1]}`)).user
-    : (await github<{ author: GitHubUser }>(`commits/${cause.sha}`)).author;
+    ? (await github<{ user: GitHubUser | null }>(`pulls/${pr.number}`)).user
+    : (await github<{ author: GitHubUser | null }>(`commits/${cause.sha}`))
+        .author;
   return user
     ? { ...user, email: git("log", "-1", "--format=%ae", cause.sha) }
     : undefined;
@@ -505,35 +537,26 @@ async function main([command, ...args]: string[]) {
         subjectOf,
       );
       writeFindings(out, findings);
-      const authors = await authorsOf(findings);
+      const reports = reportsByTarget(findings, {
+        date: today,
+        runUrl: env.RUN_URL ?? "",
+        repoUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`,
+        headSha: env.GITHUB_SHA ?? "",
+        baseSha: env.BASE_SHA ?? "",
+        authors: await authorsOf(findings),
+      });
       mkdirSync(dir, { recursive: true });
-      for (const target of Object.keys(TARGETS)) {
-        const ofTarget = findings.filter(
-          (finding) => finding.target === target,
-        );
-        writeFileSync(
-          `${dir}/${target}.md`,
-          ofTarget.length === 0
-            ? ""
-            : formatReport(ofTarget, {
-                target,
-                date: today,
-                runUrl: env.RUN_URL ?? "",
-                repoUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`,
-                headSha: env.GITHUB_SHA ?? "",
-                baseSha: env.BASE_SHA ?? "",
-                authors,
-              }),
-        );
+      for (const [target, report] of Object.entries(reports)) {
+        writeFileSync(`${dir}/${target}.md`, report);
       }
       return;
     }
     case "sync": {
       const [target, report, file] = args;
-      const scope = TARGETS[target];
-      if (!scope) {
+      if (!isTarget(target)) {
         throw new Error(`Unknown target: ${target}`);
       }
+      const scope = TARGETS[target];
       const findings = readFindings(file).filter(
         (finding) => finding.target === target,
       );

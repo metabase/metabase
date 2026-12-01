@@ -10,6 +10,7 @@ import {
   matchAuthor,
   namespaceOf,
   parseWarnings,
+  reportsByTarget,
 } from "./eastwood-report";
 
 const finding = (overrides: Partial<Finding> = {}): Finding => ({
@@ -26,7 +27,7 @@ const finding = (overrides: Partial<Finding> = {}): Finding => ({
 });
 
 const context = {
-  target: "tests",
+  target: "tests" as const,
   date: "2026-11-02",
   runUrl: "https://github.com/metabase/metabase/actions/runs/1",
   repoUrl: "https://github.com/metabase/metabase",
@@ -277,6 +278,34 @@ describe("formatReport", () => {
     expect(report).toContain(
       "Direct commit\n\nAuthor: [bob](https://github.com/bob) on GitHub\n\n- ",
     );
+  });
+});
+
+describe("reportsByTarget", () => {
+  const { target: _target, ...rest } = context;
+
+  it("reports each target's own findings, and nothing for a target without any", () => {
+    const reports = reportsByTarget(
+      [
+        finding({ file: "test/metabase/a_test.clj" }),
+        finding({ file: "test/metabase/b_test.clj" }),
+      ],
+      rest,
+    );
+    expect(reports.source).toBe("");
+    expect(reports.tests).toContain("found **2 findings** in the tests");
+  });
+
+  it("keeps the targets apart when both have findings", () => {
+    const reports = reportsByTarget(
+      [finding(), finding({ target: "source", file: "src/metabase/a.clj" })],
+      rest,
+    );
+    expect(reports.source).toContain("found **1 findings** in the source code");
+    expect(reports.source).toContain("src/metabase/a.clj");
+    expect(reports.source).not.toContain("test/metabase/foo_test.clj");
+    expect(reports.tests).toContain("found **1 findings** in the tests");
+    expect(reports.tests).not.toContain("src/metabase/a.clj");
   });
 });
 
