@@ -714,7 +714,11 @@ describe("ExplainAccess", () => {
     },
     {
       collection: "their own personal collection",
-      opts: { "personal?": true, "by-rule": true, groups: [] },
+      opts: {
+        "personal?": true,
+        "by-rule": true,
+        groups: [createGroupValue("All Users", "none")],
+      },
       verdict: "Sandy Sales can curate this collection.",
       status: "Curate",
       name: "Sandy Sales's personal collection",
@@ -737,6 +741,37 @@ describe("ExplainAccess", () => {
       ).toBeInTheDocument();
     },
   );
+
+  it("doesn't credit the groups for access given by rule, though every group has none", async () => {
+    setup({
+      item: "collection/5",
+      answers: {
+        "collection/read": createAnswer({
+          reasons: {
+            collection: createCollection({
+              "personal?": true,
+              "by-rule": true,
+              groups: [createGroupValue("All Users", "none")],
+            }),
+          },
+        }),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Sandy Sales's personal collection: Curate",
+      }),
+    );
+
+    expect(
+      screen.getByText(
+        "Sandy Sales has Curate access to Sandy Sales's personal collection, by rule.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Groups")).not.toBeInTheDocument();
+    expect(screen.queryByText(/in every group/)).not.toBeInTheDocument();
+  });
 
   it.each<{
     status: string;

@@ -59,16 +59,24 @@ export function CollectionDetail({
   const status = getCollectionStatus(collection.value);
   const name = getCollectionName(collection, target);
   const applying = collection.groups.filter((group) => group["applies?"]);
-  const source = !isSameForAll(collection.groups) && getSourceText(applying);
+
+  const getSentence = () => {
+    if (collection.value === "none") {
+      return t`${who} can't open the ${name} collection.`;
+    }
+    if (collection["by-rule"]) {
+      return t`${who} has ${status.label} access to ${name}, by rule.`;
+    }
+    const source = !isSameForAll(collection.groups) && getSourceText(applying);
+    return source
+      ? t`${who} has ${status.label} access to the ${name} collection, ${source}.`
+      : t`${who} has ${status.label} access to the ${name} collection.`;
+  };
 
   return (
     <Stack gap="xl">
-      <ResultCard status={status}>
-        {source
-          ? t`${who} has ${status.label} access to the ${name} collection, ${source}.`
-          : t`${who} has ${status.label} access to the ${name} collection.`}
-      </ResultCard>
-      {collection.groups.length > 0 && (
+      <ResultCard status={status}>{getSentence()}</ResultCard>
+      {!collection["by-rule"] && collection.groups.length > 0 && (
         <GroupsCard
           groups={collection.groups}
           getStatus={getCollectionStatus}
