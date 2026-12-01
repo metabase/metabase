@@ -14,6 +14,7 @@
    [malli.core :as mc]
    [malli.json-schema :as mjs]
    [malli.util :as mut]
+   [medley.core :as m]
    [metabase.api.macros :as api.macros]
    [metabase.util :as u]
    [metabase.util.malli.json-schema :as mu.json-schema]
@@ -239,21 +240,24 @@
                 schema)))]
     (strict-schema schema)))
 
+(defn- standard-properties
+  "Return `properties` with the `null` dropped from each argument not in `required`, or nil if it isn't a map."
+  [properties required]
+  (when (map? properties)
+    ;; Only arguments lose their `null`: the registry drops a `nil` argument, so `null` and absent mean the same there,
+    ;; while a nested `null` can clear a value, as in `question_write`'s `column_metadata`.
+    (let [required? (into #{} (map u/qualified-name) required)]
+      (u/for-map [[k v] properties]
+        [k (cond-> v (not (required? (u/qualified-name k))) mu.json-schema/non-nullable)]))))
+
 (defn standard-tool-input-schema
-  "Make an MCP inputSchema that lists only the arguments a call must send in `:required`.
-  An optional argument is published with its type alone, without the `null` its `[:maybe ...]` adds, so omitting it is
-  how a client leaves it unset; the server still accepts an explicit `null`.
-  Fields nested in an argument keep their `null`.
-  This is the schema for clients without OpenAI's strict-tool rules, which [[strict-tool-input-schema]] serves."
-  [{:keys [properties] :as schema}]
+  "Make an MCP inputSchema for clients without OpenAI's strict-tool rules, which [[strict-tool-input-schema]] serves.
+  Only the arguments a call must send are `:required`.
+  An optional argument loses the `null` its `[:maybe ...]` adds, so a client leaves it unset by omitting it.
+  The server still accepts an explicit `null`, and fields nested in an argument keep theirs."
+  [{:keys [properties required] :as schema}]
   ;; Copilot Studio asks the user for every required argument it can't fill, and truncates a schema at a type array.
-  ;; Only arguments lose their `null`: the registry drops a `nil` argument, so `null` and absent mean the same there,
-  ;; while a nested `null` can clear a value, as in `question_write`'s `column_metadata`.
-  (let [required? (set (map u/qualified-name (:required schema)))
-        optional? (fn [k] (not (required? (u/qualified-name k))))]
-    (cond-> schema
-      (map? properties) (assoc :properties (u/for-map [[k v] properties]
-                                             [k (cond-> v (optional? k) mu.json-schema/non-nullable)])))))
+  (m/assoc-some schema :properties (standard-properties properties required)))
 
 (defn- nullable-malli?
   "True when `schema` accepts `nil` (e.g. `[:maybe X]`, `:any`, `:nil`)."
