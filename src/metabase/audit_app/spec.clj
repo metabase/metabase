@@ -30,8 +30,8 @@
     whose id its `column` holds, a parent that has a `:parent` of its own passing it on up, all the writes of a batch
     to one such row being one update of the topmost parent.
   - `:moments`, a vector of `{:topic topic :when f}` and optionally `:details`, each a row that an update or a create
-    records beside its own when the fn of the event is true, with the details that the fn of the event returns, none by
-    default.
+    records beside its own when the fn of the event is true, with the details that the fn of the matching events
+    returns, one map per event in their order, none by default.
   - `:subject`, a fn of the event returning the `[model id]` under which its row is recorded, the model and the id of
     its row by default.
   - `:context-details?`, true for a model whose rows take the `:details` that the context of the write carries.
@@ -82,8 +82,9 @@
       (spec model))))
 
 (def implicit-columns
-  "The columns that no spec lists: the key, which never changes, and the timestamps that every write sets."
-  #{:id :created_at :updated_at})
+  "The columns that no spec lists: the key, which never changes, the timestamps that every write sets, and the remote
+  sync worktree of the row, which the sandbox writes on insert and no update changes."
+  #{:id :created_at :updated_at :worktree_id})
 
 (defn audited-models
   "The audited models that have loaded."

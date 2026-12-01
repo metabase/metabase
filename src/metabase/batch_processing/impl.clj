@@ -48,7 +48,7 @@
    [:user_id                     {:optional true} [:maybe :int]]
    [:model                       {:optional true} [:maybe [:or :keyword :string]]]
    [:model_id                    {:optional true} [:maybe :int]]
-   [:timestamp                   {:optional true} [:maybe [:or (ms/InstanceOfClass java.time.temporal.Temporal) :keyword]]]
+   [:timestamp                   {:optional true} [:maybe [:or (ms/InstanceOfClass java.time.temporal.Temporal) [:= [:now]]]]]
    [:metadata                    {:optional true} [:maybe [:map {:closed true}]]]
    [:has_access                  {:optional true} [:maybe :boolean]]
    [:hash                        {:optional true} [:maybe [:or bytes? :string]]]
@@ -134,8 +134,8 @@
                      (ms/InstanceOfClass java.util.concurrent.ExecutorService)]]]
   ;; this wrapper is so we can use Vars which Grouper normally doesn't allow.
   (let [f*      (fn [items]
-                  (when-let [items (not-empty (remove #{flush-sentinel} items))]
-                    (f items)))
+                  (doseq [[scope scoped-items] (group-by ::scope (remove #{flush-sentinel} items))]
+                    (mdb/do-with-worktree-scope scope #(f (mapv ::object scoped-items)))))
         grouper (apply grouper/start! f* options)]
     {:f f, :grouper grouper}))
 
@@ -170,5 +170,18 @@
     (if synchronous?
       (let [f (:f grouper-wrapper)]
         (f [object]))
-      (apply grouper/submit! (:grouper grouper-wrapper) object options))
+      (apply grouper/submit! (:grouper grouper-wrapper)
+             {::scope (mdb/worktree-scope), ::object object}
+             options))
     nil))
+
+(mu/defn submit-all! :- :nil
+  "Submit each of `objects` as [[submit!]] does, processing them in one batch when it would process them on this
+  thread."
+  [grouper-wrapper :- ::grouper-wrapper
+   objects         :- [:sequential submit-object]]
+  (if (or (batch-processing.settings/synchronous-batch-updates) (mdb/in-transaction?))
+    (when (seq objects)
+      ((:f grouper-wrapper) (vec objects)))
+    (run! #(submit! grouper-wrapper %) objects))
+  nil)

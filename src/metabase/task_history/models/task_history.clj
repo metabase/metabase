@@ -32,7 +32,8 @@
 (methodical/defmethod t2/table-name :model/TaskHistory [_model] :task_history)
 
 (doto :model/TaskHistory
-  (derive :metabase/model))
+  (derive :metabase/model)
+  (derive :hook/worktree-id))
 
 ;;; Permissions to read or write Task. If `advanced-permissions` is enabled it requires superusers or non-admins with
 ;;; monitoring permissions, Otherwise it requires superusers.
@@ -44,13 +45,15 @@
     (contains? (perms/application-permissions-for-user (api/current-user-info)) :monitoring)
     (mi/superuser?)))
 
-(methodical/defmethod t2/simple-hydrate [:model/TaskHistory :can_read]
-  [_model k instance]
-  (vary-meta instance assoc k (boolean (can-access?))))
+(methodical/defmethod t2/batched-hydrate [:model/TaskHistory :can_read]
+  "Whether the current user can read each of `rows`, answered once for all of them."
+  [_model k rows]
+  (mi/vary-meta-each rows k (boolean (can-access?))))
 
-(methodical/defmethod t2/simple-hydrate [:model/TaskHistory :can_write]
-  [_model k instance]
-  (assoc instance k (boolean (can-access?))))
+(methodical/defmethod t2/batched-hydrate [:model/TaskHistory :can_write]
+  "Whether the current user can write each of `rows`, answered once for all of them."
+  [_model k rows]
+  (mi/assoc-each rows k (boolean (can-access?))))
 
 (t2/deftransforms :model/TaskHistory
   {:task_details mi/transform-json-eliding

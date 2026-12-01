@@ -3,6 +3,7 @@
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
    [malli.util :as mut]
+   [metabase.app-db.core :as mdb]
    [metabase.indexed-entities.schema :as indexed-entities.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
@@ -27,7 +28,8 @@
 (mu/defn model-indexes-except
   "The ModelIndexes whose id is not in `ids`."
   [ids :- [:sequential ms/PositiveInt]]
-  (t2/select :model/ModelIndex :id [:not-in ids]))
+  (let [excluded (set ids)]
+    (into [] (remove #(contains? excluded (:id %))) (t2/select :model/ModelIndex))))
 
 (mu/defn card
   "The Card with `card-id`, or nil."
@@ -50,14 +52,14 @@
    error-message :- :string]
   (t2/update! :model/ModelIndex :id id {:state      "error"
                                         :error      error-message
-                                        :indexed_at :%now}))
+                                        :indexed_at [:now]}))
 
 (mu/defn mark-model-index-indexed!
   "Set the ModelIndex with `id` to `state`, clear its error, and stamp its indexing time, returning the number
   updated."
   [id    :- ms/PositiveInt
    state :- :string]
-  (t2/update! :model/ModelIndex :id id {:indexed_at :%now
+  (t2/update! :model/ModelIndex :id id {:indexed_at [:now]
                                         :error      nil
                                         :state      state}))
 
@@ -66,7 +68,7 @@
   returning the number deleted."
   [model-index-id :- ms/PositiveInt
    model-pks      :- [:sequential :int]]
-  (t2/delete! :model/ModelIndexValue :model_index_id model-index-id :model_pk [:in model-pks]))
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/ModelIndexValue :model_index_id model-index-id :model_pk [:in %]) model-pks))
 
 (mu/defn insert-model-index-values!
   "Insert the ModelIndexValue `rows`, returning the number inserted."

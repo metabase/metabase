@@ -49,7 +49,7 @@
    [:description {:optional true} [:maybe :string]]
    [:owner       {:optional true} ::erd-owner]
    [:schema {:optional true} [:maybe :string]]
-   [:visibility_type {:optional true} [:maybe :keyword]]
+   [:data_layer {:optional true} [:maybe :keyword]]
    [:db_id :int]
    [:fields [:sequential ::erd-field]]])
 
@@ -75,11 +75,10 @@
 ;;; ---------------------------------------- Phase 1: Resolve focal tables ----------------------------------------
 
 (def ^:private table-select-columns
-  "Columns we read from Table: the perm columns needed for `mi/can-read?`
-   (`:db_id`, `:is_published`, `:collection_id`) plus the display columns the
+  "Columns we read from Table: the perm column needed for `mi/can-read?` (`:db_id`) plus the display columns the
    ERD response surfaces (`:description`, owner fields hydrated below)."
-  [:id :db_id :name :display_name :schema :is_published :collection_id
-   :description :owner_user_id :owner_email :visibility_type])
+  [:id :db_id :name :display_name :schema
+   :description :owner_user_id :owner_email :data_layer])
 
 (defn- index-by-id [xs]
   (into {} (map (juxt :id identity)) xs))
@@ -211,7 +210,7 @@
    :description  (:description table)
    :owner        (:owner table)
    :schema       (:schema table)
-   :visibility_type (:visibility_type table)
+   :data_layer   (:data_layer table)
    :db_id        (:db_id table)
    :fields       (mapv #(build-erd-field % target-field-id->table-id) fields)})
 

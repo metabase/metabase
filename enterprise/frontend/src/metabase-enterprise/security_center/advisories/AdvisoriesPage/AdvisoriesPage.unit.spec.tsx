@@ -1,11 +1,19 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupRecentViewsAndSelectionsEndpoints } from "__support__/server-mocks";
+import {
+  findRequests,
+  setupNotificationChannelsEndpoints,
+  setupRecentViewsAndSelectionsEndpoints,
+} from "__support__/server-mocks";
 import { createMockSettingsState } from "__support__/state";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
-import type { Advisory } from "metabase-types/api";
+import type {
+  Advisory,
+  AdvisoryId,
+  ListAdvisoriesResponse,
+} from "metabase-types/api";
 import { createMockVersion } from "metabase-types/api/mocks";
 import { createAdvisory } from "metabase-types/api/mocks/security-center";
 
@@ -21,10 +29,14 @@ function setup(
   advisories: Advisory[] = [],
   {
     lastCheckedAt = null,
+    lastSyncAttemptedAt = null,
+    lastSyncError = null,
     initialRoute = "/",
     isError = false,
   }: {
     lastCheckedAt?: string | null;
+    lastSyncAttemptedAt?: string | null;
+    lastSyncError?: string | null;
     initialRoute?: string;
     isError?: boolean;
   } = {},
@@ -32,13 +44,24 @@ function setup(
   jest.spyOn(advisoriesHook, "useSecurityAdvisories").mockReturnValue({
     data: advisories,
     lastCheckedAt,
+    lastSyncAttemptedAt,
+    lastSyncError,
     isLoading: false,
     isError,
     acknowledgeAdvisory: mockAcknowledge,
     acknowledgeAdvisories: mockAcknowledgeAll,
   });
 
+  renderPage(initialRoute);
+}
+
+function renderPage(initialRoute = "/") {
   setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
+  setupNotificationChannelsEndpoints({
+    email: { configured: true },
+    slack: { configured: false },
+  });
+
   jest.spyOn(notificationHook, "useNotificationConfigState").mockReturnValue({
     config: {
       email: {
@@ -62,6 +85,7 @@ function setup(
 
   renderWithProviders(<Route path="*" element={<AdvisoriesPage />} />, {
     withRouter: true,
+    withUndos: true,
     initialRoute,
     storeInitialState: {
       settings: createMockSettingsState({
@@ -71,8 +95,25 @@ function setup(
   });
 }
 
+type SyncResult = Pick<
+  ReturnType<typeof advisoriesHook.useSecurityAdvisories>,
+  "lastCheckedAt" | "lastSyncAttemptedAt" | "lastSyncError"
+>;
+
+const mockSyncFinished = (syncResult: SyncResult) => {
+  jest.spyOn(advisoriesHook, "useSecurityAdvisories").mockReturnValue({
+    data: [],
+    ...syncResult,
+    isLoading: false,
+    isError: false,
+    acknowledgeAdvisory: mockAcknowledge,
+    acknowledgeAdvisories: mockAcknowledgeAll,
+  });
+};
+
 describe("AdvisoriesPage", () => {
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
     mockAcknowledge.mockClear();
     mockAcknowledgeAll.mockClear();
@@ -101,6 +142,17 @@ describe("AdvisoriesPage", () => {
         /No known security issues that impact your Metabase version/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("hides filter bar when there are no advisories", async () => {
+    setup([]);
+
+    expect(
+      await screen.findByText(
+        /No known security issues that impact your Metabase version/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("advisory-filter-bar")).not.toBeInTheDocument();
   });
 
   it("renders advisory cards in the correct order (affected first, then by severity)", async () => {
@@ -338,10 +390,52 @@ describe("AdvisoriesPage", () => {
     expect(screen.queryByText("Hidden")).not.toBeInTheDocument();
   });
 
-  it("renders the filter bar", async () => {
-    setup([]);
+  it("renders filter bar when there are advisories", async () => {
+    setup([createAdvisory()]);
 
-    expect(screen.getByTestId("advisory-filter-bar")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("advisory-filter-bar"),
+    ).toBeInTheDocument();
+  });
+
+  it("filters advisory cards by severity", async () => {
+    setup([
+      createAdvisory({
+        advisory_id: "1",
+        title: "Critical RCE vulnerability",
+        severity: "critical",
+        match_status: "active",
+      }),
+      createAdvisory({
+        advisory_id: "2",
+        title: "SQL injection in query builder",
+        severity: "high",
+        match_status: "resolved",
+      }),
+      createAdvisory({
+        advisory_id: "3",
+        title: "SSRF in GeoJSON endpoint",
+        severity: "medium",
+        match_status: "not_affected",
+      }),
+    ]);
+
+    expect(screen.getAllByTestId("advisory-card")).toHaveLength(3);
+
+    await userEvent.click(screen.getByTestId("severity-filter"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Critical" }),
+    );
+
+    expect(screen.getAllByTestId("advisory-card")).toHaveLength(1);
+    expect(screen.getByText("Critical RCE vulnerability")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("severity-filter"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "All severities" }),
+    );
+
+    expect(screen.getAllByTestId("advisory-card")).toHaveLength(3);
   });
 
   describe("upgrade banner", () => {
@@ -430,12 +524,57 @@ describe("AdvisoriesPage", () => {
       ).toBeInTheDocument();
     });
 
+    it("opens the modal when the notification settings button is clicked", async () => {
+      setup();
+
+      await userEvent.click(screen.getByTestId("notification-config-toggle"));
+
+      expect(
+        await screen.findByRole("dialog", { name: "Notification settings" }),
+      ).toBeInTheDocument();
+    });
+
     it("does not open the modal when the query param is not set", async () => {
       setup();
 
       expect(
         screen.queryByRole("dialog", { name: "Notification settings" }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("last sync status", () => {
+    it("shows 'Never' when advisories have never been fetched", () => {
+      setup();
+
+      expect(screen.getByTestId("last-checked-at")).toHaveTextContent(
+        "Last successful check: Never",
+      );
+    });
+
+    it("shows the time of the last successful check", () => {
+      setup([], { lastCheckedAt: "2026-11-10T12:00:00Z" });
+
+      expect(screen.getByTestId("last-checked-at")).toHaveTextContent(
+        /Last successful check: .*2026/,
+      );
+    });
+
+    it("warns when the last check failed", () => {
+      setup([], {
+        lastCheckedAt: "2026-11-10T12:00:00Z",
+        lastSyncError: "Advisory fetch failed with status 502",
+      });
+
+      expect(screen.getByTestId("last-sync-error")).toHaveTextContent(
+        "The last check for security advisories failed. Advisories may be out of date.",
+      );
+    });
+
+    it("does not warn when the last check succeeded", () => {
+      setup([], { lastCheckedAt: "2026-11-10T12:00:00Z" });
+
+      expect(screen.queryByTestId("last-sync-error")).not.toBeInTheDocument();
     });
   });
 
@@ -461,6 +600,161 @@ describe("AdvisoriesPage", () => {
 
       // After sync, the hook should be called with polling enabled
       expect(spy).toHaveBeenCalledWith(true);
+    });
+
+    it("reports a failed check instead of 'up to date' when the sync fails", async () => {
+      fetchMock.post("path:/api/ee/security-center/advisories/sync", 200);
+      setup([], {
+        lastCheckedAt: "2026-11-10T12:00:00Z",
+        lastSyncAttemptedAt: "2026-11-10T12:00:00Z",
+      });
+      mockSyncFinished({
+        lastCheckedAt: "2026-11-10T12:00:00Z",
+        lastSyncAttemptedAt: "2026-11-11T12:00:00Z",
+        lastSyncError: "Advisory fetch failed with status 502",
+      });
+
+      await userEvent.click(screen.getByTestId("sync-advisories"));
+
+      expect(
+        await screen.findByText(
+          "Couldn't check for security advisories. Advisories may be out of date.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Security advisories are up to date"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Checking for security advisories…"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("reports 'up to date' and clears the error when a sync succeeds after a failed one", async () => {
+      fetchMock.post("path:/api/ee/security-center/advisories/sync", 200);
+      setup([], {
+        lastCheckedAt: "2026-11-10T12:00:00Z",
+        lastSyncAttemptedAt: "2026-11-10T12:00:00Z",
+        lastSyncError: "Advisory fetch failed with status 502",
+      });
+      expect(screen.getByTestId("last-sync-error")).toBeInTheDocument();
+
+      mockSyncFinished({
+        lastCheckedAt: "2026-11-11T12:00:00Z",
+        lastSyncAttemptedAt: "2026-11-11T12:00:00Z",
+        lastSyncError: null,
+      });
+
+      await userEvent.click(screen.getByTestId("sync-advisories"));
+
+      expect(
+        await screen.findByText("Security advisories are up to date"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Checking for security advisories…"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId("last-sync-error")).not.toBeInTheDocument();
+    });
+
+    it("stops polling and warns when the sync takes too long", async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      fetchMock.post("path:/api/ee/security-center/advisories/sync", 200);
+      const spy = jest.spyOn(advisoriesHook, "useSecurityAdvisories");
+      setup();
+
+      await userEvent
+        .setup({ advanceTimers: jest.advanceTimersByTime })
+        .click(screen.getByTestId("sync-advisories"));
+      await waitFor(() => expect(spy).toHaveBeenLastCalledWith(true));
+
+      expect(
+        await screen.findByText(
+          "Security advisory check is taking longer than expected. Results will appear when ready.",
+          {},
+          { timeout: 61_000, interval: 1000 },
+        ),
+      ).toBeInTheDocument();
+      expect(spy).toHaveBeenLastCalledWith(false);
+    });
+  });
+
+  describe("with the advisories API", () => {
+    function setupWithApi(advisories: Advisory[]) {
+      const acknowledgedIds = new Set<AdvisoryId>();
+
+      fetchMock.get(
+        "path:/api/ee/security-center/advisories",
+        (): ListAdvisoriesResponse => ({
+          last_checked_at: null,
+          last_sync_attempted_at: null,
+          last_sync_error: null,
+          advisories: advisories.map((advisory) =>
+            acknowledgedIds.has(advisory.advisory_id)
+              ? { ...advisory, acknowledged_at: "2026-03-02T00:00:00Z" }
+              : advisory,
+          ),
+        }),
+      );
+      fetchMock.post(
+        "path:/api/ee/security-center/advisories/acknowledge",
+        ({ options }) => {
+          const body: unknown = JSON.parse(String(options.body));
+          const ids =
+            body != null && typeof body === "object" && "advisory_ids" in body
+              ? body.advisory_ids
+              : [];
+          if (Array.isArray(ids)) {
+            ids.forEach((id) => acknowledgedIds.add(String(id)));
+          }
+          return [];
+        },
+      );
+
+      renderPage();
+    }
+
+    it("dismisses every undismissed advisory that does not affect the instance", async () => {
+      setupWithApi([
+        createAdvisory({
+          advisory_id: "TEST-001",
+          title: "Critical RCE vulnerability",
+          match_status: "active",
+          severity: "critical",
+        }),
+        createAdvisory({
+          advisory_id: "TEST-002",
+          title: "SQL injection in query builder",
+          match_status: "resolved",
+          severity: "high",
+        }),
+        createAdvisory({
+          advisory_id: "TEST-003",
+          title: "SSRF in GeoJSON endpoint",
+          match_status: "not_affected",
+          severity: "medium",
+        }),
+        createAdvisory({
+          advisory_id: "TEST-004",
+          title: "Already dismissed advisory",
+          match_status: "not_affected",
+          severity: "low",
+          acknowledged_at: "2026-03-01T00:00:00Z",
+        }),
+      ]);
+
+      await userEvent.click(await screen.findByText("Dismiss all"));
+
+      await waitFor(() => {
+        expect(screen.queryByText("Dismiss all")).not.toBeInTheDocument();
+      });
+      const posts = await findRequests("POST");
+      expect(posts).toHaveLength(1);
+      expect(posts[0].body).toEqual({
+        advisory_ids: ["TEST-002", "TEST-003"],
+      });
+      expect(screen.getAllByTestId("advisory-card")).toHaveLength(1);
+      expect(
+        screen.getByText("Critical RCE vulnerability"),
+      ).toBeInTheDocument();
     });
   });
 });

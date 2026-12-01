@@ -63,7 +63,6 @@ export function ExplorerModal({
       opened
       onClose={onClose}
       size="80rem"
-      padding="xl"
       title={
         <Group gap="sm">
           <FixedSizeIcon name="external" c="text-secondary" />
@@ -76,7 +75,7 @@ export function ExplorerModal({
           <Badge
             size="lg"
             variant="light"
-            color={node.kind === "metric" ? "brand" : "summarize"}
+            color={node.kind === "metric" ? "brand" : "core-summarize"}
             leftSection={
               <FixedSizeIcon
                 name={node.kind === "metric" ? "metric" : "ruler"}
@@ -89,7 +88,7 @@ export function ExplorerModal({
           </Badge>
           <Button
             variant="subtle"
-            size="xs"
+            size="sm"
             leftSection={<FixedSizeIcon name="add" />}
           >
             Add metric
@@ -117,7 +116,7 @@ export function ExplorerModal({
           )}
           <Button
             variant="subtle"
-            size="xs"
+            size="sm"
             leftSection={<FixedSizeIcon name="filter" />}
           >
             Add filter

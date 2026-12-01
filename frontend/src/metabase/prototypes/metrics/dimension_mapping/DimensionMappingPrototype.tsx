@@ -181,7 +181,11 @@ function TermBadge({ index }: { index: number }) {
     <Badge
       variant="outline"
       leftSection={
-        <Box w={8} h={8} bg={term.color} style={{ borderRadius: "50%" }} />
+        <Box
+          w={8}
+          h={8}
+          style={{ borderRadius: "50%", backgroundColor: term.color }}
+        />
       }
     >
       {term.name}
@@ -294,7 +298,7 @@ function Chart({ dimension }: { dimension: MetricDimension }) {
         justify="center"
         h={240}
         gap="xs"
-        bg="background-secondary"
+        bg="background_page-secondary"
         style={{ borderRadius: "0.5rem" }}
       >
         <Icon name="warning" c="text-secondary" />
@@ -319,7 +323,7 @@ function Chart({ dimension }: { dimension: MetricDimension }) {
           <Box
             h={18}
             w={`${(values[i] / max) * 70}%`}
-            bg="brand"
+            bg="core-brand"
             style={{ borderRadius: 2 }}
           />
           <Text size="xs" c="text-secondary">

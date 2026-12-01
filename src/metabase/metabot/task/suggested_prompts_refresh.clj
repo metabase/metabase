@@ -57,9 +57,11 @@
         (log/warnf "Failed to regenerate suggested prompts for Metabot %s: %s" metabot-id (ex-message e))))))
 
 (task/defjob SuggestedPromptsRefresh
-  "Regenerate a Metabot's suggested prompts after its content scope changes."
-  {:saved-class "metabase.metabot.task.suggested_prompts_refresh.SuggestedPromptsRefresh"
-   :concurrent? false}
+  "Regenerate a Metabot's suggested prompts after its content scope changes, from the default remote sync worktree,
+  whose content the Metabots use."
+  {:saved-class    "metabase.metabot.task.suggested_prompts_refresh.SuggestedPromptsRefresh"
+   :concurrent?    false
+   :worktree-scope :main}
   [ctx]
   (when-let [metabot-id (get (qc/from-job-data ctx) "metabot-id")]
     (regenerate! metabot-id)))

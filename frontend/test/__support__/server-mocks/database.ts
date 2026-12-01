@@ -6,6 +6,7 @@ import { isTypePK } from "metabase-lib/v1/types/utils/isa";
 import type {
   AutocompleteSuggestion,
   Database,
+  DatabaseAnonymousReach,
   DatabaseId,
   DatabaseUsageInfo,
   Engine,
@@ -111,6 +112,13 @@ export function setupDatabaseUsageInfoEndpoint(
   fetchMock.get(`path:/api/database/${db.id}/usage_info`, usageInfo);
 }
 
+export function setupDatabaseAnonymousReachEndpoint(
+  db: Database,
+  anonymousReach: DatabaseAnonymousReach | Promise<DatabaseAnonymousReach>,
+) {
+  fetchMock.get(`path:/api/database/${db.id}/anonymous-reach`, anonymousReach);
+}
+
 export function setupEnginesEndpoint(engines: Record<string, Engine>) {
   fetchMock.get("path:/api/setting/engines", engines);
 }
@@ -180,8 +188,17 @@ export const setupSchemaEndpoints = (db: Database) => {
 export const setupListDatabaseSchemasEndpoint = (
   databaseId: DatabaseId,
   schemaNames: SchemaName[],
+  {
+    responseGate,
+  }: {
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
 ) => {
-  fetchMock.get(`path:/api/database/${databaseId}/schemas`, schemaNames);
+  fetchMock.get(`path:/api/database/${databaseId}/schemas`, async () => {
+    await responseGate;
+    return schemaNames;
+  });
 };
 
 export function setupDatabaseIdFieldsEndpoints({

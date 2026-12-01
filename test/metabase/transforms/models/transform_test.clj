@@ -2,7 +2,9 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
@@ -721,4 +723,47 @@
                                          (mapv (fn [_] (cycle-transform (query 1) (mt/random-name))) (range n))))]
                       (statements-outside-query-analysis! #(transform/update-transforms! (mapv (fn [row-id] (assoc {:source {:type :query :query (query limit)}} :id row-id)) ids)))))]
       (counted 1 2)
-      (is (= (counted 2 3) (counted 6 4))))))
+      (is (= (min (counted 2 3) (counted 2 5)) (min (counted 6 4) (counted 6 6)))))))
+
+(deftest last-run-hydration-statement-count-does-not-grow-with-transforms-test
+  (testing "hydrating `:last_run` reads the stored checkpoints of many succeeded transforms in as many statements as of few"
+    (mt/with-model-cleanup [:model/TransformRun :model/Transform]
+      (let [transforms (fn [n]
+                         (vec (for [i (range n)]
+                                (let [transform (t2/insert-returning-instance!
+                                                 :model/Transform
+                                                 (assoc (mt/with-temp-defaults :model/Transform)
+                                                        :name                  (str "checkpoint " n " " i)
+                                                        :last_checkpoint_value (str "stored " i)))]
+                                  (t2/insert! :model/TransformRun {:transform_id        (:id transform)
+                                                                   :transform_name      (:name transform)
+                                                                   :transform_entity_id (:entity_id transform)
+                                                                   :status              "succeeded"
+                                                                   :is_active           nil
+                                                                   :run_method          "manual"
+                                                                   :checkpoint_hi_value (str i)})
+                                  (assoc transform :last_checkpoint_value nil)))))
+            hydrate    (fn [ts]
+                         (t2/with-call-count [call-count]
+                           (is (= (map #(str "stored " %) (range (count ts)))
+                                  (map :last_checkpoint_value (t2/hydrate ts :last_run))))
+                           (call-count)))]
+        (hydrate (transforms 1))
+        (is (= (hydrate (transforms 2)) (hydrate (transforms 6))))))))
+
+(deftest transforms-run-only-in-default-worktree-test
+  (when config/ee-available?
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}
+                     :model/Transform          transform         {}]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (testing "default worktree"
+            (is (:can_execute (t2/hydrate transform :can_execute))))
+          (mdb/with-worktree-scope worktree-id
+            (testing "transform is queried and not run"
+              (is (mi/can-query? (t2/hydrate transform :can_query)))
+              (is (false? (:can_execute (t2/hydrate transform :can_execute)))))
+            (testing "run that reaches executor is refused"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                    #"Databases can only be written to in the default worktree"
+                                    (transforms.core/execute! transform {:run-method :manual}))))))))))

@@ -89,9 +89,12 @@
    run-id    :- ms/PositiveInt]
   (boolean
    (when (pos? (cancel-started-run! model run-id))
-     (doseq [member-run-id (transforms.db/active-run-ids-of-parent member-fk run-id)]
-       (transform-run-cancelation/mark-cancel-started-run! member-run-id)
-       (canceling/chan-signal-cancel! member-run-id))
+     (let [member-run-ids (transforms.db/active-run-ids-of-parent member-fk run-id)]
+       (if (transform-run-cancelation/mark-cancel-started-runs! member-run-ids)
+         (run! canceling/chan-signal-cancel! member-run-ids)
+         (doseq [member-run-id member-run-ids]
+           (transform-run-cancelation/mark-cancel-started-run! member-run-id)
+           (canceling/chan-signal-cancel! member-run-id))))
      true)))
 
 (mu/defn heartbeat-runs! :- [:maybe [:sequential :int]]
@@ -113,7 +116,7 @@
     :active   [:is_active true]
     :stale    [{:column :last_heartbeat :age stale-minutes :unit :minute}]
     :set-terminal! #(transforms.db/set-active-runs-terminal!
-                     model % {:status "timeout" :end_time :%now :is_active nil :message "Timed out: crashed"})
+                     model % {:status "timeout" :end_time [:now] :is_active nil :message "Timed out: crashed"})
     :metrics  {:total-metric   :metabase-transforms/timeouts-total
                :latency-metric :metabase-transforms/timeout-detection-latency-ms
                :tags           {:type type-tag}

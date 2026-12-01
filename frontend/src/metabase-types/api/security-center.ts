@@ -41,6 +41,8 @@ export type Advisory = {
 
 export type ListAdvisoriesResponse = {
   last_checked_at: string | null;
+  last_sync_attempted_at: string | null;
+  last_sync_error: string | null;
   advisories: Advisory[];
 };
 
@@ -68,7 +70,6 @@ export type HealthCheckId =
   | "sso-login"
   | "scim-provisioning"
   | "mfa-required"
-  | "read-only-connections"
   | "all-users-permissions";
 
 export const HEALTH_CHECK_STATUSES = ["pass", "fail", "unknown"] as const;

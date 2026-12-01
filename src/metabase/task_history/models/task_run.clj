@@ -21,7 +21,8 @@
 (methodical/defmethod t2/table-name :model/TaskRun [_model] :task_run)
 
 (doto :model/TaskRun
-  (derive :metabase/model))
+  (derive :metabase/model)
+  (derive :hook/worktree-id))
 
 ;;; Permissions to read or write TaskRun. Same as TaskHistory - requires superusers or monitoring permission.
 (defn- can-access?
@@ -32,13 +33,15 @@
     (contains? (perms/application-permissions-for-user (api/current-user-info)) :monitoring)
     (mi/superuser?)))
 
-(methodical/defmethod t2/simple-hydrate [:model/TaskRun :can_read]
-  [_model k instance]
-  (vary-meta instance assoc k (boolean (can-access?))))
+(methodical/defmethod t2/batched-hydrate [:model/TaskRun :can_read]
+  "Whether the current user can read each of `rows`, answered once for all of them."
+  [_model k rows]
+  (mi/vary-meta-each rows k (boolean (can-access?))))
 
-(methodical/defmethod t2/simple-hydrate [:model/TaskRun :can_write]
-  [_model k instance]
-  (assoc instance k (boolean (can-access?))))
+(methodical/defmethod t2/batched-hydrate [:model/TaskRun :can_write]
+  "Whether the current user can write each of `rows`, answered once for all of them."
+  [_model k rows]
+  (mi/assoc-each rows k (boolean (can-access?))))
 
 (def run-types
   "Valid run types."
@@ -210,7 +213,7 @@
    max-duration-hours :- ms/PositiveInt]
   (rt/reap-rows! {:model         :model/TaskRun
                   :active        [:status "started"]
-                  :set-terminal! #(task-history.db/set-started-task-runs-terminal! % {:status "abandoned" :ended_at :%now})
+                  :set-terminal! #(task-history.db/set-started-task-runs-terminal! % {:status "abandoned" :ended_at [:now]})
                   :stale         [{:column :updated_at :age heartbeat-hours :unit :hour}
                                   {:column :started_at :age max-duration-hours :unit :hour}]}))
 

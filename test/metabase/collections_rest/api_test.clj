@@ -11,6 +11,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection-test :as collection-test]
    [metabase.collections.test-utils :refer [personal-collection with-library-not-synced without-library]]
+   [metabase.collections.update :as collections.update]
    [metabase.config.core :as config]
    [metabase.notification.api.notification-test :as api.notification-test]
    [metabase.notification.test-util :as notification.tu]
@@ -18,8 +19,10 @@
    [metabase.permissions.models.collection-permission-graph-revision :as c-perm-revision]
    [metabase.permissions.models.collection.graph :as graph]
    [metabase.permissions.models.collection.graph-test :as graph.test]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.test-util :as revisions.tu]
@@ -1280,7 +1283,9 @@
 (deftest collection-items-available-models-library-test
   (testing "GET /api/collection/:id/items"
     (mt/with-temp [:model/Collection collection {:type "library-data"}
-                   :model/Table      _          {:collection_id (u/the-id collection)
+                   :model/Table      {table-id :id} {}
+                   :model/TableUserSettings _   {:table_id      table-id
+                                                 :collection_id (u/the-id collection)
                                                  :is_published  true}]
       (letfn [(fetch []
                 (mt/user-http-request :crowberto :get 200
@@ -1301,7 +1306,9 @@
   (testing "GET /api/collection/:id/items includes whether the current user can write each published table"
     (mt/with-premium-features #{:library}
       (mt/with-temp [:model/Collection collection    {:type "library-data"}
-                     :model/Table      {table-id :id} {:collection_id (u/the-id collection)
+                     :model/Table      {table-id :id} {}
+                     :model/TableUserSettings _       {:table_id      table-id
+                                                       :collection_id (u/the-id collection)
                                                        :is_published  true}]
         (is (=? [{:id table-id, :model "table", :can_write true}]
                 (:data (mt/user-http-request :crowberto :get 200
@@ -1623,7 +1630,7 @@
                                                                      :object   (revision/snapshot :model/Card card2)}]
             ;; need different timestamps and Revision has a pre-update to throw as they aren't editable
             (is (= 1
-                   (t2/query-one {:update :revision
+                   (t2/query-one {:update (t2/table-name :model/Revision)
                                   ;; in the past
                                   :set    {:timestamp (.minusHours (ZonedDateTime/now (ZoneId/of "UTC")) 24)}
                                   :where  [:= :id (:id revision1)]})))
@@ -1733,13 +1740,13 @@
                                                            :user_id  failuser-id
                                                            :object   (revision/snapshot :model/Dashboard dashboard)}]
             (letfn [(at-year [year] (ZonedDateTime/of year 1 1 0 0 0 0 (ZoneId/of "UTC")))]
-              (t2/query-one {:update :revision
+              (t2/query-one {:update (t2/table-name :model/Revision)
                              ;; in the past
                              :set    {:timestamp (at-year 2015)}
                              :where  [:in :id (map :id [card-revision1 dash-revision1])]})
               ;; mark the later revisions with the user with name "pass". Note important that its the later revision by
               ;; id. Query assumes increasing timestamps with ids
-              (t2/query-one {:update :revision
+              (t2/query-one {:update (t2/table-name :model/Revision)
                              :set    {:timestamp (at-year 2021)
                                       :user_id   passuser-id}
                              :where  [:in :id (map :id [card-revision2 dash-revision2])]}))
@@ -1846,7 +1853,7 @@
     (doseq [app-db [:mysql :h2 :postgres]]
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.name :asc]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:official-collections-first? true} app-db))))))
 
@@ -1854,9 +1861,9 @@
   (testing "Sorting by last-edited-at"
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
-            [:%isnull.last_edit_timestamp]
+            [[:isnull :last_edit_timestamp]]
             [:last_edit_timestamp :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-at
                                                    :sort-direction :asc
@@ -1868,7 +1875,7 @@
             [:type :asc-nulls-first]
             [:last_edit_timestamp :nulls-last]
             [:last_edit_timestamp :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-at
                                                    :sort-direction :asc
@@ -1882,7 +1889,7 @@
             [:last_edit_last_name :asc]
             [:last_edit_first_name :nulls-last]
             [:last_edit_first_name :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-by
                                                    :sort-direction :asc
@@ -1892,11 +1899,11 @@
   (testing "Sorting by last-edited-by"
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
-            [:%isnull.last_edit_last_name]
+            [[:isnull :last_edit_last_name]]
             [:last_edit_last_name :asc]
-            [:%isnull.last_edit_first_name]
+            [[:isnull :last_edit_first_name]]
             [:last_edit_first_name :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :last-edited-by
                                                    :sort-direction :asc
@@ -1907,7 +1914,7 @@
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
             [:model_ranking :asc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :model
                                                    :sort-direction :asc
@@ -1918,7 +1925,7 @@
     (is (= [[:authority_level :asc-nulls-last]
             [:type :asc-nulls-first]
             [:model_ranking :desc]
-            [:%lower.name :asc]
+            [[:lower :name] :asc]
             [:id :asc]]
            (collection-items/children-sort-clause {:sort-column :model
                                                    :sort-direction :desc
@@ -1929,8 +1936,8 @@
     (testing "ascending"
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.description :asc-nulls-last]
-              [:%lower.name :asc]
+              [[:lower :description] :asc-nulls-last]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:sort-column :description
                                                      :sort-direction :asc
@@ -1938,8 +1945,8 @@
     (testing "descending"
       (is (= [[:authority_level :asc-nulls-last]
               [:type :asc-nulls-first]
-              [:%lower.description :desc-nulls-last]
-              [:%lower.name :asc]
+              [[:lower :description] :desc-nulls-last]
+              [[:lower :name] :asc]
               [:id :asc]]
              (collection-items/children-sort-clause {:sort-column :description
                                                      :sort-direction :desc
@@ -2674,6 +2681,36 @@
         (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id)))
         (mt/user-http-request :crowberto :post 200 (format "collection/%d/move-dashboard-question-candidates" coll-id))
         (is (= dash-id (t2/select-one-fn :dashboard_id :model/Card :id card-id)))))))
+
+(deftest move-dashboard-question-candidates-statement-count-test
+  (testing "POST /api/collection/:id/move-dashboard-question-candidates takes as many statements for many Cards as for few"
+    (mt/with-temp [:model/Collection {coll-id :id} {}]
+      (mt/with-model-cleanup [:model/Card :model/Dashboard]
+        (let [insert-dashboard! #(t2/insert-returning-pk! :model/Dashboard
+                                                          (merge (mt/with-temp-defaults :model/Dashboard)
+                                                                 {:collection_id coll-id}))
+              move!             (fn [n]
+                                  (let [dashboard-ids (repeatedly 2 insert-dashboard!)
+                                        card-ids      (mapv (fn [i]
+                                                              (let [card-id (t2/insert-returning-pk! :model/Card
+                                                                                                     (merge (mt/with-temp-defaults :model/Card)
+                                                                                                            {:name (str "candidate " i) :collection_id coll-id}))]
+                                                                (t2/insert! :model/DashboardCard
+                                                                            (merge (mt/with-temp-defaults :model/DashboardCard)
+                                                                                   {:card_id card-id :dashboard_id (nth dashboard-ids (mod i 2))}))
+                                                                card-id))
+                                                            (range n))]
+                                    (t2/with-call-count [call-count]
+                                      (let [{:keys [moved]} (mt/user-http-request :crowberto :post 200
+                                                                                  (format "collection/%d/move-dashboard-question-candidates" coll-id)
+                                                                                  {:card_ids card-ids})]
+                                        (is (= (set card-ids) (set moved)))
+                                        (is (every? some? (t2/select-fn-vec :dashboard_id :model/Card :id [:in card-ids]))))
+                                      (call-count))))]
+          (move! 2)
+          (let [few  (move! 10)
+                many (move! 40)]
+            (is (= few many))))))))
 
 (deftest ^:parallel post-move-dashboard-question-candidates-root-collection
   (testing "POST /api/collection/:id/move-dashboard-question-candidates"
@@ -3447,13 +3484,34 @@
                                                        {:type    :notification-recipient/raw-value
                                                         :details {:value "ngoc@metabase.com"}}]}]}]
               (let [[email] (notification.tu/with-mock-inbox-email!
-                              (mt/user-http-request :crowberto :put 200 (str "collection/" coll-id)
-                                                    {:name "My Beautiful Collection", :archived true}))]
+                              (notification.tu/do-with-after-commit-now
+                               #(mt/user-http-request :crowberto :put 200 (str "collection/" coll-id)
+                                                      {:name "My Beautiful Collection", :archived true})))]
                 (is (=? {:bcc     #{"rasta@metabase.com" "crowberto@metabase.com" "ngoc@metabase.com"}
                          :subject "One of your alerts has stopped working"
                          :body    [{"the question was archived by Crowberto Corv" true}]}
                         (mt/summarize-multipart-single-email email #"the question was archived by Crowberto Corv"))))
               (is (nil? (t2/select-one :model/Notification :id (:id notification)))))))))))
+
+(deftest archive-collection-alert-email-waits-for-the-commit-test
+  (testing "The email for an alert that archiving a Collection deletes waits for the commit; a rollback keeps the alert"
+    (mt/with-temp [:model/Collection {coll-id :id} {}]
+      (notification.tu/with-channel-fixtures [:channel/email]
+        (api.notification-test/with-send-messages-sync!
+          (notification.tu/with-card-notification
+            [notification {:card     {:name "YOLO", :collection_id coll-id}
+                           :handlers [{:channel_type :channel/email
+                                       :recipients   [{:type    :notification-recipient/user
+                                                       :user_id (mt/user->id :rasta)}]}]}]
+            (mt/with-test-user :crowberto
+              (is (empty? (notification.tu/with-mock-inbox-email!
+                            (try
+                              (t2/with-transaction [_conn]
+                                (collections.update/update-collection! coll-id {:archived true})
+                                (throw (ex-info "Roll back" {})))
+                              (catch clojure.lang.ExceptionInfo _
+                                nil))))))
+            (is (t2/exists? :model/Notification :id (:id notification)))))))))
 
 (deftest archive-collection-alerts-of-cards-in-sub-collections-test
   (testing "PUT /api/collection/:id"
@@ -4186,9 +4244,10 @@
                      :model/Card {card-id :id} {:collection_id coll-id :name "Test Card"}
                      :model/Collection {data-coll-id :id} {:name "Data Collection"
                                                            :type collection/library-data-collection-type}
-                     :model/Table {table-id :id} {:collection_id data-coll-id
-                                                  :is_published  true
-                                                  :name          "Published Table"}]
+                     :model/Table {table-id :id} {:name "Published Table"}
+                     :model/TableUserSettings _ {:table_id      table-id
+                                                 :collection_id data-coll-id
+                                                 :is_published  true}]
         (let [items (:data (mt/user-http-request :crowberto :get 200
                                                  (str "collection/" coll-id "/items")))
               data-items (:data (mt/user-http-request :crowberto :get 200
@@ -4201,9 +4260,10 @@
                 "Published table should NOT be in collection items in OSS"))))))
   (testing "In OSS (without :library feature), published tables should NOT appear in root collection items"
     (mt/with-premium-features #{}
-      (mt/with-temp [:model/Table {table-id :id} {:collection_id nil
-                                                  :is_published  true
-                                                  :name          "Root Published Table"}]
+      (mt/with-temp [:model/Table {table-id :id} {:name "Root Published Table"}
+                     :model/TableUserSettings _ {:table_id      table-id
+                                                 :collection_id nil
+                                                 :is_published  true}]
         (let [items (:data (mt/user-http-request :crowberto :get 200 "collection/root/items"))]
           (is (not (some #(and (= "table" (:model %)) (= table-id (:id %))) items))
               "Published table should NOT be in root collection items in OSS"))))))
@@ -4396,3 +4456,29 @@
           (is (some? item))
           (is (= (mt/user->id :rasta)
                  (-> item :last-edit-info :id))))))))
+
+(deftest create-collection-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-model-cleanup [:model/Collection]
+        (testing "collection created in worktree gets no permissions"
+          (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection"
+                                                          (worktree.tu/worktree-request-options worktree-id)
+                                                          {:name "Worktree collection"})]
+            (is (not (t2/exists? :model/Permissions :collection_id collection-id)))))
+        (testing "collection created in main app gets permissions of its parent"
+          (let [{collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" {:name "Main collection"})]
+            (is (t2/exists? :model/Permissions :collection_id collection-id))))))))
+
+(deftest collection-graph-refuses-worktree-collection-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [opts (worktree.tu/worktree-request-options worktree-id)
+            {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
+            group-id            (u/the-id (perms-group/all-users))]
+        (testing "permissions on worktree collection are refused"
+          (let [graph (mt/user-http-request :crowberto :get 200 "collection/graph" opts)]
+            (is (= "Permissions can only be granted on a Collection of the default worktree."
+                   (mt/user-http-request :crowberto :put 400 "collection/graph" opts
+                                         (assoc graph :groups {group-id {collection-id "read"}})))))
+          (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))

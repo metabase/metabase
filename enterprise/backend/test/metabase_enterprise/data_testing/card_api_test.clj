@@ -97,7 +97,7 @@
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Card     {card-id :id} (card)
                    :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
-      (let [missing-id (inc (t2/select-one-fn :max-id [:model/Card [:%max.id :max-id]]))]
+      (let [missing-id (inc (t2/select-one-fn :max-id [:model/Card [[:max :id] :max-id]]))]
         (testing "even for an admin, the permission check refuses a card that does not exist"
           (mt/user-http-request :crowberto :post 403 "ee/card-test" (body missing-id))
           (mt/user-http-request :crowberto :put 403 (str "ee/card-test/" test-id) {:card_id missing-id}))
@@ -271,10 +271,11 @@
                   (mt/user-http-request :rasta :get 403 path)
                   (mt/user-http-request :rasta :post 403 (str path "/run")))
                 (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
-                (testing "collection read: get and run, but not create, update or delete"
+                (testing "collection read and native queries: get, run and create, but not update or delete"
                   (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
                   (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
-                  (mt/user-http-request :rasta :post 403 "ee/card-test" (body card-id))
+                  (let [created (mt/user-http-request :rasta :post 200 "ee/card-test" (body card-id))]
+                    (t2/delete! :model/CardTest :id (:id created)))
                   (mt/user-http-request :rasta :put 403 path {:name "nope"})
                   (mt/user-http-request :rasta :delete 403 path))
                 (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
@@ -362,7 +363,7 @@
   ;; covers them.
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Card {card-id :id} (card)]
-      (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:visibility_type "hidden"}
+      (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:data_layer :hidden}
         (testing "an input for a table that Metabase hides, lacking a column the card reads, is saved"
           (t2/delete! :model/CardTest
                       :id (:id (mt/user-http-request :crowberto :post 200 "ee/card-test"
