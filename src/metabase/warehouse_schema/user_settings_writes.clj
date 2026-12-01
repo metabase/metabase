@@ -67,7 +67,7 @@
   (into [] (keep (fn [{:keys [before after]}] (when (and before (= ::deleted after)) before))) (vals writes)))
 
 (defn written-rows
-  "The settings rows as `writes` leaves them, with the flags their writes set, but those it deletes."
+  "The settings rows that `writes` creates or updates, as it leaves them, flags included."
   [writes]
   (into [] (keep (fn [{:keys [after]}] (when-not (= ::deleted after) after))) (vals writes)))
 

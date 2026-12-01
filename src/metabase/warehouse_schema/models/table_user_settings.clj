@@ -94,8 +94,8 @@
 
 (defn- completed-changes
   "`explicit`, the columns a write sets, with its two-column pair completed from `stored`, the settings as stored, if
-  any, and the flags of what it sets. The pair is `is_published`/`collection_id`: a write that sets the Collection
-  alone keeps the stored `is_published`."
+  any, and the flags of what it sets.
+  The pair is `is_published`/`collection_id`: a write that sets the Collection alone keeps the stored `is_published`."
   [explicit stored]
   (let [completed (cond-> explicit
                     (and (contains? explicit :collection_id) (not (contains? explicit :is_published)))
@@ -374,15 +374,15 @@
 
 (defn- loaded-entities
   "The TableUserSettings `entities` an import loads, with a user-set `data_layer` of hidden for those an older export
-  hides with a user-set `visibility_type`, and no user-set `data_layer` for those that set it to NULL, which a Table
-  can no longer hold."
+  hides with a user-set `visibility_type`.
+  Those that set `data_layer` to NULL load without a user-set `data_layer`."
   [entities]
-  (mapv (fn [{:keys [visibility_type visibility_type_set] :as entity}]
-          (let [hidden? (and visibility_type_set (some? visibility_type))
-                entity  (cond-> (dissoc entity :visibility_type :visibility_type_set)
-                          hidden? (assoc :data_layer "hidden" :data_layer_set true))]
-            (cond-> entity
-              (nil? (:data_layer entity)) (dissoc :data_layer :data_layer_set))))
+  (mapv (fn [{:keys [visibility_type visibility_type_set data_layer] :as entity}]
+          (let [loaded (dissoc entity :visibility_type :visibility_type_set)]
+            (cond
+              (and visibility_type_set (some? visibility_type)) (assoc loaded :data_layer "hidden" :data_layer_set true)
+              (nil? data_layer)                                 (dissoc loaded :data_layer :data_layer_set)
+              :else                                             loaded)))
         entities))
 
 (defmethod serialization/spec :model/TableUserSettings [_]

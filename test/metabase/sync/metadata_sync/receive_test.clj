@@ -601,21 +601,36 @@
           (is (nil? (t2/select-one :model/TableUserSettings :table_id plain)))
           (is (nil? (t2/select-one :model/FieldUserSettings :field_id (field-id sightings "id")))))))))
 
-(deftest a-table-an-older-sender-hid-arrives-hidden-test
-  (testing "the visibility_type of a sender from before data_layer alone said that a Table is hidden is read as data_layer"
+(deftest an-older-senders-visibility-type-is-read-as-data-layer-test
+  (testing "an older sender's visibility_type hides the Table, and a user-set one makes data_layer user-set"
     (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
       (let [answer (-> (one-table-answer receiver-id)
-                       (assoc-in [:batches 0 :tables 0 :data_layer] "internal")
-                       (assoc-in [:batches 0 :tables 0 :visibility_type] "cruft")
-                       (assoc-in [:batches 0 :tables 0 :user_set] ["visibility_type"])
-                       (update-in [:batches 0 :tables] conj {:schema "PUBLIC" :name "plain" :data_layer "internal"
-                                                             :fields []}))]
+                       (update-in [:batches 0 :tables 0] assoc
+                                  :data_layer      "internal"
+                                  :visibility_type "cruft"
+                                  :user_set        ["visibility_type"])
+                       (update-in [:batches 0 :tables] conj
+                                  {:schema "PUBLIC", :name "plain", :data_layer "internal", :fields []}
+                                  {:schema          "PUBLIC"
+                                   :name            "made_visible"
+                                   :data_layer      "final"
+                                   :visibility_type nil
+                                   :user_set        ["visibility_type"]
+                                   :fields          []}))]
         (receive/apply-response! receiver-id answer)
-        (is (= {"bird_sightings" :hidden "plain" :internal}
+        (is (= {"bird_sightings" :hidden, "plain" :internal, "made_visible" :final}
                (t2/select-fn->fn :name :data_layer :model/Table :db_id receiver-id)))
-        (is (=? {:data_layer_set true}
-                (t2/select-one :model/TableUserSettings
-                               :table_id (t2/select-one-pk :model/Table :db_id receiver-id :name "bird_sightings"))))))))
+        (is (= {"bird_sightings" [:hidden true], "made_visible" [:final true]}
+               (t2/select-fn->fn #(t2/select-one-fn :name :model/Table :id (:table_id %))
+                                 (juxt :data_layer :data_layer_set)
+                                 :model/TableUserSettings
+                                 :table_id [:in (t2/select-pks-vec :model/Table :db_id receiver-id)])))))))
+
+(deftest ^:parallel an-older-senders-user-set-names-data-layer-once-test
+  (testing "a user_set that names both visibility_type and data_layer names data_layer once"
+    (is (= ["data_layer" "description"]
+           (:user_set (#'accept/with-legacy-visibility
+                       {:visibility_type "hidden", :user_set ["visibility_type" "data_layer" "description"]}))))))
 
 (deftest user-set-columns-without-a-flag-are-copied-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]

@@ -313,10 +313,10 @@
       (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:data_layer :hidden}
         (let [attempt #(attempt-as-rasta {:lib/type "mbql/query"
                                           :database (db-name)
-                                          :stages   [{:lib/type "mbql.stage/mbql" :source-table %}]})
+                                          :stages   [{:lib/type "mbql.stage/mbql", :source-table %}]})
               hidden  (attempt (mt/id :venues))
               missing (attempt 999999999)]
-          (is (=? {:outcome :threw :status (:status missing) :error (:error missing)}
+          (is (=? {:outcome :threw, :status (:status missing), :error (:error missing)}
                   hidden)))))))
 
 ;;; ============================================================

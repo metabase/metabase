@@ -121,12 +121,13 @@
    :gold   :final})
 
 (defn unhidden-tables
-  "Those of `tables` that a write setting their `data_layer` to `data-layer` un-hides: the hidden ones, unless the
-  value the model stores for `data-layer`, a legacy one included, is hidden too."
-  [tables data-layer]
-  (let [data-layer (keyword data-layer)]
-    (when (not= :hidden (legacy-data-layer->current data-layer data-layer))
-      (into [] (filter #(= :hidden (:data_layer %))) tables))))
+  "Those of `tables` that a write of `changes` to each of them un-hides: the hidden ones, when `changes` sets a
+  `data_layer` that the model does not store as hidden, a legacy one included."
+  [tables changes]
+  (when (contains? changes :data_layer)
+    (let [data-layer (keyword (:data_layer changes))]
+      (when-not (= :hidden (legacy-data-layer->current data-layer data-layer))
+        (into [] (filter #(= :hidden (:data_layer %))) tables)))))
 
 (t2/deftransforms :model/Table
   {:entity_type             mi/transform-keyword
@@ -658,10 +659,11 @@
            :transform_target]
    :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
 
+;; An older export says that a cruft Table is hidden only through its `visibility_type`.
 (defn- loaded-entities
   "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
-  `visibility_type`, the only place such an export says that a cruft Table is hidden, and internal for the others an
-  export from before `data_layer` leaves without one."
+  `visibility_type`.
+  The others that an export from before `data_layer` leaves without one load as internal."
   [entities]
   (mapv (fn [{:keys [visibility_type data_layer] :as entity}]
           (assoc (dissoc entity :visibility_type)

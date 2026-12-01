@@ -5705,36 +5705,39 @@
 
 (deftest drop-table-visibility-type-test
   (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
-    (let [table!          (partial insert-data-layer-test-table! (insert-data-layer-test-database!))
-          settings!       insert-data-layer-test-settings!
-          hidden          (table! {:visibility_type "hidden" :data_layer "hidden"})
-          visible         (table! {:data_layer "final"})
-          user-only       (table! {:visibility_type "hidden" :data_layer "hidden"})
-          user-set-both   (table! {:visibility_type "hidden" :data_layer "hidden"})
-          forced-visible  (table! {:data_layer "final"})
-          layer-and-flag  #(t2/select-fn->fn :table_id (juxt :data_layer :data_layer_set) :metabase_table_user_settings
-                                             :table_id [:in %])
-          worktree-layers #(t2/select-pk->fn :data_layer :v_worktree_table :worktree_id 1 :id [:in %])]
-      (settings! hidden {:visibility_type "hidden" :visibility_type_set true :data_layer "hidden" :data_layer_set true})
-      (settings! user-only {:visibility_type "hidden" :visibility_type_set true})
-      (settings! user-set-both {:visibility_type "hidden" :visibility_type_set true
-                                :data_layer      "final"  :data_layer_set      true})
-      (settings! forced-visible {:visibility_type_set true})
+    (let [table!         (partial insert-data-layer-test-table! (insert-data-layer-test-database!))
+          hidden         (table! {:visibility_type "hidden", :data_layer "hidden"})
+          visible        (table! {:data_layer "final"})
+          user-only      (table! {:visibility_type "hidden", :data_layer "hidden"})
+          user-set-both  (table! {:visibility_type "hidden", :data_layer "hidden"})
+          forced-visible (table! {:data_layer "final"})]
+      (insert-data-layer-test-settings! hidden {:visibility_type     "hidden"
+                                                :visibility_type_set true
+                                                :data_layer          "hidden"
+                                                :data_layer_set      true})
+      (insert-data-layer-test-settings! user-only {:visibility_type "hidden", :visibility_type_set true})
+      (insert-data-layer-test-settings! user-set-both {:visibility_type     "hidden"
+                                                       :visibility_type_set true
+                                                       :data_layer          "final"
+                                                       :data_layer_set      true})
+      (insert-data-layer-test-settings! forced-visible {:visibility_type_set true})
       (migrate!)
       (testing "columns are gone"
         (is (not (contains? (t2/select-one :metabase_table :id hidden) :visibility_type)))
         (is (not-any? #{:visibility_type :visibility_type_set}
                       (keys (t2/select-one :metabase_table_user_settings :table_id hidden)))))
-      (testing (str "a user-set visibility_type becomes a user-set data_layer: hidden where the user hid the Table, "
-                    "even over a user-set data_layer, and the Table's data_layer where the user made it visible")
+      (testing "a user-set visibility_type becomes a user-set data_layer, hidden over any the user set"
         (is (= {hidden         ["hidden" true]
                 user-only      ["hidden" true]
                 user-set-both  ["hidden" true]
                 forced-visible ["final" true]}
-               (layer-and-flag [hidden user-only user-set-both forced-visible]))))
+               (t2/select-fn->fn :table_id (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id [:in [hidden user-only user-set-both forced-visible]]))))
       (testing "the worktree view reads those settings"
-        (is (= {user-set-both "hidden" forced-visible "final"}
-               (worktree-layers [user-set-both forced-visible]))))
+        (is (= {user-set-both "hidden", forced-visible "final"}
+               (t2/select-pk->fn :data_layer :v_worktree_table
+                                 :worktree_id 1
+                                 :id          [:in [user-set-both forced-visible]]))))
       (testing "usage analytics view keeps visibility_type"
         (is (= {hidden "hidden", visible nil}
                (t2/select-fn->fn :entity_id :visibility_type :v_tables :entity_id [:in [hidden visible]]))))
@@ -5748,14 +5751,16 @@
 
 (deftest clear-user-set-null-table-data-layer-test
   (impl/test-migrations ["hv0d6e"] [migrate!]
-    (let [table!    (partial insert-data-layer-test-table! (insert-data-layer-test-database!))
-          settings! (fn [values]
-                      (let [table-id (table! {:data_layer "final"})]
-                        (insert-data-layer-test-settings! table-id values)
-                        table-id))
-          null-set  (settings! {:data_layer nil :data_layer_set true :description "d" :description_set true})
-          hidden    (settings! {:data_layer "hidden" :data_layer_set true})
-          unset     (settings! {:description "d" :description_set true})]
+    (let [db-id                (insert-data-layer-test-database!)
+          table-with-settings! (fn [values]
+                                 (u/prog1 (insert-data-layer-test-table! db-id {:data_layer "final"})
+                                   (insert-data-layer-test-settings! <> values)))
+          null-set             (table-with-settings! {:data_layer      nil
+                                                      :data_layer_set  true
+                                                      :description     "d"
+                                                      :description_set true})
+          hidden               (table-with-settings! {:data_layer "hidden", :data_layer_set true})
+          unset                (table-with-settings! {:description "d", :description_set true})]
       (migrate!)
       (is (= {null-set [nil false], hidden ["hidden" true], unset [nil false]}
              (t2/select-fn->fn :table_id (juxt :data_layer :data_layer_set) :metabase_table_user_settings

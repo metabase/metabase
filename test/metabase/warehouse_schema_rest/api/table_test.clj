@@ -651,7 +651,7 @@
         (testing "a legacy data_layer the model stores as hidden syncs nothing"
           (reset! unhidden-ids #{})
           (mt/user-http-request :crowberto :put 200 (format "table/%d" id-4) {:data_layer "copper"})
-          (is (= {:synced #{} :data-layer :hidden}
+          (is (= {:synced #{}, :data-layer :hidden}
                  {:synced     @unhidden-ids
                   :data-layer (t2/select-one-fn :data_layer :model/Table :id id-4)})))))))
 

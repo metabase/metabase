@@ -191,30 +191,40 @@
                {:settings (t2/select-one-fn :data_authority :model/TableUserSettings :table_id table-id)
                 :table    (t2/select-one-fn :data_authority :model/Table :id table-id)}))))))
 
+(defn- export-new-settings!
+  "Create TableUserSettings with a description for the Table with `table-id` and return their serdes export."
+  [table-id]
+  (let [settings (first (table-user-settings/create-table-user-settings! [{:table_id table-id, :description "d"}]))]
+    (first (serialization/export-batch :model/TableUserSettings
+                                       [(t2/select-one :model/TableUserSettings :id (:id settings))]))))
+
+(defn- layer-of-table-and-settings
+  "The `data_layer` of the Table with `table-id`, and the `data_layer` and its flag of the Table's settings."
+  [table-id]
+  {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
+   :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings :table_id table-id)})
+
 (deftest legacy-hidden-settings-serdes-import-hides-table-test
-  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
-                 :model/Table {table-id :id} {:db_id db-id}]
-    (let [settings (first (table-user-settings/create-table-user-settings! [{:table_id table-id :description "d"}]))
-          exported (first (serialization/export-batch :model/TableUserSettings
-                                                      [(t2/select-one :model/TableUserSettings :id (:id settings))]))]
-      (serialization/load :model/TableUserSettings [(assoc exported :visibility_type "hidden" :visibility_type_set true
-                                                           :data_layer "internal" :data_layer_set true)])
-      (is (= {:table :hidden :settings [:hidden true]}
-             {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
-              :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings :table_id table-id)})))))
+  (testing "an older export that hides the Table through a user-set visibility_type hides it"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                   :model/Table    {table-id :id} {:db_id db-id}]
+      (serialization/load :model/TableUserSettings [(assoc (export-new-settings! table-id)
+                                                           :visibility_type     "hidden"
+                                                           :visibility_type_set true
+                                                           :data_layer          "internal"
+                                                           :data_layer_set      true)])
+      (is (= {:table :hidden, :settings [:hidden true]}
+             (layer-of-table-and-settings table-id))))))
 
 (deftest null-data-layer-settings-serdes-import-test
   (testing "an export of a user-set NULL data_layer, which omits the NULL, loads as no user choice"
     (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
-                   :model/Table {table-id :id} {:db_id db-id :data_layer :final}]
-      (let [settings (first (table-user-settings/create-table-user-settings! [{:table_id table-id :description "d"}]))
-            exported (first (serialization/export-batch :model/TableUserSettings
-                                                        [(t2/select-one :model/TableUserSettings :id (:id settings))]))]
-        (serialization/load :model/TableUserSettings [(-> exported (dissoc :data_layer) (assoc :data_layer_set true))])
-        (is (= {:table :final :settings [nil false]}
-               {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
-                :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings
-                                            :table_id table-id)}))))))
+                   :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
+      (serialization/load :model/TableUserSettings [(-> (export-new-settings! table-id)
+                                                        (dissoc :data_layer)
+                                                        (assoc :data_layer_set true))])
+      (is (= {:table :final, :settings [nil false]}
+             (layer-of-table-and-settings table-id))))))
 
 (deftest null-data-layer-refused-test
   (mt/with-temp [:model/Table {table-id :id :as table} {}]

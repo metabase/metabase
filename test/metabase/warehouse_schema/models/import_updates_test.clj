@@ -65,14 +65,17 @@
 
 (deftest update-settings-newly-setting-a-flagged-column-writes-it-through-test
   (testing "an update that sets a column whose flag the stored settings leave unset writes the value onto the row"
-    (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table {table-id :id} {:db_id db-id :description "synced"}
-                   :model/Field {field-id :id} {:table_id table-id :name "f" :base_type :type/Integer
-                                                :database_type "INTEGER" :description "synced"}
-                   :model/FieldUserSettings {fs :id} {:field_id field-id :display_name "F"}
-                   :model/TableUserSettings {ts :id} {:table_id table-id :caveats "c"}]
-      (field-user-settings/update-field-user-settings! [{:id fs :description "user"}])
-      (table-user-settings/update-table-user-settings! [{:id ts :description "user" :data_layer :hidden}])
-      (is (= {:field "user" :table {:description "user" :data_layer :hidden}}
+    (mt/with-temp [:model/Database          {db-id :id}    {}
+                   :model/Table             {table-id :id} {:db_id db-id, :description "synced"}
+                   :model/Field             {field-id :id} {:table_id      table-id
+                                                            :name          "f"
+                                                            :base_type     :type/Integer
+                                                            :database_type "INTEGER"
+                                                            :description   "synced"}
+                   :model/FieldUserSettings {fs :id}       {:field_id field-id, :display_name "F"}
+                   :model/TableUserSettings {ts :id}       {:table_id table-id, :caveats "c"}]
+      (field-user-settings/update-field-user-settings! [{:id fs, :description "user"}])
+      (table-user-settings/update-table-user-settings! [{:id ts, :description "user", :data_layer :hidden}])
+      (is (= {:field "user", :table {:description "user", :data_layer :hidden}}
              {:field (t2/select-one-fn :description :model/Field :id field-id)
               :table (t2/select-one [:model/Table :description :data_layer] :id table-id)})))))
