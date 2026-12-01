@@ -309,6 +309,29 @@
   ;; (?U) makes \s match Unicode whitespace too
   (-> (codec/percent-decode (str s)) fold-case (str/replace #"(?U)[_.\-+\s]" "")))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:private ^:dynamic *operator-supplied-details*
+  "When bound to true, the connection details being validated come from an operator supplied source -- the config file,
+  including values its `{{env ...}}` templates read from environment variables -- so
+  [[driver/disallowed-connection-parameters]] do not apply to them. Needed only while those details are first loaded:
+  a new Database has no id yet, and its details are validated deep inside each driver's `can-connect?` and the Database
+  model's hooks. A connection to a saved Database asks
+  [[metabase.driver.connection.operator-supplied/operator-supplied-database-details?]] instead."
+  false)
+
+(defn do-with-operator-supplied-details
+  "Impl for [[with-operator-supplied-details]]."
+  [thunk]
+  (binding [*operator-supplied-details* true]
+    (thunk)))
+
+(defmacro with-operator-supplied-details
+  "Run `body` treating every set of connection details it validates as supplied by whoever runs the Metabase process
+  (the config file or an environment variable it reads), so [[driver/disallowed-connection-parameters]] are not
+  enforced on them."
+  [& body]
+  `(do-with-operator-supplied-details (^:once fn* [] ~@body)))
+
 (defn disallowed-connection-parameter
   "The first name in [[driver/disallowed-connection-parameters]] that the string `s` contains, after both are
   normalized by [[normalize-connection-parameter]], or nil when it contains none."
@@ -334,7 +357,9 @@
 (defn validate-connection-parameters!
   "Throw a 400 if `details` set a connection parameter named in [[driver/disallowed-connection-parameters]], either in
   `:additional-options` or as a detail key, or if a value of one of the [[driver/url-building-detail-keys]] contains a
-  URL separator. Returns nil when the details are acceptable.
+  URL separator. Returns nil when the details are acceptable. Details from the config file or an environment variable
+  are exempt from the disallowed-parameter check, though not from the URL-separator one (see
+  [[with-operator-supplied-details]]).
 
   Reads the details a user supplied rather than the connection spec built from them: the spec also carries properties
   Metabase sets itself, which are not the user's to have chosen. An auth provider's response is merged into the details
@@ -342,10 +367,11 @@
   [driver details]
   (letfn [(refuse! [where match]
             (throw (ex-info (str "Potentially dangerous keys in " where) {:status-code 400, :disallowed-key match})))]
-    (when-let [match (some->> (:additional-options details) (disallowed-connection-parameter driver))]
-      (refuse! "additional options" match))
-    (when-let [match (some #(disallowed-connection-parameter driver (if (keyword? %) (name %) %)) (keys details))]
-      (refuse! "connection details" match)))
+    (when-not *operator-supplied-details*
+      (when-let [match (some->> (:additional-options details) (disallowed-connection-parameter driver))]
+        (refuse! "additional options" match))
+      (when-let [match (some #(disallowed-connection-parameter driver (if (keyword? %) (name %) %)) (keys details))]
+        (refuse! "connection details" match))))
   (validate-url-building-details! driver details))
 
 (defn can-connect-with-details?

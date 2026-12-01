@@ -278,10 +278,11 @@
    YAML map matching the [[::config]] spec. Opts:
 
    - `:expand-templates?` (default `false`) — when true, walk the map and expand
-     `{{env VAR}}` templates against the running process's environment. Off by
-     default because reading server-side env vars from an uploaded YAML is
-     dangerous. The boot-time loader (see [[boot-initialize!]]) passes `true`
-     explicitly."
+     `{{env VAR}}` templates against the running process's environment. The
+     boot-time loader (see [[boot-initialize!]]) passes `true` explicitly.
+
+   `parsed-config` is trusted as coming a Metabase operator, not from a Metabase user.
+   Therefore, never call this on config a user supplied, such as an uploaded file."
   ([parsed-config]
    (initialize! parsed-config {}))
   ([parsed-config opts]
