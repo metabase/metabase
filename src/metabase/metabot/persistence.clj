@@ -948,10 +948,16 @@
    (mapv message->client-message
          (if include-errored? messages (drop-errored-pairs messages)))))
 
+(defn failed-assistant-row?
+  "Did the assistant `row`'s turn end with an error or an abort?"
+  [row]
+  (or (some? (:error row))
+      (false? (:finished row))))
+
 (defn messages->threaded-client-messages
   "Convert ordered live and deleted rows to client messages with parent pointers.
   With `:include-rewound-errors?`, a turn whose prompt was soft-deleted is also
-  kept when it errored (a rewound failed turn), as a dead branch the main thread
+  kept when it errored or was aborted (a rewound failed turn), as a dead branch the main thread
   does not descend from; by default such turns are dropped."
   ([messages] (messages->threaded-client-messages messages nil))
   ([messages {:keys [include-rewound-errors?]}]
@@ -959,9 +965,9 @@
      (if-let [turn (first turns)]
        (let [prompt-row   (u/seek #(= :user (:role %)) turn)
              prompt-live? (and prompt-row (nil? (:deleted_at prompt-row)))
-             errored?     (and include-rewound-errors?
-                               (some #(and (= :assistant (:role %)) (some? (:error %))) turn))]
-         (if (and prompt-row (or prompt-live? errored?))
+             failed?      (and include-rewound-errors?
+                               (some #(and (= :assistant (:role %)) (failed-assistant-row? %)) turn))]
+         (if (and prompt-row (or prompt-live? failed?))
            (let [prompt-message (assoc (message->client-message prompt-row) :parent_message_id parent-id)
                  assistant-rows (filterv #(= :assistant (:role %)) turn)
                  attempts       (mapv #(assoc (message->client-message %)

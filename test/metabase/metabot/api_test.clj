@@ -1156,9 +1156,9 @@
           (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
                                 (agent-request conversation-id "second (in flight)"
                                                :parent_message_id parent-1))
-          (t2/update! :model/MetabotMessage
-                      :id (:id (last (filter #(= :assistant (:role %)) (conversation-rows conversation-id))))
-                      {:finished nil})
+          (is (= 1 (t2/update! :model/MetabotMessage
+                               :id (:id (last (filter #(= :assistant (:role %)) (conversation-rows conversation-id))))
+                               {:finished nil})))
           (mt/user-http-request :rasta :post 409 "metabot/agent-streaming"
                                 (agent-request conversation-id "third"
                                                :parent_message_id parent-1))

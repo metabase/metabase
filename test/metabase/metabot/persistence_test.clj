@@ -286,6 +286,21 @@
       (is (= ["u2" "a2"]
              (map :id (metabot-persistence/messages->threaded-client-messages rows)))))))
 
+(deftest ^:parallel messages->threaded-client-messages-keeps-rewound-aborted-turn-test
+  (testing "with :include-rewound-errors? a rewound aborted turn is kept like an errored one"
+    (let [deleted-at (t/offset-date-time)
+          messages   (metabot-persistence/messages->threaded-client-messages
+                      [{:id 1 :role :user :external_id "u1" :deleted_at deleted-at
+                        :data [{:type "text" :text "revenue"}]}
+                       {:id 2 :role :assistant :external_id "a1" :deleted_at deleted-at
+                        :finished false :data [{:type "text" :text "partial"}]}
+                       {:id 3 :role :user :external_id "u2" :data [{:type "text" :text "orders"}]}
+                       {:id 4 :role :assistant :external_id "a2" :finished true
+                        :data [{:type "text" :text "here"}]}]
+                      {:include-rewound-errors? true})]
+      (is (= ["u1" "a1" "u2" "a2"] (map :id messages)))
+      (is (nil? (:parent_message_id (nth messages 2)))))))
+
 (deftest ^:parallel messages->threaded-client-messages-drops-cleanly-superseded-turn-test
   (testing "even with :include-rewound-errors?, a soft-deleted prompt with no error is dropped"
     (let [deleted-at (t/offset-date-time)
