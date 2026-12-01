@@ -177,6 +177,24 @@
         (is (= {:total-tables 2}
                (only-step-keys (get step-info quiet-step))))))))
 
+(deftest query-call-stats-prometheus-test
+  (testing "the warehouse queries of a step are Prometheus metrics, by driver and step"
+    (mt/with-prometheus-system! [_ system]
+      (let [query-step (mt/random-name)
+            mp         (mt/metadata-provider)
+            venues     (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+            labels     {:driver "h2" :step query-step}]
+        (sync-util/run-sync-operation (mt/random-name)
+                                      (driver.u/lib-database (mt/id))
+                                      [(sync-util/create-sync-step query-step
+                                                                   (fn [_]
+                                                                     (qp/process-query (lib/limit venues 3))
+                                                                     (qp/process-query (lib/limit venues 2))
+                                                                     {:total-tables 1}))])
+        (is (= 2.0 (mt/metric-value system :metabase-sync/step-queries labels)))
+        (is (= 5.0 (mt/metric-value system :metabase-sync/step-query-rows labels)))
+        (is (=? {:count 2.0} (mt/metric-value system :metabase-sync/step-query-duration-ms labels)))))))
+
 (deftest call-stats-on-tracing-span-test
   (testing "the call counters of a step are attributes of its tracing span"
     (tracing.tu/with-span-exporter [exporter]

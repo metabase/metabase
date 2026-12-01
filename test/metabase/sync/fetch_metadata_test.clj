@@ -80,6 +80,20 @@
         (finally
           (tracing/shutdown-groups!))))))
 
+(deftest catalog-reads-are-prometheus-metrics-test
+  (testing "the catalog reads of sync are Prometheus metrics, by driver and read"
+    (mt/with-prometheus-system! [_ system]
+      (let [database (driver.u/lib-database (mt/id))
+            table    (t2/select-one :model/Table :id (mt/id :venues))]
+        (fetch-metadata/db-metadata database)
+        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+        (doseq [[read n] {"describe-database" 1.0, "describe-table-fields" 2.0}
+                :let [labels {:driver "h2" :read read}]]
+          (testing read
+            (is (= n (mt/metric-value system :metabase-sync/catalog-reads labels)))
+            (is (=? {:count n} (mt/metric-value system :metabase-sync/catalog-read-duration-ms labels)))))))))
+
 (deftest nested-field-search-is-counted-test
   (testing "the field sync step says in how many tables it searched for nested field columns"
     (let [supports? driver.u/supports?]

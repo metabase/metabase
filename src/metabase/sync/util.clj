@@ -661,8 +661,8 @@
 (defn- counting-execute
   "Wrap `execute`, a [[qp.pipeline/*execute*]], so that each warehouse query it runs adds itself to `counters`: one
   query, the rows the warehouse returned, and the time from the start of the query to the end of the reduction of its
-  rows."
-  [counters execute]
+  rows. Each query also adds itself to the Prometheus metrics of the step named `step-name`."
+  [step-name counters execute]
   (fn [driver query respond]
     (let [timer (u/start-timer)
           rows  (volatile! 0)]
@@ -671,9 +671,14 @@
                  (fn [metadata reducible-rows]
                    (respond metadata (eduction (map (fn [row] (vswap! rows inc) row)) reducible-rows))))
         (finally
-          (swap! counters #(merge-with + % {:query-calls   1
-                                            :query-rows    @rows
-                                            :query-call-ms (u/since-ms timer)})))))))
+          (let [ms     (u/since-ms timer)
+                labels {:driver (name driver) :step step-name}]
+            (swap! counters #(merge-with + % {:query-calls   1
+                                              :query-rows    @rows
+                                              :query-call-ms ms}))
+            (analytics/inc! :metabase-sync/step-queries labels)
+            (analytics/inc! :metabase-sync/step-query-rows labels @rows)
+            (analytics/observe! :metabase-sync/step-query-duration-ms labels ms)))))))
 
 (defn- do-with-call-stats
   "Call `thunk`, the body of a sync step, and add to the stats it returns the counters of the warehouse queries it ran
@@ -684,10 +689,11 @@
     connection, the round trips, and the work of the warehouse.
 
   The catalog reads of a step are tracing spans of their own (`sync.catalog.*`). The counters also become attributes
-  of the tracing span of the step, `:sync/query-calls` and so on."
-  [thunk]
+  of the tracing span of the step, `:sync/query-calls` and so on, and Prometheus metrics by driver and `step-name`
+  (`metabase-sync/step-queries` and so on)."
+  [step-name thunk]
   (let [counters (atom {})
-        result   (binding [qp.pipeline/*execute* (counting-execute counters qp.pipeline/*execute*)]
+        result   (binding [qp.pipeline/*execute* (counting-execute step-name counters qp.pipeline/*execute*)]
                    (thunk))
         stats    (update-vals @counters #(long (Math/round (double %))))]
     (tracing/add-span-attrs! :sync (update-keys stats #(keyword "sync" (name %))))
@@ -715,7 +721,7 @@
                                                 (if (instance? Throwable result)
                                                   (throw result)
                                                   (assoc update-map :task_details (dissoc result :start-time :end-time :log-summary-fn))))}
-                            (do-with-call-stats #(apply sync-fn database args)))))))
+                            (do-with-call-stats step-name #(apply sync-fn database args)))))))
         end-time   (t/zoned-date-time)]
     [step-name (assoc results
                       :start-time start-time

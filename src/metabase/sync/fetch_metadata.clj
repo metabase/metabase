@@ -4,6 +4,7 @@
   DatabaseMetaData to get this information."
   (:require
    [clojure.set :as set]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
@@ -12,6 +13,7 @@
    [metabase.sync.interface :as i]
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.fn :as mu.fn]
@@ -67,13 +69,27 @@
          (log/errorf "Error while fetching metadata with '%s': %s" ~function-name (ex-message e#)))
        (throw e#))))
 
+(defn- do-catalog-read
+  "Call `thunk`, a catalog read named `read-name` on `driver`, in a tracing span `sync.catalog.<read-name>` with
+  `span-attrs`, and add it to the Prometheus metrics `metabase-sync/catalog-reads` and
+  `metabase-sync/catalog-read-duration-ms`, whether it succeeds or throws."
+  [driver read-name span-attrs thunk]
+  (let [timer (u/start-timer)]
+    (try
+      (tracing/with-span :sync (str "sync.catalog." read-name) span-attrs
+        (thunk))
+      (finally
+        (let [labels {:driver (name driver) :read read-name}]
+          (analytics/inc! :metabase-sync/catalog-reads labels)
+          (analytics/observe! :metabase-sync/catalog-read-duration-ms labels (u/since-ms timer)))))))
+
 (mu/defn db-metadata :- i/DatabaseMetadata
   "Get basic Metadata about a `database` and its Tables. Doesn't include information about the Fields."
   [database :- i/DatabaseInstance]
   (log-if-error "db-metadata"
     (let [driver (driver.u/database->driver database)]
-      (tracing/with-span :sync "sync.catalog.describe-database" {:db/id (:id database)}
-        (driver/describe-database driver database)))))
+      (do-catalog-read driver "describe-database" {:db/id (:id database)}
+                       #(driver/describe-database driver database)))))
 
 (defn searches-nested-fields?
   "Whether [[include-nested-fields-for-table]] searches the tables of `database` for nested field columns."
@@ -90,8 +106,8 @@
        (let [effective-table (assoc table :schema effective-schema :name effective-name)]
          (cond-> fields
            (searches-nested-fields? database)
-           (set/union (tracing/with-span :sync "sync.catalog.nested-field-columns" {:sync/table (:name table)}
-                        (sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
+           (set/union (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
+                                       #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
 
 (mu/defn table-fields-metadata :- [:set i/TableMetadataField]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the
@@ -105,13 +121,13 @@
        database remap-table table
        (fn [{effective-schema :schema effective-name :name}]
          (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-           (tracing/with-span :sync "sync.catalog.describe-table-fields" {:sync/table effective-name}
-             (if (driver.u/supports? driver :describe-fields database)
-               (set (driver/describe-fields driver
-                                            database
-                                            :table-names [effective-name]
-                                            :schema-names [effective-schema]))
-               (:fields (driver/describe-table driver database effective-table))))))))))
+           (do-catalog-read driver "describe-table-fields" {:sync/table effective-name}
+                            #(if (driver.u/supports? driver :describe-fields database)
+                               (set (driver/describe-fields driver
+                                                            database
+                                                            :table-names [effective-name]
+                                                            :schema-names [effective-schema]))
+                               (:fields (driver/describe-table driver database effective-table))))))))))
 
 (def ^:private describe-table-batch-size
   "How many Tables [[describe-fields-using-describe-table]] reads from the app DB at a time."
@@ -211,6 +227,7 @@
     (do-with-effective-table
      database remap-table table
      (fn [{effective-schema :schema effective-name :name}]
-       (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-         (tracing/with-span :sync "sync.catalog.describe-table-indexes" {:sync/table effective-name}
-           (driver/describe-table-indexes (driver.u/database->driver database) database effective-table)))))))
+       (let [effective-table (assoc table :schema effective-schema :name effective-name)
+             driver          (driver.u/database->driver database)]
+         (do-catalog-read driver "describe-table-indexes" {:sync/table effective-name}
+                          #(driver/describe-table-indexes driver database effective-table)))))))
