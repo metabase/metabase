@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
@@ -1299,17 +1300,13 @@
                                  :parameter_mappings [(mapping card-id)]})
                 saved         (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
                                                     {:dashcards [(dashcard -1 card-1 0) (dashcard -2 card-2 4)]})
-                kept          (first (filter #(= card-1 (:card_id %)) (:dashcards saved)))]
+                kept          (m/find-first #(= card-1 (:card_id %)) (:dashcards saved))]
             ;; Drop the second card and resize the first, so the revert updates one dashcard and recreates the other.
             (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
                                   {:dashcards [(assoc (dashcard (:id kept) card-1 0) :size_x 6)]})
-            (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)
-                  expected-dashcard    (fn [card-id]
-                                         {:card_id            card-id
-                                          :size_x             4
-                                          :parameter_mappings [(mapping card-id)]})]
+            (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)]
               (is (=? {:revert    {:id int?, :description "reverted to an earlier version."}
-                       :dashcards [(assoc (expected-dashcard card-1) :id (:id kept)) (expected-dashcard card-2)]}
+                       :dashcards [(dashcard (:id kept) card-1 0) (dissoc (dashcard nil card-2 4) :id)]}
                       {:revert    (mt/user-http-request :crowberto :post 200 "revision/revert"
                                                         {:entity :dashboard, :id dash-id, :revision_id earlier-id})
                        :dashcards (t2/select :model/DashboardCard :dashboard_id dash-id
