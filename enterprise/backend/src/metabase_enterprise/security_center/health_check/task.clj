@@ -1,4 +1,4 @@
-(ns metabase-enterprise.security-center.task.run-health-checks
+(ns metabase-enterprise.security-center.health-check.task
   "Quartz task that refreshes the background health checks, runs every health check and sets the health check
   gauges, and [[start-recheck!]], which does the same on demand in the background."
   (:require
@@ -6,7 +6,7 @@
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
    [java-time.api :as t]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.runner :as runner]
    [metabase-enterprise.security-center.metrics :as metrics]
    [metabase.global-system.system :as global-system]
    [metabase.premium-features.core :as premium-features]
@@ -26,7 +26,7 @@
 (defn- refresh-and-set-gauges!
   [opts]
   (let [timer  (u/start-timer)
-        checks (health-checks/refresh-and-run-checks opts)]
+        checks (runner/refresh-and-run-checks opts)]
     (metrics/set-health-check-gauges! checks)
     (metrics/set-health-checks-last-run!)
     (log/infof "Ran %d health checks in %sms: %s"
@@ -76,7 +76,7 @@
   process, false when no background check applies."
   []
   (boolean
-   (when (health-checks/background-checks?)
+   (when (runner/background-checks?)
      (try
        (.execute ^ExecutorService (global-system/ensure-started! recheck-component start-recheck-component stop-recheck-component)
                  ^Runnable recheck!)
@@ -109,5 +109,5 @@
                       (cron/with-misfire-handling-instruction-do-nothing))))]
       (task/schedule-task! job trigger)
       ;; a background check shows "Not checked yet" until its first refresh, so do not wait up to six hours for it
-      (when (health-checks/background-check-without-result?)
+      (when (runner/background-check-without-result?)
         (task/trigger-now! (jobs/key job-key))))))
