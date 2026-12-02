@@ -16,6 +16,7 @@ import {
   setupLibraryEndpoints,
   setupNotificationChannelsEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
   setupSettingEndpoint,
   setupSettingsEndpoints,
@@ -181,6 +182,7 @@ export const setup = async ({
   setupSlackManifestEndpoint();
   setupSlackAppInfoEndpoint();
   setupUploadManagementEndpoint([]);
+  setupRemoteSyncDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",

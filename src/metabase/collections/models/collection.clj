@@ -1785,8 +1785,8 @@
   (let [remote-synced? (boolean (:is_remote_synced row))]
     (when-not (= remote-synced? (boolean (:is_remote_synced parent)))
       (let [msg (if remote-synced?
-                  (tru "A remote-synced Collection can only be placed in another remote-synced Collection or the root Collection.")
-                  (tru "A Collection placed in a remote-synced Collection must also be remote-synced."))]
+                  (tru "A synced collection can only be placed in another synced collection or the root collection.")
+                  (tru "A collection placed in a synced collection must also be synced."))]
         (throw (ex-info msg {:status-code 400, :errors {:location msg}}))))))
 
 (defn- check-placement

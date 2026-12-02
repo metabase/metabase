@@ -28,6 +28,7 @@ import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useGetLibraryCollectionQuery,
+  useGetRemoteSyncIsDirtyQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
@@ -86,6 +87,8 @@ export function SettingsForm(props: SettingsFormProps) {
   const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
   const { data: library, isLoading: isLoadingLibrary } =
     useGetLibraryCollectionQuery();
+  const { data: dirtyState, isLoading: isLoadingDirtyState } =
+    useGetRemoteSyncIsDirtyQuery();
   const { data: rootItems, isLoading: isLoadingRootItems } =
     useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
   const { data: tenantItems, isLoading: isLoadingTenantItems } =
@@ -98,6 +101,7 @@ export function SettingsForm(props: SettingsFormProps) {
   if (
     isLoadingSettings ||
     isLoadingLibrary ||
+    isLoadingDirtyState ||
     isLoadingRootItems ||
     isLoadingTenantItems ||
     isLoadingWorktrees
@@ -109,6 +113,7 @@ export function SettingsForm(props: SettingsFormProps) {
     <LoadedSettingsForm
       {...props}
       library={library}
+      hasUnpushedChanges={dirtyState?.is_dirty === true}
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
       hasNonDefaultWorktrees={worktrees.length > 0}
@@ -122,6 +127,7 @@ type LoadedSettingsFormProps = {
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
+  hasUnpushedChanges: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
 };
@@ -132,6 +138,7 @@ function LoadedSettingsForm({
   rootCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
+  hasUnpushedChanges,
   onSaved,
   onCancel,
 }: LoadedSettingsFormProps) {
@@ -205,6 +212,7 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+                hasUnpushedChanges={hasUnpushedChanges}
               />
             ))
             .with("data-studio", () => (
@@ -212,6 +220,7 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+                hasUnpushedChanges={hasUnpushedChanges}
                 onCancel={onCancel}
               />
             ))
@@ -239,12 +248,14 @@ type PageFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
+  hasUnpushedChanges: boolean;
 };
 
 function PageFormBody({
   regularCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
+  hasUnpushedChanges,
 }: PageFormBodyProps) {
   return (
     <Form>
@@ -254,7 +265,10 @@ function PageFormBody({
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <SyncTypeRadioGroup hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
+          <SyncTypeRadioGroup
+            hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+            hasUnpushedChanges={hasUnpushedChanges}
+          />
         </SettingsSection>
         <SettingsSection
           title={t`Connect to a repository`}
@@ -285,6 +299,7 @@ type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
+  hasUnpushedChanges: boolean;
   onCancel?: () => void;
 };
 
@@ -292,6 +307,7 @@ function ModalFormBody({
   regularCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
+  hasUnpushedChanges,
   onCancel,
 }: ModalFormBodyProps) {
   return (
@@ -300,6 +316,7 @@ function ModalFormBody({
         <SyncTypeRadioGroup
           label={t`How do you want to sync with git?`}
           hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+          hasUnpushedChanges={hasUnpushedChanges}
         />
         <ConnectionSection />
         <SyncSection

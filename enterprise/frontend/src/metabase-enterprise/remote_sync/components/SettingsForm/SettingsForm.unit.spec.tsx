@@ -17,6 +17,7 @@ import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
+  RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
   RemoteSyncUnsyncedDependenciesErrorData,
@@ -27,6 +28,7 @@ import {
   createMockCollectionItem,
   createMockRemoteSyncCardData,
   createMockRemoteSyncDashboardData,
+  createMockRemoteSyncDirtyItem,
   createMockRemoteSyncItem,
   createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockRemoteSyncWorktree,
@@ -98,6 +100,7 @@ type SetupOpts = {
   syncType?: RemoteSyncType;
   library?: CollectionItem;
   collections?: CollectionItem[];
+  dirty?: RemoteSyncDirtyItem[];
   autoImportRate?: number;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
@@ -118,6 +121,7 @@ function setup({
   syncType = "read-write",
   library = LIBRARY,
   collections = [MARKETING],
+  dirty = [],
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
@@ -159,7 +163,7 @@ function setup({
     });
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
-  setupRemoteSyncEndpoints({ worktrees });
+  setupRemoteSyncEndpoints({ dirty, worktrees });
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
   } else {
@@ -345,6 +349,19 @@ describe("SettingsForm", () => {
     expect(
       screen.getByRole("radio", { name: /Publish from Git/ }),
     ).toBeDisabled();
+  });
+
+  it("blocks publishing from git while changes aren't pushed", async () => {
+    setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+    });
+
+    expect(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    ).toBeDisabled();
+    expect(screen.getByText(/Push your changes first/)).toBeInTheDocument();
   });
 
   it("keeps automatic pulls off for existing setups that turned them off", async () => {
