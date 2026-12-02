@@ -1152,7 +1152,9 @@ async function addDataset(name: string) {
   expect(getItem()).toBeVisible();
   expect(getItem()).toHaveAttribute("aria-pressed", "false");
   await userEvent.click(getItem());
-  await waitFor(() => expect(getItem()).toHaveAttribute("aria-pressed", "true"));
+  await waitFor(() =>
+    expect(getItem()).toHaveAttribute("aria-pressed", "true"),
+  );
   // the data source is added once its query results are in
   await waitFor(() =>
     expect(
