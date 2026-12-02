@@ -52,15 +52,13 @@
   15)
 
 (defn- invalid-snapshot
-  "Throws the 400 for the `snapshot` of `model` that its schema refuses, with what the `explanation` of malli says is
-  wrong with it."
-  [model snapshot explanation]
-  (let [error (mu.humanize/humanize explanation)]
-    (throw (ex-info (tru "This revision of a {0} can no longer be restored: {1}" (name model) (pr-str error))
-                    {:status-code 400
-                     :model       model
-                     :snapshot    snapshot
-                     :error       error}))))
+  "Throws the 400 for the `snapshot` of `model` that cannot be decoded, saying what is wrong with it in `error`."
+  [model snapshot error]
+  (throw (ex-info (tru "This revision of a {0} can no longer be restored: {1}" (name model) (pr-str error))
+                  {:status-code 400
+                   :model       model
+                   :snapshot    snapshot
+                   :error       error})))
 
 (defn- snapshot-coercer
   "The function that decodes a snapshot of `model` with the schema of its spec and throws for one that is still invalid."
@@ -75,13 +73,18 @@
                                               (mtx/strip-extra-keys-transformer)
                                               (mtx/default-value-transformer))
                              identity
-                             (fn [error] (invalid-snapshot model (:value error) (:explain error))))))))
+                             (fn [error] (invalid-snapshot model (:value error) (mu.humanize/humanize (:explain error)))))))))
 
 (defn normalize-snapshot
   "The `snapshot` of `model` that a Revision stores, decoded with the schema of its spec into the current format of
-  what an older format recorded, throwing a 400 for a snapshot that is invalid after that."
+  what an older format recorded, throwing a 400 for a snapshot that fails to decode or is invalid after that."
   [model snapshot]
-  ((snapshot-coercer model) snapshot))
+  (try
+    ((snapshot-coercer model) snapshot)
+    (catch clojure.lang.ExceptionInfo e
+      (throw e))
+    (catch Exception e
+      (invalid-snapshot model snapshot (ex-message e)))))
 
 (defn- stripped
   "The `snapshot` of `model` without the top-level keys that its schema does not list, which an older snapshot may
