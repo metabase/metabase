@@ -2,7 +2,7 @@
   "Pure SQL for a test run: the subject's query rewritten to read temp tables, and every query the run executes against
   them. No I/O.
 
-    parsing  — `referenced-tables`, `dangling-qualifiers`
+    parsing  — `referenced-tables`, `referenced-catalogs`, `dangling-qualifiers`
     rewrite  — `table-replacements`, `replace-tables`, `rewrite-query`
     queries  — `compile-input`, `rows-query`, `columns-query`, `row-count-query`, `comparison-query`
 
@@ -65,6 +65,23 @@
   (into #{}
         (map (fn [{:keys [schema table]}] {:schema schema :name table}))
         (sql-tools/referenced-tables-raw driver sql {:fail-on-parse-error? true})))
+
+(mr/def ::catalog-reference
+  "A reference to a table that writes a catalog before the table's schema."
+  [:map {:closed true}
+   [:catalog :string]
+   [:schema  [:maybe :string]]
+   [:name    :string]])
+
+(mu/defn referenced-catalogs :- [:set ::catalog-reference]
+  "The references in `sql` to a table that write a catalog before its schema. Throws when `sql` does not parse."
+  [driver :- :keyword
+   sql    :- :string]
+  (into #{}
+        (keep (fn [{:keys [db schema table]}]
+                (when db
+                  {:catalog db :schema schema :name table})))
+        (sql-tools/referenced-tables-raw-with-catalog driver sql)))
 
 (mu/defn dangling-qualifiers :- [:set :string]
   "The names qualifying a column in `sql` that are not a FROM-clause table or alias."

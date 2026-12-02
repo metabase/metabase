@@ -168,13 +168,15 @@ def _nonempty_statements(stmts):
 def table_references(ast, dialect=None):
     """Every table the statement `ast` names, as sqlglot Table nodes.
 
-    A CTE reference, a derived table, a VALUES clause and a table function are not tables and are left out; the
-    table a statement writes -- an INSERT, UPDATE, DELETE or MERGE target -- is one, and is included, even when a CTE
-    of the statement has its name (see `shadowing_cte_names`). This is the walk `replace_names` rewrites by, so what
-    a caller is told a query reads is what a rewrite would replace.
+    A CTE reference, a derived table, a VALUES clause, a table function and a name after a lock's `OF` are not
+    tables and are left out; the table a statement writes -- an INSERT, UPDATE, DELETE or MERGE target -- is one, and
+    is included, even when a CTE of the statement has its name (see `shadowing_cte_names`).
     """
     for table in ast.find_all(exp.Table):
         if table_parts(table) is None:
+            continue
+        # `FOR UPDATE OF o` names a table or an alias of the query's FROM.
+        if isinstance(table.parent, exp.Lock):
             continue
         if not table.db and not table.catalog and resolved_name(table, dialect) in shadowing_cte_names(table, dialect):
             continue
@@ -359,12 +361,18 @@ def simple_query(sql: str, dialect: str = None) -> str:
     except Exception as e:
         return json.dumps({"is_simple": False, "reason": f"Unexpected error: {str(e)}"})
 
+def _last_identifier(name):
+    """The last identifier of `name`, an identifier or a dotted name of any depth."""
+    while isinstance(name, exp.Dot):
+        name = name.expression
+    return name
+
 def _wrap_base_table(table):
     """Build a self-UNION subquery that scans `table` once but strips any IDENTITY property inherited from it (see
-    `add_into_clause`). Its alias is the identifier `table` is known by, quoted as it was, so a reserved word such as
-    `[order]` keeps its brackets."""
+    `add_into_clause`). Its alias is `table`'s alias or, without one, the last identifier of its name (the table part
+    of `[srv].[erp].[dbo].[orders]`), quoted as it was, so a reserved word such as `[order]` keeps its brackets."""
     alias = table.args.get("alias")
-    alias = (alias.this if alias is not None and alias.this is not None else table.this).copy()
+    alias = (alias.this if alias is not None and alias.this is not None else _last_identifier(table.this)).copy()
     bare_table = table.copy()
     bare_table.set("alias", None)
     self_union = exp.union(
@@ -374,12 +382,21 @@ def _wrap_base_table(table):
     )
     return self_union.subquery(alias=alias)
 
+def _parse_one_nonempty(sql, dialect):
+    """`sqlglot.parse_one` of `sql` without its empty statements (see `_nonempty_statements`): the statement, or a
+    Block of them when there are several. Raises `ParseError` when there is none."""
+    stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
+    if not stmts:
+        raise ParseError(f"No expression was parsed from '{sql}'")
+    return exp.Block(expressions=stmts) if len(stmts) > 1 else stmts[0]
+
 def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
     """
     Add an INTO clause to a SELECT statement for SQL Server SELECT INTO syntax, and rewrite every
     base-table reference into a self-UNION subquery so the new table doesn't inherit a source
     column's IDENTITY property. A set operation (UNION, INTERSECT, EXCEPT) takes the INTO in its
-    first SELECT.
+    first SELECT. Empty statements around the SELECT (`;WITH ...`, trailing semicolons) are skipped;
+    a second statement is an error.
 
     Transforms: SELECT * FROM products
     Into:       SELECT * INTO "new_table" FROM (SELECT * FROM products UNION ALL SELECT * FROM products WHERE 1 = 0) AS products
@@ -406,7 +423,7 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
         add_into_clause("SELECT * FROM products", '"PRODUCTS_COPY"', "tsql")
         => 'SELECT * INTO [PRODUCTS_COPY] FROM (SELECT * FROM products UNION ALL SELECT * FROM products WHERE 1 = 0) AS products'
     """
-    ast = sqlglot.parse_one(sql, read=dialect)
+    ast = _parse_one_nonempty(sql, dialect)
 
     # T-SQL takes the INTO of a set operation (UNION, INTERSECT, EXCEPT) in its first SELECT.
     into_select = ast
@@ -714,6 +731,41 @@ def _located_parts(node, args, sql, tokens_by_start, inserts):
     return spans
 
 
+def _only_parens(tokens, dialect):
+    """`(open, close)`, the offsets of the two parentheses, for each `ONLY (name)` among `tokens`. Postgres reads it
+    as `ONLY name`, and SQLGlot does not parse it. Empty outside Postgres and Redshift."""
+    if dialect not in ("postgres", "redshift"):
+        return []
+    types = [token.token_type for token in tokens]
+    only, opening, closing, dot = (
+        sqlglot.TokenType.ONLY, sqlglot.TokenType.L_PAREN, sqlglot.TokenType.R_PAREN, sqlglot.TokenType.DOT
+    )
+    parens = []
+    for i in range(len(tokens) - 1):
+        if types[i] != only or types[i + 1] != opening:
+            continue
+        close = next((k for k in range(i + 2, len(tokens)) if types[k] == closing), None)
+        if close is None:
+            continue
+        # The parts of a name, a dot between each two.
+        inner = types[i + 2 : close]
+        if len(inner) % 2 == 1 and all(
+            part == dot if n % 2 else part not in (dot, opening) for n, part in enumerate(inner)
+        ):
+            parens.append((tokens[i + 1].start, tokens[close].start))
+    return parens
+
+
+def _blanked(sql, offsets):
+    """`sql` with a space in place of the character at each of `offsets`."""
+    if not offsets:
+        return sql
+    chars = list(sql)
+    for offset in offsets:
+        chars[offset] = " "
+    return "".join(chars)
+
+
 def _query_source(table):
     """Whether the Table node `table` stands where a query reads rows from: in FROM or a JOIN, where every dialect
     takes a table alias. The target of an INSERT, UPDATE, DELETE or MERGE does not."""
@@ -819,6 +871,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         reserved one is not quoted: `UPDATE public.order SET n = 0 WHERE public.order.id = 1` becomes `UPDATE
         mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
 
+    A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
+
     Reasons:
       - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
         position for one of the reference's name parts, the text at that position is not that name, something other
@@ -836,11 +890,18 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         raise ValueError("swap_tables replaces tables only")
     table_map = _table_map(replacements)
     inserts = _placeholder_cast_offsets(sql, dialect)
-    tokens_by_start = {token.start: token for token in sqlglot.tokenize(sql, read=dialect)}
+    tokens = list(sqlglot.tokenize(sql, read=dialect))
+    tokens_by_start = {token.start: token for token in tokens}
+    # The token after each token, by the offset after the earlier token's last character.
+    following = {token.end + 1: after for token, after in zip(tokens, tokens[1:])}
+    only_parens = _only_parens(tokens, dialect)
+    only_closes = {close for _, close in only_parens}
     edits = []
     # The replacements of the references that take their table name as alias, by that name folded.
     alias_replacements = {}
-    for ast in statements(_split_placeholder_casts(sql, dialect), dialect):
+    # The parse reads `ONLY name` where the text has `ONLY (name)`: no offset moves.
+    parsed_sql = _blanked(sql, [offset for pair in only_parens for offset in pair])
+    for ast in statements(_split_placeholder_casts(parsed_sql, dialect), dialect):
         replaced = []
         for table in table_references(ast, dialect):
             replacement = _find_table_replacement(
@@ -861,14 +922,20 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             except _NotLocated:
                 return _swap_refusal("reference-not-located", label)
             text = _swapped_name(table, "this", replacement, dialect)
+            name_start, name_end = spans[-1]
+            end = name_end
             if table.args.get("alias") is None and table.name.lower() not in renamed:
-                name_start, name_end = spans[-1]
+                # An inheritance star, `orders*`, and the parenthesis that closes `ONLY (orders)` come before the
+                # alias.
+                suffix = following.get(name_end)
+                if suffix is not None and (suffix.token_type == sqlglot.TokenType.STAR or suffix.start in only_closes):
+                    end = suffix.end + 1
                 # Oracle takes no AS before a table alias.
-                text += (" " if dialect == "oracle" else " AS ") + _table_alias(
+                text += sql[name_end:end] + (" " if dialect == "oracle" else " AS ") + _table_alias(
                     table.this, sql[name_start:name_end], dialect
                 )
                 alias_replacements.setdefault(table.name.lower(), set()).add(json.dumps(replacement, sort_keys=True))
-            edits.append((spans[0][0], spans[-1][1], text))
+            edits.append((spans[0][0], end, text))
         # What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
         replaced_ids = {id(table) for table, _ in replaced}
         other_names = {alias.name.lower() for alias in ast.find_all(exp.TableAlias)} | {

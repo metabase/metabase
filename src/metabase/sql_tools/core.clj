@@ -308,6 +308,16 @@
    sql    :- :string]
   (sql-parsing/unparsed-commands (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
 
+(mu/defn referenced-tables-raw-with-catalog :- [:sequential ::table-spec]
+  "The table references in `sql-str`, each with the catalog written before its schema under `:db`, nil when none is
+  written. Names are as written, as [[referenced-tables-raw]] gives them. Parses with sqlglot whatever the parser
+  backend, and throws when `sql-str` does not parse."
+  [driver  :- :keyword
+   sql-str :- :string]
+  (mapv (fn [[catalog schema table]]
+          {:db catalog :schema schema :table table})
+        (sql-parsing/referenced-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql-str)))
+
 (defn classify-stmt
   "Whether `sql` is a single statement of `stmt-type` for `driver`'s dialect, for a caller that only reads
   the verdict and never executes its `:sql`. Cheaper and more permissive about the dialect than
