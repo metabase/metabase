@@ -737,6 +737,36 @@ describe("syncVizSettingsWithQuery", () => {
         "graph.metrics": ["count"],
       });
     });
+
+    it("should drop all dimensions when one of two breakouts is replaced", () => {
+      const createQuery = (breakoutName: string) =>
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [{ type: "operator", operator: "count", args: [] }],
+              breakouts: [
+                { type: "column", name: "CREATED_AT" },
+                { type: "column", name: breakoutName },
+              ],
+            },
+          ],
+        });
+      const oldSettings = createMockVisualizationSettings({
+        "graph.dimensions": ["CREATED_AT", "TAX"],
+        "graph.metrics": ["count"],
+      });
+
+      const newSettings = syncVizSettingsWithQuery(
+        oldSettings,
+        createQuery("TOTAL"),
+        createQuery("TAX"),
+      );
+      expect(newSettings).toEqual({
+        "graph.dimensions": [],
+        "graph.metrics": ["count"],
+      });
+    });
   });
 });
 
