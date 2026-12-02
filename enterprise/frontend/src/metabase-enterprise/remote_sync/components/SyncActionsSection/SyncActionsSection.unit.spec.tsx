@@ -4,20 +4,37 @@ import fetchMock from "fetch-mock";
 import {
   setupPropertiesEndpoints,
   setupRemoteSyncEndpoints,
+  setupRemoteSyncSettingsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
+import { useGetSettingsQuery } from "metabase/settings";
 import type { RemoteSyncType } from "metabase-types/api";
-import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
+import {
+  createMockSettings,
+  createMockUpdateRemoteSyncSettingsResponse,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import { SyncActionsSection } from "./SyncActionsSection";
+
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
 
 type SetupOpts = {
   isEnabled?: boolean;
   syncType?: RemoteSyncType;
 };
+
+// The app subscribes to the session properties at its root, so they refetch
+// once a mutation invalidates them.
+function SessionPropertiesSubscription() {
+  useGetSettingsQuery();
+  return null;
+}
 
 function setup({ isEnabled = true, syncType = "read-only" }: SetupOpts = {}) {
   const settings = createMockSettings({
@@ -25,12 +42,22 @@ function setup({ isEnabled = true, syncType = "read-only" }: SetupOpts = {}) {
     "remote-sync-url": isEnabled ? "https://github.com/acme/metabase.git" : "",
     "remote-sync-type": syncType,
   });
+  let serverSettings = settings;
 
-  setupPropertiesEndpoints(settings);
+  setupPropertiesEndpoints(() => serverSettings);
   setupRemoteSyncEndpoints();
+  setupRemoteSyncSettingsEndpoint(() => {
+    serverSettings = {
+      ...serverSettings,
+      "remote-sync-enabled": false,
+      "remote-sync-url": null,
+    };
+    return createMockUpdateRemoteSyncSettingsResponse();
+  });
 
   renderWithProviders(
     <>
+      <SessionPropertiesSubscription />
       <SyncActionsSection />
       <UndoListing />
     </>,
@@ -107,6 +134,17 @@ describe("SyncActionsSection", () => {
     expect(await getRequestBody("/api/ee/remote-sync/settings")).toEqual({
       "remote-sync-url": null,
     });
+    await waitFor(() =>
+      expect(trackSimpleEvent).toHaveBeenCalledWith({
+        event: "remote_sync_deactivated",
+        triggered_from: "admin-settings",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Turn off remote sync" }),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("renders nothing until remote sync is set up", () => {
