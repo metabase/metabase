@@ -344,7 +344,7 @@
                                             :user_id   (mt/user->id :crowberto)
                                             :client_id client-id
                                             :scope     scopes
-                                            :expiry    (+ (System/currentTimeMillis) 3600000)})
+                                            :expiry    (+ (u/now-epoch-ms) 3600000)})
                                (let [session-id (-> (client/client-full-response
                                                      :post 200 endpoint
                                                      {:request-options {:headers headers}}
@@ -1103,7 +1103,7 @@
                             :user_id   (mt/user->id :crowberto)
                             :client_id client-id
                             :scope     ["agent:content:read"]
-                            :expiry    (+ (System/currentTimeMillis) 3600000)})
+                            :expiry    (+ (u/now-epoch-ms) 3600000)})
                (let [session-id (-> (client/client-full-response :post 200 endpoint
                                                                  {:request-options {:headers headers}}
                                                                  (jsonrpc-request "initialize" {:capabilities {}}))

@@ -11,6 +11,7 @@
    [metabase.oauth-server.core :as oauth-server]
    [metabase.oauth-server.settings :as oauth-settings]
    [metabase.request.core :as request]
+   [metabase.util :as u]
    [oidc-provider.store :as oidc.store]
    [oidc-provider.token :as oidc.token])
   (:import
@@ -146,7 +147,7 @@
         granted (str/join " " scopes)
         bound   [(oauth-server/mcp-resource-url)]]
     (oidc.store/save-access-token (:token-store provider) token (str user-id) client-id scopes
-                                  (+ (System/currentTimeMillis) (* 1000 ttl)) bound)
+                                  (+ (u/now-epoch-ms) (* 1000 ttl)) bound)
     (events/publish-event! :event/mcp-jwt-token-issued {:user-id user-id, :details {:scope granted}})
     {:access_token token
      :token_type   "Bearer"

@@ -29,6 +29,7 @@
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -1435,7 +1436,7 @@
         ;; sibling's fresh claim (different :owner). This simulates: our run hung past the 30-min
         ;; TTL → sibling saw an expired claim → sibling wrote its own → our run finally returns.
         (let [sibling-claim (pr-str {:fingerprint (#'task.complexity-score/current-fingerprint)
-                                     :claimed-at  (System/currentTimeMillis)
+                                     :claimed-at  (u/now-epoch-ms)
                                      :owner       "sibling-node-owner-token"})]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"

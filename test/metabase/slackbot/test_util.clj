@@ -12,6 +12,7 @@
    [metabase.slackbot.client :as slackbot.client]
    [metabase.slackbot.query :as slackbot.query]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.json :as json]))
 
@@ -136,7 +137,7 @@
 (defn slack-request-options
   "Build request options with valid Slack signature headers"
   [body]
-  (let [timestamp (str (quot (System/currentTimeMillis) 1000))
+  (let [timestamp (str (quot (u/now-epoch-ms) 1000))
         body-str (json/encode body)
         signature (compute-slack-signature body-str timestamp)]
     {:request-options {:headers {"x-slack-signature" signature

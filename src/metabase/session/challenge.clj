@@ -8,6 +8,7 @@
   (:require
    [buddy.sign.jwt :as jwt]
    [metabase.session.settings :as session.settings]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -24,7 +25,7 @@
              :provider (name provider)
              :purpose  purpose
              :jti      (str (random-uuid))
-             :exp      (+ (quot (System/currentTimeMillis) 1000) ttl-seconds)}
+             :exp      (+ (quot (u/now-epoch-ms) 1000) ttl-seconds)}
             (session.settings/mfa-challenge-signing-key)
             {:alg :hs256}))
 

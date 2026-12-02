@@ -9,6 +9,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
+   [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.password :as u.password]
@@ -36,7 +37,7 @@
 (deftest verify-rejects-used-jti-test
   (let [secret (totp/generate-secret)
         jti    (fresh-jti)
-        now    (quot (System/currentTimeMillis) 1000)]
+        now    (quot (u/now-epoch-ms) 1000)]
     (mt/with-temp [:model/User        {user-id :id} {}
                    :model/AuthIdentity _ {:user_id     user-id
                                           :provider    "totp"
@@ -68,7 +69,7 @@
 
 (deftest expired-jtis-are-pruned-test
   (let [secret (totp/generate-secret)
-        now    (quot (System/currentTimeMillis) 1000)]
+        now    (quot (u/now-epoch-ms) 1000)]
     (mt/with-temp [:model/User        {user-id :id} {}
                    :model/AuthIdentity {ai-id :id} {:user_id     user-id
                                                     :provider    "totp"

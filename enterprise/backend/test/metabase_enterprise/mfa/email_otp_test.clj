@@ -11,6 +11,7 @@
    [metabase.session.api :as api.session]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -71,7 +72,7 @@
         (let [ai (t2/select-one :model/AuthIdentity :id ai-id)]
           (t2/update! :model/AuthIdentity :id ai-id
                       {:credentials (assoc-in (:credentials ai) [:email_otp :exp]
-                                              (dec (quot (System/currentTimeMillis) 1000)))}))
+                                              (dec (quot (u/now-epoch-ms) 1000)))}))
         (is (false? (boolean (verification/verify-attempt! user-id code (fresh-jti)))))))))
 
 (deftest send-email-otp-e2e-test

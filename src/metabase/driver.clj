@@ -1495,7 +1495,7 @@
     (:oauth :azure-managed-identity)
     (let [{:keys [access_token expires_in]} auth-provider-response]
       (cond-> (assoc details :password access_token)
-        expires_in (assoc :password-expiry-timestamp (+ (System/currentTimeMillis)
+        expires_in (assoc :password-expiry-timestamp (+ (u/now-epoch-ms)
                                                         (* (- (parse-long expires_in)
                                                               auth-provider/azure-auth-token-renew-slack-seconds)
                                                            1000)))))

@@ -13,6 +13,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
+   [metabase.util :as u]
    [oidc-provider.store :as oidc.store]
    [toucan2.core :as t2]))
 
@@ -90,7 +91,7 @@
         (oidc.store/save-access-token (:token-store (oauth-server/get-provider)) token
                                       (str (mt/user->id :crowberto)) client-id
                                       [api-scope.workspace-manager/workspace-manager]
-                                      (+ (System/currentTimeMillis) (* 60 60 1000)) nil)
+                                      (+ (u/now-epoch-ms) (* 60 60 1000)) nil)
         (try
           (f {:headers {"authorization" (str "Bearer " token)}})
           (finally

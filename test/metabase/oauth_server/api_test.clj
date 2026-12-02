@@ -12,6 +12,7 @@
    [metabase.oauth-server.test-util :as oauth-server.tu]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
+   [metabase.util :as u]
    [metabase.util.secret :as u.secret]
    [metabase.util.throttle :as u.throttle]
    [oidc-provider.store :as oidc.store]
@@ -1285,7 +1286,7 @@
             (is (some? db-token) "Refresh token should be stored in the database")
             (is (some? (:expiry db-token)) "Refresh token should have an expiry set")
             (when (:expiry db-token)
-              (let [now-ms    (System/currentTimeMillis)
+              (let [now-ms    (u/now-epoch-ms)
                     ;; expiry should be ~7200s from now; allow 60s tolerance
                     expected  (* 7200 1000)
                     actual    (- (:expiry db-token) now-ms)]
@@ -2676,7 +2677,7 @@
                             :user_id   (mt/user->id user)
                             :client_id client-id
                             :scope     (vec scopes)
-                            :expiry    (+ (System/currentTimeMillis) (* 60 60 1000))}
+                            :expiry    (+ (u/now-epoch-ms) (* 60 60 1000))}
                            overrides)))
 
 (defn- checkbox-states

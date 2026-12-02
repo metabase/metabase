@@ -13,6 +13,7 @@
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.config.core :as config]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -85,7 +86,7 @@
 ;; scores immediately.
 (def ^:private cron-cooldown-hours 12)
 
-(defn- now-ms [] (System/currentTimeMillis))
+(defn- now-ms [] (u/now-epoch-ms))
 
 (defn- parse-scoring-claim
   "Parse the persisted claim string into `{:fingerprint <str> :claimed-at <long> :owner <str>}` or

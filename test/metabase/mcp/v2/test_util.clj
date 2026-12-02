@@ -8,6 +8,7 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.oauth-server.test-util :as oauth-server.tu]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [oidc-provider.util :as oidc.util]
    [toucan2.core :as t2]))
 
@@ -39,7 +40,7 @@
                         :user_id   (mt/user->id user)
                         :client_id client-id
                         :scope     (vec scopes)
-                        :expiry    (+ (System/currentTimeMillis) 3600000)})
+                        :expiry    (+ (u/now-epoch-ms) 3600000)})
            (f {"authorization" (str "Bearer " token)})))))))
 
 (defn data-parts

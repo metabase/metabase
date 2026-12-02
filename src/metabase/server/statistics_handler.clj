@@ -100,12 +100,12 @@
                       (u/prog1 (.getTimeStamp base-request)
                         (inc! requests))
                       ;; resumed async request
-                      (u/prog1 (System/currentTimeMillis)
+                      (u/prog1 (u/now-epoch-ms)
                         (analytics/inc! :jetty/async-dispatches-total)))]
           (try
             (.handle next path base-request request response)
             (finally
-              (let [now (System/currentTimeMillis)
+              (let [now (u/now-epoch-ms)
                     time-ms (- now start)]
                 (dec! dispatched)
                 (dispatch-time (/ time-ms 1000))

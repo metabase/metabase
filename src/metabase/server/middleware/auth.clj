@@ -6,7 +6,8 @@
    [buddy.core.codecs :as codecs]
    [buddy.core.mac :as mac]
    [clojure.string :as str]
-   [metabase.server.settings :as server.settings]))
+   [metabase.server.settings :as server.settings]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -18,7 +19,7 @@
 (defn- current-unix-timestamp
   "Returns current Unix timestamp in seconds. Extracted for testability."
   []
-  (quot (System/currentTimeMillis) 1000))
+  (quot (u/now-epoch-ms) 1000))
 
 (defn- slack-timestamp-valid?
   "Check if the Slack request timestamp is within the acceptable time window.

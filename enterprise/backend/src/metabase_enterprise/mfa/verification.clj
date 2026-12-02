@@ -18,6 +18,7 @@
    [metabase-enterprise.mfa.totp :as totp]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.auth-identity.models.auth-identity :as models.auth-identity]
+   [metabase.util :as u]
    [metabase.util.password :as u.password]
    [toucan2.core :as t2])
   (:import
@@ -64,7 +65,7 @@
   [credentials jti]
   (if-not jti
     credentials
-    (let [now (quot (System/currentTimeMillis) 1000)]
+    (let [now (quot (u/now-epoch-ms) 1000)]
       (update credentials :used_jtis
               (fn [jtis]
                 (conj (filterv #(> (:exp % 0) now) jtis)
@@ -107,7 +108,7 @@
   single-use — and return true."
   [auth-identity code jti]
   (let [{:keys [hash exp]} (get-in auth-identity [:credentials :email_otp])
-        now                (quot (System/currentTimeMillis) 1000)]
+        now                (quot (u/now-epoch-ms) 1000)]
     (when (and hash
                (> (long (or exp 0)) now)
                (string? code)
@@ -151,6 +152,6 @@
           (models.auth-identity/update-auth-identities! [{:id          (:id auth-identity)
                                                           :credentials (assoc (:credentials auth-identity)
                                                                               :email_otp {:hash (u.password/hash-bcrypt code)
-                                                                                          :exp  (+ (quot (System/currentTimeMillis) 1000)
+                                                                                          :exp  (+ (quot (u/now-epoch-ms) 1000)
                                                                                                    (* 10 60))})}])
           code)))))
