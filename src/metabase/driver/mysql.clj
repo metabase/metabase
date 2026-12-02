@@ -523,8 +523,11 @@
       (case (u/lower-case-en field-type)
         "timestamp" [:convert
                      [:regexp_replace
-                      [:regexp_replace json-extract+jsonpath "^(.{16})([+-]|Z|$)" "$1:00$2"]
-                      "Z$"
+                      [:regexp_replace
+                       [:regexp_replace json-extract+jsonpath "^(.{16})([+-]|Z|$)" "$1:00$2"]
+                       "([+-][0-9]{2}:[0-9]{2}):00$"
+                       "$1"]
+                      "(Z|-00:00)$"
                       "+00:00"]
                      [:raw "DATETIME(6)"]]
 
