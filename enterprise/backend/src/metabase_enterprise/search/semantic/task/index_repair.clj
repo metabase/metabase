@@ -38,7 +38,8 @@
 (task/defjob SemanticIndexRepair
   "Runs repair-index! to maintain semantic search consistency"
   {:saved-class "metabase_enterprise.semantic_search.task.index_repair.SemanticIndexRepair"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (when (semantic.u/semantic-search-active?)
     (log/with-context {:quartz-job-type 'SemanticIndexRepair}

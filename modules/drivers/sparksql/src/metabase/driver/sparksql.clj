@@ -98,12 +98,11 @@
     (fixed-hive-connection/fixed-hive-connection url properties)))
 
 (defn- connection-url
-  [{:keys [host port db jdbc-flags dbname]
-    :or   {host "localhost", port 10000, db "", jdbc-flags ""}}]
-  (let [port (cond-> port
-               (string? port) Integer/parseInt)
-        db   (or dbname db)]
-    (format "jdbc:hive2://%s:%s/%s%s" host port db jdbc-flags)))
+  [{:keys [host port db jdbc-flags dbname]}]
+  (let [port (or port 10000)
+        port (cond-> port
+               (string? port) Integer/parseInt)]
+    (format "jdbc:hive2://%s:%s/%s%s" (or host "localhost") port (or dbname db "") (or jdbc-flags ""))))
 
 (defmethod sql-jdbc.conn/connection-details->spec :sparksql
   [_driver opts]
@@ -149,6 +148,12 @@
                       (complement #(str/starts-with? % "#")))
           [col_name data_type]))
 
+(defn- describe-table-section-header?
+  "Whether a describe row is a typeless `#` row, such as `# Partition Information`, that starts a section after the columns."
+  [{:keys [col_name data_type]}]
+  (and (some-> col_name (str/starts-with? "#"))
+       (str/blank? data_type)))
+
 ;; workaround for SPARK-9686 Spark Thrift server doesn't return correct JDBC metadata
 (defmethod driver/describe-table :sparksql
   [driver database {table-name :name, schema :schema}]
@@ -166,7 +171,7 @@
                                                                        (dash-to-underscore schema)
                                                                        (dash-to-underscore table-name)))])]
         (set
-         (for [[idx {col-name :col_name, data-type :data_type, :as result}] (m/indexed results)
+         (for [[idx {col-name :col_name, data-type :data_type, :as result}] (m/indexed (take-while (complement describe-table-section-header?) results))
                :when (valid-describe-table-row? result)]
            {:name              col-name
             :database-type     data-type

@@ -19,6 +19,7 @@
    [metabase.sync.schedules :as sync.schedules]
    [metabase.task.core :as task]
    [metabase.util.cron :as u.cron]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -32,12 +33,19 @@
 (methodical/defmethod t2/table-name :model/ModelIndexValue [_model] :model_index_value)
 
 (derive :model/ModelIndex :metabase/model)
+(derive :model/ModelIndex :hook/worktree-id)
 (derive :model/ModelIndexValue :metabase/model)
+(derive :model/ModelIndexValue :hook/worktree-id)
 
 (derive :model/ModelIndex :hook/created-at-timestamped?)
 ;; TODO disabled due to issues having an update hook causes, seemingly due to a toucan2 bug
 #_(derive :model/ModelIndex :search/indexed)
 (derive :model/ModelIndex :search/indexed-deletes)
+
+(t2/define-before-insert :model/ModelIndex
+  [model-index]
+  (app-db/check-default-worktree (tru "Model indexes can only be created in the default worktree."))
+  model-index)
 
 (t2/deftransforms :model/ModelIndex
   ;; TODO (Cam 10/1/25) -- update these to normalize to MBQL 5 Field refs (or stop storing field refs like this in the

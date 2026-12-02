@@ -2,6 +2,7 @@
   (:require
    [clj-http.fake :as http-fake]
    [clojure.set :as s]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.channel.impl.slack :as channel.impl.slack]
@@ -156,6 +157,16 @@
           (mt/with-temporary-setting-values [slack-app-token "test-token"]
             (is (= expected-result
                    (slack/users-list)))))))))
+
+(deftest users-list-drops-deleted-users-and-bots-test
+  (http-fake/with-fake-routes {users-endpoint (constantly
+                                               (mock-200-response
+                                                {:ok      true
+                                                 :members [{:id "U1" :name "active"}
+                                                           {:id "U2" :name "gone" :deleted true}
+                                                           {:id "U3" :name "robot" :is_bot true}]}))}
+    (mt/with-temporary-setting-values [slack-app-token "test-token"]
+      (is (= ["active"] (map :name (slack/users-list)))))))
 
 (deftest upload-file!-test
   (testing "upload-file!"
@@ -392,3 +403,28 @@
 
       ""            "public_channel"
       "groups:read" "public_channel,private_channel")))
+
+(deftest refresh-channels-and-usernames!-users-read-scope-test
+  (doseq [[scopes expected-types] [["channels:read,groups:read,chat:write" #{"channel"}]
+                                   ["channels:read,groups:read,chat:write,users:read" #{"channel" "user"}]]]
+    (testing (str "with scopes " scopes)
+      (mt/with-temporary-setting-values [slack-app-token "test"]
+        (http-fake/with-fake-routes
+          {auth-endpoint
+           (constantly
+            {:status  200
+             :body    (json/encode {:ok true})
+             :headers {"x-oauth-scopes" scopes}})
+           conversations-endpoint
+           (comp mock-200-response mock-conversations-response-body)
+           users-endpoint
+           (if (str/includes? scopes "users:read")
+             (comp mock-200-response mock-users-response-body)
+             (constantly (mock-200-response {:ok false, :error "missing_scope", :needed "users:read"})))}
+          (slack/clear-channel-cache!)
+          (mt/with-log-messages-for-level [messages [metabase.channel.slack :info]]
+            (slack/refresh-channels-and-usernames!)
+            (is (= (not (contains? expected-types "user"))
+                   (boolean (some #(str/includes? (:message %) "lacks the users:read scope") (messages))))))
+          (is (= expected-types
+                 (into #{} (map :type) (:channels (channel.settings/slack-cached-channels-and-usernames))))))))))

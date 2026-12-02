@@ -208,10 +208,6 @@ class Question {
     });
   }
 
-  setArchived(archived: boolean) {
-    return this.setCard({ ...this.card(), archived });
-  }
-
   // locking the display prevents auto-selection
   lockDisplay(): Question {
     return this.setDisplayIsLocked(true);
@@ -260,13 +256,17 @@ class Question {
     return this;
   }
 
-  setDefaultDisplay(): Question {
+  setDefaultDisplay(stageIndex = -1): Question {
     if (this.displayIsLocked()) {
       return this;
     }
 
     const query = this.query();
-    const { display, settings = {} } = Lib.defaultDisplay(query);
+    const { display, settings = {} } = Lib.defaultDisplay(
+      query,
+      undefined,
+      stageIndex,
+    );
 
     return this.setDisplay(display).updateSettings(settings);
   }

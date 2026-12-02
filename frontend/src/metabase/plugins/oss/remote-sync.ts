@@ -1,8 +1,12 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
 import type { State } from "metabase/redux/store";
-import type { CollectionId, TransformId } from "metabase-types/api";
+import type {
+  CollectionId,
+  RemoteSyncWorktree,
+  TransformId,
+} from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
@@ -14,6 +18,11 @@ export type RemoteSyncSettingsModalProps = {
 export type RemoteSyncSetupMenuItemProps = {
   isNavbarOpened: boolean;
   onClick: () => void;
+};
+
+export type RemoteSyncWorktreesNavItemProps = {
+  isNavbarOpened: boolean;
+  isSelected: boolean;
 };
 
 export type RemoteSyncChangesArea =
@@ -39,10 +48,13 @@ type PluginRemoteSync = {
   SettingsPage: ComponentType;
   SettingsModal: ComponentType<RemoteSyncSettingsModalProps>;
   SetupMenuItem: ComponentType<RemoteSyncSetupMenuItemProps>;
+  WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
+  getDataStudioRoutes: () => ReactNode;
   AppBarControls: ComponentType;
   ChangesBadge: ComponentType<RemoteSyncChangesBadgeProps>;
   getIsRemoteSyncReadOnly: (state: State) => boolean;
   getIsRemoteSyncVisible: (state: State) => boolean;
+  getCurrentWorktree: (state: State) => RemoteSyncWorktree | null;
 };
 
 const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
@@ -51,10 +63,13 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   SettingsPage: PluginPlaceholder,
   SettingsModal: PluginPlaceholder,
   SetupMenuItem: PluginPlaceholder,
+  WorktreesNavItem: PluginPlaceholder,
+  getDataStudioRoutes: () => null,
   AppBarControls: PluginPlaceholder,
   ChangesBadge: PluginPlaceholder,
   getIsRemoteSyncReadOnly: () => false,
   getIsRemoteSyncVisible: () => false,
+  getCurrentWorktree: () => null,
 });
 
 export const PLUGIN_REMOTE_SYNC = definePluginSlot(getDefaultPluginRemoteSync);
