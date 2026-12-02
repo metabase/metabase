@@ -647,11 +647,11 @@
                              :display_name "DIMENSION"}],
                            :columnValuesMapping
                            {:COLUMN_1
-                            [{:sourceId "card:abc", :originalName "count", :name "COLUMN_1"}
-                             {:sourceId "card:def", :originalName "count", :name "COLUMN_2"}
-                             {:sourceId "card:ghi", :originalName "count", :name "COLUMN_3"}],
+                            [{:sourceId "card:192", :originalName "count", :name "COLUMN_1"}
+                             {:sourceId "card:191", :originalName "count", :name "COLUMN_2"}
+                             {:sourceId "card:190", :originalName "count", :name "COLUMN_3"}],
                             :DIMENSION
-                            ["$_card:abc_name" "$_card:def_name" "$_card:ghi_name"]},
+                            ["$_card:192_name" "$_card:191_name" "$_card:190_name"]},
                            :settings
                            {:card.title "My new visualization",
                             :funnel.metric "COLUMN_1",
