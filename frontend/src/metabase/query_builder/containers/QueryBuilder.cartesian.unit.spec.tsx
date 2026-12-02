@@ -28,7 +28,6 @@ import type {
   TestStageWithSourceSpec,
   UnsavedCard,
 } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
 import {
   createMockColumn,
   createMockDataset,
@@ -44,6 +43,7 @@ import {
   createProductsCategoryDatasetColumn,
   createProductsRatingDatasetColumn,
 } from "metabase-types/api/mocks/presets";
+import { isObject } from "metabase-types/guards";
 
 import { setup, waitForQueryToStart } from "./test-utils";
 
@@ -316,9 +316,23 @@ describe("QueryBuilder > cartesian charts", () => {
       [
         PRODUCT_RATING_COLUMN,
         PRODUCT_CATEGORY_COLUMN,
-        createAggregationColumn({ name: "count", displayName: "Count", index: 0 }),
-        createAggregationColumn({ name: "sum", displayName: "Sum of Total", index: 1, baseType: "type/Float" }),
-        createAggregationColumn({ name: "avg", displayName: "Average of Quantity", index: 2, baseType: "type/Float" }),
+        createAggregationColumn({
+          name: "count",
+          displayName: "Count",
+          index: 0,
+        }),
+        createAggregationColumn({
+          name: "sum",
+          displayName: "Sum of Total",
+          index: 1,
+          baseType: "type/Float",
+        }),
+        createAggregationColumn({
+          name: "avg",
+          displayName: "Average of Quantity",
+          index: 2,
+          baseType: "type/Float",
+        }),
       ],
       RATINGS.flatMap((rating, ratingIndex) =>
         CATEGORIES.map((category) => [
@@ -441,7 +455,11 @@ describe("QueryBuilder > cartesian charts", () => {
       [
         CREATED_AT_YEAR_COLUMN,
         PRODUCT_CATEGORY_COLUMN,
-        createAggregationColumn({ name: "count", displayName: "Count", index: 0 }),
+        createAggregationColumn({
+          name: "count",
+          displayName: "Count",
+          index: 0,
+        }),
       ],
       YEARS.flatMap((year, yearIndex) =>
         CATEGORIES.map((category) => [
@@ -548,8 +566,17 @@ describe("QueryBuilder > cartesian charts", () => {
           createDataset(
             [
               CREATED_AT_MONTH_COLUMN,
-              createAggregationColumn({ name: "sum", displayName: "Sum of Quantity", index: 0 }),
-              createAggregationColumn({ name: "sum_2", displayName: "Sum of Total", index: 1, baseType: "type/Float" }),
+              createAggregationColumn({
+                name: "sum",
+                displayName: "Sum of Quantity",
+                index: 0,
+              }),
+              createAggregationColumn({
+                name: "sum_2",
+                displayName: "Sum of Total",
+                index: 1,
+                baseType: "type/Float",
+              }),
             ],
             [
               ["2025-04-01T00:00:00Z", 27, 52.76],

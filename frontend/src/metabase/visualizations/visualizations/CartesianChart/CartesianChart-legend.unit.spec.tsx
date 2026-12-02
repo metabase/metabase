@@ -36,7 +36,11 @@ type Category = keyof typeof CATEGORY_COLORS;
 const CATEGORIES: Category[] = ["Doohickey", "Gadget", "Gizmo", "Widget"];
 
 const CREATED_AT_YEAR = createDateColumn("CREATED_AT", "year");
-const COUNT = createMetricColumn({ name: "count", displayName: "Count", baseType: "type/BigInteger" });
+const COUNT = createMetricColumn({
+  name: "count",
+  displayName: "Count",
+  baseType: "type/BigInteger",
+});
 
 function createCategoryColumn(name: string, displayName: string) {
   return createMockColumn({
@@ -142,11 +146,18 @@ const COUNT_BY_YEAR_AND_STATE = createSeries({
   },
 });
 
-const SUM_OF_TOTAL = createMetricColumn({ name: "sum", displayName: "Sum of Total" });
+const SUM_OF_TOTAL = createMetricColumn({
+  name: "sum",
+  displayName: "Sum of Total",
+});
 // The sum of a column keeps its semantic type, and two metrics with
 // different semantic types go on two y-axes
 const SUM_OF_QUANTITY = {
-  ...createMetricColumn({ name: "sum_2", displayName: "Sum of Quantity", baseType: "type/BigInteger" }),
+  ...createMetricColumn({
+    name: "sum_2",
+    displayName: "Sum of Quantity",
+    baseType: "type/BigInteger",
+  }),
   semantic_type: "type/Quantity",
 };
 const TOTALS = [42156.87, 205256.02, 351986.79, 403839.27, 507382.06];
@@ -172,7 +183,10 @@ const SUMS_BY_YEAR_ON_SPLIT_AXES = createSeries({
   cols: [CREATED_AT_YEAR, SUM_OF_TOTAL, SUM_OF_QUANTITY],
   rows: YEARS.map((year, index) => [year, TOTALS[index], QUANTITIES[index]]),
   settings: { "graph.show_trendline": true },
-  insights: [insight(SUM_OF_TOTAL, TOTALS), insight(SUM_OF_QUANTITY, QUANTITIES)],
+  insights: [
+    insight(SUM_OF_TOTAL, TOTALS),
+    insight(SUM_OF_QUANTITY, QUANTITIES),
+  ],
 });
 
 // Doohickey has at most 42 distinct products, the others up to 54
@@ -189,7 +203,11 @@ const COUNT_AND_PRODUCTS_BY_CATEGORY = createSeries({
     CREATED_AT_YEAR,
     CATEGORY,
     COUNT,
-    createMetricColumn({ name: "count_2", displayName: "Distinct values of Product → ID", baseType: "type/BigInteger" }),
+    createMetricColumn({
+      name: "count_2",
+      displayName: "Distinct values of Product → ID",
+      baseType: "type/BigInteger",
+    }),
   ],
   rows: YEARS.flatMap((year, yearIndex) =>
     CATEGORIES.map((category) => [

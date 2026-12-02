@@ -29,7 +29,11 @@ const COUNT_BY_STATE = createSeries({
       semantic_type: "type/State",
       source: "breakout",
     }),
-    createMetricColumn({ name: "count", displayName: "Count", baseType: "type/BigInteger" }),
+    createMetricColumn({
+      name: "count",
+      displayName: "Count",
+      baseType: "type/BigInteger",
+    }),
   ],
   rows: [["TX", 1342], ["MT", 872], ["MN", 788], ...OTHER_STATES],
   settings: {

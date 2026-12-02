@@ -213,43 +213,58 @@ union all select 2, 20, 'short value'`,
   });
 });
 
+const COUNT_BY_YEAR_AND_CATEGORY: StructuredQuestionDetails = {
+  name: "single aggregation series",
+  display: "bar",
+  query: {
+    "source-table": ORDERS_ID,
+    aggregation: [["count"]],
+    breakout: [
+      [
+        "field",
+        ORDERS.CREATED_AT,
+        { "temporal-unit": "year", "base-type": "type/DateTime" },
+      ],
+      [
+        "field",
+        PRODUCTS.CATEGORY,
+        { "source-field": ORDERS.PRODUCT_ID, "base-type": "type/Text" },
+      ],
+    ],
+  },
+};
+
+function visitPublicDashboardWithQuestion(question: StructuredQuestionDetails) {
+  H.createDashboardWithQuestions({
+    questions: [question],
+    cards: [{ col: 0, row: 0, size_x: 24, size_y: 6 }],
+  }).then(({ dashboard }) => {
+    H.visitPublicDashboard(dashboard.id);
+  });
+}
+
 describe("scenarios > visualizations > legend", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
   });
 
+  it("should show compact y-axis ticks on a public dashboard by default", () => {
+    visitPublicDashboardWithQuestion(COUNT_BY_YEAR_AND_CATEGORY);
+
+    H.echartsContainer().within(() => {
+      cy.findByText("1.8k").should("be.visible");
+      cy.findByText("0").should("be.visible");
+    });
+  });
+
   it("should toggle series visibility on a public dashboard, and keep full Y-axis formatting and custom ticks", () => {
-    H.createDashboardWithQuestions({
-      questions: [
-        {
-          name: "single aggregation series",
-          display: "bar",
-          query: {
-            "source-table": ORDERS_ID,
-            aggregation: [["count"]],
-            breakout: [
-              [
-                "field",
-                ORDERS.CREATED_AT,
-                { "temporal-unit": "year", "base-type": "type/DateTime" },
-              ],
-              [
-                "field",
-                PRODUCTS.CATEGORY,
-                { "source-field": ORDERS.PRODUCT_ID, "base-type": "type/Text" },
-              ],
-            ],
-          },
-          visualization_settings: {
-            "graph.label_value_formatting": "full",
-            "graph.y_axis.split_number": 5,
-          },
-        },
-      ],
-      cards: [{ col: 0, row: 0, size_x: 24, size_y: 6 }],
-    }).then(({ dashboard }) => {
-      H.visitPublicDashboard(dashboard.id);
+    visitPublicDashboardWithQuestion({
+      ...COUNT_BY_YEAR_AND_CATEGORY,
+      visualization_settings: {
+        "graph.label_value_formatting": "full",
+        "graph.y_axis.split_number": 5,
+      },
     });
 
     H.chartPathWithFillColor(CATEGORY_COLOR.DOOHICKEY).should("have.length", 5);
@@ -289,7 +304,7 @@ function showTooltipForCircleInSeries(seriesColor: string, index = 0) {
 function showTooltipForBarInSeries(seriesColor: string, index = 0) {
   H.echartsTriggerBlur();
   // eslint-disable-next-line metabase/no-unsafe-element-filtering
-  H.chartPathWithFillColor(seriesColor).eq(index).trigger("mousemove");
+  H.chartPathWithFillColor(seriesColor).eq(index).realHover();
 }
 
 function updateColumnTitle(originalText: string, updatedText: string) {

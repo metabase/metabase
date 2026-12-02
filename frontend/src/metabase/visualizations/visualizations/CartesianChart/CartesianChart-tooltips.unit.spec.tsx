@@ -36,8 +36,14 @@ const CREATED_AT_YEAR = createDateColumn("CREATED_AT", "year");
 const CREATED_AT_MONTH = createDateColumn("CREATED_AT", "month");
 const CREATED_AT_WEEK = createDateColumn("CREATED_AT", "week");
 const CREATED_AT_DAY = createDateColumn("CREATED_AT", "day");
-const SUM_OF_TOTAL = createMetricColumn({ name: "sum", displayName: "Sum of Total" });
-const AVG_OF_TOTAL = createMetricColumn({ name: "avg", displayName: "Average of Total" });
+const SUM_OF_TOTAL = createMetricColumn({
+  name: "sum",
+  displayName: "Sum of Total",
+});
+const AVG_OF_TOTAL = createMetricColumn({
+  name: "avg",
+  displayName: "Average of Total",
+});
 
 // The backend runs in US/Pacific in e2e tests, so dates carry its offset
 const YEARS = [
@@ -74,7 +80,11 @@ const AVG_OF_TOTAL_CUM_SUM_QUANTITY_BY_YEAR = createSeries({
   cols: [
     CREATED_AT_YEAR,
     AVG_OF_TOTAL,
-    createMetricColumn({ name: "sum", displayName: "Cumulative sum of Quantity", baseType: "type/BigInteger" }),
+    createMetricColumn({
+      name: "sum",
+      displayName: "Cumulative sum of Quantity",
+      baseType: "type/BigInteger",
+    }),
   ],
   rows: [
     [YEARS[0], 56.6649, 3236],
