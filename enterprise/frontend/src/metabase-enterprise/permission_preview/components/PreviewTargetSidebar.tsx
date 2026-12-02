@@ -14,7 +14,7 @@ import { Box, Flex, Icon, Input, Text, TextInput } from "metabase/ui";
 import { useListTenantsQuery } from "metabase-enterprise/api";
 import type { User, UserId } from "metabase-types/api";
 
-import S from "./PreviewSidebar.module.css";
+import S from "./PreviewTargetSidebar.module.css";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const USER_LIMIT = 100;
@@ -26,15 +26,15 @@ interface RowData {
 
 type RowItem = ITreeNodeItem<RowData>;
 
-interface PreviewSidebarProps {
+interface PreviewTargetSidebarProps {
   selectedUserId: UserId | undefined;
   onSelect: (user: User) => void;
 }
 
-export function PreviewSidebar({
+export function PreviewTargetSidebar({
   selectedUserId,
   onSelect,
-}: PreviewSidebarProps) {
+}: PreviewTargetSidebarProps) {
   const [search, setSearch] = useState("");
 
   return (
@@ -119,14 +119,16 @@ function UserList({ search, selectedUserId, onSelect }: UserListProps) {
 
   const internalUsers = users
     .filter((user) => !user.tenant_id)
-    .sort((a, b) => a.common_name.localeCompare(b.common_name));
+    .sort((first, second) =>
+      first.common_name.localeCompare(second.common_name),
+    );
   const tenantUsers = users
     .filter((user) => user.tenant_id)
     .sort(
-      (a, b) =>
-        getTenantName(a, tenantNames).localeCompare(
-          getTenantName(b, tenantNames),
-        ) || a.common_name.localeCompare(b.common_name),
+      (first, second) =>
+        getTenantName(first, tenantNames).localeCompare(
+          getTenantName(second, tenantNames),
+        ) || first.common_name.localeCompare(second.common_name),
     );
 
   return (
@@ -231,7 +233,12 @@ const UserTreeNode = forwardRef<HTMLLIElement, TreeNodeProps<RowData>>(
           <Icon name="person" />
         </Node.IconContainer>
         <Node.NameContainer miw={0} data-testid="tree-item-name">
-          <Text className={S.name} fw="bold" lh="normal" truncate>
+          <Text
+            c={isSelected ? "inherit" : "text-primary"}
+            fw="bold"
+            lh="normal"
+            truncate
+          >
             {item.name}
           </Text>
           <Text fz="sm" fw="normal" lh="normal" c="inherit" truncate>
