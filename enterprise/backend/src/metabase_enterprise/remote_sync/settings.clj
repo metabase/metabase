@@ -112,16 +112,13 @@
   :default 60)
 
 (defn writable?
-  "Whether the current request can change synced content and push it: in a worktree always, in the main app only on a
-  read-write instance."
+  "Whether this is a read-write instance, which can change synced content, push it and work in worktrees."
   []
-  (or (mdb/non-default-worktree?)
-      (= :read-write (remote-sync-type))))
+  (= :read-write (remote-sync-type)))
 
 (defenterprise read-only?
-  "Whether remote sync is on and keeps the rows it syncs read-only for the current request, which it never does in a
-  worktree. Without the `:remote-sync` feature it is false: synced content can be edited, and the next force pull once
-  the feature returns overwrites those edits."
+  "Whether remote sync is on and keeps the rows it syncs read-only. Without the `:remote-sync` feature it is false:
+  synced content can be edited, and the next force pull once the feature returns overwrites those edits."
   :feature :remote-sync
   []
   (boolean (and (remote-sync-enabled) (not (writable?)))))
@@ -174,11 +171,22 @@
 (def ^:private setting-keys
   [:remote-sync-url :remote-sync-token :remote-sync-type :remote-sync-branch :remote-sync-auto-import])
 
+(defn- check-no-worktrees-for-read-only
+  "Throws a 400 when `settings` switch a read-write instance to read-only while it has worktrees, which only a
+  read-write instance can work in."
+  [settings]
+  (when (and (= :read-only (:remote-sync-type settings))
+             (writable?)
+             (seq (remote-sync.db/worktrees)))
+    (throw (ex-info (tru "Delete the worktrees before switching to read-only.") {:status-code 400}))))
+
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, checking the repository first when they
-  change it, turning remote sync off for a blank URL and syncing the default branch when they name none."
+  change it, refusing a switch to read-only while there are worktrees, turning remote sync off for a blank URL and
+  syncing the default branch when they name none."
   [settings]
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
+    (check-no-worktrees-for-read-only settings)
     (if (and (contains? settings :remote-sync-url) (str/blank? (:remote-sync-url settings)))
       (do (run! #(setting/set! % nil) [:remote-sync-url :remote-sync-token :remote-sync-branch])
           (collections/clear-remote-synced-collection!))

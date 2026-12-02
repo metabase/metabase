@@ -4,6 +4,7 @@
   (:require
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.models.interface :as mi]
@@ -83,10 +84,11 @@
 ;;; ------------------------------------------------------ Reads -------------------------------------------------------
 
 (defenterprise worktrees-enabled?
-  "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature."
+  "Whether a request can work in a worktree other than the default one, which it can on a read-write instance with the
+  `:remote-sync` feature."
   :feature :remote-sync
   []
-  true)
+  (remote-sync.settings/writable?))
 
 (defenterprise non-default-worktrees
   "Every worktree but the default one."

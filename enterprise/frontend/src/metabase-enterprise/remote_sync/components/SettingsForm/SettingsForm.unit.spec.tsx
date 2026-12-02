@@ -19,6 +19,7 @@ import type {
   RemoteSyncTaskId,
   RemoteSyncType,
   RemoteSyncUnsyncedDependenciesErrorData,
+  RemoteSyncWorktree,
 } from "metabase-types/api";
 import {
   createMockCollection,
@@ -27,6 +28,7 @@ import {
   createMockRemoteSyncDashboardData,
   createMockRemoteSyncItem,
   createMockRemoteSyncUnsyncedDependenciesErrorData,
+  createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
   createMockUpdateRemoteSyncSettingsResponse,
@@ -98,6 +100,7 @@ type SetupOpts = {
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
+  worktrees?: RemoteSyncWorktree[];
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -116,6 +119,7 @@ function setup({
   tenantCollections,
   settingsTaskId,
   settingsError,
+  worktrees = [],
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
@@ -151,7 +155,7 @@ function setup({
       collectionItems: collections,
     });
   }
-  setupRemoteSyncEndpoints();
+  setupRemoteSyncEndpoints({ worktrees });
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
   } else {
@@ -321,6 +325,21 @@ describe("SettingsForm", () => {
       "remote-sync-type": "read-only",
       collections: null,
     });
+  });
+
+  it("blocks publishing from git while worktrees exist", async () => {
+    setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      worktrees: [createMockRemoteSyncWorktree()],
+    });
+
+    expect(
+      await screen.findByText(/Delete the worktrees first/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /Publish from Git/ }),
+    ).toBeDisabled();
   });
 
   it("explains how often read-only instances pull changes", async () => {

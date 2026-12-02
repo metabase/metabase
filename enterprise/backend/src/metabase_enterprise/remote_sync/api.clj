@@ -44,10 +44,16 @@
                        :response/keys   #{:branch_mismatch :current_branch}})))))
 
 (defn- check-writable
-  "Throws a 400 unless the current request can push: in a worktree, or in the main app of a read-write instance."
+  "Throws a 400 unless this is a read-write instance, which can push."
   []
   (api/check-400 (remote-sync.settings/writable?)
-                 (tru "You can only push from a read-write instance or a worktree.")))
+                 (tru "You can only push from a read-write instance.")))
+
+(defn- check-worktrees-enabled
+  "Throws a 400 unless this is a read-write instance, which can work in worktrees."
+  []
+  (api/check-400 (remote-sync.settings/writable?)
+                 (tru "Worktrees are only available on a read-write instance.")))
 
 (defn- started
   "`task`, throwing a 400 when it is nil because another task is running."
@@ -373,6 +379,7 @@
   (let [worktree {:branch branch :creator_id api/*current-user-id*}]
     (api/create-check :model/RemoteSyncWorktree worktree)
     (check-configured)
+    (check-worktrees-enabled)
     (let [repo (remote-sync.settings/repository)]
       (protocol/fetch! repo)
       (api/check-400 (protocol/version repo branch) (tru "The branch {0} doesn''t exist in the repository." branch))
@@ -398,6 +405,7 @@
                              [:worktree_id [:maybe ms/PositiveInt]]]]
   (api/check-superuser)
   (when worktree_id
+    (check-worktrees-enabled)
     (api/check-404 (remote-sync.db/worktree-by-id worktree_id))
     (api/check-400 (not= mdb/default-worktree-id worktree_id)
                    (tru "The main app is not a worktree to check out.")))
