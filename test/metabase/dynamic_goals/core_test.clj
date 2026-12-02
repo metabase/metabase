@@ -665,7 +665,24 @@
     (let [chart    {:id 1 :display :gauge :visualization_settings {}}
           dashcard {:card_id 1 :visualization_settings {:gauge.segments [{:max (goal-ref 9)}]}}]
       (is (= [{:type "card" :id 9 :columns ["count"]}] (dynamic-goals/chart-goal-sources chart dashcard)))
-      (is (= [] (dynamic-goals/chart-goal-sources (assoc chart :id 2) dashcard))))))
+      (is (= [] (dynamic-goals/chart-goal-sources (assoc chart :id 2) dashcard)))))
+  (testing "a goal the dashcard overrides runs only the dashcard's source"
+    (doseq [[display setting goal] [[:line     :graph.goal_value identity]
+                                    [:progress :progress.goal    identity]
+                                    [:gauge    :gauge.segments   (fn [v] [{:min 0 :max v}])]
+                                    [:scalar   :scalar.segments  (fn [v] [{:min v :max 100}])]]]
+      (testing setting
+        (let [card       {:id                     1
+                          :display                display
+                          :visualization_settings {:graph.show_goal true setting (goal (goal-ref 8))}}
+              sources-on (fn [dash-viz]
+                           (dynamic-goals/chart-goal-sources card {:card_id 1 :visualization_settings dash-viz}))]
+          (is (= [{:type "card" :id 9 :columns ["count"]}] (sources-on {setting (goal (goal-ref 9))})))
+          (testing "and the card's when the dashcard doesn't override it"
+            (is (= [{:type "card" :id 8 :columns ["count"]}] (sources-on {}))))
+          (testing "and none when the dashcard overrides it with nil or a number"
+            (is (= [] (sources-on {setting nil})))
+            (is (= [] (sources-on {setting (goal 50)})))))))))
 
 (deftest chart-goal-values-test
   (testing "a saved chart's goals run from its viz settings, its dashcard's included"
