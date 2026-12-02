@@ -1,6 +1,7 @@
 import type { PrototypeDefinition } from "../types";
 
 import { BaselinePrototype } from "./baseline/BaselinePrototype";
+import { BlankPrototype } from "./blank/BlankPrototype";
 import { DimensionMappingPrototype } from "./dimension_mapping/DimensionMappingPrototype";
 import { ImprovedDimensionsPrototype } from "./dimensions/ImprovedDimensionsPrototype";
 import {
@@ -155,7 +156,6 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
     group: "Iteration 2",
     Component: DimensionsSidePanelPrototype,
   },
-  // Last, so /prototypes opens it.
   {
     id: "metric-editor-v2",
     name: "Filters by dimension",
@@ -163,5 +163,13 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
       "Filters follow dimensions. A pill is filtered by its own dimensions, the whole metric by the ones every pill has, mapped in the Dimensions tab. A metric that is math over measures can be a pill. Try the last three examples.",
     group: "Iteration 2",
     Component: MetricEditorPrototypeV2,
+  },
+  // Last, so /prototypes opens it.
+  {
+    id: "iteration-3-blank",
+    name: "Blank",
+    description: "Empty for now.",
+    group: "Iteration 3",
+    Component: BlankPrototype,
   },
 ];
