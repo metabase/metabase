@@ -7,6 +7,7 @@
    [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -111,8 +112,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,
-  and unrestricted view-data permission on every table of the action's database, with no row and column security
-  there. A run on a database with actions turned off is refused.
+  and unrestricted view-data permission on every table of the action's database, with no row and column security or
+  connection impersonation there. A run on a database with actions turned off is refused.
   The action's SQL runs as written on the database's default connection, with temp tables in place of the tables it
   names, in a transaction that rolls back. A rollback does not undo every change that SQL can make: where the default
   connection's login can write to the database's own tables, a run can change real data. A persisted model that the
@@ -125,12 +126,14 @@
 
   Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
   `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is
-  impersonated; a missing test (404), missing permission (403) or missing feature (402) carries none."
+  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (let [action-test (api/read-check :model/ActionTest id)]
+  (let [action-test (api/read-check :model/ActionTest id)
+        action      (data-testing.db/action (:action_id action-test))]
+    (refusing #(data-testing.subject/check-not-impersonated (:database_id action)))
     (api/check-403 (mi/can-query? (t2/hydrate action-test :can_query)))
-    (refusing #(data-testing.runner/run-test! :action (data-testing.db/action (:action_id action-test)) action-test))))
+    (refusing #(data-testing.runner/run-test! :action action action-test))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/action-test` routes."
