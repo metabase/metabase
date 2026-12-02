@@ -62,6 +62,7 @@
    [metabase.auth-identity.session :as auth-session]
    [metabase.channel.email.messages :as messages]
    [metabase.events.core :as events]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.notification.core :as notification]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.request.schema :as request.schema]
@@ -176,7 +177,7 @@
 (mu/defn password-reset-required? :- :boolean
   "Whether an admin has forced `user-id` to set a new password (see
   [[metabase.auth-identity.models.auth-identity/force-password-reset!]]) and they have not yet."
-  [user-id :- ms/PositiveInt]
+  [user-id :- ::lib.schema.id/user]
   (password-auth-identity-reset-required? (auth-identity.db/auth-identity user-id "password")))
 
 (methodical/defmethod authenticate :after ::provider

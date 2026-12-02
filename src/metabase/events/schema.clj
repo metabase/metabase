@@ -1,5 +1,6 @@
 (ns metabase.events.schema
   (:require
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -63,7 +64,7 @@
 (mr/def :event/password-reset-forced
   ;; the admin who forced the reset, and the user it locked out
   [:map {:closed true}
-   [:user-id pos-int?]
+   [:user-id ::lib.schema.id/user]
    [:object  [:fn #(t2/instance-of? :model/User %)]]])
 
 (mr/def :event/user-invited

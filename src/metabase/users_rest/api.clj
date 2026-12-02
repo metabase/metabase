@@ -13,6 +13,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
@@ -742,7 +743,7 @@
   `send-email?`, also email each one who signs in with a password a link to set one, on a background thread after
   their lockout."
   [users       :- [:sequential [:map {:closed true}
-                                [:id         ms/PositiveInt]
+                                [:id         ::lib.schema.id/user]
                                 [:email      :string]
                                 [:sso_source [:maybe :keyword]]]]
    send-email? :- :boolean]
@@ -789,7 +790,7 @@
   [_route-params
    _query-params
    {:keys [user_ids all include_self send_email]} :- [:map {:closed true}
-                                                      [:user_ids     {:optional true} [:maybe [:sequential {:min 1} ms/PositiveInt]]]
+                                                      [:user_ids     {:optional true} [:maybe [:sequential {:min 1} ::lib.schema.id/user]]]
                                                       [:all          {:optional true} [:maybe :boolean]]
                                                       [:include_self {:optional true} [:maybe :boolean]]
                                                       [:send_email   {:optional true} [:maybe :boolean]]]]

@@ -201,8 +201,8 @@
 
   Returns whether the user had a password to expire. A user who signs in only through SSO has none: their sessions
   still end, but signing in again is up to their identity provider."
-  [user-id  :- ms/PositiveInt
-   ended-by :- [:maybe ms/PositiveInt]]
+  [user-id  :- ::lib.schema.id/user
+   ended-by :- [:maybe ::lib.schema.id/user]]
   ;; atomic for the same reason as `set-password!`: a lockout that ends the sessions but leaves the password working,
   ;; or the reverse, is not a lockout
   (t2/with-transaction [_]
