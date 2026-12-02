@@ -2,6 +2,9 @@ name: Prepare back-end environment
 description: |
   Prepare the backend. Installs jdk, Clojure, and fetches the cache for m2.
 inputs:
+  restore-app-db-snapshots:
+    description: Restore pinned app DB snapshots for backend tests
+    default: "false"
   java-version:
     required: true
     default: "25"
@@ -70,3 +73,11 @@ runs:
         path: ${{ steps.cache-spec.outputs.m2-path }}
         key: ${{ steps.cache-spec.outputs.m2-key }}
         restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
+
+    - name: Restore app DB snapshots
+      if: inputs.restore-app-db-snapshots == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: ~/.cache/metabase/app-db-snapshots
+        key: app-db-snapshots-${{ hashFiles('test_resources/app_db_snapshots/SHA256SUMS') }}
+        restore-keys: app-db-snapshots-

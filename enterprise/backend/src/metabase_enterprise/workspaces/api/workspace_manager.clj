@@ -8,7 +8,7 @@
    [medley.core :as m]
    [metabase-enterprise.workspaces.config :as ws.config]
    [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase.api-scope.workspace-manager :as api-scope.workspace-manager]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -158,18 +158,20 @@
    params :- UpdateWorkspaceParams]
   (api/write-check :model/Workspace id)
   (when (:name params)
-    (ws.db/update-workspace-name! id (:name params)))
+    (workspace/update-workspace! id {:name (:name params)}))
   (present-workspace (api/check-404 (ws/get-workspace id))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete a Workspace: tear down each database's warehouse isolation (blocking),
-  then delete the workspace. 409 (error code `workspace_busy`, nothing changed)
-  while a create or deprovision is running on any of its databases, meaning a row
-  is `:provisioning` or `:deprovisioning` and any row of the workspace was last
+  then delete the workspace. 409 (error code `workspace_busy`) while a create or
+  deprovision is running on any of its databases, meaning a row is
+  `:provisioning` or `:deprovisioning` and any row of the workspace was last
   updated within the last 15 minutes. Once every row is older, such a row is
   treated as left by a crashed instance and is torn down. A DELETE sets every
   database `deprovisioning` before its first warehouse call, so a second DELETE
-  and the config download answer 409 while it runs. A `never_started` row is
+  and the config download answer 409 while it runs. A DELETE that answers 409
+  changes nothing, unless it cannot set back a database it had already marked:
+  that database then counts as busy for 15 minutes. A `never_started` row is
   deleted without a warehouse teardown: a create that failed before that
   database's provisioning started left it, so the warehouse has nothing of its.
   A row whose teardown succeeds is deleted. A row whose teardown fails is kept,

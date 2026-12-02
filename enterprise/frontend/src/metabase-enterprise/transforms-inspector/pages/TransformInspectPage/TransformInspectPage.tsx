@@ -22,7 +22,7 @@ export const TransformInspectPage = () => {
     isLoading: isLoadingTransform,
     error: transformError,
   } = useTransformWithPolling(transformId);
-  const { readOnly, permissionsReadOnly, isLoadingDatabases, databasesError } =
+  const { readOnly, isLoadingDatabases, databasesError } =
     useTransformPermissions({ transform });
 
   const isLoading = isLoadingTransform || isLoadingDatabases;
@@ -48,7 +48,6 @@ export const TransformInspectPage = () => {
             transform={transform}
             noTitle={true}
             readOnly={readOnly}
-            permissionsReadOnly={permissionsReadOnly}
           />
         </>
       ) : (

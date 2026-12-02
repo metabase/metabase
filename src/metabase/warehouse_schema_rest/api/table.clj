@@ -33,9 +33,11 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
+   [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as schema.table-user-settings]
    [metabase.warehouse-schema.table :as schema.table]
+   [metabase.warehouses.models.database :as database]
    [metabase.xrays.core :as xrays]
    [steffan-westcott.clj-otel.api.trace.span :as span]
    [toucan2.core :as t2]))
@@ -43,10 +45,6 @@
 (set! *warn-on-reflection* true)
 
 (events/derive! :event/table-update :metabase/event)
-
-(def ^:private TableVisibilityType
-  "Schema for a valid table visibility type."
-  (into [:enum {:decode/normalize lib.schema.common/normalize-keyword}] table/visibility-types))
 
 (def ^:private FieldOrder
   "Schema for a valid table field ordering."
@@ -88,11 +86,10 @@
   - `include-editable-data-model=true` - filter to only tables the user can edit the data model of, instead of the
     tables the user can read"
   [_
-   {:keys [term visibility-type data-layer data-source owner-user-id owner-email orphan-only unused-only
+   {:keys [term data-layer data-source owner-user-id owner-email orphan-only unused-only
            published-only can-query include-editable-data-model include-transform-targets]}
    :- [:map {:closed true}
        [:term {:optional true} :string]
-       [:visibility-type {:optional true} :string]
        [:data-layer {:optional true} ::data-layers]
        [:data-source {:optional true} ::data-sources]
        [:owner-user-id {:optional true} [:maybe :int]]
@@ -103,11 +100,10 @@
        [:can-query {:optional true} [:maybe ms/BooleanValue]]
        [:include-editable-data-model {:optional true} [:maybe ms/BooleanValue]]
        [:include-transform-targets {:optional true} [:maybe ms/BooleanValue]]]]
-  (let [hydrations (cond-> [:db]
+  (let [hydrations (cond-> [:db :collection]
                      (premium-features/any-transforms-enabled?) (conj :transform))]
     (as-> (warehouse-schema-rest.db/matching-tables
            {:term                       term
-            :visibility-type            visibility-type
             :data-layer                 data-layer
             :data-source                data-source
             :owner-user-id              owner-user-id
@@ -121,9 +117,10 @@
       (if include-editable-data-model
         (schema.table/filter-tables-by-data-model-perms tables)
         (mi/readable tables))
-      (into [] (comp (if can-query (filter mi/can-query?) identity)
-                     (map schema.table/present-table))
-            (cond-> tables can-query (t2/hydrate :can_query))))))
+      (cond->> (cond-> tables can-query (t2/hydrate :can_query))
+        can-query (filter mi/can-query?))
+      (schema.table/present-tables tables)
+      (mapv (fn [table db] (assoc table :db db)) tables (database/add-json-access (map :db tables))))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -183,7 +180,6 @@
   "User-settable Table columns, as optional `:map` entries."
   [[:display_name            {:optional true} [:maybe ms/NonBlankString]]
    [:entity_type             {:optional true} [:maybe EntityType]]
-   [:visibility_type         {:optional true} [:maybe TableVisibilityType]]
    [:description             {:optional true} [:maybe :string]]
    [:caveats                 {:optional true} [:maybe :string]]
    [:points_of_interest      {:optional true} [:maybe :string]]
@@ -191,7 +187,7 @@
    [:field_order             {:optional true} [:maybe FieldOrder]]
    [:data_authority          {:optional true} ::data-authority-write]
    [:data_source             {:optional true} [:maybe ::data-source-write]]
-   [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
+   [:data_layer              {:optional true} ::lib.schema.common/keyword]
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe :int]]
    [:collection_id           {:optional true} [:maybe ms/PositiveInt]]])
@@ -206,24 +202,29 @@
          [:ids [:sequential ms/PositiveInt]]]
         table-update-entries))
 
-(mu/defn ^:private update-table!*
-  "Takes an existing table and the changes, updates in the database, and hydrates the Fields of the result when its
-  field order changed."
-  [{:keys [id] :as existing-table} :- :metabase.warehouse-schema.schema/table
-   body                            :- [:or TableUpdateBodySingle TableUpdateBodyBulk]]
+(mu/defn ^:private update-existing-tables!
+  "Takes the existing tables and the changes, updates them all in the database with one write of their user settings,
+  and returns them as the database holds them, read once, hydrating the Fields of those whose field order changed."
+  [existing-tables :- [:sequential :metabase.warehouse-schema.schema/table]
+   body            :- [:or TableUpdateBodySingle TableUpdateBodyBulk]]
   (when-let [changes (-> body
                          (u/select-keys-when
                           :non-nil [:display_name :show_in_getting_started :entity_type :field_order :collection_id]
-                          :present [:description :caveats :points_of_interest :visibility_type
+                          :present [:description :caveats :points_of_interest
                                     :data_layer :data_authority :data_source :owner_email :owner_user_id])
                          (u/update-some :data_layer keyword)
                          (u/update-some :data_source keyword)
                          not-empty)]
-    (schema.table-user-settings/upsert-table-user-settings! existing-table changes))
-  (let [updated-table (warehouse-schema-rest.db/table id)]
-    (if (not= (:field_order updated-table) (:field_order existing-table))
-      (t2/hydrate updated-table [:fields [:target :has_field_values] :dimensions :has_field_values])
-      updated-table)))
+    (schema.table-user-settings/upsert-table-user-settings-for-tables! (into #{} (map :id) existing-tables) changes))
+  (let [updated-by-id (u/index-by :id (warehouse-schema-rest.db/tables-by-ids (mapv :id existing-tables)))
+        reordered-ids (into #{}
+                            (comp (filter #(not= (:field_order (updated-by-id (:id %))) (:field_order %)))
+                                  (map :id))
+                            existing-tables)
+        hydrated      (when (seq reordered-ids)
+                        (u/index-by :id (t2/hydrate (mapv updated-by-id reordered-ids)
+                                                    [:fields [:target :has_field_values] :dimensions :has_field_values])))]
+    (mapv (fn [{:keys [id]}] (get hydrated id (updated-by-id id))) existing-tables)))
 
 (defn- check-can-publish-tables-to-collection!
   [tables collection-id]
@@ -234,15 +235,15 @@
     (api/check-403 (every? mi/can-query? (t2/hydrate tables :can_query)))))
 
 (defn- update-tables!
-  [ids {:keys [collection_id visibility_type] :as body}]
+  [ids {:keys [collection_id data_layer] :as body}]
   (let [existing-tables (warehouse-schema-rest.db/tables-by-ids ids)]
     (api/check-404 (= (count existing-tables) (count ids)))
     (run! api/write-check (t2/hydrate existing-tables :can_write))
     (when collection_id
       (check-can-publish-tables-to-collection! existing-tables collection_id))
-    (let [updated-tables (events/with-batched-events (mapv #(update-table!* % body) existing-tables))
-          newly-unhidden (when (and (contains? body :visibility_type) (nil? visibility_type))
-                           (into [] (filter (comp some? :visibility_type)) existing-tables))]
+    (let [updated-tables (t2/with-transaction [_conn] (update-existing-tables! existing-tables body))
+          newly-unhidden (when (and (contains? body :data_layer) (not= :hidden (keyword data_layer)))
+                           (into [] (filter #(= :hidden (:data_layer %))) existing-tables))]
       (sync/sync-tables-in-background! newly-unhidden)
       updated-tables)))
 
@@ -317,16 +318,24 @@
                     [:id ms/PositiveInt]]]
   (api/read-check :model/Table id)
   (when-let [field-ids (seq (warehouse-schema-rest.db/active-unretired-field-ids-for-table id))]
-    (for [origin-field (t2/hydrate (warehouse-schema-rest.db/active-fields-targeting field-ids) [:table :db] :can_read)
-          :when (and (-> origin-field :table :active)
-                     (mi/can-read? origin-field))
-          :let [origin-field (update origin-field :table schema.table/present-table)]]
-      ;; it's silly to be hydrating some of these tables/dbs
-      {:relationship   :Mt1
-       :origin_id      (:id origin-field)
-       :origin         origin-field
-       :destination_id (:fk_target_field_id origin-field)
-       :destination    (t2/hydrate (warehouse-schema-rest.db/field (:fk_target_field_id origin-field)) :table)})))
+    (let [origin-fields (t2/hydrate (warehouse-schema-rest.db/active-fields-targeting field-ids) [:table :db] :can_read)
+          origin-fields (map (fn [field db] (cond-> field (:table field) (assoc-in [:table :db] db)))
+                             origin-fields
+                             (database/add-json-access (map (comp :db :table) origin-fields)))
+          destinations  (when (seq origin-fields)
+                          (u/index-by :id (t2/hydrate (warehouse-schema-rest.db/fields-by-ids
+                                                       (into [] (comp (map :fk_target_field_id) (distinct))
+                                                             origin-fields))
+                                                      :table)))]
+      (for [origin-field origin-fields
+            :when (and (-> origin-field :table :active)
+                       (mi/can-read? origin-field))
+            :let [origin-field (update origin-field :table schema.table/present-table)]]
+        {:relationship   :Mt1
+         :origin_id      (:id origin-field)
+         :origin         origin-field
+         :destination_id (:fk_target_field_id origin-field)
+         :destination    (get destinations (:fk_target_field_id origin-field))}))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -358,7 +367,7 @@
                     [:id ms/PositiveInt]]]
   (api/write-check (warehouse-schema-rest.db/table id))
   (when-let [field-ids (warehouse-schema-rest.db/field-ids-for-table id)]
-    (warehouse-schema-rest.db/delete-field-values-for-fields! field-ids))
+    (field-values/delete-field-values! (field-values/ids-of-fields (vec field-ids))))
   {:status :success})
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

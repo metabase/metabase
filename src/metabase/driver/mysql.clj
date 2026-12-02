@@ -9,7 +9,7 @@
    [clojure.string :as str]
    [honey.sql :as sql]
    [java-time.api :as t]
-   [medley.core :as m]
+   [malli.util :as mut]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
@@ -45,7 +45,8 @@
    (java.net MalformedURLException URL URLDecoder)
    (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
-   (java.time.format DateTimeFormatter)))
+   (java.time.format DateTimeFormatter)
+   (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
 
@@ -145,7 +146,7 @@
     (= driver :mysql)))
 
 (mu/defn- database-flavor :- [:maybe :string]
-  ^String [database :- [:maybe [:or driver-api/schema.metadata.database ::warehouses.schema/database ::warehouses.schema/database.update]]]
+  ^String [database :- [:maybe [:or driver-api/schema.metadata.database ::warehouses.schema/database (mut/dissoc ::warehouses.schema/database.update :id)]]]
   ;; avoid trying `:dbms_version` if `:dbms-version` is present but `nil`; this will cause snake-hating-map warnings
   (when-let [k (some #(when (contains? database %)
                         %)
@@ -234,7 +235,20 @@
 (defmethod driver/disallowed-connection-parameters :mysql
   [driver]
   (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
-        ["allowLocalInfile" "allowLoadLocalInfile" "allowUrlInLocalInfile" "autoDeserialize" "serverRSAPublicKeyFile" "allowLoadLocalInfileInPath"]))
+        [;; Lets the server read local files with `LOAD DATA LOCAL INFILE`
+         "allowLocalInfile"
+         ;; Lets the server read local files with `LOAD DATA LOCAL INFILE`
+         "allowLoadLocalInfile"
+         ;; Lets `LOAD DATA LOCAL INFILE` fetch URLs
+         "allowUrlInLocalInfile"
+         ;; Deserializes Java objects sent by the server
+         "autoDeserialize"
+         ;; Reads a local file
+         "serverRSAPublicKeyFile"
+         ;; Lets the server read local files under a chosen path with `LOAD DATA LOCAL INFILE`
+         "allowLoadLocalInfileInPath"
+         ;; Sends environment variables
+         "credentialType"]))
 
 (defmethod driver/can-connect? :mysql
   [driver details]
@@ -1226,13 +1240,27 @@
         privilege-grants)
       privilege-grants)))
 
+(mu/defn- database-grant-matches? :- :boolean
+  "Whether a database grant object such as `` `test\\_db%`.* `` matches a database name, with MySQL's `%` and `_` wildcards."
+  [object        :- :string
+   database-name :- :string]
+  (boolean
+   (when-let [[_ name-pattern] (re-matches #"`(.+)`\.\*" object)]
+     (re-matches (re-pattern (str/join (map (fn [token]
+                                              (case token
+                                                "%" ".*"
+                                                "_" "."
+                                                (Pattern/quote (str/replace token #"^\\" ""))))
+                                            (re-seq #"\\.|%|_|[^\\%_]+" name-pattern))))
+                 database-name))))
+
 (defn- table-names->privileges
   "Given a set of parsed grants for a user, a database name, and a list of table names in the database,
    return a map with table names as keys, and the set of privilege types that the user has on the table as values.
 
    The rules are:
    - global grants apply to all tables
-   - database grants apply to all tables in the database
+   - database grants apply to all tables in the databases their name pattern matches
    - table grants apply to the table"
   [privilege-grants database-name table-names]
   (let [{global-grants   :global
@@ -1240,8 +1268,10 @@
          table-grants    :table} (group-by :level privilege-grants)
         lower-database-name  (u/lower-case-en database-name)
         all-table-privileges (set/union (:privilege-types (first global-grants))
-                                        (:privilege-types (m/find-first #(= (:object %) (str "`" lower-database-name "`.*"))
-                                                                        database-grants)))
+                                        (into #{}
+                                              (comp (filter #(database-grant-matches? (:object %) lower-database-name))
+                                                    (mapcat :privilege-types))
+                                              database-grants))
         table-privileges (into {}
                                (keep (fn [grant]
                                        (when-let [match (re-find (re-pattern (str "^`" lower-database-name "`.`(.+)`")) (:object grant))]

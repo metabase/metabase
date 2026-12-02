@@ -3,10 +3,12 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
    [metabase.driver.util :as driver.u]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -42,7 +44,7 @@
                                                 :id (mt/id :users))
                                  {:description             nil
                                   :entity_type             "entity/UserTable"
-                                  :visibility_type         nil
+                                  :data_layer              "internal"
                                   :db                      (db-details)
                                   :schema                  "PUBLIC"
                                   :name                    "USERS"
@@ -132,7 +134,7 @@
 (deftest update-field-test
   (testing "PUT /api/field/:id"
     (testing "test that we can do basic field update work, including unsetting some fields such as semantic-type"
-      (mt/with-temp [:model/Field {field-id :id} {:name "Field Test"}]
+      (mt/with-temp [:model/Field {field-id :id} {:name "Field Test" :display_name "Field Test"}]
         (let [original-field (simple-field-details (field-row field-id))]
           (testing "orignal value"
             (is (= {:name               "Field Test"
@@ -347,7 +349,9 @@
     (testing "target should be hydrated"
       (mt/with-temp [:model/Field fk-field-1 {}
                      :model/Field fk-field-2 {}
-                     :model/Field field {:semantic_type :type/FK :fk_target_field_id (:id fk-field-1)}]
+                     :model/Field field {:display_name       "Test Field"
+                                         :semantic_type      :type/FK
+                                         :fk_target_field_id (:id fk-field-1)}]
         (is (= (:id fk-field-2)
                (:id (:target (mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) (-> field
                                                                                                            (dissoc :has_field_values)
@@ -1078,3 +1082,59 @@
         (is (= {:status "success"}
                (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" fid))))
         (is (not (t2/exists? :model/FieldValues :id fv)))))))
+
+(deftest update-unrelated-property-keeps-custom-mapping-test
+  (testing "PUT /api/field/:id keeps the internal dimension and human-readable values of a field"
+    (mt/with-temp
+      [:model/Database    db    {:name "field-db" :engine :h2}
+       :model/Table       table {:schema "PUBLIC" :name "reviews" :db_id (:id db)}
+       :model/Field       field {:name "RATING" :display_name "Rating" :table_id (:id table)
+                                 :base_type :type/Integer :semantic_type :type/Score}
+       :model/FieldValues _fv   {:field_id (:id field) :values [1 2] :human_readable_values ["Bad" "Good"]}
+       :model/Dimension   _dim  {:field_id (:id field) :name "Rating" :type :internal}]
+      (let [update-field! #(mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) %)]
+        (testing "description update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:description "The rating a user left"}))))
+        (testing "display name update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:display_name "Stars"}))))
+        (testing "persisted after the updates"
+          (is (=? {:type :internal}
+                  (dimension-for-field (:id field))))
+          (is (= ["Bad" "Good"]
+                 (t2/select-one-fn :human_readable_values :model/FieldValues :field_id (:id field)))))))))
+
+(deftest update-field-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id}
+                       :model/Field    {field-id :id} {:table_id table-id :display_name "Main name" :semantic_type :type/Category}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)
+                path (str "field/" field-id)]
+            (testing "worktree edit is what worktree reads"
+              (is (=? {:display_name "Worktree name" :semantic_type "type/Name"}
+                      (mt/user-http-request :crowberto :put 200 path opts
+                                            {:display_name "Worktree name" :semantic_type "type/Name"})))
+              (is (=? {:display_name "Worktree name" :semantic_type "type/Name"}
+                      (mt/user-http-request :crowberto :get 200 path opts))))
+            (testing "main app keeps its Field as it was"
+              (is (=? {:display_name "Main name" :semantic_type "type/Category"}
+                      (mt/user-http-request :crowberto :get 200 path)))
+              (is (= "Main name" (t2/select-one-fn :display_name :model/Field :id field-id))))))))))
+
+(deftest display-values-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id}
+                       :model/Field    {field-id :id} {:table_id table-id :base_type :type/Integer :has_field_values :list}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)]
+            (testing "display values are refused in worktree"
+              (is (= "Display values can only be changed in the default worktree."
+                     (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
+                                           {:values [[1 "one"] [2 "two"]]})))
+              (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))

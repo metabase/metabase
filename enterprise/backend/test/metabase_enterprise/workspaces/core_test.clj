@@ -801,6 +801,49 @@
           (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
             (is (nil? (ws/delete-workspace! (:id ws))))))))))
 
+(deftest delete-workspace-loses-a-row-and-cannot-set-one-back-test
+  (testing "when one marked row cannot be set back, the others still are, and the DELETE answers 409"
+    (mt/with-temp [:model/Database {db2-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}
+                   :model/Database {db3-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (let [ws          (ws/create-workspace! {:name "Lost the race" :creator_id (mt/user->id :crowberto)})
+              _           (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
+                            (add-database! (:id ws) (mt/id) ["PUBLIC"])
+                            (add-database! (:id ws) db2-id ["public"])
+                            (add-database! (:id ws) db3-id ["public"]))
+              rows        #(t2/select-fn->fn :id (juxt :status :updated_at) :model/WorkspaceDatabase
+                                             :workspace_id (:id ws))
+              before      (rows)
+              transition! ws.db/transition-workspace-database-at!
+              marked      (atom [])
+              ;; marks two rows, finds the third changed by another request, and cannot set the first one back
+              transition  (fn [id from to updated-at]
+                            (cond
+                              (and (= :deprovisioning to) (= 2 (count @marked))) 0
+                              (= :deprovisioning to)                             (do (swap! marked conj id)
+                                                                                     (transition! id from to updated-at))
+                              (= id (first @marked))                             (throw (ex-info "app db down" {}))
+                              :else                                              (transition! id from to updated-at)))
+              e           (with-redefs [provisioning/dispatching-provisioner    (stub-provisioner)
+                                        ws.db/transition-workspace-database-at! transition]
+                            (try
+                              (ws/delete-workspace! (:id ws))
+                              nil
+                              (catch ExceptionInfo e e)))
+              after       (rows)
+              [failed restored] @marked]
+          (is (=? {:status-code 409 :error-code "workspace_busy"} (ex-data e)))
+          (is (re-find #"could not be set back" (ex-message e)))
+          (is (= ["app db down"] (map ex-message (.getSuppressed ^Throwable e))))
+          (is (= :deprovisioning (first (after failed))))
+          (is (= (before restored) (after restored)))
+          (is (= (dissoc before failed restored) (dissoc after failed restored))
+              "the row lost to the other request is untouched"))))))
+
 ;;; ------------------------------------- Delete during a running create ----------------------------------------
 
 (defn- do-with-committed-databases!
@@ -966,7 +1009,7 @@
                 (t2/select-one :model/WorkspaceDatabase :id wsd-id))
             "the failed row is kept as :teardown_failed, with the identifiers of what may remain")
         (is (thrown-with-msg? ExceptionInfo #"active workspace_database rows.*force=true"
-                              (workspace-database/reconcile-workspace-database-refs-before-delete! (mt/id)))
+                              (workspace-database/delete-workspace-databases-of-databases! [(mt/id)]))
             "a :teardown_failed row blocks deleting its Database, so the record of leftovers survives")
         (testing "retrying the delete once the warehouse is reachable finishes the job"
           (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]

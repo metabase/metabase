@@ -192,7 +192,7 @@
   (testing "the in-place curated filter for measures and segments follows the parent table's published state"
     (mt/with-premium-features #{:library}
       (doseq [model ["measure" "segment"]]
-        (is (= [:= :table.is_published true]
+        (is (= [:= :table_settings.is_published true]
                (:where (#'search.in-place.filter/build-optional-filter-query :curated model {} true))))))
     (testing "and matches nothing without the :library feature"
       (mt/with-premium-features #{}
@@ -200,11 +200,17 @@
           (is (= [:= [:inline 0] [:inline 1]]
                  (:where (#'search.in-place.filter/build-optional-filter-query :curated model {} true)))))))))
 
-(deftest in-place-curated-table-filter-counts-authoritative-test
-  (testing "the in-place curated table filter counts authoritative tables regardless of publish state,
-            mirroring collections.curation/curated? (BOT-1570)"
-    (let [where (:where (#'search.in-place.filter/build-optional-filter-query :curated "table" {} true))]
-      (is (some #{"authoritative"} (tree-seq coll? seq where))))))
+(deftest in-place-curated-table-filter-test
+  (testing "the in-place curated table filter counts only tables published at the final layer (BOT-2735)"
+    (mt/with-premium-features #{:library}
+      (is (= [:and
+              [:= :table_settings.is_published true]
+              [:= :table.data_layer "final"]]
+             (:where (#'search.in-place.filter/build-optional-filter-query :curated "table" {} true))))))
+  (testing "and matches nothing without the :library feature"
+    (mt/with-premium-features #{}
+      (is (= [:= [:inline 0] [:inline 1]]
+             (:where (#'search.in-place.filter/build-optional-filter-query :curated "table" {} true)))))))
 
 (defn- table-measure-definition
   "A full query on `table-id` with a count aggregation."
@@ -225,7 +231,8 @@
     (search.tu/with-legacy-search
       (mt/with-premium-features #{:library}
         (collections.tu/with-library [{data :data}]
-          (mt/with-temp [:model/Table   lib-tbl   {:name "lib_tbl" :is_published true :collection_id (:id data)}
+          (mt/with-temp [:model/Table   lib-tbl   {:name "lib_tbl"}
+                         :model/TableUserSettings _ {:table_id (:id lib-tbl) :is_published true :collection_id (:id data)}
                          :model/Table   plain-tbl {:name "plain_tbl"}
                          :model/Measure _ {:name "inplace measure lib"   :definition (table-measure-definition (:id lib-tbl))}
                          :model/Measure _ {:name "inplace measure plain" :definition (table-measure-definition (:id plain-tbl))}

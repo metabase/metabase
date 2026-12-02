@@ -5,7 +5,6 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.result-metadata :as lib.metadata.result-metadata]
@@ -43,46 +42,43 @@
                      :effective-type :type/Float})]}))
 
 (defn- update-binning-strategy [mp query]
-  (-> (lib/query mp query)
-      binning/update-binning-strategy
-      lib/->legacy-MBQL))
+  (binning/update-binning-strategy (lib/query mp query)))
 
 (deftest ^:parallel update-binning-strategy-test
-  (is (= {:query    {:source-table (meta/id :checkins)
-                     :breakout     [[:field 1
+  (is (=? {:stages [{:source-table (meta/id :checkins)
+                     :breakout     [[:field
                                      {:binning
                                       {:strategy  :num-bins
                                        :num-bins  8
                                        :min-value 0.0
                                        :max-value 240.0
-                                       :bin-width 30.0}}]]}
-          :type     :query
-          :database (meta/id)}
-         (update-binning-strategy
-          (mock-field-metadata-provider)
-          {:query    {:source-table (meta/id :checkins)
-                      :breakout     [[:field 1 {:binning {:strategy :default}}]]}
-           :type     :query
-           :database (meta/id)}))))
+                                       :bin-width 30.0}}
+                                     1]]}]}
+          (update-binning-strategy
+           (mock-field-metadata-provider)
+           {:query    {:source-table (meta/id :checkins)
+                       :breakout     [[:field 1 {:binning {:strategy :default}}]]}
+            :type     :query
+            :database (meta/id)}))))
 
 (deftest ^:parallel update-binning-strategy-test-2
   (testing "should work recursively on nested queries"
-    (is (= {:query    {:source-query
-                       {:source-table (meta/id :checkins)
-                        :breakout     [[:field 1 {:binning {:strategy  :num-bins
-                                                            :num-bins  8
-                                                            :min-value 0.0
-                                                            :max-value 240.0
-                                                            :bin-width 30.0}}]]}}
-            :type     :query
-            :database (meta/id)}
-           (update-binning-strategy
-            (mock-field-metadata-provider)
-            {:query    {:source-query
-                        {:source-table (meta/id :checkins)
-                         :breakout     [[:field 1 {:binning {:strategy :default}}]]}}
-             :type     :query
-             :database (meta/id)})))))
+    (is (=? {:stages [{:source-table (meta/id :checkins)
+                       :breakout     [[:field
+                                       {:binning {:strategy  :num-bins
+                                                  :num-bins  8
+                                                  :min-value 0.0
+                                                  :max-value 240.0
+                                                  :bin-width 30.0}}
+                                       1]]}
+                      {}]}
+            (update-binning-strategy
+             (mock-field-metadata-provider)
+             {:query    {:source-query
+                         {:source-table (meta/id :checkins)
+                          :breakout     [[:field 1 {:binning {:strategy :default}}]]}}
+              :type     :query
+              :database (meta/id)})))))
 
 (deftest ^:parallel binning-nested-questions-test
   (qp.store/with-metadata-provider (lib.tu/metadata-provider-with-cards-for-queries
@@ -130,16 +126,20 @@
                       {:breakout    [[:field %lat {:binning {:strategy :default}}]
                                      [:field %lon {:binning {:strategy :default}}]]
                        :aggregation [[:count]]})]
-          (is (=? {:query {:breakout [[:field integer? {:binning {:strategy  :bin-width
-                                                                  :min-value -30.0
-                                                                  :max-value -20.0
-                                                                  :num-bins  1
-                                                                  :bin-width 10.0}}]
-                                      [:field integer? {:binning {:strategy  :bin-width
-                                                                  :min-value -60.0
-                                                                  :max-value -50.0
-                                                                  :num-bins  1
-                                                                  :bin-width 10.0}}]]}}
+          (is (=? {:stages [{:breakout [[:field
+                                         {:binning {:strategy  :bin-width
+                                                    :min-value -30.0
+                                                    :max-value -20.0
+                                                    :num-bins  1
+                                                    :bin-width 10.0}}
+                                         integer?]
+                                        [:field
+                                         {:binning {:strategy  :bin-width
+                                                    :min-value -60.0
+                                                    :max-value -50.0
+                                                    :num-bins  1
+                                                    :bin-width 10.0}}
+                                         integer?]]}]}
                   (update-binning-strategy (qp.store/metadata-provider) query)))
           (mt/with-native-query-testing-context query
             (is (= [[-30.00M -60.00M 1]]
@@ -177,21 +177,17 @@
           query            (-> query
                                (lib/breakout (lib/with-binning expr-col binning-strategy)))]
       (testing "without filter"
-        (is (=? {:query {:breakout [[:field
-                                     "foo"
-                                     {:base-type :type/Float
-                                      :binning   {:strategy :num-bins, :num-bins 10, :min-value -50.0, :max-value 175.0, :bin-width 25.0}}]]}}
-                (update-binning-strategy mp (-> query
-                                                lib.convert/->legacy-MBQL
-                                                (assoc-in [:query :source-metadata] card-cols))))))
+        (is (=? {:stages [{:breakout [[:field
+                                       {:base-type :type/Float
+                                        :binning   {:strategy :num-bins, :num-bins 10, :min-value -50.0, :max-value 175.0, :bin-width 25.0}}
+                                       "foo"]]}]}
+                (update-binning-strategy mp query))))
       (testing "with filter"
-        (is (=? {:query {:breakout [[:field
-                                     "foo"
-                                     {:base-type :type/Float
-                                      :binning   {:strategy :num-bins, :num-bins 10, :min-value 20.0, :max-value 40.0, :bin-width 2.0}}]]}}
-                (update-binning-strategy mp (-> (lib/filter query (lib/between expr-col 20 40))
-                                                lib.convert/->legacy-MBQL
-                                                (assoc-in [:query :source-metadata] card-cols)))))))))
+        (is (=? {:stages [{:breakout [[:field
+                                       {:base-type :type/Float
+                                        :binning   {:strategy :num-bins, :num-bins 10, :min-value 20.0, :max-value 40.0, :bin-width 2.0}}
+                                       "foo"]]}]}
+                (update-binning-strategy mp (lib/filter query (lib/between expr-col 20 40)))))))))
 
 (deftest ^:parallel update-original-binning-e2e-test
   (testing "#63662"

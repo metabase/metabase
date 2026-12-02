@@ -10,6 +10,7 @@
    [metabase.global-system.system :as system]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.appdb.specialization.h2 :as h2]
+   [metabase.search.appdb.specialization.mysql :as mysql]
    [metabase.search.appdb.specialization.postgres :as postgres]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
@@ -28,6 +29,7 @@
 
 (comment
   h2/keep-me
+  mysql/keep-me
   postgres/keep-me)
 
 (set! *warn-on-reflection* true)
@@ -153,6 +155,70 @@
   (when table
     (search.db/table-exists? (table-name table))))
 
+(defn- index-not-found!
+  "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
+  `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
+  [index-state cause]
+  (when config/is-prod?
+    (log/warn "Triggering a late initialization of the appdb search index.")
+    (future
+      (try
+        (search.engine/init! :search.engine/appdb {:force-reset? false})
+        (catch Exception e
+          (log/error e "The late initialization of the appdb search index failed")))))
+  (throw (ex-info "Search Index not found."
+                  {:search/index-not-found? true
+                   :search-engine           :search.engine/appdb
+                   :db-type                 (mdb/db-type)
+                   :version                 (search.spec/index-version-hash)
+                   :lang_code               (i18n/site-locale-string)
+                   :forced-init?            config/is-prod?
+                   :index-state-before      index-state
+                   :index-state-after       @indexes-component
+                   :index-metadata          (search.db/index-metadata-for-engine :appdb)}
+                  cause)))
+
+(defn- synced-active-table!
+  "The active table after a sync of the tracking state. Throws [[index-not-found!]] with `cause` when there is none."
+  [cause]
+  (let [index-state @indexes-component]
+    (or (:active (sync-tracking-atoms!))
+        (index-not-found! index-state cause))))
+
+(defn do-with-active-table
+  "Call `f` with the active index table and return its result.
+
+  The tracking state syncs only every few minutes, so it can track no table after another node built the index, or a
+  table that is gone. Then this syncs the tracking state and uses the table that the sync finds. When there is no
+  index, it throws an ex-info with `:search/index-not-found?` in its ex-data."
+  [f]
+  (let [table (or (active-table)
+                  (u/prog1 (synced-active-table! nil)
+                    (log/warn "The appdb search index was found only after a sync of the tracking state.")))]
+    (try
+      (f table)
+      (catch Exception e
+        ;; Rule out the error coming from stale index metadata. The sync keeps only tables that exist.
+        (let [index-state @indexes-component
+              active      (try
+                            (:active (sync-tracking-atoms!))
+                            (catch Exception sync-e
+                              (.addSuppressed e sync-e)
+                              (throw e)))]
+          (cond
+            (not (sql-errors/table-not-found? e))
+            (throw e)
+
+            (nil? active)
+            (index-not-found! index-state e)
+
+            (not= active table)
+            (do (log/warnf "The appdb search index %s is gone; querying the new index %s." table active)
+                (f active))
+
+            :else
+            (throw e)))))))
+
 (defn- drop-table! [table]
   (boolean
    (when table
@@ -187,8 +253,6 @@
   []
   ;; Dropping a table is DDL, which h2 and mysql commit implicitly.
   ;; Postgres keeps DDL inside the transaction, where it does no harm.
-  ;; Mysql cannot reach this while the appdb engine supports postgres and h2 only, but listing it means
-  ;; adding support does not quietly bring the rollback failure back.
   (and (mdb/in-transaction?) (contains? #{:h2 :mysql} (mdb/db-type))))
 
 (defn delete-obsolete-tables!
@@ -215,7 +279,20 @@
   ;; Create with a separate transaction so that postgresql will complete the index creations before returning,
   ;; even when already running in a transaction
   (t2/with-transaction [_ (mdb/app-db)]
-    (search.db/create-search-index-table! table-name)))
+    (specialization/with-table-creation-settings #(search.db/create-search-index-table! table-name))))
+
+(defn- discard-abandoned!
+  "The pending index `table-name`, or nil after dropping it and its metadata because its creation was abandoned."
+  [table-name]
+  (if-not (specialization/table-abandoned? table-name)
+    table-name
+    (do
+      (log/warnf "Pending index %s was left without some indexes, dropping it to create it again" table-name)
+      (t2/with-connection [conn (mdb/app-db)]
+        (search-index-metadata/delete-search-index-metadata-for-index! conn (name table-name)))
+      (drop-table! table-name)
+      (sync-tracking-atoms!)
+      nil)))
 
 (defn maybe-create-pending!
   "Create a search index table if one doesn't exist. Record and return the name of the table, regardless."
@@ -229,7 +306,7 @@
             (mc/swap! indexes-component assoc :pending table-name)
             table-name))
       ;; The database is the source of truth
-      (let [{:keys [pending]} (sync-tracking-atoms!)]
+      (let [pending (some-> (:pending (sync-tracking-atoms!)) discard-abandoned!)]
         (or pending
             (let [table-name (gen-table-name)]
               (log/infof "Creating pending index %s for lang %s" table-name (i18n/site-locale-string))
@@ -241,7 +318,7 @@
                     (log/errorf "Error creating pending index table, cleaning up metadata: %s" (ex-message e))
                     (try
                       (t2/with-connection [safe-conn (mdb/app-db)]
-                        (search.db/delete-index-metadata-by-name! safe-conn (name table-name)))
+                        (search-index-metadata/delete-search-index-metadata-for-index! safe-conn (name table-name)))
                       (catch Exception del-e
                         (log/warnf "Error clearing out search metadata after failure: %s" (ex-message del-e))))
                     (sync-tracking-atoms!))))
@@ -270,7 +347,13 @@
          (track-tables! {:pending nil, :active pending})
          true))
       ;; Ensure the metadata is updated and pruned.
-      (let [{:keys [pending]} (sync-tracking-atoms!)]
+      (let [{:keys [pending]} (sync-tracking-atoms!)
+            ;; A rebuild outside the cluster lock can populate a young pending table whose creator then died, so
+            ;; check its indexes here too. It stays pending until it counts as abandoned, and is then created again.
+            pending           (if (and pending (not (specialization/table-complete? pending)))
+                                (do (log/warnf "Not activating pending index %s: it is missing indexes" pending)
+                                    nil)
+                                pending)]
         (log/infof "Activating pending index %s" pending)
         (when pending
           (analyze-table! pending)
@@ -299,7 +382,7 @@
         (set/rename-keys {:id :model_id
                           :created_at :model_created_at
                           :updated_at :model_updated_at})
-        (assoc :updated_at :%now)
+        (assoc :updated_at [:now])
         (update :display_data json/encode)
         ;; legacy_input is already JSON-encoded in ->document; encode only if it's still a map (e.g., in tests)
         (update :legacy_input #(if (string? %) % (json/encode %)))
@@ -510,16 +593,16 @@
         (mc/binding indexes-component {:active table-name}
                     (fn []
                       (try
-                        (search.db/insert-index-metadata! {:engine     :appdb
-                                                           :version    version
-                                                           :lang_code  (i18n/site-locale-string)
-                                                           :status     :pending
-                                                           :index_name (name table-name)})
+                        (search-index-metadata/create-search-index-metadata! {:engine     :appdb
+                                                                              :version    version
+                                                                              :lang_code  (i18n/site-locale-string)
+                                                                              :status     :pending
+                                                                              :index_name (name table-name)})
                         (create-table! table-name)
                         (thunk)
                         (finally
                           (drop-table! table-name)
-                          (search.db/delete-index-metadata-by-version! version)))))))))
+                          (search-index-metadata/delete-search-index-metadata-for-version! version)))))))))
 
 (defmacro with-temp-index-table
   "Create a temporary index table for the duration of the body. Uses the existing index if we're already mocking."

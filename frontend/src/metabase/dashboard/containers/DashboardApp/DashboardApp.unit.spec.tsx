@@ -18,6 +18,7 @@ import {
   setupUserEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -27,6 +28,7 @@ import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
   act,
+  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
@@ -41,9 +43,15 @@ import { dashboardSaved } from "metabase/metabot/state";
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
+import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   Dashboard,
+  DashboardCard,
   DashboardId,
+  DashboardParameterMapping,
+  Parameter,
   Revision,
   User,
 } from "metabase-types/api";
@@ -51,19 +59,31 @@ import {
   createMockCard,
   createMockCollection,
   createMockCollectionItem,
+  createMockColumn,
   createMockDashboard,
+  createMockDashboardCard,
   createMockDashboardQueryMetadata,
   createMockDashboardTab,
   createMockDatabase,
+  createMockDataset,
   createMockHeadingDashboardCard,
   createMockParameter,
+  createMockParameterMapping,
   createMockTable,
   createMockTextDashboardCard,
   createMockUser,
   createMockUserPermissions,
 } from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  PEOPLE,
+  PEOPLE_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 import { createMockRevision } from "metabase-types/api/mocks/revision";
 import { isObject } from "metabase-types/guards";
+
+registerVisualizations();
 
 const TEST_COLLECTION = createMockCollection();
 
@@ -858,6 +878,98 @@ describe("DashboardApp", () => {
     });
   });
 
+  describe("last edit info", () => {
+    const DASHBOARD_ID = 11;
+    const CURRENT_USER_INFO = {
+      id: 1,
+      first_name: "Testy",
+      last_name: "McTestface",
+      email: "testy@metabase.test",
+    };
+    const CURRENT_USER = createMockUser(CURRENT_USER_INFO);
+    const OTHER_EDITOR_INFO = {
+      id: 2,
+      first_name: "Robert",
+      last_name: "Tableton",
+      email: "robert@metabase.test",
+    };
+
+    // Mirrors the backend: the last editor and edit time change only when the
+    // PUT for this dashboard renames it.
+    function setupLastEditInfo() {
+      let currentDashboard = createMockDashboard({
+        id: DASHBOARD_ID,
+        name: "Orders in a dashboard",
+        "last-edit-info": {
+          ...OTHER_EDITOR_INFO,
+          timestamp: "2023-05-17T13:33:30.198622-07:00",
+        },
+      });
+      // Registered before `setup` so this route wins over its static mock.
+      fetchMock.get(
+        `path:/api/dashboard/${DASHBOARD_ID}`,
+        () => currentDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${DASHBOARD_ID}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          typeof body !== "object" ||
+          body === null ||
+          !("name" in body) ||
+          typeof body.name !== "string"
+        ) {
+          return { status: 400, body: {} };
+        }
+        currentDashboard = {
+          ...currentDashboard,
+          name: body.name,
+          "last-edit-info": {
+            ...CURRENT_USER_INFO,
+            timestamp: new Date().toISOString(),
+          },
+        };
+        return currentDashboard;
+      });
+
+      return setup({
+        dashboard: { id: DASHBOARD_ID, name: "Orders in a dashboard" },
+        currentUser: CURRENT_USER,
+      });
+    }
+
+    const getLastEditInfo = () =>
+      within(screen.getByTestId("dashboard-header")).getByTestId(
+        "revision-history-button",
+      );
+
+    it("shows the last editor's name, and the edit moment and 'you' after the current user renames the dashboard", async () => {
+      await setupLastEditInfo();
+
+      expect(getLastEditInfo()).toHaveTextContent(
+        /^Edited \d+ years ago by Robert Tableton$/,
+      );
+
+      const heading = screen.getByTestId("dashboard-name-heading");
+      expect(heading).toHaveValue("Orders in a dashboard");
+      await userEvent.clear(heading);
+      await userEvent.type(heading, "Dash");
+      await userEvent.tab();
+
+      await waitFor(() =>
+        expect(getLastEditInfo()).toHaveTextContent(
+          "Edited a few seconds ago by you",
+        ),
+      );
+      const putCalls = fetchMock.callHistory.calls(
+        `path:/api/dashboard/${DASHBOARD_ID}`,
+        { method: "PUT" },
+      );
+      expect(putCalls).toHaveLength(1);
+      const body: unknown = JSON.parse(String(putCalls[0].options.body));
+      expect(body).toEqual({ name: "Dash" });
+    });
+  });
+
   describe("revision history", () => {
     const DASHBOARD_ID = 10;
     const CREATION_REVISION = createMockRevision({
@@ -1003,6 +1115,650 @@ describe("DashboardApp", () => {
         within(history).getByRole("button", {
           name: "revert to You created this",
         }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("filters mapped to SQL question variables", () => {
+    const RATING_PARAMETER = createMockParameter({
+      id: "10c0d4ba",
+      name: "Rating",
+      slug: "rating",
+      type: "number/=",
+      sectionId: "number",
+    });
+    const NUMBER_PARAMETER = createMockParameter({
+      id: "f8ec7c71",
+      name: "Number",
+      slug: "number",
+      type: "number/=",
+      sectionId: "number",
+    });
+    const SQL_CARD = createMockCard({
+      id: 2,
+      name: "Question 1",
+      display: "table",
+      query_type: "native",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+          query:
+            "SELECT * from products where true [[ and price > {{price}}]] [[ and rating > {{rating}} ]] limit 5;",
+          templateTags: {
+            price: {
+              type: "number",
+              name: "price",
+              id: "b22a5ce2-fe1d-44e3-8df4-f8951f7921bc",
+              "display-name": "Price",
+            },
+            rating: {
+              type: "number",
+              name: "rating",
+              id: "68821a54-f0f3-4f09-8c32-6f7c0e5e5399",
+              "display-name": "Rating",
+            },
+          },
+        }),
+      ),
+    });
+    const RATING_MAPPING = createMockParameterMapping({
+      parameter_id: RATING_PARAMETER.id,
+      card_id: SQL_CARD.id,
+      target: ["variable", ["template-tag", "rating"]],
+    });
+    const PRICE_MAPPING = createMockParameterMapping({
+      parameter_id: NUMBER_PARAMETER.id,
+      card_id: SQL_CARD.id,
+      target: ["variable", ["template-tag", "price"]],
+    });
+    const SQL_DASHCARD = createMockDashboardCard({
+      id: 3,
+      dashboard_id: 1,
+      card_id: SQL_CARD.id,
+      card: SQL_CARD,
+      size_x: 16,
+      size_y: 8,
+      parameter_mappings: [RATING_MAPPING, PRICE_MAPPING],
+    });
+    const DASHCARD_QUERY_URL = `path:/api/dashboard/1/dashcard/${SQL_DASHCARD.id}/card/${SQL_CARD.id}/query`;
+
+    const isEqual = (a: unknown, b: unknown) =>
+      JSON.stringify(a) === JSON.stringify(b);
+
+    // Like the backend, only rows matching both variables come back
+    function setupSqlDashcardQueryEndpoint() {
+      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        const parameters: unknown[] =
+          isObject(body) && Array.isArray(body.parameters)
+            ? body.parameters
+            : [];
+        const valueOf = (id: string, tag: string) =>
+          parameters
+            .filter(isObject)
+            .find(
+              (parameter) =>
+                parameter.id === id &&
+                isEqual(parameter.target, ["variable", ["template-tag", tag]]),
+            )?.value;
+        const isFiltered =
+          isEqual(valueOf(NUMBER_PARAMETER.id, "price"), ["95"]) &&
+          isEqual(valueOf(RATING_PARAMETER.id, "rating"), ["3.8"]);
+
+        return createMockDataset({
+          data: {
+            cols: [
+              createMockColumn({ name: "PRICE", display_name: "Price" }),
+              createMockColumn({ name: "RATING", display_name: "Rating" }),
+            ],
+            rows: isFiltered
+              ? [
+                  [98.82, 4.3],
+                  [95.93, 4.4],
+                ]
+              : [],
+          },
+        });
+      });
+    }
+
+    function getFilterInput(name: string) {
+      return within(screen.getByLabelText(name)).getByRole("textbox");
+    }
+
+    // Like the backend, a saved dashboard comes back with full dashcards
+    function setupSqlDashboardEndpoints(dashboard: Dashboard) {
+      let persistedDashboard = dashboard;
+      fetchMock.get(
+        `path:/api/dashboard/${dashboard.id}`,
+        () => persistedDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (!isObject(body) || !Array.isArray(body.dashcards)) {
+          throw new Error("Expected a dashboard update with dashcards");
+        }
+        persistedDashboard = {
+          ...persistedDashboard,
+          dashcards: body.dashcards.map((dashcard: unknown) => ({
+            ...SQL_DASHCARD,
+            ...(isObject(dashcard) ? dashcard : {}),
+            card: SQL_CARD,
+          })),
+        };
+        return persistedDashboard;
+      });
+    }
+
+    function getDashcard() {
+      return screen.getByTestId("dashcard");
+    }
+
+    async function setupSqlDashboard() {
+      setupSqlDashcardQueryEndpoint();
+      setupSubscriptionsEndpoint([]);
+      const dashboard = createMockDashboard({
+        id: 1,
+        parameters: [RATING_PARAMETER, NUMBER_PARAMETER],
+        dashcards: [SQL_DASHCARD],
+      });
+      setupSqlDashboardEndpoints(dashboard);
+      await setup({ dashboard });
+    }
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should keep a number filter value on blur (metabase#31975)", async () => {
+      // the table virtualizes its rows, so it needs a size to render them
+      mockGetBoundingClientRect({ width: 800, height: 400 });
+      await setupSqlDashboard();
+
+      await userEvent.type(getFilterInput("Number"), "95");
+      await userEvent.tab();
+      await userEvent.type(getFilterInput("Rating"), "3.8");
+      await userEvent.tab();
+
+      expect(getFilterInput("Number")).toHaveValue("95");
+      expect(getFilterInput("Rating")).toHaveValue("3.8");
+      expect(
+        await within(getDashcard()).findByText("98.82"),
+      ).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("4.3")).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("95.93")).toBeInTheDocument();
+      expect(within(getDashcard()).getByText("4.4")).toBeInTheDocument();
+
+      const body: unknown = JSON.parse(
+        String(
+          fetchMock.callHistory.lastCall(DASHCARD_QUERY_URL)?.options.body,
+        ),
+      );
+      expect(body).toHaveProperty(
+        "parameters",
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: NUMBER_PARAMETER.id,
+            type: "number/=",
+            value: ["95"],
+            target: PRICE_MAPPING.target,
+          }),
+          expect.objectContaining({
+            id: RATING_PARAMETER.id,
+            type: "number/=",
+            value: ["3.8"],
+            target: RATING_MAPPING.target,
+          }),
+        ]),
+      );
+    });
+
+    it("should reset the mapping to a number variable when the operator changes from 'Equal to' to another operator", async () => {
+      await setupSqlDashboard();
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      await userEvent.click(
+        within(
+          screen.getByTestId("edit-dashboard-parameters-widget-container"),
+        ).getByText("Number"),
+      );
+      const sidebar = await screen.findByTestId("dashboard-parameter-sidebar");
+      expect(
+        await within(getDashcard()).findByRole("button", { name: /Price/ }),
+      ).toBeInTheDocument();
+      expect(within(sidebar).getByText("Filter operator")).toBeInTheDocument();
+
+      await userEvent.click(within(sidebar).getByDisplayValue("Equal to"));
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Between" }),
+      );
+      expect(
+        await within(getDashcard()).findByText(
+          "A number variable in this card can only be connected to a number filter with Equal to operator.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(getDashcard()).queryByText("Column to filter on"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(within(sidebar).getByDisplayValue("Between"));
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Equal to" }),
+      );
+      expect(
+        await within(getDashcard()).findByText("Column to filter on"),
+      ).toBeInTheDocument();
+      const mappingButton = within(getDashcard()).getByRole("button", {
+        name: /Select…/,
+      });
+      expect(mappingButton).not.toHaveTextContent("Price");
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByLabelText("Edit dashboard");
+
+      const putCall = fetchMock.callHistory.lastCall("path:/api/dashboard/1", {
+        method: "PUT",
+      });
+      const body: unknown = JSON.parse(String(putCall?.options.body));
+      expect(body).toHaveProperty("dashcards", [
+        expect.objectContaining({
+          id: SQL_DASHCARD.id,
+          parameter_mappings: [RATING_MAPPING],
+        }),
+      ]);
+      const filters = screen.getByTestId(
+        "dashboard-parameters-widget-container",
+      );
+      expect(within(filters).getByLabelText("Rating")).toBeInTheDocument();
+      expect(
+        within(filters).queryByLabelText("Number"),
+      ).not.toBeInTheDocument();
+    });
+  });
+  describe("filter settings sidebar", () => {
+    const SAMPLE_DATABASE = createSampleDatabase();
+    const PEOPLE_CARD = createMockCard({
+      id: 11,
+      name: "People",
+      display: "table",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: PEOPLE_ID }, limit: 5 }],
+        }),
+      ),
+    });
+    const ORDERS_CARD = createMockCard({
+      id: 12,
+      name: "Orders",
+      display: "table",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: ORDERS_ID }, limit: 5 }],
+        }),
+      ),
+    });
+    const LOCATION_PARAMETER = createMockParameter({
+      id: "5aefc725",
+      name: "Location",
+      slug: "location",
+      type: "string/=",
+      sectionId: "location",
+    });
+    const TEXT_PARAMETER = createMockParameter({
+      id: "5aefc726",
+      name: "Text",
+      slug: "string",
+      type: "string/=",
+      sectionId: "string",
+    });
+    // Comes first, so a test that edits Text does not pass when the code
+    // edits the first parameter, and stays mapped while Text changes
+    const CATEGORY_PARAMETER = createMockParameter({
+      id: "5aefc727",
+      name: "Category",
+      slug: "category",
+      type: "string/=",
+      sectionId: "string",
+    });
+
+    function createDashcard(
+      id: number,
+      card: typeof PEOPLE_CARD,
+      parameter_mappings: DashboardParameterMapping[],
+    ) {
+      return createMockDashboardCard({
+        id,
+        dashboard_id: 1,
+        card_id: card.id,
+        card,
+        col: id === 1 ? 0 : 12,
+        size_x: 12,
+        size_y: 6,
+        parameter_mappings,
+      });
+    }
+
+    function mapping(parameter: Parameter, cardId: number, fieldId: number) {
+      return createMockParameterMapping({
+        parameter_id: parameter.id,
+        card_id: cardId,
+        target: ["dimension", ["field", fieldId, null]],
+      });
+    }
+
+    // Like the backend, the GET after a PUT returns the saved parameters and
+    // mappings. The update has no `card`, so the dashcards keep theirs.
+    function setupStructuredDashboardEndpoints(dashboard: Dashboard) {
+      let persistedDashboard = dashboard;
+      fetchMock.get(
+        `path:/api/dashboard/${dashboard.id}`,
+        () => persistedDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          !isObject(body) ||
+          !Array.isArray(body.dashcards) ||
+          !Array.isArray(body.parameters)
+        ) {
+          throw new Error("Expected a dashboard update with dashcards");
+        }
+        const updates: unknown[] = body.dashcards;
+        persistedDashboard = {
+          ...persistedDashboard,
+          parameters: body.parameters,
+          dashcards: dashboard.dashcards.map((saved) => ({
+            ...saved,
+            ...updates.filter(isObject).find(({ id }) => id === saved.id),
+          })),
+        };
+        return persistedDashboard;
+      });
+    }
+
+    async function setupStructuredDashboard({
+      parameters,
+      dashcards,
+    }: {
+      parameters: Parameter[];
+      dashcards: DashboardCard[];
+    }) {
+      const dashboard = createMockDashboard({ id: 1, parameters, dashcards });
+      // Registered before `setup` so these routes win over its static mocks
+      fetchMock.get(
+        "path:/api/dashboard/1/query_metadata",
+        createMockDashboardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+      );
+      setupStructuredDashboardEndpoints(dashboard);
+      dashcards.forEach((dashcard) =>
+        setupDashcardQueryEndpoints(1, dashcard, createMockDataset()),
+      );
+      setupSubscriptionsEndpoint([]);
+      await setup({ dashboard });
+    }
+
+    function getDashcards() {
+      return screen.getAllByTestId("dashcard");
+    }
+
+    function getSidebar() {
+      return screen.getByTestId("dashboard-parameter-sidebar");
+    }
+
+    function getFilterWidgets() {
+      return screen.getByTestId("dashboard-parameters-widget-container");
+    }
+
+    async function editFilter(name: string) {
+      await userEvent.click(
+        within(
+          screen.getByTestId("edit-dashboard-parameters-widget-container"),
+        ).getByText(name),
+      );
+      return screen.findByTestId("dashboard-parameter-sidebar");
+    }
+
+    // The setting labels are not linked to their inputs, so find a setting by
+    // its value. The label, type and operator values differ in these tests.
+    function getSettingInput(value: string) {
+      return within(getSidebar()).getByDisplayValue(value);
+    }
+
+    async function changeSetting(value: string, option: string) {
+      await userEvent.click(getSettingInput(value));
+      await userEvent.click(
+        await screen.findByRole("option", { name: option }),
+      );
+    }
+
+    async function saveDashboard() {
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByLabelText("Edit dashboard");
+      const putCall = fetchMock.callHistory.lastCall("path:/api/dashboard/1", {
+        method: "PUT",
+      });
+      return JSON.parse(String(putCall?.options.body));
+    }
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should reset the mappings of a filter on 'Disconnect from cards', and keep the mappings of other filters", async () => {
+      await setupStructuredDashboard({
+        parameters: [LOCATION_PARAMETER, TEXT_PARAMETER],
+        dashcards: [
+          createDashcard(1, PEOPLE_CARD, [
+            mapping(LOCATION_PARAMETER, PEOPLE_CARD.id, PEOPLE.STATE),
+            mapping(TEXT_PARAMETER, PEOPLE_CARD.id, PEOPLE.NAME),
+          ]),
+          createDashcard(2, ORDERS_CARD, [
+            mapping(LOCATION_PARAMETER, ORDERS_CARD.id, PEOPLE.CITY),
+            mapping(TEXT_PARAMETER, ORDERS_CARD.id, PEOPLE.NAME),
+          ]),
+        ],
+      });
+
+      expect(
+        within(getFilterWidgets()).getByLabelText("Location"),
+      ).toBeInTheDocument();
+      expect(
+        within(getFilterWidgets()).getByLabelText("Text"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      const sidebar = await editFilter("Location");
+      const [peopleDashcard, ordersDashcard] = getDashcards();
+      expect(
+        await within(peopleDashcard).findByRole("button", {
+          name: /People\.State/,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(ordersDashcard).getByRole("button", { name: /User\.City/ }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        within(sidebar).getByRole("button", { name: "Disconnect from cards" }),
+      );
+      expect(peopleDashcard).not.toHaveTextContent("People.State");
+      expect(ordersDashcard).not.toHaveTextContent("User.City");
+      expect(
+        within(peopleDashcard).getAllByRole("button", { name: /Select…/ }),
+      ).toHaveLength(1);
+      expect(
+        within(ordersDashcard).getAllByRole("button", { name: /Select…/ }),
+      ).toHaveLength(1);
+
+      await editFilter("Text");
+      expect(
+        await within(peopleDashcard).findByRole("button", {
+          name: /People\.Name/,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(ordersDashcard).getByRole("button", { name: /User\.Name/ }),
+      ).toBeInTheDocument();
+
+      const body = await saveDashboard();
+      expect(body.dashcards).toEqual([
+        expect.objectContaining({
+          id: 1,
+          parameter_mappings: [
+            mapping(TEXT_PARAMETER, PEOPLE_CARD.id, PEOPLE.NAME),
+          ],
+        }),
+        expect.objectContaining({
+          id: 2,
+          parameter_mappings: [
+            mapping(TEXT_PARAMETER, ORDERS_CARD.id, PEOPLE.NAME),
+          ],
+        }),
+      ]);
+      expect(
+        within(getFilterWidgets()).getByLabelText("Text"),
+      ).toBeInTheDocument();
+      expect(
+        within(getFilterWidgets()).queryByLabelText("Location"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should reset the mappings and the default value on a type change, restore the saved operator and mappings for the saved type, and preselect the default operator of each type", async () => {
+      const textParameter = {
+        ...TEXT_PARAMETER,
+        type: "string/does-not-contain",
+        default: "value to check default",
+      };
+      const categoryMapping = mapping(
+        CATEGORY_PARAMETER,
+        PEOPLE_CARD.id,
+        PEOPLE.SOURCE,
+      );
+      await setupStructuredDashboard({
+        parameters: [CATEGORY_PARAMETER, textParameter],
+        dashcards: [
+          createDashcard(1, PEOPLE_CARD, [
+            categoryMapping,
+            mapping(textParameter, PEOPLE_CARD.id, PEOPLE.NAME),
+          ]),
+        ],
+      });
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      const sidebar = await editFilter("Text");
+      const [dashcard] = getDashcards();
+      expect(
+        await within(dashcard).findByRole("button", { name: /People\.Name/ }),
+      ).toBeInTheDocument();
+      expect(getSettingInput("Does not contain")).toBeInTheDocument();
+      expect(
+        within(sidebar).getByText("value to check default"),
+      ).toBeInTheDocument();
+
+      await changeSetting("Text or Category", "Number");
+      expect(within(sidebar).getByText("No default")).toBeInTheDocument();
+      expect(
+        within(sidebar).queryByText("value to check default"),
+      ).not.toBeInTheDocument();
+      expect(getSettingInput("Equal to")).toBeInTheDocument();
+      expect(dashcard).not.toHaveTextContent("People.Name");
+
+      await changeSetting("Number", "Text or Category");
+      expect(getSettingInput("Does not contain")).toBeInTheDocument();
+      expect(getSettingInput("Text or Category")).toBeInTheDocument();
+      expect(within(sidebar).getByLabelText("Label")).toHaveValue("Text");
+      expect(
+        await within(dashcard).findByRole("button", { name: /People\.Name/ }),
+      ).toBeInTheDocument();
+
+      await changeSetting("Text or Category", "Number");
+      await changeSetting("Number", "ID");
+      expect(getSettingInput("Numeric ID")).toBeInTheDocument();
+
+      await changeSetting("ID", "Date picker");
+      expect(getSettingInput("All Options")).toBeInTheDocument();
+
+      await changeSetting("Date picker", "Location");
+      expect(getSettingInput("Is")).toBeInTheDocument();
+
+      const body = await saveDashboard();
+      expect(body.parameters).toEqual([
+        CATEGORY_PARAMETER,
+        expect.objectContaining({
+          id: TEXT_PARAMETER.id,
+          type: "string/=",
+          sectionId: "location",
+        }),
+      ]);
+      expect(body.parameters[1]).not.toHaveProperty("default");
+      expect(body.dashcards).toEqual([
+        expect.objectContaining({
+          id: 1,
+          parameter_mappings: [categoryMapping],
+        }),
+      ]);
+      expect(
+        within(getFilterWidgets()).getByLabelText("Category"),
+      ).toBeInTheDocument();
+      expect(
+        within(getFilterWidgets()).queryByLabelText("Text"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should keep the mappings and reset the default value on an operator change", async () => {
+      const textParameter = {
+        ...TEXT_PARAMETER,
+        default: "value to check default",
+      };
+      const categoryMapping = mapping(
+        CATEGORY_PARAMETER,
+        PEOPLE_CARD.id,
+        PEOPLE.SOURCE,
+      );
+      const textMapping = mapping(textParameter, PEOPLE_CARD.id, PEOPLE.NAME);
+      await setupStructuredDashboard({
+        parameters: [CATEGORY_PARAMETER, textParameter],
+        dashcards: [
+          createDashcard(1, PEOPLE_CARD, [categoryMapping, textMapping]),
+        ],
+      });
+
+      await userEvent.click(screen.getByLabelText("Edit dashboard"));
+      const sidebar = await editFilter("Text");
+      const [dashcard] = getDashcards();
+      expect(
+        within(sidebar).getByText("value to check default"),
+      ).toBeInTheDocument();
+      expect(
+        await within(dashcard).findByRole("button", { name: /People\.Name/ }),
+      ).toBeInTheDocument();
+
+      await changeSetting("Is", "Contains");
+      expect(within(sidebar).getByText("No default")).toBeInTheDocument();
+      expect(
+        within(sidebar).queryByText("value to check default"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dashcard).getByRole("button", { name: /People\.Name/ }),
+      ).toBeInTheDocument();
+
+      const body = await saveDashboard();
+      expect(body.parameters).toEqual([
+        CATEGORY_PARAMETER,
+        expect.objectContaining({
+          id: TEXT_PARAMETER.id,
+          type: "string/contains",
+          sectionId: "string",
+        }),
+      ]);
+      expect(body.parameters[1]).not.toHaveProperty("default");
+      expect(body.dashcards).toEqual([
+        expect.objectContaining({
+          id: 1,
+          parameter_mappings: [categoryMapping, textMapping],
+        }),
+      ]);
+      expect(
+        within(getFilterWidgets()).getByLabelText("Text"),
       ).toBeInTheDocument();
     });
   });

@@ -5,9 +5,11 @@
   (:require
    [metabase.api.common :as api]
    [metabase.embedding.validation :as embedding.validation]
+   [metabase.events.core :as events]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.queries.db :as queries.db]
+   [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.util.i18n :refer [tru]]
@@ -62,7 +64,7 @@
   [card-before-updates :- ::queries.schema/card
    card-updates        :- ::queries.schema/card]
   (when (api/column-will-change? (:dataset_query card-before-updates) (get card-updates :dataset_query ::api/not-provided))
-    (query-perms/check-run-permissions-for-query (dissoc (:dataset_query card-updates) :query-permissions/perms))))
+    (query-perms/check-run-permissions-for-queries [(dissoc (:dataset_query card-updates) :query-permissions/perms)])))
 
 (defn- check-embedding-enabled-to-change-embedding
   "Embedding must be enabled to change the value of `enable_embedding`, `embedding_type` or `embedding_params`."
@@ -85,7 +87,7 @@
   [query]
   ;; Strip :query-permissions/perms first -- it is populated internally by the QP middleware, so
   ;; any value already on the incoming query is dropped here.
-  (query-perms/check-run-permissions-for-query (dissoc query :query-permissions/perms)))
+  (query-perms/check-run-permissions-for-queries [(dissoc query :query-permissions/perms)]))
 
 (defn check-allowed-to-create-card!
   "Throws unless `card` can be saved as `card-type` and the current user may create it and run its query."
@@ -94,7 +96,16 @@
   (check-allowed-to-run-query! (:dataset_query card))
   ;; if a `dashboard-id` is specified, check permissions on the *dashboard's* collection ID.
   (api/create-check :model/Card (assoc card :collection_id (actual-collection-id card)))
+  (queries.card/check-new-card-goal-references card)
   (check-no-save-cycle (:dataset_query card)))
+
+(defn- check-updated-card-can-be-saved
+  "Throws a 400 when `card-updates` change the query or the type of `card-before-update` into a Card that cannot be saved."
+  [card-before-update card-updates]
+  (let [card-type (or (:type card-updates) (:type card-before-update))]
+    (when (and (= card-type :metric)
+               (or (:dataset_query card-updates) (:type card-updates)))
+      (check-card-can-be-saved! (or (:dataset_query card-updates) (:dataset_query card-before-update)) card-type))))
 
 (mu/defn check-allowed-to-update-card!
   "Throws unless the current user may apply `card-updates` to `card-before-update`."
@@ -102,6 +113,21 @@
    card-updates       :- ::queries.schema/card]
   (check-embedding-enabled-to-change-embedding card-before-update card-updates)
   (api/update-check card-before-update card-updates)
-  (doseq [f [check-update-result-metadata-data-perms
+  (queries.card/check-updated-goal-references [[card-before-update card-updates]])
+  (doseq [f [check-updated-card-can-be-saved
+             check-update-result-metadata-data-perms
              check-allowed-to-modify-query]]
     (f card-before-update card-updates)))
+
+(defn check-allowed-to-update-cards!
+  "Throws a 403 unless the current user may apply to each of `card-changes`, `[card changes]` pairs of Cards hydrated
+  with `:can_write`, its changes, with what the Cards depend on read together, publishing the failure for the first
+  Card that they may not."
+  [card-changes]
+  (when-not (queries.card/can-update-cards? card-changes)
+    (events/publish-event! :event/update-permission-failure
+                           {:user-id api/*current-user-id*
+                            :object  (first (or (queries.card/first-update-refused card-changes)
+                                                (first card-changes)))})
+    (api/check-403 false))
+  (queries.card/check-updated-goal-references card-changes))

@@ -12,11 +12,13 @@
   query-handle lifecycle management."
   (:require
    [clojure.string :as str]
+   [metabase.auth-identity.models.auth-identity :as models.auth-identity]
    [metabase.mcp.db :as mcp.db]
-   [metabase.mcp.models.mcp-query-handle]
+   [metabase.mcp.models.mcp-query-handle :as mcp-query-handle]
    [metabase.mcp.scope :as mcp.scope]
    [metabase.mcp.settings :as mcp.settings]
    [metabase.session.core :as session]
+   [metabase.session.models.session :as models.session]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr])
@@ -184,11 +186,14 @@
 
 (mr/def ::session-payload
   "The unsigned client-capability hint carried in the second segment of an `Mcp-Session-Id`: the
-   payload version and whether the client can render MCP Apps UI. Server-minted and only echoed back
-   by clients; validated before we read its `:ui` flag, which is the only thing relayed onward."
+   payload version, whether the client can render MCP Apps UI, and whether it reads standard tool input schemas.
+   Server-minted and only echoed back by clients; validated before we read its `:ui` and `:standard` flags, the only
+   things relayed onward."
   [:map
-   [:v  :int]
-   [:ui :boolean]])
+   [:v        :int]
+   [:ui       :boolean]
+   ;; optional, so this node accepts a payload that an older node minted without the flag
+   [:standard {:optional true} :boolean]])
 
 (def ^:private max-session-id-length
   "Maximum persisted length for `mcp_query_handle.mcp_session_id`."
@@ -254,7 +259,7 @@
            ;; any well-formed one works for its presenter — but claims nothing, so the gate it feeds fails
            ;; closed rather than trusting a self-assertion.
            :payload  (if signed?
-                       (select-keys decoded-payload [:ui])
+                       (select-keys decoded-payload [:ui :standard])
                        {:ui false})}
 
           ;; During rolling deploys, a newer node may mint a capability payload version this node does not understand.
@@ -268,13 +273,13 @@
 (defn- session-parts
   "Parse an MCP session id into a UUID correlator plus optional client-capability hint.
 
-  New session ids have the form `<uuid>.<base64url-json>.<signature>`, currently with payload
-  `{\"v\":1,\"ui\":true}`. An id whose signature is absent or wrong is still a VALID session — it is a
-  stateless correlator and any well-formed one works for its presenter — but its capability claim is not
-  believed, so a client cannot self-assert MCP Apps support by forging a payload. We keep
-  the UUID as the first segment because existing MCP session behavior derives the embedding session key from this
-  server-created id, while the JSON segment lets us remember initialize-time UI capability statelessly across multiple
-  Metabase webservers."
+  New session ids have the form `<uuid>.<base64url-json>.<signature>`.
+  An id whose signature is absent or wrong is still a VALID session — it is a stateless correlator and any well-formed
+  one works for its presenter — but its capability claim is not believed, so a client cannot self-assert MCP Apps
+  support by forging a payload.
+  We keep the UUID as the first segment because existing MCP session behavior derives the embedding session key from
+  this server-created id, while the JSON segment lets us remember initialize-time UI capability statelessly across
+  multiple Metabase webservers."
   [session-id]
   (when (and (string? session-id)
              (<= (count session-id) max-session-id-length))
@@ -297,10 +302,11 @@
   client makes about itself, and any caller could mint one asserting MCP Apps support it never advertised.
   The id itself remains an opaque stateless correlator — see [[session-parts]] for why an unproven claim
   downgrades the capability rather than rejecting the session."
-  [{:keys [supports-mcp-ui?]}]
+  [{:keys [supports-mcp-ui? standard-input-schemas?]}]
   (let [uuid       (str (UUID/randomUUID))
-        payload    (encode-session-payload {:v  session-payload-version
-                                            :ui (true? supports-mcp-ui?)})
+        payload    (encode-session-payload {:v        session-payload-version
+                                            :ui       (true? supports-mcp-ui?)
+                                            :standard (true? standard-input-schemas?)})
         session-id (str uuid "." payload "." (session-payload-signature uuid payload))]
     ;; Enforce the `mcp_query_handle.mcp_session_id` column width (254) at the mint site, not only on the read path
     ;; ([[session-parts]]). A future payload field that pushed an id past the cap would otherwise mint fine and
@@ -341,6 +347,13 @@
   ([_user-id metadata]
    (create-session-id metadata)))
 
+(defn- signed-payload-flag?
+  "True when the signed capability payload of `session-id` sets flag `k`; false for an unsigned payload or none."
+  [session-id k]
+  (boolean
+   (when-let [{:keys [payload extended]} (session-parts session-id)]
+     (and extended (true? (get payload k))))))
+
 (defn supports-mcp-ui?
   "Return true if the client PROVABLY advertised MCP Apps UI support during initialize.
 
@@ -349,9 +362,12 @@
   true here, which meant a caller could bypass the whole gate by simply omitting the payload. Both that and an
   unsigned payload now fail closed."
   [session-id]
-  (boolean
-   (when-let [{:keys [payload extended]} (session-parts session-id)]
-     (and extended (true? (:ui payload))))))
+  (signed-payload-flag? session-id :ui))
+
+(defn standard-input-schemas?
+  "Return true if the client that initialized `session-id` reads standard tool input schemas."
+  [session-id]
+  (signed-payload-flag? session-id :standard))
 
 (defn get-or-create-embedding-session!
   "Materialize and return the `core_session` row backing this MCP session.
@@ -373,7 +389,9 @@
     ;; colliding rows arbitrarily. Cross-user UUID collisions are an unaddressed risk
     ;; across the whole session model (cookie sessions included) — it belongs in the
     ;; auth layer, not here, and no constraint shape at this call site can fix it.
-    (mcp.db/get-or-create-core-session! key-hashed user-id)))
+    (models.session/get-or-create-mcp-session!
+     key-hashed user-id
+     (:id (models.auth-identity/get-or-create-auth-identity! user-id session/mcp-provider)))))
 
 (defn owned-by-user?
   "Return true if no `core_session` has been materialized for this session yet (i.e. no ownership to violate), or if
@@ -412,7 +430,7 @@
    ;; filters on for cross-session ownership.
    (let [core-session-id (:id (get-or-create-embedding-session! mcp-session-id user-id))
          handle-id       (str (UUID/randomUUID))]
-     (mcp.db/insert-query-handle!
+     (mcp-query-handle/create-mcp-query-handle!
       handle-id
       (cond-> {:mcp_session_id  mcp-session-id
                :core_session_id core-session-id
@@ -479,5 +497,5 @@
   [session-id user-id]
   (assert-session-id! session-id)
   (let [key-hashed (session/hash-session-key (derive-embedding-session-key session-id))]
-    (mcp.db/delete-query-handles-for-user-session! session-id key-hashed user-id)
-    (mcp.db/delete-session-for-user! key-hashed user-id)))
+    (mcp-query-handle/delete-mcp-query-handles-for-session! session-id key-hashed user-id)
+    (models.session/delete-mcp-session! key-hashed user-id)))

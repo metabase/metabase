@@ -87,19 +87,20 @@
              versions)))))
 
 (task/defjob AbandonmentEmail
-  {:saved-class "metabase.app_db.custom_migrations_test.AbandonmentEmail"}
+  {:saved-class "metabase.app_db.custom_migrations_test.AbandonmentEmail"
+   :worktree-scope :main}
   [_]
   :default)
 
 (defn- table-default [table]
   (letfn [(with-timestamped [props]
-            (merge props {:created_at :%now :updated_at :%now}))]
+            (merge props {:created_at [:now] :updated_at [:now]}))]
     (case table
       :core_user         {:first_name  (mt/random-name)
                           :last_name   (mt/random-name)
                           :email       (mt/random-email)
                           :password    "superstrong"
-                          :date_joined :%now}
+                          :date_joined [:now]}
       :metabase_database (with-timestamped
                            {:name       (mt/random-name)
                             :engine     "h2"
@@ -109,7 +110,7 @@
                             :dataset_query          "{}"
                             :display                "table"
                             :visualization_settings "{}"})
-      :revision          {:timestamp :%now}
+      :revision          {:timestamp [:now]}
       :pulse             (with-timestamped
                            {:name       (mt/random-name)
                             :parameters "{}"})
@@ -192,17 +193,17 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-id     (t2/insert-returning-pks! (t2/table-name :model/Card)
                                                   {:name                   "My Saved Question"
-                                                   :created_at             :%now
-                                                   :updated_at             :%now
+                                                   :created_at             [:now]
+                                                   :updated_at             [:now]
                                                    :creator_id             user-id
                                                    :display                "table"
                                                    :dataset_query          "{}"
@@ -258,17 +259,17 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-id     (t2/insert-returning-pks! (t2/table-name :model/Card)
                                                   {:name                   "My Saved Question"
-                                                   :created_at             :%now
-                                                   :updated_at             :%now
+                                                   :created_at             [:now]
+                                                   :updated_at             [:now]
                                                    :creator_id             user-id
                                                    :display                "table"
                                                    :dataset_query          "{}"
@@ -333,17 +334,17 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-id     (t2/insert-returning-pks! (t2/table-name :model/Card)
                                                   {:name                   "My Saved Question"
-                                                   :created_at             :%now
-                                                   :updated_at             :%now
+                                                   :created_at             [:now]
+                                                   :updated_at             [:now]
                                                    :creator_id             user-id
                                                    :display                "table"
                                                    :dataset_query          "{}"
@@ -379,7 +380,7 @@
                                                                                        :last_name   "Hughes"
                                                                                        :email       "howard@aircraft.com"
                                                                                        :password    "superstrong"
-                                                                                       :date_joined :%now}))
+                                                                                       :date_joined [:now]}))
             dashboard-id (first (t2/insert-returning-pks! :model/Dashboard {:name       "A dashboard"
                                                                             :creator_id user-id}))
             tab1-id      (first (t2/insert-returning-pks! :model/DashboardTab {:name         "Tab 1"
@@ -468,7 +469,7 @@
                                                          :last_name   "Hughes"
                                                          :email       "howard@aircraft.com"
                                                          :password    "superstrong"
-                                                         :date_joined :%now}))
+                                                         :date_joined [:now]}))
 
           cards        [{:row 15 :col 0  :size_x 12 :size_y 8}
                         {:row 7  :col 12 :size_x 6  :size_y 8}
@@ -490,7 +491,7 @@
                                                         :model     "Dashboard"
                                                         :model_id  1
                                                         :user_id   user-id
-                                                        :timestamp :%now}))]
+                                                        :timestamp [:now]}))]
       (migrate!)
       (testing "forward migration migrate correclty"
         (is (= [{:row 15 :col 0  :size_x 16 :size_y 8}
@@ -520,7 +521,7 @@
                                                          :last_name   "Hughes"
                                                          :email       "howard@aircraft.com"
                                                          :password    "superstrong"
-                                                         :date_joined :%now}))
+                                                         :date_joined [:now]}))
 
           cards        [{:id 1 :row 0 :col 0 :size_x 4 :size_y 4}          ; correct case
                         {:id 2 :row 0 :col 0 :sizeX 4 :sizeY 4}            ; sizeX and sizeY are legacy names
@@ -532,7 +533,7 @@
                                                         :model     "Dashboard"
                                                         :model_id  1
                                                         :user_id   user-id
-                                                        :timestamp :%now}))]
+                                                        :timestamp [:now]}))]
       (migrate!)
       (testing "forward migration migrate correclty and ignore failures"
         (is (= [{:id 1 :row 0 :col 0 :size_x 5 :size_y 4}
@@ -650,14 +651,14 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             card        {:visualization_settings visualization-settings}
             revision-id (t2/insert-returning-pks! (t2/table-name :model/Revision)
                                                   {:model     "Card"
                                                    :model_id  1 ;; TODO: this could be a foreign key in the future
                                                    :user_id   user-id
                                                    :object    (json/encode card)
-                                                   :timestamp :%now})]
+                                                   :timestamp [:now]})]
         (migrate!)
         (testing "legacy column_settings are updated"
           (is (= expected
@@ -724,13 +725,13 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             revision-id (t2/insert-returning-pks! (t2/table-name :model/Revision)
                                                   {:model     "Card"
                                                    :model_id  1 ;; TODO: this could be a foreign key in the future
                                                    :user_id   user-id
                                                    :object    (json/encode card)
-                                                   :timestamp :%now})]
+                                                   :timestamp [:now]})]
         (migrate!)
         (testing "column_settings field refs are updated"
           (is (= expected
@@ -775,17 +776,17 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-id     (t2/insert-returning-pks! (t2/table-name :model/Card)
                                                   {:name                   "My Saved Question"
-                                                   :created_at             :%now
-                                                   :updated_at             :%now
+                                                   :created_at             [:now]
+                                                   :updated_at             [:now]
                                                    :creator_id             user-id
                                                    :display                "table"
                                                    :dataset_query          "{}"
@@ -863,17 +864,17 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-id     (t2/insert-returning-pks! (t2/table-name :model/Card)
                                                   {:name                   "My Saved Question"
-                                                   :created_at             :%now
-                                                   :updated_at             :%now
+                                                   :created_at             [:now]
+                                                   :updated_at             [:now]
                                                    :creator_id             user-id
                                                    :display                "table"
                                                    :dataset_query          "{}"
@@ -932,14 +933,14 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             dashboard   {:cards [{:visualization_settings visualization-settings}]}
             revision-id (t2/insert-returning-pks! (t2/table-name :model/Revision)
                                                   {:model     "Dashboard"
                                                    :model_id  1
                                                    :user_id   user-id
                                                    :object    (json/encode dashboard)
-                                                   :timestamp :%now})]
+                                                   :timestamp [:now]})]
         (migrate!)
         (testing "legacy column_settings are updated"
           (is (= expected
@@ -996,17 +997,17 @@
                                                           :last_name   "Hughes"
                                                           :email       "howard@aircraft.com"
                                                           :password    "superstrong"
-                                                          :date_joined :%now})
+                                                          :date_joined [:now]})
             database-id        (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                          {:name       "DB"
                                                           :engine     "h2"
-                                                          :created_at :%now
-                                                          :updated_at :%now
+                                                          :created_at [:now]
+                                                          :updated_at [:now]
                                                           :details    "{}"})
             [card-id]          (t2/insert-returning-pks! (t2/table-name :model/Card)
                                                          {:name                   "My Saved Question"
-                                                          :created_at             :%now
-                                                          :updated_at             :%now
+                                                          :created_at             [:now]
+                                                          :updated_at             [:now]
                                                           :creator_id             user-id
                                                           :display                "table"
                                                           :dataset_query          (json/encode {:database 1
@@ -1029,7 +1030,7 @@
                                                    :model_id  1
                                                    :user_id   user-id
                                                    :object    (json/encode dashboard)
-                                                   :timestamp :%now})]
+                                                   :timestamp [:now]})]
         (migrate!)
         (testing "column_settings field refs are updated"
           (is (= expected
@@ -1057,80 +1058,75 @@
 (deftest ^:mb/old-migrations-test migrate-database-options-to-database-settings-test
   (let [do-test
         (fn [encrypted?]
-          ;; set-new-database-permissions! relies on the data_permissions table, which was added after the migrations
-          ;; we're testing here, so let's override it to be a no-op. Other tests add DBs using the table name instead of
-          ;; model name, so they don't hit the post-insert hook, but here we're relying on the transformations being
-          ;; applied so we can't do that.
-          (mt/with-dynamic-fn-redefs [database/set-new-database-permissions! (constantly nil)]
-            (impl/test-migrations ["v48.00-001" "v48.00-002"] [migrate!]
-              (let [default-db                {:name       "DB"
-                                               :engine     "postgres"
-                                               :created_at :%now
-                                               :updated_at :%now}
-                    success-id                (first (t2/insert-returning-pks!
-                                                      :model/Database
-                                                      (merge default-db
-                                                             {:options  (json/encode {:persist-models-enabled true})
-                                                              :settings {:database-enable-actions true}})))
-                    options-nil-settings-id   (first (t2/insert-returning-pks!
-                                                      :model/Database
-                                                      (merge default-db
-                                                             {:options  (json/encode {:persist-models-enabled true})
-                                                              :settings nil})))
-                    options-empty-settings-id (first (t2/insert-returning-pks!
-                                                      :model/Database
-                                                      (merge default-db
-                                                             {:options  (json/encode {:persist-models-enabled true})
-                                                              :settings {}})))
-                    nil-options-id            (first (t2/insert-returning-pks!
-                                                      :model/Database
-                                                      (merge default-db
-                                                             {:options  nil
-                                                              :settings {:database-enable-actions true}})))
-                    empty-options-id          (first (t2/insert-returning-pks!
-                                                      :model/Database
-                                                      (merge default-db
-                                                             {:options  "{}"
-                                                              :settings {:database-enable-actions true}})))]
-                (testing "fowward migration\n"
-                  (when encrypted?
-                    (testing "make sure the settings is encrypted before the migration"
-                      (is (true? (encryption/possibly-encrypted-string?
-                                  (:settings (t2/query-one {:select [:settings]
-                                                            :from [:metabase_database]
-                                                            :where [[:= :id success-id]]})))))))
-                  (migrate!)
-                  (when encrypted?
-                    (testing "make sure the settings is encrypted after the migration"
-                      (is (true? (encryption/possibly-encrypted-string?
-                                  (:settings (t2/query-one {:select [:settings]
-                                                            :from [:metabase_database]
-                                                            :where [[:= :id success-id]]})))))))
-                  (testing "the options is merged into settings correctly"
-                    (is (= {:persist-models-enabled true
-                            :database-enable-actions true}
-                           (t2/select-one-fn :settings :model/Database :id success-id)))
-                    (testing "even when settings is nil"
-                      (is (= {:persist-models-enabled true}
-                             (t2/select-one-fn :settings :model/Database :id options-nil-settings-id))))
-                    (testing "even when settings is empty"
-                      (is (= {:persist-models-enabled true}
-                             (t2/select-one-fn :settings :model/Database :id options-empty-settings-id)))))
-                  (testing "nil or empty options doesn't break migration"
-                    (is (= {:database-enable-actions true}
-                           (t2/select-one-fn :settings :model/Database :id nil-options-id)))
-                    (is (= {:database-enable-actions true}
-                           (t2/select-one-fn :settings :model/Database :id empty-options-id)))))
-                (testing "rollback migration"
-                  (migrate! :down 46)
-                  (testing "the persist-models-enabled is assoced back to options"
-                    (is (= {:options  "{\"persist-models-enabled\":true}"
-                            :settings {:database-enable-actions true}}
-                           (t2/select-one [:model/Database :settings :options] :id success-id))))
-                  (testing "if settings doesn't have :persist-models-enabled, then options is empty map"
-                    (is (= {:options  nil
-                            :settings {:database-enable-actions true}}
-                           (t2/select-one [:model/Database :settings :options] :id empty-options-id)))))))))]
+          (impl/test-migrations ["v48.00-001" "v48.00-002"] [migrate!]
+            (let [default-db                {:name       "DB"
+                                             :engine     "postgres"
+                                             :created_at [:now]
+                                             :updated_at [:now]}
+                  success-id                (first (t2/insert-returning-pks!
+                                                    :model/Database
+                                                    (merge default-db
+                                                           {:options  (json/encode {:persist-models-enabled true})
+                                                            :settings {:database-enable-actions true}})))
+                  options-nil-settings-id   (first (t2/insert-returning-pks!
+                                                    :model/Database
+                                                    (merge default-db
+                                                           {:options  (json/encode {:persist-models-enabled true})
+                                                            :settings nil})))
+                  options-empty-settings-id (first (t2/insert-returning-pks!
+                                                    :model/Database
+                                                    (merge default-db
+                                                           {:options  (json/encode {:persist-models-enabled true})
+                                                            :settings {}})))
+                  nil-options-id            (first (t2/insert-returning-pks!
+                                                    :model/Database
+                                                    (merge default-db
+                                                           {:options  nil
+                                                            :settings {:database-enable-actions true}})))
+                  empty-options-id          (first (t2/insert-returning-pks!
+                                                    :model/Database
+                                                    (merge default-db
+                                                           {:options  "{}"
+                                                            :settings {:database-enable-actions true}})))]
+              (testing "fowward migration\n"
+                (when encrypted?
+                  (testing "make sure the settings is encrypted before the migration"
+                    (is (true? (encryption/possibly-encrypted-string?
+                                (:settings (t2/query-one {:select [:settings]
+                                                          :from [:metabase_database]
+                                                          :where [[:= :id success-id]]})))))))
+                (migrate!)
+                (when encrypted?
+                  (testing "make sure the settings is encrypted after the migration"
+                    (is (true? (encryption/possibly-encrypted-string?
+                                (:settings (t2/query-one {:select [:settings]
+                                                          :from [:metabase_database]
+                                                          :where [[:= :id success-id]]})))))))
+                (testing "the options is merged into settings correctly"
+                  (is (= {:persist-models-enabled true
+                          :database-enable-actions true}
+                         (t2/select-one-fn :settings :model/Database :id success-id)))
+                  (testing "even when settings is nil"
+                    (is (= {:persist-models-enabled true}
+                           (t2/select-one-fn :settings :model/Database :id options-nil-settings-id))))
+                  (testing "even when settings is empty"
+                    (is (= {:persist-models-enabled true}
+                           (t2/select-one-fn :settings :model/Database :id options-empty-settings-id)))))
+                (testing "nil or empty options doesn't break migration"
+                  (is (= {:database-enable-actions true}
+                         (t2/select-one-fn :settings :model/Database :id nil-options-id)))
+                  (is (= {:database-enable-actions true}
+                         (t2/select-one-fn :settings :model/Database :id empty-options-id)))))
+              (testing "rollback migration"
+                (migrate! :down 46)
+                (testing "the persist-models-enabled is assoced back to options"
+                  (is (= {:options  "{\"persist-models-enabled\":true}"
+                          :settings {:database-enable-actions true}}
+                         (t2/select-one [:model/Database :settings :options] :id success-id))))
+                (testing "if settings doesn't have :persist-models-enabled, then options is empty map"
+                  (is (= {:options  nil
+                          :settings {:database-enable-actions true}}
+                         (t2/select-one [:model/Database :settings :options] :id empty-options-id))))))))]
     (do-test false)
     (encryption-test/with-secret-key "dont-tell-anyone-about-this"
       (do-test true))))
@@ -1442,12 +1438,12 @@
                                                           :last_name   "Hughes"
                                                           :email       "howard@aircraft.com"
                                                           :password    "superstrong"
-                                                          :date_joined :%now})
+                                                          :date_joined [:now]})
                 [database-id]  (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                          {:name       "DB"
                                                           :engine     "h2"
-                                                          :created_at :%now
-                                                          :updated_at :%now
+                                                          :created_at [:now]
+                                                          :updated_at [:now]
                                                           :details    "{}"})
                 [card-id]      (t2/insert-returning-pks!
                                 :report_card
@@ -1457,8 +1453,8 @@
                                  :creator_id             user-id
                                  :database_id            database-id
                                  :name                   "My Card"
-                                 :created_at             :%now
-                                 :updated_at             :%now})
+                                 :created_at             [:now]
+                                 :updated_at             [:now]})
                 [dashboard-id] (t2/insert-returning-pks! :model/Dashboard {:name       "My Dashboard"
                                                                            :creator_id user-id
                                                                            :parameters []})
@@ -1581,16 +1577,12 @@
 (defn- table-and-column-of-type
   [ttype]
   (->> (t2/query
-        [(case (mdb/db-type)
-           :postgres
-           (format "SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE data_type = '%s' AND table_schema = 'public';"
-                   ttype)
-           :mysql
-           (format "SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE data_type = '%s' AND table_schema = '%s';"
-                   ttype (-> (mdb/data-source) .getConnection .getCatalog))
-           :h2
-           (format "SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE data_type = '%s';"
-                   ttype))])
+        {:select [:table_name :column_name :is_nullable]
+         :from   [:information_schema.columns]
+         :where  (case (mdb/db-type)
+                   :postgres [:and [:= :data_type ttype] [:= :table_schema "public"]]
+                   :mysql    [:and [:= :data_type ttype] [:= :table_schema (-> (mdb/data-source) .getConnection .getCatalog)]]
+                   :h2       [:= :data_type ttype])})
        (map (fn [{:keys [table_name column_name is_nullable]}]
               [(keyword (u/lower-case-en table_name)) (keyword (u/lower-case-en column_name)) (= is_nullable "YES")]))
        set))
@@ -1625,10 +1617,10 @@
                                                            :last_name   "Hughes"
                                                            :email       "howard@aircraft.com"
                                                            :password    "superstrong"
-                                                           :date_joined :%now})
+                                                           :date_joined [:now]})
               session (t2/insert-returning-instance! :core_session {:user_id    user-id
                                                                     :id         (str (random-uuid))
-                                                                    :created_at :%now})]
+                                                                    :created_at [:now]})]
           (t2/update! :core_session :id (:id session) {:anti_csrf_token "normal"})
           (testing "created_at shouldn't change if there is an update"
             (is (= (:created_at session)
@@ -1906,18 +1898,18 @@
                                                    :last_name   "Hughes"
                                                    :email       "howard@aircraft.com"
                                                    :password    "superstrong"
-                                                   :date_joined :%now})
+                                                   :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-ids    (t2/insert-returning-pks! (t2/table-name :model/Card)
                                                   (mapv (fn [[name {:keys [card]}]]
                                                           (merge card {:name name
-                                                                       :created_at    :%now
-                                                                       :updated_at    :%now
+                                                                       :created_at    [:now]
+                                                                       :updated_at    [:now]
                                                                        :creator_id    user-id
                                                                        :dataset_query "{}"
                                                                        :database_id   database-id
@@ -1939,8 +1931,8 @@
 (def ^:private migrate-uploads-default-db
   {:name       "DB"
    :engine     "h2"
-   :created_at :%now
-   :updated_at :%now
+   :created_at [:now]
+   :updated_at [:now]
    :details    "{}"})
 
 (deftest ^:mb/old-migrations-test migrate-uploads-settings-test-1
@@ -2012,7 +2004,7 @@
                   (m/index-by :id (t2/select :metabase_database)))))))))
 
 (defn- sample-content-created? []
-  (boolean (not-empty (t2/query "SELECT * FROM report_dashboard where name = 'E-commerce Insights'"))))
+  (boolean (not-empty (t2/query {:select [:*] :from [:report_dashboard] :where [:= :name "E-commerce Insights"]}))))
 
 (deftest ^:mb/old-migrations-test decrypt-cache-settings-test
   (impl/test-migrations "v50.2024-06-12T12:33:07" [migrate!]
@@ -2080,17 +2072,17 @@
                                                :last_name   "Hughes"
                                                :email       "howard@aircraft.com"
                                                :password    "superstrong"
-                                               :date_joined :%now})
+                                               :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-id (t2/insert-returning-pks! (t2/table-name :model/Card)
                                               {:name                   "My Saved Question"
-                                               :created_at             :%now
-                                               :updated_at             :%now
+                                               :created_at             [:now]
+                                               :updated_at             [:now]
                                                :creator_id             user-id
                                                :display                "table"
                                                :dataset_query          "{}"
@@ -2123,17 +2115,17 @@
                                                :last_name   "Hughes"
                                                :email       "howard@aircraft.com"
                                                :password    "superstrong"
-                                               :date_joined :%now})
+                                               :date_joined [:now]})
             database-id (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                   {:name       "DB"
                                                    :engine     "h2"
-                                                   :created_at :%now
-                                                   :updated_at :%now
+                                                   :created_at [:now]
+                                                   :updated_at [:now]
                                                    :details    "{}"})
             card-id (t2/insert-returning-pks! (t2/table-name :model/Card)
                                               {:name                   "My Saved Question"
-                                               :created_at             :%now
-                                               :updated_at             :%now
+                                               :created_at             [:now]
+                                               :updated_at             [:now]
                                                :creator_id             user-id
                                                :display                "table"
                                                :dataset_query          "{}"
@@ -2196,13 +2188,13 @@
       (is (false? (sample-content-created?)))
       (t2/insert-returning-pks! :metabase_database {:name       "db"
                                                     :engine     "h2"
-                                                    :created_at :%now
-                                                    :updated_at :%now
+                                                    :created_at [:now]
+                                                    :updated_at [:now]
                                                     :details    "{}"})
       (t2/query {:delete-from :metabase_database})
       (migrate!)
       (is (false? (sample-content-created?)))
-      (is (empty? (t2/query "SELECT * FROM metabase_database"))
+      (is (empty? (t2/query {:select [:*] :from [:metabase_database]}))
           "No database should have been created"))))
 
 (deftest ^:mb/old-migrations-test create-sample-content-test-3
@@ -2216,7 +2208,7 @@
         :email         "rasta@metabase.com"
         :password      "password"
         :password_salt "and pepper"
-        :date_joined   :%now})
+        :date_joined   [:now]})
       (migrate!)
       (is (false? (sample-content-created?))))))
 
@@ -2224,7 +2216,7 @@
   (testing "Every sample-database field has a non-null effective_type after migration (GHY-3367)"
     (impl/test-migrations "v52.2024-12-03T15:55:22" [migrate!]
       (migrate!)
-      (let [fields (t2/query "SELECT name, base_type, effective_type FROM metabase_field")]
+      (let [fields (t2/query {:select [:name :base_type :effective_type] :from [:metabase_field]})]
         (is (seq fields))
         (is (empty? (filter #(nil? (:effective_type %)) fields)))))))
 
@@ -2249,12 +2241,12 @@
                                        :last_name   "Hughes"
                                        :email       "howard@aircraft.com"
                                        :password    "superstrong"
-                                       :date_joined :%now})
+                                       :date_joined [:now]})
         database-id (insert-returning-pk! (t2/table-name :model/Database)
                                           {:name       "DB"
                                            :engine     "h2"
-                                           :created_at :%now
-                                           :updated_at :%now
+                                           :created_at [:now]
+                                           :updated_at [:now]
                                            :details    "{}"})
         dashboard-id (insert-returning-pk! :model/Dashboard {:name                "My Dashboard"
                                                              :creator_id          user-id
@@ -2270,8 +2262,8 @@
                                            :native native-query})
         single-stage-question-id (insert-returning-pk! (t2/table-name :model/Card)
                                                        {:name                   "Single-stage Question"
-                                                        :created_at             :%now
-                                                        :updated_at             :%now
+                                                        :created_at             [:now]
+                                                        :updated_at             [:now]
                                                         :creator_id             user-id
                                                         :type                   "question"
                                                         :display                "table"
@@ -2281,8 +2273,8 @@
                                                         :collection_id          nil})
         native-question-id (insert-returning-pk! (t2/table-name :model/Card)
                                                  {:name                   "Native Question"
-                                                  :created_at             :%now
-                                                  :updated_at             :%now
+                                                  :created_at             [:now]
+                                                  :updated_at             [:now]
                                                   :creator_id             user-id
                                                   :type                   "question"
                                                   :display                "table"
@@ -2292,8 +2284,8 @@
                                                   :collection_id          nil})
         multi-stage-question-id (insert-returning-pk! (t2/table-name :model/Card)
                                                       {:name                    "Multi-stage Question"
-                                                       :created_at             :%now
-                                                       :updated_at             :%now
+                                                       :created_at             [:now]
+                                                       :updated_at             [:now]
                                                        :creator_id             user-id
                                                        :type                   "question"
                                                        :display                "table"
@@ -2303,8 +2295,8 @@
                                                        :collection_id          nil})
         multi-stage-model-id (insert-returning-pk! (t2/table-name :model/Card)
                                                    {:name                   "Single Stage Question"
-                                                    :created_at             :%now
-                                                    :updated_at             :%now
+                                                    :created_at             [:now]
+                                                    :updated_at             [:now]
                                                     :creator_id             user-id
                                                     :type                   "model"
                                                     :display                "table"
@@ -2348,8 +2340,8 @@
                                (insert-returning-pk! (t2/table-name :model/DashboardCard)
                                                      {:dashboard_id           dashboard-id
                                                       :parameter_mappings     (json/encode pmappings)
-                                                      :created_at             :%now
-                                                      :updated_at             :%now
+                                                      :created_at             [:now]
+                                                      :updated_at             [:now]
                                                       :visualization_settings "{}"
                                                       :card_id                card-id
                                                       :size_x                 4
@@ -2492,8 +2484,8 @@
                               [card-id targets-or-viz-settings]
                               (insert-returning-pk! (t2/table-name :model/DashboardCard)
                                                     {:dashboard_id           dashboard-id
-                                                     :created_at             :%now
-                                                     :updated_at             :%now
+                                                     :created_at             [:now]
+                                                     :updated_at             [:now]
                                                      :parameter_mappings     "[]"
                                                      :visualization_settings (json/encode
                                                                               (if (map? targets-or-viz-settings)
@@ -2612,8 +2604,8 @@
                     (t2/insert! :metabase_database
                                 {:name name
                                  :engine "clickhouse"
-                                 :created_at :%now
-                                 :updated_at :%now
+                                 :created_at [:now]
+                                 :updated_at [:now]
                                  :details (mi/encrypted-json-in details)})))
                 (assert-pre-conditions []
                   (let [clickhouse-dbs (t2/select :metabase_database :engine "clickhouse")
@@ -2763,8 +2755,8 @@
                               :target             target
                               :source_type        source-type
                               :source_database_id db-id
-                              :created_at         :%now
-                              :updated_at         :%now}))
+                              :created_at         [:now]
+                              :updated_at         [:now]}))
             ;; source.query.database takes precedence over target.database
             both-id       (insert! "mbql" (query-source db-id) (target :database db-id))
             ;; source.query.database used when target has no database
@@ -2804,8 +2796,8 @@
           (let [db-id (t2/insert-returning-pk! :metabase_database
                                                {:name "clickhouse cloud upload db"
                                                 :engine "clickhouse"
-                                                :created_at :%now
-                                                :updated_at :%now
+                                                :created_at [:now]
+                                                :updated_at [:now]
                                                 :uploads_enabled true
                                                 :uploads_schema_name uploads-schema-name
                                                 :uploads_table_prefix "uploads_"
@@ -2818,8 +2810,8 @@
                                                           :active active
                                                           :is_upload is-upload
                                                           :display_name display-name
-                                                          :created_at :%now
-                                                          :updated_at :%now}))
+                                                          :created_at [:now]
+                                                          :updated_at [:now]}))
                 ;; An uploads table in a good state, created before uploads_schema_name was set to null
                 uploaded-0 (insert-table! db-id "uploads_test_table_0" "db_foo" true true "Test Table 0")
                 ;; Two upload tables in a bad state, created after uploads_schema_name was set to null
@@ -2875,8 +2867,8 @@
                                                :base_type     "type/DateTimeWithLocalTZ"
                                                :database_type "timestamptz"
                                                :active        true
-                                               :created_at    :%now
-                                               :updated_at    :%now})
+                                               :created_at    [:now]
+                                               :updated_at    [:now]})
             target   (json/encode {:type "table" :schema "public" :name "out"})
             insert-transform!
             (fn [source]
@@ -2886,8 +2878,8 @@
                            :target             target
                            :source_type        "mbql"
                            :source_database_id db-id
-                           :created_at         :%now
-                           :updated_at         :%now}))
+                           :created_at         [:now]
+                           :updated_at         [:now]}))
             ;; Transform with resolvable legacy checkpoint strategy
             resolvable-source
             (json/encode {:type  "query"
@@ -2964,8 +2956,8 @@
                                    :source_type        "mbql"
                                    :source_database_id db-id
                                    :target_db_id       db-id
-                                   :created_at         :%now
-                                   :updated_at         :%now})]
+                                   :created_at         [:now]
+                                   :updated_at         [:now]})]
         (migrate!)
         (testing "Provisional metabase_table created for transform target"
           (let [provisional (first (t2/query {:select [:active :transform_target :data_source :data_authority :display_name]
@@ -2991,8 +2983,8 @@
                 (t2/insert-returning-pk! :auth_identity {:user_id     user-id
                                                          :provider    "totp"
                                                          :credentials credentials-str
-                                                         :created_at  :%now
-                                                         :updated_at  :%now}))
+                                                         :created_at  [:now]
+                                                         :updated_at  [:now]}))
               enc-confirmed   (insert-identity! (:id (new-instance-with-default :core_user))
                                                 (encryption/maybe-encrypt
                                                  (json/encode {:secret "s1" :confirmed_at confirmed-at})))
@@ -3035,7 +3027,7 @@
                                          :email       (str (random-uuid) "@metabase.com")
                                          :password    "irrelevant"
                                          :entity_id   (subs (str/replace (str (random-uuid)) "-" "") 0 21)
-                                         :date_joined :%now})
+                                         :date_joined [:now]})
             insert-client!  (fn [client-id registration-type scopes]
                               (t2/insert-returning-pk!
                                :oauth_client {:client_id         client-id
@@ -3046,8 +3038,8 @@
                                               :scopes            (json/encode scopes)
                                               :registration_type registration-type
                                               :client_type       "public"
-                                              :created_at        :%now
-                                              :updated_at        :%now}))
+                                              :created_at        [:now]
+                                              :updated_at        [:now]}))
             insert-token!   (fn [table client-id scopes]
                               (t2/insert-returning-pk!
                                table {:token      (str (random-uuid))
@@ -3055,7 +3047,7 @@
                                       :client_id  client-id
                                       :scope      (json/encode scopes)
                                       :expiry     (+ (System/currentTimeMillis) 3600000)
-                                      :created_at :%now}))
+                                      :created_at [:now]}))
             dynamic-id      (insert-client! "dynamic-legacy" "dynamic" legacy-scopes)
             static-id       (insert-client! "static-legacy" "static" legacy-scopes)
             legacy-access   (insert-token! :oauth_access_token "dynamic-legacy" legacy-scopes)
@@ -3092,13 +3084,13 @@
                                                               :bundle_path            "dist/index.js"
                                                               :entity_id              (str slug "Entity0000000000")
                                                               :resource_collection_id collection-id
-                                                              :created_at             :%now
-                                                              :updated_at             :%now}))
+                                                              :created_at             [:now]
+                                                              :updated_at             [:now]}))
             old-coll    (t2/insert-returning-pk! :collection {:name       "Data App: sales"
                                                               :slug       "data_app__sales"
                                                               :location   "/"
                                                               :entity_id  "salesCollection000001"
-                                                              :created_at :%now})
+                                                              :created_at [:now]})
             with-coll   (insert-app! "sales" old-coll)
             without     (insert-app! "ops" nil)]
         (migrate!)
@@ -3121,7 +3113,7 @@
                                                                        :location   "/"
                                                                        :namespace  "data-apps"
                                                                        :entity_id  (u/generate-nano-id)
-                                                                       :created_at :%now}))
+                                                                       :created_at [:now]}))
             insert-app!        (fn [slug draft? collection-id]
                                  (t2/insert-returning-pk! :data_app {:name                   slug
                                                                      :display_name           slug
@@ -3129,8 +3121,8 @@
                                                                      :entity_id              (u/generate-nano-id)
                                                                      :draft                  draft?
                                                                      :resource_collection_id collection-id
-                                                                     :created_at             :%now
-                                                                     :updated_at             :%now}))
+                                                                     :created_at             [:now]
+                                                                     :updated_at             [:now]}))
             empty-coll   (insert-collection! "empty")
             used-coll    (insert-collection! "used")
             kept-coll    (insert-collection! "kept")
@@ -3148,7 +3140,7 @@
                                  :location   (str "/" used-coll "/")
                                  :namespace  "data-apps"
                                  :entity_id  (u/generate-nano-id)
-                                 :created_at :%now})
+                                 :created_at [:now]})
         (migrate!)
         (testing "every draft row is gone, with its assignments"
           (is (not (t2/exists? :data_app :id empty-draft)))

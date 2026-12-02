@@ -30,22 +30,23 @@
 
 (defn- refresh-index!
   "Refresh the index on a model. Note, if the index should be removed (no longer a model, archived,
-  etc, (see [[should-deindex?]])) will delete the indexing job."
+  etc, (see [[should-deindex?]])) will delete the indexing job, also when the index is gone."
   [model-index-id]
   (let [model-index (indexed-entities.db/model-index model-index-id)
         model       (when model-index
                       (indexed-entities.db/card (:model_id model-index)))]
-    (if (should-deindex? model model-index)
-      (u/ignore-exceptions
-        (let [trigger-key (model-index/trigger-key model-index-id)]
-          (task/delete-trigger! trigger-key)
-          (indexed-entities.db/delete-model-index! model-index-id)))
-      (model-index/add-values! model-index))))
+    (cond
+      (nil? model-index)                (u/ignore-exceptions
+                                          (model-index/remove-indexing-job {:id model-index-id}))
+      (should-deindex? model model-index) (u/ignore-exceptions
+                                            (model-index/delete-model-indexes! [model-index-id]))
+      :else                             (model-index/add-values! model-index))))
 
 (task/defjob ModelIndexRefresh
   "Refresh model indexed columns"
   {:saved-class "metabase.indexed_entities.task.index_values.ModelIndexRefresh"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [job-context]
   (let [{:strs [model-index-id]} (qc/from-job-data job-context)]
     (refresh-index! model-index-id)))

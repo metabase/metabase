@@ -13,6 +13,8 @@
    [metabase.transforms-rest.db :as transforms-rest.db]
    [metabase.transforms-rest.schema :as transforms-rest.schema]
    [metabase.transforms.core :as transforms.core]
+   [metabase.transforms.models.transform :as transform]
+   [metabase.transforms.models.transform-run-cancelation :as transform-run-cancelation]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.util :as transforms.u]
    [metabase.util :as u]
@@ -328,25 +330,43 @@
                                [:delete-tables {:default false} [:maybe ms/BooleanValue]]]]
   (transforms.core/delete-transforms-folder! (api/write-check :model/Collection id) (boolean delete-tables)))
 
+(defn- check-can-execute
+  "Returns `transform` after throwing a 403 unless the current user may run it, as its `:can_execute` says."
+  [transform]
+  (api/check-403 (:can_execute (t2/hydrate transform :can_execute)))
+  transform)
+
 (api.macros/defendpoint :post "/:id/cancel" :- :nil
-  "Cancel the current run for a given transform."
+  "Cancel the current run for a given transform.
+
+  A cancel is a request, which the process that executes the run acts on. With `force`, the run is finished at once,
+  with no wait for that process. That is for a run whose process is gone, which nothing else finishes on an instance
+  that runs with its scheduler disabled; until it is finished, the transform can not run again. Only a superuser may
+  force: a forced run that a live process still executes is marked canceled while its work goes on."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (let [transform (api/write-check :model/Transform id)
+                    [:id ms/PositiveInt]]
+   {:keys [force]} :- [:map {:closed true}
+                       [:force {:default false} [:maybe ms/BooleanValue]]]]
+  (let [transform (check-can-execute (api/read-check :model/Transform id))
         run       (api/check-404 (transforms.core/running-run-for-transform-id id))]
-    (transforms.core/mark-cancel-started-run! (:id run))
-    (when (transforms-base.u/python-transform? transform)
-      ;; The cancelation row was just inserted with DB `current_timestamp`; `now` is within a
-      ;; few ms of that and fine for the latency histogram, and avoids the perf/complexity cost of
-      ;; getting the exact timestamp back out of the DB.
-      (transforms.core/cancel-run! run (OffsetDateTime/now))))
+    (if force
+      (do
+        (api/check-superuser)
+        (transforms.core/force-cancel-run! run))
+      (do
+        (transform-run-cancelation/mark-cancel-started-run! (:id run))
+        (when (transforms-base.u/python-transform? transform)
+          ;; The cancelation row was just inserted with DB `current_timestamp`; `now` is within a
+          ;; few ms of that and fine for the latency histogram, and avoids the perf/complexity cost of
+          ;; getting the exact timestamp back out of the DB.
+          (transforms.core/cancel-run! run (OffsetDateTime/now))))))
   nil)
 
 (api.macros/defendpoint :post "/:id/reset-checkpoint" :- :nil
   "Reset the stored checkpoint for an incremental transform."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (api/write-check :model/Transform id)
-  (transforms-rest.db/reset-checkpoint! id)
+  (check-can-execute (api/read-check :model/Transform id))
+  (transform/update-transforms! [{:id id :last_checkpoint_value nil}])
   nil)
 
 (mu/defn- check-feature-and-lock! :- :nil
@@ -380,7 +400,7 @@
   "Run a transform."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (run-transform! (api/read-check :model/Transform id)))
+  (run-transform! (check-can-execute (api/read-check :model/Transform id))))
 
 (api.macros/defendpoint :post "/:id/run-dag" :- [:map
                                                  [:status [:= 202]]
@@ -399,7 +419,7 @@
    _query-params
    {:keys [direction]} :- [:map {:closed true}
                            [:direction (ms/enum-decode-keyword transforms.dag-run/dag-directions)]]]
-  (check-feature-and-lock! (api/write-check :model/Transform id))
+  (check-feature-and-lock! (check-can-execute (api/read-check :model/Transform id)))
   (transforms-rest.api.u/async-run-response
    (deferred-tru "DAG run started")
    :dag_run_id

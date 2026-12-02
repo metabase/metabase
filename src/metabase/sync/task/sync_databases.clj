@@ -27,7 +27,8 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.core :as warehouses])
+   [metabase.warehouses.core :as warehouses]
+   [metabase.warehouses.models.database :as database])
   (:import
    (org.quartz
     JobDetail)))
@@ -125,8 +126,9 @@
 
 (task/defjob SyncAndAnalyzeDatabase
   "Sync and analyze the database"
-  {:saved-class "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
-   :concurrent? false}
+  {:saved-class    "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (sync-and-analyze-database! job-context))
 
@@ -148,8 +150,9 @@
 
 (task/defjob UpdateFieldValues
   "Update field values"
-  {:saved-class "metabase.sync.task.sync_databases.UpdateFieldValues"
-   :concurrent? false}
+  {:saved-class    "metabase.sync.task.sync_databases.UpdateFieldValues"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (update-field-values! job-context))
 
@@ -202,13 +205,12 @@
                 counter)
                ([counter db]
                 (try
-                  (sync.db/update-database! (u/the-id db)
-                                            (sync.schedules/schedule-map->cron-strings
-                                             ;; TODO (edpaget): this can go away after this patch is deployed to cloud
-                                             (if (= sync.schedules/old-sample-metadata-sync-schedule-cron-string
-                                                    (:metadata_sync_schedule db))
-                                               (sync.schedules/default-randomized-schedule {:excluded-minute 43})
-                                               (sync.schedules/default-randomized-schedule))))
+                  (database/update-databases! [(assoc (sync.schedules/schedule-map->cron-strings
+                                                       ;; TODO (edpaget): this can go away after this patch is deployed to cloud
+                                                       (if (= sync.schedules/old-sample-metadata-sync-schedule-cron-string
+                                                              (:metadata_sync_schedule db))
+                                                         (sync.schedules/default-randomized-schedule {:excluded-minute 43})
+                                                         (sync.schedules/default-randomized-schedule))) :id (u/the-id db))])
                   (inc counter)
                   (catch Exception e
                     (log/warnf "Error updating database %d for randomized schedules: %s" (u/the-id db) (ex-message e))

@@ -26,6 +26,7 @@
    [metabase.classloader.core :as classloader]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.task.job-factory :as job-factory]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -34,7 +35,7 @@
    [metabase.util.malli.schema :as ms])
   (:import
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
-               JobPersistenceException ObjectAlreadyExistsException Scheduler Trigger TriggerKey
+               JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
                TriggerListener)))
 
 (set! *warn-on-reflection* true)
@@ -254,6 +255,23 @@
     (catch Throwable e
       (log/errorf "Failed to trigger immediate execution of task %s: %s" job-key (ex-message e)))))
 
+(def metrics-job-name-key
+  "The key of a job data entry that names the job in metrics in place of its job key, for jobs with a key per target."
+  "metrics-job-name")
+
+(mu/defn schedule-once! :- [:maybe :boolean]
+  "Store the one-shot `trigger` of `job` in place of a stored trigger with its key, whether that one waits or its run is
+  in progress, and return true, or nil when this node has no running scheduler or Quartz refuses the trigger."
+  [job     :- (ms/InstanceOfClass JobDetail)
+   trigger :- (ms/InstanceOfClass Trigger)]
+  (when-let [scheduler (scheduler)]
+    (when-not (.isInStandbyMode scheduler)
+      (try
+        (.scheduleJob scheduler ^JobDetail job ^java.util.Set (hash-set trigger) true)
+        true
+        (catch SchedulerException e
+          (log/warnf "Could not schedule trigger %s: %s" (.getName (.getKey ^Trigger trigger)) (ex-message e)))))))
+
 (defn- running-scheduler
   "The scheduler, or nil when there is none or it has been shut down, which leaves nothing to remove from it."
   ^Scheduler []
@@ -404,7 +422,7 @@
    :persist-data? {:annotation 'org.quartz.PersistJobDataAfterExecution, :when true}})
 
 (def ^:private job-option-keys
-  (into #{:saved-class} (keys job-option-annotations)))
+  (into #{:saved-class :worktree-scope} (keys job-option-annotations)))
 
 (defn- job-definition-error [macro-name type-name message data]
   (ex-info (format "Invalid (task/%s %s ...): %s" macro-name type-name message)
@@ -421,8 +439,9 @@
     (cond
       (not (map? options))
       (throw (error (format (str "its options map is missing. It goes after the optional docstring, and needs"
-                                 " the class name that Quartz stores for the job. For a new job, add:\n\n"
-                                 "  {:saved-class %s}\n")
+                                 " the class name that Quartz stores for the job and its worktree scope. For a new"
+                                 " job, add:\n\n"
+                                 "  {:saved-class %s, :worktree-scope :main}\n")
                             (pr-str default-name))
                     {}))
 
@@ -441,6 +460,16 @@
 
       (not (string? saved-class))
       (throw (error "its `:saved-class` must be a string literal." {:saved-class saved-class}))
+
+      (and (= "defjob" macro-name) (not (contains? #{:main :each} (:worktree-scope options))))
+      (throw (error (str "it needs a `:worktree-scope`, `:main` to run in the default remote sync worktree, the main"
+                         " app, or `:each` to run once in each worktree, for a sweep of rows every worktree keeps for"
+                         " itself.")
+                    {:worktree-scope (:worktree-scope options)}))
+
+      (and (= "defjob-type" macro-name) (contains? options :worktree-scope))
+      (throw (error "it takes no `:worktree-scope`: its methods run in the default remote sync worktree."
+                    {:worktree-scope (:worktree-scope options)}))
 
       (not (re-matches #"[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+" saved-class))
       (throw (error (format (str "its `:saved-class` %s is not a fully qualified Java class name, such as %s."
@@ -524,12 +553,31 @@
   (let [{:keys [more], :as definition} (parse-job-definition "defjob-type" type-name args)]
     (job-type-form type-name definition more)))
 
+(defn run-in-each-worktree
+  "Calls `thunk` once in each remote sync worktree, the default one first, in every worktree even when it throws in
+  one, rethrowing the first `Throwable` after."
+  [thunk]
+  (when-let [e (->> (into [mdb/default-worktree-id] (map :id) (remote-sync/non-default-worktrees))
+                    (mapv (fn [worktree-id]
+                            (try
+                              (mdb/with-worktree-scope worktree-id
+                                (thunk))
+                              nil
+                              (catch Throwable e
+                                e))))
+                    (some identity))]
+    (throw e)))
+
 (defn- job-body-form
-  "The `body` of a [[defjob]], inside its log context and its tracing span."
-  [type-name body]
+  "The `body` of a [[defjob]], inside its log context, its tracing span and the default remote sync worktree, or each
+  worktree in turn with `worktree-scope` `:each`."
+  [type-name worktree-scope body]
   `(log/with-context {:quartz-job-type (quote ~type-name)}
      (tracing/with-span :tasks (str "task." (quote ~type-name)) {:task/name (str (quote ~type-name))}
-       ~@body)))
+       ~(if (= :each worktree-scope)
+          `(run-in-each-worktree (fn [] ~@body))
+          `(mdb/with-default-worktree-scope
+             ~@body)))))
 
 (defmacro defjob
   "Defines a Quartz job class that runs `body` with a log context and an OpenTelemetry tracing span around it.
@@ -537,8 +585,9 @@
 
     (task/defjob MyJob
       \"What the job does.\"
-      {:saved-class \"metabase.my_module.task.my_job.MyJob\"
-       :concurrent? false}
+      {:saved-class    \"metabase.my_module.task.my_job.MyJob\"
+       :concurrent?    false
+       :worktree-scope :main}
       [job-context]
       ...)
 
@@ -553,11 +602,13 @@
     `org.quartz.DisallowConcurrentExecution` does.
   - `:persist-data?` (default `false`): `true` saves the job's data map again after each execution, as
     `org.quartz.PersistJobDataAfterExecution` does.
+  - `:worktree-scope` (required): `:main` runs the job in the default remote sync worktree, the main app; `:each` runs
+    it once in each worktree, the default one first, for a sweep of rows that every worktree keeps for itself.
 
   For a job that implements more than `org.quartz.Job`, see [[defjob-type]]."
   {:arglists '([type-name docstring? options args & body])}
   [type-name & args]
-  (let [{[job-args & body] :more, :as definition} (parse-job-definition "defjob" type-name args)]
+  (let [{[job-args & body] :more, :keys [options], :as definition} (parse-job-definition "defjob" type-name args)]
     (when-not (and (vector? job-args) (= 1 (count job-args)))
       (throw (job-definition-error "defjob" type-name
                                    "its argument vector takes one binding, for the `JobExecutionContext`."
@@ -566,7 +617,7 @@
                    definition
                    `[org.quartz.Job
                      (~'execute [~'_this ~@job-args]
-                                ~(job-body-form type-name body))])))
+                                ~(job-body-form type-name (:worktree-scope options) body))])))
 
 (defn add-job-listener!
   "Add a [Quartz Joblistener](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-07.html). That will

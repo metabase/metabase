@@ -19,7 +19,7 @@
    [metabase.lib.computed :as lib.computed]
    [metabase.lib.core :as lib]
    [metabase.queries.models.query :as query]
-   [metabase.query-processor.db :as query-processor.db]
+   [metabase.queries.models.query-execution :as query-execution]
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.util :as qp.util]
@@ -54,7 +54,7 @@
   possibly waiting for a connection, so then the batch is dropped."
   [query-executions]
   (try
-    (query-processor.db/insert-query-executions! query-executions)
+    (query-execution/create-query-executions! query-executions)
     (catch Throwable e
       (if (sql-errors/row-rejected? e)
         (do
@@ -62,7 +62,7 @@
                      (count query-executions) (ex-message e))
           (doseq [query-execution query-executions]
             (try
-              (query-processor.db/insert-query-executions! [query-execution])
+              (query-execution/create-query-executions! [query-execution])
               (catch Throwable e
                 (log/errorf "Error saving query execution info: %s" (ex-message e))))))
         (log/errorf "Error saving %d QueryExecution(s): %s" (count query-executions) (ex-message e))))))
@@ -142,7 +142,8 @@
    (-> query-execution
        add-running-time
        (dissoc :error :hash :executor_id :action_id :is_sandboxed :is_impersonated :is_db_routed :card_id :dashboard_id :transform_id :lens_id :lens_params :pulse_id :result_rows :native
-               :parameterized :parameters :sandbox_details))
+               :parameterized :parameters :sandbox_details
+               :metabot_conversation_id :metabot_message_id :metabot_tool_call_id :metabot_rerun))
    ;; `[:data :sandbox_details]` exists only to be recorded in the QueryExecution row (see
    ;; [[save-successful-execution-metadata!]]) — it has no business going back to the client
    (-> (dissoc result :cache/details)
@@ -186,7 +187,8 @@
 
   Mirrored by `execution-row` in `metabase.actions.audit`; keep the two in step."
   {:arglists '([query])}
-  [{{:keys       [executed-by query-hash context action-id card-id dashboard-id transform-id lens-id lens-params pulse-id]
+  [{{:keys       [executed-by query-hash context action-id card-id dashboard-id transform-id lens-id lens-params pulse-id
+                  metabot-conversation-id metabot-message-id metabot-tool-call-id metabot-rerun?]
      :pivot/keys [original-query]} :info
     database-id                    :database
     query-type                     :type
@@ -210,6 +212,10 @@
        :lens_id           lens-id
        :lens_params       lens-params
        :pulse_id          pulse-id
+       :metabot_conversation_id metabot-conversation-id
+       :metabot_message_id      metabot-message-id
+       :metabot_tool_call_id    metabot-tool-call-id
+       :metabot_rerun           metabot-rerun?
        :context           context
        :hash              query-hash
        :parameterized     (and (boolean (seq parameters))

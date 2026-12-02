@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase-enterprise.dependencies.events]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase-enterprise.replacement.entity :as replacement.entity]
    [metabase-enterprise.replacement.field-refs :as replacement.field-refs]
    [metabase-enterprise.replacement.source-swap :as replacement.source-swap]
    [metabase.events.core :as events]
@@ -65,6 +66,23 @@
                                                   [:table (mt/id :orders)]
                                                   [:table (mt/id :reviews)])
             (is (= "SELECT ID FROM PUBLIC.REVIEWS"
+                   (lib/raw-native-query (:dataset_query (t2/select-one :model/Card :id card-id)))))))))))
+
+(deftest card-swap-source!-native-card-reference-as-cte-body-test
+  (testing "swap-source! from card to table replaces card reference in CTE body with subquery"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp (mt/metadata-provider)]
+          (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                                     :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :orders)))}
+                         :model/Card {card-id :id}  {:dataset_query (lib/native-query
+                                                                     mp
+                                                                     (str "WITH x AS {{#" model-id "}} SELECT COUNT(*) FROM x"))}]
+            (replacement.field-refs/upgrade-field-refs! [:card card-id])
+            (replacement.source-swap/swap-source! [:card card-id]
+                                                  [:card model-id]
+                                                  [:table (mt/id :orders)])
+            (is (= "WITH x AS (SELECT * FROM \"PUBLIC\".\"ORDERS\") SELECT COUNT(*) FROM x"
                    (lib/raw-native-query (:dataset_query (t2/select-one :model/Card :id card-id)))))))))))
 
 (deftest card-swap-source!-native-query-preserves-result-metadata-test
@@ -148,6 +166,110 @@
                    (-> (t2/select-one :model/Card :id card-id)
                        :parameters first :values_source_config :card_id)))))))))
 
+(deftest card-swap-source!-dynamic-goal-card-to-card-test
+  (testing "swap-source! points a dynamic goal reading the old card at the new one, and moves its dependency with it"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp       (mt/metadata-provider)
+              orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+              products (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+          (mt/with-temp [:model/Card {old-source-id :id} {:dataset_query orders}
+                         :model/Card {new-source-id :id} {:dataset_query orders}
+                         :model/Card {card-id :id}
+                         {:dataset_query          products
+                          :visualization_settings {:graph.goal_value {:id old-source-id :type "card" :column "count"}}}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (deps.test/synchronously-run-dependency-job!)
+              (replacement.source-swap/swap-source! [:card card-id]
+                                                    [:card old-source-id]
+                                                    [:card new-source-id])
+              (deps.test/synchronously-run-dependency-job!)
+              (is (= {:id new-source-id :type "card" :column "count"}
+                     (:graph.goal_value (t2/select-one-fn :visualization_settings :model/Card :id card-id))))
+              (is (not (t2/exists? :model/Dependency
+                                   :from_entity_type :card :from_entity_id card-id
+                                   :to_entity_type :card :to_entity_id old-source-id)))
+              (is (t2/exists? :model/Dependency
+                              :from_entity_type :card :from_entity_id card-id
+                              :to_entity_type :card :to_entity_id new-source-id)))))))))
+
+(deftest card-swap-source!-dynamic-goal-card-to-table-test
+  (testing "swap-source! to a table leaves a dynamic goal, which can't read a table, and its dependency on the old card"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp       (mt/metadata-provider)
+              orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+              products (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+          (mt/with-temp [:model/Card {old-source-id :id} {:dataset_query orders}
+                         :model/Card {card-id :id}
+                         {:dataset_query          products
+                          :visualization_settings {:graph.goal_value {:id old-source-id :type "card" :column "count"}}}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (deps.test/synchronously-run-dependency-job!)
+              (replacement.source-swap/swap-source! [:card card-id]
+                                                    [:card old-source-id]
+                                                    [:table (mt/id :orders)])
+              (deps.test/synchronously-run-dependency-job!)
+              (is (= old-source-id
+                     (-> (t2/select-one-fn :visualization_settings :model/Card :id card-id) :graph.goal_value :id)))
+              (is (t2/exists? :model/Dependency
+                              :from_entity_type :card :from_entity_id card-id
+                              :to_entity_type :card :to_entity_id old-source-id)))))))))
+
+(deftest card-swap-source!-dynamic-goal-refused-write-test
+  (testing "swap-source! leaves a dynamic goal's dependency on the old card when the write of the rewritten goal fails"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp       (mt/metadata-provider)
+              orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+              products (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+          (mt/with-temp [:model/Card {old-source-id :id} {:dataset_query orders}
+                         :model/Card {new-source-id :id} {:dataset_query orders}
+                         :model/Card {card-id :id}
+                         {:dataset_query          products
+                          :visualization_settings {:graph.goal_value {:id old-source-id :type "card" :column "count"}}}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (deps.test/synchronously-run-dependency-job!)
+              (mt/with-dynamic-fn-redefs [replacement.entity/apply-writes! (fn [& _] (throw (ex-info "refused" {})))]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refused"
+                                      (replacement.source-swap/swap-source! [:card card-id]
+                                                                            [:card old-source-id]
+                                                                            [:card new-source-id]))))
+              (deps.test/synchronously-run-dependency-job!)
+              (is (t2/exists? :model/Dependency
+                              :from_entity_type :card :from_entity_id card-id
+                              :to_entity_type :card :to_entity_id old-source-id))
+              (is (not (t2/exists? :model/Dependency
+                                   :from_entity_type :card :from_entity_id card-id
+                                   :to_entity_type :card :to_entity_id new-source-id))))))))))
+
+(deftest card-swap-source!-dynamic-goal-and-query-card-to-table-test
+  (testing "swap-source! to a table moves a query's read of the old card to the table and keeps the goal's"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp     (mt/metadata-provider)
+              orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+          (mt/with-temp [:model/Card {old-source-id :id} {:dataset_query orders}
+                         :model/Card {card-id :id}
+                         {:dataset_query          {:lib/type :mbql/query
+                                                   :database (mt/id)
+                                                   :stages   [{:lib/type    :mbql.stage/mbql
+                                                               :source-card old-source-id}]}
+                          :visualization_settings {:graph.goal_value {:id old-source-id :type "card" :column "count"}}}]
+            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+              (replacement.field-refs/upgrade-field-refs! [:card card-id])
+              (deps.test/synchronously-run-dependency-job!)
+              (replacement.source-swap/swap-source! [:card card-id]
+                                                    [:card old-source-id]
+                                                    [:table (mt/id :orders)])
+              (deps.test/synchronously-run-dependency-job!)
+              (is (= (mt/id :orders)
+                     (get-in (t2/select-one :model/Card :id card-id) [:dataset_query :stages 0 :source-table])))
+              (is (= #{[:card old-source-id] [:table (mt/id :orders)]}
+                     (into #{}
+                           (map (juxt :to_entity_type :to_entity_id))
+                           (t2/select :model/Dependency :from_entity_type :card :from_entity_id card-id)))))))))))
+
 ;;; ------------------------------------------------ Transform --------------------------------------------------------
 
 (deftest transform-swap-source!-source-table-test
@@ -176,7 +298,7 @@
         (mt/with-temp [:model/Transform {transform-id :id} {:name   "test transform"
                                                             :source {:type :query :query query}
                                                             :target {:database (mt/id) :type "table" :name "out"}}]
-          (with-redefs [events/publish-event! (fn [topic event] (swap! topics conj [topic (get-in event [:object :id])]))]
+          (with-redefs [events/publish-event! (fn [topic event] (swap! topics into (for [change (:changes event [event])] [topic (get-in change [:object :id])])))]
             (replacement.source-swap/swap-source! [:transform transform-id]
                                                   [:table (mt/id :orders)]
                                                   [:table (mt/id :reviews)]))
@@ -209,7 +331,7 @@
               query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                         (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :id)) 10)))]
           (mt/with-temp [:model/Segment {segment-id :id} {:definition query}]
-            (t2/query-one {:update :segment
+            (t2/query-one {:update (t2/table-name :model/Segment)
                            :set    {:definition "{}"}
                            :where  [:= :id segment-id]})
             (is (nil? (replacement.source-swap/swap-source! [:segment segment-id]
@@ -245,7 +367,7 @@
                         (lib/aggregate (lib/count)))]
           (mt/with-temp [:model/Measure {measure-id :id} {:name       "test measure"
                                                           :definition query}]
-            (t2/query-one {:update :measure
+            (t2/query-one {:update (t2/table-name :model/Measure)
                            :set    {:definition "{}"}
                            :where  [:= :id measure-id]})
             (is (nil? (replacement.source-swap/swap-source! [:measure measure-id]
@@ -302,6 +424,39 @@
                    (-> (t2/select-one :model/Dashboard :id dashboard-id)
                        :parameters first :values_source_config :card_id)))))))))
 
+(deftest dashboard-swap-source!-dynamic-goals-card-to-card-test
+  (testing "swap-source! points dashcard dynamic goals reading the old card at the new one, visualizer goals included"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp       (mt/metadata-provider)
+              orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+              products (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+          (mt/with-temp [:model/Card          {old-source-id :id} {:dataset_query orders}
+                         :model/Card          {new-source-id :id} {:dataset_query orders}
+                         :model/Card          {shown-card-id :id} {:dataset_query products}
+                         :model/Dashboard     {dashboard-id :id}  {}
+                         :model/DashboardCard {dashcard-id :id}
+                         {:dashboard_id           dashboard-id
+                          :card_id                shown-card-id
+                          :visualization_settings {:progress.goal {:id old-source-id :type "card" :column "count"}}}
+                         :model/DashboardCard {visualizer-dashcard-id :id}
+                         {:dashboard_id           dashboard-id
+                          :card_id                shown-card-id
+                          :visualization_settings {:visualization
+                                                   {:display  "progress"
+                                                    :settings {:progress.goal {:id     old-source-id
+                                                                               :type   "card"
+                                                                               :column "count"}}}}}]
+            (replacement.source-swap/swap-source! [:dashboard dashboard-id]
+                                                  [:card old-source-id]
+                                                  [:card new-source-id])
+            (is (= new-source-id
+                   (-> (t2/select-one-fn :visualization_settings :model/DashboardCard :id dashcard-id)
+                       :progress.goal :id)))
+            (is (= new-source-id
+                   (-> (t2/select-one-fn :visualization_settings :model/DashboardCard :id visualizer-dashcard-id)
+                       (get-in [:visualization :settings :progress.goal :id]))))))))))
+
 (deftest dashboard-swap-source!-parameter-mappings-card-to-card-test
   (testing "swap-source! should walk parameter mapping targets without corruption during card-to-card swap"
     (mt/with-premium-features #{:dependencies}
@@ -328,6 +483,36 @@
                                              :target       [:dimension [:field (mt/id :orders :id) {}]]}]}
                       dashcard)))))))))
 
+(deftest dashboard-swap-source!-records-one-revision-for-several-dashcards-test
+  (testing "swap-source! records one Revision for a Dashboard whose three dashcards it changes"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp       (mt/metadata-provider)
+              query    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                           (lib/breakout (lib.metadata/field mp (mt/id :orders :id))))
+              mappings (fn [card-id]
+                         [{:parameter_id "my-param"
+                           :card_id      card-id
+                           :target       [:dimension [:field "ID" {:base-type :type/Integer}]]}])]
+          (mt/with-temp [:model/Card          {old-card-id :id}  {:dataset_query query}
+                         :model/Card          {new-card-id :id}  {:dataset_query query}
+                         :model/Dashboard     {dashboard-id :id} {}
+                         :model/DashboardCard {dashcard-1 :id}   {:dashboard_id dashboard-id, :card_id old-card-id
+                                                                  :parameter_mappings (mappings old-card-id)}
+                         :model/DashboardCard {dashcard-2 :id}   {:dashboard_id dashboard-id, :card_id old-card-id
+                                                                  :parameter_mappings (mappings old-card-id)}
+                         :model/DashboardCard {dashcard-3 :id}   {:dashboard_id dashboard-id, :card_id old-card-id
+                                                                  :parameter_mappings (mappings old-card-id)}]
+            (let [revisions #(t2/count :model/Revision :model "Dashboard" :model_id dashboard-id)
+                  before    (revisions)]
+              (replacement.source-swap/swap-source! [:dashboard dashboard-id]
+                                                    [:card old-card-id]
+                                                    [:card new-card-id])
+              (is (= (inc before) (revisions)))
+              (doseq [dashcard-id [dashcard-1 dashcard-2 dashcard-3]]
+                (is (=? {:parameter_mappings [{:target [:dimension [:field (mt/id :orders :id) {}]]}]}
+                        (t2/select-one :model/DashboardCard :id dashcard-id)))))))))))
+
 (deftest dashboard-swap-source!-parameter-mappings-implicit-join-test
   (testing "swap-source! should update :source-field in implicitly joined parameter targets"
     (mt/with-premium-features #{:dependencies}
@@ -335,7 +520,7 @@
         (let [mp           (mt/metadata-provider)
               query        (lib/query mp (lib.metadata/table mp (mt/id :orders)))
               category-col (m/find-first #(= "CATEGORY" (:name %)) (lib/filterable-columns query))
-              target       [:dimension (lib/->legacy-MBQL (lib/ref category-col))]]
+              target       [:dimension (lib/->legacy-MBQL-ref (lib/ref category-col))]]
           (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query query}
                          :model/Dashboard     {dashboard-id :id} {}
                          :model/DashboardCard {dashcard-id :id}
@@ -378,7 +563,7 @@
                                 (lib/breakout (lib.metadata/field mp (mt/id :orders :id))))
               source-query  (lib/query mp (lib.metadata/table mp (mt/id :products)))
               category-col  (m/find-first #(= "CATEGORY" (:name %)) (lib/filterable-columns target-query))
-              target        [:dimension (lib/->legacy-MBQL (lib/ref category-col))]]
+              target        [:dimension (lib/->legacy-MBQL-ref (lib/ref category-col))]]
           (mt/with-temp [:model/Card          {target-card-id :id} {:dataset_query target-query}
                          :model/Card          {source-card-id :id} {:dataset_query source-query}
                          :model/Dashboard     {dashboard-id :id}   {}
@@ -402,7 +587,7 @@
                       viz)))))))))
 
 (deftest card-swap-source!-dependencies-updated-test
-  (testing "swap-source! for card updates dependency records from old-source to new-source"
+  (testing "dependency job moves dependency records of swapped card from old-source to new-source"
     (mt/with-premium-features #{:dependencies}
       (mt/with-test-user :rasta
         (let [mp    (mt/metadata-provider)
@@ -412,7 +597,7 @@
             (replacement.field-refs/upgrade-field-refs! [:card card-id])
             (mt/with-model-cleanup [:model/Dependency]
               ;; Create a dependency: card -> orders table
-              (events/publish-event! :event/card-create {:object (t2/select-one :model/Card :id card-id)
+              (events/publish-event! :event/card-create {:changes [{:object (t2/select-one :model/Card :id card-id)}]
                                                          :user-id (mt/user->id :rasta)})
               (deps.test/synchronously-run-dependency-job!)
               (is (t2/exists? :model/Dependency
@@ -422,6 +607,7 @@
               (replacement.source-swap/swap-source! [:card card-id]
                                                     [:table (mt/id :orders)]
                                                     [:table (mt/id :reviews)])
+              (deps.test/synchronously-run-dependency-job!)
               (is (not (t2/exists? :model/Dependency
                                    :from_entity_type :card :from_entity_id card-id
                                    :to_entity_type :table :to_entity_id (mt/id :orders)))
@@ -432,7 +618,7 @@
                   "Dependency on reviews should exist after swap"))))))))
 
 (deftest segment-swap-source!-dependencies-updated-test
-  (testing "swap-source! for segment updates dependency records"
+  (testing "dependency job moves dependency records of swapped segment"
     (mt/with-premium-features #{:dependencies}
       (mt/with-test-user :rasta
         (let [mp    (mt/metadata-provider)
@@ -441,7 +627,7 @@
           (mt/with-temp [:model/Segment {segment-id :id} {:definition query}]
             (replacement.field-refs/upgrade-field-refs! [:segment segment-id])
             (mt/with-model-cleanup [:model/Dependency]
-              (events/publish-event! :event/segment-create {:object (t2/select-one :model/Segment :id segment-id)
+              (events/publish-event! :event/segment-create {:changes [{:object (t2/select-one :model/Segment :id segment-id)}]
                                                             :user-id (mt/user->id :rasta)})
               (deps.test/synchronously-run-dependency-job!)
               (is (t2/exists? :model/Dependency
@@ -450,6 +636,7 @@
               (replacement.source-swap/swap-source! [:segment segment-id]
                                                     [:table (mt/id :orders)]
                                                     [:table (mt/id :reviews)])
+              (deps.test/synchronously-run-dependency-job!)
               (is (not (t2/exists? :model/Dependency
                                    :from_entity_type :segment :from_entity_id segment-id
                                    :to_entity_type :table :to_entity_id (mt/id :orders)))
@@ -460,7 +647,7 @@
                   "Dependency on reviews should exist"))))))))
 
 (deftest measure-swap-source!-dependencies-updated-test
-  (testing "swap-source! for measure updates dependency records"
+  (testing "dependency job moves dependency records of swapped measure"
     (mt/with-premium-features #{:dependencies}
       (mt/with-test-user :rasta
         (let [mp    (mt/metadata-provider)
@@ -470,7 +657,7 @@
                                                           :definition query}]
             (replacement.field-refs/upgrade-field-refs! [:measure measure-id])
             (mt/with-model-cleanup [:model/Dependency]
-              (events/publish-event! :event/measure-create {:object (t2/select-one :model/Measure :id measure-id)
+              (events/publish-event! :event/measure-create {:changes [{:object (t2/select-one :model/Measure :id measure-id)}]
                                                             :user-id (mt/user->id :rasta)})
               (deps.test/synchronously-run-dependency-job!)
               (is (t2/exists? :model/Dependency
@@ -479,6 +666,7 @@
               (replacement.source-swap/swap-source! [:measure measure-id]
                                                     [:table (mt/id :orders)]
                                                     [:table (mt/id :reviews)])
+              (deps.test/synchronously-run-dependency-job!)
               (is (not (t2/exists? :model/Dependency
                                    :from_entity_type :measure :from_entity_id measure-id
                                    :to_entity_type :table :to_entity_id (mt/id :orders)))
@@ -489,7 +677,7 @@
                   "Dependency on reviews should exist"))))))))
 
 (deftest transform-swap-source!-dependencies-updated-test
-  (testing "swap-source! for transform updates dependency records"
+  (testing "dependency job moves dependency records of swapped transform"
     (mt/with-premium-features #{:dependencies}
       (mt/with-test-user :rasta
         (let [mp    (mt/metadata-provider)
@@ -499,7 +687,7 @@
                                                               :target {:database (mt/id) :type "table" :name "out"}}]
             (replacement.field-refs/upgrade-field-refs! [:transform transform-id])
             (mt/with-model-cleanup [:model/Dependency]
-              (events/publish-event! :event/transform-create {:object (t2/select-one :model/Transform :id transform-id)
+              (events/publish-event! :event/transform-create {:changes [{:object (t2/select-one :model/Transform :id transform-id)}]
                                                               :user-id (mt/user->id :rasta)})
               (deps.test/synchronously-run-dependency-job!)
               (is (t2/exists? :model/Dependency
@@ -508,6 +696,7 @@
               (replacement.source-swap/swap-source! [:transform transform-id]
                                                     [:table (mt/id :orders)]
                                                     [:table (mt/id :reviews)])
+              (deps.test/synchronously-run-dependency-job!)
               (is (not (t2/exists? :model/Dependency
                                    :from_entity_type :transform :from_entity_id transform-id
                                    :to_entity_type :table :to_entity_id (mt/id :orders)))

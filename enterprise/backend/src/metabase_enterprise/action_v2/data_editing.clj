@@ -11,7 +11,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.core :as qp]
-   [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.core :as sync]
    [metabase.util :as u]
    [metabase.util.queue :as queue])
   (:import
@@ -42,7 +42,7 @@
                          (partition-all invalidate-select-batch-size)
                          (mapcat (fn [batch]
                                    (action-v2.db/fields batch)))))]
-    (sync.field-values/sync-fields-grouped-by-table! fields)))
+    (sync/sync-fields-grouped-by-table! fields)))
 
 (defmethod queue/init-listener! ::FieldValueInvalidation [_]
   (queue/listen! "field-value-invalidate" global-field-value-invalidate-queue batch-invalidate-field-values!
@@ -142,9 +142,11 @@
                       (u/group-by
                        :lower_name :id
                        (action-v2.db/category-list-field-ids-by-name table-id lower-names)))
+        id->values  (when (seq ln->ids)
+                      (u/group-by :field_id :values (action-v2.db/field-values-of-fields (vec (apply concat (vals ln->ids))))))
         stale-fields (->> (for [[lower-name field-ids] ln->ids
                                 :let [new-values (into #{} (filter some?) (ln->values lower-name))
-                                      old-values (into #{} cat (action-v2.db/field-values-of-fields field-ids))]]
+                                      old-values (into #{} (comp (mapcat id->values) cat) field-ids)]]
                             (when (seq (set/difference new-values old-values))
                               field-ids))
                           (apply concat))]
