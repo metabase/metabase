@@ -4441,7 +4441,7 @@
                     :model/Field
                     :model/FieldUserSettings
                     :model/FieldValues
-                    :model/User}}
+                    :model/Table}}
 
   enterprise/dependencies.replacement
   {:team "Data Apps"
