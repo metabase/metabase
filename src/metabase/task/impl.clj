@@ -246,7 +246,7 @@
 (defn- check-triggers-at-startup!
   "Read the job data of every `ERROR`, `WAITING` and `BLOCKED` trigger, in every group, as Quartz would.
   Set a waiting or blocked trigger whose job data no node can read to `ERROR`, which trigger acquisition skips.
-  Reset an `ERROR` trigger to `WAITING`, unless its job data still cannot be read.
+  Reset an `ERROR` trigger to `WAITING`, unless no node can read its job data.
   Log any other failure to read a trigger, and leave that trigger as it is."
   [^Scheduler scheduler]
   ;; A trigger whose job data cannot be read fails Quartz's trigger acquisition, or its misfire scan, on every pass,
