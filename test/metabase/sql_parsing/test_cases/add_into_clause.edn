@@ -4,31 +4,65 @@
    :sql        "SELECT id, name FROM users WHERE active = 1"
    :table-name "#tmp_results"
    :expected   "SELECT id, name INTO [#tmp_results] FROM (SELECT * FROM users UNION ALL SELECT * FROM users WHERE 1 = 0) AS users WHERE active = 1"}
-
   {:name       "a UNION takes the INTO in its first SELECT"
    :dialect    "tsql"
    :sql        "SELECT id FROM a UNION ALL SELECT id FROM b"
    :table-name "#tmp_all"
    :expected   "SELECT id INTO [#tmp_all] FROM (SELECT * FROM a UNION ALL SELECT * FROM a WHERE 1 = 0) AS a UNION ALL SELECT id FROM (SELECT * FROM b UNION ALL SELECT * FROM b WHERE 1 = 0) AS b"}
-
   {:name       "nested set operations take the INTO in the first SELECT"
    :dialect    "tsql"
    :sql        "SELECT id FROM a INTERSECT SELECT id FROM b EXCEPT SELECT id FROM c"
    :table-name "#tmp_set"
    :expected   "SELECT id INTO [#tmp_set] FROM (SELECT * FROM a UNION ALL SELECT * FROM a WHERE 1 = 0) AS a INTERSECT SELECT id FROM (SELECT * FROM b UNION ALL SELECT * FROM b WHERE 1 = 0) AS b EXCEPT SELECT id FROM (SELECT * FROM c UNION ALL SELECT * FROM c WHERE 1 = 0) AS c"}
-
   {:name       "a table named with a reserved word keeps its brackets in the derived table's alias"
    :dialect    "tsql"
    :sql        "SELECT * FROM [order]"
    :table-name "#tmp_order"
    :expected   "SELECT * INTO [#tmp_order] FROM (SELECT * FROM [order] UNION ALL SELECT * FROM [order] WHERE 1 = 0) AS [order]"}
-
   {:name       "an alias that is a reserved word keeps its brackets in the derived table's alias"
    :dialect    "tsql"
    :sql        "SELECT [exec].id FROM users AS [exec]"
    :table-name "#tmp_exec"
    :expected   "SELECT [exec].id INTO [#tmp_exec] FROM (SELECT * FROM users UNION ALL SELECT * FROM users WHERE 1 = 0) AS [exec]"}
-
+  ;; A derived table takes one alias. A name of four parts (linked server, catalog, schema, table) must give the table
+  ;; part alone, with its brackets, not the dotted rest of the name.
+  {:name       "a four-part linked-server table is aliased by its table part alone"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [srv].[erp].[dbo].[orders]"
+   :table-name "#tmp_linked"
+   :expected   "SELECT * INTO [#tmp_linked] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS [orders]"}
+  {:name       "control: a four-part linked-server table with an explicit alias keeps that alias"
+   :dialect    "tsql"
+   :sql        "SELECT o.id FROM [srv].[erp].[dbo].[orders] AS o"
+   :table-name "#tmp_linked"
+   :expected   "SELECT o.id INTO [#tmp_linked] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS o"}
+  {:name       "a three-part table is aliased by its table part alone"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [erp].[dbo].[orders]"
+   :table-name "#tmp_three"
+   :expected   "SELECT * INTO [#tmp_three] FROM (SELECT * FROM [erp].[dbo].[orders] UNION ALL SELECT * FROM [erp].[dbo].[orders] WHERE 1 = 0) AS [orders]"}
+  {:name       "a two-part table is aliased by its table part alone"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [dbo].[orders]"
+   :table-name "#tmp_two"
+   :expected   "SELECT * INTO [#tmp_two] FROM (SELECT * FROM [dbo].[orders] UNION ALL SELECT * FROM [dbo].[orders] WHERE 1 = 0) AS [orders]"}
+  {:name       "a one-part bracketed table keeps its brackets in the alias"
+   :dialect    "tsql"
+   :sql        "SELECT * FROM [orders]"
+   :table-name "#tmp_one"
+   :expected   "SELECT * INTO [#tmp_one] FROM (SELECT * FROM [orders] UNION ALL SELECT * FROM [orders] WHERE 1 = 0) AS [orders]"}
+  ;; A leading `;` ends an empty statement. SQL Server accepts `;WITH ...` (a CTE after another statement needs the
+  ;; semicolon), so the INTO goes in the one real statement.
+  {:name       "control: a CTE query gets the INTO in its final SELECT"
+   :dialect    "tsql"
+   :sql        "WITH cte AS (SELECT 1 AS x) SELECT x FROM cte"
+   :table-name "#tmp_cte"
+   :expected   "WITH cte AS (SELECT 1 AS x) SELECT x INTO [#tmp_cte] FROM cte"}
+  {:name       "a CTE query after a leading semicolon gets the same INTO"
+   :dialect    "tsql"
+   :sql        ";WITH cte AS (SELECT 1 AS x) SELECT x FROM cte"
+   :table-name "#tmp_cte"
+   :expected   "WITH cte AS (SELECT 1 AS x) SELECT x INTO [#tmp_cte] FROM cte"}
   {:name       "a set operation whose first query is in parentheses fails"
    :dialect    "tsql"
    :sql        "(SELECT id FROM a) UNION SELECT id FROM b"
