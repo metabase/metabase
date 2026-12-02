@@ -315,7 +315,7 @@
   "Weight of one query's ranking in the fusion of a search's queries. A broad query matches many entities, and its
   top hits are weaker evidence than the top hits of a query that matches few, so its ranking counts for less."
   [ranked]
-  (/ 1.0 (Math/log (+ Math/E (count ranked)))))
+  (/ 1.0 (Math/sqrt (count ranked))))
 
 (defn- run-searches
   "Execute multiple search queries in parallel. Returns one `{:ranked results}` per query, or `{:error e}` for a
