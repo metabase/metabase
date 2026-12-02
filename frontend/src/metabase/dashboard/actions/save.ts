@@ -17,7 +17,10 @@ import type {
 import { clickBehaviorIsValid } from "metabase-types/guards";
 
 import { trackDashboardSaved } from "../analytics";
-import { isAdhocCard } from "../components/CardQuerySidebar/adhoc-card";
+import {
+  hasUnsavedQuery,
+  isAdhocCard,
+} from "../components/CardQuerySidebar/adhoc-card";
 import { getDashboardBeforeEditing } from "../selectors";
 import { getInlineParameterTabMap } from "../utils";
 
@@ -159,14 +162,27 @@ export const updateDashboardAndCards = createThunkAction(
           if (
             dc.isRemoved ||
             !isQuestionDashCard(dc) ||
-            !isAdhocCard(dc.card)
+            !hasUnsavedQuery(dc.card)
           ) {
             return dc;
           }
-          const { name, dataset_query, display, visualization_settings } =
+          const { id, name, dataset_query, display, visualization_settings } =
             dc.card;
           if (dataset_query == null || !("database" in dataset_query)) {
             return dc;
+          }
+          if (!isAdhocCard(dc.card)) {
+            // a card built here earlier and edited since: its question follows the card
+            const card = await dispatch(
+              cardApi.endpoints.updateCard.initiate({
+                id,
+                name,
+                dataset_query,
+                display,
+                visualization_settings,
+              }),
+            ).unwrap();
+            return { ...dc, card };
           }
           const card = await dispatch(
             cardApi.endpoints.createCard.initiate({

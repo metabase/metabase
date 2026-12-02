@@ -1,11 +1,10 @@
 /* oxlint-disable boundaries/element-types, metabase/enforce-module-public-api --
    PROTOTYPE: the summarize wells live inside the query builder for now. To ship this, they'd move
    somewhere both the query builder and the dashboard can import from. */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useQuestionFromCardBuilder } from "metabase/metadata-store";
-import { getSummarySession } from "metabase/query_builder/components/view/SummarySidebar/summary-session";
 import type { SummarySession } from "metabase/query_builder/components/view/SummarySidebar/summary-session";
 import { useDispatch, useSelector } from "metabase/redux";
 import {
@@ -27,6 +26,8 @@ import S from "./CardQuerySidebar.module.css";
 import { CardSummaryEditor } from "./CardSummaryEditor";
 import { DataSourcePicker } from "./DataSourcePicker";
 import { setCardDataSource, setCardSummary } from "./actions";
+import { isAdhocCard } from "./adhoc-card";
+import { restoreSummarySession } from "./restore-session";
 import { getCardSummarySession } from "./summary-sessions";
 
 /**
@@ -55,7 +56,11 @@ export function CardQuerySidebar() {
       data-testid="card-query-sidebar"
     >
       <Flex className={S.Header}>
-        <Text className={S.Title}>{t`New card`}</Text>
+        <Text className={S.Title}>
+          {isAdhocCard(dashcard.card) || !isQuestionDashCard(dashcard)
+            ? t`New card`
+            : t`Card`}
+        </Text>
         <ActionIcon
           variant="subtle"
           aria-label={t`Close`}
@@ -76,15 +81,19 @@ export function CardQuerySidebar() {
 function CardQueryTabs({ dashcard }: { dashcard: QuestionDashboardCard }) {
   const dispatch = useDispatch();
   const buildQuestion = useQuestionFromCardBuilder();
-  // a card whose wells aren't remembered, e.g. after a reload, is summarized from what it shows
-  const [session, setSession] = useState<SummarySession>(
-    () =>
-      getCardSummarySession(dashcard.id) ??
-      getSummarySession(buildQuestion(dashcard.card), null),
+  const [editedSession, setEditedSession] = useState(
+    () => getCardSummarySession(dashcard.id) ?? null,
   );
+  // a card whose wells aren't remembered, e.g. an existing question or after a reload, gets them
+  // read back from its query; again once its table's fields have loaded
+  const restoredSession = useMemo(
+    () => restoreSummarySession(buildQuestion(dashcard.card)),
+    [buildQuestion, dashcard.card],
+  );
+  const session = editedSession ?? restoredSession;
 
   const handleChange = (nextSession: SummarySession) => {
-    setSession(nextSession);
+    setEditedSession(nextSession);
     dispatch(setCardSummary({ dashcardId: dashcard.id, session: nextSession }));
   };
 

@@ -38,6 +38,7 @@ import {
   extendCardWithDashcardSettings,
   getVisualizationRaw,
 } from "metabase/viz-core";
+import * as Lib from "metabase-lib";
 import type {
   Card,
   DashCardId,
@@ -61,6 +62,11 @@ import type {
   DashCardOnChangeCardAndRunHandler,
 } from "./types";
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
+
+function canEditQuery(query: Lib.Query) {
+  const { isNative, isEditable } = Lib.queryDisplayInfo(query);
+  return !isNative && isEditable;
+}
 
 function preventDragging(event: React.SyntheticEvent) {
   event.stopPropagation();
@@ -357,8 +363,15 @@ function DashCardInner({
       isQuestionCard(dashcard.card) ? dashcard.card : undefined,
     ) ?? null;
 
-  // PROTOTYPE: a card built on the dashboard opens the side panel on its query when clicked
-  const canBuildQuery = isEditing && isAdhocCard(mainCard);
+  // PROTOTYPE: in edit mode, clicking a question card opens the side panel on its query. Not for
+  // SQL questions, models, metrics or cards that combine several questions
+  const canBuildQuery =
+    isEditing &&
+    question != null &&
+    isQuestionDashCard(dashcard) &&
+    !isVisualizerDashboardCard(dashcard) &&
+    (isAdhocCard(dashcard.card) || question.type() === "question") &&
+    canEditQuery(question.query());
   const isBuildingQuery =
     sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
 
@@ -394,9 +407,15 @@ function DashCardInner({
           }
         }}
         ref={cardRootRef}
-        onClick={
-          canBuildQuery ? () => dispatch(editCardQuery(dashcard.id)) : undefined
-        }
+        onClick={(event) => {
+          // the card's own buttons (remove, replace…) keep doing only their job
+          const isButtonClick =
+            event.target instanceof Element &&
+            event.target.closest("button, a") != null;
+          if (canBuildQuery && !isButtonClick) {
+            dispatch(editCardQuery(dashcard.id));
+          }
+        }}
       >
         {isEditingDashboardLayout && (
           <DashCardActionsPanel

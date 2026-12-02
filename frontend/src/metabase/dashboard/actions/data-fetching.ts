@@ -72,7 +72,7 @@ import type {
 } from "metabase-types/api";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
-import { isAdhocCard } from "../components/CardQuerySidebar/adhoc-card";
+import { hasUnsavedQuery } from "../components/CardQuerySidebar/adhoc-card";
 
 import { dashboardLayoutFetched } from "./core";
 
@@ -348,8 +348,8 @@ export const fetchCardDataAction = createAsyncThunk<
     const question = buildQuestion(card);
     const runQuery = makePivotAwareQueryRunner(dispatch, controller.signal);
 
-    if (isAdhocCard(card)) {
-      // PROTOTYPE: a card built on the dashboard has no saved question to run
+    if (hasUnsavedQuery(card)) {
+      // PROTOTYPE: a card built or edited on the dashboard shows a query that isn't saved yet
       // `fetchDataOrError` resolves to the dataset or to `{ error }`, but is typed as `object`
       result = (await fetchDataOrError(
         runAdhocDatasetQuery(

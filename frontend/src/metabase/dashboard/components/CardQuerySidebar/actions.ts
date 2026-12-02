@@ -29,7 +29,7 @@ import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import { getQuestionIdFromVirtualTableId } from "metabase-lib/v1/metadata/utils/saved-questions";
-import type { Card, CardId, DashCardId, TableId } from "metabase-types/api";
+import type { CardId, DashCardId, TableId } from "metabase-types/api";
 
 import { addDashCardToDashboard } from "../../actions/cards-typed";
 import { setDashCardAttributes } from "../../actions/core";
@@ -42,7 +42,7 @@ import {
   getSelectedTabId,
 } from "../../selectors";
 
-import { generateAdhocCardId } from "./adhoc-card";
+import { type EditedCard, generateAdhocCardId } from "./adhoc-card";
 import { rememberCardSummarySession } from "./summary-sessions";
 
 /** Opens the side panel on a dashboard card's query. */
@@ -90,10 +90,11 @@ const showQuestionOnCard =
     isNewCard?: boolean;
   }) =>
   (dispatch: Dispatch, getState: GetState) => {
-    const card: Card = {
+    const card: EditedCard = {
       ...question.card(),
       id: cardId,
       name: getCardName(question),
+      hasEditedQuery: true,
     };
     dispatch(
       setDashCardAttributes({
