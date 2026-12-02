@@ -13,7 +13,7 @@ describe("getCollectionLocationUrl", () => {
     reinitialize();
   });
 
-  it("opens data actions folder on the Data actions tab with its path expanded", () => {
+  it("opens data actions folder on Data actions tab with its path expanded", () => {
     const collection = createMockCollection({
       id: 12,
       namespace: "data-actions",
@@ -25,7 +25,7 @@ describe("getCollectionLocationUrl", () => {
     );
   });
 
-  it("opens snippet folder on the SQL snippets tab with its path expanded", () => {
+  it("opens snippet folder on SQL snippets tab with its path expanded", () => {
     const collection = createMockCollection({
       id: 12,
       namespace: "snippets",
@@ -53,7 +53,7 @@ describe("getCollectionLocationUrl", () => {
     );
   });
 
-  it("opens Library Dashboards folder in the main app", () => {
+  it("opens Library Dashboards folder in main app", () => {
     mockSettings({
       "token-features": createMockTokenFeatures({ library: true }),
     });
@@ -68,7 +68,7 @@ describe("getCollectionLocationUrl", () => {
     expect(getCollectionLocationUrl(collection)).toBe("/collection/12-sales");
   });
 
-  it("opens regular collection in the main app", () => {
+  it("opens regular collection in main app", () => {
     const collection = createMockCollection({ id: 12, name: "Sales" });
 
     expect(getCollectionLocationUrl(collection)).toBe("/collection/12-sales");
