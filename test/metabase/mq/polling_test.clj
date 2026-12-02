@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.mq.polling :as mq.polling]
+   [metabase.test :as mt]
    [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
@@ -20,6 +21,8 @@
       (is (= 2 @calls)))
     (testing "a task that throws is logged, and still waits out its interval"
       (reset! state nil)
-      (mq.polling/periodically! state 60000 "test" #(throw (Exception. "boom")))
+      (mt/with-log-messages-for-level [messages [metabase.mq.polling :error]]
+        (mq.polling/periodically! state 60000 "test" #(throw (Exception. "boom")))
+        (is (=? [{:level :error, :message #"Error in test:.*boom"}] (messages))))
       (tick!)
       (is (= 2 @calls)))))
