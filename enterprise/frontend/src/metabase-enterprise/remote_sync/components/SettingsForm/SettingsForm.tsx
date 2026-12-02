@@ -186,18 +186,18 @@ function PageFormBody({
     <Form>
       <Stack gap="xl">
         <SettingsSection
-          title={t`Connect to a repository`}
-          titleProps={SETTINGS_CARD_TITLE_PROPS}
-          stackProps={SETTINGS_CARD_STACK_PROPS}
-        >
-          <ConnectionSection />
-        </SettingsSection>
-        <SettingsSection
           title={t`How do you want to sync with git?`}
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
           <SyncTypeRadioGroup />
+        </SettingsSection>
+        <SettingsSection
+          title={t`Connect to a repository`}
+          titleProps={SETTINGS_CARD_TITLE_PROPS}
+          stackProps={SETTINGS_CARD_STACK_PROPS}
+        >
+          <ConnectionSection />
         </SettingsSection>
         <CollapsibleSettingsSection
           title={t`Advanced`}
@@ -231,8 +231,8 @@ function ModalFormBody({
   return (
     <Form>
       <Stack gap="lg">
-        <ConnectionSection />
         <SyncTypeRadioGroup label={t`How do you want to sync with git?`} />
+        <ConnectionSection />
         <SyncSection
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
