@@ -30,7 +30,7 @@ databaseChangeLog:
               BEGIN
               EXECUTE format('ALTER TABLE %s RENAME TO query_execution_old;',
                               (SELECT table_name FROM information_schema.tables
-                                WHERE table_name LIKE 'query_execution_%'
+                                WHERE table_schema = current_schema() AND table_name LIKE 'query_execution_%'
                                 ORDER BY table_name ASC LIMIT 1));
               END
               $$ language plpgsql;
