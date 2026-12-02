@@ -13,7 +13,7 @@ import {
   Flex,
   Icon,
   ScrollArea,
-  Tabs,
+  SegmentedControl,
   Text,
 } from "metabase/ui";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
@@ -25,8 +25,8 @@ import { getDashCardById } from "../../selectors";
 import S from "./CardQuerySidebar.module.css";
 import { CardSummaryEditor } from "./CardSummaryEditor";
 import { DataSourcePicker } from "./DataSourcePicker";
+import { DisplayTab } from "./DisplayTab";
 import { setCardDataSource, setCardSummary } from "./actions";
-import { isAdhocCard } from "./adhoc-card";
 import { restoreSummarySession } from "./restore-session";
 import { getCardSummarySession } from "./summary-sessions";
 
@@ -57,9 +57,7 @@ export function CardQuerySidebar() {
     >
       <Flex className={S.Header}>
         <Text className={S.Title}>
-          {isAdhocCard(dashcard.card) || !isQuestionDashCard(dashcard)
-            ? t`New card`
-            : t`Card`}
+          {isQuestionDashCard(dashcard) ? t`Edit card` : t`New card`}
         </Text>
         <ActionIcon
           variant="subtle"
@@ -91,6 +89,7 @@ function CardQueryTabs({ dashcard }: { dashcard: QuestionDashboardCard }) {
     [buildQuestion, dashcard.card],
   );
   const session = editedSession ?? restoredSession;
+  const [tab, setTab] = useState<"data" | "display">("data");
 
   const handleChange = (nextSession: SummarySession) => {
     setEditedSession(nextSession);
@@ -98,23 +97,26 @@ function CardQueryTabs({ dashcard }: { dashcard: QuestionDashboardCard }) {
   };
 
   return (
-    <Tabs defaultValue="data" className={S.Tabs}>
-      <Tabs.List className={S.TabList}>
-        <Tabs.Tab value="data">{t`Data`}</Tabs.Tab>
-        <Tabs.Tab value="display">{t`Display`}</Tabs.Tab>
-      </Tabs.List>
-      <Tabs.Panel value="data" className={S.TabPanel}>
-        <ScrollArea h="100%">
+    <>
+      <Box className={S.TabBar}>
+        <SegmentedControl
+          fullWidth
+          aria-label={t`Card settings`}
+          value={tab}
+          data={[
+            { value: "data", label: t`Data` },
+            { value: "display", label: t`Display` },
+          ]}
+          onChange={setTab}
+        />
+      </Box>
+      <ScrollArea className={S.TabPanel}>
+        {tab === "data" ? (
           <CardSummaryEditor session={session} onChange={handleChange} />
-        </ScrollArea>
-      </Tabs.Panel>
-      <Tabs.Panel value="display" className={S.TabPanel}>
-        <ScrollArea h="100%">
-          <Text className={S.Note}>
-            {t`The chart type follows the data for now. Display settings come later.`}
-          </Text>
-        </ScrollArea>
-      </Tabs.Panel>
-    </Tabs>
+        ) : (
+          <DisplayTab dashcard={dashcard} />
+        )}
+      </ScrollArea>
+    </>
   );
 }

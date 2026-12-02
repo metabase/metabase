@@ -25,11 +25,18 @@ import {
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import { fetchTableMetadata } from "metabase/redux/tables";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import { getQuestionIdFromVirtualTableId } from "metabase-lib/v1/metadata/utils/saved-questions";
-import type { CardId, DashCardId, TableId } from "metabase-types/api";
+import type {
+  Card,
+  CardDisplayType,
+  CardId,
+  DashCardId,
+  TableId,
+} from "metabase-types/api";
 
 import { addDashCardToDashboard } from "../../actions/cards-typed";
 import { setDashCardAttributes } from "../../actions/core";
@@ -76,6 +83,21 @@ function getCardName(question: Question) {
   return question.generateQueryDescription() || t`New card`;
 }
 
+/**
+ * A chart type picked by hand stays while the card's data changes; otherwise the chart type follows
+ * the data. A pivot table is never carried over, and never replaced: only the wells make one.
+ */
+function withPickedDisplay(
+  question: Question,
+  previousCard: Pick<Card, "display" | "displayIsLocked">,
+) {
+  const hasPickedDisplay =
+    previousCard.displayIsLocked === true && previousCard.display !== "pivot";
+  return hasPickedDisplay && question.display() !== "pivot"
+    ? question.setDisplay(previousCard.display).lockDisplay()
+    : question;
+}
+
 /** Puts `question` on the dashboard card as its unsaved card `cardId`, and runs it. */
 const showQuestionOnCard =
   ({
@@ -90,8 +112,13 @@ const showQuestionOnCard =
     isNewCard?: boolean;
   }) =>
   (dispatch: Dispatch, getState: GetState) => {
+    const previousCard = getDashCardById(getState(), dashcardId)?.card;
+    const shownQuestion =
+      isNewCard || previousCard == null
+        ? question
+        : withPickedDisplay(question, previousCard);
     const card: EditedCard = {
-      ...question.card(),
+      ...shownQuestion.card(),
       id: cardId,
       name: getCardName(question),
       hasEditedQuery: true,
@@ -226,4 +253,30 @@ export const setCardSummary =
     dispatch(
       showQuestionOnCard({ dashcardId, cardId: dashcard.card_id, question }),
     );
+  };
+
+/**
+ * Changes the card's chart type from the Display tab. The results stay as they are, so nothing is
+ * loaded again.
+ */
+export const setCardDisplayType =
+  ({
+    dashcardId,
+    display,
+  }: {
+    dashcardId: DashCardId;
+    display: CardDisplayType;
+  }) =>
+  (dispatch: Dispatch, getState: GetState) => {
+    const dashcard = getDashCardById(getState(), dashcardId);
+    if (dashcard == null || !isQuestionDashCard(dashcard)) {
+      return;
+    }
+    const card: EditedCard = {
+      ...dashcard.card,
+      display,
+      displayIsLocked: true,
+      hasEditedQuery: true,
+    };
+    dispatch(setDashCardAttributes({ id: dashcardId, attributes: { card } }));
   };
