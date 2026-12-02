@@ -31,12 +31,16 @@
           version  (protocol/commit! repo "main" parent {"a/b.yaml" "b: 1\n" "c.yaml" "c: 2\n"} "Add files")]
       (testing "a commit adds files on top of its parent and pushes them"
         (is (= version (remote-sync.tu/tip! url "main")))
-        (is (= #{"README.md" "a/b.yaml" "c.yaml"} (set (protocol/list-files repo version))))
-        (is (= "b: 1\n" (protocol/read-file repo version "a/b.yaml")))
-        (is (nil? (protocol/read-file repo version "missing.yaml"))))
-      (testing "a nil content deletes a file"
-        (let [next-version (protocol/commit! repo "main" version {"c.yaml" nil} "Delete a file")]
-          (is (= #{"README.md" "a/b.yaml"} (set (protocol/list-files repo next-version))))))
+        (let [ids (protocol/file-ids repo version)]
+          (is (= #{"README.md" "a/b.yaml" "c.yaml"} (set (keys ids))))
+          (is (= {(ids "a/b.yaml") "b: 1\n"} (protocol/read-blobs repo [(ids "a/b.yaml")])))))
+      (testing "files with the same content have the same id"
+        (let [next-version (protocol/commit! repo "main" version {"d.yaml" "b: 1\n"} "Copy a file")
+              ids          (protocol/file-ids repo next-version)]
+          (is (= (ids "a/b.yaml") (ids "d.yaml")))
+          (testing "and a nil content deletes a file"
+            (let [last-version (protocol/commit! repo "main" next-version {"c.yaml" nil "d.yaml" nil} "Delete files")]
+              (is (= #{"README.md" "a/b.yaml"} (set (keys (protocol/file-ids repo last-version)))))))))
       (testing "a commit on top of a version that is no longer the tip of the branch is refused"
         (is (thrown? Exception (protocol/commit! repo "main" version {"d.yaml" "d: 3\n"} "Stale commit")))))))
 

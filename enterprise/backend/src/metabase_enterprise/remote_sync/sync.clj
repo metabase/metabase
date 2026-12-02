@@ -25,7 +25,7 @@
   [repo tip base-version]
   (let [known? (and base-version (protocol/has-version? repo base-version))
         base   (content/tree-documents repo (when known? base-version))
-        theirs (if (= tip base-version) base (content/tree-documents repo tip))
+        theirs (if (= tip base-version) base (content/tree-documents repo tip base))
         ours   (content/local-documents)]
     {:tip                tip
      :base               base

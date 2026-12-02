@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.content :as content]
+   [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.lib.core :as lib]
@@ -133,6 +134,53 @@
             (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
             (is (= [1 2] (mapv #(t2/select-one-fn :collection_position :model/Card :id (:id %)) [card model])))
             (is (= 3 (t2/select-one-fn :collection_position :model/Dashboard :id (:id dashboard))))))))))
+
+(defn- bundle-text
+  "The text of the bundle of the DataApp `app`."
+  [app]
+  (String. ^bytes (t2/select-one-fn :bundle [:model/DataApp :bundle] :id (:id app)) "UTF-8"))
+
+(deftest pull-reads-changed-data-app-bundle-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-additional-premium-features #{:data-apps}
+        (mt/with-temp [:model/DataApp app {:slug        "bundled-app"
+                                           :bundle_path "./dist/index.js"
+                                           :bundle      (.getBytes "console.log(1);" "UTF-8")}]
+          (let [{v1 :version} (remote-sync.tu/push! url nil)]
+            (testing "a push writes the bundle of a bundle path starting with ./ inside the app's directory"
+              (is (= "console.log(1);"
+                     (remote-sync.tu/read-file! url "main" "data_apps/bundled-app/dist/index.js"))))
+            (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" "console.log(2);"})
+            (testing "a pull loads the bundle the remote changed while leaving the app's data_app.yaml unchanged"
+              (is (=? {:status :success :outcome {:kind "pulled" :count 1}}
+                      (remote-sync.tu/pull! url v1)))
+              (is (= "console.log(2);" (bundle-text app))))
+            (let [without (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" nil})
+                  _       (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" "console.log(3);"})
+                  theirs  (:theirs (sync/state (remote-sync.tu/repository! url) "main" without))]
+              (testing "a tip that adds the bundle the base tree lacks gives the app that bundle"
+                (is (= {"./dist/index.js" "console.log(3);"}
+                       (some (fn [[k doc]] (when (= :model/DataApp (first k)) (:resources doc))) theirs)))))))))))
+
+(deftest state-reads-last-file-of-duplicate-key-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+        (remote-sync.tu/push! url nil)
+        (let [path   (remote-sync.tu/entity-path! url "main" card)
+              yaml   (remote-sync.tu/read-file! url "main" path)
+              copies (into {} (for [i (range 12)]
+                                [(str/replace path #"[^/]+$" (format "copy_%02d.yaml" i))
+                                 (str/replace yaml "name: Synced card" (str "name: Copy " i))]))
+              base   (remote-sync.tu/commit! url "main" copies)
+              _      (remote-sync.tu/commit! url "main" {"NOTES.md" "Changed elsewhere\n"})
+              state  (sync/state (remote-sync.tu/repository! url) "main" base)
+              k      (some #(when (= :model/Card (first %)) %) (keys (:base state)))]
+          (testing "files with one entity's key give the document of the last of them in both trees"
+            (is (= [path path] [(get-in state [:base k :path]) (get-in state [:theirs k :path])]))
+            (is (false? (:remote-changed? state)))))))))
 
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]
