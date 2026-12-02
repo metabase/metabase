@@ -108,7 +108,6 @@
 (mu/defn refresh :- ::stored
   "Probes every channel advisory notifications go through, without sending."
   []
-  ;; one after the other: the timeouts of the SMTP connection and of the Slack call fit in the refresh timeout
   {:channels (mapv #(assoc % :result (check-channel %)) (configured-channels))})
 
 ;;; Items
