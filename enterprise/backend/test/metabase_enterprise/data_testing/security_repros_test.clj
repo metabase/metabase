@@ -10,6 +10,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.impersonation.driver :as impersonation.driver]
@@ -20,6 +21,8 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.test-util :as perms.tu]
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.test :as mt]
@@ -59,12 +62,13 @@
   (reify java.sql.Connection))
 
 (defn- with-recorder!
-  "Calls `thunk` with the warehouse replaced by a recorder. Returns `{:result :sent :params :roles}`: what `thunk`
-  returned or `{:thrown message}`, each statement handed to the warehouse in order, the parameters bound to each, and
-  the impersonation role of the current user at each connection checkout, as `set-role-if-supported!` computes it
-  outside a query."
+  "Calls `thunk` with the warehouse replaced by a recorder. Returns `{:result :sent :params :roles :databases}`: what
+  `thunk` returned or `{:thrown message}`, each statement handed to the warehouse in order, the parameters bound to
+  each, the impersonation role of the current user at each connection checkout, as `set-role-if-supported!` computes
+  it outside a query, and the id of the Database of each connection checkout."
   [thunk]
-  (let [sent   (atom [])
+  (let [databases (atom [])
+        sent   (atom [])
         params (atom [])
         roles  (atom [])
         record (fn [sql statement-params]
@@ -72,6 +76,7 @@
                  (swap! params conj (vec statement-params)))]
     ;; `with-redefs`: these are multimethods, and the API run happens on a server thread.
     (with-redefs [driver/do-with-test-connection (fn [_driver database f]
+                                                   (swap! databases conj (:id database))
                                                    (swap! roles conj (impersonation.driver/connection-impersonation-role
                                                                       database))
                                                    (f no-op-connection))
@@ -84,7 +89,8 @@
       {:result (try (thunk) (catch Exception e {:thrown (ex-message e)}))
        :sent   @sent
        :params @params
-       :roles  @roles})))
+       :roles  @roles
+       :databases @databases})))
 
 (defn- run-card-test!
   "Saves a native card of `sql`, [[card-sql]] by default, on the Database `db-id` and a test of it with one SQL input
@@ -554,3 +560,131 @@
              (testing "every statement holding the call passes it the string, then the substring, as the card does"
                (is (every? #{{:string "abcdef" :substring "cd"}} bindings)
                    (pr-str (map vector sent params)))))))))))
+
+;;; ----------------------------- A permission answer and the run it licenses must agree -----------------------------
+
+(defn- venues-rows-input
+  "An input standing in for the venues table of the current driver with one venue."
+  []
+  [{:table   (data-testing.test-util/table-ref :venues)
+    :format  "rows"
+    :columns [{:name "id" :cast_type "INTEGER"} {:name "name" :cast_type "VARCHAR"} {:name "price" :cast_type "INTEGER"}]
+    :rows    [{"id" 1 "name" "One" "price" 1}]}])
+
+(def ^:private passes-on-the-recorder
+  "An `empty` expectation that passes on the recorder, whose queries return no row."
+  [{:type "empty" :name "no other venue" :sql "SELECT * FROM {{output}} WHERE id <> 1"}])
+
+(defn- venues-query
+  "A query selecting the id, name and price of the venues table of the current test Database."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/with-fields [(lib.metadata/field mp (mt/id :venues :id))
+                          (lib.metadata/field mp (mt/id :venues :name))
+                          (lib.metadata/field mp (mt/id :venues :price))]))))
+
+(defn- do-with-database-b!
+  "Calls `f` with `{:db-a :db-b :query-a :query-b :coll-id}`, as a user who is a data analyst and who, on database A,
+  views every table and builds queries, and on database B, a copy of A, views every table but `users`, which is blocked,
+  and builds queries. Such a user may run a card on B and may not run a test of it, which needs native results on a
+  Database whose tables they all view. `f` runs as no user in particular."
+  [f]
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-data-analyst-role! (mt/user->id :lucky)
+        (perms.tu/with-no-data-perms-for-all-users!
+          (mt/with-temp [:model/Collection {coll-id :id} {}]
+            (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                          :perms/create-queries :query-builder}
+              (let [db-a    (mt/id)
+                    query-a (venues-query)]
+                (mt/with-temp-copy-of-db
+                  (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                                :perms/create-queries :query-builder}
+                    (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :users) :perms/view-data :blocked
+                      (f {:db-a db-a :db-b (mt/id) :query-a query-a :query-b (venues-query) :coll-id coll-id}))))))))))))
+
+(defn- run-suite-of-two-cards-as-lucky!
+  "Runs as lucky, through the API, a suite of a test of a card on database A and a test of a second card on A, with
+  `edit-when` saying when the second card's query is changed to the venues of database B: `:never`, `:before-suite`, or
+  `:during-first-member`, when the suite starts to run its first member. Returns [[with-recorder!]]'s map, its
+  `:result` the response."
+  [edit-when {:keys [query-a query-b coll-id]}]
+  (mt/with-temp [:model/Card      {card-1 :id}        {:name "First" :collection_id coll-id :dataset_query query-a}
+                 :model/Card      {card-2 :id}        {:name "Second" :collection_id coll-id :dataset_query query-a}
+                 :model/CardTest  {eid-1 :entity_id}  {:card_id card-1 :name "First" :inputs (venues-rows-input)
+                                                       :expectations passes-on-the-recorder}
+                 :model/CardTest  {eid-2 :entity_id}  {:card_id card-2 :name "Second" :inputs (venues-rows-input)
+                                                       :expectations passes-on-the-recorder}
+                 :model/TestSuite {suite-id :id}      {}]
+    (data-testing.test-util/add-members! suite-id [[:card eid-1] [:card eid-2]])
+    (let [edit!       #(t2/update! :model/Card card-2 {:dataset_query query-b})
+          run-test!   (mt/original-fn #'data-testing.runner/run-test!)
+          first-run?  (atom true)]
+      (when (= :before-suite edit-when)
+        (edit!))
+      (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
+        (mt/with-dynamic-fn-redefs [data-testing.runner/run-test!
+                                    (fn [& args]
+                                      (when (and (= :during-first-member edit-when) (first (reset-vals! first-run? false)))
+                                        (edit!))
+                                      (apply run-test! args))]
+          (with-recorder! #(mt/user-http-request :lucky :post 200 (str "ee/test-suite/" suite-id "/run"))))))))
+
+(deftest suite-run-does-not-run-a-member-on-a-database-its-permission-answer-was-not-for-test
+  (mt/test-driver :postgres
+    (do-with-database-b!
+     (fn [{:keys [db-a db-b] :as setup}]
+       (testing "control: with no edit, both members run on database A and pass"
+         (let [{:keys [result databases]} (run-suite-of-two-cards-as-lucky! :never setup)]
+           (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"}]} result) (pr-str result))
+           (is (= [db-a db-a] databases))))
+       (testing "control: with the second card on database B before the suite starts, the user may not run it, so the second member is forbidden and nothing is sent to B"
+         (let [{:keys [result databases]} (run-suite-of-two-cards-as-lucky! :before-suite setup)]
+           (is (=? {:status "failed" :members [{:status "passed"} {:status "forbidden"}]} result) (pr-str result))
+           (is (not (some #{db-b} databases)) (pr-str {:databases databases :db-b db-b}))))
+       (testing "the second card moved to database B while the first member runs: the second member is forbidden and nothing is sent to B"
+         (let [{:keys [result databases]} (run-suite-of-two-cards-as-lucky! :during-first-member setup)]
+           (is (=? {:status "failed" :members [{:status "passed"} {:status "forbidden"}]} result) (pr-str result))
+           (is (not (some #{db-b} databases)) (pr-str {:databases databases :db-b db-b}))))))))
+
+(defn- run-card-test-as-lucky!
+  "Runs as lucky, through the API, a test of a card on database A, with `edit-when` saying when the card's query is
+  changed to the venues of database B: `:never`, `:before-request`, or `:between-check-and-run`, after the endpoint has
+  checked that the user may run the test and as it loads the card to run. Returns [[with-recorder!]]'s map, its `:result`
+  the response's `:status` and `:body`."
+  [edit-when {:keys [query-a query-b coll-id]}]
+  (mt/with-temp [:model/Card     {card-id :id} {:name "Only" :collection_id coll-id :dataset_query query-a}
+                 :model/CardTest {test-id :id} {:card_id card-id :name "Only" :inputs (venues-rows-input)
+                                                :expectations passes-on-the-recorder}]
+    (let [edit!         #(t2/update! :model/Card card-id {:dataset_query query-b})
+          testable-card (mt/original-fn #'data-testing.models.card-test/testable-card)]
+      (when (= :before-request edit-when)
+        (edit!))
+      (mt/with-model-cleanup [:model/DataTestRun]
+        (mt/with-dynamic-fn-redefs [data-testing.models.card-test/testable-card
+                                    (fn [& args]
+                                      (when (= :between-check-and-run edit-when)
+                                        (edit!))
+                                      (apply testable-card args))]
+          (with-recorder! #(select-keys (mt/user-http-request-full-response :lucky :post (str "ee/card-test/" test-id "/run"))
+                                        [:status :body])))))))
+
+(deftest card-test-run-does-not-run-on-a-database-its-permission-answer-was-not-for-test
+  (mt/test-driver :postgres
+    (do-with-database-b!
+     (fn [{:keys [db-a db-b] :as setup}]
+       (testing "control: with no edit, the run is a 200 that passes on database A"
+         (let [{:keys [result databases]} (run-card-test-as-lucky! :never setup)]
+           (is (=? {:status 200 :body {:status "passed"}} result) (pr-str result))
+           (is (= [db-a] databases))))
+       (testing "control: with the card on database B before the request, the run is a 403 and nothing is sent to B"
+         (let [{:keys [result databases]} (run-card-test-as-lucky! :before-request setup)]
+           (is (= 403 (:status result)) (pr-str result))
+           (is (not (some #{db-b} databases)) (pr-str {:databases databases :db-b db-b}))))
+       (testing "the card moved to database B between the endpoint's permission check and its load of the card: a 403, and nothing is sent to B"
+         (let [{:keys [result databases]} (run-card-test-as-lucky! :between-check-and-run setup)]
+           (is (= 403 (:status result)) (pr-str result))
+           (is (not (some #{db-b} databases)) (pr-str {:databases databases :db-b db-b}))))))))
