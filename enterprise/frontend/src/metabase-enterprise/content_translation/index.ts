@@ -1,4 +1,5 @@
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
+import { isEmbedPreview } from "metabase/embedding/config";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { ContentTranslationConfiguration } from "./components";
@@ -42,7 +43,9 @@ export function initializePlugin() {
         }
 
         dictionaryEndpointStore.setEndpoint(
-          `${getDictionaryBasePath}/${encodedToken}`,
+          isEmbedPreview()
+            ? getDictionaryBasePath
+            : `${getDictionaryBasePath}/${encodedToken}`,
         );
       },
       translateDisplayNames,

@@ -269,17 +269,18 @@
 
 (defn process-tiles-query-for-dashcard
   "Generates a single tile image for a dashcard and returns a Ring response that contains the data as a PNG."
-  [dashboard dashcard card parameters zoom x y lat-field-ref lon-field-ref]
+  [dashboard dashcard card parameters zoom x y lat-field-ref lon-field-ref & [{:keys [executed-by context] :or {context :map-tiles}}]]
   (let [lat-field-ref (mbql.normalize/normalize lat-field-ref)
         lon-field-ref (mbql.normalize/normalize lon-field-ref)
         result
         (qp.dashboard/process-query-for-dashcard
+         :executed-by   executed-by
          :dashboard     dashboard
          :dashcard      dashcard
          :card          card
          :export-format :api
          :parameters    parameters
-         :context       :map-tiles
+         :context       context
          :make-run      (constantly
                          (fn [query info]
                            (-> query

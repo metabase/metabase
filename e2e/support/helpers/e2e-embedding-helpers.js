@@ -185,10 +185,17 @@ export function visitIframe() {
 function getIframeUrl() {
   modal().findByText("Preview").click();
 
-  return cy.document().then((doc) => {
+  return cy.document().then(async (doc) => {
     const iframe = doc.querySelector("iframe");
+    const url = new URL(iframe.src);
+    const token = url.pathname.split("/").pop();
+    const signedToken = await new jose.SignJWT(jose.decodeJwt(token))
+      .setProtectedHeader({ alg: "HS256" })
+      .setExpirationTime("10m")
+      .sign(new TextEncoder().encode(METABASE_SECRET_KEY));
 
-    return iframe.src;
+    url.pathname = url.pathname.replace(token, signedToken);
+    return url.toString();
   });
 }
 

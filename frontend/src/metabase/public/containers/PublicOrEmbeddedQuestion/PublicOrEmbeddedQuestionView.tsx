@@ -10,6 +10,7 @@ import { EmbedFrame } from "metabase/public/components/EmbedFrame";
 import { PublicOrEmbeddedQuestionDownloadPopover } from "metabase/query_builder";
 import Visualization from "metabase/visualizations/components/Visualization";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
+import { getParameterValuesBySlug } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
   Card,
   Dataset,
@@ -68,6 +69,7 @@ export function PublicOrEmbeddedQuestionView({
         )}
         question={question}
         result={result}
+        params={getParameterValuesBySlug(getParameters(), parameterValues)}
         floating={!titled && !isTable}
       />
     ) : null;

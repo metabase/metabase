@@ -10,6 +10,7 @@ import _ from "underscore";
 
 import { datasetApi } from "metabase/api/dataset";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
+import { isEmbedPreview } from "metabase/embedding/config";
 import type { DownloadsState, State } from "metabase/redux/store";
 import { createAsyncThunk } from "metabase/redux/utils";
 import { getTokenFeature } from "metabase/settings";
@@ -379,18 +380,19 @@ const getEmbedQuestionParams = (
   params: Record<string, unknown>,
   exportParams: ExportParams,
 ): DownloadQueryResultsParams => {
-  // Guest Embed / Modular embedding SDK embeds receive parameter values via postMessage
-  // from the host page, so window.location.search does not reflect the active
-  // editable filter state. Fall back to the params provided by the caller.
-  // Static embed iframes encode filter values in the iframe URL, so read them
-  // from window.location.search.
-  const downloadParameters = isEmbeddingSdk()
-    ? params
-    : convertSearchParamsToObject(new URLSearchParams(window.location.search));
+  // Previews and SDK embeds keep editable filter values in state.
+  const downloadParameters =
+    isEmbeddingSdk() || isEmbedPreview()
+      ? params
+      : convertSearchParamsToObject(
+          new URLSearchParams(window.location.search),
+        );
 
   return {
     method: "GET",
-    url: Urls.embedCard(token, type),
+    url: isEmbedPreview()
+      ? `/api/embed/card/${token}/query/${type}`
+      : Urls.embedCard(token, type),
     params: new URLSearchParams({
       parameters: JSON.stringify(downloadParameters),
       ..._.mapObject(exportParams, (value) => String(value)),

@@ -6,6 +6,7 @@
    [metabase-enterprise.database-routing.e2e-test :refer [execute-statement! with-routing-setup!]]
    [metabase-enterprise.test :as met]
    [metabase.driver.settings :as driver.settings]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -180,9 +181,12 @@
                     tile-tok  (card-token tile-card)
                     dash-tok  (dash-token dashboard)
                     ;; preview tokens carry their own parameter whitelist and ignore `enable_embedding`
-                    pv-card   (card-token card {:_embedding_params {}})
-                    pv-tile   (card-token tile-card {:_embedding_params {}})
-                    pv-dash   (dash-token dashboard {:_embedding_params {:str "enabled"}})
+                    pv-card   (jwt-test/unsecured-token {:resource {:question (u/the-id card)}
+                                                         :params {} :_embedding_params {}})
+                    pv-tile   (jwt-test/unsecured-token {:resource {:question (u/the-id tile-card)}
+                                                         :params {} :_embedding_params {}})
+                    pv-dash   (jwt-test/unsecured-token {:resource {:dashboard (u/the-id dashboard)}
+                                                         :params {} :_embedding_params {:str "enabled"}})
                     dc-id     (u/the-id dashcard)
                     card-id   (u/the-id card)
                     pivot-dc  [(u/the-id pivot-dashcard) (u/the-id pivot-card)]
