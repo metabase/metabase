@@ -106,11 +106,12 @@
     (doseq [{:keys [name sql dialect replacements expected]} (case-files/expanded-cases "swap_tables")
             :when expected
             :let  [parser (sql-tools/sqlglot-parser)
-                   ;; The GraalPy parser does not parse `?::`. The statement check and the swap split it before
+                   ;; The GraalPy parser parses neither `?::` nor `ONLY (name)`. The swap rewrites both before
                    ;; parsing; `referenced-tables` and `replace-names` do not.
-                   tables #(set (sql-parsing/referenced-tables parser dialect (str/replace % "?::" "? ::")))]]
+                   parsed #(-> % (str/replace "?::" "? ::") (str/replace #"ONLY \(([^()]*)\)" "ONLY $1"))
+                   tables #(set (sql-parsing/referenced-tables parser dialect (parsed %)))]]
       (testing (str name ", dialect " (pr-str dialect))
-        (is (= (tables (sql-parsing/replace-names parser dialect (str/replace sql "?::" "? ::") replacements))
+        (is (= (tables (sql-parsing/replace-names parser dialect (parsed sql) replacements))
                (tables (:sql (sql-parsing/swap-tables parser dialect sql replacements))))
             (pr-str sql))))))
 
