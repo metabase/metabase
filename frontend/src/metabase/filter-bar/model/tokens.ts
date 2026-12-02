@@ -1,4 +1,4 @@
-import type { FilterStages, PillContent } from "../types";
+import type { PillContent } from "../types";
 
 import type { BoolOp } from "./tree";
 
@@ -24,23 +24,6 @@ export type TokenStages<F> = Token<F>[][];
 export type BoolOpToken = AndToken | OrToken;
 export type ParenToken = OpenToken | CloseToken;
 export type ConnectorToken = BoolOpToken | ParenToken;
-
-export type ParseErrorCode =
-  | "missing-operand"
-  | "empty-parentheses"
-  | "missing-closing-parenthesis"
-  | "unexpected-closing-parenthesis";
-
-export type ParseError = {
-  type: "error";
-  code: ParseErrorCode;
-  stageIndex: number;
-  indexes: readonly number[];
-};
-
-export type ParseResult<F> =
-  | { type: "ok"; stages: FilterStages<F> }
-  | ParseError;
 
 export const isPillToken = <F>(
   token: Token<F> | undefined,
