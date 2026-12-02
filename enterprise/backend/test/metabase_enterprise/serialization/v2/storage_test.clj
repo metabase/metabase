@@ -200,6 +200,17 @@
                      [(str slug "___fieldvalues.yaml")]}
                    (file-set (io/file dump-dir "databases" "my_company_data" "tables" "customers" "fields"))))))))))
 
+(deftest field-name-with-spaces-file-name-test
+  (testing "A Field name with inner and trailing spaces exports to a file name without spaces (#38319)"
+    (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+      (mt/with-empty-h2-app-db!
+        (ts/with-temp-dpc [:model/Database db    {:name "My Company Data"}
+                           :model/Table    table {:name "Table2" :db_id (:id db)}
+                           :model/Field    _     {:name "A Description in a database    " :table_id (:id table)}]
+          (storage/store! (into [] (extract/extract {:include-h2? true})) (storage.files/file-writer dump-dir))
+          (is (= #{["a_description_in_a_database____.yaml"]}
+                 (file-set (io/file dump-dir "databases" "my_company_data" "tables" "table2" "fields")))))))))
+
 (deftest entity-counts-report-test
   (ts/with-random-dump-dir [dump-dir "serdesv2-"]
     (mt/with-empty-h2-app-db!
@@ -360,10 +371,12 @@
 
               ;; Export again but with nested entity query results reversed,
               ;; simulating non-deterministic DB row ordering (as seen on Aurora Postgres)
-              dashboard-cards (mt/original-fn #'serialization.db/dashboard-cards-by-dashboard-ids)
+              rows-by-column-values (mt/original-fn #'serialization.db/rows-by-column-values)
               yaml-reversed
-              (mt/with-dynamic-fn-redefs [serialization.db/dashboard-cards-by-dashboard-ids
-                                          (comp reverse dashboard-cards)]
+              (mt/with-dynamic-fn-redefs [serialization.db/rows-by-column-values
+                                          (fn [model & args]
+                                            (cond-> (apply rows-by-column-values model args)
+                                              (= :model/DashboardCard model) reverse))]
                 (clean-and-export!))]
           (testing "Dashcard ordering should be stable regardless of DB return order"
             (is (= yaml-before yaml-reversed)

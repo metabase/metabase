@@ -541,7 +541,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -557,7 +557,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -575,7 +575,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -596,7 +596,7 @@
                        (lib.tu/mock-metadata-provider
                         $mp
                         {:cards [{:id            1
-                                  :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                  :dataset-query source-query
                                   :database-id   (mt/id)
                                   :name          "new_metric"
                                   :type          :metric}]})
@@ -621,7 +621,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :table-id      (mt/id :products)
                                 :name          "new_metric"
@@ -630,8 +630,7 @@
                                {:id            2
                                 :dataset-query (-> source-query
                                                    lib/append-stage
-                                                   (lib/aggregate (lib/count))
-                                                   lib.convert/->legacy-MBQL)
+                                                   (lib/aggregate (lib/count)))
                                 :database-id   (mt/id)
                                 :table-id      (mt/id :products)
                                 :name          "new_metric"
@@ -648,7 +647,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL source-query)
+                                :dataset-query source-query
                                 :database-id   (mt/id)
                                 :name          "new_metric"
                                 :type          :metric}]})
@@ -729,44 +728,43 @@
                                               (add-aggregation-options {:display-name "My Cool Aggregation"})))
           before {:source-table (meta/id :venues)
                   :aggregation  [[:metric (:id source-metric)]]}
+          ;; the stage that `before` becomes once the metric is expanded
           after {:source-table (meta/id :venues)
-                 :aggregation  [[:aggregation-options
-                                 [:sum [:case [[[:= [:field (meta/id :venues :name) {}] [:value "abc" {}]]
-                                                [:field (meta/id :venues :price) {}]]]]]
-                                 {:display-name "Mock Metric"}]]}
+                 :aggregation  [[:sum
+                                 {:display-name "Mock Metric"}
+                                 [:case
+                                  {}
+                                  [[[:= {} [:field {} (meta/id :venues :name)] [:value {} "abc"]]
+                                    [:field {} (meta/id :venues :price)]]]]]]}
           expand-macros (fn [mbql-query]
-                          (lib.convert/->legacy-MBQL (adjust (lib/query mp (lib.convert/->mbql5 mbql-query)))))]
-      (comment
-        (testing "nested 1 level"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query after})
-                  (expand-macros (lib.tu.macros/mbql-query nil
-                                   {:source-query before})))))
-        (testing "nested 2 levels"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query {:source-query after}})
-                  (expand-macros
-                   (lib.tu.macros/mbql-query nil
-                     {:source-query {:source-query before}})))))
-        (testing "nested 3 levels"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query {:source-query {:source-query after}}})
-                  (expand-macros
-                   (lib.tu.macros/mbql-query nil
-                     {:source-query {:source-query {:source-query before}}}))))))
-      (testing "inside :source-query inside :joins"
-        (is (=? (lib.tu.macros/mbql-query checkins
-                  {:joins [{:condition    [:= [:field (meta/id :checkins :id) nil] 2]
-                            :source-query after}]})
+                          (adjust (lib/query mp (lib.convert/->mbql5 mbql-query))))]
+      (testing "nested 1 level"
+        (is (=? {:stages [after {}]}
+                (expand-macros (lib.tu.macros/mbql-query nil
+                                 {:source-query before})))))
+      (testing "nested 2 levels"
+        (is (=? {:stages [after {} {}]}
+                (expand-macros
+                 (lib.tu.macros/mbql-query nil
+                   {:source-query {:source-query before}})))))
+      (testing "nested 3 levels"
+        (is (=? {:stages [after {} {} {}]}
+                (expand-macros
+                 (lib.tu.macros/mbql-query nil
+                   {:source-query {:source-query {:source-query before}}})))))
+      (testing "inside a stage inside :joins"
+        (is (=? {:stages [{:source-table (meta/id :checkins)
+                           :joins        [{:conditions [[:= {} [:field {} (meta/id :checkins :id)] 2]]
+                                           :stages     [after]}]}]}
                 (expand-macros
                  (lib.tu.macros/mbql-query checkins
                    {:joins [{:condition    [:= [:field (meta/id :checkins :id) nil] 2]
                              :source-query before}]})))))
-      (testing "inside :joins inside :source-query"
-        (is (=? (lib.tu.macros/mbql-query nil
-                  {:source-query {:source-table (meta/id :checkins)
-                                  :joins        [{:condition    [:= [:field (meta/id :checkins :venue-id) nil] 2]
-                                                  :source-query after}]}})
+      (testing "inside :joins inside an earlier stage"
+        (is (=? {:stages [{:source-table (meta/id :checkins)
+                           :joins        [{:conditions [[:= {} [:field {} (meta/id :checkins :venue-id)] 2]]
+                                           :stages     [after]}]}
+                          {}]}
                 (expand-macros (lib.tu.macros/mbql-query nil
                                  {:source-query {:source-table (meta/id :checkins)
                                                  :joins
@@ -834,7 +832,7 @@
                        (lib.tu/mock-metadata-provider
                         $mp
                         {:cards [{:id            1
-                                  :dataset-query (lib.convert/->legacy-MBQL model-query)
+                                  :dataset-query model-query
                                   :database-id   (mt/id)
                                   :name          "Orders model"
                                   :type          :model}]})
@@ -845,8 +843,7 @@
                                   (as-> (lib/query $mp (lib.metadata/card $mp 1)) $q
                                     (lib/breakout $q (m/find-first (comp #{"Category"} :display-name)
                                                                    (lib/breakoutable-columns $q)))
-                                    (lib/aggregate $q (lib/count))
-                                    (lib.convert/->legacy-MBQL $q))
+                                    (lib/aggregate $q (lib/count)))
                                   :database-id (mt/id)
                                   :name        "Orders model metric"
                                   :type        :metric}]}))
@@ -870,7 +867,7 @@
         mp           (lib.tu/mock-metadata-provider
                       mp
                       {:cards [{:id            1
-                                :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                :dataset-query metric-query
                                 :database-id   (mt/id)
                                 :name          "Orders Total Sum metric"
                                 :type          :metric}]})
@@ -885,7 +882,7 @@
         mp            (lib.tu/mock-metadata-provider
                        mp
                        {:cards [{:id            1
-                                 :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                 :dataset-query metric-query
                                  :database-id   (mt/id)
                                  :name          "Orders Total Sum metric"
                                  :type          :metric}]})
@@ -922,7 +919,7 @@
                                (lib/aggregate metric-agg)
                                (assoc :parameters
                                       [{:type   :string/=
-                                        :target [:dimension (lib.convert/->legacy-MBQL (lib/ref category-col))]
+                                        :target [:dimension (lib.convert/->legacy-MBQL-ref (lib/ref category-col))]
                                         :value  ["Gadget"]}]))
               filter-query (-> orders-query
                                (lib/aggregate metric-agg)
@@ -939,7 +936,7 @@
         mp            (lib.tu/mock-metadata-provider
                        mp
                        {:cards [{:id            1
-                                 :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                 :dataset-query metric-query
                                  :database-id   (mt/id)
                                  :name          "Orders, Count"
                                  :type          :metric}]})
@@ -997,7 +994,7 @@
           mp           (lib.tu/mock-metadata-provider
                         mp
                         {:cards [{:id            1
-                                  :dataset-query (lib.convert/->legacy-MBQL metric-query)
+                                  :dataset-query metric-query
                                   :database-id   (mt/id)
                                   :name          "Orders, Count"
                                   :type          :metric}]})

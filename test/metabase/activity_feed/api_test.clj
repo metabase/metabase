@@ -99,9 +99,9 @@
                  :model/Dashboard dash {:name        "rand-name2"
                                         :description "rand-name2"
                                         :creator_id  (mt/user->id :crowberto)}
-                 :model/Table     table1 {:name "rand-name"}
+                 :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                  :model/Table     hidden-table {:name            "hidden table"
-                                                :visibility_type "hidden"}
+                                                :data_layer :hidden}
                  :model/Card      dataset {:name                   "rand-name"
                                            :type                   :model
                                            :creator_id             (mt/user->id :crowberto)
@@ -166,9 +166,9 @@
                      :model/Dashboard dash {:name        "rand-name2"
                                             :description "rand-name2"
                                             :creator_id  (mt/user->id :crowberto)}
-                     :model/Table     table1 {:name "rand-name"}
+                     :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                      :model/Table     hidden-table {:name            "hidden table"
-                                                    :visibility_type "hidden"}
+                                                    :data_layer :hidden}
                      :model/Card      dataset {:name                   "rand-name"
                                                :type                   :model
                                                :creator_id             (mt/user->id :crowberto)
@@ -240,9 +240,9 @@
                      :model/Dashboard dash {:name        "rand-name2"
                                             :description "rand-name2"
                                             :creator_id  (mt/user->id :crowberto)}
-                     :model/Table     table1 {:name "rand-name"}
+                     :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                      :model/Table     hidden-table {:name            "hidden table"
-                                                    :visibility_type "hidden"}
+                                                    :data_layer :hidden}
                      :model/Card      dataset {:name                   "rand-name"
                                                :type                   :model
                                                :creator_id             (mt/user->id :crowberto)
@@ -325,9 +325,9 @@
                                                  :creator_id  (mt/user->id :crowberto)
                                                  :view_count  5
                                                  :archived true}
-                 :model/Table     table1 {:name "rand-name"}
+                 :model/Table     table1 {:name "rand-name" :display_name "rand-name"}
                  :model/Table     hidden-table {:name            "hidden table"
-                                                :visibility_type "hidden"}
+                                                :data_layer :hidden}
                  :model/Table     inactive-table {:name            "inactive table"
                                                   :active false}
                  :model/Card      dataset {:name                   "rand-name"
@@ -445,10 +445,10 @@
       (clear-recent-views-for-user :crowberto)
       (mt/with-model-cleanup [:model/RecentViews :model/ModerationReview]
         (mt/with-temp [:model/Card card {:name "verified card"}]
-          (moderation-review/create-review! {:moderated_item_id   (:id card)
-                                             :moderated_item_type "card"
-                                             :moderator_id        (mt/user->id :crowberto)
-                                             :status              "verified"})
+          (moderation-review/create-moderation-reviews! [{:moderated_item_id   (:id card)
+                                                          :moderated_item_type "card"
+                                                          :moderator_id        (mt/user->id :crowberto)
+                                                          :status              "verified"}])
           (events/publish-event! :event/card-query {:user-id (mt/user->id :crowberto) :card-id (:id card)})
           (is (=? {:model "card" :moderated_status "verified"}
                   (->> (mt/user-http-request :crowberto :get 200 "activity/recents?context=views")

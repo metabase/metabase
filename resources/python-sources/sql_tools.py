@@ -9,10 +9,9 @@ import sqlglot
 # stderr/server logs.
 logging.getLogger("sqlglot").setLevel(logging.CRITICAL)
 import sqlglot.optimizer as optimizer
-import sqlglot.optimizer.qualify as qualify
 from sqlglot import exp
 from sqlglot.dialects.clickhouse import ClickHouse
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import ParseError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 # sqlglot (as of 28.6.0) renders every placeholder in ClickHouse's named-parameter
@@ -280,99 +279,6 @@ def referenced_fields(sql: str, dialect: str = "postgres") -> str:
 
     # Sort for deterministic output: catalog, schema, table, field
     return json.dumps(sorted(fields, key=lambda x: (x[0] or "", x[1] or "", x[2], x[3])))
-
-def serialize_error(e):
-    """
-    Convert SQLGlot exceptions to structured error dicts.
-
-    Unrecognized error formats fall through to 'unhandled' type - the Clojure
-    layer can add more specific handling if needed.
-    """
-
-    message = e.args[0]
-    assert isinstance(message, str), "Unexpected error format."
-
-    match = re.search(r'^Unknown table:\s*(?P<table>.*)', message)
-    if match:
-        return {"status": "error",
-                "type": "unknown_table",
-                "message": match.group(),
-                "table": match.group('table')}
-
-    match = re.search(r'''(?P<message>^Column '(?P<column>\S+)' could not be resolved.)(?P<details>.*)''', message)
-    if match:
-        return {"status": "error",
-                "type": "column_not_resolved",
-                "message": match.group('message'),
-                "column": match.group('column'),
-                "details": match.group('details')}
-
-    # ('Invalid expression / Unexpected token. Line 1, Col: 23.\n  complete nonsense \x1b[4mquery\x1b[0m',)
-    match = re.search(r'(?P<message>^Invalid expression.*?\.)(?P<details>.*)', message)
-    if match:
-        return {"status": "error",
-                "type": "invalid_expression",
-                "message": match.group('message'),
-                "details": match.group('details')}
-
-    return {"status": "error",
-            "type": "unhandled",
-            "message": message}
-
-def validate_query(dialect, sql, default_table_schema, sqlglot_schema_json):
-    """
-    Validate a SQL query against a schema using sqlglot's qualify optimizer.
-
-    Validation modes:
-    - Strict mode (sqlglot_schema provided): Validates columns and tables exist in schema.
-      Returns errors for unknown tables, unresolved columns, missing table aliases.
-    - Permissive mode (sqlglot_schema is None/empty): Only checks SQL syntax, infers schema
-      from query structure. Useful for UDTFs and queries against unknown tables.
-
-    Returns JSON with:
-    - If valid: {"status": "ok"}
-    - If error: {"status": "error", "type": "...", "message": "...", ...}
-
-    Error types:
-    - unknown_table: Table reference not found in schema (strict mode only)
-    - column_not_resolved: Column not found (includes 'column' and optionally 'details')
-    - invalid_expression: Syntax/parse error
-    - unhandled: Other errors
-
-    :param dialect: SQLGlot dialect string (e.g., "postgres", "mysql")
-    :param sql: SQL query string to validate
-    :param default_table_schema: Default schema for unqualified tables
-    :param sqlglot_schema_json: JSON-encoded schema dict {schema: {table: {column: type}}},
-                                or None/empty for permissive mode
-    """
-    status = {"status": "ok"}
-
-    # Decode JSON schema if provided (GraalVM Polyglot passes complex maps as JSON strings)
-    sqlglot_schema = json.loads(sqlglot_schema_json) if sqlglot_schema_json else None
-
-    # Determine validation mode based on whether schema is provided
-    # - Strict mode: schema provided → validate columns/tables exist
-    # - Permissive mode: no schema → only check syntax, infer schema from query
-    strict_mode = sqlglot_schema is not None and len(sqlglot_schema) > 0
-
-    try:
-        ast = sqlglot.parse_one(sql, read=dialect)
-        ast = qualify.qualify(ast,
-                            db=default_table_schema,
-                            dialect=dialect,
-                            schema=sqlglot_schema if strict_mode else None,
-                            # In strict mode: don't infer, validate against provided schema
-                            # In permissive mode: infer schema from query (handles UDTFs)
-                            infer_schema=not strict_mode,
-                            # In strict mode: validate that columns can be resolved
-                            validate_qualify_columns=strict_mode,
-                            sql=sql)
-    except ParseError as e:
-        status |= serialize_error(e)
-    except OptimizeError as e:
-        status |= serialize_error(e)
-
-    return json.dumps(status)
 
 def simple_query(sql: str, dialect: str = None) -> str:
     """
@@ -749,7 +655,6 @@ def field_references(sql: str, dialect: str = "postgres") -> str:
     - alias: column alias (null if none)
     - source_columns: nested list of possible source columns
     - table: table info (for all_columns)
-    - used_fields: list of fields used (for custom_field)
     - member_fields: list of fields (for composite_field)
     """
     try:
@@ -812,13 +717,13 @@ class FieldReferenceWalker:
                 "errors": {self._syntax_error()}
             }
 
-    def _process_select(self, select_expr, outside_sources, withs):
-        """Process a SELECT statement."""
+    def _process_ctes(self, query_expr, outside_sources, withs):
+        """Return withs with the CTEs of query_expr (a SELECT or UNION) added, and the frozen errors of their bodies."""
         errors = set()  # Set of frozen errors for deduplication
 
         # Handle CTEs (WITH clause)
         local_withs = dict(withs)
-        with_clause = select_expr.args.get("with_")
+        with_clause = query_expr.args.get("with_")
         if with_clause:
             is_recursive = with_clause.args.get("recursive")
             for cte in with_clause.expressions:
@@ -866,6 +771,12 @@ class FieldReferenceWalker:
                 # cte_result["errors"] is a list of dicts, freeze them for set membership
                 for e in cte_result["errors"]:
                     errors.add(self._freeze_field(e) if isinstance(e, dict) else e)
+
+        return local_withs, errors
+
+    def _process_select(self, select_expr, outside_sources, withs):
+        """Process a SELECT statement."""
+        local_withs, errors = self._process_ctes(select_expr, outside_sources, withs)
 
         # Build local sources from FROM + JOINs
         local_sources = self._build_sources(select_expr, outside_sources, local_withs)
@@ -973,8 +884,9 @@ class FieldReferenceWalker:
 
     def _process_union(self, union_expr, outside_sources, withs):
         """Process UNION/INTERSECT/EXCEPT - creates composite_field for returned columns."""
-        left_result = self._process_query(union_expr.left, outside_sources, withs)
-        right_result = self._process_query(union_expr.right, outside_sources, withs)
+        local_withs, all_errors = self._process_ctes(union_expr, outside_sources, withs)
+        left_result = self._process_query(union_expr.left, outside_sources, local_withs)
+        right_result = self._process_query(union_expr.right, outside_sources, local_withs)
 
         # Combine used_fields
         used_fields = set()
@@ -1011,7 +923,6 @@ class FieldReferenceWalker:
                 "member_fields": member_fields
             })
 
-        all_errors = set()
         for e in left_result["errors"]:
             if isinstance(e, dict):
                 all_errors.add(self._freeze_field(e))
@@ -1176,19 +1087,13 @@ class FieldReferenceWalker:
                 return [{"col": subquery_result["returned_fields"][0]}]
             return []
 
-        # Everything else is a custom field (function, case, binary expression, etc.)
-        used_fields = []
-        for result in self._find_used_fields(expr, sources, withs):
-            if "col" in result:
-                used_fields.append(result["col"])
-
+        # Everything else is a custom field (function, case, binary expression, etc.). It does not list the fields it
+        # reads: those are in the query's used_fields, and a copy in each field that reads it grows with each level.
         alias = expr.alias if hasattr(expr, "alias") and expr.alias else None
         return [{
             "col": {
                 "type": "custom_field",
                 "alias": alias,
-                # Don't freeze - these go directly to returned_fields which isn't unfrozen
-                "used_fields": used_fields
             }
         }]
 
@@ -1425,8 +1330,6 @@ class FieldReferenceWalker:
                                         "col": {
                                             "type": "custom_field",
                                             "alias": column_name,
-                                            # Don't freeze - goes directly to returned_fields
-                                            "used_fields": list(source.get("returned_fields", []))
                                         }
                                     }]
                                 else:
@@ -1438,8 +1341,6 @@ class FieldReferenceWalker:
                                         "col": {
                                             "type": "custom_field",
                                             "alias": column_name,
-                                            # Don't freeze - goes directly to returned_fields
-                                            "used_fields": list(source.get("returned_fields", []))
                                         }
                                     }]
                                 else:

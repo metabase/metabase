@@ -27,8 +27,9 @@
 
 (task/defjob UpdateAnalysisFindings
   "Re-analyze the entities that changed or whose upstreams changed."
-  {:saved-class "metabase_enterprise.dependencies.task.entity_check.DependencyEntityCheck"
-   :concurrent? false}
+  {:saved-class    "metabase_enterprise.dependencies.task.entity_check.DependencyEntityCheck"
+   :concurrent?    false
+   :worktree-scope :each}
   [ctx]
   (log/debug "Executing UpdateAnalysisFindings job...")
   (task.util/run-and-reschedule! (.getScheduler ctx) job))
@@ -42,6 +43,16 @@
    :delay-minutes    deps.settings/dependency-entity-check-delay-minutes
    :variance-minutes deps.settings/dependency-entity-check-variance-minutes
    :run-batch!       #'run-batch!})
+
+(mu/defn run-batch-in-place! :- ::task.util/batch-outcome
+  "Run a batch of the UpdateAnalysisFindings job now rather than on its schedule."
+  []
+  (task.util/run-batch-in-place! job))
+
+(mu/defn enabled? :- :boolean
+  "Whether the UpdateAnalysisFindings job runs."
+  []
+  (task.util/enabled? job))
 
 (defmethod task/init! ::UpdateAnalysisFindings [_]
   (task.util/init-job! job))

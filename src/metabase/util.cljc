@@ -1329,6 +1329,15 @@
     (run! (fn [item] (vswap! cnt inc) (proc item)) reducible)
     @cnt))
 
+(defn reduce!
+  "Reduce `reducible` with `f` from `init` for the side effects of `f`, each step getting the value of the last.
+  Returns nil, as `run!` does, and stops at a `reduced` value, as `reduce` does.
+  Use it over `run!` when a step needs earlier state, and over `reduce` when the final value is unwanted."
+  [f init reducible]
+  ;; bound rather than dropped: Eastwood's `unused-ret-vals` flags a `reduce` whose value is discarded
+  (let [_ (reduce f init reducible)]
+    nil))
+
 (defn generate-nano-id
   "Generates a random NanoID string. Usually these are used for the entity_id field of various models.
 
@@ -1401,3 +1410,15 @@
   "Transducer that collects items into an atom while passing them through unchanged."
   [atom]
   (map (fn [x] (swap! atom conj x) x)))
+
+(defn map-by-key-set
+  "Call `f` with each group of the map `rows` that have the same keys, and return what the calls return, one result per
+  row, in the order of `rows`. An insert of rows with different keys puts NULL in the columns that a row leaves out,
+  which a NOT NULL column with a default refuses."
+  [f rows]
+  (->> (map-indexed vector rows)
+       (group-by (comp set keys second))
+       vals
+       (mapcat (fn [group] (map vector (map first group) (f (mapv second group)))))
+       (sort-by first)
+       (mapv second)))

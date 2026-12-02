@@ -1,5 +1,6 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import type { ReactElement } from "react";
+import { type ReactElement, useState } from "react";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
@@ -8,6 +9,8 @@ import {
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+  setupCollectionsEndpoints,
   setupDashboardNotFoundEndpoint,
   setupDashboardQueryMetadataEndpoint,
   setupDatabasesEndpoints,
@@ -16,9 +19,16 @@ import {
   setupSearchEndpoints,
 } from "__support__/server-mocks";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
-import { mockGetBoundingClientRect, screen, waitFor } from "__support__/ui";
+import {
+  mockGetBoundingClientRect,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import type * as SdkSnowplow from "embedding-sdk-bundle/analytics/event";
 import { trackSdkMetaplowEvent } from "embedding-sdk-bundle/analytics/event";
+import { CollectionBrowser } from "embedding-sdk-bundle/components/public/CollectionBrowser";
+import { ComponentProvider } from "embedding-sdk-bundle/components/public/ComponentProvider";
 import { InteractiveQuestion } from "embedding-sdk-bundle/components/public/InteractiveQuestion/InteractiveQuestion";
 import { StaticQuestion } from "embedding-sdk-bundle/components/public/StaticQuestion/StaticQuestion";
 import { InteractiveDashboard } from "embedding-sdk-bundle/components/public/dashboard/InteractiveDashboard/InteractiveDashboard";
@@ -47,6 +57,7 @@ import {
   createMockCard,
   createMockCardQueryMetadata,
   createMockCollection,
+  createMockCollectionItem,
   createMockDashboard,
   createMockDashboardQueryMetadata,
   createMockDataset,
@@ -415,7 +426,9 @@ describe("embedding_sdk_first_component_performance", () => {
       );
 
       // The second question shows its data first
-      expect(await screen.findByText("Test Row")).toBeInTheDocument();
+      expect(
+        within(await screen.findByRole("gridcell")).getByText("Test Row"),
+      ).toBeInTheDocument();
       expect(getPerformanceEvents()).toEqual([]);
 
       firstCardQuery.resolve(TEST_DATASET);
@@ -436,7 +449,9 @@ describe("embedding_sdk_first_component_performance", () => {
 
       rerender(<StaticQuestion key="second" questionId={OTHER_CARD.id} />);
 
-      expect(await screen.findByText("Test Row")).toBeInTheDocument();
+      expect(
+        within(await screen.findByRole("gridcell")).getByText("Test Row"),
+      ).toBeInTheDocument();
       expect(getPerformanceEvents()).toHaveLength(1);
     });
 
@@ -455,8 +470,81 @@ describe("embedding_sdk_first_component_performance", () => {
 
       rerender(<StaticQuestion key="second" questionId={OTHER_CARD.id} />);
 
-      expect(await screen.findByText("Test Row")).toBeInTheDocument();
+      expect(
+        within(await screen.findByRole("gridcell")).getByText("Test Row"),
+      ).toBeInTheDocument();
       expect(getPerformanceEvents()).toEqual([]);
+    });
+  });
+
+  describe("when the host app shows an unmeasured component first", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("measures the setup from the ComponentProvider of the measured component", async () => {
+      // This test simulates a host app that shows an unmeasured component for 5 seconds before
+      // showing a measured component, the setup measure should not include those 5 seconds
+
+      // We move the clock by hand in this test
+      let nowMs = 0;
+      jest.spyOn(performance, "now").mockImplementation(() => nowMs);
+
+      setupQuestionEndpoints();
+      setupCollectionsEndpoints({ collections: [] });
+      setupCollectionItemsEndpoint({
+        collection: { id: "root" },
+        collectionItems: [
+          createMockCollectionItem({
+            id: TEST_CARD.id,
+            model: "card",
+            name: "Test question",
+          }),
+        ],
+      });
+      const { store, rerender } = renderSdkComponent(<div />);
+
+      // The npm package wraps every SDK component in its own `ComponentProvider`, so we do the same
+      const HostApp = () => {
+        const [view, setView] = useState<"collection" | "question">(
+          "collection",
+        );
+        return (
+          <>
+            {view === "collection" && (
+              <ComponentProvider
+                reduxStore={store}
+                authConfig={createMockSdkConfig()}
+              >
+                <CollectionBrowser
+                  collectionId="root"
+                  onClick={() => setView("question")}
+                />
+              </ComponentProvider>
+            )}
+            {view === "question" && (
+              <ComponentProvider
+                reduxStore={store}
+                authConfig={createMockSdkConfig()}
+              >
+                <StaticQuestion questionId={TEST_CARD.id} />
+              </ComponentProvider>
+            )}
+          </>
+        );
+      };
+
+      nowMs = 1000;
+      rerender(<HostApp />);
+
+      // The user opens a question 5 s later
+      nowMs = 6000;
+      await userEvent.click(await screen.findByText("Test question"));
+
+      expect(await waitForSinglePerformanceEvent()).toMatchObject({
+        component: "StaticQuestion",
+        first_component_provider_render: 6000,
+      });
     });
   });
 
@@ -490,7 +578,9 @@ describe("embedding_sdk_first_component_performance", () => {
       setPageVisibility("visible");
       cardQuery.resolve(TEST_DATASET);
 
-      expect(await screen.findByText("Test Row")).toBeInTheDocument();
+      expect(
+        within(await screen.findByRole("gridcell")).getByText("Test Row"),
+      ).toBeInTheDocument();
       expect(getPerformanceEvents()).toEqual([]);
     });
 
@@ -506,7 +596,9 @@ describe("embedding_sdk_first_component_performance", () => {
 
       renderSdkComponent(<StaticQuestion questionId={TEST_CARD.id} />);
 
-      expect(await screen.findByText("Test Row")).toBeInTheDocument();
+      expect(
+        within(await screen.findByRole("gridcell")).getByText("Test Row"),
+      ).toBeInTheDocument();
       expect(getPerformanceEvents()).toEqual([]);
     });
   });
@@ -522,7 +614,9 @@ describe("embedding_sdk_first_component_performance", () => {
 
       renderSdkComponent(<StaticQuestion questionId={TEST_CARD.id} />);
 
-      expect(await screen.findByText("Test Row")).toBeInTheDocument();
+      expect(
+        within(await screen.findByRole("gridcell")).getByText("Test Row"),
+      ).toBeInTheDocument();
       expect(getPerformanceEvents()).toEqual([]);
     });
 
@@ -538,7 +632,9 @@ describe("embedding_sdk_first_component_performance", () => {
 
       renderSdkComponent(<StaticQuestion questionId={TEST_CARD.id} />);
 
-      expect(await screen.findByText("Test Row")).toBeInTheDocument();
+      expect(
+        within(await screen.findByRole("gridcell")).getByText("Test Row"),
+      ).toBeInTheDocument();
       expect(getPerformanceEvents()).toEqual([]);
     });
   });
@@ -579,6 +675,7 @@ describe("embedding_sdk_first_component_performance", () => {
     afterEach(() => {
       Reflect.deleteProperty(performance, "getEntriesByName");
       document.head
+        // eslint-disable-next-line testing-library/no-node-access -- the bundle script is in <head>; there is no Testing Library query for it
         .querySelector("script[data-embedding-sdk-bundle]")
         ?.remove();
     });

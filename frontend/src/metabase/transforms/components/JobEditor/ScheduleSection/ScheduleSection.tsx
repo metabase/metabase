@@ -19,11 +19,16 @@ import { isScheduleCronValue } from "metabase/common/components/Schedule/domain"
 import type { ScheduleChangeEvent } from "metabase/common/components/Schedule/types";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { Box, Divider, Group, Tooltip } from "metabase/ui";
 import { getScheduleExplanation } from "metabase/utils/cron";
 import { isResourceNotFoundError } from "metabase/utils/errors";
-import type { ScheduleDisplayType } from "metabase-types/api";
+import type {
+  RemoteSyncWorktree,
+  ScheduleDisplayType,
+} from "metabase-types/api";
 
 import { trackTransformJobTriggerManualRun } from "../../../analytics";
 import { RunButton } from "../../RunButton";
@@ -33,7 +38,6 @@ import type { TransformJobInfo } from "../types";
 type ScheduleSectionProps = {
   job: TransformJobInfo;
   readOnly?: boolean;
-  isCheckingPermissions?: boolean;
   onScheduleChange: (
     schedule: string,
     uiDisplayType: ScheduleDisplayType,
@@ -43,7 +47,6 @@ type ScheduleSectionProps = {
 export function ScheduleSection({
   job,
   readOnly,
-  isCheckingPermissions,
   onScheduleChange,
 }: ScheduleSectionProps) {
   return (
@@ -62,11 +65,7 @@ export function ScheduleSection({
           run={job?.last_run ?? null}
           neverRunMessage={t`This job hasn’t been run before.`}
         />
-        <RunButtonSection
-          job={job}
-          readOnly={readOnly}
-          isCheckingPermissions={isCheckingPermissions}
-        />
+        <RunButtonSection job={job} />
       </Group>
     </TitleSection>
   );
@@ -95,7 +94,7 @@ const DEFAULT_SETTINGS: ScheduleBuilderValue = {
 
 function ScheduleWidget({ job, onChangeSchedule }: ScheduleWidgetProps) {
   const verb = c("A verb in the imperative mood").t`Run`;
-  const systemTimezone = useSetting("system-timezone") ?? "UTC";
+  const timezone = useSetting("report-timezone-long");
 
   const renderScheduleDescription = (
     value: ScheduleValue,
@@ -110,7 +109,7 @@ function ScheduleWidget({ job, onChangeSchedule }: ScheduleWidgetProps) {
       return null;
     }
 
-    return t`This job will run ${scheduleExplanation}, ${systemTimezone}`;
+    return t`This job will run ${scheduleExplanation}, ${timezone}`;
   };
 
   const value: ScheduleValue =
@@ -133,7 +132,7 @@ function ScheduleWidget({ job, onChangeSchedule }: ScheduleWidgetProps) {
       value={value}
       scheduleOptions={SCHEDULE_OPTIONS}
       verb={verb}
-      timezone={systemTimezone}
+      timezone={timezone}
       layout="horizontal"
       renderScheduleDescription={renderScheduleDescription}
       data-testid="schedule-picker"
@@ -144,15 +143,9 @@ function ScheduleWidget({ job, onChangeSchedule }: ScheduleWidgetProps) {
 
 type RunButtonSectionProps = {
   job: TransformJobInfo;
-  readOnly?: boolean;
-  isCheckingPermissions?: boolean;
 };
 
-function RunButtonSection({
-  job,
-  readOnly,
-  isCheckingPermissions,
-}: RunButtonSectionProps) {
+function RunButtonSection({ job }: RunButtonSectionProps) {
   const [runJob] = useRunTransformJobMutation();
   const [cancelJobRun] = useCancelJobRunMutation();
   const { sendErrorToast } = useMetadataToasts();
@@ -160,20 +153,10 @@ function RunButtonSection({
     isCancelModalOpen,
     { open: openCancelModal, close: closeCancelModal },
   ] = useDisclosure(false);
+  const worktree = useSelector(PLUGIN_REMOTE_SYNC.getCurrentWorktree);
   const isSaved = job.id != null;
-  const hasTags = job.tag_ids?.length !== 0;
-
-  const tooltipLabel = (() => {
-    if (isCheckingPermissions) {
-      return t`Checking permissions…`;
-    }
-    if (!hasTags) {
-      return t`This job doesn't have tags to run.`;
-    }
-    if (readOnly) {
-      return t`Sorry, you don't have permission to run one or more of this job's transforms.`;
-    }
-  })();
+  const isRunDisabled = !isSaved || job.can_execute === false;
+  const disabledReason = getRunDisabledReason({ job, worktree });
 
   const handleRun = async () => {
     if (job.id == null) {
@@ -204,12 +187,14 @@ function RunButtonSection({
 
   return (
     <>
-      <Tooltip label={tooltipLabel} disabled={!tooltipLabel}>
+      <Tooltip
+        label={disabledReason}
+        disabled={!isRunDisabled || disabledReason == null}
+      >
         <RunButton
           id={job.id}
           run={job.last_run}
-          isDisabled={!isSaved || !hasTags || readOnly}
-          isLoading={isCheckingPermissions}
+          isDisabled={isRunDisabled}
           allowCancellation
           onRun={handleRun}
           onCancel={openCancelModal}
@@ -229,4 +214,18 @@ function RunButtonSection({
       />
     </>
   );
+}
+
+type RunDisabledReasonOpts = {
+  job: TransformJobInfo;
+  worktree: RemoteSyncWorktree | null;
+};
+
+function getRunDisabledReason({ job, worktree }: RunDisabledReasonOpts) {
+  if (worktree != null) {
+    return t`Transform jobs can't be run in a worktree.`;
+  }
+  if (job.tag_ids == null || job.tag_ids.length === 0) {
+    return t`This job doesn't have tags to run.`;
+  }
 }

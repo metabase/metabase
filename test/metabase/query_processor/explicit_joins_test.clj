@@ -10,9 +10,7 @@
    [metabase.driver.mysql :as mysql]
    [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
-   [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
@@ -1155,10 +1153,9 @@
                              (mt/metadata-provider)
                              mt/id)]
       (qp.store/with-metadata-provider metadata-provider
-        (let [legacy-query (lib.convert/->legacy-MBQL
-                            (lib.tu.mocks-31769/query metadata-provider))]
-          (mt/with-native-query-testing-context legacy-query
-            (let [results (qp/process-query legacy-query)]
+        (let [query (lib.tu.mocks-31769/query metadata-provider)]
+          (mt/with-native-query-testing-context query
+            (let [results (qp/process-query query)]
               (is (= [["Products → Category"                     "Products__CATEGORY"]
                       ["Count"                                   "count"]
                       ["Card 2 - Products → Category → Category" "Card 2 - Products → Category__CATEGORY"]]
@@ -1388,9 +1385,7 @@
 (defn- check-venues+categories-with-value-wrapped-args
   [[op & args] expected-rows]
   (check-venues+categories-on-condition
-   (into [op] (map (comp lib.convert/->legacy-MBQL
-                         lib.expression/value))
-         args)
+   (into [op] (map (fn [arg] [:value arg {:base_type :type/Integer}])) args)
    expected-rows))
 
 (deftest ^:parallel join-expressions-operator-<-always-true-condition-test

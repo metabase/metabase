@@ -810,6 +810,12 @@
                                                       "")]
       (is (= nil (get headers "Access-Control-Allow-Origin"))))))
 
+(deftest workspaces-version-header-exposed-test
+  (testing "X-Metabase-Workspaces-Version is in Access-Control-Expose-Headers, so a cross-origin browser client can read it"
+    (let [headers (mw.security/access-control-headers "https://example.com" "https://example.com")]
+      (is (contains? (set (str/split (get headers "Access-Control-Expose-Headers") #",\s*"))
+                     "X-Metabase-Workspaces-Version")))))
+
 (deftest test-cors-enabled-when-origins-configured-without-embedding-features
   (testing "CORS headers should be sent when origins are configured even if embedding features are disabled"
     (mt/with-temporary-setting-values [enable-embedding-sdk      false
@@ -1200,12 +1206,14 @@
       (is (false? (server.settings/csp-img-enabled))))))
 
 (defn- cache-control-for
-  "Run `response` through [[mw.security/add-security-headers]] for a GET of `uri`."
-  [uri response]
-  (let [handler (mw.security/add-security-headers (fn [_req respond _raise] (respond response)))
-        result  (promise)]
-    (handler {:request-method :get :uri uri} #(deliver result %) #(deliver result %))
-    (get-in @result [:headers "Cache-Control"])))
+  "Run `response` through [[mw.security/add-security-headers]] for a request of `uri`, a GET unless `request-method` says otherwise."
+  ([uri response]
+   (cache-control-for :get uri response))
+  ([request-method uri response]
+   (let [handler (mw.security/add-security-headers (fn [_req respond _raise] (respond response)))
+         result  (promise)]
+     (handler {:request-method request-method :uri uri} #(deliver result %) #(deliver result %))
+     (get-in @result [:headers "Cache-Control"]))))
 
 (deftest far-future-cache-only-for-successful-responses-test
   (testing "a hashed asset that exists is cached for a long time"
@@ -1223,6 +1231,11 @@
   (testing "a missing font is not cached either"
     (is (= "max-age=0, no-cache, must-revalidate, proxy-revalidate"
            (cache-control-for "/app/dist/fonts/Lato/lato-v16-latin-regular.cc2c3b4a.woff2" {:status 404})))))
+
+(deftest hashed-asset-head-request-gets-same-cache-control-as-get-test
+  (doseq [request-method [:get :head]]
+    (is (= "public, max-age=31536000"
+           (cache-control-for request-method "/app/dist/vendor.abc123def456.js" {:status 200 :body "x"})))))
 
 (deftest embedded-data-app-has-content-security-policy-test
   (mt/with-temporary-setting-values [site-url "https://instance.example.com"]

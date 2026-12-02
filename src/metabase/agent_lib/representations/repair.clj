@@ -911,13 +911,14 @@
 ;;;   ["between", {}, ["field", {}, <col>], ["absolute-datetime", {}, "2025-01-01", "day"], ["now", {}]]
 ;;;   => ["between", {}, ["field", {}, <col>], "2025-01-01", ["now", {}]]
 ;;;
-;;; `metabase.metabot.agent.links/->frontend-query` converts a structured query that does not
-;;; normalize to valid MBQL 5 to legacy MBQL. If that conversion fails too, as it does for a query
-;;; stripped of its `:lib/*` keys whose aggregation ref points at one of several aggregations, the
-;;; raw MBQL 5 query goes out instead. In legacy MBQL, JSON turns the unit into a string, and the legacy schema cannot
-;;; decode it for `absolute-datetime` / `during`, so the frontend drops the clause (BOT-1972). A
-;;; `temporal-unit` on a ref decodes correctly (`legacy-json-round-trip-temporal-filters-test`). The
-;;; query builder also writes the hoisted form.
+;;; The pass was written when Metabot's links carried legacy MBQL: JSON turns the unit into a
+;;; string, which the legacy schema cannot decode for `absolute-datetime` / `during`, so the frontend
+;;; dropped the clause (BOT-1972). No query repaired here is read back from JSON as legacy MBQL any
+;;; more. The links carry MBQL 5 ([[metabase.metabot.agent.links/->frontend-query]]), where the
+;;; clause survives, and the one conversion left, by the query processor for a driver without
+;;; `:mbql-5-native-query-execution`, is made in memory, where the unit stays a keyword. The pass
+;;; stays because the query builder writes the hoisted form, and because the query engine runs it
+;;; right in the two cases below where it runs the literal-side form wrong.
 ;;;
 ;;; Only inside a stage's `filters` and `expressions`, at every nesting level of the two -- a
 ;;; comparison inside a `case` included -- and in every stage of the query, a join's inner stages
@@ -1359,10 +1360,15 @@
 ;;;   ["temporal-extract", {}, <col>, "week-of-year-iso"]     => ["get-week", {}, <col>, "iso"]
 ;;;   ["temporal-extract", {}, <col>, "day-of-week", "us"]    => ["get-day-of-week", {}, <col>]
 ;;;
-;;; The unit lands in the legacy `::TemporalExtractUnit` enum, which has no decoder, so a question
-;;; that opens from legacy MBQL 400s. The `/question#` link carries a structured query as MBQL 5,
-;;; where the clause survives, so this matters only when a query falls back to legacy MBQL. A
-;;; `get-*` clause carries no unit. The week-mode units keep their meaning through the trailing
+;;; The pass was written when Metabot's links carried legacy MBQL: the unit lands in the legacy
+;;; `::TemporalExtractUnit` enum, which has no decoder, so a question that opened from legacy MBQL
+;;; 400'd. No query repaired here is read back from JSON as legacy MBQL any more (Pass 2.95's header
+;;; says what is left), and the `/question#` link carries the clause intact as MBQL 5. The pass stays
+;;; because `get-*` is the form the query builder writes and reads: its date filters
+;;; ([[metabase.lib.fe-util/exclude-date-filter-parts]]) and its expression editor know the `get-*`
+;;; clauses and not `temporal-extract`.
+;;;
+;;; A `get-*` clause carries no unit. The week-mode units keep their meaning through the trailing
 ;;; argument `get-week` / `get-day-of-week` already take. The clause's own optional mode slot (third
 ;;; example) is dropped: SQL compilation reads only the unit (`:temporal-extract` in
 ;;; `metabase.driver.sql.query-processor`), so it never mattered.
@@ -1640,11 +1646,11 @@
 ;;;   aggregation: [[sum, {}, [field, {}, [..., TOTAL]]]]
 ;;;   order-by:    [[desc, {}, [sum, {}, [field, {}, [..., TOTAL]]]]]   # <-- inline copy
 ;;;
-;;; In MBQL 5 / legacy MBQL the `order-by` direction must wrap an aggregation **reference**,
-;;; not the aggregation expression itself. The `lib.normalize` step accepts the inline form
-;;; structurally, but `lib/->legacy-MBQL` produces a query that fails legacy-schema validation
-;;; the moment something downstream re-loads it (e.g. when the chart is opened, the QP
-;;; round-trips through legacy MBQL and explodes with `Invalid output: {:query {:order-by ...}}`).
+;;; The query builder writes an aggregation **reference** in `order-by`, not the aggregation
+;;; expression itself. MBQL 5 accepts the inline form, but legacy MBQL allows only an
+;;; `aggregation`, `expression` or `field` ref there, so this matters only to a consumer that
+;;; converts the query to legacy MBQL: the converted query fails to load, with
+;;; `Invalid output: {:query {:order-by ...}}`.
 ;;;
 ;;; This pass detects the pattern, structurally matches each `order-by` inner clause against
 ;;; the stage's `aggregation` list (ignoring options-map differences), and:
@@ -3083,7 +3089,8 @@
   [problems]
   ;; Only the advice that applies: a ref to another table through a plain table join has nothing to do with display
   ;; labels or grouped joins. Outside the join, repair routes that ref through a foreign key once `join-alias` goes, or
-  ;; lib does when given both `source-field` options. A join's own `fields` can't take another table's column at all:
+  ;; lib does when both `source-field` options replace it: a ref that keeps `join-alias` gets no implicit join, and
+  ;; Pass 4.7 skips refs with `source-field`. A join's own `fields` can't take another table's column at all:
   ;; repair puts the alias back, and lib rejects an implicitly joined column there.
   (ex-info
    (str (format "Some join column references name a column their join doesn't return: %s."
@@ -3101,9 +3108,9 @@
         (when (some #(or (:other-table? %) (:other-table-in-fields? %)) problems)
           " A join of a single table returns only that table's columns.")
         (when (some :other-table? problems)
-          (str " To use another table's column, drop `join-alias` so the table is reached through a foreign key, or set"
-               " both `source-field` (the foreign key column on the joined table) and `source-field-join-alias` (the"
-               " join's alias)."))
+          (str " To use another table's column, drop `join-alias` so the table is reached through a foreign key, or"
+               " replace `join-alias` with both `source-field` (the foreign key column on the joined table) and"
+               " `source-field-join-alias` (the join's alias)."))
         (when (some :other-table-in-fields? problems)
           " To show another table's column, add a join on that table and list the column in that join's `fields`."))
    {:agent-error? true
@@ -3503,39 +3510,73 @@
 ;;; Top-level entry point
 ;;; ============================================================
 
-(defn- normalize-shape*
-  "Pure-shape passes that don't require a metadata provider."
-  [parsed]
-  (-> parsed
-      ;; Run before Pass 1 (`ensure-clause-options*`): a values-list like
-      ;; `["alice" "bob"]` looks like a bare clause to Pass 1, which would corrupt it.
-      normalise-list-value-comparisons*
-      ensure-clause-options*
-      unwrap-boolean-wrappers*
-      unwrap-nested-field-clauses*
-      dequote-field-targets*
-      rewrite-operator-name-aliases*
-      rewrite-temporal-bucket-aliases*
-      drop-unsupported-day-of-week-mode*
-      rewrite-direction-aliases*
-      rewrite-lib-type-aliases*
-      merge-trailing-options*
-      merge-string-filter-trailing-options*
-      wrap-now-literals*
-      rewrite-temporal-extract*
-      swap-between-bounds*
-      normalise-case-clauses*
-      normalise-fields-shape*
-      normalise-aggregation-clauses*
-      split-top-level-and-filters*
-      normalize-expressions-shape*
-      ensure-lib-types*))
-
 (defn- stamp-top-level-database*
   "Idempotent wrapper around [[infer-top-level-database*]] that takes `[query mp]` in the
   arg order matching the other mp-taking passes below."
   [query mp]
   (infer-top-level-database* query mp))
+
+(defn- pass-name
+  "The reported name of the pass in `pass-var`: the name of its function without the `*` at the end."
+  [pass-var]
+  (str/replace (name (symbol pass-var)) #"\*$" ""))
+
+(def ^:private structural-passes
+  "Names of the passes that [[repairs]] never reports. Each one changes a query that follows the prompt contract in
+  its basic form, so it says nothing about what the model wrote.
+
+  - `stamp-top-level-database`: the contract has no top-level `database`.
+  - `infer-field-types`: the contract tells the model not to write `base-type` on a reference by column name.
+  - `normalize-expressions-shape`: the contract prefers the map form of `expressions`.
+  - `ensure-lib-types`: the contract's join has no `lib/type`.
+
+  The set is not all the passes that fire on a contract form. Some reported passes also change a form that the
+  contract documents, for example `resolve-implicit-joins` and `rewrite-temporal-extract`. A reported pass shows
+  that its form occurred in the query, not that the model made a fault."
+  #{"stamp-top-level-database"
+    "infer-field-types"
+    "normalize-expressions-shape"
+    "ensure-lib-types"})
+
+(defn- run-pass
+  "Run the pass in `pass-var` on `query` with `args`. Returns the new query, and `fired` with the name of the pass
+  added when the pass changed the query."
+  [[query fired] pass-var & args]
+  (let [query' (apply pass-var query args)
+        pass   (pass-name pass-var)]
+    [query' (cond-> fired
+              ;; A structural pass is not compared: it is never reported.
+              (and (not (contains? structural-passes pass))
+                   (not= query query'))
+              (conj pass))]))
+
+(defn- normalize-shape*
+  "Pure-shape passes that don't require a metadata provider. Takes and returns the `[query fired]` of [[run-pass]]."
+  [state]
+  (-> state
+      ;; Run before Pass 1 (`ensure-clause-options*`): a values-list like
+      ;; `["alice" "bob"]` looks like a bare clause to Pass 1, which would corrupt it.
+      (run-pass #'normalise-list-value-comparisons*)
+      (run-pass #'ensure-clause-options*)
+      (run-pass #'unwrap-boolean-wrappers*)
+      (run-pass #'unwrap-nested-field-clauses*)
+      (run-pass #'dequote-field-targets*)
+      (run-pass #'rewrite-operator-name-aliases*)
+      (run-pass #'rewrite-temporal-bucket-aliases*)
+      (run-pass #'drop-unsupported-day-of-week-mode*)
+      (run-pass #'rewrite-direction-aliases*)
+      (run-pass #'rewrite-lib-type-aliases*)
+      (run-pass #'merge-trailing-options*)
+      (run-pass #'merge-string-filter-trailing-options*)
+      (run-pass #'wrap-now-literals*)
+      (run-pass #'rewrite-temporal-extract*)
+      (run-pass #'swap-between-bounds*)
+      (run-pass #'normalise-case-clauses*)
+      (run-pass #'normalise-fields-shape*)
+      (run-pass #'normalise-aggregation-clauses*)
+      (run-pass #'split-top-level-and-filters*)
+      (run-pass #'normalize-expressions-shape*)
+      (run-pass #'ensure-lib-types*)))
 
 (defn repair
   "Run the repair pipeline on a parsed (string-keyed, portable) representations query.
@@ -3552,8 +3593,8 @@
     1.75. strip stray surrounding double-quotes from the string segments of `field` clauses'
        portable-FK vector targets, e.g. `\"col\"` → `col` (cross-stage string targets are left
        to the resolution-aware cross-stage matching in pass 5);
-    1.867. rewrite `temporal-extract` to the equivalent `get-*` clause, which survives a fallback
-       to legacy MBQL (examples in the pass header);
+    1.867. rewrite `temporal-extract` to the equivalent `get-*` clause, the form the query builder
+       writes and reads (examples in the pass header);
     1.87. rewrite a known-misspelled `\"lib/type\"` marker to its canonical value (e.g. the
        join slip `\"mbql.join/join\"` → `\"mbql/join\"`);
     1.88. merge a trailing extra options-map back into position-1 options on fixed-arity
@@ -3569,9 +3610,9 @@
        stage to the canonical UUID-keyed MBQL 5 form, stamping `lib/uuid` on the target
        aggregation clause and `base-type`/`effective-type` on the ref's options;
     2.95. inside a stage's `filters` and `expressions` only, hoist a temporal bucket off an
-       `absolute-datetime` literal and onto the ref it is compared to: the hoisted form survives a
-       fallback to legacy MBQL, and the query engine runs it right where it runs the literal-side
-       form wrong (examples in the pass header; runs after Pass 2.9, which creates new `filters`);
+       `absolute-datetime` literal and onto the ref it is compared to: the query builder writes the
+       hoisted form, and the query engine runs it right where it runs the literal-side form wrong
+       (examples in the pass header; runs after Pass 2.9, which creates new `filters`);
     3.7. auto-wire `source-field-join-alias` (and the accompanying portable `source-field`)
        on field clauses whose target table is reachable through **exactly one** explicit
        join on the stage via a single unambiguous FK on the joined table. Skips clauses
@@ -3636,19 +3677,33 @@
   ([mp parsed]
    (repair mp parsed serialization.protocol.mp/unchecked-app-db-content-store))
   ([mp parsed content-store]
-   (-> parsed
-       normalize-shape*
-       (stamp-top-level-database* mp)
-       ;; Before Pass 3: order-by must equal its aggregation, so date bounds are normalized first.
-       repair-day-and-default-comparisons*
-       rewrite-order-by-inline-aggs*
-       resolve-aggregation-ref-indexes*
-       split-post-agg-filters*
-       hoist-temporal-buckets*
-       (resolve-source-field-join-alias* mp content-store)
-       (resolve-implicit-joins* mp content-store)
-       (infer-field-types* mp content-store)
-       friendly-errors*)))
+   (let [[repaired fired] (-> [parsed (sorted-set)]
+                              normalize-shape*
+                              (run-pass #'stamp-top-level-database* mp)
+                              ;; Before Pass 3: order-by must equal its aggregation, so date bounds are normalized first.
+                              (run-pass #'repair-day-and-default-comparisons*)
+                              (run-pass #'rewrite-order-by-inline-aggs*)
+                              (run-pass #'resolve-aggregation-ref-indexes*)
+                              (run-pass #'split-post-agg-filters*)
+                              (run-pass #'hoist-temporal-buckets*)
+                              (run-pass #'resolve-source-field-join-alias* mp content-store)
+                              (run-pass #'resolve-implicit-joins* mp content-store)
+                              (run-pass #'infer-field-types* mp content-store))
+         repaired         (friendly-errors* repaired)]
+     (cond-> repaired
+       (instance? clojure.lang.IObj repaired) (vary-meta assoc ::repairs (vec fired))))))
+
+(defn repairs
+  "The names of the passes that changed the query `repaired`, a return value of [[repair]]: a sorted vector of
+  strings, `[]` when no reported pass changed it. A name is the name of the pass function without the `*`. The
+  passes in [[structural-passes]] are never in it. Nil when `repaired` has no such metadata.
+
+  The list is metadata, so a value derived from a return value of [[repair]] keeps the list of that run. Read it
+  from the direct return value.
+
+  The names are reported in the `agent_used_tool` event, so a rename of a pass changes the reported value."
+  [repaired]
+  (::repairs (meta repaired)))
 
 ;;; ============================================================
 ;;; Post-resolve gate -- expressions the FE expression editor rejects

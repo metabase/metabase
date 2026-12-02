@@ -396,10 +396,18 @@
           ;; 2026-04-07 Bumped to 41 due to agent-lib addition (Metabot MBQL improvements #71524)
           ;; 2026-06-04 Bumped to 42 due to run-tracking addition (Zombie transform reaper #75194)
           ;; 2026-06-24 Bumped to 44 for indexes + indexes-rest (Index manager #75848)
+          ;; 2026-09-10 Bumped to 45 for visualization-settings, extracted out of models
+          ;;            (which already triggered driver tests) rather than newly coupled to
+          ;;            driver code (Dynamic goals #77365). It reaches driver tests via the
+          ;;            query-processor xlsx/csv export formatters. Worth considering for
+          ;;            driver-affecting-overrides alongside channel/appearance, but that
+          ;;            narrows CI coverage, so it wants a deliberate decision.
           ;; 2026-09-11 Bumped to 47: lib.schema, lib.metadata and query-processor.cache-backend are carved out of
           ;;            lib and query-processor, which already trigger driver tests
           ;; 2026-10-01 Bumped to 48: parameters.schema is carved out of parameters, which already triggers driver tests
-          max-allowed-count 48]
+          ;; 2026-10-15 49 after merging master's 48 into Dynamic goals (+1 visualization-settings)
+          ;; 2026-11-20 50 after merging master's 48 into Dynamic goals (+1 visualization-settings, +1 dynamic-goals)
+          max-allowed-count 50]
       (is (<= (count modules-triggering-drivers) max-allowed-count)
           (format "Too many modules trigger driver tests! Expected <= %d, got %d.
                    Modules triggering driver tests: %s
@@ -736,6 +744,7 @@
              :team      "Querying Platform"
              :handle    "@metabase/querying-platform"
              :opted-in? true
+             :declined? false
              :patterns  ["src/metabase/lib" "src/metabase/lib.*" "test/metabase/lib" "test/metabase/lib_test.*"]}]
            (entries '{lib             {:team "Querying Platform", :codeowners true}
                       query-processor {:team "Querying Platform"}}))))
@@ -774,6 +783,39 @@
             ['lib.schema "@metabase/ux-west"]]
            (owners '{lib        {:team "Querying Platform", :codeowners true}
                      lib.schema {:team "UX West", :codeowners true}})))))
+
+(deftest codeowners-entries-outside-prefix-test
+  (testing "a nested module whose :ns-prefix is outside its parent's directory is not covered by the parent"
+    (is (= [['lib "@metabase/querying-platform"]]
+           (owners '{lib       {:team "Querying Platform", :codeowners true}
+                     lib.agent {:ns-prefix "metabase.agent"}}))))
+  (testing "it gets its own entry when it opts in"
+    (is (= [['lib.agent "@metabase/querying-platform"]
+            ['lib "@metabase/querying-platform"]]
+           (owners '{lib       {:team "Querying Platform", :codeowners true}
+                     lib.agent {:ns-prefix "metabase.agent", :codeowners true}})))))
+
+(deftest codeowners-entries-declined-test
+  (testing "a nested module that sets false inside its owned parent's directory is left unowned"
+    (is (= [['lib "@metabase/querying-platform"]
+            ['lib.schema nil]]
+           (owners '{lib        {:team "Querying Platform", :codeowners true}
+                     lib.schema {:codeowners false}}))))
+  (testing "a module that sets false with no owner around it needs no entry"
+    (is (= []
+           (owners '{lib {:team "Querying Platform", :codeowners false}}))))
+  (testing "a same-team descendant inside a declined module's directory stays unowned"
+    (is (= [['lib "@metabase/querying-platform"]
+            ['lib.schema nil]]
+           (owners '{lib             {:team "Querying Platform", :codeowners true}
+                     lib.schema      {:codeowners false}
+                     lib.schema.util {}}))))
+  (testing "the block names a declined module as such"
+    (is (= ["# lib.schema (Querying Platform, declined)"
+            "src/metabase/lib/schema"]
+           (take 2 (#'mage.modules/codeowners-stanza-lines
+                    (second (entries '{lib        {:team "Querying Platform", :codeowners true}
+                                       lib.schema {:codeowners false}}))))))))
 
 (deftest codeowners-entries-deep-nesting-test
   (testing "a grandchild that inherits the team of an opted-in nested module needs no entry"
@@ -846,7 +888,56 @@
                (problems '{lib {:team "Gadget", :codeowners true}} (constantly true) {"Gadget" value})))))
     (testing "modules that do not set :codeowners are not checked"
       (is (= []
-             (problems '{lib {:team "Gadget"}} (constantly false)))))))
+             (problems '{lib {:team "Gadget"}} (constantly false)))))
+    (testing "false declines without being checked as an opt-in"
+      (is (= []
+             (problems '{lib {:team "Gadget", :codeowners false}} (constantly false)))))
+    (testing "a module that declines is not named among a team's opted-in modules"
+      (is (= [{:type :bad-codeowner, :team "Gadget", :value "", :modules ['lib]}]
+             (problems '{lib        {:team "Gadget", :codeowners true}
+                         lib.schema {:codeowners false}}
+                       (constantly true)
+                       {"Gadget" ""}))))))
+
+(deftest codeowners-uncovered-nested-problems-test
+  (let [problems (fn [config]
+                   (vec (#'mage.modules/codeowners-config-problems config test-team->codeowner (constantly true))))]
+    (testing "a same-team nested module outside its opted-in parent's directory that sets nothing is a problem"
+      (is (= [{:type     :uncovered-nested
+               :module   'lib.agent
+               :team     "Querying Platform"
+               :ancestor 'lib
+               :src-dir  "src/metabase/agent"}]
+             (problems '{lib       {:team "Querying Platform", :codeowners true}
+                         lib.agent {:ns-prefix "metabase.agent"}}))))
+    (testing "an enterprise companion of an opted-in OSS module counts as nested"
+      (is (= [{:type :uncovered-nested, :module 'enterprise/lib, :ancestor 'lib}]
+             (map #(select-keys % [:type :module :ancestor])
+                  (problems '{lib            {:team "Querying Platform", :codeowners true}
+                              enterprise/lib {}})))))
+    (testing "either value settles it"
+      (doseq [value [true false]]
+        (is (= []
+               (problems {'lib       {:team "Querying Platform", :codeowners true}
+                          'lib.agent {:ns-prefix "metabase.agent", :codeowners value}})))))
+    (testing "a nested module below one that declines is settled by it"
+      (is (= []
+             (problems '{lib             {:team "Querying Platform", :codeowners true}
+                         lib.agent       {:ns-prefix "metabase.agent", :codeowners false}
+                         lib.agent.tools {:ns-prefix "metabase.agent-tools"}}))))
+    (testing "a nested module inside its parent's directory, of another team, or without code is not a problem"
+      (is (= []
+             (problems '{lib        {:team "Querying Platform", :codeowners true}
+                         lib.schema {}})))
+      (is (= []
+             (problems '{lib       {:team "Querying Platform", :codeowners true}
+                         lib.agent {:team "UX West", :ns-prefix "metabase.agent"}})))
+      (is (= []
+             (vec (#'mage.modules/codeowners-config-problems
+                   '{lib       {:team "Querying Platform", :codeowners true}
+                     lib.agent {:ns-prefix "metabase.agent"}}
+                   test-team->codeowner
+                   #(not= "src/metabase/agent" %))))))))
 
 (deftest codeowners-has-source-test
   (let [has-source? #'mage.modules/has-source?
@@ -964,7 +1055,16 @@
       {:type :bad-codeowner, :team "Gadget", :value "", :modules ['lib]} "so that lib can opt in"
       {:type :no-source, :module 'lib, :src-dir "src/metabase/lib"}      "has no code at src/metabase/lib."
       {:type :shadowed-lines, :lines ["a/b.clj @x"]}                     "Move them below the END marker:\n  a/b.clj @x"
-      {:type :broken-markers, :begin 0, :end nil}                        "Fix the markers by hand.")))
+      {:type :broken-markers, :begin 0, :end nil}                        "Fix the markers by hand."))
+  (testing "an uncovered nested module names its ancestor and both values"
+    (is (str/includes? (#'mage.modules/codeowners-problem-message
+                        {:type     :uncovered-nested
+                         :module   'lib.agent
+                         :team     "Gadget"
+                         :ancestor 'lib
+                         :src-dir  "src/metabase/agent"})
+                       (str "its code at src/metabase/agent is outside lib's directories, so it has no code owner."
+                            " Set :codeowners true on lib.agent, or :codeowners false")))))
 
 (deftest codeowners-stanza-lines-test
   (testing "a header naming the module and team, then one owner line per pattern"

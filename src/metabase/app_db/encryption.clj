@@ -5,8 +5,8 @@
   be plaintext under a key, or ciphertext under a key not yet in effect, which that model's strict read rejects."
   (:require
    [metabase.app-db.db :as mdb.db]
-   [metabase.app-db.query :as mdb.query]
    [metabase.app-db.setting :as mdb.setting]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
@@ -269,10 +269,10 @@
   rows so a large column does not have to be held in memory all at once.
 
   When `clear-undecryptable?` is true, a value that cannot be decrypted with the current key is reset to an empty
-  JSON object (with a warning) instead of aborting. Only pass true when the current key is known to be correct for
-  this database (see `encryption-check-status`) and the column can legitimately hold values written with some other
-  key (see `clearable-when-undecryptable`): such values are equally unreadable at runtime, so clearing them loses
-  nothing that was usable."
+  JSON object (with a warning) instead of aborting. Only pass true when no key but the current one is known to have
+  encrypted this database (see `encryption-check-status`) and the column can legitimately hold values written with
+  some other key (see `clearable-when-undecryptable`): such values are equally unreadable at runtime, so clearing them
+  loses nothing that was usable."
   [table column encrypt-str-fn clear-undecryptable?]
   (run! (fn [{:keys [id value]}]
           (when (some? value)
@@ -345,38 +345,40 @@
   byte-identical; whether a value is encrypted is decided by [[encryption/decryptable-string?]] (actually decrypting),
   never by shape. Streams each column, warning once per column before its first row is encrypted -- or refusing to
   encrypt at all when [[legacy-startup-encryption-disabled?]]. The `^bytes`
-  columns are not scanned: every shipped version writes those encrypted, so they cannot regress this way. No-op when
-  MB_ENCRYPTION_SECRET_KEY is not set."
+  columns are not scanned: every shipped version writes those encrypted, so they cannot regress this way. Covers the
+  rows of every remote sync worktree. No-op when MB_ENCRYPTION_SECRET_KEY is not set."
   []
   (when (encryption/default-encryption-enabled?)
-    (t2/with-transaction [_conn]
-      (letfn [(encrypt-legacy-values! [location legacy? encrypt-row! rows]
-                (reduce (fn [handled? row]
-                          (if (legacy? row)
-                            (do (when-not handled?
-                                  (handle-legacy-unencrypted-values! location))
-                                (encrypt-row! row)
-                                true)
-                            handled?))
-                        false
-                        rows))]
-        (doseq [[table column] encrypted-string-columns]
-          (encrypt-legacy-values! (str (name table) "." (name column))
-                                  (comp legacy-unencrypted-string? :value)
-                                  (fn [{:keys [id value]}]
-                                    (mdb.db/update-column-value! table column id (encryption/encrypt value)))
-                                  (mdb.db/reducible-column-values table column)))
-        ;; `setting.value_with_aad` is bound to its row, so it is checked and encrypted under each row's own AAD
-        (let [encrypt-setting-fn (encrypt-setting nil)]
-          (encrypt-legacy-values! "setting.value_with_aad"
-                                  (fn [{:keys [key value_with_aad]}]
-                                    (legacy-unencrypted-string? value_with_aad {:aad (mdb.setting/setting-aad key)}))
-                                  (fn [{:keys [key value_with_aad]}]
-                                    (mdb.db/update-setting-values! key {:value_with_aad (encrypt-setting-fn value_with_aad key)}))
-                                  (mdb.db/reducible-setting-values-with-aad)))))))
+    (mdb.worktree/with-all-worktrees-scope
+      (t2/with-transaction [_conn]
+        (letfn [(encrypt-legacy-values! [location legacy? encrypt-row! rows]
+                  (reduce (fn [handled? row]
+                            (if (legacy? row)
+                              (do (when-not handled?
+                                    (handle-legacy-unencrypted-values! location))
+                                  (encrypt-row! row)
+                                  true)
+                              handled?))
+                          false
+                          rows))]
+          (doseq [[table column] encrypted-string-columns]
+            (encrypt-legacy-values! (str (name table) "." (name column))
+                                    (comp legacy-unencrypted-string? :value)
+                                    (fn [{:keys [id value]}]
+                                      (mdb.db/update-column-value! table column id (encryption/encrypt value)))
+                                    (mdb.db/reducible-column-values table column)))
+          ;; `setting.value_with_aad` is bound to its row, so it is checked and encrypted under each row's own AAD
+          (let [encrypt-setting-fn (encrypt-setting nil)]
+            (encrypt-legacy-values! "setting.value_with_aad"
+                                    (fn [{:keys [key value_with_aad]}]
+                                      (legacy-unencrypted-string? value_with_aad {:aad (mdb.setting/setting-aad key)}))
+                                    (fn [{:keys [key value_with_aad]}]
+                                      (mdb.db/update-setting-values! key {:value_with_aad (encrypt-setting-fn value_with_aad key)}))
+                                    (mdb.db/reducible-setting-values-with-aad))))))))
 
 (defn- do-encryption
-  "Encrypt or decrypt the db using the current `MB_ENCRYPTION_SECRET_KEY` to read data.
+  "Encrypt or decrypt the db, the rows of every remote sync worktree, using the current `MB_ENCRYPTION_SECRET_KEY` to
+  read data.
 
   When `encrypting?`, every value is re-encrypted under `to-key` (already hashed), or under the current
   MB_ENCRYPTION_SECRET_KEY when that is nil; otherwise every value is written back decrypted."
@@ -384,37 +386,42 @@
   (let [encrypt-str-fn     (if encrypting? #(encryption/maybe-encrypt % {:secret-key to-key}) identity)
         encrypt-bytes-fn   (if encrypting? #(encryption/maybe-encrypt-bytes % {:secret-key to-key}) identity)
         encrypt-setting-fn (if encrypting? (encrypt-setting to-key) (fn [s _setting-key] s))]
-    (t2/with-transaction [_conn {:datasource data-source}]
-      (let [check-status (encryption-check-status)]
-        (when (= check-status :invalid)
-          (throw (ex-info (trs "Database was encrypted with a different key than the MB_ENCRYPTION_SECRET_KEY environment contains")
-                          {})))
-        (doseq [[table column] encrypted-string-columns]
-          (reencrypt-encrypted-column! table column encrypt-str-fn
-                                       (and (= check-status :valid)
-                                            (contains? clearable-when-undecryptable [table column])))))
-      ;; Read the settings raw (via `:setting`, not `:model/Setting`) to bypass the model's strict decrypt-on-read:
-      ;; a setting that is plaintext at rest while a key is configured (e.g. one newly designated encrypted but not yet
-      ;; re-encrypted) is exactly what this operation exists to fix, so we decrypt it leniently here rather than reject
-      ;; it. A value that looks encrypted but can't be decrypted with the current key still aborts.
-      ;;
-      ;; Both columns are re-encrypted: `value_with_aad` under each row's own AAD, and `value` because a version
-      ;; predating that column reads it, so a rollback must not land on ciphertext under the old key.
-      (doseq [{:keys [key value value_with_aad]} (mdb.db/settings)]
-        (case key
-          "settings-last-updated" (let [now (mdb.query/current-timestamp-string db-type)]
-                                    (mdb.db/update-setting-values! key {:value now, :value_with_aad (encrypt-setting-fn now key)}))
-          "encryption-check" nil
-          (let [aad-opts {:aad (mdb.setting/setting-aad key)}
-                changes  (cond-> {}
-                           (seq value)          (assoc :value (encrypt-str-fn (encryption/maybe-decrypt-accepting-plaintext value)))
-                           (seq value_with_aad) (assoc :value_with_aad (encrypt-setting-fn (encryption/maybe-decrypt-accepting-plaintext value_with_aad aad-opts) key)))]
-            (when (seq changes)
-              (mdb.db/update-setting-values! key changes)))))
-      (replace-encryption-check! (when encrypting? encrypt-str-fn) (when encrypting? encrypt-setting-fn))
-      (doseq [[table column] encrypted-bytes-columns]
-        (reencrypt-encrypted-bytes-column! table column encrypt-bytes-fn))
-      (mdb.db/delete-query-cache!))))
+    (mdb.worktree/with-all-worktrees-scope
+      (t2/with-transaction [_conn {:datasource data-source}]
+        (let [check-status (encryption-check-status)]
+          (when (= check-status :invalid)
+            (throw (ex-info (trs "Database was encrypted with a different key than the MB_ENCRYPTION_SECRET_KEY environment contains")
+                            {})))
+          (doseq [[table column] encrypted-string-columns]
+            (reencrypt-encrypted-column! table column encrypt-str-fn
+                                         ;; with no sentinel, encrypting turns a database not yet encrypted under any
+                                         ;; key into one encrypted under this key, so an undecryptable value in these
+                                         ;; columns is a leftover from some other instance's key
+                                         (and (or (= check-status :valid)
+                                                  (and encrypting? (= check-status :absent)))
+                                              (contains? clearable-when-undecryptable [table column])))))
+        ;; Read the settings raw (via `:setting`, not `:model/Setting`) to bypass the model's strict decrypt-on-read:
+        ;; a setting that is plaintext at rest while a key is configured (e.g. one newly designated encrypted but not yet
+        ;; re-encrypted) is exactly what this operation exists to fix, so we decrypt it leniently here rather than reject
+        ;; it. A value that looks encrypted but can't be decrypted with the current key still aborts.
+        ;;
+        ;; Both columns are re-encrypted: `value_with_aad` under each row's own AAD, and `value` because a version
+        ;; predating that column reads it, so a rollback must not land on ciphertext under the old key.
+        (doseq [{:keys [key value value_with_aad]} (mdb.db/settings)]
+          (case key
+            "settings-last-updated" (let [now (mdb.db/current-timestamp-string db-type)]
+                                      (mdb.db/update-setting-values! key {:value now, :value_with_aad (encrypt-setting-fn now key)}))
+            "encryption-check" nil
+            (let [aad-opts {:aad (mdb.setting/setting-aad key)}
+                  changes  (cond-> {}
+                             (seq value)          (assoc :value (encrypt-str-fn (encryption/maybe-decrypt-accepting-plaintext value)))
+                             (seq value_with_aad) (assoc :value_with_aad (encrypt-setting-fn (encryption/maybe-decrypt-accepting-plaintext value_with_aad aad-opts) key)))]
+              (when (seq changes)
+                (mdb.db/update-setting-values! key changes)))))
+        (replace-encryption-check! (when encrypting? encrypt-str-fn) (when encrypting? encrypt-setting-fn))
+        (doseq [[table column] encrypted-bytes-columns]
+          (reencrypt-encrypted-bytes-column! table column encrypt-bytes-fn))
+        (mdb.db/delete-query-cache!)))))
 
 (defn encrypt-db
   "Encrypt the db using the current `MB_ENCRYPTION_SECRET_KEY` to read existing data, and the passed `to-key` to re-encrypt.

@@ -5,7 +5,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.internal-stats.util :as u]
    [metabase.models.interface :as mi]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -28,7 +27,7 @@
 (mu/defn proxied-ai-usage-tokens-by-model
   "The model and total tokens of the proxied AiUsageLog rows on `date`, grouped by model."
   [date :- ms/TemporalInstant]
-  (t2/select [:model/AiUsageLog :model [:%sum.total_tokens :tokens]]
+  (t2/select [:model/AiUsageLog :model [[:sum :total_tokens] :tokens]]
              {:where    [:and
                          :ai_proxied
                          [:= [:cast :created_at :date] [:cast date :date]]]
@@ -38,7 +37,7 @@
   "The total tokens of the proxied AiUsageLog rows on `date`, or nil."
   [date :- ms/TemporalInstant]
   (t2/select-one-fn :sum
-                    [:model/AiUsageLog [:%sum.total_tokens :sum]]
+                    [:model/AiUsageLog [[:sum :total_tokens] :sum]]
                     {:where [:and
                              :ai_proxied
                              [:= [:cast :created_at :date] [:cast date :date]]]}))
@@ -47,7 +46,7 @@
   "The number of proxied, unforked user MetabotMessages on `date`."
   [date :- ms/TemporalInstant]
   (t2/select-one-fn :cnt
-                    [:model/MetabotMessage [:%count.id :cnt]]
+                    [:model/MetabotMessage [[:count :id] :cnt]]
                     :role "user"
                     :forked_from_message_id nil
                     {:where [:and
@@ -59,8 +58,8 @@
   [date :- ms/TemporalInstant]
   ;; New rows stamp `metabot_message.user_id`; legacy rows fall back to the conversation's user.
   (t2/query-one {:select [[[:count [:distinct [:coalesce :m.user_id :c.user_id]]] :cnt]]
-                 :from   [[:metabot_message :m]]
-                 :join   [[:metabot_conversation :c] [:= :c.id :m.conversation_id]]
+                 :from   [[(t2/table-name :model/MetabotMessage) :m]]
+                 :join   [[(t2/table-name :model/MetabotConversation) :c] [:= :c.id :m.conversation_id]]
                  :where  [:and
                           :ai_proxied
                           [:= :m.forked_from_message_id nil]
@@ -145,7 +144,7 @@
                [:cast :dataset_query :jsonb]
                ;; the path is a `jsonpath`, not a value: as a `?` parameter Postgres binds it as `varchar` and can't
                ;; find a matching `jsonb_path_exists` overload, so it has to be a real SQL literal
-               (h2x/literal "$.native.\"template-tags\" ? (exists(@.*))")]))
+               [:literal "$.native.\"template-tags\" ? (exists(@.*))"]]))
 
 (defn- contains-embedding-param
   [param]
@@ -157,7 +156,7 @@
             nil]
     :postgres [:jsonb_path_exists
                [:cast :embedding_params :jsonb]
-               (h2x/literal "$.* ? (@ == $val)")
+               [:literal "$.* ? (@ == $val)"]
                [:jsonb_build_object "val" param]]))
 
 (def ^:private embedding-on [:= :enable_embedding [:inline true]])
@@ -170,7 +169,7 @@
   (let [json-supported? (contains? #{:mysql :postgres} (mdb/db-type))]
     (t2/select-one
      (into [:model/Card]
-           (cond-> [[:%count.* :total]
+           (cond-> [[[:count :*] :total]
                     [(u/count-case [:= "native" :query_type])
                      :native]
                     [(u/count-case [:!= "native" :query_type])
@@ -200,7 +199,7 @@
                               [(u/count-case [:and (contains-embedding-param "disabled")
                                               embedding-on])
                                :with_disabled_params])))
-     {:where (mi/exclude-internal-content-hsql :model/Card)})))
+     {:where (mi/non-internal-filter-clause :model/Card (t2/table-name :model/Card))})))
 
 (mu/defn active-personal-user-email-domain-count
   "The `:count` of distinct email domains of active personal Users."
@@ -208,10 +207,10 @@
   (let [domain-expr (condp contains? (mdb/db-type)
                       #{:postgres}  [:split_part :email "@" [:inline 2]]
                       #{:h2 :mysql} [:substring :email [:locate "@" :email]])]
-    (t2/query-one {:select [[:%count.* :count]]
+    (t2/query-one {:select [[[:count :*] :count]]
                    :from [[^:allow-subquery
                            {:select-distinct [[domain-expr]]
-                            :from [:core_user]
+                            :from [(t2/table-name :model/User)]
                             :where [:and
                                     [:= :is_active true]
                                     [:= :type "personal"]]} :distinct_emails]]})))

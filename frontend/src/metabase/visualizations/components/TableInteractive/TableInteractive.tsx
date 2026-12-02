@@ -141,7 +141,7 @@ interface TableProps extends VisualizationProps {
   tableFooterExtraButtons?: React.ReactNode;
 }
 
-const getColumnOrder = (cols: DatasetColumn[], hasIndexColumn: boolean) => {
+const getColumnOrder = (cols: DatasetColumn[], hasIndexColumn?: boolean) => {
   const dataColumns = cols.map((col) => col.name);
   if (!hasIndexColumn) {
     return dataColumns;
@@ -462,12 +462,15 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   );
 
   const handleAddColumnButtonClick = useMemo(() => {
-    if (
-      !question ||
-      !mode?.hasColumnShortcutActions ||
-      !onVisualizationClick ||
-      isPivoted
-    ) {
+    if (!question || isPivoted) {
+      return undefined;
+    }
+
+    if (mode?.onAddColumn) {
+      return mode.onAddColumn;
+    }
+
+    if (!mode?.hasColumnShortcutActions || !onVisualizationClick) {
       return undefined;
     }
 

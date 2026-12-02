@@ -24,6 +24,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
    (java.sql ResultSet Connection)))
@@ -158,12 +159,13 @@
       (is (= 0
              (describe-database-with-open-resultset-count! driver/*driver* (mt/db)))))))
 
-(defn- sync-and-assert-filtered-tables [database assert-table-fn]
-  (mt/with-temp [:model/Database db-filtered database]
-    (sync/sync-database! (:id db-filtered) {:scan :schema})
-    (let [tables (t2/select :model/Table :db_id (u/the-id db-filtered))]
-      (doseq [table tables]
-        (assert-table-fn table)))))
+(defn- sync-and-assert-filtered-tables! [database assert-table-fn]
+  (mt/with-model-cleanup [:model/Database :model/Secret]
+    (let [[db-filtered] (database/create-databases! [database])]
+      (sync/sync-database! (:id db-filtered) {:scan :schema})
+      (let [tables (t2/select :model/Table :db_id (u/the-id db-filtered))]
+        (doseq [table tables]
+          (assert-table-fn table))))))
 
 (defn- find-schema-filters-prop [driver]
   (first (filter (fn [conn-prop]
@@ -218,7 +220,7 @@
           patterns-type-prop (keyword (str (:name schema-filter-prop) "-patterns"))]
       (testing "Filtering connections for schemas works as expected"
         (testing " with an inclusion filter"
-          (sync-and-assert-filtered-tables
+          (sync-and-assert-filtered-tables!
            {:name    (format "Test %s DB with dataset inclusion filters" driver)
             :engine  driver
             :details (filtered-db-details driver filter-type-prop "inclusion"
@@ -227,7 +229,7 @@
              (testing (format "schema name = %s" (pr-str schema-name))
                (is (contains? #{\s \v \2} (first schema-name)))))))
         (testing " with an exclusion filter"
-          (sync-and-assert-filtered-tables
+          (sync-and-assert-filtered-tables!
            {:name    (format "Test %s DB with dataset exclusion filters" driver)
             :engine  driver
             :details (filtered-db-details driver filter-type-prop "exclusion"
@@ -351,3 +353,27 @@
         (let [[result probes] (run-retry-have-select-privilege! 3 true probe-error-fn)]
           (is (true? result))
           (is (= 1 probes)))))))
+
+(deftest describe-database-tables-probe-inside-resilient-context-test
+  (mt/test-drivers (mt/normal-driver-select
+                    {:+parent :sql-jdbc
+                     :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
+                                         (get-method sql-jdbc.sync/have-select-privilege? %))]
+                     :-features [:table-privileges]})
+    (testing "reducing describe-database tables does not request resilient connections outside resilient context (#76902)"
+      (mt/with-log-messages-for-level [log-messages :warn]
+        (let [tables (into [] (:tables (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))))]
+          (is (seq tables))
+          (is (empty? (filter #(re-find #"not in a resilient context" (str (:message %))) (log-messages)))))))))
+
+(deftest describe-database-does-not-log-confirmed-select-privileges-at-info-test
+  (mt/test-drivers (mt/normal-driver-select
+                    {:+parent :sql-jdbc
+                     :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
+                                         (get-method sql-jdbc.sync/have-select-privilege? %))]
+                     :-features [:table-privileges]})
+    (testing "confirmed SELECT privileges are not logged at info level for every table (#74779)"
+      (mt/with-log-messages-for-level [log-messages :info]
+        (let [tables (into [] (:tables (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))))]
+          (is (seq tables))
+          (is (empty? (filter #(re-find #"SELECT privileges confirmed" (str (:message %))) (log-messages)))))))))
