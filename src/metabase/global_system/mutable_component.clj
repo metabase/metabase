@@ -15,7 +15,7 @@
      This is the method a handle implements; callers use [[with-bindings]] or [[with-bindings*]].")
   (swap-vals!* [handle f args]
     "Atomically sets the value in the slot this thread reads to `(apply f old args)`, and returns `[old new]`.
-     Inside a [[with-bindings]] that slot is the bound value; otherwise it is the root, which every unbound thread sees.
+     Inside a binding that slot is the bound value; otherwise it is the root, which every unbound thread sees.
      Outside a [[with-bindings]], throws if the component has no root; use [[alter-root]] to install one.
      Unlike an atom's `swap!`, it takes the [[slot-lock]], so it waits while any other thread holds it.
      So a swap cannot claim work without blocking: a thread that would lose the claim still waits for the lock.
@@ -23,21 +23,21 @@
      Prefer [[swap!]] or [[reset!]].")
   (alter-root [handle new-value]
     "Installs `new-value` as the root value and returns the value it replaced.
-     Every thread sees it, this one included, except where an active [[with-bindings]] of this component shadows it.
+     Every thread sees it, this one included, except where an active binding of this component shadows it.
      Returns nil both when the old root was nil and when there was none; use [[root-entry]] to tell them apart.")
   (root-entry [handle]
     "The root as a map entry of component key to value, or nil when the component has no root.
-     Ignores any [[with-bindings]] on this thread.")
+     Ignores any binding on this thread.")
   (remove-root [handle]
-    "Removes the root, so the component has no value outside a [[with-bindings]] until [[alter-root]] installs one.")
+    "Removes the root, so the component has no value outside a binding until [[alter-root]] installs one.")
   (without-binding [handle thunk]
-    "Calls `thunk` with this thread's [[with-bindings]] of the component removed, so `thunk` reads and writes the root.
+    "Calls `thunk` with this thread's binding of the component removed, so `thunk` reads and writes the root.
      Bindings of other components are kept.
      Returns what `thunk` returns.")
   (slot-lock [handle]
     "The lock for a read-check-write of this thread's slot whose check cannot go in a [[swap!]] function, such as I/O.
      Every write to the slot holds it too, so no write lands inside such a section.
-     A [[with-bindings]] has its own lock, shared with the threads that inherit it; the root has one lock per component.
+     A binding has its own lock, shared with the threads that inherit it; the root has one lock per component.
      Use [[with-slot-lock]] rather than calling this directly.")
   (component-key [handle]
     "The namespace-qualified keyword the component is stored under."))
@@ -69,12 +69,16 @@
 (defn with-bindings*
   "Like [[clojure.core/with-bindings*]], for components: calls `f` on `args` with each handle's value rebound.
    Takes a map of handle to value.
-   The handles are evaluated objects, like the vars that key the map of [[clojure.core/with-bindings*]].
-   Each binding behaves as one made by [[call-with-binding]].
+   See [[call-with-binding]] for which threads see the binding.
+   Throws if two handles are for the same component.
    Returns what `f` returns."
   [binding-map f & args]
+  (when (next binding-map)
+    (let [ks (map component-key (keys binding-map))]
+      (when-not (apply distinct? ks)
+        (throw (ex-info "with-bindings got two handles for the same component" {:components (vec ks)})))))
   (let [thunk (reduce-kv (fn [inner handle value]
-                           ;; with-bindings and with-bindings* are the callers call-with-binding is meant to have
+                           ;; the one intended caller of call-with-binding
                            #_{:clj-kondo/ignore [:discouraged-var]}
                            (fn [] (call-with-binding handle value inner)))
                          (fn [] (apply f args))
@@ -86,7 +90,7 @@
    Takes a map of handle to value, as in `(with-bindings {handle value, other-handle other-value} ...)`.
    The handles are evaluated, like the keys of [[clojure.core/with-bindings]].
    The whole map is evaluated before any component is bound.
-   A map holds one entry per component, so a component cannot be bound twice in one call.
+   Throws if two handles are for the same component.
    Returns what `body` returns."
   [binding-map & body]
   ;; the discouragement is for callers of this macro, not for the call it expands to

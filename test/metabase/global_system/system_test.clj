@@ -488,6 +488,18 @@
   (slot-lock [_] (mc/slot-lock handle))
   (component-key [_] (mc/component-key handle)))
 
+(deftest ^:synchronized binding-one-component-twice-test
+  (mc/alter-root db-handle :root-db)
+  (doseq [[description same-component] [["a second handle for the component" (system/mutable-component-handle ::db)]
+                                        ["a handle of another class for it"   (ForeignHandle. db-handle)]]]
+    (testing (str description " can't be bound beside the first, and the body doesn't run")
+      (let [ran? (atom false)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"two handles for the same component"
+                              (mc/with-bindings {db-handle :first, same-component :second}
+                                (reset! ran? true))))
+        (is (false? @ran?)))))
+  (is (= :root-db @db-handle)))
+
 (deftest ^:synchronized lifecycle-takes-a-handle-of-another-class-test
   (testing "a handle whose class the system does not know starts a component, and a halt stops it"
     (let [stopped (atom [])
