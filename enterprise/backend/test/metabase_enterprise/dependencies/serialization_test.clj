@@ -7,6 +7,7 @@
    [metabase-enterprise.dependencies.serialization :as deps.serialization]
    [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.queries.models.card :as card]
    [metabase.serialization.core :as serialization]
@@ -68,13 +69,24 @@
         (card/delete-cards! [(:id shown)])
         (is (not (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id shown))))))))
 
+(deftest deleted-collection-marks-data-app-using-it-test
+  (mt/with-premium-features #{:remote-sync :data-apps}
+    (mt/with-temp [:model/Collection resources {:name "Resources" :location "/"}
+                   :model/DataApp    app       {:name "App" :slug "deleted-collection-app" :resource_collection_id (:id resources)}]
+      (is (str/includes? (stored-yaml! :model/DataApp (:id app)) (:entity_id resources)))
+      (collection/delete-collections! [(:id resources)])
+      (is (not (str/includes? (stored-yaml! :model/DataApp (:id app)) (:entity_id resources)))))))
+
 (deftest store-batches-bound-size-test
   (let [store-batches (var-get #'dependencies.db/store-batches)
-        id->update    {1 {:yaml "a"} 2 {:yaml "b" :resources (apply str (repeat (* 8 1024 1024) "x"))} 3 {:yaml "c"}}]
+        max-chars     (var-get #'dependencies.db/store-partition-chars)
+        max-ids       (var-get #'dependencies.db/store-partition-size)
+        id->update    {1 {:yaml "a"} 2 {:yaml "b" :resources (apply str (repeat max-chars "x"))} 3 {:yaml "c"}}]
     (testing "entity whose resources fill batch gets one of its own"
       (is (= [[1] [2] [3]] (store-batches [1 2 3] id->update))))
-    (testing "small entities share batches of at most 20"
-      (is (= [(range 1 21) [21]] (store-batches (range 1 22) (constantly {:yaml "a"})))))))
+    (testing "small entities share batches of at most store-partition-size"
+      (is (= [(range 1 (inc max-ids)) [(inc max-ids)]]
+             (store-batches (range 1 (+ 2 max-ids)) (constantly {:yaml "a"})))))))
 
 (deftest email-change-marks-rows-of-every-worktree-test
   (mt/with-premium-features #{:remote-sync}

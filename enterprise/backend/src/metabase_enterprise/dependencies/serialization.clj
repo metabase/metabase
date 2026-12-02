@@ -175,20 +175,27 @@
                (into parents (map (juxt identity serialization/parent)) children)))
       parents)))
 
-(defn- referenced-models
-  "The models whose rows the child models with `parents` hold the ids of, whose delete also deletes those child rows."
+(defn- fk-columns
+  "The map from each model whose ids a column of an exported model or a child model with `parents` holds to its
+  `[model column]` pairs, whose rows a delete of a row of that model can delete or change."
   [parents]
-  (into #{} (mapcat (fn [child] (keep :fk (vals (:transform (serialization/spec child)))))) (keys parents)))
+  (u/group-by (comp :fk peek) pop conj []
+              (for [model               (concat (remote-sync/exported-models) (keys parents))
+                    [column transform] (:transform (serialization/spec model))
+                    :when               (:fk transform)]
+                [model column transform])))
 
 (mu/defn marked-events :- [:sequential :map]
   "Those of the row `events` that can change the YAML of a row remote sync syncs."
   [events :- [:sequential :map]]
-  (let [parents (child-parents)
-        models  (-> (set (remote-sync/exported-models))
-                    (into (keys parents))
-                    (into (referenced-models parents))
-                    (into (keys reference-columns)))]
-    (filterv (comp models :model) events)))
+  (let [parents    (child-parents)
+        models     (-> (set (remote-sync/exported-models))
+                       (into (keys parents))
+                       (into (keys reference-columns)))
+        referenced (set (keys (fk-columns parents)))]
+    (filterv (fn [{:keys [model operation]}]
+               (or (models model) (and (= :delete operation) (referenced model))))
+             events)))
 
 (defn- marks-all?
   "Whether the row `event` changes a name that exports refer to, which makes every SerializedEntity stale."
@@ -213,12 +220,13 @@
 
 (mu/defn mark-events!
   "Mark stale the SerializedEntities whose YAML the row `events`, those [[marked-events]] keeps, change, including
-  those whose child rows refer to the deleted rows, which the app DB deletes with them, with a number of statements
-  that does not grow with the events."
+  those whose own or child rows refer to the deleted rows, which the app DB deletes or changes with them, with a number
+  of statements that does not grow with the events."
   [events :- [:sequential :map]]
   (if (some marks-all? events)
     (models.serialized-entity/mark-all-serialized-entities-stale!)
     (let [parents  (child-parents)
+          fks      (fk-columns parents)
           exported (set (remote-sync/exported-models))
           own      (fn [{:keys [model operation object previous-object]}]
                      (cond
@@ -232,13 +240,10 @@
                                :when id]
                            [parent id]))))
           deleted  (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
-          children (for [[model ids] deleted
-                         child       (keys parents)
-                         column      (serialization/fk-columns child model)
-                         id          (dependencies.db/referencing-ids child column (vec ids))]
-                     [child id])
-          rows     (reduce (fn [acc [model id]] (update acc model (fnil conj #{}) id))
-                           {}
-                           (concat (mapcat own events) children))]
+          fk-rows  (for [[model ids]        deleted
+                         [referrer column] (fks model)
+                         id                (dependencies.db/referencing-ids referrer column (vec ids))]
+                     [referrer id])
+          rows     (u/group-by first second conj #{} (concat (mapcat own events) fk-rows))]
       (when (seq rows)
         (models.serialized-entity/mark-serialized-entities-stale! (owner-ids parents rows))))))
