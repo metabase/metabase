@@ -63,6 +63,16 @@
         (is (= 400 (refused-status! :model/Card card-id revision-id)))
         (is (= "Current" (t2/select-one-fn :name :model/Card :id card-id)))))))
 
+(deftest undecodable-card-snapshot-is-not-revertible-test
+  (mt/with-model-cleanup [:model/Revision]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Current"}]
+      (insert-revision! "Card" card-id {:name {:not "a name"}})
+      (insert-revision! "Card" card-id {:name "Older"})
+      (testing "the history marks the revision whose snapshot cannot be decoded as not revertible"
+        (is (= [true false]
+               (mt/with-current-user (mt/user->id :crowberto)
+                 (map :is_revertible (revision/revisions+details :model/Card card-id)))))))))
+
 (deftest revert-dashboard-to-older-snapshot-test
   (mt/with-model-cleanup [:model/Revision]
     (mt/with-temp [:model/Dashboard     {dashboard-id :id} {:name "Current"}

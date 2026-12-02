@@ -288,6 +288,13 @@
 
       model (update :object (partial mi/do-after-select model)))))
 
+(defn- normalized-or-nil
+  "The `snapshot` of `model` decoded with the schema of its spec, nil when it is invalid."
+  [model snapshot]
+  (try
+    (normalize-snapshot model snapshot)
+    (catch clojure.lang.ExceptionInfo _ nil)))
+
 (defn- revision-changes
   [model prev-revision revision names]
   (cond
@@ -315,14 +322,16 @@
      :has_multiple_changes (> (count changes) 1)}))
 
 (defn add-revision-details
-  "Add enriched revision data such as `:diff` and `:description` as well as filter out some unnecessary props, naming
-  Collections and Dashboards from `names`, the [[readable-names]] of the two revisions when not given."
+  "Add enriched revision data such as `:diff`, `:description` and whether the snapshot still decodes as
+  `:is_revertible`, as well as filter out some unnecessary props, naming Collections and Dashboards from `names`, the
+  [[readable-names]] of the two revisions when not given."
   ([model revision prev-revision]
    (add-revision-details model revision prev-revision
                          (readable-names (into [] (keep :object) [revision prev-revision]))))
   ([model revision prev-revision names]
    (-> revision
-       (assoc :diff (diff model (:object prev-revision) (:object revision)))
+       (assoc :diff (diff model (:object prev-revision) (:object revision))
+              :is_revertible (some? (normalized-or-nil model (:object revision))))
        (merge (revision-description-info model prev-revision revision names))
        ;; add revision user details
        (t2/hydrate :user)
@@ -382,13 +391,6 @@
   [model :- [:fn toucan-model?]
    infos :- [:sequential PushRevisionInput]]
   (mapv row infos (snapshots model (mapv :object infos))))
-
-(defn- normalized-or-nil
-  "The `snapshot` of `model` decoded with the schema of its spec, nil when it is invalid."
-  [model snapshot]
-  (try
-    (normalize-snapshot model snapshot)
-    (catch clojure.lang.ExceptionInfo _ nil)))
 
 (mu/defn revert!
   "Revert `entity` with `id` to a given Revision, refusing with a 400 a Revision whose snapshot cannot be decoded."
