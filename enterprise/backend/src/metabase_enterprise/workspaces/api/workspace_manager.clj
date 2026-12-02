@@ -179,10 +179,11 @@
   a schema that `input_schemas` does not name and that has no synced tables changes nothing.
 
   Refusals:
-  - 400 when the database is no longer eligible for workspaces; for a schema in both lists; an added schema that is a
-    workspace output schema or has no synced tables; a removed schema that is the workspace's output schema; a change
-    that leaves no schema on a driver with schemas; and for a `dry_run` query parameter, whatever its value: there is no dry run, so a client that
-    expects one never changes grants by mistake.
+  - 400 for a router or destination database; for an add when the database is no longer eligible for workspaces (a
+    remove still works with only the `database-enable-workspaces` setting off); for a schema in both lists; an added
+    schema that is a workspace output schema or has no synced tables; a removed schema that is the workspace's output
+    schema; a change that leaves no schema on a driver with schemas; and for a `dry_run` query parameter, whatever its
+    value: there is no dry run, so a client that expects one never changes grants by mistake.
   - 404 when the workspace does not exist or does not have the database.
   - 409 `workspace_busy` while a create or delete is running on the workspace, by the rule DELETE uses; 409
     `workspace_database_not_provisioned` when the database is in any other status but `provisioned`, a row a crashed

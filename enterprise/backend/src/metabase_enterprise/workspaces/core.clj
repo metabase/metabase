@@ -759,6 +759,20 @@
      :revoke        (vec (sort (filter (set/union current synced) removes)))
      :input_schemas (vec (sort (set/difference (set/union current adds) removes)))}))
 
+(defn- assert-database-allows-schema-change
+  "Refuse (400) a schema change on `database` that would reach the wrong warehouse or add access where workspaces are
+  off. A router or destination database refuses every change: its connection would send the statements to another
+  database. Otherwise a change with `adds` needs a database eligible for workspaces, and a change with only removes
+  needs nothing more: with the `database-enable-workspaces` setting off, a workspace can still lose access."
+  [database adds]
+  (cond
+    (workspace-database/database-routed? database)
+    (throw (ex-info "This database routes connections to other databases, so a workspace schema change would reach the wrong database"
+                    {:status-code 400 :database_id (:id database)}))
+
+    (seq adds)
+    (assert-database-eligible-for-workspaces database)))
+
 (defn- check-provisioned-workspace-database
   "Return the WorkspaceDatabase `wsd` when it is `:provisioned`. Refuses (404) a nil `wsd`, and (409) any other
   status: error code `workspace_busy` while a create or delete is running on the workspace, by the rule delete uses
@@ -799,9 +813,10 @@
 
   Refuses with:
   - 404 when the workspace does not exist or does not have the database;
-  - 400 when the database is no longer eligible for workspaces (a router's connection would send the grants to
-    another database), or for a request [[plan-schema-change]] refuses, or for a change that leaves no schema on a
-    driver with schemas;
+  - 400 for a router or destination database (its connection would send the statements to another database), for
+    an add when the database is no longer eligible for workspaces, for a request [[plan-schema-change]] refuses, or
+    for a change that leaves no schema on a driver with schemas. With only the `database-enable-workspaces` setting
+    off, a remove still works;
   - 409 `workspace_busy` while a create or delete is running on the workspace, and 409
     `workspace_database_not_provisioned` when the database is in any other status but `:provisioned`.
 
@@ -817,13 +832,13 @@
                       (some #(when (= database-id (:database_id %)) %))
                       (check-provisioned-workspace-database workspace-id database-id))
         database (ws.db/database database-id)
-        _        (assert-database-eligible-for-workspaces database)
+        _        (assert-database-allows-schema-change database adds)
         synced   (set (workspace-database/database-input-schemas database))]
     (provisioning/with-workspace-database-lock (:id wsd)
       ;; and under the lock: a delete may have torn the row down, or the database may have become ineligible, while
       ;; this request waited for it
       (let [wsd (check-provisioned-workspace-database workspace-id database-id (ws.db/workspace-database (:id wsd)))
-            _   (assert-database-eligible-for-workspaces (ws.db/database database-id))
+            _   (assert-database-allows-schema-change (ws.db/database database-id) adds)
             {:keys [grant revoke input_schemas]} (plan-schema-change (:input_schemas wsd) (:output_namespace wsd)
                                                                      synced adds removes)]
         ;; an empty filter syncs every schema: see [[assert-input-schemas]]

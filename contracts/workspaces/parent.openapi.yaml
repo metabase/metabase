@@ -667,8 +667,9 @@ paths:
           description: |
             Waiting does not clear it. Plain-text body, or the `Invalid` body for a request that fails validation.
             Causes:
-            - the database is no longer eligible for workspaces (its `database-enable-workspaces` setting is off, or
-              it became a router or destination database);
+            - the database became a router or destination database: every change is refused;
+            - an add, when the database is no longer eligible for workspaces (its `database-enable-workspaces` setting
+              is off). A remove still works then, so a workspace can lose access while the setting is off;
             - a schema is in both `add` and `remove`;
             - an added schema is a workspace output schema (`mb__isolation_*`);
             - an added schema has no synced tables on the parent: check the name; a schema whose tables were created

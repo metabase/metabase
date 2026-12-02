@@ -54,15 +54,21 @@
 
 ;;; --------------------------------------- Database eligibility ---------------------------------------
 
+(defn database-routed?
+  "True iff `database` is a router or a destination database. Every connection to a router resolves to the current
+   user's destination, so workspace DDL would land wherever the admin who runs it happens to be routed."
+  [database]
+  (database-routing/db-routing-enabled? (driver.u/lib-database (:id database))))
+
 (defn database-eligible-for-workspaces?
   "True iff `database`'s driver supports the `:workspace` feature, the
    `database-enable-workspaces` database-local setting is enabled for it, and it is
-   neither a router nor a destination database. Every connection to a router resolves
-   to the current user's destination, so provisioning DDL would land wherever the
-   provisioning admin happens to be routed, and teardown wherever the deleting admin is."
+   neither a router nor a destination database (see [[database-routed?]]): provisioning
+   DDL would land wherever the provisioning admin happens to be routed, and teardown
+   wherever the deleting admin is."
   [database]
   (and (driver.u/supports? (:engine database) :workspace database)
-       (not (database-routing/db-routing-enabled? (driver.u/lib-database (:id database))))
+       (not (database-routed? database))
        (boolean (setting/with-database database
                   (ws.settings/database-enable-workspaces)))))
 

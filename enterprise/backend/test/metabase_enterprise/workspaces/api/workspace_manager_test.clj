@@ -10,6 +10,7 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
+   [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]
@@ -1257,10 +1258,21 @@
          (doseq [value ["true" "false" ""]]
            (is (= "This server has no dry run for schema changes, so nothing was changed. Send the request without dry_run to change the grants."
                   (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["public"]} :dry_run value)))))
-       (testing "400 when the database is no longer eligible for workspaces"
+       (testing "with the database's workspaces setting off, an add is refused (400) and a remove still works"
          (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-enable-workspaces false}}
            (is (= "Workspaces are not enabled for this database"
-                  (post :crowberto 400 {:database_id db-id :add ["public"]})))))
+                  (post :crowberto 400 {:database_id db-id :add ["public"]})))
+           (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
+             (reset! calls [])
+             (is (=? {:databases [{:input_schemas ["public"]}]}
+                     (post :crowberto 200 {:database_id db-id :remove ["raw"]})))
+             (is (= [[:revoke ["raw"]]] @calls))
+             (reset! calls []))))
+       (testing "400 for every change on a router or destination database"
+         (mt/with-dynamic-fn-redefs [workspace-database/database-routed? (constantly true)]
+           (doseq [body [{:database_id db-id :add ["public"]} {:database_id db-id :remove ["public"]}]]
+             (is (= "This database routes connections to other databases, so a workspace schema change would reach the wrong database"
+                    (post :crowberto 400 body))))))
        (testing "400 for a change that leaves no input schema"
          (is (= "A workspace database must keep at least one input schema"
                 (post :crowberto 400 {:database_id db-id :remove ["public"]}))))
