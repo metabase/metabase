@@ -8,6 +8,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+concurrency:
+  # GitHub allows one active run per group, so split v66 pushes into two queues.
+  group: >-
+    run-tests-${{ github.event_name == 'push'
+    && github.ref == 'refs/heads/release-x.66.x'
+    && ((endsWith(github.run_number, '0') || endsWith(github.run_number, '2')
+    || endsWith(github.run_number, '4') || endsWith(github.run_number, '6')
+    || endsWith(github.run_number, '8')) && 'v66-even' || 'v66-odd')
+    || github.run_id }}
+  queue: max
+
 permissions:
   id-token: write
   contents: read

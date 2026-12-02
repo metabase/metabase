@@ -17,3 +17,7 @@ paths:
   .github/workflows/pr.checks.yml:
     ignore:
       - 'step must run script with "run" section or run action with "uses" section'
+  # Pending actionlint support: https://github.com/rhysd/actionlint/pull/654
+  .github/workflows/run-tests.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'
