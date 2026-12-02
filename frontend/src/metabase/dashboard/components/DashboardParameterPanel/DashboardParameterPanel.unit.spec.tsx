@@ -9,11 +9,12 @@ import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import type { ParameterId, ParameterValueOrArray } from "metabase-types/api";
 import { createMockParameter } from "metabase-types/api/mocks";
 
-import { DashboardParameterPanel } from "./DashboardParameterPanel";
-import { useListItemWidths } from "./use-list-item-widths";
+import { useListItemWidths } from "../CollapsibleParametersRow/use-list-item-widths";
 
-// jsdom has no layout, so the widths the list would measure are set per test
-jest.mock("./use-list-item-widths");
+import { DashboardParameterPanel } from "./DashboardParameterPanel";
+
+// jsdom has no layout, so tests set the widths
+jest.mock("../CollapsibleParametersRow/use-list-item-widths");
 
 const DASHBOARD_ID = 1;
 const GAP = 10;
@@ -37,9 +38,7 @@ function setup({
 }: SetupOpts) {
   jest
     .mocked(useListItemWidths)
-    .mockImplementation(({ isEnabled }) =>
-      isEnabled ? { itemWidths, availableWidth, gap: GAP } : null,
-    );
+    .mockReturnValue({ itemWidths, availableWidth, gap: GAP });
 
   renderWithProviders(
     <MockDashboardContext dashboardId={DASHBOARD_ID} isEditing={isEditing}>
@@ -94,7 +93,6 @@ describe("DashboardParameterPanel", () => {
     expect(
       screen.getByRole("button", { name: "Show 2 more filters" }),
     ).toHaveAttribute("aria-expanded", "false");
-    // Hidden filters stay mounted, keeping their values and widths
     expect(screen.getAllByTestId("parameter-widget")).toHaveLength(5);
 
     await userEvent.click(
@@ -116,7 +114,7 @@ describe("DashboardParameterPanel", () => {
       screen.getByRole("button", { name: "Show fewer filters" }),
     );
 
-    // Without priority, "e" would be among the hidden filters and count as active
+    // Without priority, "e" would be hidden and counted as active
     expect(
       screen.getByRole("button", { name: "Show 2 more filters" }),
     ).toBeInTheDocument();

@@ -12,26 +12,20 @@ export interface ListItemWidths {
 interface UseListItemWidthsOptions {
   listRef: RefObject<HTMLElement | null>;
   itemCount: number;
-  isEnabled: boolean;
 }
 
-/**
- * The widths of a list's first `itemCount` children, the width they share and
- * the gap between them, kept up to date as they resize. `null` when disabled.
- * The list's width must not depend on its items, or hiding some shrinks it.
- */
+/** Widths of a list's first `itemCount` children, its own width and its gap, kept up to date */
 export function useListItemWidths({
   listRef,
   itemCount,
-  isEnabled,
 }: UseListItemWidthsOptions): ListItemWidths | null {
   const [measurement, setMeasurement] = useState<ListItemWidths | null>(null);
   const measuredItemCount = measurement?.itemWidths.length;
 
-  // `measuredItemCount` measures again before paint once the items render, which can be after the list
+  // `measuredItemCount`: the items can render a pass after the list
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (!isEnabled || !list) {
+    if (!list) {
       setMeasurement(null);
       return;
     }
@@ -44,7 +38,6 @@ export function useListItemWidths({
     };
     measure();
 
-    // Widgets resize as their values change, and the list as the window does
     let observedElements: Element[] = [];
     const unobserveAll = () =>
       observedElements.forEach((element) =>
@@ -59,7 +52,7 @@ export function useListItemWidths({
     };
     observeListAndItems();
 
-    // Widgets can be swapped for others without their count changing, like on a tab switch
+    // Catches filters swapped at the same count, like on a tab switch
     const mutationObserver = new MutationObserver(observeListAndItems);
     mutationObserver.observe(list, { childList: true });
 
@@ -67,7 +60,7 @@ export function useListItemWidths({
       mutationObserver.disconnect();
       unobserveAll();
     };
-  }, [listRef, itemCount, isEnabled, measuredItemCount]);
+  }, [listRef, itemCount, measuredItemCount]);
 
   return measurement;
 }

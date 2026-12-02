@@ -1,9 +1,8 @@
 import type { ListItemWidths } from "./use-list-item-widths";
 
 /**
- * Indexes, in order, of the items that fit on one row when the list is
- * collapsed. Items `isPriority` marks get the space first, then the rest, each
- * in order and skipping any that don't fit. The row always gets one item.
+ * Indexes of the items that fit on one collapsed row, in order. Priority items
+ * get the space first, skipping any that don't fit; the first always fits.
  */
 export function getCollapsedRowItemIndexes({
   itemWidths,
