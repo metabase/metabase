@@ -28,6 +28,7 @@ import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useGetLibraryCollectionQuery,
+  useGetRemoteSyncIsDirtyQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
 import type {
@@ -85,6 +86,8 @@ export function SettingsForm(props: SettingsFormProps) {
   const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
   const { data: library, isLoading: isLoadingLibrary } =
     useGetLibraryCollectionQuery();
+  const { data: dirtyState, isLoading: isLoadingDirtyState } =
+    useGetRemoteSyncIsDirtyQuery();
   const { data: rootItems, isLoading: isLoadingRootItems } =
     useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
   const { data: tenantItems, isLoading: isLoadingTenantItems } =
@@ -95,6 +98,7 @@ export function SettingsForm(props: SettingsFormProps) {
   if (
     isLoadingSettings ||
     isLoadingLibrary ||
+    isLoadingDirtyState ||
     isLoadingRootItems ||
     isLoadingTenantItems
   ) {
@@ -105,6 +109,7 @@ export function SettingsForm(props: SettingsFormProps) {
     <LoadedSettingsForm
       {...props}
       library={library}
+      hasUnpushedChanges={dirtyState?.is_dirty === true}
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
     />
@@ -116,6 +121,7 @@ type LoadedSettingsFormProps = {
   library: GetLibraryCollectionResponse | undefined;
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasUnpushedChanges: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
 };
@@ -125,6 +131,7 @@ function LoadedSettingsForm({
   library,
   rootCollections,
   tenantCollections,
+  hasUnpushedChanges,
   onSaved,
   onCancel,
 }: LoadedSettingsFormProps) {
@@ -197,12 +204,14 @@ function LoadedSettingsForm({
               <PageFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                hasUnpushedChanges={hasUnpushedChanges}
               />
             ))
             .with("data-studio", () => (
               <ModalFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                hasUnpushedChanges={hasUnpushedChanges}
                 onCancel={onCancel}
               />
             ))
@@ -229,11 +238,13 @@ function LoadedSettingsForm({
 type PageFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasUnpushedChanges: boolean;
 };
 
 function PageFormBody({
   regularCollections,
   tenantCollections,
+  hasUnpushedChanges,
 }: PageFormBodyProps) {
   return (
     <Form>
@@ -243,7 +254,7 @@ function PageFormBody({
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <SyncTypeRadioGroup />
+          <SyncTypeRadioGroup hasUnpushedChanges={hasUnpushedChanges} />
         </SettingsSection>
         <SettingsSection
           title={t`Connect to a repository`}
@@ -273,18 +284,23 @@ function PageFormBody({
 type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasUnpushedChanges: boolean;
   onCancel?: () => void;
 };
 
 function ModalFormBody({
   regularCollections,
   tenantCollections,
+  hasUnpushedChanges,
   onCancel,
 }: ModalFormBodyProps) {
   return (
     <Form>
       <Stack gap="lg">
-        <SyncTypeRadioGroup label={t`How do you want to sync with git?`} />
+        <SyncTypeRadioGroup
+          label={t`How do you want to sync with git?`}
+          hasUnpushedChanges={hasUnpushedChanges}
+        />
         <ConnectionSection />
         <SyncSection
           regularCollections={regularCollections}
