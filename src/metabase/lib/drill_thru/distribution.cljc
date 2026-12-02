@@ -72,7 +72,7 @@
 
     (and (lib.types.isa/numeric? column)
          (not (lib.types.isa/foreign-key? column))
-         (lib.binning/default-bin-width query stage-number column))
+         (lib.binning/default-bin-bounds query stage-number column))
     (lib.binning/with-binning column (lib.binning/default-auto-bin))
 
     :else
