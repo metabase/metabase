@@ -8,6 +8,8 @@ import type {
   UnsubscribeResponse,
 } from "metabase-types/api";
 
+import type { MockResponse } from "./types";
+
 export const setupNotificationChannelsEndpoints = (
   channelData: DeepPartial<Required<ChannelApiResponse["channels"]>>,
 ) => {
@@ -15,16 +17,23 @@ export const setupNotificationChannelsEndpoints = (
 };
 
 export const setupUnsubscribeFromPulseEndpoint = (
-  response: UnsubscribeResponse,
+  response: MockResponse<UnsubscribeResponse>,
   { status = 200 }: { status?: number } = {},
 ) => {
-  fetchMock.post("path:/api/pulse/unsubscribe", { status, body: response });
+  fetchMock.post("path:/api/pulse/unsubscribe", async (call) => ({
+    status,
+    body: typeof response === "function" ? await response(call) : response,
+  }));
 };
 
 export const setupUndoUnsubscribeFromPulseEndpoint = (
-  response: UndoUnsubscribeResponse,
+  response: MockResponse<UndoUnsubscribeResponse | string>,
+  { status = 200 }: { status?: number } = {},
 ) => {
-  fetchMock.post("path:/api/pulse/unsubscribe/undo", response);
+  fetchMock.post("path:/api/pulse/unsubscribe/undo", async (call) => ({
+    status,
+    body: typeof response === "function" ? await response(call) : response,
+  }));
 };
 
 export const setupSubscriptionEndpoint = (
