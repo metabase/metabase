@@ -715,6 +715,11 @@
    [:last_viewed_at :last_viewed_at]
    [:legacy_input :legacy_input]])
 
+(def ^:private rank-tie-break
+  "The columns that break ties in each arm's rank window. `(model, model_id)` is unique in the index, so tied scores
+  get the same ranks, and so the same RRF scores, on every run instead of whatever order the scan returns them in."
+  "model, model_id")
+
 (defn- keyword-search-query [index search-context]
   (let [filters (search-filters search-context)
         ts-search-expr (search/to-tsquery-expr (:search-string search-context))
@@ -723,7 +728,8 @@
                         :text_search_with_native_query_vector
                         :text_search_vector)]
     {:select (into common-search-columns
-                   [[[:raw (format "row_number() OVER (ORDER BY ts_rank_cd(%s, query) DESC)" (name vector-column))]
+                   [[[:raw (format "row_number() OVER (ORDER BY ts_rank_cd(%s, query) DESC, %s)"
+                                   (name vector-column) rank-tie-break)]
                      :keyword_rank]])
      :from [(keyword (:table-name index))]
      ;; Using a join allows us to share the query expression between our SELECT and WHERE clauses.
@@ -757,7 +763,7 @@
         ;; `semantic_rank` feeds the RRF scorer; `semantic_distance` feeds the semantic-distance scorer.
         base-query {:with [[:vector_candidates hnsw-query]]
                     :select (into common-search-columns
-                                  [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
+                                  [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
                                    [:distance :semantic_distance]])
                     :from [:vector_candidates]
                     :where [:<= :distance max-cosine-distance]
@@ -782,7 +788,7 @@
                          filters (assoc :where filters))]
     {:with     [[:vector_candidates filtered-query :materialized]]
      :select   (into common-search-columns
-                     [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
+                     [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
                       [:distance :semantic_distance]])
      :from     [:vector_candidates]
      :where    [:<= :distance max-cosine-distance]
@@ -807,7 +813,7 @@
                 filters (assoc :where filters))]
     {:with     [[:vector_candidates inner]]
      :select   (into common-search-columns
-                     [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
+                     [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
                       [:distance :semantic_distance]])
      :from     [:vector_candidates]
      :where    [:<= :distance max-cosine-distance]
