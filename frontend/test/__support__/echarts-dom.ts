@@ -1,7 +1,7 @@
 import { getInstanceByDom } from "echarts/core";
 import { platformApi, setPlatformAPI } from "zrender/lib/core/platform.js";
 
-import { fireEvent, screen, within } from "__support__/ui";
+import { fireEvent } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 
 type ChartElementStyle = {
@@ -43,13 +43,6 @@ export function getValueLabels(chart: Element) {
   return Array.from(
     chart.querySelectorAll("text[stroke-width='3']"),
     (text) => text.textContent ?? "",
-  );
-}
-
-/** The trimmed contents of every SVG text, in document order */
-export function getChartTexts(chart: Element) {
-  return Array.from(chart.querySelectorAll("text"), (text) =>
-    (text.textContent ?? "").trim(),
   );
 }
 
@@ -152,58 +145,6 @@ export function hoverChartPoint(chart: HTMLElement, { x, y }: ChartPoint) {
     clientX: x,
     clientY: y,
   });
-}
-
-export function hoverChartElement(
-  chart: HTMLElement,
-  isTarget: ChartElementPredicate,
-  index = 0,
-) {
-  hoverChartPoint(chart, getChartElementPoint(chart, isTarget, index));
-}
-
-/** Moves the mouse to the empty corner of the chart */
-export function unhoverChart(chart: HTMLElement) {
-  hoverChartPoint(chart, { x: 1, y: 1 });
-}
-
-export type TooltipRow = {
-  name: string;
-  value: string;
-  secondaryValue?: string;
-  color?: string;
-};
-
-/** The rows of the ECharts tooltip, in order, as the user reads them */
-export function getTooltipRows(tooltip: HTMLElement): TooltipRow[] {
-  return Array.from(tooltip.querySelectorAll("tr")).map((row) => {
-    const cells = Array.from(row.querySelectorAll("td"));
-    const marker = cells[0]?.querySelector("span");
-    const markerClass = Array.from(marker?.classList ?? []).find((name) =>
-      name.startsWith("marker-"),
-    );
-    const texts = cells
-      .slice(1)
-      .map((cell) => (cell.textContent ?? "").trim())
-      .filter((text) => text !== "");
-    const [name = "", value = "", secondaryValue] = texts;
-    return {
-      name,
-      value,
-      ...(secondaryValue != null ? { secondaryValue } : {}),
-      ...(markerClass != null
-        ? { color: `#${markerClass.replace("marker-", "")}` }
-        : {}),
-    };
-  });
-}
-
-export function getEChartsTooltip() {
-  return screen.getByTestId("echarts-tooltip");
-}
-
-export function getEChartsTooltipHeader() {
-  return within(getEChartsTooltip()).getByTestId("echarts-tooltip-header");
 }
 
 /** The goal line's hover marker is a transparent circle */

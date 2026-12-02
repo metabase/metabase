@@ -3,18 +3,16 @@ import fetchMock, { type CallLog } from "fetch-mock";
 import _ from "underscore";
 
 import {
-  type ChartElementPredicate,
   expectVisibleBar,
-  getChartTexts,
-  getEChartsTooltip,
-  getEChartsTooltipHeader,
   getPathsWithFill,
-  getTooltipRows,
   getValueLabels,
-  hoverChartElement,
-  unhoverChart,
-  withFill,
 } from "__support__/echarts-dom";
+import {
+  expectTooltip,
+  getChartRoot,
+  getChartTexts,
+  hoverChartElement,
+} from "__support__/echarts-interaction";
 import { setupFieldValuesEndpoint } from "__support__/server-mocks";
 import {
   act,
@@ -338,12 +336,6 @@ async function addCountOfRows() {
   );
   await userEvent.click(countOption);
 }
-
-/** The data point symbols of a line or area series: a filled path with the series color as its stroke */
-const isSymbolWithStroke =
-  (color: string): ChartElementPredicate =>
-  (style) =>
-    style.stroke === color && style.fill != null && style.fill !== "none";
 
 function createCreatedAtColumn(unit: "year"): DatasetColumn {
   return createOrdersCreatedAtDatasetColumn({
@@ -904,6 +896,10 @@ describe("QueryBuilder > bar, row and combo charts", () => {
       ["max_2", "Max of Subtotal", [98.82, 148.23, 148.23, 148.23, 148.23]],
     ];
     const YEARS = [2025, 2026, 2027, 2028, 2029];
+    // the chart draws one series per metric, in the order of the metrics
+    const SERIES_INDEX = Object.fromEntries(
+      METRICS.map(([name], index) => [name, index]),
+    );
     const cols = [
       createCreatedAtColumn("year"),
       ...METRICS.map(([name, displayName], index) =>
@@ -966,70 +962,55 @@ describe("QueryBuilder > bar, row and combo charts", () => {
       expect(getValueLabels(chart).length).toBeGreaterThan(0),
     );
 
+    const chartRoot = getChartRoot(chart);
+
     // the first point of the line series
-    hoverChartElement(chart, isSymbolWithStroke("#A989C5"), 0);
-    await waitFor(() =>
-      expect(getEChartsTooltipHeader()).toHaveTextContent(/^2025$/),
-    );
-    expect(getTooltipRows(getEChartsTooltip())).toEqual([
-      { color: "#A989C5", name: "Average of Total", value: "56.66" },
-      { color: "#F2A86F", name: "Average of Subtotal", value: "54.44" },
-      { color: "#EF8C8C", name: "Min of Total", value: "12.32" },
-      { color: "#98D9D9", name: "Min of Subtotal", value: "15.69" },
-      { color: "#F9D45C", name: "Max of Total", value: "102.77" },
-      { color: "#7172AD", name: "Max of Subtotal", value: "98.82" },
-    ]);
-    unhoverChart(chart);
+    await hoverChartElement(chartRoot, {
+      seriesIndex: SERIES_INDEX.avg,
+      dataIndex: 0,
+    });
+    await expectTooltip({
+      header: "2025",
+      rows: [
+        "#A989C5 | Average of Total | 56.66",
+        "#F2A86F | Average of Subtotal | 54.44",
+        "#EF8C8C | Min of Total | 12.32",
+        "#98D9D9 | Min of Subtotal | 15.69",
+        "#F9D45C | Max of Total | 102.77",
+        "#7172AD | Max of Subtotal | 98.82",
+      ],
+    });
 
     // the first point of the stacked area series shows only the area stack,
     // top first
-    hoverChartElement(chart, isSymbolWithStroke("#98D9D9"), 0);
-    await waitFor(() =>
-      expect(getTooltipRows(getEChartsTooltip())).toEqual([
-        {
-          color: "#98D9D9",
-          name: "Min of Subtotal",
-          value: "15.69",
-          secondaryValue: "56.01 %",
-        },
-        {
-          color: "#EF8C8C",
-          name: "Min of Total",
-          value: "12.32",
-          secondaryValue: "43.99 %",
-        },
-        { name: "Total", value: "28.02", secondaryValue: "100 %" },
-      ]),
-    );
-    expect(getEChartsTooltipHeader()).toHaveTextContent(/^2025$/);
-    unhoverChart(chart);
+    await hoverChartElement(chartRoot, {
+      seriesIndex: SERIES_INDEX.min_2,
+      dataIndex: 0,
+    });
+    await expectTooltip({
+      header: "2025",
+      rows: [
+        "#98D9D9 | Min of Subtotal | 15.69 | 56.01 %",
+        "#EF8C8C | Min of Total | 12.32 | 43.99 %",
+      ],
+      footer: "Total | 28.02 | 100 %",
+    });
 
     // the first bar of the stacked bar series shows only the bar stack
-    hoverChartElement(chart, withFill("#7172AD"), 0);
-    await waitFor(() =>
-      expect(getTooltipRows(getEChartsTooltip())).toEqual([
-        {
-          color: "#7172AD",
-          name: "Max of Subtotal",
-          value: "98.82",
-          secondaryValue: "38.60 %",
-        },
-        {
-          color: "#F9D45C",
-          name: "Max of Total",
-          value: "102.77",
-          secondaryValue: "40.14 %",
-        },
-        {
-          color: "#F2A86F",
-          name: "Average of Subtotal",
-          value: "54.44",
-          secondaryValue: "21.26 %",
-        },
-        { name: "Total", value: "256.03", secondaryValue: "100 %" },
-      ]),
-    );
-    expect(getEChartsTooltipHeader()).toHaveTextContent(/^2025$/);
+    await hoverChartElement(chartRoot, {
+      type: "rect",
+      color: "#7172AD",
+      index: 0,
+    });
+    await expectTooltip({
+      header: "2025",
+      rows: [
+        "#7172AD | Max of Subtotal | 98.82 | 38.60 %",
+        "#F9D45C | Max of Total | 102.77 | 40.14 %",
+        "#F2A86F | Average of Subtotal | 54.44 | 21.26 %",
+      ],
+      footer: "Total | 256.03 | 100 %",
+    });
 
     expect(getChartTexts(chart)).not.toContain("100%");
     await userEvent.click(

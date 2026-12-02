@@ -1,19 +1,21 @@
 import {
+  getChartElementPoint,
   getChartElementRects,
   getChartTextElements,
   getChartTextRects,
-  getChartTexts,
-  getEChartsTooltip,
-  getEChartsTooltipHeader,
   getPathsWithFill,
-  getTooltipRows,
   getValueLabels,
-  hoverChartElement,
+  hoverChartPoint,
   isGoalMarkerHitArea,
   mockRealisticTextWidth,
-  unhoverChart,
   withFill,
 } from "__support__/echarts-dom";
+import {
+  expectTooltip,
+  getChartRoot,
+  getChartTexts,
+  hoverChartElement,
+} from "__support__/echarts-interaction";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -203,23 +205,14 @@ async function setup(opts: SetupOpts) {
   return { chart };
 }
 
-async function hoverAndGetTooltip(
-  chart: HTMLElement,
-  fill: string,
-  index: number,
-  expectedHeader?: string,
-) {
-  hoverChartElement(chart, withFill(fill), index);
-  if (expectedHeader != null) {
-    await waitFor(() =>
-      expect(getEChartsTooltipHeader()).toHaveTextContent(
-        new RegExp(`^${expectedHeader}$`),
-      ),
-    );
-  } else {
-    await waitFor(() => expect(getEChartsTooltip()).toBeInTheDocument());
-  }
-  return getEChartsTooltip();
+/** Hovers a bar of a color, the nth from the left */
+async function hoverBar(chart: HTMLElement, color: string, index: number) {
+  await hoverChartElement(getChartRoot(chart), { type: "rect", color, index });
+}
+
+/** The goal marker is transparent, so it has no color to find it by */
+function hoverGoalMarker(chart: HTMLElement) {
+  hoverChartPoint(chart, getChartElementPoint(chart, isGoalMarkerHitArea));
 }
 
 describe("bar, row and combo chart rendering", () => {
@@ -456,14 +449,14 @@ describe("bar, row and combo chart rendering", () => {
       expect(getVisibleGridLines().length).toBeGreaterThan(0);
 
       // a bar other than the first, so a fixed first bar cannot pass
-      hoverChartElement(chart, withFill("#88BF4D"), 3);
+      await hoverBar(chart, "#88BF4D", 3);
       await waitFor(() =>
         expect(getChartTexts(chart)).not.toContain("Sum of Total"),
       );
       expect(getChartTexts(chart)).toContain("Sum of Quantity");
       expect(getVisibleGridLines().length).toBeGreaterThan(0);
 
-      hoverChartElement(chart, withFill("#98D9D9"), 3);
+      await hoverBar(chart, "#98D9D9", 3);
       await waitFor(() =>
         expect(getChartTexts(chart)).not.toContain("Sum of Quantity"),
       );
@@ -616,27 +609,23 @@ describe("bar, row and combo chart rendering", () => {
       expect(scaledBar.height).toBeCloseTo(bars[index].height / 2, 0);
     });
 
-    const firstYear = await hoverAndGetTooltip(chart, "#88BF4D", 0, "2025");
-    expect(getTooltipRows(firstYear)).toEqual([
-      { color: "#88BF4D", name: "Sum of Total", value: "21,078.43" },
-      { color: "#98D9D9", name: "Sum of Total", value: "42,156.87" },
-    ]);
+    await hoverBar(chart, "#88BF4D", 0);
+    await expectTooltip({
+      header: "2025",
+      rows: [
+        "#88BF4D | Sum of Total | 21,078.43",
+        "#98D9D9 | Sum of Total | 42,156.87",
+      ],
+    });
 
-    const secondYear = await hoverAndGetTooltip(chart, "#88BF4D", 1, "2026");
-    expect(getTooltipRows(secondYear)).toEqual([
-      {
-        color: "#88BF4D",
-        name: "Sum of Total",
-        value: "102,628.01",
-        secondaryValue: "+386.89%",
-      },
-      {
-        color: "#98D9D9",
-        name: "Sum of Total",
-        value: "205,256.02",
-        secondaryValue: "+386.89%",
-      },
-    ]);
+    await hoverBar(chart, "#88BF4D", 1);
+    await expectTooltip({
+      header: "2026",
+      rows: [
+        "#88BF4D | Sum of Total | 102,628.01 | +386.89%",
+        "#98D9D9 | Sum of Total | 205,256.02 | +386.89%",
+      ],
+    });
   });
 
   describe("stacked tooltips with negative values (#39012, #47596)", () => {
@@ -671,88 +660,60 @@ describe("bar, row and combo chart rendering", () => {
       const BLUE = "#A989C5";
       const YELLOW = "#F9D45C";
 
-      const expectedRows = [
-        [
-          { color: BLUE, name: "blue", value: "2", secondaryValue: "20.00 %" },
-          {
-            color: YELLOW,
-            name: "yellow",
-            value: "8",
-            secondaryValue: "80.00 %",
-          },
-          { name: "Total", value: "10", secondaryValue: "100 %" },
-        ],
-        [
-          {
-            color: YELLOW,
-            name: "yellow",
-            value: "8",
-            secondaryValue: "100 %",
-          },
-          { name: "Total positive", value: "8" },
-          {
-            color: BLUE,
-            name: "blue",
-            value: "-16",
-            secondaryValue: "-100 %",
-          },
-          { name: "Total negative", value: "-16" },
-          { name: "Total", value: "-8" },
-        ],
-        [
-          {
-            color: YELLOW,
-            name: "yellow",
-            value: "5",
-            secondaryValue: "100 %",
-          },
-          { name: "Total positive", value: "5" },
-          { color: BLUE, name: "blue", value: "-7", secondaryValue: "-100 %" },
-          { name: "Total negative", value: "-7" },
-          { name: "Total", value: "-2" },
-        ],
-        [
-          { color: BLUE, name: "blue", value: "2", secondaryValue: "100 %" },
-          { name: "Total positive", value: "2" },
-          {
-            color: YELLOW,
-            name: "yellow",
-            value: "-2",
-            secondaryValue: "-100 %",
-          },
-          { name: "Total negative", value: "-2" },
-          { name: "Total", value: "0" },
-        ],
-        [
-          { color: BLUE, name: "blue", value: "3", secondaryValue: "100 %" },
-          { name: "Total positive", value: "3" },
-          {
-            color: YELLOW,
-            name: "yellow",
-            value: "-2",
-            secondaryValue: "-100 %",
-          },
-          { name: "Total negative", value: "-2" },
-          { name: "Total", value: "1" },
-        ],
-      ];
-      const headers = [
-        "May 19, 2024",
-        "May 20, 2024",
-        "May 21, 2024",
-        "May 22, 2024",
-        "May 23, 2024",
+      const expectedTooltips = [
+        {
+          header: "May 19, 2024",
+          rows: [
+            `${BLUE} | blue | 2 | 20.00 %`,
+            `${YELLOW} | yellow | 8 | 80.00 %`,
+          ],
+          footer: "Total | 10 | 100 %",
+        },
+        {
+          header: "May 20, 2024",
+          rows: [
+            `${YELLOW} | yellow | 8 | 100 %`,
+            "Total positive | 8",
+            `${BLUE} | blue | -16 | -100 %`,
+            "Total negative | -16",
+          ],
+          footer: "Total | -8",
+        },
+        {
+          header: "May 21, 2024",
+          rows: [
+            `${YELLOW} | yellow | 5 | 100 %`,
+            "Total positive | 5",
+            `${BLUE} | blue | -7 | -100 %`,
+            "Total negative | -7",
+          ],
+          footer: "Total | -2",
+        },
+        {
+          header: "May 22, 2024",
+          rows: [
+            `${BLUE} | blue | 2 | 100 %`,
+            "Total positive | 2",
+            `${YELLOW} | yellow | -2 | -100 %`,
+            "Total negative | -2",
+          ],
+          footer: "Total | 0",
+        },
+        {
+          header: "May 23, 2024",
+          rows: [
+            `${BLUE} | blue | 3 | 100 %`,
+            "Total positive | 3",
+            `${YELLOW} | yellow | -2 | -100 %`,
+            "Total negative | -2",
+          ],
+          footer: "Total | 1",
+        },
       ];
 
-      for (const [index, rows] of expectedRows.entries()) {
-        const tooltip = await hoverAndGetTooltip(
-          chart,
-          BLUE,
-          index,
-          headers[index],
-        );
-        expect(getTooltipRows(tooltip)).toEqual(rows);
-        unhoverChart(chart);
+      for (const [index, expected] of expectedTooltips.entries()) {
+        await hoverBar(chart, BLUE, index);
+        await expectTooltip(expected);
       }
     });
 
@@ -768,36 +729,19 @@ describe("bar, row and combo chart rendering", () => {
         settings: SETTINGS,
       });
 
-      const tooltip = await hoverAndGetTooltip(chart, "#F9D45C", 0);
-      expect(getTooltipRows(tooltip)).toEqual([
-        {
-          color: "#EF8C8C",
-          name: "cat1",
-          value: "2",
-          secondaryValue: "66.67 %",
-        },
-        {
-          color: "#F2A86F",
-          name: "cat3",
-          value: "1",
-          secondaryValue: "33.33 %",
-        },
-        { name: "Total positive", value: "3" },
-        {
-          color: "#98D9D9",
-          name: "cat4",
-          value: "-1",
-          secondaryValue: "-50.00 %",
-        },
-        {
-          color: "#F9D45C",
-          name: "cat2",
-          value: "-1",
-          secondaryValue: "-50.00 %",
-        },
-        { name: "Total negative", value: "-2" },
-        { name: "Total", value: "1" },
-      ]);
+      await hoverBar(chart, "#F9D45C", 0);
+      await expectTooltip({
+        header: "May 21, 2024",
+        rows: [
+          "#EF8C8C | cat1 | 2 | 66.67 %",
+          "#F2A86F | cat3 | 1 | 33.33 %",
+          "Total positive | 3",
+          "#98D9D9 | cat4 | -1 | -50.00 %",
+          "#F9D45C | cat2 | -1 | -50.00 %",
+          "Total negative | -2",
+        ],
+        footer: "Total | 1",
+      });
     });
   });
 
@@ -820,7 +764,7 @@ describe("bar, row and combo chart rendering", () => {
       },
     });
 
-    hoverChartElement(chart, isGoalMarkerHitArea);
+    hoverGoalMarker(chart);
     const tooltip = await screen.findByRole("tooltip");
     expect(within(tooltip).getByText("Goal:")).toBeInTheDocument();
     expect(within(tooltip).getByText("87.5%")).toBeInTheDocument();
@@ -961,21 +905,27 @@ describe("bar, row and combo chart rendering", () => {
       ),
     ).toEqual(["F2021", "V2021", "S2022", "F2022"]);
 
-    const first = await hoverAndGetTooltip(chart, "#98D9D9", 0, "F2021");
-    expect(getTooltipRows(first)).toEqual([
-      { color: "#98D9D9", name: "-3", value: "1" },
-      { color: "#F2A86F", name: "-2", value: "(empty)" },
-      { color: "#F9D45C", name: "-1", value: "(empty)" },
-      { color: "#509EE3", name: "0", value: "(empty)" },
-    ]);
+    await hoverBar(chart, "#98D9D9", 0);
+    await expectTooltip({
+      header: "F2021",
+      rows: [
+        "#98D9D9 | -3 | 1",
+        "#F2A86F | -2 | (empty)",
+        "#F9D45C | -1 | (empty)",
+        "#509EE3 | 0 | (empty)",
+      ],
+    });
 
-    const last = await hoverAndGetTooltip(chart, "#509EE3", 0, "F2022");
-    expect(getTooltipRows(last)).toEqual([
-      { color: "#98D9D9", name: "-3", value: "(empty)" },
-      { color: "#F2A86F", name: "-2", value: "(empty)" },
-      { color: "#F9D45C", name: "-1", value: "(empty)" },
-      { color: "#509EE3", name: "0", value: "4" },
-    ]);
+    await hoverBar(chart, "#509EE3", 0);
+    await expectTooltip({
+      header: "F2022",
+      rows: [
+        "#98D9D9 | -3 | (empty)",
+        "#F2A86F | -2 | (empty)",
+        "#F9D45C | -1 | (empty)",
+        "#509EE3 | 0 | 4",
+      ],
+    });
   });
 
   it("should not show an extra value on bar charts when there is only value on the x axis (metabase#63671)", async () => {
@@ -1033,20 +983,16 @@ describe("bar, row and combo chart rendering", () => {
     });
 
     // a bar other than the first, so a fixed first bar cannot pass
-    const tooltip = await hoverAndGetTooltip(chart, "#88BF4D", 1, "Category B");
-    expect(getTooltipRows(tooltip)).toEqual([
-      { color: "#88BF4D", name: "value", value: "0.02%" },
-    ]);
-    unhoverChart(chart);
-    const firstTooltip = await hoverAndGetTooltip(
-      chart,
-      "#88BF4D",
-      0,
-      "Category A",
-    );
-    expect(getTooltipRows(firstTooltip)).toEqual([
-      { color: "#88BF4D", name: "value", value: "0.01%" },
-    ]);
+    await hoverBar(chart, "#88BF4D", 1);
+    await expectTooltip({
+      header: "Category B",
+      rows: ["#88BF4D | value | 0.02%"],
+    });
+    await hoverBar(chart, "#88BF4D", 0);
+    await expectTooltip({
+      header: "Category A",
+      rows: ["#88BF4D | value | 0.01%"],
+    });
   });
 
   describe("row chart", () => {
@@ -1177,7 +1123,7 @@ describe("bar, row and combo chart rendering", () => {
         },
       });
 
-      hoverChartElement(chart, isGoalMarkerHitArea);
+      hoverGoalMarker(chart);
       const tooltip = await screen.findByRole("tooltip");
       expect(within(tooltip).getByText("Target:")).toBeInTheDocument();
       expect(within(tooltip).getByText("40")).toBeInTheDocument();
