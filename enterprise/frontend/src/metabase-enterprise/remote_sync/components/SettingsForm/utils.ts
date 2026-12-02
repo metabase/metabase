@@ -8,15 +8,25 @@ import type {
   GetLibraryCollectionResponse,
   LibraryCollection,
   RegularCollectionId,
+  TestRemoteSyncConnectionRequest,
   UpdateRemoteSyncSettingsRequest,
 } from "metabase-types/api";
 
 import type { SettingsFormValues } from "../../types";
 
 export function isLibraryCreated(
-  library: GetLibraryCollectionResponse | undefined,
-): library is LibraryCollection {
+  library: GetLibraryCollectionResponse | Collection | undefined,
+): library is LibraryCollection | Collection {
   return library != null && "id" in library;
+}
+
+export function getConnectionRequest(
+  values: SettingsFormValues,
+): TestRemoteSyncConnectionRequest {
+  return {
+    "remote-sync-url": values.url,
+    "remote-sync-token": values.token || undefined,
+  };
 }
 
 export function isSyncableRootCollection(collection: CollectionItem): boolean {
@@ -50,8 +60,7 @@ export function getSettingsRequest(
   library: GetLibraryCollectionResponse | Collection | undefined,
 ): UpdateRemoteSyncSettingsRequest {
   return {
-    "remote-sync-url": values.url,
-    "remote-sync-token": values.token || undefined,
+    ...getConnectionRequest(values),
     "remote-sync-type": values.type,
     "remote-sync-branch": values.branch || null,
     "remote-sync-auto-import": values.autoImport,
@@ -85,8 +94,7 @@ function getLibraryChanges(
   library: GetLibraryCollectionResponse | Collection | undefined,
 ): [RegularCollectionId, boolean][] {
   const isUnsyncedLibrary =
-    library != null &&
-    "id" in library &&
+    isLibraryCreated(library) &&
     typeof library.id === "number" &&
     !library.is_remote_synced;
 

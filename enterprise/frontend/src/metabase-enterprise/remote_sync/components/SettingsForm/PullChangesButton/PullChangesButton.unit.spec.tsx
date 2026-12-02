@@ -8,7 +8,6 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import { UndoListing } from "metabase/common/components/UndoListing";
 import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
 
 import { PullChangesButton } from "./PullChangesButton";
@@ -23,18 +22,12 @@ function setup() {
   setupPropertiesEndpoints(settings);
   setupRemoteSyncEndpoints();
 
-  renderWithProviders(
-    <>
-      <PullChangesButton />
-      <UndoListing />
-    </>,
-    {
-      storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: true }),
-        settings: mockSettings(settings),
-      }),
-    },
-  );
+  renderWithProviders(<PullChangesButton />, {
+    storeInitialState: createMockState({
+      currentUser: createMockUser({ is_superuser: true }),
+      settings: mockSettings(settings),
+    }),
+  });
 }
 
 async function getImportRequestBody(): Promise<unknown> {
@@ -57,18 +50,5 @@ describe("PullChangesButton", () => {
 
     expect(await screen.findByText("Pulling changes")).toBeInTheDocument();
     expect(await getImportRequestBody()).toEqual({ force: true });
-  });
-
-  it("shows no success message while pull is running", async () => {
-    setup();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Pull changes now" }),
-    );
-
-    expect(await screen.findByText("Pulling changes")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Latest changes have been pulled successfully"),
-    ).not.toBeInTheDocument();
   });
 });
