@@ -1,4 +1,4 @@
-import { type AnyExtension, Editor } from "@tiptap/core";
+import { Editor } from "@tiptap/core";
 
 import type { Token } from "../../model";
 import {
@@ -22,7 +22,6 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { createDraftPlaceholders } from "./plugins/placeholders";
 import { findPartStep, getInputs, readDraft, readValues } from "./read";
 import type { ColumnPart, OperatorPart } from "./types";
 
@@ -52,15 +51,11 @@ const toOperatorPart = (operator: FilterOperator): OperatorPart => ({
 
 type SetupOpts = {
   stages: Token<string>[][];
-  extensions?: AnyExtension[];
 };
 
-const setup = ({ stages, extensions = [] }: SetupOpts) => {
+const setup = ({ stages }: SetupOpts) => {
   const editor = new Editor({
-    extensions: [
-      ...createEditorExtensions({ caretClassName: "caret" }),
-      ...extensions,
-    ],
+    extensions: createEditorExtensions({ caretClassName: "caret" }),
     content: tokensToContent(stages),
   });
   return { editor };
@@ -77,12 +72,8 @@ const createWithDraft = (
   return { editor };
 };
 
-const setupPillDraft = (
-  operator: FilterOperator,
-  values: unknown[],
-  extensions: AnyExtension[] = [],
-) => {
-  const { editor } = setup({ stages: [[A]], extensions });
+const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
+  const { editor } = setup({ stages: [[A]] });
   const operatorPart = toOperatorPart(operator);
   insertPillDraft(
     editor,
@@ -470,11 +461,7 @@ describe("draft", () => {
       { name: "the edited column", keys: 2, expected: ["C"] },
       { name: "the edited operator", keys: 1, expected: ["is"] },
     ])("shows the label of $name", ({ keys, expected }) => {
-      const { editor } = setupPillDraft(
-        LIST,
-        ["a"],
-        [createDraftPlaceholders()],
-      );
+      const { editor } = setupPillDraft(LIST, ["a"]);
       Array.from({ length: keys }).forEach(() => press(editor, "ArrowLeft"));
       expect(getPlaceholders(editor)).toEqual(expected);
     });
@@ -486,9 +473,7 @@ describe("draft", () => {
     ])(
       "shows $expected for $operator.operator with $values",
       ({ operator, values, expected }) => {
-        const { editor } = setupPillDraft(operator, values, [
-          createDraftPlaceholders(),
-        ]);
+        const { editor } = setupPillDraft(operator, values);
         expect(getPlaceholders(editor)).toEqual(expected);
       },
     );
