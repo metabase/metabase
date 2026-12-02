@@ -276,3 +276,24 @@
     (catch clojure.lang.ExceptionInfo e
       (or (:error-type (ex-data e))
           (throw e)))))
+
+(defn do-with-writable-connection!
+  "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
+  database): the details of its default connection, and the `:writable-connection` feature beside the features in
+  force. A test of a subject that modifies tables is refused on a database without one. A `with-premium-features`
+  inside `thunk` that leaves the feature out takes the writable connection away again."
+  ([thunk]
+   (do-with-writable-connection! (mt/id) thunk))
+  ([database-id thunk]
+   (mt/with-additional-premium-features #{:writable-connection}
+     (mt/with-temp-vals-in-db :model/Database database-id
+                              {:write_data_details (t2/select-one-fn :details :model/Database :id database-id)}
+       (thunk)))))
+
+(defmacro with-actions-test-data-and-a-writable-connection
+  "[[mt/with-actions-test-data-and-actions-enabled]], with a writable connection on that test data's database, as
+  [[do-with-writable-connection!]] configures one."
+  {:style/indent 0}
+  [& body]
+  `(mt/with-actions-test-data-and-actions-enabled
+     (do-with-writable-connection! (fn [] ~@body))))

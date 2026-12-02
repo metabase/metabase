@@ -11,6 +11,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
+   [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -33,20 +34,29 @@
   [action-id]
   {:action_id action-id :name "My test" :parameters parameters :inputs (inputs) :expectations (expectations)})
 
-(defn- do-with-action!
+(defn- do-with-action-and-no-writable-connection!
   "Call `f` with the id of an action of a model in the collection `collection-id` (nil for the root), on a private
   copy of the Postgres test data with actions enabled, so that a run that wrongly commits leaves the shared test data
   alone. `action-fn`, called on the copy, returns what is merged into the default query action, which can make it
-  another kind of action."
+  another kind of action. The copy has no writable connection, so a test of the action is refused."
+  [collection-id action-fn f]
+  (mt/test-driver :postgres
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)
+                                             :collection_id collection-id}
+                        {:keys [action-id]} (action-fn)]
+        (f action-id)))))
+
+(defn- do-with-action!
+  "[[do-with-action-and-no-writable-connection!]], with a writable connection on the copy, so that a test of the
+  action can run. `action-fn` is optional."
   ([collection-id f]
    (do-with-action! collection-id (constantly {}) f))
   ([collection-id action-fn f]
-   (mt/test-driver :postgres
-     (mt/with-actions-test-data-and-actions-enabled
-       (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                              :collection_id collection-id}
-                         {:keys [action-id]} (action-fn)]
-         (f action-id))))))
+   (do-with-action-and-no-writable-connection!
+    collection-id action-fn
+    (fn [action-id]
+      (data-testing.test-util/do-with-writable-connection! #(f action-id))))))
 
 (deftest premium-feature-test
   (testing "every endpoint refuses an instance without the feature"
@@ -380,12 +390,14 @@
   (testing "On a workspace instance, which refuses to run an action, an action test runs on the same terms as anywhere else"
     (mt/with-premium-features #{:transforms-testing}
       (mt/test-driver :postgres
-        (do-with-action!
+        (do-with-action-and-no-writable-connection!
          nil
          schema-qualified-action
          (fn [action-id]
            (do-in-workspace-mode!
             (fn []
+              (testing "premise: the database has no writable connection, which refuses an action test anywhere else"
+                (is (nil? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
               (testing "premise: the instance is in workspace mode, so running the action itself is refused"
                 (is (ws/workspace-mode?))
                 (is (= "Actions is not supported on a workspace instance."
@@ -451,7 +463,7 @@
   (do-with-saved-test-and-no-permissions!
    (constantly {})
    (fn [{:keys [coll-id test-id]}]
-     (mt/with-premium-features data-testing.test-util/data-analyst-features
+     (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :writable-connection)
        (mt/with-temp [:model/TestSuite {suite-id :id} {}]
          (data-testing.test-util/add-members! suite-id [[:action (t2/select-one-fn :entity_id :model/ActionTest :id test-id)]])
          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
@@ -640,3 +652,57 @@
              (t2/update! :model/Action :id action-id {:archived true})
              (mt/user-http-request :crowberto :delete 204 path)
              (is (not (t2/exists? :model/ActionTest :id test-id))))))))))
+
+;;; ------------------------------------- The test's login is not the action's login -------------------------------------
+;;;
+;;; A data test runs on the database's default connection, and an action runs on its writable connection when one is
+;;; configured. With none configured the action falls back to the default connection, so the login a test runs on is
+;;; one that must be able to write. A test of an action is refused there. A workspace instance runs no action at all,
+;;; so nothing is refused there: see [[action-tests-run-on-a-workspace-instance-test]].
+
+(deftest an-action-test-runs-where-the-action-has-a-writable-connection-test
+  (testing "control: with a writable connection configured, even one with the default connection's own details, a test is saved and its run passes"
+    (mt/with-premium-features #{:transforms-testing}
+      (do-with-action!
+       nil
+       (fn [action-id]
+         (testing "premise: a writable connection is configured, and the feature is on"
+           (is (some? (:write_data_details (t2/select-one :model/Database :id (mt/id)))))
+           (is (premium-features/has-feature? :writable-connection)))
+         (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
+           (try
+             (is (=? {:status "passed"}
+                     (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" test-id "/run"))))
+             (finally
+               (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)
+               (t2/delete! :model/ActionTest :id test-id)))))))))
+
+(deftest an-action-test-is-refused-where-the-action-runs-on-the-default-connection-test
+  (mt/with-premium-features #{:transforms-testing :writable-connection}
+    (do-with-action-and-no-writable-connection!
+     nil
+     (constantly {})
+     (fn [action-id]
+       (testing "premise: no writable connection is configured on the database"
+         (is (nil? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
+       (testing "saving a test is refused, and nothing is saved"
+         (is (=? {:error-code "action-test.shared-write-login"}
+                 (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
+         (is (not (t2/exists? :model/ActionTest :action_id action-id))))
+       (testing "a run of a test saved earlier is refused, and no run is recorded"
+         (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+           (is (=? {:error-code "action-test.shared-write-login"}
+                   (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
+           (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id)))))))))
+
+(deftest an-action-test-is-refused-where-the-writable-connection-feature-is-missing-test
+  (testing "a writable connection that is saved on the database, on an instance without the feature, is not one the action uses"
+    (do-with-action!
+     nil
+     (fn [action-id]
+       (mt/with-premium-features #{:transforms-testing}
+         (testing "premise: a writable connection is saved on the database"
+           (is (some? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
+         (is (=? {:error-code "action-test.shared-write-login"}
+                 (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
+         (is (not (t2/exists? :model/ActionTest :action_id action-id))))))))

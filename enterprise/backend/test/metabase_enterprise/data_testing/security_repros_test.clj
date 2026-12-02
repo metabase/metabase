@@ -373,11 +373,14 @@
                    (t2/delete! :model/CardTest :id test-id)))))))))))
 
 (deftest impersonated-user-cannot-save-or-run-an-action-test-test
-  (mt/with-premium-features #{:advanced-permissions :transforms-testing}
+  (mt/with-premium-features #{:advanced-permissions :transforms-testing :writable-connection}
     (do-with-unreachable-postgres
      (fn [db-id]
+       ;; Actions are on, and the action has a writable connection: a test of an action is refused without one.
        (t2/update! :model/Database :id db-id
-                   {:settings (assoc (t2/select-one-fn :settings :model/Database :id db-id) :database-enable-actions true)})
+                   {:settings           (assoc (t2/select-one-fn :settings :model/Database :id db-id)
+                                               :database-enable-actions true)
+                    :write_data_details (t2/select-one-fn :details :model/Database :id db-id)})
        (mt/with-db (t2/select-one :model/Database :id db-id)
          (mt/with-temp [:model/Card      {model-id :id} {:type          :model
                                                          :dataset_query (lib/native-query

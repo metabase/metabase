@@ -42,7 +42,7 @@
 
 (deftest query-action-runs-on-the-inputs-test
   (mt/test-drivers (drivers)
-    (mt/with-actions-test-data-and-actions-enabled
+    (data-testing.test-util/with-actions-test-data-and-a-writable-connection
       (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                         {:keys [action-id]} {}]
         (testing "the action's SQL, with the test's parameter values, changes the input's rows"
@@ -57,7 +57,7 @@
 
 (deftest parameters-are-filled-as-a-run-of-the-action-fills-them-test
   (mt/test-drivers (drivers)
-    (mt/with-actions-test-data-and-actions-enabled
+    (data-testing.test-util/with-actions-test-data-and-a-writable-connection
       (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                         {:keys [action-id]} slugged-parameters]
         (testing "a value keyed by slug reaches the parameter, and the hidden parameter takes its default"
@@ -72,7 +72,7 @@
 
 (deftest only-query-actions-on-databases-with-actions-enabled-are-tested-test
   (mt/test-drivers (drivers)
-    (mt/with-actions-test-data-and-actions-enabled
+    (data-testing.test-util/with-actions-test-data-and-a-writable-connection
       (mt/with-actions [_                     {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                         {query-action :action-id}    {}
                         {implicit-action :action-id} {:type :implicit :kind "row/update"}]
@@ -100,7 +100,7 @@
 ;; the action API tests run on Postgres only.
 (deftest action-sql-with-a-comment-form-the-database-reads-another-way-is-refused-test
   (mt/test-drivers (drivers)
-    (mt/with-actions-test-data-and-actions-enabled
+    (data-testing.test-util/with-actions-test-data-and-a-writable-connection
       (let [refused #(run-refusal-of-sql! (data-testing.test-util/renames-category-sql "categories" %1 %2) :form)]
         (testing "control: an action whose lines end with a carriage return and a line feed runs"
           (is (nil? (refused "\r\n" ""))))
@@ -118,7 +118,7 @@
 
 (deftest action-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/test-drivers (drivers)
-    (mt/with-actions-test-data-and-actions-enabled
+    (data-testing.test-util/with-actions-test-data-and-a-writable-connection
       (testing "control: an action whose SQL is an UPDATE runs"
         (is (nil? (run-refusal-of-sql! (data-testing.test-util/renames-category-sql "categories" "\n" "")))))
       (testing "an action whose SQL is a CALL is refused for the statement, though the test has an input it does not read"
@@ -176,7 +176,7 @@
              (sql-tools/field-references :postgres sql))
           sql)))
   (mt/test-drivers (drivers)
-    (mt/with-actions-test-data-and-actions-enabled
+    (data-testing.test-util/with-actions-test-data-and-a-writable-connection
       (mt/with-actions [{model-id :id}      {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                         {:keys [action-id]} {}]
         (let [action     (data-testing.db/action action-id)

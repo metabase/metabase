@@ -51,10 +51,13 @@
   runs, `subject-plan` returns the write `sql` with `params`, on the Database with `database-id`, for any subject."
   [database-id sql params f]
   (let [asked (atom [])]
-    (with-redefs [data-testing.subject/subject-plan (fn [_subject-type _subject definition]
-                                                      (swap! asked conj (:parameters definition))
-                                                      (write-plan database-id sql params))]
-      (f #(deref asked)))))
+    (data-testing.test-util/do-with-writable-connection!
+     database-id
+     (fn []
+       (with-redefs [data-testing.subject/subject-plan (fn [_subject-type _subject definition]
+                                                         (swap! asked conj (:parameters definition))
+                                                         (write-plan database-id sql params))]
+         (f #(deref asked)))))))
 
 (defn- people-card
   "The columns of a card whose query reads the people table. A write plan takes the place of its query."

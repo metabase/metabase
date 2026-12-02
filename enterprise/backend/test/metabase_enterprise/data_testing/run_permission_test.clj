@@ -289,7 +289,7 @@
 (deftest an-action-test-run-needs-unrestricted-view-of-the-whole-database-and-no-sandbox-test
   (mt/test-driver :postgres
     (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :sandboxes)
-      (mt/with-actions-test-data-and-actions-enabled
+      (data-testing.test-util/with-actions-test-data-and-a-writable-connection
         (mt/with-non-admin-groups-no-root-collection-perms
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (testing "an admin runs the test"
@@ -523,7 +523,7 @@
 (deftest only-a-user-who-may-edit-the-action-changes-the-subject-of-an-action-test-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
-      (mt/with-actions-test-data-and-actions-enabled
+      (data-testing.test-util/with-actions-test-data-and-a-writable-connection
         (mt/with-non-admin-groups-no-root-collection-perms
           (perms.tu/with-no-data-perms-for-all-users!
             (mt/with-temp [:model/Collection {coll-id :id} {}]
@@ -549,27 +549,29 @@
                                   {on-a :action-id} (renames-category)]
                   ;; Database B is a second Database with the tables of A.
                   (mt/with-temp-copy-of-db
-                    (mt/with-actions [_                 {:type          :model
-                                                         :dataset_query (data-testing.test-util/table-query :categories)
-                                                         :collection_id coll-id}
-                                      {on-b :action-id} (renames-category)]
-                      (mt/with-model-cleanup [:model/ActionTest]
-                        (mt/with-db-perms-for-group! (perms-group/all-users) db-a native
-                          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) native
-                            (testing "premise: the user, who writes the actions' collection, may run native queries on A and on B"
-                              (is (= 202 (native-query-status :rasta db-a)))
-                              (is (= 202 (native-query-status :rasta (mt/id)))))
-                            (testing "the user may not rename a test: only a user who may edit the action saves a test of it"
-                              (mt/user-http-request :rasta :put 403 (str "ee/action-test/" (create! on-a))
-                                                    {:name "The user's name"}))
-                            ;; The user has native queries on both Databases, so no refusal below comes from the rule
-                            ;; for a change of subject to another Database: the user may edit no action test.
-                            (check-change-of-subject
-                             :rasta
-                             {:entity            "action-test"
-                              :model             :model/ActionTest
-                              :path              "ee/action-test/"
-                              :subject-key       :action_id
-                              :create!           create!
-                              :skip-input-edits? true}
-                             on-a on-b)))))))))))))))
+                    (data-testing.test-util/do-with-writable-connection!
+                     (fn []
+                       (mt/with-actions [_                 {:type          :model
+                                                            :dataset_query (data-testing.test-util/table-query :categories)
+                                                            :collection_id coll-id}
+                                         {on-b :action-id} (renames-category)]
+                         (mt/with-model-cleanup [:model/ActionTest]
+                           (mt/with-db-perms-for-group! (perms-group/all-users) db-a native
+                             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) native
+                               (testing "premise: the user, who writes the actions' collection, may run native queries on A and on B"
+                                 (is (= 202 (native-query-status :rasta db-a)))
+                                 (is (= 202 (native-query-status :rasta (mt/id)))))
+                               (testing "the user may not rename a test: only a user who may edit the action saves a test of it"
+                                 (mt/user-http-request :rasta :put 403 (str "ee/action-test/" (create! on-a))
+                                                       {:name "The user's name"}))
+                               ;; The user has native queries on both Databases, so no refusal below comes from the rule
+                               ;; for a change of subject to another Database: the user may edit no action test.
+                               (check-change-of-subject
+                                :rasta
+                                {:entity            "action-test"
+                                 :model             :model/ActionTest
+                                 :path              "ee/action-test/"
+                                 :subject-key       :action_id
+                                 :create!           create!
+                                 :skip-input-edits? true}
+                                on-a on-b)))))))))))))))))

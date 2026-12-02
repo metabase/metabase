@@ -46,6 +46,7 @@
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -59,7 +60,8 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -370,6 +372,20 @@
                 {})))
       plan)))
 
+(mu/defn- check-own-write-connection
+  "Refuse a test of a subject that modifies tables unless `database` has a writable connection.
+
+  A data test runs on the database's default connection. What modifies tables for real runs on the writable
+  connection, and falls back to the default one when none is configured: the login the test runs on is then one that
+  can write to the real tables. A workspace instance is not refused: it modifies no table outside a data test."
+  [database :- ::lib.schema.metadata/database]
+  (when-not (or (workspaces/workspace-mode?)
+                (seq (driver.conn/details-for-exact-type database :write-data)))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/shared-write-login
+            (tru "A test of a query that modifies tables needs a writable connection on the database. Without one, the query writes through the connection that its tests run on.")
+            {}))))
+
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
@@ -378,7 +394,7 @@
 
   Throws the run's typed refusals — an archived subject, parameter values that the subject does not take, a `now` on
   SQL written by hand, a current user whose connection to the database is impersonated, an untestable subject or
-  driver, SQL that holds a comment form the database reads differently, SQL that will not parse, SQL that holds a
+  driver, a subject that modifies tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL that will not parse, SQL that holds a
   statement the parser keeps as text, SQL that names one table under two catalogs, a table reference that cannot be
   replaced in the SQL's text, a test the validator rejects — so a caller that only wants the answer to \"could this
   run?\" gets it by asking for the plan and discarding it. Throws a 403 when no current user is bound."
@@ -391,6 +407,7 @@
         (subject-plan subject-type subject definition)
         _              (check-user (:id database))
         writes?        (boolean writes?)
+        _              (when writes? (check-own-write-connection database))
         driver         (keyword (:engine database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))

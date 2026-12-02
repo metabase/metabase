@@ -51,6 +51,7 @@
    ::expectation-failed         422  ; An expectation's own query failed to execute.
    ::unsupported-action         422  ; Not a query action (an implicit action, say).
    ::actions-disabled           422  ; The action's database does not support actions, or has them turned off.
+   ::shared-write-login         422  ; The subject modifies tables, and its database has no writable connection.
 
    ;; 501 — not built yet
    ::unsupported-format         501  ; The expectation is of a type the schema knows and no `build` method handles.

@@ -4351,7 +4351,8 @@
            task
            transforms.base
            transforms.schema
-           util}
+           util
+           workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun

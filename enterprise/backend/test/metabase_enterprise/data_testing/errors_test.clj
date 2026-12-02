@@ -60,6 +60,7 @@
    ::errors/expectation-failed         422
    ::errors/unsupported-action         422
    ::errors/actions-disabled           422
+   ::errors/shared-write-login         422
    ::errors/unsupported-format         501
    ::errors/now-on-native-sql          501})
 
@@ -109,7 +110,8 @@
              ::errors/setup-failed
              ::errors/expectation-failed
              ::errors/unsupported-action
-             ::errors/actions-disabled}
+             ::errors/actions-disabled
+             ::errors/shared-write-login}
            (types-with-status 422))))
   (testing "what is not built yet is 501"
     (is (= #{::errors/unsupported-format ::errors/now-on-native-sql}
@@ -151,6 +153,7 @@
    ::errors/invalid-parameters         "transform-test.invalid-parameters"
    ::errors/unsupported-action         "transform-test.unsupported-action"
    ::errors/actions-disabled           "transform-test.actions-disabled"
+   ::errors/shared-write-login         "transform-test.shared-write-login"
    ::errors/impersonated-user          "transform-test.impersonated-user"
    ::errors/archived-subject           "transform-test.archived-subject"
    ::errors/unsupported-transform      "transform-test.unsupported-transform"

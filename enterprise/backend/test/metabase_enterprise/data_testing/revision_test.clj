@@ -592,7 +592,7 @@
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
-        (mt/with-actions-test-data-and-actions-enabled
+        (data-testing.test-util/with-actions-test-data-and-a-writable-connection
           (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                             {:keys [action-id]} {}]
             ;; A revert that changes the parameter values is checked as an edit is, so the test is one that could run.
