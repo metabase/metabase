@@ -70,7 +70,7 @@ function getCollectionChanges(
         (values.collections[collection.id] ?? false) !==
         Boolean(collection.is_remote_synced),
     )
-    .map((collection) => [
+    .map((collection): [RegularCollectionId, boolean] => [
       collection.id,
       values.collections[collection.id] ?? false,
     ]);
