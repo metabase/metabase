@@ -54,8 +54,8 @@
   "For each audited model whose spec has neither `:topics` nor `:parent`, the prefix of the
    `:event/<prefix>-create|update|delete` events it publishes. The audit log stores such a write
    under the name of its event. Hardcoded because the event name is not derivable from the model
-   name. [[audit-spec-topics]] throws when an entry is missing, unused, or names an event that
-   is not in the code."
+   name. [[default-spec-topics]] throws when an entry is missing or names an event that is not
+   in the code. [[audit-log-topics]] throws when an entry is unused."
   {:model/CardTest         "card-test"
    :model/CustomVizPlugin  "custom-viz-plugin"
    :model/Database         "database"
@@ -231,13 +231,7 @@
         ns-form (first (filter #(and (seq? %) (= 'ns (first %))) forms))]
     {:path    path
      :forms   forms
-     :aliases (into {} (for [clause (rest ns-form)
-                             :when  (and (seq? clause) (= :require (first clause)))
-                             spec   (rest clause)
-                             :when  (vector? spec)
-                             [k v]  (partition 2 (rest spec))
-                             :when  (#{:as :as-alias} k)]
-                         [v (first spec)]))}))
+     :aliases (some-> ns-form edamame/parse-ns-form :aliases)}))
 
 (defn- resolve-ns
   "The namespace of the qualified symbol `sym` in `file`. A qualifier that is not an alias is
@@ -301,6 +295,12 @@
                    (throw (ex-info (str "No defn of topic fn " sym " in " path) {:fn sym})))]
     (tail-topics (last defn))))
 
+(defn- default-topics?
+  "True when the audit spec `spec` records writes under the names of the model's own events: it
+   has neither `:topics` nor `:parent`. `contains?`, because `:topics {}` records nothing."
+  [spec]
+  (not (or (:parent spec) (contains? spec :topics))))
+
 (defn- default-spec-topics
   "The topics of `model`, whose spec has no `:topics`: the names of the events with its prefix
    in [[default-topic-prefixes]], each checked against `events`, the event names in the code."
@@ -323,15 +323,15 @@
   [source-dirs events {:keys [model spec file]}]
   (concat
    (cond
+     (default-topics? spec)    (default-spec-topics events model)
      (:parent spec)            nil
-     (contains? spec :topics)  (for [v     (vals (:topics spec))
+     :else                     (for [v     (vals (:topics spec))
                                      topic (cond
                                              (keyword? v) [v]
                                              (symbol? v)  (fn-topics source-dirs file v)
                                              :else (throw (ex-info (str "Unsupported :topics value in spec of " model)
                                                                    {:model model :value v})))]
-                                 (name topic))
-     :else                     (default-spec-topics events model))
+                                 (name topic)))
    (map (comp name :topic) (:moments spec))))
 
 (defn- check-prefixed-events!
@@ -357,14 +357,17 @@
   (let [files  (for [dir  source-dirs
                      path (fs/glob dir "**.{clj,cljc}")
                      :let [text (slurp (str path))]
-                     :when (or (str/includes? text ":event/") (str/includes? text "spec :model/"))]
+                     ;; For speed: only a file that names an event, or a namespace of the audit
+                     ;; spec, can hold an event or a spec.
+                     :when (or (str/includes? text ":event/")
+                               (some #(str/includes? text (str %)) audit-spec-namespaces))]
                  (parse-file path))
         events (set (for [file files, form (all-forms file)
                           :when (and (keyword? form) (= "event" (namespace form)))]
                       (name form)))
         specs  (audit-specs files)
         used   (set (for [{:keys [model spec]} specs
-                          :when (not (or (contains? spec :topics) (:parent spec)))]
+                          :when (default-topics? spec)]
                       model))
         stale  (remove used (keys default-topic-prefixes))
         topics (concat (derived-event-topics audit-log-events)
