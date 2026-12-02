@@ -65,10 +65,7 @@
 (defn- check-resource-path!
   "Throws unless `path` is a relative path that stays inside its entity's directory."
   [path]
-  (when-not (and (string? path)
-                 (not (str/starts-with? path "/"))
-                 (not (str/includes? path "\\"))
-                 (not-any? #{"" "." ".."} (str/split path #"/" -1)))
+  (when-not (serialization/resource-path? path)
     (throw (ex-info (format "Invalid resource file path: %s" path) {:path path}))))
 
 (defn read-resources
@@ -169,7 +166,7 @@
                 (try
                   (read-resources (ingest-file file)
                                   (fn [path]
-                                    (let [resource (io/file (.getParentFile ^File file) ^String path)]
+                                    (let [resource (apply io/file (.getParentFile ^File file) (serialization/resource-path-segments path))]
                                       (when (.isFile resource)
                                         (slurp resource)))))
                   (catch Exception e

@@ -83,6 +83,8 @@
  [serialization.storage
   batch-storage-paths
   collection-namespace-folder
+  resource-path-segments
+  resource-path?
   resource-paths
   storable
   storage-default-collection-path
