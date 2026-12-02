@@ -34,7 +34,3 @@ function getIsRemoteSyncConfigured(state: State): boolean {
 export function getIsRemoteSyncVisible(state: State): boolean {
   return getIsRemoteSyncConfigured(state) && !getIsRemoteSyncReadOnly(state);
 }
-
-export function getIsWorktreesVisible(state: State): boolean {
-  return getIsRemoteSyncConfigured(state) && !getIsRemoteSyncReadOnly(state);
-}

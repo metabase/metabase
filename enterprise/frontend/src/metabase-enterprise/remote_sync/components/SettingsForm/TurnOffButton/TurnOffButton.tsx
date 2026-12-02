@@ -6,14 +6,20 @@ import { useUpdateRemoteSyncSettingsMutation } from "metabase-enterprise/api";
 
 import { trackRemoteSyncDeactivated } from "../../../analytics";
 
-export function TurnOffButton() {
+type TurnOffButtonProps = {
+  hasNonDefaultWorktrees: boolean;
+};
+
+export function TurnOffButton({ hasNonDefaultWorktrees }: TurnOffButtonProps) {
   const [updateSettings, { isLoading }] = useUpdateRemoteSyncSettingsMutation();
   const { show: showConfirmation, modalContent } = useConfirmation();
 
   const handleClick = () =>
     showConfirmation({
       title: t`Turn off git integration?`,
-      message: t`Content stays on this instance, but it won't sync with the repository any more. Worktrees are deleted with their changes.`,
+      message: hasNonDefaultWorktrees
+        ? t`Content stays on this instance, but it won't sync with the repository any more. Worktrees are deleted with their changes.`
+        : t`Content stays on this instance, but it won't sync with the repository any more.`,
       confirmButtonText: t`Turn off`,
       onConfirm: async () => {
         await updateSettings({ "remote-sync-url": null }).unwrap();

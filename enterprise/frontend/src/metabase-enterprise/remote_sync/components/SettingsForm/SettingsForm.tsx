@@ -86,6 +86,7 @@ type SettingsFormProps = {
 
 export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const isEnabled = useSetting("remote-sync-enabled");
   const savedType = useSetting("remote-sync-type");
   const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
   const { data: library, isLoading: isLoadingLibrary } =
@@ -121,7 +122,7 @@ export function SettingsForm(props: SettingsFormProps) {
       }
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
-      hasNonDefaultWorktrees={worktrees.length > 0}
+      hasNonDefaultWorktrees={isEnabled === true && worktrees.length > 0}
     />
   );
 }
@@ -294,7 +295,7 @@ function PageFormBody({
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
             />
-            <ActionsSection />
+            <ActionsSection hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
           </Stack>
         </CollapsibleSettingsSection>
         <FormFooter />
@@ -395,7 +396,11 @@ function CollectionsSection({
   );
 }
 
-function ActionsSection() {
+type ActionsSectionProps = {
+  hasNonDefaultWorktrees: boolean;
+};
+
+function ActionsSection({ hasNonDefaultWorktrees }: ActionsSectionProps) {
   const isEnabled = useSetting("remote-sync-enabled");
   const isReadOnly = useSelector(getIsRemoteSyncReadOnly);
 
@@ -419,7 +424,9 @@ function ActionsSection() {
       <ActionRow
         title={t`Turn off git integration`}
         description={t`Content stays on this instance, but it won't sync with the repository any more.`}
-        action={<TurnOffButton />}
+        action={
+          <TurnOffButton hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
+        }
       />
     </>
   );

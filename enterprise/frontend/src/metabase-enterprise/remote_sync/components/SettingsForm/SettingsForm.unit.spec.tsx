@@ -341,10 +341,17 @@ describe("SettingsForm", () => {
     });
   });
 
+  it("allows publishing from git while git integration is off, whatever worktrees exist", async () => {
+    setup({ worktrees: [createMockRemoteSyncWorktree()] });
+
+    expect(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    ).toBeEnabled();
+  });
+
   it("blocks publishing from git while worktrees exist", async () => {
     setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       worktrees: [createMockRemoteSyncWorktree()],
     });
 
