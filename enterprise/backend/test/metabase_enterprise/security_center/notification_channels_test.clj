@@ -23,12 +23,12 @@
 (defn- probe!
   "Runs [[notification-channels/refresh]] on `previous` with the channels faked by `opts`. A function as `:smtp` or
   `:conversation` is called; a Throwable is thrown."
-  [previous & {:keys [email? recipients smtp slack-channel slack-valid? cached-id conversation]
+  [previous & {:keys [email? recipients smtp slack-channel slack-valid? cached conversation]
                :or   {email?       true
                       recipients   #{"admin@example.com"}
                       smtp         nil
                       slack-valid? true
-                      cached-id    "C123"
+                      cached       {:id "C123", :type "channel"}
                       conversation {:id "C123"}}}]
   (let [outcome (fn [x] (if (instance? Throwable x) (throw x) x))]
     (mt/with-dynamic-fn-redefs [channel.settings/email-configured?                   (constantly email?)
@@ -37,7 +37,7 @@
                                 settings/security-center-slack-channel               (constantly slack-channel)
                                 channel.settings/slack-configured?                   (constantly true)
                                 slack/auth-test                                      (constantly {:ok true})
-                                channel.settings/find-cached-slack-channel-or-username (constantly (some->> cached-id (hash-map :id)))
+                                channel.settings/find-cached-slack-channel-or-username (constantly cached)
                                 slack/conversation-info                              (fn [_] (outcome conversation))]
       (mt/with-temporary-setting-values [slack-token-valid? slack-valid?]
         (notification-channels/refresh previous)))))
@@ -70,7 +70,9 @@
       "not-connected"     {:conversation (slack-error "token_revoked" :slack/invalid-token)}
       "missing-scope"     {:conversation (slack-error "missing_scope" :slack/unknown)}
       "error"             {:conversation (ex-info "Read timed out" {})}
-      "channel-missing"   {:cached-id nil}))
+      "not-cached"        {:cached nil}
+      "ok"                {:cached       {:id "U123", :type "user"}
+                           :conversation (slack-error "channel_not_found" :slack/channel-not-found)}))
   (testing "the stored value survives the JSON round trip"
     (let [stored (probe! nil :slack-channel "#security" :smtp (MessagingException. "timeout"))]
       (is (mr/validate ::notification-channels/stored stored))
@@ -121,6 +123,9 @@
     (is (= [:fail] (item-statuses {:channels [{:channel "email", :result "ok"}]} :email? false))))
   (testing "not checked yet"
     (is (= [:unknown] (item-statuses nil))))
+  (testing "a Slack target missing from the cache never fails, however long it lasts"
+    (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#private", :result "not-cached"}]}
+                                     :email? false :slack-channel "#private"))))
   (testing "missing-scope never fails"
     (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#security", :result "missing-scope"}]}
                                      :email? false :slack-channel "#security"))))

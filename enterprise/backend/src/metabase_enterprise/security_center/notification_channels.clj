@@ -10,7 +10,6 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
    [metabase.security-center.schema :as security-center.schema]
-   [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru trun]]
    [metabase.util.log :as log]
@@ -27,15 +26,19 @@
 
 (def ^:private transient-results
   "Results that may go away by themselves: they fail the check once they have lasted [[transient-failure-threshold]]."
-  #{"unreachable" "channel-missing" "error"})
+  #{"unreachable" "error"})
+
+(def ^:private unknown-results
+  "Results that say the probe can't tell: they never fail the check. A real send that fails still does."
+  #{"missing-scope" "not-cached"})
 
 (def ^:private transient-failure-threshold
   ;; with the job every 6 hours, the third failure in a row
   (t/hours 12))
 
 (mr/def ::result
-  "What the refresh found for one channel. `\"missing-scope\"` never fails the check."
-  (into [:enum "ok" "missing-scope"] (concat (sort permanent-results) (sort transient-results))))
+  "What the refresh found for one channel."
+  (into [:enum "ok"] (concat (sort permanent-results) (sort transient-results) (sort unknown-results))))
 
 (mr/def ::channel-result
   "The result for one channel. A transient result has `failing_since`, the start of its run of transient failures."
@@ -71,7 +74,7 @@
   ;; as for sending: without a valid token the Slack handler is dropped
   []
   (and (channel.settings/slack-configured?)
-       (setting/get-value-of-type :boolean :slack-token-valid?)))
+       (channel.settings/slack-token-valid?)))
 
 (defn- check-slack
   [channel-name]
@@ -79,13 +82,15 @@
     "not-connected"
     (try
       (slack/auth-test)
-      ;; the cache leaves out archived channels, and holds the ID that `conversations.info` needs
-      (if-let [channel-id (:id (channel.settings/find-cached-slack-channel-or-username channel-name))]
-        (if (:is_archived (slack/conversation-info channel-id))
-          "channel-archived"
-          "ok")
-        ;; transient: the cache may not have caught up with a new channel yet
-        "channel-missing")
+      ;; the cache holds the ID that `conversations.info` needs. It leaves out archived channels, private channels
+      ;; without the `groups:read` scope and channels created since its last refresh, all of which a send may reach
+      (let [{:keys [id type]} (channel.settings/find-cached-slack-channel-or-username channel-name)]
+        (cond
+          (nil? id)                                   "not-cached"
+          ;; a direct message: `conversations.info` takes channels only
+          (= type "user")                             "ok"
+          (:is_archived (slack/conversation-info id)) "channel-archived"
+          :else                                       "ok"))
       (catch Throwable e
         (let [{:keys [error-type error-code]} (ex-data e)]
           (cond
@@ -170,8 +175,8 @@
     ["slack" "not-connected"]     (tru "Slack isn''t connected, or its token is no longer valid")
     ["slack" "channel-not-found"] (tru "Slack can''t find the channel {0}" target)
     ["slack" "channel-archived"]  (tru "The Slack channel {0} is archived" target)
-    ["slack" "channel-missing"]   (tru "Couldn''t find the Slack channel {0}. It may have been renamed, archived or deleted." target)
     ["slack" "missing-scope"]     (tru "The Slack app lacks a permission needed to check the channel {0}" target)
+    ["slack" "not-cached"]        (tru "Couldn''t check {0}: it isn''t in the list of Slack channels Metabase can see. If it''s a private channel, make sure the Metabase bot is in it." target)
     (tru "Couldn''t check {0}. Check the server logs for the underlying error." channel)))
 
 (defn- status
