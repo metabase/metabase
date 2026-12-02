@@ -357,7 +357,7 @@
                      :model/Collection          {closed-id :id}       {}
                      :model/Card                {sql-id :id}          {:collection_id           closed-id
                                                                        :dataset_query
-                                                                       (mt/native-query {:query "SELECT 1"})
+                                                                       (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                                        :metabot_conversation_id conversation-id}
                      :model/Card                {card-id :id}         {:collection_id open-id
                                                                        :dataset_query
@@ -382,7 +382,7 @@
   (testing "a question holding SQL that Metabot saved doesn't run with filter values"
     (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}
                    :model/Card                {card-id :id}         {:dataset_query
-                                                                     (mt/native-query {:query "SELECT 1"})
+                                                                     (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                                      :metabot_conversation_id conversation-id}
                    :model/Dashboard           {dashboard-id :id}    {}
                    :model/DashboardCard       {dashcard-id :id}     {:dashboard_id dashboard-id, :card_id card-id}]
