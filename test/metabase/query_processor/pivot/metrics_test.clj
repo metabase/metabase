@@ -30,32 +30,28 @@
                          {:path path, :engine engine, :outcome outcome})))
 
 (deftest with-pivot-timing-success-test
-  (testing "success records :outcome \"success\" with the labels set inside the body"
+  (testing "success records :outcome \"success\""
     (mt/with-prometheus-system! [_ system]
       (is (= :ok
-             (pivot.metrics/with-pivot-timing
-               (pivot.metrics/set-pivot-labels! "native-pivot-query" "postgres")
+             (pivot.metrics/with-pivot-timing ["native-pivot-query" "postgres"]
                (Thread/sleep 5)
                :ok)))
-      (is (prometheus-test/approx= 1 (finished-count system "native-pivot-query" "postgres" :success)))
+      (is (prometheus-test/approx= 1 (finished-count system "native-pivot-query" "postgres" "success")))
       (is (pos? (duration-sum system "native-pivot-query" "postgres" "success"))))))
 
 (deftest with-pivot-timing-error-test
   (testing "exception rethrown and recorded as :outcome \"error\""
     (mt/with-prometheus-system! [_ system]
       (is (thrown-with-msg? Exception #"boom"
-                            (pivot.metrics/with-pivot-timing
-                              (pivot.metrics/set-pivot-labels! "native-pivot-query" "postgres")
+                            (pivot.metrics/with-pivot-timing ["native-pivot-query" "postgres"]
                               (throw (ex-info "boom" {})))))
       (is (prometheus-test/approx= 1 (finished-count system "native-pivot-query" "postgres" "error")))
       (is (prometheus-test/approx= 0 (finished-count system "native-pivot-query" "postgres" "success"))))))
 
-(deftest with-pivot-timing-pre-dispatch-failure-test
-  (testing "exception before set-pivot-labels! records under path = engine = \"unknown\""
+(deftest record-pre-dispatch-failure-test
+  (testing "`record-pre-dispatch-failure!` records an error under path = engine = \"unknown\""
     (mt/with-prometheus-system! [_ system]
-      (is (thrown? Exception
-                   (pivot.metrics/with-pivot-timing
-                     (throw (ex-info "early boom" {})))))
+      (pivot.metrics/record-pre-dispatch-failure!)
       (is (prometheus-test/approx= 1 (finished-count system "unknown" "unknown" "error"))))))
 
 (deftest with-pivot-timing-timeout-test
@@ -64,8 +60,7 @@
                       :metabase.metabot.query-execution/timed-out]]
       (testing (str "sentinel " sentinel)
         (mt/with-prometheus-system! [_ system]
-          (pivot.metrics/with-pivot-timing
-            (pivot.metrics/set-pivot-labels! "multi-query" "h2")
+          (pivot.metrics/with-pivot-timing ["multi-query" "h2"]
             (a/>!! qp.pipeline/*canceled-chan* sentinel)
             nil)
           (is (prometheus-test/approx= 1 (finished-count system "multi-query" "h2" "timeout")))
@@ -74,8 +69,7 @@
 (deftest with-pivot-timing-canceled-test
   (testing "a value on the canceled chan not known to be timeout records :outcome \"canceled\""
     (mt/with-prometheus-system! [_ system]
-      (pivot.metrics/with-pivot-timing
-        (pivot.metrics/set-pivot-labels! "multi-query" "h2")
+      (pivot.metrics/with-pivot-timing ["multi-query" "h2"]
         (a/>!! qp.pipeline/*canceled-chan* :metabase.query-processor.pipeline/cancel)
         nil)
       (is (prometheus-test/approx= 1 (finished-count system "multi-query" "h2" "canceled")))

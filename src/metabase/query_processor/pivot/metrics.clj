@@ -44,25 +44,17 @@
   [_ _]
   (if (qp.settings/use-native-pivot-tables) 1 0))
 
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic *pivot-labels*
-  "A `volatile!` holding `{:path <str> :engine <str>}` for the pivot currently running under
-  [[with-pivot-timing]]. Nil when we are not running a pivot query.
-
-  Use [[set-pivot-labels!]] to fill it in once the pivot's primary flow and database engine are known.
-  Failures before that point are recorded with path = engine = \"unknown\"."
-  nil)
-
-(defn set-pivot-labels!
-  "Record the path and engine for the currently-timed pivot query. Both args can be keywords or strings."
-  [path engine]
-  (some-> *pivot-labels* (vreset! {:path (name path), :engine (name engine)})))
-
 (defn- record-outcome!
   [{:keys [path engine]} outcome duration-ms]
   (let [labels {:path path, :engine engine, :outcome outcome}]
     (analytics/inc! :metabase-query-processor-pivot/queries-finished labels)
     (analytics/observe! :metabase-query-processor-pivot/query-duration-ms labels duration-ms)))
+
+(defn record-pre-dispatch-failure!
+  "Record a pivot query that threw before its path and engine could be determined.
+  Labeled with path = engine = \"unknown\"."
+  []
+  (record-outcome! {:path "unknown", :engine "unknown"} "error" 0))
 
 (defn- classify-outcome
   "Decide the `:outcome` label for a pivot run that didn't throw out of [[do-with-pivot-timing]].
@@ -84,32 +76,31 @@
     "canceled"))
 
 (defn do-with-pivot-timing
-  "Implementation of [[with-pivot-timing]]: run `thunk`, record an outcome + duration labelled by whatever
-  [[set-pivot-labels!]] was called with (or \"unknown\" if never called), re-raising any exception.
+  "Implementation of [[with-pivot-timing]]: run `thunk`, record an outcome + duration labelled by `path`
+  and `engine`, re-raising any exception. `path` and `engine` can be keywords or strings.
 
   Binds `qp.pipeline/*canceled-chan*` to its own promise channel when nothing is bound and `poll!`s after
   the thunk returns to determine the run's outcome. Assumes [[qp.pipeline/*canceled-chan*]] is always bound
   to an idempotent channel like a promise channel."
-  [thunk]
-  (let [labels (volatile! {:path "unknown", :engine "unknown"})
+  [path engine thunk]
+  (let [labels {:path (name path), :engine (name engine)}
         chan   (or qp.pipeline/*canceled-chan* (a/promise-chan))
         start  (u/start-timer)]
-    (binding [qp.pipeline/*canceled-chan* chan
-              *pivot-labels*              labels]
+    (binding [qp.pipeline/*canceled-chan* chan]
       (try
         (let [result  (thunk)
               outcome (classify-outcome (a/poll! chan) result)]
-          (record-outcome! @labels outcome (long (u/since-ms start)))
+          (record-outcome! labels outcome (long (u/since-ms start)))
           result)
         (catch Throwable t
-          (record-outcome! @labels "error" (long (u/since-ms start)))
+          (record-outcome! labels "error" (long (u/since-ms start)))
           (throw t))))))
 
 (defmacro with-pivot-timing
-  "Execute `body` and record Prometheus counter + duration metrics for the pivot query it runs. See
-  [[do-with-pivot-timing]] for the mechanics."
-  [& body]
-  `(do-with-pivot-timing (^:once fn* [] ~@body)))
+  "Execute `body` and record Prometheus counter + duration metrics for the pivot query it runs under
+  `path` and `engine`. See [[do-with-pivot-timing]] for the mechanics."
+  [[path engine] & body]
+  `(do-with-pivot-timing ~path ~engine (^:once fn* [] ~@body)))
 
 (defn update-setting-gauge!
   "Set the `setting-enabled` gauge to match `enabled?`."

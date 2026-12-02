@@ -849,20 +849,27 @@
   "Impl for [[run-pivot-query]]: pick the pivot implementation for `query` and run it through `rff`."
   [query :- ::qp.schema/any-query
    rff   :- ::qp.schema/rff]
-  (let [query             (-> query
-                              qp.middleware.normalize/normalize-preprocessing-middleware
-                              lib/prepare-after-deserialization)
-        db                (query-database query)
-        flows             (pivot-parity-flows query db)
-        single-flow       (first (remove #{:multi-query} flows))
-        use-single-query? (and single-flow (qp.settings/use-native-pivot-tables))
-        primary-flow      (if use-single-query? single-flow :multi-query)
-        primary           (if use-single-query? run-single-query-pivot run-multi-query-pivot)]
-    (pivot.metrics/set-pivot-labels! primary-flow (:engine db))
-    (binding [qp.pipeline/*pivot?* true]
-      (if (and single-flow (pivot-parity-enabled?))
-        (run-with-parity-check query rff flows primary-flow)
-        (primary query rff)))))
+  (let [{:keys [query db flows single-flow primary-flow primary]}
+        (try
+          (let [query             (-> query
+                                      qp.middleware.normalize/normalize-preprocessing-middleware
+                                      lib/prepare-after-deserialization)
+                db                (query-database query)
+                flows             (pivot-parity-flows query db)
+                single-flow       (first (remove #{:multi-query} flows))
+                use-single-query? (and single-flow (qp.settings/use-native-pivot-tables))
+                primary-flow      (if use-single-query? single-flow :multi-query)
+                primary           (if use-single-query? run-single-query-pivot run-multi-query-pivot)]
+            {:query query, :db db, :flows flows, :single-flow single-flow,
+             :primary-flow primary-flow, :primary primary})
+          (catch Throwable t
+            (pivot.metrics/record-pre-dispatch-failure!)
+            (throw t)))]
+    (pivot.metrics/with-pivot-timing [primary-flow (:engine db)]
+      (binding [qp.pipeline/*pivot?* true]
+        (if (and single-flow (pivot-parity-enabled?))
+          (run-with-parity-check query rff flows primary-flow)
+          (primary query rff))))))
 
 (mu/defn run-pivot-query
   "Run the pivot `query` through `rff`.
@@ -902,8 +909,5 @@
            ;; runs outside the QP's own middleware, so wrap it in the same exception-catching middleware
            ;; `qp/process-query` applies to userland queries.
            ;; No-op for non-userland queries.
-           qp    (qp.catch-exceptions/catch-exceptions
-                  (fn [query rff]
-                    (pivot.metrics/with-pivot-timing
-                      (run-pivot-query* query rff))))]
+           qp    (qp.catch-exceptions/catch-exceptions run-pivot-query*)]
        (qp query rff)))))
