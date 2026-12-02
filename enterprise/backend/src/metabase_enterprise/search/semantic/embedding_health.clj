@@ -72,34 +72,47 @@
        (doto (Thread. runnable "embedding-circuit-recovery")
          (.setDaemon true))))))
 
+(def ^:private initial-recovery-state
+  {:claim nil, :last-start-ns nil, :delay-ms base-recovery-delay-ms, :failures 0})
+
 (defonce ^{:private true
-           :doc "Recovery bookkeeping. A claim holds `:running?` from scheduling until the trial finishes, so other
-  requests can't add trials meanwhile. `:delay-ms` is the claimed trial's delay, which is also the cooldown before
-  the next claim, and `:failures` counts consecutive failed recoveries since the breaker last closed."}
+           :doc "Recovery bookkeeping. `:claim` is the pending trial's token, held from scheduling until the trial
+  finishes, so other requests can't add trials meanwhile; a trial whose token is no longer the claim is stale and does
+  nothing. `:delay-ms` is the claimed trial's delay, which is also the cooldown before the next claim, and `:failures`
+  counts consecutive failed recoveries since the breaker last closed."}
   recovery-state
-  (atom {:running? false, :last-start-ns nil, :delay-ms base-recovery-delay-ms, :failures 0}))
+  (atom initial-recovery-state))
 
 (defn- claim-recovery!
-  "Claim the next recovery trial, returning its delay in milliseconds, or nil when a trial is pending or the
-  cooldown since the last one hasn't passed."
+  "Claim the next recovery trial, returning `[token delay-ms]`, or nil when a trial is pending or the cooldown since
+  the last one hasn't passed."
   [now-ns]
   (loop []
-    (let [{:keys [running? last-start-ns delay-ms failures] :as state} @recovery-state]
+    (let [{:keys [claim last-start-ns delay-ms failures] :as state} @recovery-state]
       (cond
-        running? nil
+        claim nil
         (and last-start-ns (< (- now-ns last-start-ns) (* delay-ms 1000000))) nil
-        :else (let [next-delay-ms (recovery-delay-ms failures)]
+        :else (let [token         (Object.)
+                    next-delay-ms (recovery-delay-ms failures)]
                 (if (compare-and-set! recovery-state state
-                                      (assoc state :running? true, :last-start-ns now-ns, :delay-ms next-delay-ms))
-                  next-delay-ms
+                                      (assoc state :claim token, :last-start-ns now-ns, :delay-ms next-delay-ms))
+                  [token next-delay-ms]
                   (recur)))))))
+
+(defn- release-claim!
+  "Release the claim if `token` still holds it. Returns whether it did."
+  [token]
+  (let [[before] (swap-vals! recovery-state #(cond-> % (identical? token (:claim %)) (assoc :claim nil)))]
+    (identical? token (:claim before))))
 
 (defn- run-recovery-probe! []
   (embedding/get-embedding (embedding/get-configured-model)
                            "health check"
                            {:type :query, :record-tokens? false, :snowplow? false}))
 
-(defn- recover-circuit! []
+(defn- run-recovery-trial!
+  "Probe through the breaker until it trusts the embedder again, or give up on the first failure."
+  []
   (try
     ;; More than the current two-success threshold keeps this correct if that threshold is raised modestly.
     (loop [remaining 4]
@@ -109,13 +122,22 @@
     (catch InterruptedException e
       (throw e))
     (catch Exception e
-      (log/debugf "Embedding service circuit recovery probe failed: %s" (ex-message e)))
-    (finally
-      (swap! recovery-state assoc :running? false)))
-  ;; A still-untrusted breaker needs another delayed trial even when no user traffic or health consumer runs.
-  (when (embedding/embedder-circuit-untrusted?)
-    (swap! recovery-state update :failures inc)
-    (request-circuit-recovery!)))
+      (log/debugf "Embedding service circuit recovery probe failed: %s" (ex-message e)))))
+
+(defn- recover-circuit!
+  "Run the recovery trial claimed by `token`. A trial whose claim a breaker close has reset is stale: it neither
+  probes nor touches the state of a trial a later outage claimed."
+  [token]
+  (when (identical? token (:claim @recovery-state))
+    (let [released? (volatile! false)]
+      (try
+        (run-recovery-trial!)
+        (finally
+          (vreset! released? (release-claim! token))))
+      ;; A still-untrusted breaker needs another delayed trial even when no user traffic or health consumer runs.
+      (when (and @released? (embedding/embedder-circuit-untrusted?))
+        (swap! recovery-state update :failures inc)
+        (request-circuit-recovery!)))))
 
 (defn- schedule-recovery! [f delay-ms]
   (.schedule recovery-scheduler ^Runnable f (long delay-ms) TimeUnit/MILLISECONDS))
@@ -125,12 +147,12 @@
   open delay at first and backing off while recoveries keep failing. Semantic search and library retrieval share
   this embedder. Returns promptly."
   []
-  (when-let [delay-ms (and (embedding/embedder-circuit-untrusted?)
-                           (claim-recovery! (System/nanoTime)))]
+  (when-let [[token delay-ms] (and (embedding/embedder-circuit-untrusted?)
+                                   (claim-recovery! (System/nanoTime)))]
     (try
-      (schedule-recovery! recover-circuit! delay-ms)
+      (schedule-recovery! #(recover-circuit! token) delay-ms)
       (catch Exception e
-        (swap! recovery-state assoc :running? false)
+        (release-claim! token)
         (log/errorf "Failed to schedule embedding service circuit recovery: %s" (ex-message e)))))
   nil)
 
@@ -138,9 +160,12 @@
   (when (= :closed state)
     (memoize/memo-clear! embedding-service-reachable?*)))
 
-(defn- reset-recovery-backoff-on-close! [state]
+(defn- reset-recovery-on-close!
+  "On close, start recovery afresh: drop the backoff, the cooldown and any pending trial's claim, so a later outage
+  schedules its own trial at the base delay instead of waiting out this one's."
+  [state]
   (when (= :closed state)
-    (swap! recovery-state assoc :failures 0)))
+    (reset! recovery-state initial-recovery-state)))
 
 (defn- request-recovery-on-open! [state]
   (when (= :open state)
@@ -148,5 +173,5 @@
 
 ;; Register the shared cache hook before either consumer registers its health-row hook.
 (swap! embedding/embedder-circuit-state-change-hooks conj #'clear-probe-cache-on-recovery!)
-(swap! embedding/embedder-circuit-state-change-hooks conj #'reset-recovery-backoff-on-close!)
+(swap! embedding/embedder-circuit-state-change-hooks conj #'reset-recovery-on-close!)
 (swap! embedding/embedder-circuit-state-change-hooks conj #'request-recovery-on-open!)

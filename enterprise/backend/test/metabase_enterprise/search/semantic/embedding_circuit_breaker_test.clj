@@ -53,7 +53,7 @@
 (defn- recovery-state
   "A fresh recovery-state atom, with `overrides` merged over the idle state."
   [& {:as overrides}]
-  (atom (merge {:running? false, :last-start-ns nil, :delay-ms 30000, :failures 0} overrides)))
+  (atom (merge {:claim nil, :last-start-ns nil, :delay-ms 30000, :failures 0} overrides)))
 
 (deftest embedder-circuit-endpoint-is-a-provider-capability-test
   (testing "providers without a remote circuit endpoint remain trusted"
@@ -319,18 +319,19 @@
         [semantic.embedding/embedder-circuit-untrusted? (constantly true)
          embedding-health/schedule-recovery!            (fn [_ _] (throw (ex-info "scheduler stopped" {})))]
         (is (nil? (embedding-health/request-circuit-recovery!)))
-        (is (false? (:running? @state)))))))
+        (is (nil? (:claim @state)))))))
 
 (deftest ^:synchronized failed-idle-recovery-schedules-another-trial-test
-  (let [state   (recovery-state :running? true, :last-start-ns 0)
+  (let [token   (Object.)
+        state   (recovery-state :claim token, :last-start-ns 0)
         retries (atom 0)]
     (with-redefs [embedding-health/recovery-state state]
       (mt/with-dynamic-fn-redefs
         [semantic.embedding/embedder-circuit-untrusted? (constantly true)
          embedding-health/run-recovery-probe!           #(throw (ex-info "still down" {}))
          embedding-health/request-circuit-recovery!     #(swap! retries inc)]
-        (#'embedding-health/recover-circuit!)
-        (is (false? (:running? @state)))
+        (#'embedding-health/recover-circuit! token)
+        (is (nil? (:claim @state)))
         (is (= 1 @retries))))))
 
 (deftest recovery-delay-backs-off-to-a-cap-test
@@ -342,21 +343,23 @@
 
 (deftest ^:synchronized failed-recovery-backs-off-the-next-trial-test
   (testing "each failed recovery doubles the delay before the next trial"
-    (let [state  (recovery-state :running? true, :last-start-ns nil, :failures 2)
+    (let [token  (Object.)
+          state  (recovery-state :claim token, :last-start-ns nil, :failures 2)
           delays (atom [])]
       (with-redefs [embedding-health/recovery-state state]
         (mt/with-dynamic-fn-redefs
           [semantic.embedding/embedder-circuit-untrusted? (constantly true)
            embedding-health/run-recovery-probe!           #(throw (ex-info "403" {:status 403}))
            embedding-health/schedule-recovery!            (fn [_ delay-ms] (swap! delays conj delay-ms))]
-          (#'embedding-health/recover-circuit!)
+          (#'embedding-health/recover-circuit! token)
           (is (= [240000] @delays))
           (is (= 3 (:failures @state)))
-          (is (true? (:running? @state)) "the next trial holds the claim until it runs"))))))
+          (is (some? (:claim @state)) "the next trial holds the claim until it runs")
+          (is (not (identical? token (:claim @state)))))))))
 
 (deftest ^:synchronized requests-during-a-pending-trial-add-no-trials-test
   (testing "callers asking for recovery while a backed-off trial is pending don't schedule another"
-    (let [state     (recovery-state :running? true, :last-start-ns 0, :delay-ms (* 30 60 1000), :failures 6)
+    (let [state     (recovery-state :claim (Object.), :last-start-ns 0, :delay-ms (* 30 60 1000), :failures 6)
           scheduled (atom 0)]
       (with-redefs [embedding-health/recovery-state state]
         (mt/with-dynamic-fn-redefs
@@ -365,13 +368,36 @@
           (dotimes [_ 3] (embedding-health/request-circuit-recovery!))
           (is (zero? @scheduled)))))))
 
-(deftest ^:synchronized closing-the-breaker-resets-the-backoff-test
-  (let [state (recovery-state :failures 5)]
+(deftest ^:synchronized closing-the-breaker-resets-recovery-test
+  (let [state (recovery-state :claim (Object.), :last-start-ns 0, :delay-ms (* 30 60 1000), :failures 5)
+        idle  @(recovery-state)]
     (with-redefs [embedding-health/recovery-state state]
-      (#'embedding-health/reset-recovery-backoff-on-close! :half-open)
+      (#'embedding-health/reset-recovery-on-close! :half-open)
       (is (= 5 (:failures @state)))
-      (#'embedding-health/reset-recovery-backoff-on-close! :closed)
-      (is (zero? (:failures @state))))))
+      (#'embedding-health/reset-recovery-on-close! :closed)
+      (is (= idle @state)))))
+
+(deftest ^:synchronized a-new-outage-does-not-wait-for-a-trial-from-before-the-close-test
+  (testing "traffic closes the breaker while a backed-off trial is pending, and it reopens before that trial fires"
+    (let [stale     (Object.)
+          state     (recovery-state :claim stale, :last-start-ns (System/nanoTime), :delay-ms (* 30 60 1000),
+                                    :failures 6)
+          scheduled (atom [])
+          probes    (atom 0)]
+      (with-redefs [embedding-health/recovery-state state]
+        (mt/with-dynamic-fn-redefs
+          [semantic.embedding/embedder-circuit-untrusted? (constantly true)
+           embedding-health/run-recovery-probe!           #(swap! probes inc)
+           embedding-health/schedule-recovery!            (fn [f delay-ms] (swap! scheduled conj [f delay-ms]))]
+          (#'embedding-health/reset-recovery-on-close! :closed)
+          (#'embedding-health/request-recovery-on-open! :open)
+          (testing "the new outage schedules its own trial at the base delay"
+            (is (= [30000] (map second @scheduled))))
+          (let [claim (:claim @state)]
+            (#'embedding-health/recover-circuit! stale)
+            (testing "the stale trial neither probes nor releases the new claim"
+              (is (zero? @probes))
+              (is (identical? claim (:claim @state))))))))))
 
 (deftest circuit-open-requests-idle-recovery-test
   (let [requests (atom 0)]

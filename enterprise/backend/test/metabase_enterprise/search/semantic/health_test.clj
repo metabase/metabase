@@ -241,7 +241,7 @@
           state     @#'embedding-health/recovery-state
           before    @state]
       (try
-        (reset! state {:running? false, :last-start-ns nil, :delay-ms 30000, :failures 0})
+        (reset! state @#'embedding-health/initial-recovery-state)
         (mt/with-dynamic-fn-redefs
           [semantic.embedding/get-configured-model (constantly {:model-name "m"})
            semantic.embedding/get-embedding
