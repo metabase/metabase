@@ -1,8 +1,8 @@
 (ns metabase.lib.drill-thru.distribution
   "Raw data with a breakout based on the selected column.
 
-  For date columns, sets \"Month\" as a temporal unit. For columns that offer binning strategies, uses the default
-  binning strategy. Other columns are not changed.
+  For date columns, sets \"Month\" as a temporal unit. For numeric columns with known bounds, uses the default binning
+  strategy. Other columns are not changed.
 
   Entry points:
 
@@ -19,8 +19,9 @@
 
   - Aggregate by \"count\" operator
 
-  - Breakout by the selected column. If the column is a date column, add \"Month\" temporal unit. If the column offers
-    binning strategies, apply the default binning strategy. Otherwise use the column as it is.
+  - Breakout by the selected column. If the column is a date column, add \"Month\" temporal unit. If the column is a
+    numeric column whose bounds come from its fingerprint or the stage filters, apply the default binning strategy.
+    Otherwise use the column as it is.
 
   Question transformation:
 
@@ -69,7 +70,9 @@
     (lib.types.isa/temporal? column)
     (lib.temporal-bucket/with-temporal-bucket column :month)
 
-    (seq (lib.binning/available-binning-strategies query stage-number column))
+    (and (lib.types.isa/numeric? column)
+         (not (lib.types.isa/foreign-key? column))
+         (lib.binning/default-bin-width query stage-number column))
     (lib.binning/with-binning column (lib.binning/default-auto-bin))
 
     :else
