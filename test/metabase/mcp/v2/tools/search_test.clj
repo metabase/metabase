@@ -479,7 +479,11 @@
         (is (=? {:total 2 :returned 2} (page text)))
         (is (= [nil true] (map :weak_match (:data (page text)))))
         (is (str/includes? text "Rows with weak_match: true are only loosely related by meaning"))
-        (is (str/includes? text "and 1 results in all are close matches"))))
+        (is (str/includes? text "Close matches in the retrieved pool: 1, all ranked before the weak rows"))))
+    (testing "a page of only weak rows past the close matches says how many close matches came before it"
+      (let [text (search [weak] 10 {:offset 10})]
+        (is (str/includes? text "Close matches in the retrieved pool: 10, all ranked before the weak rows"))
+        (is (not (str/includes? text "None of these results is close")))))
     (testing "a page of only weak rows says that nothing close was found, and is not reported as empty"
       (let [text (search [weak] 0 {})]
         (is (=? {:total 1 :returned 1} (page text)))

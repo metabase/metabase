@@ -526,7 +526,8 @@
                               (keep #(some->> (:ranked %) (filter keep-row?) seq) engine-outcome) 60 max))))
         strong          (fuse (complement :weak_match))
         strong-ids      (into #{} (map search-result-id) strong)
-        weak            (remove (comp strong-ids search-result-id) (fuse :weak_match))
+        ;; A hit strong for another query is left out before fusing, so it takes no place in the weak ranking.
+        weak            (fuse #(and (:weak_match %) (not (strong-ids (search-result-id %)))))
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.

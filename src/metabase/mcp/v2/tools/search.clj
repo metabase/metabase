@@ -500,23 +500,24 @@
 
 (defn- weak-lines
   "The lines that explain a page's weak rows, the ones semantic search found only loosely related by meaning, or
-  none when the page has none."
+  none when the page has none. Whether anything close was found is a fact about the whole search, not the page: a
+  page past the close matches holds only weak rows. `strong-total` counts the close matches in the ranked pool,
+  before rows the user can no longer read are dropped, so it is worded as a count of that pool."
   [rows strong-total]
-  (let [weak (count (filter :weak_match rows))]
-    (cond
-      (zero? weak)
-      []
+  (cond
+    (not-any? :weak_match rows)
+    []
 
-      (= weak (count rows))
-      [(message/msg [(str "None of these results is close in meaning to the semantic queries; they are the nearest "
-                          "ones found. Use one only if its name or description fits, or search again with other "
-                          "terms.")])]
+    (not (pos? (or strong-total 0)))
+    [(message/msg [(str "None of these results is close in meaning to the semantic queries; they are the nearest "
+                        "ones found. Use one only if its name or description fits, or search again with other "
+                        "terms.")])]
 
-      :else
-      [(message/msg [(str "Rows with weak_match: true are only loosely related by meaning to the semantic queries, "
-                          "and %s results in all are close matches. Check a weak row's name and description before "
-                          "using it.")]
-                    (or strong-total 0))])))
+    :else
+    [(message/msg [(str "Rows with weak_match: true are only loosely related by meaning to the semantic queries. "
+                        "Close matches in the retrieved pool: %s, all ranked before the weak rows. Check a weak "
+                        "row's name and description before using it.")]
+                  strong-total)]))
 
 (defn- append-lines
   "Append extra lines, messages such as a disclosure or a floor line, to the text block of an already-built MCP

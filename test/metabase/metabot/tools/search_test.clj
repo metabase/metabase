@@ -234,6 +234,25 @@
           (is (= [3 2 1] (ids (update lists "first query" #(vec (remove :weak_match %))))))
           (is (= [3 2 1 9] (ids lists))))))))
 
+(deftest strong-hits-take-no-place-in-the-weak-ranking-test
+  (testing "a hit strong for one query and weak for others takes no rank among the weak hits"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :rasta
+        (let [card  (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak  (fn [id] (assoc (card id) :weak_match true))
+              ;; Card 7 is strong for the last query. Ranked ahead of card 9 in two weak lists, it would leave card 9
+              ;; second in each, behind card 8, which is first in one list and second in another.
+              lists {"a" [(weak 7) (weak 9)]
+                     "b" [(weak 7) (weak 9)]
+                     "c" [(weak 8)]
+                     "d" [(weak 10) (weak 8)]
+                     "e" [(card 7)]}]
+          (is (= [7 9 8 10]
+                 (do-with-search-stub!
+                  [:search.engine/semantic]
+                  lists
+                  #(mapv :id (search/search {:semantic-queries ["a" "b" "c" "d" "e"]}))))))))))
+
 (deftest vector-selection-setting-reaches-the-search-context-test
   (mt/with-test-user :rasta
     (let [contexts (atom [])]
