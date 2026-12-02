@@ -238,16 +238,8 @@ describe("scenarios > admin > permissions > create queries > save", () => {
     });
     cy.wait("@saveGraph").its("response.statusCode").should("eq", 200);
 
-    cy.reload();
-    H.assertPermissionTable([["Sample Database", "Query builder only"]]);
-
-    cy.findByTextEnsureVisible("Sample Database").click();
-    H.assertPermissionTable(
-      SAMPLE_DB_TABLE_NAMES.map((name) => [name, "Query builder only"]),
-    );
-
     cy.log(
-      "the graph of another group has the revision of the save, so it can be edited (metabase#37811)",
+      "without a reload, the next save uses the revision of the first one (metabase#37811)",
     );
     cy.intercept("GET", `/api/permissions/graph/group/${DATA_GROUP}`).as(
       "dataGroupGraph",
@@ -258,6 +250,18 @@ describe("scenarios > admin > permissions > create queries > save", () => {
     cy.button("Refresh the page").should("not.exist");
     H.savePermissions();
     cy.wait("@saveGraph").its("response.statusCode").should("eq", 200);
+
+    cy.log("both saves persist");
+    cy.reload();
+    H.assertPermissionTable([["Sample Database", "No"]]);
+
+    H.selectSidebarItem("collection");
+    H.assertPermissionTable([["Sample Database", "Query builder only"]]);
+
+    cy.findByTextEnsureVisible("Sample Database").click();
+    H.assertPermissionTable(
+      SAMPLE_DB_TABLE_NAMES.map((name) => [name, "Query builder only"]),
+    );
   });
 });
 
