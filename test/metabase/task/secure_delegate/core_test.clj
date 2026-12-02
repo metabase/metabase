@@ -67,6 +67,25 @@
           (is (thrown? java.io.InvalidClassException
                        (read-through-delegate! db-type result-set-fn (unlisted-object)))))))))
 
+(deftest std-delegate-reads-the-whole-blob-first-test
+  (testing "StdJDBCDelegate reads the BLOB's bytes rather than its stream, so a database failure stays a SQLException"
+    (let [blob-result-set (fn [get-bytes]
+                            (fn [^bytes bs]
+                              (reify ResultSet
+                                (^Blob getBlob [_ ^String _col]
+                                  (reify Blob
+                                    (length [_] (alength bs))
+                                    (getBinaryStream [_] (throw (java.io.IOException. "stream read")))
+                                    (getBytes [_ _pos _len] (get-bytes bs)))))))]
+      (is (= {:reads-bytes JobDataMap
+              :db-failure  java.sql.SQLException}
+             {:reads-bytes (class (read-through-delegate! :h2 (blob-result-set identity) (job-data)))
+              :db-failure  (try
+                             (read-through-delegate! :h2
+                                                     (blob-result-set (fn [_] (throw (java.sql.SQLException. "reset"))))
+                                                     (job-data))
+                             (catch Throwable t (class t)))})))))
+
 (deftest blob-allowed-prefixes-are-edn-plus-quartz-test
   (testing "the Quartz blob allow-set is the EDN value space plus Quartz's own wrapper classes"
     (is (= (conj dal/clojure-data-prefixes "org.quartz.")
