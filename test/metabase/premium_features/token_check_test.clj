@@ -23,7 +23,9 @@
    [metabase.util.retry :as retry]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
-   [toucan2.pipeline :as t2.pipeline]))
+   [toucan2.pipeline :as t2.pipeline])
+  (:import
+   (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -190,8 +192,15 @@
                            good-status)]
         (let [first-refresh (future (token-check/refresh-now!))
               _             (deref fetching 5000 :timeout)
+              box           @(token-check/state-handle)
+              ;; while the first fetch is blocked, the only state writes are the other refreshes joining it
+              joined        (CountDownLatch. 7)
+              _             (add-watch box ::joined (fn [_ _ _ _] (.countDown joined)))
               others        (mapv (fn [_] (future (token-check/refresh-now!))) (range 7))]
-          (Thread/sleep 100)
+          (try
+            (is (.await joined 5 TimeUnit/SECONDS))
+            (finally
+              (remove-watch box ::joined)))
           (deliver release true)
           (is (every? #(= (assoc good-status :canonical? true) (deref % 5000 :timeout))
                       (cons first-refresh others)))
