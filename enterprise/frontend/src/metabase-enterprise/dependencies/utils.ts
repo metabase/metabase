@@ -153,7 +153,7 @@ function isInDataAppCollection(collection: Collection | null | undefined) {
   );
 }
 
-function getCardNodeUrl(
+function getCardLinkUrl(
   id: CardId,
   { name, type, collection }: CardDependencyNodeData,
 ): string {
@@ -172,7 +172,7 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
       }
       return {
         label: getCardLinkLabel(node.data.type),
-        url: getCardNodeUrl(node.id, node.data),
+        url: getCardLinkUrl(node.id, node.data),
       };
     case "table":
       return {
