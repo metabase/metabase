@@ -71,7 +71,7 @@
     (is (= [:table
             [:tr
              [:td "this is all Lato-compatible, baby!"]
-             [:td "What do you think about різні шрифти в одному документі?"]
+             [:td [:span {:style "font-family: sans-serif;"} "What do you think about різні шрифти в одному документі?"]]
              [:td [:span {:style "font-family: sans-serif;"} "This part's English. This part is 英語ではありません"]]]]
            (#'png/wrap-non-lato-chars
             [:table
@@ -79,6 +79,11 @@
               [:td "this is all Lato-compatible, baby!"]
               [:td "What do you think about різні шрифти в одному документі?"]
               [:td "This part's English. This part is 英語ではありません"]]])))))
+
+(deftest wrap-characters-missing-from-bold-lato-test
+  (testing "Cyrillic is wrapped because the bold Lato faces used by table cells have no Cyrillic glyphs (#78350)"
+    (is (= [:td [:span {:style "font-family: sans-serif;"} "Привет"]]
+           (#'png/wrap-non-lato-chars [:td "Привет"])))))
 
 (deftest non-lato-characters-can-render-test
   (testing "Strings containing characters that are not included in the Lato font can still be rendered."
