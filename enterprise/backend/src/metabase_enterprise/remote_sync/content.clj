@@ -60,8 +60,8 @@
         resources))
 
 (defn- synced-documents
-  "The `[key document]` of each of the synced rows of `model`, keyed by their identity columns, with the blob ids of
-  their SerializedEntities."
+  "The `[key document]` of each of the synced rows of `model`, keyed by their identity columns, with the blob ids
+  [[serialized-entities/serialized-entities]] gives them."
   [model]
   (let [pk   (first (t2/primary-keys model))
         rows (serialized-entities/serialized-entities model (serialization/identity-columns model))]

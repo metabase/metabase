@@ -1,5 +1,5 @@
 (ns metabase-enterprise.dependencies.task.serialization
-  "Implements a task that exports the rows remote sync syncs whose SerializedEntity a write marked stale, see
+  "Implements a task that keeps the SerializedEntities of the rows remote sync syncs current, see
   [[metabase-enterprise.dependencies.serialization]]."
   (:require
    [metabase-enterprise.dependencies.serialization :as deps.serialization]
@@ -26,7 +26,7 @@
         1))))
 
 (task/defjob SerializeEntities
-  "Export the rows remote sync syncs whose SerializedEntity a write marked stale."
+  "Export the rows remote sync syncs whose SerializedEntity is missing or not current, and delete those of other rows."
   {:saved-class    "metabase_enterprise.dependencies.task.serialization.SerializeEntities"
    :concurrent?    false
    :worktree-scope :each}

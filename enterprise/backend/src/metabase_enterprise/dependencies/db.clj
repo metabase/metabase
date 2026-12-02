@@ -1002,10 +1002,10 @@
 ;;; ------------------------------------------- Serialized entity job -------------------------------------------
 
 (mu/defn take-pending-serialized-entities! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` rows of `model` that remote sync syncs without a SerializedEntity, or whose SerializedEntity the
-  job has not given up on and that counts a write or was exported by another version than `current-version`, those
-  last, with the `stale` count the job clears afterwards, inserting a SerializedEntity counting one write for each row
-  without one before the job reads it, so a write while it is exported counts."
+  "The `{:entity_id :stale}` of up to `batch-size` rows of `model` that remote sync syncs and the job exports, those
+  without a SerializedEntity or with one that counts a write or that another version than `current-version` exported,
+  and that the job has not given up on, rows counting a write first, after inserting a SerializedEntity counting one
+  write for each row without one, so a write while the job exports it counts."
   [model           :- :keyword
    batch-size      :- ms/PositiveInt
    current-version :- :string]
@@ -1033,30 +1033,49 @@
     (mapv #(update % :stale (fnil identity 1)) statuses)))
 
 (def ^:private store-partition-size
-  "How many exported entities one update stores, few since one YAML can take megabytes."
+  "How many exported entities one update stores at most, few since one YAML can take megabytes."
   20)
+
+(def ^:private store-partition-chars
+  "How many characters of YAML and resources one update stores at most, unless one entity alone has more, well below the
+  smallest packet size of the app DBs, since resources such as data app bundles can take megabytes."
+  (* 8 1024 1024))
+
+(defn- store-batches
+  "The `ids` of `id->update` in batches of at most [[store-partition-size]] ids and [[store-partition-chars]]
+  characters, or one id when its entity alone has more."
+  [ids id->update]
+  (let [size (fn [id] (let [{:keys [yaml resources]} (id->update id)] (+ (count yaml) (count resources))))]
+    (loop [ids ids batch [] chars 0 batches []]
+      (if-let [id (first ids)]
+        (let [n (size id)]
+          (if (and (seq batch)
+                   (or (= store-partition-size (count batch)) (< store-partition-chars (+ chars n))))
+            (recur ids [] 0 (conj batches batch))
+            (recur (rest ids) (conj batch id) (+ chars n) batches)))
+        (cond-> batches (seq batch) (conj batch))))))
 
 (mu/defn store-serialized-entities!
   "Store what the job exported, `id->update`, a map from the id of a row of `model` to the YAML, the JSON of the
   resources and of their blob ids, and the blob id of the YAML it stores, as exported by `current-version`, clearing the
-  `stale` count `id->stale` gives each unless a write raised it, with one update for each distinct count and
-  [[store-partition-size]] of ids."
+  `stale` count `id->stale` gives each unless a write raised it, with one update for each distinct count and batch of
+  [[store-batches]]."
   [model           :- :keyword
    id->update      :- [:map-of ms/PositiveInt [:map {:closed true}
-                                               [:yaml         :string]
-                                               [:resources    [:maybe :string]]
+                                               [:yaml              :string]
+                                               [:resources         [:maybe :string]]
                                                [:resource_blob_ids [:maybe :string]]
-                                               [:blob_id      :string]]]
+                                               [:blob_id           :string]]]
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
    current-version :- :string]
   (doseq [[stale ids] (u/group-by #(id->stale (key %)) key conj [] id->update)
-          batch       (partition-all store-partition-size ids)
+          batch       (store-batches ids id->update)
           :let        [column (fn [k] (into [:case] (mapcat (fn [id] [[:= :entity_id id] (get-in id->update [id k])])) batch))]]
     (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)] :stale stale
-                {:yaml       (column :yaml)
-                 :resources    (column :resources)
+                {:yaml              (column :yaml)
+                 :resources         (column :resources)
                  :resource_blob_ids (column :resource_blob_ids)
-                 :blob_id      (column :blob_id)
+                 :blob_id           (column :blob_id)
                  :version    current-version
                  :stale      0
                  :fail_count 0})))
@@ -1102,6 +1121,14 @@
                    #(t2/delete! :model/SerializedEntity :entity_type (name model) :entity_id [:in %])
                    entity-ids))
 
+(mu/defn referencing-ids :- [:sequential ms/PositiveInt]
+  "The ids of the rows of `model` whose `column` holds one of `ids`."
+  [model  :- :keyword
+   column :- :keyword
+   ids    :- [:sequential ms/PositiveInt]]
+  (let [pk (first (t2/primary-keys model))]
+    (into [] (map pk) (mdb/select-batched #(t2/select [model pk] column [:in %]) ids))))
+
 (mu/defn mark-serialized-entities-stale!
   "Count one more write in the SerializedEntities of the rows `model->ids`, with fresh attempts."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
@@ -1111,9 +1138,11 @@
                 (assoc fresh-attempts :stale one-more-write))))
 
 (mu/defn mark-all-serialized-entities-stale!
-  "Count one more write in every SerializedEntity, with fresh attempts."
+  "Count one more write in every SerializedEntity of every worktree, with fresh attempts, since the rows whose names
+  exports refer to are shared by all worktrees."
   []
-  (t2/update! :model/SerializedEntity :id [:> 0] (assoc fresh-attempts :stale one-more-write))
+  (mdb/with-all-worktrees-scope
+    (t2/update! :model/SerializedEntity :id [:> 0] (assoc fresh-attempts :stale one-more-write)))
   nil)
 
 (mu/defn synced-serialized-entities :- [:sequential :map]

@@ -25,8 +25,8 @@
 
 (defn missing-dependencies
   "For people, what the entities of `docs` depend on that is of a synced model but not among `docs` nor on every
-  instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for, which are
-  the only ones it parses."
+  instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for, which must be
+  loaded."
   ([docs]
    (missing-dependencies docs (constantly true) (constantly true)))
   ([docs referrer? dependency?]

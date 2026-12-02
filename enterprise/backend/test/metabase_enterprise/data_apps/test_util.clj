@@ -4,7 +4,6 @@
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-studio.db :as data-studio.db]
-   [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.actions.models :as actions.models]
    [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]

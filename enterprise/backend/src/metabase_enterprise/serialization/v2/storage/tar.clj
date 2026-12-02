@@ -2,7 +2,6 @@
   "Streaming tar.gz storage backend — writes entries directly to a TarArchiveOutputStream."
   (:require
    [clojure.string :as str]
-
    [metabase-enterprise.serialization.v2.protocols :as protocols]
    [metabase.serialization.core :as serialization]
    [metabase.util.log :as log])

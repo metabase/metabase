@@ -63,13 +63,14 @@
           known?       #(protocol/has-version? repo base-version)]
       (when (and base-version (not (known?)))
         (protocol/fetch! repo))
-      (let [ours (content/local-documents)]
-        (f repo (content/tree-documents repo (when (and base-version (known?)) base-version) ours) ours)))))
+      (sync/retry-when-changed
+       #(let [ours (content/local-documents)]
+          (f repo (content/tree-documents repo (when (and base-version (known?)) base-version) ours) ours))))))
 
 (defn- dirty?
   "Whether the synced content of the app DB changed since the last sync."
   []
-  (boolean (seq (compare-local-documents (fn [_repo base ours] (sync/local-change-keys base ours))))))
+  (boolean (seq (compare-local-documents (fn [_repo base ours] (sync/changed-keys ours base))))))
 
 (defn- local-changes
   "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
@@ -233,15 +234,16 @@
   (check-configured)
   (check-branch branch)
   (with-open [repo (remote-sync.settings/repository)]
-    (let [{:keys [base ours theirs remote-changed? history-rewritten?]} (sync/state repo branch (tasks/base-version))
-          {:keys [conflicts summary casualties]} (remote-sync.merge/merge-documents base ours theirs)]
-      {:has_changes           remote-changed?
-       :clean                 (empty? conflicts)
-       :conflicts             (sync/labels repo conflicts ours theirs)
-       :summary               summary
-       :force_push_casualties {:deleted     (sync/labels repo (:deleted casualties) theirs base)
-                               :overwritten (sync/labels repo (:overwritten casualties) theirs base)}
-       :reason                (when history-rewritten? "history-rewritten")})))
+    (sync/retry-when-changed
+     #(let [{:keys [base ours theirs remote-changed? history-rewritten?]} (sync/state repo branch (tasks/base-version))
+            {:keys [conflicts summary casualties]} (remote-sync.merge/merge-documents base ours theirs)]
+        {:has_changes           remote-changed?
+         :clean                 (empty? conflicts)
+         :conflicts             (sync/labels repo conflicts ours theirs)
+         :summary               summary
+         :force_push_casualties {:deleted     (sync/labels repo (:deleted casualties) theirs base)
+                                 :overwritten (sync/labels repo (:overwritten casualties) theirs base)}
+         :reason                (when history-rewritten? "history-rewritten")}))))
 
 (defn- present-task
   "`task` as the client shows it."

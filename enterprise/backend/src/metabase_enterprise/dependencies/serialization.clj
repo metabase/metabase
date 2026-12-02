@@ -7,6 +7,7 @@
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
@@ -100,16 +101,15 @@
    [:yaml      :string]
    [:resources [:map-of :string [:maybe :string]]]])
 
-(mu/defn synced-serialized-entities :- [:sequential [:map {:closed true}
-                                                     [:row               :map]
-                                                     [:blob-id           :string]
-                                                     [:resource-blob-ids [:map-of :string [:maybe :string]]]
-                                                     [:yaml              {:optional true} :string]
-                                                     [:resources         {:optional true} [:map-of :string [:maybe :string]]]]]
-  "Each row of `model` that remote sync syncs, in primary key order, with its primary key and `columns`, and the git
-  blob ids of the YAML and of the resources by path, nil for each one its YAML names but it lacks, of its entity, read
-  from its SerializedEntity when it is current, and exported here otherwise, with the YAML and resources too, throwing
-  when that fails."
+(mu/defn serialized-entities :- [:sequential [:map {:closed true}
+                                              [:row               :map]
+                                              [:blob-id           :string]
+                                              [:resource-blob-ids [:map-of :string [:maybe :string]]]
+                                              [:yaml              {:optional true} :string]
+                                              [:resources         {:optional true} [:map-of :string [:maybe :string]]]]]
+  "The `{:row :blob-id :resource-blob-ids}` of each row of `model` that remote sync syncs, in primary key order: the row
+  with its primary key and `columns`, and the git blob ids of its YAML and of its resources by path, nil for a missing
+  one, from its current SerializedEntity, or else from an export here, which also gives `:yaml` and `:resources`."
   [model   :- :keyword
    columns :- [:sequential :keyword]]
   (let [pk       (first (t2/primary-keys model))
@@ -131,23 +131,30 @@
                  :resource-blob-ids (decode-paths (:serialized_resource_blob_ids row))})))
           rows)))
 
+(defn changed-exception?
+  "Whether `e` is the exception [[serialized-contents]] throws when a row changed since its blob ids were read."
+  [e]
+  (boolean (::changed (ex-data e))))
+
 (mu/defn serialized-contents :- [:map-of ms/PositiveInt Contents]
-  "The YAML and resources of the entities of the rows of `model` that `id->blob-ids` maps from their id to the
-  `{:blob-id :resource-blob-ids}` [[synced-serialized-entities]] gave them, read from their SerializedEntities, throwing
-  when one was exported again since."
+  "The `{:yaml :resources}` of the rows of `model` by id, read from their SerializedEntities, throwing an exception
+  [[changed-exception?]] holds for when one is gone or no longer has the `{:blob-id :resource-blob-ids}` that
+  `id->blob-ids` gives it, as after the job exported it again."
   [model       :- :keyword
    id->blob-ids :- [:map-of ms/PositiveInt [:map {:closed true}
                                             [:blob-id           :string]
                                             [:resource-blob-ids [:map-of :string [:maybe :string]]]]]]
-  (into {}
-        (map (fn [{:keys [entity_id] :as row}]
-               (when-not (= (get id->blob-ids entity_id)
-                            {:blob-id (:blob_id row) :resource-blob-ids (decode-paths (:resource_blob_ids row))})
-                 (throw (ex-info (tru "The serialized {0} {1} changed while remote sync read it. Try again."
-                                      (name model) entity_id)
-                                 {:model model :id entity_id})))
-               [entity_id {:yaml (:yaml row) :resources (decode-paths (:resources row))}]))
-        (dependencies.db/serialized-entity-contents model (vec (keys id->blob-ids)))))
+  (let [rows (u/index-by :entity_id (dependencies.db/serialized-entity-contents model (vec (keys id->blob-ids))))]
+    (into {}
+          (map (fn [[id blob-ids]]
+                 (let [row (get rows id)]
+                   (when-not (and row (= blob-ids {:blob-id           (:blob_id row)
+                                                   :resource-blob-ids (decode-paths (:resource_blob_ids row))}))
+                     (throw (ex-info (tru "The serialized {0} {1} changed while remote sync read it. Try again."
+                                          (name model) id)
+                                     {:model model :id id ::changed true})))
+                   [id {:yaml (:yaml row) :resources (decode-paths (:resources row))}])))
+          id->blob-ids)))
 
 ;;; -------------------------------------------------- Marking -----------------------------------------------------
 
@@ -168,12 +175,19 @@
                (into parents (map (juxt identity serialization/parent)) children)))
       parents)))
 
+(defn- referenced-models
+  "The models whose rows the child models with `parents` hold the ids of, whose delete also deletes those child rows."
+  [parents]
+  (into #{} (mapcat (fn [child] (keep :fk (vals (:transform (serialization/spec child)))))) (keys parents)))
+
 (mu/defn marked-events :- [:sequential :map]
   "Those of the row `events` that can change the YAML of a row remote sync syncs."
   [events :- [:sequential :map]]
-  (let [models (-> (set (remote-sync/exported-models))
-                   (into (keys (child-parents)))
-                   (into (keys reference-columns)))]
+  (let [parents (child-parents)
+        models  (-> (set (remote-sync/exported-models))
+                    (into (keys parents))
+                    (into (referenced-models parents))
+                    (into (keys reference-columns)))]
     (filterv (comp models :model) events)))
 
 (defn- marks-all?
@@ -198,8 +212,9 @@
                (merge-with into owners (into {} own)))))))
 
 (mu/defn mark-events!
-  "Mark stale the SerializedEntities whose YAML the row `events`, those [[marked-events]] keeps, change, with a number
-  of statements that does not grow with the events."
+  "Mark stale the SerializedEntities whose YAML the row `events`, those [[marked-events]] keeps, change, including
+  those whose child rows refer to the deleted rows, which the app DB deletes with them, with a number of statements
+  that does not grow with the events."
   [events :- [:sequential :map]]
   (if (some marks-all? events)
     (models.serialized-entity/mark-all-serialized-entities-stale!)
@@ -216,6 +231,14 @@
                                :let  [id (get row column)]
                                :when id]
                            [parent id]))))
-          rows     (reduce (fn [acc [model id]] (update acc model (fnil conj #{}) id)) {} (mapcat own events))]
+          deleted  (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
+          children (for [[model ids] deleted
+                         child       (keys parents)
+                         column      (serialization/fk-columns child model)
+                         id          (dependencies.db/referencing-ids child column (vec ids))]
+                     [child id])
+          rows     (reduce (fn [acc [model id]] (update acc model (fnil conj #{}) id))
+                           {}
+                           (concat (mapcat own events) children))]
       (when (seq rows)
         (models.serialized-entity/mark-serialized-entities-stale! (owner-ids parents rows))))))
