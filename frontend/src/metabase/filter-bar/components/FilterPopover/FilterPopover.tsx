@@ -71,8 +71,8 @@ const getDraftListView = <F,>(
 type FilterPopoverProps<F> = {
   adapter: FilterBarAdapter<F>;
   suggestion: DraftSuggestion<F> | null;
-  filterEditor: ReactNode;
-  getFilterEditorRect: GetAnchorRect;
+  externalEditor: ReactNode;
+  getExternalEditorRect: GetAnchorRect;
   listKeys: Ref<ListKeys>;
   onDismiss: () => void;
 };
@@ -80,20 +80,20 @@ type FilterPopoverProps<F> = {
 export const FilterPopover = <F,>({
   adapter,
   suggestion,
-  filterEditor,
-  getFilterEditorRect,
+  externalEditor,
+  getExternalEditorRect,
   listKeys,
   onDismiss,
 }: FilterPopoverProps<F>) => {
-  const hasFilterEditor = Boolean(filterEditor);
+  const hasExternalEditor = Boolean(externalEditor);
   const listView =
-    suggestion && !hasFilterEditor
+    suggestion && !hasExternalEditor
       ? getDraftListView(adapter, suggestion)
       : null;
 
   return (
     <Popover
-      opened={hasFilterEditor || listView !== null}
+      opened={hasExternalEditor || listView !== null}
       position="bottom-start"
       offset={{ mainAxis: 8, crossAxis: -8 }}
       trapFocus={false}
@@ -103,13 +103,13 @@ export const FilterPopover = <F,>({
       <Popover.Target>
         <AnchorTarget
           getRect={
-            hasFilterEditor ? getFilterEditorRect : suggestion?.getCaretRect
+            hasExternalEditor ? getExternalEditorRect : suggestion?.getCaretRect
           }
         />
       </Popover.Target>
       <Popover.Dropdown p={0}>
-        {hasFilterEditor
-          ? filterEditor
+        {hasExternalEditor
+          ? externalEditor
           : listView &&
             suggestion && (
               <SuggestionList

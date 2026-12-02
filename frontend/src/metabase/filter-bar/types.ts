@@ -62,7 +62,7 @@ export type ColumnGroup<F> = {
   sections: readonly ColumnSection<F>[];
 };
 
-export type FilterEditorProps<F> = (
+export type ExternalEditorProps<F> = (
   | { type: "edit"; filter: F }
   | { type: "new"; column: FilterColumn | null }
 ) & {
@@ -76,7 +76,7 @@ export type FilterBarStageAdapter<F> = {
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
-  renderFilterEditor?: (props: FilterEditorProps<F>) => ReactNode;
+  renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
 };
 
 export type FilterBarAdapter<F> = {

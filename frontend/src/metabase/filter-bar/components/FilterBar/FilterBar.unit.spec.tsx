@@ -22,18 +22,18 @@ import {
   or,
 } from "../../test-utils";
 import type {
+  ExternalEditorProps,
   FilterBarAdapter,
   FilterBarHandle,
-  FilterEditorProps,
   FilterStages,
 } from "../../types";
 
 import { FilterBar } from "./FilterBar";
 
-const renderMockFilterEditor = ({
+const renderMockExternalEditor = ({
   onChange,
   onClose,
-}: FilterEditorProps<MockFilter>) => (
+}: ExternalEditorProps<MockFilter>) => (
   <>
     <button
       type="button"
@@ -50,7 +50,7 @@ const renderMockFilterEditor = ({
 const ADAPTER: FilterBarAdapter<MockFilter> = {
   stage: (stage) => ({
     ...MOCK_ADAPTER.stage(stage),
-    renderFilterEditor: renderMockFilterEditor,
+    renderExternalEditor: renderMockExternalEditor,
   }),
 };
 
@@ -374,8 +374,8 @@ describe("FilterBar", () => {
     });
   });
 
-  describe("filter editor", () => {
-    const openFilterEditor = async () => {
+  describe("external editor", () => {
+    const openExternalEditor = async () => {
       await focusBar();
       await click(screen.getByText("Created At"));
     };
@@ -383,7 +383,7 @@ describe("FilterBar", () => {
     it("opens in place of the column list for a column without operators", async () => {
       await setup();
 
-      await openFilterEditor();
+      await openExternalEditor();
 
       expect(screen.getByRole("button", { name: "Apply" })).toBeInTheDocument();
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
@@ -391,7 +391,7 @@ describe("FilterBar", () => {
 
     it("places the applied filter and calls onChange", async () => {
       const { onChange } = await setup();
-      await openFilterEditor();
+      await openExternalEditor();
 
       await click(screen.getByRole("button", { name: "Apply" }));
 
@@ -404,7 +404,7 @@ describe("FilterBar", () => {
 
     it("closes without a change", async () => {
       const { onChange } = await setup();
-      await openFilterEditor();
+      await openExternalEditor();
 
       await click(screen.getByRole("button", { name: "Close" }));
 

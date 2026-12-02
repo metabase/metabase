@@ -32,7 +32,7 @@ import type {
   ColumnPart,
   Draft,
   DraftStep,
-  FilterEditorRequest,
+  ExternalEditorRequest,
 } from "./types";
 
 const splitList = (text: string) =>
@@ -49,14 +49,14 @@ export const addListValues = (values: readonly unknown[], text: string) => {
 
 export type DraftActionsOptions<F> = {
   getAdapter: () => FilterBarAdapter<F>;
-  openFilterEditor: (request: FilterEditorRequest<F>) => void;
+  openExternalEditor: (request: ExternalEditorRequest<F>) => void;
 };
 
 export type DraftActions<F> = ReturnType<typeof createDraftActions<F>>;
 
 export const createDraftActions = <F>({
   getAdapter,
-  openFilterEditor,
+  openExternalEditor,
 }: DraftActionsOptions<F>) => {
   const getColumnPart = (draft: Draft | null) =>
     draft ? readDraft(draft).column : null;
@@ -193,7 +193,7 @@ export const createDraftActions = <F>({
     const operators = getAdapter().stage(targetStage).operators(column);
     if (operators === null) {
       editor.commands.deleteRange(range);
-      openFilterEditor({ type: "new", column, pos: range.from, targetStage });
+      openExternalEditor({ type: "new", column, pos: range.from, targetStage });
       return;
     }
     const columnPart: ColumnPart = { type: "column", column, targetStage };
@@ -251,7 +251,7 @@ export const createDraftActions = <F>({
     }
     const targetStage = getStageAt(editor.state.doc, pos);
     if (token.content.type !== "parts") {
-      openFilterEditor({
+      openExternalEditor({
         type: "edit",
         filter: token.filter,
         pos,

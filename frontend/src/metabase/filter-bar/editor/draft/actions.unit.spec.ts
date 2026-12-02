@@ -96,10 +96,10 @@ const setupEditor = ({
   stages = [],
   adapter = MOCK_ADAPTER,
 }: SetupOpts = {}) => {
-  const openFilterEditor = jest.fn();
+  const openExternalEditor = jest.fn();
   const actions = createDraftActions<MockFilter>({
     getAdapter: () => adapter,
-    openFilterEditor,
+    openExternalEditor,
   });
   const editor = new Editor({
     extensions: [
@@ -108,7 +108,7 @@ const setupEditor = ({
     ],
     content: tokensToContent(stages),
   });
-  return { editor, actions, openFilterEditor };
+  return { editor, actions, openExternalEditor };
 };
 
 const setup = (
@@ -273,8 +273,8 @@ describe("createDraftActions", () => {
   });
 
   describe("pickColumn", () => {
-    it("opens the filter editor for a column with no operators", () => {
-      const { editor, actions, openFilterEditor } = setupEditor();
+    it("opens the external editor for a column with no operators", () => {
+      const { editor, actions, openExternalEditor } = setupEditor();
       type(editor, "cr");
       actions.pickColumn(
         editor,
@@ -283,7 +283,7 @@ describe("createDraftActions", () => {
         0,
       );
       expect(findDraft(editor)).toBeNull();
-      expect(openFilterEditor).toHaveBeenCalledWith({
+      expect(openExternalEditor).toHaveBeenCalledWith({
         type: "new",
         column: CREATED_AT,
         pos: 0,
@@ -343,12 +343,12 @@ describe("createDraftActions", () => {
   });
 
   describe("editPill", () => {
-    it("opens the filter editor for a pill with no parts", () => {
+    it("opens the external editor for a pill with no parts", () => {
       const filter = mockSegment("Active users");
-      const { editor, actions, openFilterEditor } = setupPill(filter);
+      const { editor, actions, openExternalEditor } = setupPill(filter);
       expect(actions.editPill(editor, 0)).toBe(true);
       expect(findDraft(editor)).toBeNull();
-      expect(openFilterEditor).toHaveBeenCalledWith({
+      expect(openExternalEditor).toHaveBeenCalledWith({
         type: "edit",
         filter,
         pos: 0,

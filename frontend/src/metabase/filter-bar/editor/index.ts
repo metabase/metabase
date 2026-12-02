@@ -25,7 +25,7 @@ export type {
   DraftPart,
   DraftState,
   DraftStep,
-  FilterEditorRequest,
+  ExternalEditorRequest,
 } from "./draft/types";
 export { isDraftNode } from "./nodes/types";
 export {

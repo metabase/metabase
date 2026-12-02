@@ -5,7 +5,7 @@ import type { DraftNode } from "../nodes/types";
 
 export type Draft = { node: DraftNode; pos: number };
 
-export type FilterEditorRequest<F> = (
+export type ExternalEditorRequest<F> = (
   | { type: "edit"; filter: F; pos: number }
   | { type: "new"; column: FilterColumn | null; pos: number }
 ) & { targetStage: number };
