@@ -55,7 +55,6 @@ describe("preview requests", () => {
 
   it.each([
     ["/api/card/9", "question/9"],
-    ["/metabase/api/dashboard/9", "dashboard/9"],
     ["/api/collection/9/items", "collection/9"],
     ["/api/dashboard/9/query_metadata", "dashboard/9"],
   ])("reports a 404 from %s as the missing item %s", async (path, item) => {
@@ -66,6 +65,18 @@ describe("preview requests", () => {
 
     expect(onItemMissing).toHaveBeenCalledWith(item);
     uninstall();
+  });
+
+  it("reports a missing item of an instance on a subpath", async () => {
+    window.MetabaseRoot = "/metabase/";
+    const { onItemMissing, uninstall } = setup();
+    fetchMock.get("path:/metabase/api/dashboard/9", 404);
+
+    await window.fetch("/metabase/api/dashboard/9");
+
+    expect(onItemMissing).toHaveBeenCalledWith("dashboard/9");
+    uninstall();
+    window.MetabaseRoot = undefined;
   });
 
   it("reports no missing item for a refused item or a 404 under an item", async () => {

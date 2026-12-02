@@ -13,6 +13,17 @@ describe("getItemFromLink", () => {
     expect(getItemFromLink(link)).toBe(item);
   });
 
+  it.each([
+    "http://localhost:3000/metabase/dashboard/12-sales-overview",
+    "/dashboard/12-sales-overview",
+  ])("reads %s as dashboard/12 on an instance under /metabase", (link) => {
+    window.MetabaseRoot = "/metabase/";
+
+    expect(getItemFromLink(link)).toBe("dashboard/12");
+
+    window.MetabaseRoot = undefined;
+  });
+
   it.each(["", "hello", "/admin/settings", "/dashboard/abc", "/question/"])(
     "reads %p as no item",
     (link) => {
