@@ -5,6 +5,7 @@ import type { User } from "metabase-types/api";
 
 import { AddressBox } from "./AddressBox";
 import S from "./PreviewToolbar.module.css";
+import { PreviewedUserName } from "./PreviewedUserName";
 
 interface PreviewToolbarProps {
   user: User;
@@ -43,7 +44,7 @@ export function PreviewToolbar({
           <Icon name="eye" c="text-primary" />
           <Text fw="bold" c="text-primary">
             {isStarted
-              ? jt`Previewing as ${<strong key="name">{user.common_name}</strong>}`
+              ? jt`Previewing as ${<PreviewedUserName key="name" user={user} />}`
               : t`Starting the preview…`}
           </Text>
         </Flex>
