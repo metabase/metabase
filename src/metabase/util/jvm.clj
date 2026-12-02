@@ -316,7 +316,7 @@
       (let [response (thunk)]
         (if (done? response)
           response
-          (let [elapsed-ms (/ (- (System/nanoTime) start-nanos) 1e6)]
+          (let [elapsed-ms (/ (unchecked-subtract (System/nanoTime) start-nanos) 1e6)]
             (if (>= elapsed-ms timeout-ms)
               nil ; timeout reached
               (do

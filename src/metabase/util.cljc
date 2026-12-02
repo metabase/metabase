@@ -1220,7 +1220,8 @@
    (defn since-ms
      "Return how many milliseconds have elapsed since the given timer was started."
      [timer]
-     (/ (- (System/nanoTime) timer) 1e6)))
+     ;; unchecked, like the deadline helpers: a `System/nanoTime` difference is right even across its overflow
+     (/ (unchecked-subtract (System/nanoTime) (long timer)) 1e6)))
 
 #?(:clj
    (defn deadline-in
