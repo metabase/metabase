@@ -7,6 +7,7 @@ import {
   setupDatabaseEndpoints,
   setupDatabaseNotFoundEndpoint,
   setupDatabaseUsageInfoEndpoint,
+  setupDeleteDatabaseEndpointError,
   setupEnginesEndpoint,
   setupListTransformsEndpoint,
   setupUserAttributesEndpoint,
@@ -331,7 +332,8 @@ describe("DatabaseEditApp", () => {
   it("keeps removal modal open with server error when database removal fails (metabase#69309)", async () => {
     const database = createMockDatabase({ name: "Test Database" });
     setup({ database });
-    fetchMock.delete(`path:/api/database/${database.id}`, {
+    setupDeleteDatabaseEndpointError({
+      databaseId: database.id,
       status: 400,
       body: { message: "Cannot remove this database" },
     });
