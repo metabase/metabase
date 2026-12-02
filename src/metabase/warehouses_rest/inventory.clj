@@ -607,6 +607,9 @@
   "The schema groups and table families behind the text, as data. One schema group holds the schemas that have exactly
   the same entries. Its families are read from its first schema.
 
+  The structure can have more families than the text has table lines (`:entries`). A schema that the text writes as
+  differences from a shared base has only its added lines in the text, but every one of its families here.
+
   A family has the `:template` text, the number of `:tables` it stands for in one schema, up to three `:members` (the
   first, middle and last table by name; the first is the representative), the `:columns` of the representative, and
   the representative's table in up to two other schemas of the group (`:copies`). `table-signature` gives the column

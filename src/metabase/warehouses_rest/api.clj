@@ -539,7 +539,9 @@
    [:schemas_folded    {:description "Number of schemas whose tables were folded to one line to fit max-tokens."} :int]
    [:truncated         {:description "True when lines were cut from the end to fit max-tokens."} :boolean]
    [:structure         {:optional    true
-                        :description "With include-structure: the schema groups and table families behind the text."}
+                        :description (str "With include-structure: the schema groups and table families behind the text. A schema "
+                                          "that the text writes as differences from a base has all its families here, so "
+                                          "there can be more families than entries.")}
     [:map {:closed true}
      [:schema_groups
       [:sequential
