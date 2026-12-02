@@ -84,6 +84,7 @@ const OWN_COLUMNS: ColumnSpec[] = [
     table: EVENTS,
     column: "Event",
     kind: "string",
+    values: ["Page Viewed", "Button Clicked"],
     field: `${EVENTS}.Event`,
   },
   {
@@ -149,7 +150,6 @@ const SAMPLES: Record<string, string> = {
   "Accounts.Seats": "5, 12, 40",
   "Invoices.Payment": "$29.00, $290.00",
   [`${EVENTS}.Timestamp`]: "Oct 3, 2024, 2:15 PM",
-  [`${EVENTS}.Event`]: "Page Viewed, Button Clicked",
   [`${EVENTS}.Page URL`]: "/pricing, /signup",
 };
 

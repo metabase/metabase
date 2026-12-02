@@ -9,7 +9,7 @@ import type { Dimension } from "../explorer_v3/dimensions";
 
 import S from "./MappingCanvas.module.css";
 import { sampleOf } from "./catalog";
-import { grainOf, grainPairs, grainWarning, levelOf } from "./grain";
+import { grainOf, grainPairs, levelOf, matchWarning } from "./grain";
 import {
   type Component,
   type Matching,
@@ -176,7 +176,7 @@ export function MappingCanvas({
                     key={`${match.id}:${index}`}
                     d={`M ${x1} ${start.y} C ${x1 + gap / 2} ${start.y}, ${x2 - gap / 2} ${end.y}, ${x2} ${end.y}`}
                     className={
-                      grainWarning(match)
+                      matchWarning(match)
                         ? `${lineClass} ${S.warningLine}`
                         : lineClass
                     }
@@ -215,7 +215,7 @@ export function MappingCanvas({
                   const isDropTarget = canConnect(endpoint);
                   const reason = unavailableReason(endpoint);
                   const isUnavailable = reason !== undefined;
-                  const warning = match && grainWarning(match);
+                  const warning = match && matchWarning(match);
                   const level = levelOf(dimension);
                   const sample = sampleOf(dimension);
                   const isSelected =

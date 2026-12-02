@@ -821,6 +821,27 @@ function EmbeddedExplorer({
     previewSeries.length > 0 &&
     previewSeries.every(({ data }) => datasetContainsNoResults(data));
 
+  const components = pillsOf(draft, resolver);
+  // One term has nothing to match: its place goes to the chart.
+  const isSingleTerm = components.length === 1;
+  const preview = hasNoResults ? (
+    <Stack role="status" ta="center" gap="xs" py="lg">
+      <Text fw="bold">No results</Text>
+      <Text size="sm" c="text-secondary">
+        Try changing or removing a filter.
+      </Text>
+    </Stack>
+  ) : (
+    <Stack
+      className={PreviewS.frame}
+      data-display={viewerState.activeDimensionBreakout?.display}
+      data-size={isSingleTerm ? "large" : undefined}
+      gap={0}
+    >
+      <ExplorerBody />
+    </Stack>
+  );
+
   return (
     <MetricsViewerProvider value={{ ...viewerState, series: previewSeries }}>
       <Stack px="xl" h="100%" gap={0} className={PageS.root}>
@@ -849,20 +870,26 @@ function EmbeddedExplorer({
         </Box>
         <Flex flex="1 1 auto" mih={0} mx="-xl" mt="md" align="stretch">
           <Box flex="1 1 0" miw={0} h="100%">
-            <MappingCanvas
-              components={pillsOf(draft, resolver)}
-              matching={matching}
-              onChange={(next, endpoint) => {
-                if (next !== matching) {
-                  setPreviewRequest({
-                    matching: next,
-                    componentId: endpoint.componentId,
-                    dimensionId: endpoint.dimension.id,
-                  });
-                  onChangeMatching(next);
-                }
-              }}
-            />
+            {isSingleTerm ? (
+              <Box h="100%" px="xl" pb="xl">
+                {preview}
+              </Box>
+            ) : (
+              <MappingCanvas
+                components={components}
+                matching={matching}
+                onChange={(next, endpoint) => {
+                  if (next !== matching) {
+                    setPreviewRequest({
+                      matching: next,
+                      componentId: endpoint.componentId,
+                      dimensionId: endpoint.dimension.id,
+                    });
+                    onChangeMatching(next);
+                  }
+                }}
+              />
+            )}
           </Box>
           <Stack
             w="30%"
@@ -875,26 +902,12 @@ function EmbeddedExplorer({
             pb="lg"
             style={{ borderLeft: "1px solid var(--mb-color-border-neutral)" }}
           >
-            {hasNoResults ? (
-              <Stack role="status" ta="center" gap="xs" py="lg">
-                <Text fw="bold">No results</Text>
-                <Text size="sm" c="text-secondary">
-                  Try changing or removing a filter.
-                </Text>
-              </Stack>
-            ) : (
-              <Stack
-                className={PreviewS.frame}
-                data-display={viewerState.activeDimensionBreakout?.display}
-                gap={0}
-              >
-                <ExplorerBody />
-              </Stack>
-            )}
+            {!isSingleTerm && preview}
             <DimensionsPanel
               previewRequest={previewRequest}
               compact
-              components={pillsOf(draft, resolver)}
+              startsOverTime={isSingleTerm}
+              components={components}
               matching={matching}
               onChange={onChangeMatching}
               tableOfSource={(id) =>
