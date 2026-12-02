@@ -60,10 +60,19 @@ const PERMISSIONS_BY_GROUP_ID: PermissionsByGroupId = {
 
 const FIRST_COLLECTION_ID = 10;
 
+const CHILD_COLLECTION_ID = 11;
+
 export const FIRST_COLLECTION = createMockCollection({
   id: FIRST_COLLECTION_ID,
   name: "First collection",
-  children: [],
+  children: [
+    createMockCollection({
+      id: CHILD_COLLECTION_ID,
+      name: "Child collection",
+      location: `/${FIRST_COLLECTION_ID}/`,
+      children: [],
+    }),
+  ],
 });
 
 export const SPLIT_PERMISSIONS_MESSAGE =
@@ -143,10 +152,26 @@ export function setup({
   setupCollectionPermissionsGraphEndpoint({
     revision: 1,
     groups: {
-      [ALL_USERS_GROUP.id]: { root: "none", [FIRST_COLLECTION_ID]: "none" },
-      [ADMIN_GROUP.id]: { root: "write", [FIRST_COLLECTION_ID]: "write" },
-      [COLLECTION_GROUP.id]: { root: "write", [FIRST_COLLECTION_ID]: "write" },
-      [DATA_GROUP.id]: { root: "none", [FIRST_COLLECTION_ID]: "none" },
+      [ALL_USERS_GROUP.id]: {
+        root: "none",
+        [FIRST_COLLECTION_ID]: "none",
+        [CHILD_COLLECTION_ID]: "none",
+      },
+      [ADMIN_GROUP.id]: {
+        root: "write",
+        [FIRST_COLLECTION_ID]: "write",
+        [CHILD_COLLECTION_ID]: "write",
+      },
+      [COLLECTION_GROUP.id]: {
+        root: "write",
+        [FIRST_COLLECTION_ID]: "write",
+        [CHILD_COLLECTION_ID]: "write",
+      },
+      [DATA_GROUP.id]: {
+        root: "none",
+        [FIRST_COLLECTION_ID]: "none",
+        [CHILD_COLLECTION_ID]: "none",
+      },
     },
   });
 

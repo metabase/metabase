@@ -86,9 +86,9 @@ describe("PermissionsPageLayout", () => {
         await screen.findByText("Permissions for First collection"),
       ).toBeInTheDocument();
       await userEvent.click(getPermissionsSelect("All Users"));
-      await userEvent.click(
-        within(await screen.findByRole("listbox")).getByText("View"),
-      );
+      const popover = await screen.findByRole("dialog");
+      await userEvent.click(within(popover).getByRole("switch"));
+      await userEvent.click(within(popover).getByText("View"));
       expect(
         screen.getByText("You've made changes to permissions."),
       ).toBeInTheDocument();
