@@ -1636,20 +1636,24 @@
 (deftest enrich-with-metric-sources-offers-a-model-to-a-view-only-user-test
   (testing "A table metric whose table the user can view but not query is offered on a readable model on that table"
     (search.tu/with-temp-index-table
-      (mt/with-temp [:model/Card {model-id :id model-eid :entity_id}
-                     {:name "ViewOnly Venues model" :type :model :database_id (mt/id) :table_id (mt/id :venues)
-                      :dataset_query {:database (mt/id) :type :query :query {:source-table (mt/id :venues)}}}
-                     :model/Card {metric-id :id}
-                     {:name "ViewOnly Venues count" :type :metric :database_id (mt/id) :table_id (mt/id :venues)
-                      :dataset_query {:database (mt/id) :type :query
-                                      :query {:source-table (mt/id :venues) :aggregation [[:count]]}}}
-                     :model/Card {multi-id :id}
-                     {:name "ViewOnly Venues multi-stage count" :type :metric :database_id (mt/id)
-                      :table_id (mt/id :venues)
-                      :dataset_query {:database (mt/id) :type :query
-                                      :query {:source-query {:source-table (mt/id :venues)}
-                                              :aggregation  [[:count]]}}}]
-        (let [model-fields {:source_card_id                 model-id
+      (mt/with-model-cleanup [:model/Card]
+        (let [mp           (mt/metadata-provider)
+              venues-q     (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+              card-row     (fn [card-name card-type query]
+                             {:name                   card-name
+                              :type                   card-type
+                              :creator_id             (mt/user->id :crowberto)
+                              :database_id            (mt/id)
+                              :display                :table
+                              :visualization_settings {}
+                              :dataset_query          query})
+              [{model-id :id model-eid :entity_id} {metric-id :id} {multi-id :id}]
+              (mt/with-test-user :crowberto
+                (card/create-cards! [(card-row "ViewOnly Venues model" :model venues-q)
+                                     (card-row "ViewOnly Venues count" :metric (lib/aggregate venues-q (lib/count)))
+                                     (card-row "ViewOnly Venues multi-stage count" :metric
+                                               (-> venues-q lib/append-stage (lib/aggregate (lib/count))))]))
+              model-fields {:source_card_id                 model-id
                             :source_card_name               "ViewOnly Venues model"
                             :source_card_portable_entity_id model-eid}]
           (testing "with view-data and no create-queries"
