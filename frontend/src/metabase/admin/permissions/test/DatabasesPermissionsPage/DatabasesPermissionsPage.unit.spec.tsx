@@ -376,7 +376,15 @@ describe("DatabasesPermissionsPage", () => {
 
     it("enables the transforms permission once the group can write native queries, and saves it", async () => {
       fetchMock.put("path:/api/permissions/graph", (call) => {
-        const body = JSON.parse(String(call.options.body));
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          typeof body !== "object" ||
+          body === null ||
+          !("revision" in body) ||
+          typeof body.revision !== "number"
+        ) {
+          throw new Error("The saved permissions graph has no revision");
+        }
         return { ...body, revision: body.revision + 1 };
       });
       await setupTransforms(
@@ -432,13 +440,20 @@ describe("DatabasesPermissionsPage", () => {
         "path:/api/permissions/graph",
         { method: "PUT" },
       );
-      const { groups } = JSON.parse(String(saveCall.options.body));
-      expect(Object.keys(groups)).toEqual([String(ALL_USERS_GROUP.id)]);
-      expect(groups[ALL_USERS_GROUP.id][TEST_DATABASE.id]).toMatchObject({
-        [DataPermission.CREATE_QUERIES]:
-          DataPermissionValue.QUERY_BUILDER_AND_NATIVE,
-        [DataPermission.TRANSFORMS]: DataPermissionValue.YES,
-      });
+      const savedGraph: unknown = JSON.parse(String(saveCall.options.body));
+      expect(savedGraph).toEqual(
+        expect.objectContaining({
+          groups: {
+            [ALL_USERS_GROUP.id]: expect.objectContaining({
+              [TEST_DATABASE.id]: expect.objectContaining({
+                [DataPermission.CREATE_QUERIES]:
+                  DataPermissionValue.QUERY_BUILDER_AND_NATIVE,
+                [DataPermission.TRANSFORMS]: DataPermissionValue.YES,
+              }),
+            }),
+          },
+        }),
+      );
 
       await waitFor(() =>
         expect(
