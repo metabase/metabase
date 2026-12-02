@@ -20,17 +20,20 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private failed-results
-  "Results that fail the check."
-  #{"no-recipients" "auth-failed" "unreachable" "not-connected"})
-
-(def ^:private unknown-results
-  "Results that say the probe can't tell: they never fail the check. A real send that fails still does."
-  #{"error" "not-cached"})
+(def ^:private result->status
+  "The status of each result of a channel's probe. Unknown ones say the probe can't tell: a real send that fails still
+  fails the check."
+  {"ok"            :pass
+   "no-recipients" :fail
+   "auth-failed"   :fail
+   "unreachable"   :fail
+   "not-connected" :fail
+   "error"         :unknown
+   "not-cached"    :unknown})
 
 (mr/def ::result
   "What the refresh found for one channel."
-  (into [:enum "ok"] (concat (sort failed-results) (sort unknown-results))))
+  (into [:enum] (keys result->status)))
 
 (mr/def ::channel-result
   "The result for one channel."
@@ -126,17 +129,11 @@
     ["slack" "error"]             (tru "Couldn''t check Slack. Check the server logs for the underlying error.")
     (tru "Couldn''t check this channel. Check the server logs for the underlying error.")))
 
-(defn- status
-  [{:keys [result]}]
-  (cond
-    (= result "ok")                   :pass
-    (contains? failed-results result) :fail
-    :else                             :unknown))
-
 (defn- probe-item
+  "The item for what the last refresh found for `channel`, unknown when it didn't check that channel."
   [channel stored]
-  (if-let [channel-result (m/find-first #(same-channel? channel %) (:channels stored))]
-    {:status (status channel-result), :message (str (message channel-result))}
+  (if-let [{:keys [result] :as channel-result} (m/find-first #(same-channel? channel %) (:channels stored))]
+    {:status (result->status result), :message (str (message channel-result))}
     {:status  :unknown
      :message (if stored
                 (tru "Not checked since the notification settings changed")
@@ -151,8 +148,9 @@
        frequencies))
 
 (defn- delivery-item
+  "A failing item when open advisories couldn't be delivered through `channel`, else nil."
   [{:keys [channel]} undelivered-count]
-  (when (pos? (or undelivered-count 0))
+  (when undelivered-count
     {:status  :fail
      :message (case channel
                 "email" (trun "{0} open advisory couldn''t be delivered by email."
@@ -170,8 +168,8 @@
     (if (empty? channels)
       [{:status :fail, :message (tru "No notification channel is set up for Security Center")}]
       (let [undelivered (undelivered-counts)]
-        (into []
-              (mapcat (fn [{:keys [channel] :as c}]
-                        (cons (probe-item c stored)
-                              (some-> (delivery-item c (get undelivered channel)) list))))
-              channels)))))
+        (vec (for [{:keys [channel] :as c} channels
+                   item                    [(probe-item c stored)
+                                            (delivery-item c (get undelivered channel))]
+                   :when item]
+               item))))))
