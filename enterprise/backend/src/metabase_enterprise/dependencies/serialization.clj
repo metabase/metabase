@@ -5,7 +5,6 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.models.serialized-entity :as models.serialized-entity]
    [metabase-enterprise.dependencies.settings :as deps.settings]
-   [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.json :as json]
@@ -33,7 +32,7 @@
 (defn- exported-update
   "What the SerializedEntity of the exported `entity` stores."
   [entity]
-  (let [yaml (ee.serialization/entity-yaml entity)]
+  (let [yaml (serialization/entity-yaml entity)]
     {:yaml      yaml
      :resources (some-> (not-empty (:serdes/resources entity)) json/encode)
      :blob_id   (blob-id yaml)}))

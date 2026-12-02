@@ -26,6 +26,7 @@
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.export :as serialization.export]
+   [metabase.serialization.files :as serialization.files]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
    [metabase.serialization.parameters :as serialization.parameters]
@@ -80,6 +81,26 @@
   insert!
   insert-stub-users!
   update!]
+ [serialization.files
+  entity-file-path
+  entity-file-path?
+  entity-file-paths
+  entity-yaml
+  file-namer
+  legal-top-level-paths
+  parse-key
+  read-resources
+  read-timestamps
+  replaced-top-level-paths
+  resolve-storage-paths
+  resource-files
+  serialization-deep-sort
+  serialization-sorted-map
+  shared-top-level-paths
+  slugify-name
+  without-resources
+  yaml-content
+  yaml-file-path]
  [serialization.storage
   batch-storage-paths
   collection-namespace-folder

@@ -4275,8 +4275,7 @@
            system
            util
            util.graph
-           enterprise/dependencies
-           enterprise/serialization}
+           enterprise/dependencies}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
@@ -4430,8 +4429,7 @@
            util
            util.config
            util.graph
-           enterprise/permissions.sandbox
-           enterprise/serialization}
+           enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
@@ -4544,8 +4542,8 @@
            analytics.interface
            driver
            models
-           util
-           enterprise/serialization}}
+           serialization
+           util}}
 
   enterprise/metabot
   {:team           "Metabot"
@@ -4818,7 +4816,6 @@
            warehouses.schema
            enterprise/data-testing
            enterprise/dependencies
-           enterprise/serialization
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
@@ -4953,14 +4950,12 @@
    :api #{metabase-enterprise.serialization.api
            metabase-enterprise.serialization.cmd
            metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.dump
            metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db
            appearance
            collections
-           lib
            lib.schema
            logger
            plugins
