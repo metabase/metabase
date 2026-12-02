@@ -1363,13 +1363,12 @@
             date     (lib.metadata/field mp (mt/id :checkins :date))
             query    (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
                          (lib/aggregate (lib/count)))
-            expected (-> query
-                         (lib/filter (lib/between date "2014-03-01" "2014-03-31"))
-                         qp/process-query
-                         mt/rows)
-            legacy   (assoc-in (lib/->legacy-MBQL query) [:query :filter]
+            expected (->> (lib/filter query (lib/between date "2014-03-01" "2014-03-31"))
+                          qp/process-query
+                          (mt/formatted-rows [int]))
+            legacy   (assoc-in #_{:clj-kondo/ignore [:deprecated-var]} (lib/->legacy-MBQL query) [:query :filter]
                                [:between [:field (mt/id :checkins :date) nil]
                                 [:absolute-datetime "2014-03-01" :day]
                                 [:absolute-datetime "2014-03-31" :day]])]
         (is (= expected
-               (mt/rows (mt/user-http-request :crowberto :post 202 "dataset" legacy))))))))
+               (mt/formatted-rows [int] (mt/user-http-request :crowberto :post 202 "dataset" legacy))))))))
