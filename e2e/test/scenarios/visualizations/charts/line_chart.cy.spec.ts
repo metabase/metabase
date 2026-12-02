@@ -359,6 +359,8 @@ describe("scenarios > visualizations > line chart", () => {
         display: "line",
       });
 
+      cy.findAllByTestId("legend-item").should("have.length", 2);
+
       H.openVizSettingsSidebar();
       H.leftSidebar().within(() => {
         cy.findByText("Display").click();
@@ -391,18 +393,25 @@ describe("scenarios > visualizations > line chart", () => {
         cy.icon("bar").click();
       });
 
+      H.popover().within(() => {
+        cy.findByText("Formatting").click();
+        cy.findByPlaceholderText("$").type("$").blur();
+      });
+
       H.leftSidebar().within(() => {
         cy.button("Done").click();
       });
 
-      // The brush uses the point positions, so wait until the chart fills the
-      // space of the closed sidebar
-      H.leftSidebar().should(($sidebar) => {
-        expect($sidebar[0].getBoundingClientRect().width).to.equal(0);
-      });
-      H.echartsContainer().should(($container) => {
-        const svgWidth = Number($container.find("svg").first().attr("width"));
-        expect(svgWidth).to.be.closeTo($container[0].clientWidth, 1);
+      // Wait for the chart to render the changed settings before the brush
+      H.echartsContainer().findByText("$60,000").should("be.visible");
+
+      H.cartesianChartCircle().first().trigger("mousemove");
+      H.assertEChartsTooltip({
+        rows: [
+          { name: "Sum of Total", value: "$52.76" },
+          { name: "Average of Quantity", value: "2" },
+        ],
+        blurAfter: true,
       });
 
       H.applyBrushToPoints(6, 10);
