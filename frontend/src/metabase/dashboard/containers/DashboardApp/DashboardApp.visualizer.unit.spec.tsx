@@ -1133,36 +1133,32 @@ async function addDataset(name: string) {
   // the picker stays mounted while hidden, so check that users can see it
   expect(search).toBeVisible();
   await userEvent.clear(search);
-  const searchCallCount = getSearchCalls(name).length;
   await userEvent.type(search, name);
-  // The list searches after a debounce and keys its buttons by position. A
-  // click before that search ends can land on the item that takes its place.
-  await waitFor(() =>
-    expect(getSearchCalls(name).length).toBeGreaterThan(searchCallCount),
-  );
-  await act(() => fetchMock.callHistory.flush(true));
+  // The list searches after a debounce and keys its buttons by position. Wait
+  // until it shows only the search results, so that the click lands on them.
   const datasetsList = within(modal).getByTestId("datasets-list");
-  await within(datasetsList).findByText(name);
-  const item = getItemWithText(
-    within(datasetsList).getAllByTestId("swap-dataset-button"),
-    name,
-  );
-  expect(item).toBeVisible();
-  expect(item).toHaveAttribute("aria-pressed", "false");
-  await userEvent.click(item);
-  await waitFor(() => expect(item).toHaveAttribute("aria-pressed", "true"));
+  const getItems = () =>
+    within(datasetsList).queryAllByTestId("swap-dataset-button");
+  await waitFor(() => {
+    const items = getItems();
+    expect(items.length).toBeGreaterThan(0);
+    expect(
+      items.every((item) =>
+        item.textContent?.toLowerCase().includes(name.toLowerCase()),
+      ),
+    ).toBe(true);
+  });
+  const getItem = () => getItemWithText(getItems(), name);
+  expect(getItem()).toBeVisible();
+  expect(getItem()).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(getItem());
+  await waitFor(() => expect(getItem()).toHaveAttribute("aria-pressed", "true"));
   // the data source is added once its query results are in
   await waitFor(() =>
     expect(
       within(getDataSourceItem(name)).getAllByTestId("column-list-item").length,
     ).toBeGreaterThan(0),
   );
-}
-
-function getSearchCalls(query: string) {
-  return fetchMock.callHistory
-    .calls("path:/api/search")
-    .filter((call) => new URL(call.url).searchParams.get("q") === query);
 }
 
 function getItemWithText(items: HTMLElement[], text: string) {

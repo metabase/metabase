@@ -2776,9 +2776,12 @@ describe("DashboardApp > filters", () => {
         within(screen.getByTestId("dashcard")).getByText("No valid fields"),
       ).toBeInTheDocument();
 
-      await userEvent.click(
-        within(sidebar).getByRole("button", { name: "Remove" }),
-      );
+      // Remove stays disabled until the subscriptions response arrives
+      const removeButton = within(sidebar).getByRole("button", {
+        name: "Remove",
+      });
+      await waitFor(() => expect(removeButton).toBeEnabled());
+      await userEvent.click(removeButton);
       expect(
         within(
           screen.getByTestId("edit-dashboard-parameters-widget-container"),
