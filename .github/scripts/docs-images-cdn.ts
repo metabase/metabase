@@ -11,7 +11,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 export const cdnKey = (bytes: Uint8Array, repoPath: string) =>
-  `docs/${createHash("sha256").update(bytes).digest("hex")}/${path.posix
+  `metabase-docs/${createHash("sha256").update(bytes).digest("hex")}/${path.posix
     .basename(repoPath)
     .replace(/[^A-Za-z0-9._-]/g, "-")}`;
 
@@ -30,28 +30,55 @@ export function rewriteMarkdown(
   mdRepoPath: string,
   urlByRepoPath: Map<string, string>,
 ) {
-  const used = new Set<string>();
-  const rewritten = text.replace(/\]\(([^\s)]+)/g, (match, dest: string) => {
+  const resolve = (dest: string) => {
     const [, file, suffix] = dest.match(/^([^#?]*)(.*)$/)!;
     let decoded = file;
     try {
       decoded = decodeURIComponent(file);
     } catch {}
     const target = path.posix.join(path.posix.dirname(mdRepoPath), decoded);
-    const url = urlByRepoPath.get(target);
-    if (dest.startsWith("/") || !url) {
+    const url = dest.startsWith("/") ? undefined : urlByRepoPath.get(target);
+    return { target, url, suffix };
+  };
+  const used = new Set<string>();
+  const rewrite = (match: string, before: string, dest: string) => {
+    const { target, url, suffix } = resolve(dest);
+    if (!url) {
       return match;
     }
     used.add(target);
-    return `](${url}${suffix}`;
-  });
+    return `${before}${url}${suffix}`;
+  };
+
+  const code: string[] = [];
+  const masked = text.replace(
+    /^[ \t]*(`{3,}|~{3,}).*\n[\s\S]*?(?:^[ \t]*\1.*$|(?![\s\S]))|(`+)(?!`).*?(?<!`)\2(?!`)/gm,
+    (match) => `\0${code.push(match) - 1}\0`,
+  );
+  const rewritten = masked
+    .replace(/(\]\()([^\s)]+)/g, rewrite)
+    .replace(/^( {0,3}\[[^\]]+\]:[ \t]*)(\S+)/gm, rewrite)
+    .replace(/(<img\s[^>]*?\bsrc\s*=\s*["'])([^"']+)/gi, rewrite);
   const urls = new Set(urlByRepoPath.values());
   const wrapped = rewritten.replace(
-    /(?<!\[)!\[([^\]]*)\]\(([^\s)#?]+)(#gh-(?:dark|light)-mode-only)(\s+"[^"]*")?\)/g,
-    (match, alt: string, url: string, suffix: string, title = "") =>
-      urls.has(url) ? `[![${alt}](${url}${title})](${url}${suffix})` : match,
+    /(?<!\[)!\[((?:[^[\]]|\[[^\]]*\])*)\]\(([^\s)#?]+)(\?[^\s)#]*)?(#gh-(?:dark|light)-mode-only)(\s+"[^"]*")?\)/g,
+    (match, alt: string, url: string, query = "", suffix: string, title = "") =>
+      urls.has(url)
+        ? `[![${alt}](${url}${query}${title})](${url}${query}${suffix})`
+        : match,
   );
-  return { text: wrapped, used };
+  // Forms the rewrites above don't parse, so main() won't delete a file a page still needs.
+  const missed = new Set(
+    [...wrapped.matchAll(/[^\s"'()<>[\]=]+\.(?:png|gif)\b/gi)]
+      .map(([ref]) => resolve(ref))
+      .filter(({ url }) => url)
+      .map(({ target }) => target),
+  );
+  return {
+    text: wrapped.replace(/\0(\d+)\0/g, (_, i) => code[Number(i)]),
+    used,
+    missed,
+  };
 }
 
 function upload(file: string, key: string, bytes: Buffer) {
@@ -136,6 +163,7 @@ function main() {
   );
   const rewrites = new Map<string, string>();
   const used = new Set<string>();
+  const missed: [string, string][] = [];
   const pages = readdirSync("docs", { recursive: true })
     .map((entry) => path.posix.join("docs", String(entry)))
     .filter((f) => f.endsWith(".md"));
@@ -144,6 +172,7 @@ function main() {
     const before = readFileSync(md, "utf8");
     const after = rewriteMarkdown(before, md, urlByRepoPath);
     after.used.forEach((f) => used.add(f));
+    after.missed.forEach((f) => missed.push([md, f]));
     if (after.text !== before) {
       rewrites.set(md, after.text);
     }
@@ -157,6 +186,12 @@ function main() {
         "No page links to this image inline, like ![alt](./images/x.png). Link it that way or remove it.",
       );
     }
+  }
+  for (const [md, f] of missed.filter(([, f]) => used.has(f))) {
+    fail(
+      md,
+      `This page refers to ${f} in a form the bot can't rewrite. Link it like ![alt](./images/x.png).`,
+    );
   }
   if (process.exitCode) {
     return;
