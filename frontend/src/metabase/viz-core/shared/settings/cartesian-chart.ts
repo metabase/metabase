@@ -112,7 +112,12 @@ export function getDefaultDimensions(
     return prevDimensions;
   }
 
-  return preserveExistingColumnsOrder(prevDimensions, defaultDimensions);
+  return preserveExistingColumnsOrder(
+    hasData && defaultDimensions[0] != null
+      ? prevDimensionsRaw
+      : prevDimensions,
+    defaultDimensions,
+  );
 }
 
 export function getDefaultMetrics(

@@ -193,6 +193,60 @@ describe("GRAPH_DATA_SETTINGS", () => {
     expect(settings["graph.metrics"]).toEqual(["count"]);
   });
 
+  it("should keep series dimension and series order when stored x-axis dimension is replaced", () => {
+    const seriesOrder = [
+      { key: "V1", name: "V1", color: "#509EE3", enabled: true },
+      { key: "V2", name: "V2", color: "#88BF4D", enabled: false },
+    ];
+    const storedSettings: VisualizationSettings = {
+      "graph.dimensions": ["CATEGORY", "VENDOR"],
+      "graph.metrics": ["count"],
+      "graph.series_order_dimension": "VENDOR",
+      "graph.series_order": seriesOrder,
+    };
+    const settings = getComputedSettings(
+      GRAPH_DATA_SETTINGS,
+      [
+        createMockSingleSeries(
+          createMockCard({
+            display: "bar",
+            visualization_settings: storedSettings,
+          }),
+          createMockDataset({
+            data: createMockDatasetData({
+              cols: [
+                ...["TITLE", "VENDOR"].map((name) =>
+                  createMockColumn({
+                    name,
+                    source: "breakout",
+                    base_type: "type/Text",
+                    effective_type: "type/Text",
+                  }),
+                ),
+                createMockColumn({
+                  name: "count",
+                  source: "aggregation",
+                  base_type: "type/Integer",
+                  effective_type: "type/Integer",
+                }),
+              ],
+              rows: ["t1", "t2"].flatMap((title) => [
+                [title, "V1", 1],
+                [title, "V2", 2],
+              ]),
+            }),
+          }),
+        ),
+      ],
+      storedSettings,
+    );
+    expect(settings["graph.dimensions"]).toEqual(["TITLE", "VENDOR"]);
+    expect(settings["graph.series_order"]).toEqual([
+      expect.objectContaining({ key: "V1", enabled: true }),
+      expect.objectContaining({ key: "V2", enabled: false }),
+    ]);
+  });
+
   it("should reset scatter metric that becomes dimension when stored dimension is removed", () => {
     const storedSettings: VisualizationSettings = {
       "graph.dimensions": ["X"],
