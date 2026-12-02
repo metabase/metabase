@@ -2708,19 +2708,6 @@
    time :- ms/TemporalInstant]
   (queries.db/set-card-last-used-at! id time))
 
-(defmethod collection/shift-positions-in-collection! :model/Card
-  [_model collection-id positions direction]
-  (t2/with-transaction [_conn]
-    (let [previous (vec (queries.db/cards-at-positions collection-id positions))]
-      (u/prog1 (queries.db/shift-card-positions! collection-id positions direction)
-        (events/publish-event! :event/card-update
-                               (events/update-event (u/index-by :id previous)
-                                                    (mapv (fn [card]
-                                                            {:id                  (:id card)
-                                                             :collection_position (({:+ inc :- dec} direction)
-                                                                                   (:collection_position card))})
-                                                          previous)))))))
-
 (defmethod collection/positioned-rows-in-collections :model/Card
   [_model collection-ids]
   (queries.db/positioned-cards-in-collections (vec collection-ids)))

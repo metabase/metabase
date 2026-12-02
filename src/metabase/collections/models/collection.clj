@@ -2426,34 +2426,9 @@
 
 (defmethod delete-in-collections! :default [model _collection-ids _opts] (not-a-follower model))
 
-(defmulti shift-positions-in-collection!
-  "Adds one to, or subtracts one from, the `collection_position` of the rows of `model` in the Collection with
-  `collection-id` whose position is in `positions`, `{:from n :to m}` with either bound left out, as `direction`, `:+` or
-  `:-`, says, and returns the number updated, which a model that has a position in its Collection implements with its own
-  write function."
-  {:arglists '([model collection-id positions direction])}
-  (fn [model _collection-id _positions _direction] model))
-
 (def ^:private positioned-models
   "The models whose rows have a position in their Collection."
   [:model/Card :model/Dashboard :model/Pulse :model/Document])
-
-(defn position-clause
-  "The HoneySQL condition on `collection_position` for `positions`, `{:from n :to m}` with either bound left out, which
-  is any position when both are."
-  [{:keys [from to]}]
-  (cond
-    (and from to) [:between from to]
-    from          [:>= from]
-    to            [:<= to]
-    :else         [:not= nil]))
-
-(defn- shift-positions!
-  "Shifts the positions in `positions` of each of [[positioned-models]] in the Collection with `collection-id` by one."
-  [collection-id positions direction]
-  (doseq [model positioned-models]
-    (t2/resolve-model model)
-    (shift-positions-in-collection! model collection-id positions direction)))
 
 (defn position-updates
   "The `{:id :collection_position}` of each of `rows`, with an `:id` and a `:collection_position`, whose position
@@ -2482,6 +2457,24 @@
   Collection implements with its own write function."
   {:arglists '([model id->position])}
   (fn [model _id->position] model))
+
+(defn- shift-positions!
+  "Shifts by one, as `direction`, `:+` or `:-`, says, the positions in `positions`, `{:from n :to m}` with either bound
+  left out, of each of [[positioned-models]] in the Collection with `collection-id`, through their write functions,
+  leaving out a row the shift would take below 1, the row being moved, which its caller positions."
+  [collection-id {:keys [from to]} direction]
+  (doseq [model positioned-models]
+    (t2/resolve-model model)
+    (let [shift        ({:+ inc :- dec} direction)
+          id->position (into {}
+                             (keep (fn [{:keys [id collection_position]}]
+                                     (when (and (or (nil? from) (>= collection_position from))
+                                                (or (nil? to) (<= collection_position to))
+                                                (pos? (shift collection_position)))
+                                       [id (shift collection_position)])))
+                             (positioned-rows-in-collections model [collection-id]))]
+      (when (seq id->position)
+        (update-positions! model id->position)))))
 
 (defn collection-ids-clause
   "The HoneySQL condition that `:collection_id` is one of `collection-ids`, nil for the root."
