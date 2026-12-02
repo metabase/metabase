@@ -17,21 +17,6 @@ import type { Draft, DraftState, DraftStep } from "../types";
 
 import { removeDraft } from "./lifecycle";
 
-const moveBetweenInputs = (editor: Editor, isBackward: boolean) => {
-  const caret = getCaretInput(editor);
-  if (!caret) {
-    return false;
-  }
-  const isAtInnerEdge = isBackward
-    ? caret.isAtStart && !caret.isFirst
-    : caret.isAtEnd && !caret.isLast;
-  const target = caret.inputs[caret.index + (isBackward ? -1 : 1)];
-  if (!isAtInnerEdge || !target) {
-    return false;
-  }
-  return editor.commands.setTextSelection(isBackward ? target.to : target.from);
-};
-
 const finishPartEdit = (editor: Editor, draft: Draft) =>
   readDraft(draft).edited !== null &&
   placeDraftInput(editor, draft, readParts(draft), "value");
@@ -57,19 +42,7 @@ const getNextStep = (
   return step === "operator" && operator ? "value" : null;
 };
 
-const moveToPart = (editor: Editor, isBackward: boolean) => {
-  const caret = getCaretInput(editor);
-  const isAtOuterEdge = isBackward
-    ? caret?.isAtStart && caret.isFirst
-    : caret?.isAtEnd && caret.isLast;
-  const step = caret ? getNextStep(readDraft(caret.draft), isBackward) : null;
-  if (!caret || !isAtOuterEdge || !step) {
-    return false;
-  }
-  return placeDraftInput(editor, caret.draft, readParts(caret.draft), step);
-};
-
-export const tabToPart = (editor: Editor, isBackward: boolean) => {
+const tabToPart = (editor: Editor, isBackward: boolean) => {
   const caret = getCaretInput(editor);
   if (!caret) {
     return false;
@@ -157,15 +130,25 @@ const removeDraftAtCaret = (editor: Editor) => {
   return true;
 };
 
-const leaveDraftEdge = (editor: Editor, isBackward: boolean) => {
+const moveByArrow = (editor: Editor, isBackward: boolean) => {
   const caret = getCaretInput(editor);
-  const isAtEdge = isBackward
-    ? caret?.isAtStart && caret.isFirst
-    : caret?.isAtEnd && caret.isLast;
-  if (!caret || !isAtEdge) {
+  const isAtInputEdge = isBackward ? caret?.isAtStart : caret?.isAtEnd;
+  if (!caret || !isAtInputEdge) {
     return false;
   }
-  const { draft } = caret;
+  const { draft, inputs, index, isFirst, isLast } = caret;
+  const isAtDraftEdge = isBackward ? isFirst : isLast;
+  if (!isAtDraftEdge) {
+    const target = inputs[index + (isBackward ? -1 : 1)];
+    return (
+      target !== undefined &&
+      editor.commands.setTextSelection(isBackward ? target.to : target.from)
+    );
+  }
+  const step = getNextStep(readDraft(draft), isBackward);
+  if (step && placeDraftInput(editor, draft, readParts(draft), step)) {
+    return true;
+  }
   const edge = isBackward ? draft.pos : draft.pos + draft.node.nodeSize;
   return moveCaretPast(editor, edge, isBackward);
 };
@@ -187,14 +170,8 @@ export const createDraftKeys = () =>
       Delete: ({ editor }) => keepRangeAnd(editor),
       Tab: ({ editor }) => tabToPart(editor, false),
       "Shift-Tab": ({ editor }) => tabToPart(editor, true),
-      ArrowLeft: ({ editor }) =>
-        moveBetweenInputs(editor, true) ||
-        moveToPart(editor, true) ||
-        leaveDraftEdge(editor, true),
-      ArrowRight: ({ editor }) =>
-        moveBetweenInputs(editor, false) ||
-        moveToPart(editor, false) ||
-        leaveDraftEdge(editor, false),
+      ArrowLeft: ({ editor }) => moveByArrow(editor, true),
+      ArrowRight: ({ editor }) => moveByArrow(editor, false),
       Home: ({ editor }) => moveCaretInDraft(editor, "start"),
       End: ({ editor }) => moveCaretInDraft(editor, "end"),
       "Meta-ArrowLeft": ({ editor }) => moveCaretInDraft(editor, "start"),
