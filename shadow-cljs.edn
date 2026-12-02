@@ -14,10 +14,13 @@
    :output-dir "target/cljs_release/"
    :dev        {:output-dir "target/cljs_dev/"
                 :compiler-options {:reader-features #{:cljs-dev}}}
-   ;; Emit keyword constants without the full name and hash, see
-   ;; metabase.shadow.hooks/define-shadow-keyword-helpers.
-   :release    {:compiler-options {:shadow-keywords true}}
-   :build-hooks [(metabase.shadow.hooks/define-shadow-keyword-helpers)]
+   :release    {:compiler-options {;; Emit keyword constants without the full name and hash.
+                                   :shadow-keywords true
+                                   ;; Emit vector literals as `PersistentVector.fromArray([...], true)`.
+                                   :metabase/compact-vector-literals true
+                                   }}
+   :build-hooks [(metabase.shadow.hooks/define-shadow-keyword-helpers)
+                 (metabase.shadow.hooks/compact-vector-literals)]
    :compiler-options {:reader-features #{:cljs-release}
                       :source-map      true
                       :warnings        {:fn-deprecated false}}
