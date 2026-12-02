@@ -9,17 +9,17 @@
 (deftest periodically!-test
   (let [state (atom nil)
         calls (atom 0)
-        run!  #(mq.polling/periodically! state 60000 "test" (fn [] (swap! calls inc)))]
+        tick! #(mq.polling/periodically! state 60000 "test" (fn [] (swap! calls inc)))]
     (testing "a task that has never run is due, and does not run again inside its interval"
-      (run!)
-      (run!)
+      (tick!)
+      (tick!)
       (is (= 1 @calls)))
     (testing "once the interval has passed, it runs again"
       (reset! state (u/deadline-in 0))
-      (run!)
+      (tick!)
       (is (= 2 @calls)))
     (testing "a task that throws is logged, and still waits out its interval"
       (reset! state nil)
       (mq.polling/periodically! state 60000 "test" #(throw (Exception. "boom")))
-      (run!)
+      (tick!)
       (is (= 2 @calls)))))

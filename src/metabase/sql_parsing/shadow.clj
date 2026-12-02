@@ -143,8 +143,8 @@
       (.allowCoreThreadTimeOut true))))
 
 (defn- log-due?
-  "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap records the
-  time."
+  "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap sets the
+  method's next deadline."
   [next-logged method]
   (let [[before after] (swap-vals! next-logged
                                    (fn [logged]
