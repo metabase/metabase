@@ -12,6 +12,7 @@ import {
 import Visualization from "metabase/visualizations/components/Visualization";
 import type {
   DatasetColumn,
+  DatasetData,
   RowValue,
   SingleSeries,
   VisualizationDisplay,
@@ -43,11 +44,15 @@ export function createDateColumn(
   });
 }
 
-export function createMetricColumn(
-  name: string,
-  displayName: string,
+export function createMetricColumn({
+  name,
+  displayName,
   baseType = "type/Float",
-): DatasetColumn {
+}: {
+  name: string;
+  displayName: string;
+  baseType?: string;
+}): DatasetColumn {
   return createMockColumn({
     name,
     display_name: displayName,
@@ -80,6 +85,7 @@ interface SeriesOpts {
   settings?: VisualizationSettings;
   /** The time zone that the backend sends dates in */
   resultsTimezone?: string;
+  insights?: DatasetData["insights"];
 }
 
 export function createSeries({
@@ -90,6 +96,7 @@ export function createSeries({
   rows,
   settings = {},
   resultsTimezone = "US/Pacific",
+  insights,
 }: SeriesOpts): SingleSeries {
   return {
     card: createMockCard({
@@ -106,6 +113,7 @@ export function createSeries({
       cols,
       rows,
       results_timezone: resultsTimezone,
+      insights,
     }),
   };
 }

@@ -28,6 +28,7 @@ import type {
   TestStageWithSourceSpec,
   UnsavedCard,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 import {
   createMockColumn,
   createMockDataset,
@@ -57,12 +58,17 @@ const CATEGORY_COLORS = {
 type Category = keyof typeof CATEGORY_COLORS;
 const CATEGORIES: Category[] = ["Doohickey", "Gadget", "Gizmo", "Widget"];
 
-function createAggregationColumn(
-  name: string,
-  displayName: string,
-  index: number,
+function createAggregationColumn({
+  name,
+  displayName,
+  index,
   baseType = "type/BigInteger",
-): DatasetColumn {
+}: {
+  name: string;
+  displayName: string;
+  index: number;
+  baseType?: string;
+}): DatasetColumn {
   return createMockColumn({
     name,
     display_name: displayName,
@@ -140,7 +146,7 @@ function removeUuids(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(removeUuids);
   }
-  if (typeof value === "object" && value !== null) {
+  if (isObject(value)) {
     return Object.fromEntries(
       Object.entries(value)
         .filter(([key]) => key !== "lib/uuid")
@@ -151,7 +157,7 @@ function removeUuids(value: unknown): unknown {
 }
 
 function getStages(query: unknown) {
-  return typeof query === "object" && query !== null && "stages" in query
+  return isObject(query) && "stages" in query
     ? removeUuids(query.stages)
     : undefined;
 }
@@ -172,8 +178,7 @@ async function setupAdhocQuestion(card: UnsavedCard, dataset: Dataset) {
     response: (call: CallLog) => {
       const body: unknown = JSON.parse(String(call.options.body));
       const isCardQuery =
-        typeof body === "object" &&
-        body !== null &&
+        isObject(body) &&
         "database" in body &&
         body.database === SAMPLE_DB_ID &&
         _.isEqual(getStages(body), getStages(card.dataset_query));
@@ -311,9 +316,9 @@ describe("QueryBuilder > cartesian charts", () => {
       [
         PRODUCT_RATING_COLUMN,
         PRODUCT_CATEGORY_COLUMN,
-        createAggregationColumn("count", "Count", 0),
-        createAggregationColumn("sum", "Sum of Total", 1, "type/Float"),
-        createAggregationColumn("avg", "Average of Quantity", 2, "type/Float"),
+        createAggregationColumn({ name: "count", displayName: "Count", index: 0 }),
+        createAggregationColumn({ name: "sum", displayName: "Sum of Total", index: 1, baseType: "type/Float" }),
+        createAggregationColumn({ name: "avg", displayName: "Average of Quantity", index: 2, baseType: "type/Float" }),
       ],
       RATINGS.flatMap((rating, ratingIndex) =>
         CATEGORIES.map((category) => [
@@ -436,7 +441,7 @@ describe("QueryBuilder > cartesian charts", () => {
       [
         CREATED_AT_YEAR_COLUMN,
         PRODUCT_CATEGORY_COLUMN,
-        createAggregationColumn("count", "Count", 0),
+        createAggregationColumn({ name: "count", displayName: "Count", index: 0 }),
       ],
       YEARS.flatMap((year, yearIndex) =>
         CATEGORIES.map((category) => [
@@ -543,8 +548,8 @@ describe("QueryBuilder > cartesian charts", () => {
           createDataset(
             [
               CREATED_AT_MONTH_COLUMN,
-              createAggregationColumn("sum", "Sum of Quantity", 0),
-              createAggregationColumn("sum_2", "Sum of Total", 1, "type/Float"),
+              createAggregationColumn({ name: "sum", displayName: "Sum of Quantity", index: 0 }),
+              createAggregationColumn({ name: "sum_2", displayName: "Sum of Total", index: 1, baseType: "type/Float" }),
             ],
             [
               ["2025-04-01T00:00:00Z", 27, 52.76],

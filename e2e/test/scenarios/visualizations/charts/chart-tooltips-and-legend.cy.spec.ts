@@ -77,7 +77,7 @@ union all select 2, 20, 'short value'`,
       .trigger("mousemove");
 
     cy.window().then((appWindow) => {
-      H.echartsTooltip().then(($tooltip) => {
+      H.echartsTooltip().should(($tooltip) => {
         const tooltipRoot = $tooltip[0].parentElement;
         expect(tooltipRoot).not.to.be.null;
         if (tooltipRoot == null) {
@@ -194,7 +194,7 @@ union all select 2, 20, 'short value'`,
     H.saveDashcardVisualizerModalSettings();
     H.saveDashboard();
 
-    // the titles come back from the backend
+    cy.log("the titles come back from the backend");
     cy.get<DashboardId>("@dashboardId").then((dashboardId) => {
       H.visitDashboard(dashboardId);
     });
@@ -257,8 +257,8 @@ describe("scenarios > visualizations > legend", () => {
     H.chartPathWithFillColor(CATEGORY_COLOR.GIZMO).should("have.length", 5);
     H.chartPathWithFillColor(CATEGORY_COLOR.WIDGET).should("have.length", 5);
     H.echartsContainer().within(() => {
-      cy.findByText("Count").should("exist"); // y-axis label
-      cy.findByText("Created At: Year").should("exist"); // x-axis label
+      cy.findByText("Count").should("be.visible"); // y-axis label
+      cy.findByText("Created At: Year").should("be.visible"); // x-axis label
       cy.findByText("1,800").should("be.visible");
       cy.findByText("1,500").should("be.visible");
       cy.findByText("1,200").should("be.visible");
@@ -289,7 +289,7 @@ function showTooltipForCircleInSeries(seriesColor: string, index = 0) {
 function showTooltipForBarInSeries(seriesColor: string, index = 0) {
   H.echartsTriggerBlur();
   // eslint-disable-next-line metabase/no-unsafe-element-filtering
-  H.chartPathWithFillColor(seriesColor).eq(index).realHover();
+  H.chartPathWithFillColor(seriesColor).eq(index).trigger("mousemove");
 }
 
 function updateColumnTitle(originalText: string, updatedText: string) {

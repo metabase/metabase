@@ -28,18 +28,28 @@ function getZr(chartRoot: HTMLElement) {
   return checkNotNull(getInstanceByDom(chartRoot)).getZr();
 }
 
-function getChartSurface(chartRoot: HTMLElement) {
+/** The SVG element that takes the mouse events of a chart */
+export function getChartSurface(chartRoot: HTMLElement) {
   return checkNotNull(chartRoot.querySelector("svg"));
 }
 
-const toRgb = (color: string) => echartsColor.parse(color).slice(0, 3).join();
+/** The red, green and blue of a color, or undefined when it is not a color */
+function toRgb(color: string): string | undefined {
+  // `parse` returns undefined for a value such as "none"
+  const rgba: number[] | undefined = echartsColor.parse(color);
+  return rgba?.slice(0, 3).join();
+}
 
 /**
  * ECharts restyles a hovered element with its color in another notation, and
  * fades the other series, so colors match by their red, green and blue.
  */
 function isSameColor(value: unknown, color: string) {
-  return typeof value === "string" && toRgb(value) === toRgb(color);
+  if (typeof value !== "string") {
+    return false;
+  }
+  const rgb = toRgb(value);
+  return rgb != null && rgb === toRgb(color);
 }
 
 function getMatchingElements(
@@ -133,7 +143,7 @@ async function waitForPointerEvents(chartRoot: HTMLElement) {
 }
 
 /** Moves the mouse away from every chart element, which hides the tooltip */
-export async function blurChart(chartRoot: HTMLElement) {
+async function blurChart(chartRoot: HTMLElement) {
   fireEvent.mouseMove(getChartSurface(chartRoot), { clientX: 0, clientY: 0 });
   await waitFor(() => expect(queryShownTooltips()).toHaveLength(0));
   await waitForChartIdle(chartRoot);
@@ -150,8 +160,8 @@ export type SeriesPointTarget = {
   dataIndex: number;
 };
 
-/** The pixel at the center of a data point that the chart drew */
-export function getSeriesPointPosition(
+/** The pixel at the center of a point of a line series that the chart drew */
+function getSeriesPointPosition(
   chartRoot: HTMLElement,
   { seriesIndex, dataIndex }: SeriesPointTarget,
 ) {
@@ -162,39 +172,18 @@ export function getSeriesPointPosition(
   if (series == null) {
     throw new Error(`The chart has no series at ${seriesIndex}`);
   }
-  const data = series.getData();
   // a line series keeps the centers of all its points in one flat list
-  const linePoints: unknown = data.getLayout("points");
-  if (linePoints instanceof Float32Array) {
-    const [x, y] = [linePoints[dataIndex * 2], linePoints[dataIndex * 2 + 1]];
-    if (Number.isFinite(x) && Number.isFinite(y)) {
-      return { x, y };
-    }
+  const points: unknown = series.getData().getLayout("points");
+  const [x, y] =
+    points instanceof Float32Array
+      ? [points[dataIndex * 2], points[dataIndex * 2 + 1]]
+      : [];
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new Error(
+      `The series at ${seriesIndex} has no line point at ${dataIndex}`,
+    );
   }
-  const layout: unknown = data.getItemLayout(dataIndex);
-  // a scatter point has its center, a bar has its rectangle
-  if (
-    Array.isArray(layout) &&
-    typeof layout[0] === "number" &&
-    typeof layout[1] === "number"
-  ) {
-    return { x: layout[0], y: layout[1] };
-  }
-  if (
-    isObject(layout) &&
-    typeof layout.x === "number" &&
-    typeof layout.y === "number" &&
-    typeof layout.width === "number" &&
-    typeof layout.height === "number"
-  ) {
-    return {
-      x: layout.x + layout.width / 2,
-      y: layout.y + layout.height / 2,
-    };
-  }
-  throw new Error(
-    `The series at ${seriesIndex} has no point at ${dataIndex} on the chart`,
-  );
+  return { x, y };
 }
 
 function isSeriesPointTarget(
@@ -204,11 +193,12 @@ function isSeriesPointTarget(
 }
 
 /**
- * Moves the mouse over a chart element or a data point, as a user does, and
- * waits for the tooltip. ECharts draws a hovered element in another style, so
- * this finds the element once nothing is hovered. A move can miss when ECharts
- * throttles the tooltip or the chart lays itself out again, so the move is
- * repeated until a tooltip shows.
+ * Moves the mouse over a chart element or a line point, as a user does, and
+ * waits for the tooltip. It first moves the mouse away and waits until no
+ * element animates. A move can miss when ECharts throttles the tooltip or the
+ * chart lays itself out again, so the move is repeated until a tooltip shows.
+ * Each try finds the element again, and the element can then be in its hovered
+ * style, so colors match by their red, green and blue.
  */
 export async function hoverChartElement(
   chartRoot: HTMLElement,
@@ -227,6 +217,20 @@ export async function hoverChartElement(
     });
     expect(queryShownTooltips()).toHaveLength(1);
   });
+}
+
+/** Clicks a chart element with the events of a real mouse click */
+export function clickChartElement(
+  chartRoot: HTMLElement,
+  target: ChartElementTarget,
+) {
+  const { x, y } = getChartElementPoint(chartRoot, target);
+  const surface = getChartSurface(chartRoot);
+  const coords = { clientX: x, clientY: y };
+  fireEvent.mouseMove(surface, coords);
+  fireEvent.mouseDown(surface, coords);
+  fireEvent.mouseUp(surface, coords);
+  fireEvent.click(surface, coords);
 }
 
 function isTooltipShown(tooltip: HTMLElement) {
@@ -258,7 +262,7 @@ function formatRow(row: HTMLElement) {
     .join(" | ");
 }
 
-export type TooltipContent = {
+type TooltipContent = {
   header: string | null;
   /** The rows as "marker color | name | value | other values" */
   rows: string[];
@@ -285,7 +289,7 @@ export function getTooltipContent(tooltip: HTMLElement): TooltipContent {
  * shows above charts in modals (metabase#52732). jsdom resolves no CSS
  * variables, so the z-index is checked as declared.
  */
-export function expectTooltipContainer(tooltip: HTMLElement) {
+function expectTooltipContainer(tooltip: HTMLElement) {
   const container = tooltip.closest<HTMLElement>(".echarts-tooltip-container");
   expect(container).not.toBeNull();
   expect(container?.parentElement).toBe(document.body);
@@ -327,7 +331,10 @@ export async function expectTooltip(expected: Partial<TooltipContent>) {
   });
 }
 
-/** The axis labels, legends excluded, that a chart draws */
+/**
+ * The texts that the chart draws in its SVG, such as axis names and tick
+ * labels. The HTML legend is not part of it.
+ */
 export function getChartTexts(chartRoot: HTMLElement) {
   return Array.from(
     chartRoot.querySelectorAll("text"),

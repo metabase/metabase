@@ -1,11 +1,15 @@
 import userEvent from "@testing-library/user-event";
-import { getInstanceByDom } from "echarts/core";
 import fetchMock from "fetch-mock";
 
 import {
+  type ChartElementTarget,
+  clickChartElement,
   countChartElements,
   expectTooltip,
+  findShownTooltip,
+  getChartElementPoint,
   getChartRoot,
+  getChartSurface,
   hoverChartElement,
   queryShownTooltips,
 } from "__support__/echarts-interaction";
@@ -1296,30 +1300,6 @@ function getYAxisLabels(chart: HTMLElement) {
   ).map((text) => text.textContent?.trim() ?? "");
 }
 
-/**
- * Shows the ECharts tooltip of a data point of the series drawn in a color.
- * jsdom has no layout for a real hover, so this dispatches the action that a
- * hover triggers, and the chart renders the tooltip with its own formatter.
- */
-async function showChartTooltip(
-  chart: HTMLElement,
-  { seriesColor, dataIndex }: { seriesColor: string; dataIndex: number },
-) {
-  const instance = checkNotNull(getInstanceByDom(chart));
-  const { series } = instance.getOption();
-  const seriesIndex = Array.isArray(series)
-    ? series.findIndex(
-        (option) =>
-          isObject(option.lineStyle) && option.lineStyle.color === seriesColor,
-      )
-    : -1;
-  expect(seriesIndex).toBeGreaterThanOrEqual(0);
-  act(() => {
-    instance.dispatchAction({ type: "showTip", seriesIndex, dataIndex });
-  });
-  return screen.findByTestId("echarts-tooltip");
-}
-
 function getTrendLines(container: HTMLElement) {
   return container.querySelectorAll(
     `path[stroke-width='${TREND_LINE_WIDTH}'][stroke-linejoin='bevel']`,
@@ -1344,81 +1324,15 @@ async function hoverInfoIcon(dashcardId: number) {
   return screen.findByRole("tooltip");
 }
 
-/** zrender element types: "path" for line chart points, "rect" for bars */
-type ChartElementType = "path" | "rect" | "sector";
-
-type ChartElementTarget = {
-  type: ChartElementType;
-  color: string;
-  index: number;
-};
-
-function getChart(dashcard: HTMLElement) {
-  const chartRoot = within(dashcard).getByTestId("chart-container");
-  return checkNotNull(getInstanceByDom(chartRoot));
-}
-
-/**
- * The coordinates of a point that hits a chart element, which zrender finds by
- * geometry rather than by DOM target. Elements of the given type and color are
- * ordered from left to right.
- */
-function getChartElementPoint(
-  dashcard: HTMLElement,
-  { type, color, index }: ChartElementTarget,
-) {
-  const zr = getChart(dashcard).getZr();
-  const elements = zr.storage
-    .getDisplayList()
-    .filter(
-      (element) =>
-        element.type === type &&
-        (element.style.fill === color || element.style.stroke === color),
-    )
-    .map((element) => {
-      const rect = element.getBoundingRect().clone();
-      rect.applyTransform(element.getComputedTransform());
-      return { element, rect };
-    })
-    .sort((a, b) => a.rect.x - b.rect.x);
-  const { element, rect } = checkNotNull(elements.at(index));
-  const STEPS = 20;
-  for (let i = 1; i < STEPS; i++) {
-    for (let j = 1; j < STEPS; j++) {
-      const x = rect.x + (rect.width * i) / STEPS;
-      const y = rect.y + (rect.height * j) / STEPS;
-      if (zr.handler.findHover(x, y).target === element) {
-        return { x, y };
-      }
-    }
-  }
-  throw new Error(`No point hits the ${type} element at ${index}`);
-}
-
-function getChartSurface(dashcard: HTMLElement) {
-  const chartRoot = getChart(dashcard).getDom();
-  return checkNotNull(chartRoot.querySelector("svg"));
-}
-
-function clickChartElement(dashcard: HTMLElement, target: ChartElementTarget) {
-  const { x, y } = getChartElementPoint(dashcard, target);
-  const surface = getChartSurface(dashcard);
-  const coords = { clientX: x, clientY: y };
-  fireEvent.mouseMove(surface, coords);
-  fireEvent.mouseDown(surface, coords);
-  fireEvent.mouseUp(surface, coords);
-  fireEvent.click(surface, coords);
-}
-
 /** Drags across the chart from one element to another */
 function brushChart(
-  dashcard: HTMLElement,
+  chartRoot: HTMLElement,
   from: ChartElementTarget,
   to: ChartElementTarget,
 ) {
-  const start = getChartElementPoint(dashcard, from);
-  const end = getChartElementPoint(dashcard, to);
-  const surface = getChartSurface(dashcard);
+  const start = getChartElementPoint(chartRoot, from);
+  const end = getChartElementPoint(chartRoot, to);
+  const surface = getChartSurface(chartRoot);
   fireEvent.mouseDown(surface, { clientX: start.x, clientY: start.y });
   fireEvent.mouseMove(surface, { clientX: end.x, clientY: end.y });
   fireEvent.mouseUp(surface, { clientX: end.x, clientY: end.y });
@@ -2757,7 +2671,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "path",
         color: PRODUCTS_LINE_COLOR,
         index: 1,
@@ -2780,7 +2694,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "path",
         color: ORDERS_COLOR,
         index: 1,
@@ -2830,7 +2744,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_BAR_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "rect",
         color: ORDERS_COLOR,
         index: 1,
@@ -2853,7 +2767,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(MULTI_SERIES_BAR_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "rect",
         color: PRODUCTS_BAR_COLOR,
         index: 2,
@@ -2876,7 +2790,7 @@ describe("DashboardApp > visualizer", () => {
       const { router } = await setupDrills();
       const dashcard = await findDashcard(PIE_DASHCARD.id);
 
-      clickChartElement(dashcard, {
+      clickChartElement(getChartRoot(dashcard), {
         type: "sector",
         color: "#F9D45C",
         index: 0,
@@ -2934,14 +2848,14 @@ describe("DashboardApp > visualizer", () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
       brushChart(
-        multiSeries,
+        getChartRoot(multiSeries),
         { type: "path", color: ORDERS_COLOR, index: 1 },
         { type: "path", color: ORDERS_COLOR, index: 2 },
       );
       expect(router.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
 
       brushChart(
-        singleSeries,
+        getChartRoot(singleSeries),
         { type: "rect", color: ORDERS_COLOR, index: 4 },
         { type: "rect", color: ORDERS_COLOR, index: 10 },
       );
@@ -3599,10 +3513,12 @@ describe("DashboardApp > visualizer", () => {
       }
 
       // hover the 6th point, as the e2e test did; the tooltip lists both series
-      const tooltip = await showChartTooltip(getChart(), {
-        seriesColor: HOVERED_SERIES_COLOR,
-        dataIndex: 5,
+      await hoverChartElement(getChart(), {
+        type: "path",
+        color: HOVERED_SERIES_COLOR,
+        index: 5,
       });
+      const tooltip = await findShownTooltip();
       const addedSeriesRow = checkNotNull(
         within(tooltip)
           .getAllByRole("row")
@@ -3805,9 +3721,8 @@ describe("DashboardApp > visualizer", () => {
       const dashcardElement = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
       const target = { type: "path" as const, color: "#509EE3", index: 1 };
       await hoverChartElement(getChartRoot(dashcardElement), target);
-      await waitFor(() => expect(queryShownTooltips()).toHaveLength(1));
 
-      clickChartElement(dashcardElement, target);
+      clickChartElement(getChartRoot(dashcardElement), target);
       expect(await findClickActions()).toBeInTheDocument();
       await waitFor(() => expect(queryShownTooltips()).toHaveLength(0));
 

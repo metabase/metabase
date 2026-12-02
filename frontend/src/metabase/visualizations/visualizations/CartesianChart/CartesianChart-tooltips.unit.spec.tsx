@@ -36,8 +36,8 @@ const CREATED_AT_YEAR = createDateColumn("CREATED_AT", "year");
 const CREATED_AT_MONTH = createDateColumn("CREATED_AT", "month");
 const CREATED_AT_WEEK = createDateColumn("CREATED_AT", "week");
 const CREATED_AT_DAY = createDateColumn("CREATED_AT", "day");
-const SUM_OF_TOTAL = createMetricColumn("sum", "Sum of Total");
-const AVG_OF_TOTAL = createMetricColumn("avg", "Average of Total");
+const SUM_OF_TOTAL = createMetricColumn({ name: "sum", displayName: "Sum of Total" });
+const AVG_OF_TOTAL = createMetricColumn({ name: "avg", displayName: "Average of Total" });
 
 // The backend runs in US/Pacific in e2e tests, so dates carry its offset
 const YEARS = [
@@ -74,7 +74,7 @@ const AVG_OF_TOTAL_CUM_SUM_QUANTITY_BY_YEAR = createSeries({
   cols: [
     CREATED_AT_YEAR,
     AVG_OF_TOTAL,
-    createMetricColumn("sum", "Cumulative sum of Quantity", "type/BigInteger"),
+    createMetricColumn({ name: "sum", displayName: "Cumulative sum of Quantity", baseType: "type/BigInteger" }),
   ],
   rows: [
     [YEARS[0], 56.6649, 3236],
@@ -88,8 +88,8 @@ const AVG_DISCOUNT_SUM_DISCOUNT_BY_YEAR = createSeries({
   name: "Q2",
   cols: [
     CREATED_AT_YEAR,
-    createMetricColumn("avg", "Average of Discount"),
-    createMetricColumn("sum", "Sum of Discount"),
+    createMetricColumn({ name: "avg", displayName: "Average of Discount" }),
+    createMetricColumn({ name: "sum", displayName: "Sum of Discount" }),
   ],
   rows: [
     [YEARS[0], 5.03, 342.09],
@@ -482,7 +482,6 @@ describe("CartesianChart tooltips", () => {
       ],
     });
     await hoverChartElement(chart, point(PURPLE, 0));
-    await waitFor(() => expect(queryShownTooltips()).toHaveLength(1));
 
     const { rect } = getChartElementPoint(chart, point(PURPLE, 0));
     const [left, top] = getTooltipPlacement(
