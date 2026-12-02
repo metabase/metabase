@@ -136,6 +136,11 @@
   {:max-results           row-limit
    :max-results-bare-rows row-limit})
 
+(defn- run-link
+  "The keys of the option `:info` that [[execute-page!]] describes, which name what a run belongs to."
+  [options]
+  (select-keys (:info options) caller-info-keys))
+
 (defn- execute!
   "Run a serialized MBQL query through the QP with the standard agent userland preparation.
    Caps this call's rows at `row-limit` (within the backend's 2000/10000 userland ceilings) and records the run
@@ -145,8 +150,10 @@
                   (assoc :middleware {:js-int-to-string? true})
                   qp/userland-query-with-default-constraints
                   (assoc :constraints (row-constraints row-limit)
-                         :info        {:executed-by api/*current-user-id*
-                                       :context     context}))]
+                         ;; `info` is the caller's code speaking, never the query map: see [[query-passthrough-keys]].
+                         :info        (merge (run-link options)
+                                             {:executed-by api/*current-user-id*
+                                              :context     context})))]
     (run-bounded! #(qp/process-query query) options)))
 
 (defn- page
@@ -208,7 +215,7 @@
               ;; The card's `:info` stays on the query, so the QP checks the run as a run of the card.
               :make-run                   (fn [_qp _export-format]
                                             (fn [query info]
-                                              (-> (update query :info merge info)
+                                              (-> (update query :info merge info (run-link options))
                                                   qp/userland-query
                                                   (qp/process-query nil)))))]
     (page (run-bounded! run options) row-limit)))
