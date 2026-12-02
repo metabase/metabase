@@ -11,8 +11,8 @@ import { publicReducers } from "./reducers-public";
 import { getRoutes } from "./routes-embed";
 
 if (isContentPath(window.location.pathname)) {
-  import("./embedding/permission-preview-frame/start-frame").then(
-    ({ startFrame }) => startFrame(),
+  import("./embedding/permission-preview-embed/start-embed").then(
+    ({ startEmbed }) => startEmbed(),
   );
 } else {
   setIsStaticEmbedding();

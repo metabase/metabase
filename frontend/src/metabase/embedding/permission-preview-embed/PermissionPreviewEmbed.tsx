@@ -10,13 +10,13 @@ import {
   isTokenMessage,
 } from "metabase/embedding/permission-preview/messages";
 
-import { PreviewContent } from "./PreviewContent";
+import { PermissionPreviewEmbedContent } from "./PermissionPreviewEmbedContent";
 import { ReadOnlyToast } from "./ReadOnlyToast";
 import { installPreviewFetch, setPreviewToken } from "./preview-requests";
 
 const TOAST_DURATION_MS = 4000;
 
-export function PermissionPreviewFrame() {
+export function PermissionPreviewEmbed() {
   const [hasToken, setHasToken] = useState(false);
   const [isToastOpen, setIsToastOpen] = useState(false);
   const [missingItem, setMissingItem] = useState<string | null>(null);
@@ -83,7 +83,7 @@ export function PermissionPreviewFrame() {
       authConfig={{ metabaseInstanceUrl: getCurrentMetabaseInstanceUrl() }}
       allowConsoleLog={false}
     >
-      <PreviewContent
+      <PermissionPreviewEmbedContent
         initialItem={getItemFromContentPath(window.location.pathname)}
         missingItem={missingItem}
         onNavigate={handleNavigate}

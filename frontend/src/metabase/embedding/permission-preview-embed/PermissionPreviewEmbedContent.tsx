@@ -22,18 +22,18 @@ import { Box, Button, Flex, Icon, Stack, Text } from "metabase/ui";
 
 const DRILL_THROUGH_QUESTION_PROPS = { isSaveEnabled: false };
 
-interface PreviewContentProps {
+interface PermissionPreviewEmbedContentProps {
   initialItem: string;
   /** An item the server said doesn't exist: it shows as Metabase's "not found" page. */
   missingItem: string | null;
   onNavigate: (item: string) => void;
 }
 
-export function PreviewContent({
+export function PermissionPreviewEmbedContent({
   initialItem,
   missingItem,
   onNavigate,
-}: PreviewContentProps) {
+}: PermissionPreviewEmbedContentProps) {
   const initialPreviewItem = parseItem(initialItem);
   const initialCollectionId =
     initialPreviewItem?.type === "collection" ? initialPreviewItem.id : null;
