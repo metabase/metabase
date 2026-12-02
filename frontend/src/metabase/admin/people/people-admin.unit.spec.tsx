@@ -13,6 +13,7 @@ import {
 } from "__support__/state";
 import { renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { getRoutes } from "metabase/admin/routes";
+import { reinitialize } from "metabase/plugins";
 import { Outlet, toRouteObjects } from "metabase/router";
 import type {
   ApiKey,
@@ -470,6 +471,12 @@ function setup({
 }: SetupOpts = {}) {
   const backend = setupPeopleBackend({ users, groups, memberships, apiKeys });
 
+  // The EE plugins read the token features when they initialize.
+  const settingsState = mockSettings({
+    "token-features": createMockTokenFeatures(tokenFeatures),
+    ...settings,
+  });
+
   if (hasEnterprisePlugins) {
     setupEnterprisePlugins();
   }
@@ -487,10 +494,7 @@ function setup({
           email: "admin@metabase.test",
           is_superuser: true,
         }),
-        settings: mockSettings({
-          "token-features": createMockTokenFeatures(tokenFeatures),
-          ...settings,
-        }),
+        settings: settingsState,
         admin: createMockAdminState({
           app: createMockAdminAppState({
             paths: [
@@ -583,6 +587,9 @@ async function addLoginAttribute(
 }
 
 describe("admin > people", () => {
+  // Each test that sets up the EE plugins registers their slots again.
+  afterEach(reinitialize);
+
   describe("people list", () => {
     it("searches people by name or email (metabase#12693)", async () => {
       setup();
