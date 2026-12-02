@@ -143,8 +143,8 @@
     :disabled))
 
 (def ^:private drain-millis
-  "How long [[drain!]] runs the jobs at most, so writes made all the while can't hold its caller."
-  10000)
+  "How long [[drain!]] runs the jobs at most, an hour, so writes made all the while can't hold its caller forever."
+  (* 60 60 1000))
 
 (mu/defn drain! :- [:enum :drained :disabled :limited]
   "Run batches of the jobs in place, a batch of each of `run-batches`, their `run-batch-in-place!` fns, in turn, until
