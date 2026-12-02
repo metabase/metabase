@@ -219,6 +219,21 @@ describe("scenarios > visualizations > trend chart (SmartScalar)", () => {
       .findByText("Mar 2029")
       .should("be.visible");
     cy.findByTestId("scalar-container").findByText("527").should("be.visible");
+
+    cy.log("compare with another column");
+    H.openVizSettingsSidebar();
+    cy.findByTestId("chartsettings-sidebar").findByText("Data").click();
+    cy.findByTestId("chartsettings-sidebar")
+      .findByText("Previous month")
+      .click();
+    H.menu().findByText("Value from another column…").click();
+    H.selectDropdown().findByText("Mega Count").click();
+    H.menu().button("Done").click();
+
+    cy.findByTestId("scalar-previous-value").within(() => {
+      cy.findByText(/vs\. Mega Count/).should("be.visible");
+      cy.findByText("(5,270,000)").should("be.visible");
+    });
   });
 });
 
