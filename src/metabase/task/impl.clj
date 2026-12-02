@@ -37,6 +37,7 @@
    [metabase.util.malli.schema :as ms])
   (:import
    (java.io InvalidClassException)
+   (java.sql SQLException)
    (java.util Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
@@ -101,44 +102,48 @@
 (defn- set-jdbc-backend-properties! []
   (metabase.app-db.quartz/set-jdbc-backend-properties! (mdb/db-type)))
 
-(defn- refused-job-data?
-  "Whether `e` failed because stored job data holds a class the BLOB allow-list refuses, as
-  [[deserialization-allowlist/refusal?]] recognizes it."
+(defn- fails-on-every-node?
+  "Whether reading job data failed with `e` the same way on every node running this version.
+  An allow-list refusal anywhere in the cause chain does, and so does any failure that comes from the bytes alone, such
+  as corrupt data, data that is not a map, or nesting that exhausts the stack.
+  A missing class, a class that cannot link, another `InvalidClassException` or a database error does not."
   [^Throwable e]
-  (boolean (some deserialization-allowlist/refusal? (u/full-exception-chain e))))
+  (let [chain (u/full-exception-chain e)]
+    (or (boolean (some deserialization-allowlist/refusal? chain))
+        (not-any? #(or (instance? ClassNotFoundException %)
+                       (instance? LinkageError %)
+                       ;; a `serialVersionUID` mismatch, or a rejection by this node's JVM-wide filter: another node
+                       ;; may have the class version that wrote the bytes, or another filter
+                       (instance? InvalidClassException %)
+                       ;; only the job pass reads through the database, where a failed query says nothing about the
+                       ;; bytes
+                       (instance? SQLException %))
+                  chain))))
 
-(defn- maybe-readable-elsewhere?
-  "Whether `e`, thrown reading job data bytes that the allow-list did not refuse, could be read on another node."
+(defn- failed-read
+  "The result of [[read-trigger-job-data]] for the failure `e`."
   [^Throwable e]
-  (or (instance? ClassNotFoundException e)
-      ;; a `serialVersionUID` mismatch, or a rejection by this node's JVM-wide filter: another node may have the class
-      ;; version that wrote the bytes, or another filter
-      (instance? InvalidClassException e)))
+  {:verdict (if (fails-on-every-node? e) :unreadable :maybe-readable)
+   :error   e})
 
 (defn- read-trigger-job-data
   "Read the job data bytes `bs` the way Quartz reads a trigger's: through the BLOB allow-list, into a map.
-  Returns `{:verdict :readable}`, or `{:verdict v, :error e}` where `v` is `:maybe-readable` when the failure depends on
-  this node's classpath, and `:unreadable` when every node running this version fails the same way."
+  Returns `{:verdict :readable}`, or `{:verdict v, :error e}` where `v` is `:unreadable` when every node running this
+  version fails the same way, as [[fails-on-every-node?]] decides, and `:maybe-readable` otherwise."
   [^bytes bs]
   (try
     (let [data (deserialization-allowlist/read-object-bytes bs secure-delegate/blob-allowed-prefixes)]
       ;; Quartz casts what it reads to a `Map`.
       (if (or (nil? data) (instance? Map data))
         {:verdict :readable}
-        {:verdict :unreadable
-         :error   (ClassCastException. (str (.getName (class data)) " cannot be cast to java.util.Map"))}))
-    ;; Any other failure comes from the bytes and the classes this version ships, so it is the same on every node.
+        (failed-read (ClassCastException. (str (.getName (class data)) " cannot be cast to java.util.Map")))))
     (catch Exception e
-      {:verdict (if (and (not (deserialization-allowlist/refusal? e)) (maybe-readable-elsewhere? e))
-                  :maybe-readable
-                  :unreadable)
-       :error   e})
-    ;; Nesting deep enough to exhaust the stack does so on every node.
+      (failed-read e))
+    ;; Errors from reading job data that the read can recover from; others, such as running out of memory, propagate.
     (catch StackOverflowError e
-      {:verdict :unreadable, :error e})
-    ;; A class this JVM finds but cannot link depends on its classpath, like a missing class.
+      (failed-read e))
     (catch LinkageError e
-      {:verdict :maybe-readable, :error e})))
+      (failed-read e))))
 
 (defn- delete-job-at-startup!
   "Delete the job `job-key`, or log why it could not be deleted and leave it."
@@ -157,38 +162,38 @@
         (leave! e)))))
 
 (defn- delete-unreadable-jobs!
-  "Delete any jobs in the default group that this node cannot load: its class, or a class its job data names, is
-  missing, the allow-list reader refuses its job data, or reading it exhausts the stack.
-  Log and leave a job whose job data fails to read in any other way, such as naming a class this node cannot link.
+  "Delete any jobs in the default group that this node cannot load because its class, or a class its job data names,
+  is missing, or because no node can read its job data, as [[fails-on-every-node?]] decides.
+  Log and leave a job whose job data another node may read, such as one naming a class this node cannot link.
   [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
   (when-let [scheduler (scheduler)]
     (doseq [job-key (.getJobKeys scheduler nil)]
-      ;; Quartz catches only Exception around the read, so an Error from the job data arrives as it is.
-      (try
-        (qs/get-job scheduler job-key)
-        (catch JobPersistenceException e
-          (cond
-            (instance? ClassNotFoundException (ex-cause e))
-            (do
-              (log/warnf "Deleting Quartz job %s due to class not found (%s)" job-key (ex-message (ex-cause e)))
-              (delete-job-at-startup! scheduler job-key))
+      (let [unloadable! (fn [^Throwable e]
+                          ;; Quartz wraps a failed read in a `JobPersistenceException`, and lets an Error through
+                          (let [cause (if (instance? JobPersistenceException e) (ex-cause e) e)]
+                            (cond
+                              (instance? ClassNotFoundException cause)
+                              (do
+                                (log/warnf "Deleting Quartz job %s due to class not found (%s)"
+                                           job-key (ex-message cause))
+                                (delete-job-at-startup! scheduler job-key))
 
-            (refused-job-data? e)
-            (do
-              (log/errorf e "Deleting Quartz job %s: the allow-list reader refuses its job data" job-key)
-              (delete-job-at-startup! scheduler job-key))
+                              (and cause (fails-on-every-node? cause))
+                              (do
+                                (log/errorf e "Deleting Quartz job %s: no node can read its job data" job-key)
+                                (delete-job-at-startup! scheduler job-key))
 
-            ;; corrupt job data, or a class version that another node may still read
-            :else
-            (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key)))
-        ;; nesting that deep fails on every node, like a refused class
-        (catch StackOverflowError e
-          (log/errorf e "Deleting Quartz job %s: reading its job data exhausts the stack" job-key)
-          (delete-job-at-startup! scheduler job-key))
-        ;; depends on this node's classpath, so another node may load the job
-        (catch LinkageError e
-          (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key))))))
+                              :else
+                              (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key))))]
+        (try
+          (qs/get-job scheduler job-key)
+          (catch JobPersistenceException e
+            (unloadable! e))
+          (catch StackOverflowError e
+            (unloadable! e))
+          (catch LinkageError e
+            (unloadable! e)))))))
 
 (defn- task-will-not-run-note
   "The end of a log line about the unreadable trigger `trigger-key` of the job `job-name`.

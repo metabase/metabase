@@ -798,14 +798,18 @@
         (finally
           (delete-test-rows!))))))
 
-(deftest startup-cleanup-deletes-a-job-whose-job-data-is-refused-test
+(deftest startup-cleanup-deletes-a-job-whose-job-data-no-node-can-read-test
   (doseq [[label stored-job-data]
-          [["an unlisted class this JVM has"
+          [["names an unlisted class this JVM has"
             nil]
-           ["an unlisted class this JVM lacks"
+           ["names an unlisted class this JVM lacks"
             (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
-                (rename-class "java.awt.Point" "java.awt.Poinx"))]]]
-    (testing (str "a job whose job data names " label " is logged at ERROR and deleted")
+                (rename-class "java.awt.Point" "java.awt.Poinx"))]
+           ["is corrupt"
+            (byte-array [1 2 3 4])]
+           ["is not a map"
+            (serialized "not a map")]]]
+    (testing (str "a job whose job data " label " is logged at ERROR and deleted")
       (with-jdbc-scheduler!
         (try
           (.addJob ^Scheduler (#'task/scheduler)
@@ -820,7 +824,7 @@
           (mt/with-log-messages-for-level [messages [metabase.task.impl :error]]
             (#'task.impl/delete-unreadable-jobs!)
             (is (=? {:kept?  false
-                     :logged [#"Deleting Quartz job .*task-test\.job: the allow-list reader refuses its job data"]}
+                     :logged [#"Deleting Quartz job .*task-test\.job: no node can read its job data"]}
                     {:kept?  (t2/exists? (capitalize-if-mysql :qrtz_job_details)
                                          (capitalize-if-mysql :job_name) "metabase.task-test.job")
                      :logged (mapv :message (messages))})))
@@ -877,23 +881,24 @@
                         (is (= expected @deleted) (str (class error))))))))))
 
 (deftest delete-unreadable-jobs-logs-a-job-it-keeps-test
-  (testing "a job whose job data fails to read in another way, such as corrupt bytes, is logged and left"
-    (let [deleted (atom [])]
-      (mc/binding (task.impl/scheduler-handle) (reify Scheduler
-                                                 (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
-                  (fn []
-                    (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key]
-                                                                (throw (JobPersistenceException.
-                                                                        "Couldn't retrieve job"
-                                                                        (java.io.StreamCorruptedException.))))
-                                                qs/delete-job (fn [_scheduler job-key]
-                                                                (swap! deleted conj job-key))]
-                      (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
-                        (#'task.impl/delete-unreadable-jobs!)
-                        (is (=? {:deleted []
-                                 :logged  [#"Could not load Quartz job .*task-test\.job at startup; leaving it"]}
-                                {:deleted @deleted
-                                 :logged  (mapv :message (messages))})))))))))
+  (doseq [[label cause] [["a class version mismatch" (java.io.InvalidClassException. "x.Y" "local class incompatible")]
+                         ["a database error"         (java.sql.SQLException. "connection reset")]]]
+    (testing (str "a job that fails to load with " label ", which another node may not see, is logged and left")
+      (let [deleted (atom [])]
+        (mc/binding (task.impl/scheduler-handle) (reify Scheduler
+                                                   (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
+                    (fn []
+                      (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key]
+                                                                  (throw (JobPersistenceException.
+                                                                          "Couldn't retrieve job" cause)))
+                                                  qs/delete-job (fn [_scheduler job-key]
+                                                                  (swap! deleted conj job-key))]
+                        (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
+                          (#'task.impl/delete-unreadable-jobs!)
+                          (is (=? {:deleted []
+                                   :logged  [#"Could not load Quartz job .*task-test\.job at startup; leaving it"]}
+                                  {:deleted @deleted
+                                   :logged  (mapv :message (messages))}))))))))))
 
 (deftest init-scheduler-deletes-unreadable-jobs-before-checking-triggers-test
   (testing "init deletes unreadable jobs, and so their triggers, before it checks the remaining triggers"
