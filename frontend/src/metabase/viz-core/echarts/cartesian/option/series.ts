@@ -768,6 +768,7 @@ const buildEChartsLineAreaSeries = (
   chartWidth: number,
   labelFormatter: LabelFormatter | undefined,
   renderingContext: RenderingContext,
+  z: number,
   xAxisIndex?: number,
 ): LineSeriesOption => {
   const isSymbolVisible = getShowSymbol(
@@ -803,7 +804,7 @@ const buildEChartsLineAreaSeries = (
       },
       areaStyle: { opacity: CHART_STYLE.opacity.areaBlurred },
     },
-    z: Z_INDEXES.lineAreaSeries,
+    z,
     id: seriesModel.dataKey,
     type: "line",
     lineStyle: {
@@ -1163,6 +1164,7 @@ export const buildEChartsSeries = (
             chartWidth,
             chartModel.seriesLabelsFormatters?.[seriesModel.dataKey],
             renderingContext,
+            Z_INDEXES.lineAreaSeries + visibleIndex / visibleSeries.length,
             panelIndex,
           );
         case "bar": {

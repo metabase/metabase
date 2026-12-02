@@ -8,9 +8,9 @@ export const LINE_SIZE: Record<LineSize, number> = {
 
 export const Z_INDEXES = {
   brushMirror: 100,
-  dataLabels: 8,
-  goalLine: 7,
-  trendLine: 7,
+  dataLabels: 9,
+  goalLine: 8,
+  trendLine: 8,
   lineAreaSeries: 7,
   series: 6, // Bars needs to have a lower z value than line/area series, see issue #40209
 };

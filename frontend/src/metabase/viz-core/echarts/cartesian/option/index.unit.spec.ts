@@ -491,3 +491,90 @@ describe("chart grid bounds", () => {
     expect(option.grid).toMatchObject({ outerBoundsMode: "none" });
   });
 });
+
+describe("line series order", () => {
+  beforeAll(() => registerEChartsModules());
+
+  const METRICS = ["y1", "y2", "y3"];
+  const renderingContext: RenderingContext = {
+    ...mockRenderingContext,
+    getColor: () => "#509EE3",
+  };
+
+  const getLineChartOption = (metrics: string[]) => {
+    const lineSettings = createMockVisualizationSettings({
+      "graph.dimensions": ["x"],
+      "graph.metrics": metrics,
+      "graph.x_axis.scale": "ordinal",
+      series: () => ({ display: "line" }),
+    });
+    const chartModel = getCartesianChartModel(
+      [
+        {
+          card: createMockCard({ display: "line" }),
+          data: createMockDatasetData({
+            rows: [
+              ["foo", 10, 20, 30],
+              ["bar", 30, 20, 15],
+              ["baz", 20, 10, 30],
+            ],
+            cols: [
+              createMockColumn({ name: "x", base_type: "type/Text" }),
+              ...METRICS.map((name) =>
+                createMockColumn({ name, base_type: "type/Integer" }),
+              ),
+            ],
+          }),
+        },
+      ],
+      lineSettings,
+      hiddenSeries,
+      renderingContext,
+    );
+    const chartLayout = getChartLayout(
+      chartModel,
+      lineSettings,
+      hasTimelineEvents,
+      chartWidth,
+      chartHeight,
+      renderingContext,
+    );
+
+    return getCartesianChartOption(
+      chartModel,
+      chartLayout,
+      hasTimelineEvents,
+      null,
+      [],
+      lineSettings,
+      chartWidth,
+      false,
+      renderingContext,
+    );
+  };
+
+  const getDrawnSeriesIndexes = (svg: string) => [
+    ...new Set(
+      Array.from(svg.matchAll(/ecmeta_series_index="(\d)"/g), (match) =>
+        Number(match[1]),
+      ),
+    ),
+  ];
+
+  it("draws later series above earlier ones after series are reordered", () => {
+    const chart = echarts.init(null, null, {
+      renderer: "svg",
+      ssr: true,
+      width: chartWidth,
+      height: chartHeight,
+    });
+    chart.setOption(getLineChartOption(METRICS), { notMerge: true });
+    chart.setOption(getLineChartOption(["y3", "y1", "y2"]), {
+      notMerge: true,
+    });
+    const drawnSeriesIndexes = getDrawnSeriesIndexes(chart.renderToSVGString());
+    chart.dispose();
+
+    expect(drawnSeriesIndexes).toEqual([0, 1, 2]);
+  });
+});
