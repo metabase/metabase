@@ -1,5 +1,4 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import { setupCollectionItemsEndpoint } from "__support__/server-mocks";
@@ -266,29 +265,23 @@ describe("PinnedItemsGrid", () => {
       collection_position: 1,
       name: "Dashboard Bar",
     });
-    let respond = () => {};
     setupCollectionItemsEndpoint({
       collection: defaultCollection,
       collectionItems: defaultItems,
     });
-    fetchMock.get(
-      `path:/api/collection/${nextCollection.id}/items`,
-      new Promise((resolve) => {
-        respond = () => resolve({ data: [nextItem], total: 1 });
-      }),
-    );
+    setupCollectionItemsEndpoint({
+      collection: nextCollection,
+      collectionItems: [nextItem],
+    });
     renderWithProviders(
       <CollectionSwitcher collections={[defaultCollection, nextCollection]} />,
       { withDND: true },
     );
     expect(await screen.findByText(metricItem.name)).toBeInTheDocument();
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Switch collection" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Switch collection" }));
 
     expect(screen.queryByText(metricItem.name)).not.toBeInTheDocument();
-    respond();
     expect(await screen.findByText(nextItem.name)).toBeInTheDocument();
   });
 
