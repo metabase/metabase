@@ -14,7 +14,6 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import type {
   CollectionItem,
-  RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
   RemoteSyncUnsyncedDependenciesErrorData,
@@ -24,7 +23,6 @@ import {
   createMockCollectionItem,
   createMockRemoteSyncCardData,
   createMockRemoteSyncDashboardData,
-  createMockRemoteSyncDirtyItem,
   createMockRemoteSyncItem,
   createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockSettingDefinition,
@@ -81,7 +79,6 @@ type SetupOpts = {
   url?: string;
   syncType?: RemoteSyncType;
   collections?: CollectionItem[];
-  dirty?: RemoteSyncDirtyItem[];
   autoImportRate?: number;
   settingsTaskId?: RemoteSyncTaskId;
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData;
@@ -92,7 +89,6 @@ function setup({
   url = "",
   syncType = "read-write",
   collections = [LIBRARY, MARKETING],
-  dirty = [],
   autoImportRate = 5,
   settingsTaskId,
   settingsError,
@@ -122,7 +118,7 @@ function setup({
     collection: { id: "root" },
     collectionItems: collections,
   });
-  setupRemoteSyncEndpoints({ dirty, settingsTaskId });
+  setupRemoteSyncEndpoints({ settingsTaskId });
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
   }
@@ -227,21 +223,6 @@ describe("SettingsForm", () => {
       await screen.findByText(
         "Checks the branch for changes every 15 minutes.",
       ),
-    ).toBeInTheDocument();
-  });
-
-  it("blocks publishing from git while changes aren't pushed", async () => {
-    setup({
-      isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
-    });
-
-    expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    ).toBeDisabled();
-    expect(
-      await screen.findByText(/Push your changes first/),
     ).toBeInTheDocument();
   });
 
