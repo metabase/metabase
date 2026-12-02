@@ -312,6 +312,59 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
     steps: *app-db-test-steps
 
+  # The app DB in a schema other than `public`, with decoy Metabase tables in `public`: anything that hard-codes
+  # `public` or reads every schema of the database collides with them or leaks a table there.
+  be-tests-postgres-custom-schema:
+    needs: app-db-matrix
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+    name: "Postgres Custom Schema ${{ matrix.job.name }}"
+    env:
+      CI: 'true'
+      DRIVERS: postgres
+      MB_DB_TYPE: postgres
+      MB_DB_CONNECTION_URI: 'jdbc:postgresql://localhost:5432/mb_test?currentSchema=metabase_app'
+      MB_DB_USER: mb_test
+      MB_POSTGRESQL_TEST_USER: mb_test
+    services:
+      postgres:
+        image: postgres:latest
+        ports:
+          - "5432:5432"
+        env:
+          POSTGRES_USER: mb_test
+          POSTGRES_DB: mb_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create the app DB schema, and decoy tables in public
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -v ON_ERROR_STOP=1 -U mb_test -d mb_test \
+            -c 'CREATE SCHEMA metabase_app' \
+            -c 'CREATE TABLE public.databasechangelog (id varchar(255))' \
+            -c 'CREATE TABLE public.core_user (id integer)'
+      - name: Test Postgres Custom Schema
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.job.build-static-viz }}
+          junit-name: be-tests-postgres-custom-schema-ee
+          artifact-suffix: ${{ matrix.job.name }}
+          test-args: ${{ matrix.job.test-args }}
+      - name: Check that no app DB table leaked into public
+        if: ${{ !cancelled() }}
+        run: |
+          leaked=$(docker exec ${{ job.services.postgres.id }} psql -tA -U mb_test -d mb_test -c \
+            "SELECT string_agg(table_name, ', ') FROM information_schema.tables
+             WHERE table_schema = 'public' AND table_name NOT IN ('databasechangelog', 'core_user')")
+          if [ -n "$leaked" ]; then
+            echo "::error::App DB tables created in public instead of metabase_app: $leaked"
+            exit 1
+          fi
+
   app-db-tests-result:
     needs:
       - gate
@@ -319,6 +372,7 @@ jobs:
       - be-tests-mariadb
       - be-tests-mysql
       - be-tests-postgres
+      - be-tests-postgres-custom-schema
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: app-db-tests-result
