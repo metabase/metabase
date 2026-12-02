@@ -1,7 +1,5 @@
 // Shared by the fixtures that leave React stuck and the one that runs after
 // them. Not a fixture itself.
-const fs = require("node:fs");
-const path = require("node:path");
 const { Component, act, createElement, useEffect } = require("react");
 const { createRoot } = require("react-dom/client");
 
@@ -42,18 +40,8 @@ function renderParagraph() {
   return renderInto(createElement("p", null, "ok")).textContent;
 }
 
-// The compat spec reads this log to check the order of the files and the
-// process that ran each one.
-function recordRun(file) {
-  const log = process.env.HARNESS_COMPAT_RUN_LOG;
-  if (log) {
-    fs.appendFileSync(log, `${path.basename(file)} ${process.pid}\n`);
-  }
-}
-
 module.exports = {
   leaveReactStuck,
-  recordRun,
   renderInto,
   renderParagraph,
 };

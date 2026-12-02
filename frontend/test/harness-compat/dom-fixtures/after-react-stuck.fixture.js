@@ -1,4 +1,5 @@
-const { recordRun, renderParagraph } = require("./react-helpers");
+const { renderParagraph } = require("./react-helpers");
+const { recordRun } = require("./record-run");
 
 recordRun(__filename);
 
