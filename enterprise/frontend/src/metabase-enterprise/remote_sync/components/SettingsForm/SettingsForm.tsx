@@ -21,6 +21,7 @@ import {
 import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
+  useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
 import type { RemoteSyncTaskId } from "metabase-types/api";
@@ -46,7 +47,6 @@ import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
 import {
   type SyncableCollections,
-  useNonDefaultWorktrees,
   useSettingsFormValues,
   useSyncableCollections,
 } from "./hooks";
@@ -61,12 +61,13 @@ type SettingsFormProps = {
 export function SettingsForm(props: SettingsFormProps) {
   const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
   const syncableCollections = useSyncableCollections();
-  const nonDefaultWorktrees = useNonDefaultWorktrees();
+  const { data: worktrees = [], isLoading: isLoadingWorktrees } =
+    useListWorktreesQuery();
 
   if (
     isLoadingSettings ||
     syncableCollections.isLoading ||
-    nonDefaultWorktrees.isLoading
+    isLoadingWorktrees
   ) {
     return <Loader />;
   }
@@ -75,7 +76,7 @@ export function SettingsForm(props: SettingsFormProps) {
     <LoadedSettingsForm
       {...props}
       syncableCollections={syncableCollections}
-      hasNonDefaultWorktrees={nonDefaultWorktrees.hasNonDefaultWorktrees}
+      hasNonDefaultWorktrees={worktrees.length > 0}
     />
   );
 }
