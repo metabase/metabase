@@ -380,7 +380,7 @@
               (test-automagic-analysis (t2/select-one :model/Card :id card-id) 6))))))))
 
 (deftest model-joining-on-deselected-column-generates-runnable-cards-test
-  (testing "X-ray of a model whose join column is not selected only generates queries that run (#46337)"
+  (testing "X-ray of a model whose join column is not selected and that has a custom column only generates queries that run (#46337)"
     (mt/dataset test-data
       (let [mp        (mt/metadata-provider)
             orders    (lib.metadata/table mp (mt/id :orders))
@@ -390,7 +390,9 @@
             query     (-> (lib/query mp orders)
                           (lib/join (lib/join-clause people [(lib/= user-id people-id)]))
                           (lib/with-fields (for [field-name [:id :product_id :subtotal :tax :total :created_at :quantity]]
-                                             (lib.metadata/field mp (mt/id :orders field-name)))))]
+                                             (lib.metadata/field mp (mt/id :orders field-name))))
+                          (lib/expression "Tax Rate" (lib// (lib.metadata/field mp (mt/id :orders :tax))
+                                                            (lib.metadata/field mp (mt/id :orders :subtotal)))))]
         (mt/with-temp [:model/Collection {collection-id :id} {}
                        :model/Card {model-id :id} {:type            :model
                                                    :collection_id   collection-id
@@ -401,7 +403,7 @@
           (let [dashboard (mt/with-test-user :crowberto
                             (magic/automagic-analysis (t2/select-one :model/Card :id model-id) {}))
                 cards     (into [] (comp (keep :card) (filter :dataset_query)) (:dashcards dashboard))]
-            (is (seq cards))
+            (is (some #(str/includes? (:name %) "Tax Rate") cards))
             (doseq [card cards]
               (is (= :completed
                      (try
@@ -642,8 +644,7 @@
                                                                        (result-metadata-for-query
                                                                         source-query))
                                                     :type            :model}]
-            (let [dashboard       (mt/with-test-user :rasta (magic/automagic-analysis card nil))
-                  binned-field-id (mt/id :products :price)]
+            (let [dashboard (mt/with-test-user :rasta (magic/automagic-analysis card nil))]
               (ensure-single-table-sourced (mt/id :products) dashboard)
               ;; Count of records
               ;; Distributions:
@@ -652,16 +653,16 @@
               (is (= 3 (->> dashboard :dashcards (filter :card) count)))
               (ensure-dashboard-sourcing card dashboard)
               ;; This ensures we get a card that does binning on price
-              (is (= binned-field-id
+              (is (= "PRICE"
                      (first
                       (for [dashcard (:dashcards dashboard)
                             :let     [query (get-in dashcard [:card :dataset_query])]
                             :when    query
                             :let     [breakouts (lib/breakouts query)]
-                            id       (match/match-many breakouts
-                                       [:field {:binning &truthy} (id :guard pos-int?)]
-                                       id)]
-                        id)))))))))))
+                            column-name (match/match-many breakouts
+                                          [:field {:binning &truthy} (column-name :guard string?)]
+                                          column-name)]
+                        column-name)))))))))))
 
 (deftest basic-root-model-test-2
   (testing "Simple model with a temporal dimension detected"
@@ -688,20 +689,20 @@
                                                                         source-query))
                                                     :type            :model}]
             (let [dashboard          (mt/with-test-user :rasta (magic/automagic-analysis card nil))
-                  temporal-field-ids (for [dashcard (:dashcards dashboard)
+                  temporal-columns   (for [dashcard (:dashcards dashboard)
                                            :let     [query (get-in dashcard [:card :dataset_query])]
                                            :when    query
                                            :let     [breakouts (lib/breakouts query)]
-                                           id       (match/match-many breakouts
-                                                      [:field {:temporal-unit &truthy} (id :guard pos-int?)]
-                                                      id)]
-                                       id)]
+                                           column-name (match/match-many breakouts
+                                                         [:field {:temporal-unit &truthy} (column-name :guard string?)]
+                                                         column-name)]
+                                       column-name)]
               (ensure-single-table-sourced (mt/id :products) dashboard)
               (ensure-dashboard-sourcing card dashboard)
               ;; We want to produce at least one temporal axis card
-              (is (pos? (count temporal-field-ids)))
+              (is (pos? (count temporal-columns)))
               ;; We only have one temporal field, so ensure that's what's used for the temporal cards
-              (is (every? #{temporal-field-id} temporal-field-ids)))))))))
+              (is (every? #{"CREATED_AT"} temporal-columns)))))))))
 
 (deftest basic-root-model-test-3
   (testing "A simple model with longitude and latitude dimensions should generate a card with a map."

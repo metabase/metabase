@@ -287,7 +287,7 @@
 
 (mr/def ::field.xray-keys
   "What X-Rays pins on a Field while grounding it to a dimension: the matched dimension definition, the Database, the
-  FK it was reached through, and the scores it ranks it by."
+  FK it was reached through, the Card column it stands for, and the scores it ranks it by."
   [:map {:closed true}
    [:db                 {:optional true} [:maybe [:ref :metabase.warehouses.schema/database]]]
    [:link               {:optional true} [:maybe ::lib.schema.id/field]]
@@ -300,7 +300,8 @@
    [:card-score         {:optional true} [:maybe number?]]
    [:interestingness    {:optional true} [:maybe number?]]
    [:similarity         {:optional true} [:maybe number?]]
-   [:xrays/database-id  {:optional true} [:maybe ::lib.schema.id/database]]])
+   [:xrays/database-id  {:optional true} [:maybe ::lib.schema.id/database]]
+   [:xrays/card-column  {:optional true} [:maybe ::lib.schema.metadata/column]]])
 
 (mr/def ::field
   "A Field X-Rays binds to a dimension: a Field row, or a Card's result metadata column wrapped as a Field, plus the
