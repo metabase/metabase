@@ -848,7 +848,13 @@
   [:map {:closed true}
    [:kind [:enum {:decode/normalize keyword} :habit]]
    [:base-query ::query]
+   [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
    [:habit.values {:optional? true :decode/normalize keyword} [:enum :count :percent]]
+   ;; TODO: this is not being actually treated as optional
+   ;; [:habit.active {:optional? true} [:maybe
+   ;;                                   [:map
+   ;;                                    [:conditions [:sequential {:min 1}
+   ;;                                                  ::expression/boolean]]]]]
    [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]])
