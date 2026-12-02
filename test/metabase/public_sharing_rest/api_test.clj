@@ -1293,6 +1293,12 @@
                         {:visualization_settings (scalar-goal-settings (goal-ref "card" goal-id))})
             (let [response (client/client :get 202 (dashcard-goal-values-url dash card dashcard))]
               (is (=? {:card {goal-id {:status "completed" :data {:rows [[1000]]}}}} response))
+              (is (not (contains? response :measure)))))
+          (testing "skips the card's goals that the dashcard overrides"
+            (t2/update! :model/Card :id (u/the-id card)
+                        {:visualization_settings (scalar-goal-settings (goal-ref "measure" measure-id))})
+            (let [response (client/client :get 202 (dashcard-goal-values-url dash card dashcard))]
+              (is (=? {:card {goal-id {:status "completed"}}} response))
               (is (not (contains? response :measure))))))))))
 
 (deftest public-dashcard-series-card-goal-values-test
