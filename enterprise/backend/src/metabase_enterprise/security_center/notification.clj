@@ -19,6 +19,7 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
+   [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
    [metabase.system.core :as system]
@@ -72,13 +73,17 @@
       configured)))
 
 (defn email-addresses
-  "The email addresses that advisory notifications go to with the saved settings."
-  []
-  (into #{}
-        (filter u/email?)
-        (channel.email/notification-recipients->emails
-         (compute-email-recipients (settings/security-center-email-recipients))
-         nil)))
+  "The email addresses that advisory notifications go to with `configured-recipients`, by default the saved ones: as
+  for sending, without the external addresses that `subscription-allowed-domains` doesn't allow."
+  ([]
+   (email-addresses (settings/security-center-email-recipients)))
+  ([configured-recipients]
+   (let [[{:keys [recipients]}] (models.notification/remove-disallowed-email-recipients
+                                 [{:channel_type :channel/email
+                                   :recipients   (compute-email-recipients configured-recipients)}])]
+     (into #{}
+           (filter u/email?)
+           (channel.email/notification-recipients->emails recipients nil)))))
 
 (defn- compute-slack-recipients
   "Resolve Slack recipient from the given channel name.
@@ -185,31 +190,46 @@
    (merge (:notification_deliveries advisory) (delivery-outcomes notif config undelivered))
    notified?))
 
+(defn- email-without-addresses?
+  "Whether `notif` has an email handler that no address receives: the pipeline sends nothing for it, without an error."
+  [notif config]
+  (and (some #(= :channel/email (:channel_type %)) (:handlers notif))
+       (empty? (email-addresses (:email-recipients config)))))
+
 (defn- send-advisory!
   "Sends `notif` for `advisory` and records per channel whether it delivered. Sets `last_notified_at` when a channel
   delivered. Throws when no channel delivered."
   [advisory notif config triggered-from]
-  (try
-    (notification/send-notification! notif :notification/sync? true)
-    (track-notification-sent! notif triggered-from "success")
-    (record-deliveries! advisory notif config #{} true)
-    (catch Exception e
-      (let [undelivered               (undelivered-channel-types e)
-            {failed    true
-             delivered false}         (group-by #(contains? undelivered (:channel_type %)) (:handlers notif))]
-        (if (and undelivered (seq delivered))
-          ;; a partial delivery sets last_notified_at: the failed channel waits for the next repeat notification
-          (do
-            (log/errorf "Advisory %s was not delivered to %s" (:advisory_id advisory)
-                        (str/join ", " (map (comp u/qualified-name :channel_type) failed)))
-            (track-notification-sent! (assoc notif :handlers delivered) triggered-from "success")
-            (track-notification-sent! (assoc notif :handlers failed) triggered-from "failure")
-            (record-deliveries! advisory notif config undelivered true))
-          (do
-            (track-notification-sent! notif triggered-from "failure")
-            (when undelivered
-              (record-deliveries! advisory notif config undelivered false))
-            (throw e)))))))
+  (let [error       (try
+                      (notification/send-notification! notif :notification/sync? true)
+                      nil
+                      (catch Exception e
+                        e))
+        undelivered (if error (undelivered-channel-types error) #{})]
+    ;; an error outside delivery says nothing about the channels
+    (when-not undelivered
+      (track-notification-sent! notif triggered-from "failure")
+      (throw error))
+    (let [undelivered       (cond-> undelivered
+                              (email-without-addresses? notif config) (conj :channel/email))
+          {failed    true
+           delivered false} (group-by #(contains? undelivered (:channel_type %)) (:handlers notif))]
+      (when (seq delivered)
+        (track-notification-sent! (assoc notif :handlers delivered) triggered-from "success"))
+      (when (seq failed)
+        (track-notification-sent! (assoc notif :handlers failed) triggered-from "failure"))
+      ;; a partial delivery sets last_notified_at: the failed channel waits for the next repeat notification
+      (record-deliveries! advisory notif config undelivered (boolean (seq delivered)))
+      (cond
+        (empty? delivered)
+        (throw (or error
+                   (ex-info (format "Advisory %s was not delivered: no email recipient has an address it can be sent to"
+                                    (:advisory_id advisory))
+                            {:advisory_id (:advisory_id advisory)})))
+
+        (seq failed)
+        (log/errorf "Advisory %s was not delivered to %s" (:advisory_id advisory)
+                    (str/join ", " (map (comp u/qualified-name :channel_type) failed)))))))
 
 (defn notify-advisory!
   "Send notifications for a security advisory, update `last_notified_at`, and record per channel whether it delivered.

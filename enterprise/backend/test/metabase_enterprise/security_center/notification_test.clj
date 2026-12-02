@@ -312,7 +312,7 @@
   (testing "site admin email is appended when recipients target the admin group"
     (let [sent   (atom nil)
           recips [(admin-group-recipient)
-                  {:type :notification-recipient/external-email :details {:email "security@example.com"}}]]
+                  {:type :notification-recipient/user :user_id (mt/user->id :rasta)}]]
       (mt/with-temp [:model/SecurityAdvisory advisory
                      (advisory-fixture {:advisory_id  "SC-ADMIN-001"
                                         :severity     "critical"
@@ -330,7 +330,7 @@
   (testing "no admin email appended when admin-email setting is nil"
     (let [sent   (atom nil)
           recips [(admin-group-recipient)
-                  {:type :notification-recipient/external-email :details {:email "security@example.com"}}]]
+                  {:type :notification-recipient/user :user_id (mt/user->id :rasta)}]]
       (mt/with-temp [:model/SecurityAdvisory advisory
                      (advisory-fixture {:advisory_id  "SC-ADMIN-002"
                                         :severity     "high"
@@ -346,7 +346,7 @@
 (deftest admin-email-excluded-when-send-to-all-admins-off-test
   (testing "admin-email is NOT appended when the configured recipient list omits the admin group (GDGT-2422)"
     (let [sent   (atom nil)
-          recips [{:type :notification-recipient/external-email :details {:email "security@example.com"}}]]
+          recips [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]]
       (mt/with-temp [:model/SecurityAdvisory advisory
                      (advisory-fixture {:advisory_id  "SC-ADMIN-OFF-001"
                                         :severity     "critical"
@@ -358,13 +358,13 @@
               (let [email-handler (first (filter #(= :channel/email (:channel_type %)) (:handlers @sent)))
                     recipients    (:recipients email-handler)]
                 (is (= 1 (count recipients)))
-                (is (= :notification-recipient/external-email (:type (first recipients))))
+                (is (= :notification-recipient/user (:type (first recipients))))
                 (is (every? #(not= :notification-recipient/raw-value (:type %)) recipients))))))))))
 
 (deftest email-recipients-custom-list-test
   (testing "when security-center-email-recipients is set, those specific recipients are used"
     (let [sent         (atom nil)
-          custom-recip [{:type :notification-recipient/external-email :details {:email "security@example.com"}}]]
+          custom-recip [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]]
       (mt/with-temp [:model/SecurityAdvisory advisory
                      (advisory-fixture {:advisory_id  "SC-RECIP-002"
                                         :severity     "high"
@@ -375,7 +375,7 @@
               (notification/notify-advisory! advisory)
               (let [email-handler (first (filter #(= :channel/email (:channel_type %)) (:handlers @sent)))]
                 (is (= 1 (count (:recipients email-handler))))
-                (is (= :notification-recipient/external-email
+                (is (= :notification-recipient/user
                        (:type (first (:recipients email-handler)))))))))))))
 
 (deftest slack-handler-included-when-configured-test
@@ -593,7 +593,14 @@
           (is (contains? addresses "sec@example.com"))
           (is (contains? addresses "crowberto@metabase.com"))
           (is (not (contains? addresses "gone@example.com")))
-          (is (not (contains? addresses "not an email"))))))))
+          (is (not (contains? addresses "not an email")))))))
+  (testing "leaves out the external addresses that subscription-allowed-domains doesn't allow, as the send does"
+    (mt/with-premium-features #{:email-allow-list}
+      (mt/with-temporary-setting-values [subscription-allowed-domains "example.com"]
+        (mt/with-dynamic-fn-redefs [settings/security-center-email-recipients
+                                    (constantly [{:type :notification-recipient/raw-value, :details {:value "sec@example.com"}}
+                                                 {:type :notification-recipient/raw-value, :details {:value "sec@vendor.com"}}])]
+          (is (= #{"sec@example.com"} (notification/email-addresses))))))))
 
 ;;; ------------------------------------------- Delivery outcomes (GDGT-3478) ------------------------------------------
 
@@ -629,6 +636,22 @@
                   :slack {:status "failed", :target "#security-alerts"}}
                  (deliveries advisory)))
           (is (nil? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))))
+      (testing "an email that no address receives records as failed, though the pipeline sends it without an error"
+        (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-005", :match_status "active"})]
+          (mt/with-temporary-setting-values [admin-email nil]
+            (mt/with-dynamic-fn-redefs [settings/security-center-email-recipients (constantly [])]
+              (with-send-redef (constantly nil)
+                (notification/notify-advisory! advisory)
+                (is (= {:email {:status "failed"}
+                        :slack {:status "delivered", :target "#security-alerts"}}
+                       (deliveries advisory)))
+                (testing "and when it is the only channel, the advisory isn't notified"
+                  (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly nil)]
+                    (mt/with-temp [:model/SecurityAdvisory email-only (advisory-fixture {:advisory_id "SC-DELIV-006", :match_status "active"})]
+                      (is (thrown-with-msg? Exception #"no email recipient has an address"
+                                            (notification/notify-advisory! email-only)))
+                      (is (= {:email {:status "failed"}} (deliveries email-only)))
+                      (is (nil? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id email-only))))))))))))
       (testing "an error outside delivery records nothing"
         (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-004", :match_status "active"})]
           (with-send-redef (fn [& _] (throw (ex-info "boom" {})))
