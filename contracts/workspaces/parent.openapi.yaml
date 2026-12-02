@@ -695,8 +695,8 @@ paths:
             text/plain: { schema: { type: string } }
         "409":
           description: |
-            Nothing was revoked or granted, and `input_schemas` is unchanged. A JSON body with `message` and
-            `error-code`:
+            A JSON body with `message` and `error-code`; nothing was revoked or granted, and `input_schemas` is
+            unchanged, except where `workspace_schema_in_use` says otherwise:
             - `workspace_busy`: a create or delete is running on the workspace, by the rule `DELETE /{id}` uses: a
               database is `provisioning` or `deprovisioning` and a database of the workspace was updated within the
               last 15 minutes. Retry once it finishes.
@@ -704,14 +704,21 @@ paths:
               `never_started`, or `provisioning` or `deprovisioning` with no update for 15 minutes (a crashed create
               or delete left it). Waiting does not clear it; delete the workspace.
             - `workspace_schema_in_use` (ClickHouse): the workspace's output database holds materialized views, listed
-              in `views`. ClickHouse runs such a view inside every INSERT into the tables it reads, and the view may
-              read a schema to remove through a join or a subquery: a definer view would make those INSERTs fail
-              after the revoke, and a view without one would keep copying the schema's rows. Drop the views, then
-              retry.
+              in `views`, and any of them refuses a remove. ClickHouse runs a materialized view inside every INSERT
+              into its source table (the first table of its `FROM`), and the view may read other tables through joins
+              or subqueries: a definer view would make those INSERTs fail after the revoke, and a view without one
+              would keep copying the removed schema's rows. Only the workspace user, logged in with the workspace's
+              config file, or a warehouse administrator can drop the views; then retry. When the views were there
+              before the revoke, nothing was revoked. When one was made during the revoke, the grants the revoke took
+              were granted back before this 409; a failure of that grant-back is a 500 that lists what it could not
+              restore. A materialized view outside the output database, made by an administrator with the workspace
+              user as its definer, is not checked.
 
             Or a plain-text body: another session held a lock the revoke or grant needs for more than 30 s, on
-            Postgres, or on SQL Server for the revoke. Retry once that session ends. On Postgres nothing was revoked;
-            on SQL Server the REVOKEs before the timeout stay.
+            Postgres, or on SQL Server for the revoke. Retry once that session ends, reading the workspace first, as
+            for a 412. A Postgres revoke that times out is rolled back; a Postgres grant that times out comes after a
+            revoke that stays, and `input_schemas` then drops the removed schemas, unless that would leave none. On
+            SQL Server the REVOKEs before the timeout stay.
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
@@ -736,10 +743,12 @@ paths:
             A revoke or a grant could not finish. Plain-text body naming the cause. `input_schemas` is unchanged,
             except that a failed grant after a completed revoke leaves the removed schemas out of it, unless that
             would leave none:
-            - after the revoke, the workspace user still holds a grant in a removed schema that the admin login could
-              not revoke, such as one another role or user made. The message lists the statements to run. On
-              Postgres the whole revoke is rolled back; on Redshift, ClickHouse and SQL Server the grants the admin
-              login could revoke stay revoked. Run the statements, then retry.
+            - after the revoke, the workspace user can still read a removed schema: through a grant the admin login
+              could not revoke, such as one another role or user made (the message names each grantor and the
+              statement it must run), or on SQL Server through CONTROL on the whole database or IMPERSONATE on a
+              database user, which a remove does not take away (revoke them, or keep the schema). On Postgres the
+              whole revoke is rolled back; on Redshift, ClickHouse and SQL Server the grants the admin login could
+              revoke stay revoked. Then retry.
             - a grant precondition, as for createWorkspace (Postgres and Redshift).
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }

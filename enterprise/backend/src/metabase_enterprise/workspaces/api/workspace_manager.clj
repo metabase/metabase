@@ -183,15 +183,22 @@
     schema that is a workspace output schema or has no synced tables; a removed schema that `input_schemas` does not
     name and that has no synced tables, a misspelling for one; a removed schema that is the workspace's output schema;
     a change that leaves no schema on a driver with schemas; and for a `dry_run` query parameter, whatever its
-    value: there is no dry run, so a client that expects one never changes grants by mistake.
+    value: there is no dry run, so a client that sends that parameter never changes grants by mistake. Other
+    spellings, and a `dry_run` key in the body, are not checked.
   - 404 when the workspace does not exist or does not have the database.
   - 409 `workspace_busy` while a create or delete is running on the workspace, by the rule DELETE uses; 409
     `workspace_database_not_provisioned` when the database is in any other status but `provisioned`, a row a crashed
     create left behind included; and on ClickHouse, 409 `workspace_schema_in_use`, with the views under `views`, while
-    the workspace's output database holds a materialized view. ClickHouse runs such a view inside INSERTs into the
-    tables it reads, and the view may read a schema to remove. Nothing is revoked.
-  - 412 when the workspace user still holds a grant in a removed schema after the revoke, such as one another role
-    made; the message names the statements each grantor must run.
+    the workspace's output database holds any materialized view. ClickHouse runs such a view inside INSERTs into its
+    source table, and the view may read a schema to remove through a join or a subquery. Only the workspace user,
+    logged in with the workspace's config file, or a warehouse administrator can drop the views. When the views were
+    there before the revoke, nothing is revoked; when one was made during it, the grants the revoke took are granted
+    back first, and a failure of that grant-back is a 500 that lists what it could not restore. A materialized view
+    outside the output database, made by an administrator with the workspace user as definer, is not checked.
+  - 412 when the workspace user can still read a removed schema after the revoke, through a grant another role made
+    (the message names each grantor and its statement), or on SQL Server through CONTROL on the whole database or
+    IMPERSONATE on a user, which a remove does not take away (revoke them, or keep the schema).
+  - A Postgres lock timeout is a 409 with a plain-text body; when it comes from the grant, the revoke before it stays.
 
   A request that fails leaves `input_schemas` unchanged, except that when the revoke succeeds and a grant then fails,
   `input_schemas` drops the removed schemas, unless that would leave none. The warehouse may already have revoked or

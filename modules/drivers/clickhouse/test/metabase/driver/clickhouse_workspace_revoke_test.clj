@@ -237,14 +237,17 @@
            r))))))
 
 (defn- with-grant-failing!
-  "Calls `thunk` with every SQL statement of the ClickHouse driver that starts with GRANT throwing a SQLException."
-  [thunk]
-  (let [real sql-jdbc.execute/do-with-connection-with-options
-        stmt (fn [s] (proxy-of java.sql.Statement s
-                               (fn [m [sql]]
-                                 (if (and (= "execute" m) (string? sql) (str/starts-with? sql "GRANT"))
-                                   (throw (java.sql.SQLException. "grant failed (injected)"))
-                                   ::delegate))))
+  "Calls `thunk` with each SQL statement of the ClickHouse driver that starts with GRANT throwing a SQLException when
+  `(fail? n)` is true, `n` counting those statements from 1."
+  [fail? thunk]
+  (let [real   sql-jdbc.execute/do-with-connection-with-options
+        grants (atom 0)
+        stmt   (fn [s] (proxy-of java.sql.Statement s
+                                 (fn [m [sql]]
+                                   (if (and (= "execute" m) (string? sql) (str/starts-with? sql "GRANT")
+                                            (fail? (swap! grants inc)))
+                                     (throw (java.sql.SQLException. "grant failed (injected)"))
+                                     ::delegate))))
         conn (fn [c] (proxy-of java.sql.Connection c
                                (fn [m _] (if (= "createStatement" m)
                                            (stmt (.createStatement ^java.sql.Connection c))
@@ -260,7 +263,7 @@
      (fn [{:keys [admin user out db revoke!]}]
        (let [a-t (format "`%s`.t" (:a db))]
          (create-definer-view! user out a-t)
-         (let [result (with-grant-failing! #(with-view-made-after-first-check! (fn [] (outcome (fn [] (revoke! [:a]))))))]
+         (let [result (with-grant-failing! (constantly true) #(with-view-made-after-first-check! (fn [] (outcome (fn [] (revoke! [:a]))))))]
            (testing "precondition: the injected failure reached the grant-back"
              (is (map? result)))
            (testing "when the grant-back fails, the error names the view that now breaks INSERTs into A"
@@ -269,3 +272,51 @@
            (testing "characterization: A stays revoked and INSERTs into A fail"
              (is (denied? user (format "SELECT v FROM %s" a-t)))
              (is (some? (insert-error admin (str "INSERT INTO " a-t " VALUES (6, 'a6')")))))))))))
+
+(deftest ^:synchronized revoke-grant-back-restores-table-and-global-grants-test
+  (mt/test-driver :clickhouse
+    (testing "a table-level SELECT in a removed database is granted back after the race 409"
+      (do-with-clickhouse-workspace!
+       [:a :s]
+       (fn [{:keys [admin user out db revoke!]}]
+         (let [a-t (format "`%s`.t" (:a db))
+               s-t (format "`%s`.t" (:s db))]
+           ;; the user reads S through a table-level grant only
+           (revoke! [:s])
+           (jdbc/execute! admin [(format "GRANT SELECT ON %s TO `%s`" s-t (:user user))])
+           (is (not (denied? user (str "SELECT v FROM " s-t))) "premise: the user reads S.t")
+           (create-definer-view! user out a-t)
+           (let [result (with-view-made-after-first-check! #(outcome (fn [] (revoke! [:a :s]))))]
+             (is (= 409 (:status-code result)))
+             (is (not (denied? user (str "SELECT v FROM " a-t))))
+             (is (not (denied? user (str "SELECT v FROM " s-t))) "the table-level grant is back"))))))
+    (testing "with SELECT on every database, the race 409 leaves the removed database readable and INSERTs working"
+      (do-with-clickhouse-workspace!
+       [:a]
+       (fn [{:keys [admin user out db revoke!]}]
+         (let [a-t (format "`%s`.t" (:a db))]
+           ;; the user reads A through SELECT on every database only
+           (revoke! [:a])
+           (jdbc/execute! admin [(format "GRANT SELECT ON *.* TO `%s`" (:user user))])
+           (is (not (denied? user (str "SELECT v FROM " a-t))) "premise: the user reads A")
+           (create-definer-view! user out a-t)
+           (let [result (with-view-made-after-first-check! #(outcome (fn [] (revoke! [:a]))))]
+             (is (= 409 (:status-code result)))
+             (is (not (denied? user (str "SELECT v FROM " a-t))))
+             (is (nil? (insert-error admin (str "INSERT INTO " a-t " VALUES (7, 'a7')")))))))))))
+
+(deftest ^:synchronized revoke-grant-back-failing-part-way-names-only-what-it-did-not-restore-test
+  (mt/test-driver :clickhouse
+    (do-with-clickhouse-workspace!
+     [:a :b]
+     (fn [{:keys [user out db revoke!]}]
+       (create-definer-view! user out (format "`%s`.t" (:a db)))
+       (let [result (with-grant-failing! #(= 2 %)
+                      #(with-view-made-after-first-check! (fn [] (outcome (fn [] (revoke! [:a :b]))))))]
+         (testing "the first grant-back succeeded, the second failed"
+           (is (not (denied? user (format "SELECT v FROM `%s`.t" (:a db)))))
+           (is (denied? user (format "SELECT v FROM `%s`.t" (:b db)))))
+         (testing "the error names only what it did not grant back"
+           (is (= 500 (:status-code result)))
+           (is (str/includes? (:message result) (str "`" (:b db) "`")))
+           (is (not (str/includes? (:message result) (str "`" (:a db) "`"))))))))))

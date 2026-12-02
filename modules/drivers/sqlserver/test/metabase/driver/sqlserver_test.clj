@@ -2045,3 +2045,28 @@
                          (format "DROP SCHEMA IF EXISTS [%s]" schema)
                          (format "DROP USER IF EXISTS [%s]" grantor)]]
               (try (jdbc/execute! admin-spec [sql]) (catch Exception _ nil)))))))))
+
+(deftest ^:synchronized revoke-workspace-read-access-with-database-control-test
+  (mt/test-driver :sqlserver
+    (testing "CONTROL on the whole database reads every schema: a remove of a real schema reports it, and a remove of a schema that does not exist does not"
+      (let [{:keys [database ws admin-spec]} (workspace-isolation-fixture)
+            user   (-> ws :database_details :user)
+            schema (str "mb_revoke_ctl_" (subs (str (random-uuid)) 0 8))]
+        (try
+          (jdbc/execute! admin-spec [(format "CREATE SCHEMA [%s]" schema)])
+          (driver/init-workspace-isolation! :sqlserver database ws)
+          (driver/grant-workspace-read-access! :sqlserver database ws [schema])
+          (jdbc/execute! admin-spec [(format "GRANT CONTROL TO [%s]" user)])
+          (testing "a schema that does not exist: nothing reads it, so the revoke returns"
+            (is (nil? (driver/revoke-workspace-read-access! :sqlserver database ws [(str schema "_missing")]))))
+          (testing "a real schema: 412 that says CONTROL is not taken away, and names no other grantor"
+            (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                 (driver/revoke-workspace-read-access! :sqlserver database ws [schema])))]
+              (is (= {:status-code 412, :user user} (ex-data e)))
+              (is (str/includes? (ex-message e) "These read every schema, and a remove does not take them away"))
+              (is (str/includes? (ex-message e) (format "REVOKE CONTROL FROM \"%s\"" user)))
+              (is (not (str/includes? (ex-message e) "Other users granted these")))))
+          (finally
+            (try (jdbc/execute! admin-spec [(format "REVOKE CONTROL FROM [%s]" user)]) (catch Exception _ nil))
+            (driver/destroy-workspace-isolation! :sqlserver database ws)
+            (try (jdbc/execute! admin-spec [(format "DROP SCHEMA IF EXISTS [%s]" schema)]) (catch Exception _ nil))))))))

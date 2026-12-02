@@ -948,6 +948,55 @@
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
             (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
 
+(deftest ^:synchronized revoke-read-access-leaves-no-read-through-impersonation-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "a revoke that returns leaves the schema unreadable, even through IMPERSONATE granted on a user that reads it"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_b_g2i_" run-id)
+            t-b        (qualify driver schema-b "t")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-imp-" run-id)})
+            user       (-> workspace :database_details :user)
+            user-spec  (workspace-user-spec driver details workspace)
+            ;; one session for EXECUTE AS, the read and REVERT
+            read-as    (fn [other]
+                         (jdbc/with-db-transaction [conn user-spec]
+                           (jdbc/execute! conn [(format "EXECUTE AS USER = '%s'" other)])
+                           (try
+                             (jdbc/query conn [(str "SELECT id FROM " t-b)])
+                             (finally (jdbc/execute! conn ["REVERT"])))))]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+          (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(format "GRANT IMPERSONATE ON USER::dbo TO [%s]" user)])
+          (testing "premise: through dbo, the workspace user reads B"
+            (is (= [{:id 1}] (read-as "dbo"))))
+          (let [thrown (try
+                         (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+            (if thrown
+              (testing "a refused revoke carries a status code"
+                (is (some? (:status-code (ex-data thrown)))))
+              (do
+                (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
+                (testing "reading B through dbo after the revoke fails"
+                  (is (thrown? java.sql.SQLException (read-as "dbo")))))))
+          (finally
+            (try (jdbc/execute! admin-spec [(format "REVOKE IMPERSONATE ON USER::dbo FROM [%s]" user)])
+                 (catch Throwable _ nil))
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+
 ;; --- cross-database isolation -----------------------------------------------
 ;; Workspace tests above all live within a single `(mt/db)` database. SQL Server
 ;; and BigQuery host *many* databases/projects on one account/server, and a

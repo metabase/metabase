@@ -728,7 +728,7 @@
   request repairs access that an earlier, failed request left different from the list. Refuses (400):
 
   - a schema in both `adds` and `removes`;
-  - an add of a workspace output schema (`mb__isolation_*`), whatever `synced` holds;
+  - an add of a workspace output schema (`mb__isolation_*`, in any case), whatever `synced` holds;
   - an add of a schema not in `synced`;
   - a remove of `output-schema`, whose revoke would take away access the workspace user needs there;
   - a remove of a schema in neither `current` nor `synced`, so a misspelled name fails rather than revoke nothing,
@@ -742,8 +742,9 @@
     (when-let [both (seq (set/intersection adds removes))]
       (throw (ex-info (str "Schemas both added and removed: " (str/join ", " (sort both)))
                       {:status-code 400})))
-    ;; parent sync hides these, but other paths can make a Table row in one
-    (when-let [outputs (seq (filter driver.u/workspace-isolated-schema? adds))]
+    ;; parent sync hides these, but other paths can make a Table row in one; in any case, since a warehouse such as
+    ;; SQL Server may resolve names without case
+    (when-let [outputs (seq (filter (comp driver.u/workspace-isolated-schema? u/lower-case-en) adds))]
       (throw (ex-info (str "Workspace output schemas cannot be added: " (str/join ", " (sort outputs)))
                       {:status-code 400})))
     (when-let [unknown (seq (remove synced adds))]
@@ -826,10 +827,11 @@
     `workspace_database_not_provisioned` when the database is in any other status but `:provisioned`.
 
   A request that fails may already have changed the warehouse: the revoke runs first, and the grant after it. A failed
-  revoke records nothing, and on engines without transactional DDL (Redshift, ClickHouse, SQL Server) it may have
-  revoked part of the change. When the revoke succeeds and the grant fails, the list drops the removed schemas and adds
-  nothing, unless that would leave no schema. Repeat the same request once the cause is fixed; a grant that fails
-  every time needs the request without that add."
+  revoke records nothing, and on Redshift, ClickHouse and SQL Server it may have revoked part of the change. When the
+  revoke succeeds and the grant fails, the list drops the removed schemas and adds nothing, unless that would leave no
+  schema. To repeat a request once the cause is fixed, read the workspace first and leave out the removes the list no
+  longer names. When the list kept its schemas because dropping them would have left none, add back the schemas the
+  revoke took. A grant that fails every time needs the request without that add."
   [workspace-id {database-id :database_id, adds :add, removes :remove}]
   (assert-workspace-exists workspace-id)
   (let [;; checked before the lock too, so a request does not wait out the lock of a running create

@@ -946,50 +946,79 @@
 
 (defn- output-materialized-views
   "The materialized views in the workspace's output database `output-db`, as qualified names. ClickHouse runs a
-  materialized view inside every INSERT into each table it reads. A view with `SQL SECURITY DEFINER` runs with its
-  definer's privileges, here the workspace user's, so a revoke makes those INSERTs fail; a view without one runs with
-  the inserting login's privileges, so it keeps copying what it reads into the workspace's output. A view can read a
-  schema through a join, a subquery or a dictionary, so its text does not tell which schemas it reads."
+  materialized view inside every INSERT into its source table, the first table of its `FROM`, and the view may read
+  other tables, in any schema, through joins, subqueries or dictionaries, so its text does not tell which schemas it
+  reads. A view with `SQL SECURITY DEFINER` runs with its definer's privileges, here the workspace user's, so a revoke
+  makes INSERTs into its source table fail; a view without one runs with the inserting login's privileges, so it keeps
+  copying what it reads into the workspace's output."
   [conn output-db]
   (for [{:keys [name]} (jdbc/query conn [(str "SELECT name FROM system.tables "
                                               "WHERE database = ? AND engine = 'MaterializedView' ORDER BY name")
                                          output-db])]
     (str (quote-database output-db) "." (quote-field name))))
 
-(defn- select-grants-in
-  "The SELECT grants of `user` on a database in `schemas`, or on a table or column in one, as `SELECT ON db.*`,
-  `SELECT ON db.t` or `SELECT(c) ON db.t`. A partial revoke is not a grant."
-  [conn user schemas]
-  (for [{:keys [database table column]}
-        (jdbc/query conn [(str "SELECT database, table, column FROM system.grants "
-                               "WHERE user_name = ? AND access_type = 'SELECT' AND is_partial_revoke = 0")
-                          user])
-        :when (contains? schemas database)]
-    (str (if column (str "SELECT(" (quote-field column) ")") "SELECT")
-         " ON " (quote-database database) "." (if table (quote-field table) "*"))))
+(defn- select-grant-rows
+  "Every SELECT grant of `user`, as `{:database :table :column}` rows; `:database` is nil for SELECT on every database.
+  A partial revoke is not a grant."
+  [conn user]
+  (jdbc/query conn [(str "SELECT database, table, column FROM system.grants "
+                         "WHERE user_name = ? AND access_type = 'SELECT' AND is_partial_revoke = 0")
+                    user]))
 
-(defn- databases-with-select
-  "The databases in `schemas` on which `user` holds SELECT on the whole database (`db.*`)."
+(defn- select-grant-target
+  "A SELECT grant row as the part of its GRANT or REVOKE between the verb and `TO`/`FROM`: `SELECT ON db.*`,
+  `SELECT ON db.t` or `SELECT(c) ON db.t`."
+  [{:keys [database table column]}]
+  (str (if column (str "SELECT(" (quote-field column) ")") "SELECT")
+       " ON " (quote-database database) "." (if table (quote-field table) "*")))
+
+(defn- select-grants-in
+  "The SELECT grants of `user` on a database in `schemas`, or on a table or column in one, as [[select-grant-target]]s."
   [conn user schemas]
-  (into (sorted-set)
-        (comp (filter #(and (nil? (:table %)) (nil? (:column %))))
-              (map :database)
-              (filter schemas))
-        (jdbc/query conn [(str "SELECT database, table, column FROM system.grants "
-                               "WHERE user_name = ? AND access_type = 'SELECT' AND is_partial_revoke = 0")
-                          user])))
+  (for [row (select-grant-rows conn user)
+        :when (contains? schemas (:database row))]
+    (select-grant-target row)))
+
+(defn- select-grants-to-restore
+  "What `REVOKE SELECT ON db.*` for each database in `schemas` takes from `user`, as [[select-grant-target]]s that grant
+  it back: each SELECT on such a database, or on a table or column in one, and, when the user holds SELECT on every
+  database, SELECT on each database in `schemas`, which the REVOKE carves out of that grant. Sorted, so the grant-back
+  runs in a known order."
+  [conn user schemas]
+  (let [rows (select-grant-rows conn user)]
+    (sort
+     (distinct
+      (concat (for [row rows :when (contains? schemas (:database row))]
+                (select-grant-target row))
+              (when (perf/some #(nil? (:database %)) rows)
+                (for [schema schemas]
+                  (select-grant-target {:database schema}))))))))
 
 (defn- materialized-views-error
   "The 409 for `views`, from [[output-materialized-views]]."
   [views]
-  (ex-info (format (str "The workspace's output database has materialized views, which ClickHouse runs inside every "
-                        "INSERT into the tables they read, and which may read a schema to remove: %s. Drop them, then "
-                        "retry.")
+  (ex-info (format (str "The workspace's output database has materialized views: %s. ClickHouse runs each inside "
+                        "INSERTs into its source table, and a view may read a schema to remove through a join or a "
+                        "subquery, so any of them refuses a remove. The workspace user, logged in with the workspace's "
+                        "config file, or a warehouse administrator must drop them; then retry.")
                    (str/join ", " views))
            {:status-code 409
             :error-code  "workspace_schema_in_use"
             :views       (vec views)
             :response/keys #{:views}}))
+
+(defn- grant-back!
+  "Runs `GRANT <target> TO <quoted-user>` for each of `targets` in order, stopping at the first that fails. Returns nil,
+  or `{:error :not-restored}` with that failure and the targets from it on."
+  [^Statement stmt quoted-user targets]
+  (loop [[target & more :as remaining] targets]
+    (when target
+      (if-let [error (try
+                       (.execute stmt (format "GRANT %s TO %s" target quoted-user))
+                       nil
+                       (catch Throwable t t))]
+        {:error error, :not-restored (vec remaining)}
+        (recur more)))))
 
 (defmethod driver/revoke-workspace-read-access! :clickhouse
   [driver database workspace schemas]
@@ -1000,12 +1029,12 @@
      driver (driver.u/ensure-lib-database database) {:write? true}
      (fn [^Connection conn]
        ;; any materialized view of the workspace may read a schema to remove: a definer view would then make INSERTs
-       ;; into its tables fail (seen on 26.10), and an invoker view would keep copying that schema's rows. Refuse
+       ;; into its source table fail (seen on 26.10), and an invoker view would keep copying that schema's rows. Refuse
        ;; before revoking anything.
        (when-let [views (seq (output-materialized-views {:connection conn} (:schema workspace)))]
          (throw (materialized-views-error views)))
        ;; REVOKE of a privilege the user does not hold, or on a database that does not exist, succeeds
-       (let [held (databases-with-select {:connection conn} user schemas)]
+       (let [taken (select-grants-to-restore {:connection conn} user schemas)]
          (with-open [stmt (.createStatement conn)]
            (doseq [schema schemas]
              (.addBatch ^Statement stmt ^String (format "REVOKE SELECT ON %s.* FROM %s" (quote-database schema) quoted-user)))
@@ -1013,22 +1042,17 @@
              (.executeBatch ^Statement stmt)
              (catch Throwable t
                (throw (driver.u/batch-exception t))))
-           ;; the workspace user may have made such a view between the check and the REVOKE: grant back at once what
-           ;; it held before, and no more, so INSERTs into the tables the view reads work again, and refuse
+           ;; the workspace user may have made such a view between the check and the REVOKE: grant back exactly what
+           ;; the REVOKE took, so INSERTs into the views' source tables work again, and refuse
            (when-let [views (seq (output-materialized-views {:connection conn} (:schema workspace)))]
-             (when-let [grant-error (try
-                                      (doseq [schema held]
-                                        (.execute ^Statement stmt (format "GRANT SELECT ON %s.* TO %s"
-                                                                          (quote-database schema) quoted-user)))
-                                      nil
-                                      (catch Throwable t t))]
+             (when-let [{:keys [error not-restored]} (grant-back! stmt quoted-user taken)]
                (throw (ex-info (format (str "Materialized views were made in the workspace's output database during the "
-                                            "revoke: %s. SELECT on %s is revoked, and granting it back failed, so INSERTs "
-                                            "into the tables these views read may fail until the views are dropped or "
-                                            "SELECT is granted again.")
-                                       (str/join ", " views) (str/join ", " (map quote-database held)))
+                                            "revoke: %s. Granting back what the revoke took failed for: %s. Until "
+                                            "those are granted again or the views are dropped, INSERTs into the views' "
+                                            "source tables may fail.")
+                                       (str/join ", " views) (str/join ", " not-restored))
                                {:status-code 500, :views (vec views), :response/keys #{:views}}
-                               grant-error)))
+                               error)))
              (throw (materialized-views-error views)))))
        ;; a grant that survived its REVOKE throws rather than report a schema removed that the user can still read
        (when-let [left (seq (select-grants-in {:connection conn} user schemas))]

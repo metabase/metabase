@@ -1225,7 +1225,7 @@
            (is (=? {:databases [{:input_schemas ["public"]}]}
                    (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["public"] :remove ["raw"]})))
            (is (= [[:revoke ["raw"]] [:grant ["public"]]] @calls)))
-         (testing "a remove of a synced schema the list does not have still revokes it, which repairs an add that failed part-way"
+         (testing "a remove of a synced schema the list does not have still calls revoke"
            (reset! calls [])
            (is (=? {:databases [{:input_schemas ["public"]}]}
                    (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["raw"]})))

@@ -5,6 +5,7 @@
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -229,3 +230,51 @@
                (is (=? {:databases [{:input_schemas ["a" "y"]}]}
                        (mt/user-http-request :crowberto :post 200 url (dissoc request :remove))))
                (is (= #{"a" "y"} @granted))))))))))
+
+(deftest setting-turned-off-while-waiting-for-the-lock-test
+  (testing "workspaces turned off for the database after the request's checks before the lock, and
+            before it takes the lock: the add is refused (400) and no grant reaches the warehouse"
+    (mt/with-premium-features #{:workspaces}
+      (do-with-provisioned-row
+       :postgres ["public" "raw"] ["public"]
+       (fn [{:keys [db-id wsd-id url]}]
+         (let [calls   (atom [])
+               entered (promise)
+               release (promise)
+               orig    workspace-database/database-input-schemas
+               armed   (atom true)]
+           (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls)
+                         ;; called once, after the eligibility check before the lock and before the lock
+                         workspace-database/database-input-schemas (fn [db]
+                                                                     (when (compare-and-set! armed true false)
+                                                                       (deliver entered true)
+                                                                       (deref release 30000 :timeout))
+                                                                     (orig db))]
+             (let [change (future (mt/user-http-request-full-response :crowberto :post url
+                                                                      {:database_id db-id :add ["raw"]}))]
+               (is (true? (deref entered 30000 :timeout)) "premise: the request passed the checks before the lock")
+               (t2/update! :model/Database :id db-id {:settings {:database-enable-workspaces false}})
+               (deliver release true)
+               (is (=? {:status 400} (deref change 30000 :timeout)))
+               (is (= [] @calls))
+               (is (= ["public"] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))))
+
+(deftest output-schema-in-other-case-is-not-added-test
+  (testing "on SQL Server, whose default collation compares names without case, an add of
+            another workspace's output schema spelled in upper case is refused. The notify endpoint records a Table row
+            under the spelling it is given, and SQL Server resolves GRANT ... ON SCHEMA::[MB__ISOLATION_...] to the
+            output schema."
+    (mt/with-premium-features #{:workspaces}
+      (do-with-provisioned-row
+       :sqlserver ["dbo" "MB__ISOLATION_OTHER_1"] ["dbo"]
+       (fn [{:keys [db-id url]}]
+         (let [calls (atom [])]
+           (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls)]
+             (testing "control: the exact spelling is refused"
+               (t2/insert! :model/Table {:db_id db-id :schema "mb__isolation_other_1" :name "t_exact" :active true})
+               (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
+                                                                         {:database_id db-id :add ["mb__isolation_other_1"]}))))
+             (testing "claim: the upper-case spelling is refused too, and nothing is granted"
+               (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
+                                                                         {:database_id db-id :add ["MB__ISOLATION_OTHER_1"]})))
+               (is (= [] @calls))))))))))

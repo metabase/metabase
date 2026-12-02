@@ -1,6 +1,6 @@
 (ns metabase.driver.sqlserver
   "Driver for SQLServer databases. Uses the official Microsoft JDBC driver under the hood (pre-0.25.0, used jTDS)."
-  (:refer-clojure :exclude [empty? mapv get-in not-empty])
+  (:refer-clojure :exclude [empty? mapv get-in not-empty some])
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
@@ -37,7 +37,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :refer [empty? mapv get-in not-empty]]
+   [metabase.util.performance :refer [empty? mapv get-in not-empty some]]
    [next.jdbc :as next.jdbc])
   (:import
    (com.microsoft.sqlserver.jdbc ISQLServerConnection)
@@ -1651,35 +1651,74 @@
                (throw (driver.u/batch-exception t))))))))))
 
 (defn- workspace-read-permissions
-  "The distinct permissions the database user `username` holds, from any grantor, that read a schema in `schemas`: one
-  on the schema, on an object or a column in it, or SELECT or CONTROL on the whole database. Each is `{:sql :revoke?}`,
-  where `:sql` is the REVOKE that takes it away, and `:revoke?` says whether the workspace revoke runs it: CONTROL on
-  the whole database is not the workspace's to take away, so it is only reported. Read from the catalog, so a schema
-  that no longer exists, or one the user holds nothing on, gets none. A REVOKE on an object also takes the same
-  grantor's column permissions on it. A permission granted WITH GRANT OPTION needs CASCADE."
+  "The distinct permissions the database user `username` holds, from any grantor, that read a schema in `schemas`. Each
+  is `{:sql :grantor :database-wide?}`, where `:sql` is the REVOKE that takes it away:
+
+  - on the schema, on an object or a column in it; a REVOKE on an object also takes the same grantor's column
+    permissions on it;
+  - when one of `schemas` exists, `:database-wide?` ones that read every schema: SELECT or CONTROL on the whole
+    database, and IMPERSONATE on a database user, through which the user reads what that user reads.
+
+  Read from the catalog, so a schema that no longer exists, or one the user holds nothing on, gets none. A permission
+  granted WITH GRANT OPTION needs CASCADE."
   [conn username schemas]
-  (let [quoted-user (quote-field username)]
+  (let [quoted-user (quote-field username)
+        rows        (jdbc/query conn [(str "SELECT p.class, p.permission_name, p.state, "
+                                           "       COALESCE(s.name, os.name) AS schema_name, o.name AS object_name, "
+                                           "       USER_NAME(p.grantor_principal_id) AS grantor, "
+                                           "       CASE WHEN p.class = 4 THEN USER_NAME(p.major_id) END AS principal_name "
+                                           "FROM sys.database_permissions p "
+                                           "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
+                                           "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
+                                           "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
+                                           "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
+                                           "  AND p.state IN ('G', 'W') "
+                                           "  AND (p.class IN (1, 3) "
+                                           "       OR (p.class = 0 AND p.permission_name IN ('SELECT', 'CONTROL')) "
+                                           "       OR (p.class = 4 AND p.permission_name = 'IMPERSONATE'))")
+                                      username])
+        ;; a database-wide permission reads a removed schema only when the schema exists
+        any-exists? (delay (some (set schemas) (map :name (jdbc/query conn ["SELECT name FROM sys.schemas"]))))]
     (distinct
-     (for [{:keys [class permission_name state schema_name object_name]}
-           (jdbc/query conn [(str "SELECT p.class, p.permission_name, p.state, COALESCE(s.name, os.name) AS schema_name, "
-                                  "       o.name AS object_name "
-                                  "FROM sys.database_permissions p "
-                                  "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
-                                  "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
-                                  "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
-                                  "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) AND p.state IN ('G', 'W') "
-                                  "  AND (p.class IN (1, 3) OR (p.class = 0 AND p.permission_name IN ('SELECT', 'CONTROL')))")
-                             username])
-           :when (or (zero? class) (contains? schemas schema_name))]
-       {:sql     (format "REVOKE %s%s FROM %s%s"
-                         permission_name
-                         (cond
-                           (zero? class) ""
-                           object_name   (str " ON OBJECT::" (quote-schema schema_name) "." (quote-field object_name))
-                           :else         (str " ON SCHEMA::" (quote-schema schema_name)))
-                         quoted-user
-                         (if (= "W" state) " CASCADE" ""))
-        :revoke? (not (and (zero? class) (= "CONTROL" permission_name)))}))))
+     (for [{:keys [class permission_name state schema_name object_name grantor principal_name]} rows
+           :let  [database-wide? (contains? #{0 4} class)]
+           :when (if database-wide? @any-exists? (contains? schemas schema_name))]
+       {:sql            (format "REVOKE %s%s FROM %s%s"
+                                permission_name
+                                (cond
+                                  (= 0 class)   ""
+                                  (= 4 class)   (str " ON USER::" (quote-field principal_name))
+                                  object_name   (str " ON OBJECT::" (quote-schema schema_name) "." (quote-field object_name))
+                                  :else         (str " ON SCHEMA::" (quote-schema schema_name)))
+                                quoted-user
+                                (if (= "W" state) " CASCADE" ""))
+        :grantor        grantor
+        :database-wide? database-wide?
+        :revoke?        (not (or (and (= 0 class) (= "CONTROL" permission_name)) (= 4 class)))}))))
+
+(defn- left-permissions-error
+  "The 412 for the permissions `left` that the database user `username` still holds after the revoke, from
+  [[workspace-read-permissions]]."
+  [username left]
+  (let [quoted-user                 (quote-field username)
+        {wide true scoped false}    (group-by (comp boolean :database-wide?) left)
+        {wide-kept     false
+         wide-survived true}        (group-by (comp boolean :revoke?) wide)
+        survived                    (concat scoped wide-survived)]
+    (ex-info (str/join
+              " "
+              (cond-> [(format "Workspace user %s can still read a schema to remove. The permissions this login could revoke are revoked."
+                               quoted-user)]
+                (seq survived)
+                (conj (format "Other users granted these, and this login cannot revoke them; have each grantor run its statement: %s."
+                              (str/join "; " (map #(str "as " (quote-field (:grantor %)) ": " (:sql %)) survived))))
+                (seq wide-kept)
+                (conj (format (str "These read every schema, and a remove does not take them away; revoke them, or keep "
+                                   "the schema: %s.")
+                              (str/join "; " (map :sql wide-kept))))
+                :always
+                (conj "Then retry.")))
+             {:status-code 412, :user username})))
 
 (defmethod driver/revoke-workspace-read-access! :sqlserver
   [driver database workspace schemas]
@@ -1716,12 +1755,8 @@
                    (sql-jdbc.conn/discard-pooled-connection! conn))))))
          ;; a permission that survived its REVOKE, such as one another grantor made, throws rather than report a schema
          ;; removed that the user can still read
-         (when-let [left (seq (map :sql (workspace-read-permissions spec username schemas)))]
-           (throw (ex-info (format (str "Workspace user %s keeps permissions that other users granted, and this login "
-                                        "cannot revoke them. The permissions this login could revoke are revoked. Have "
-                                        "each grantor run its statement, then retry: %s")
-                                   (quote-field username) (str/join "; " left))
-                           {:status-code 412, :user username}))))))
+         (when-let [left (seq (workspace-read-permissions spec username schemas))]
+           (throw (left-permissions-error username left))))))
     nil))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+

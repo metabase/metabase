@@ -2467,8 +2467,8 @@
 
    An implementation refuses with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should
    tell the refusal apart, when revoking would break something outside the workspace, or when it cannot revoke every
-   grant on the schemas. Where the engine has transactional DDL it then revokes nothing; elsewhere the revokes that
-   succeeded stay, and a repeated call finishes them.
+   grant on the schemas. Whether the revokes before a refusal stay is the driver's to say in its message: Postgres
+   rolls them back; Redshift, ClickHouse and SQL Server keep them.
 
    Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
    bind [[metabase.driver.connection/with-admin-connection]] before invoking."
