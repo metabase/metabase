@@ -4,6 +4,7 @@ import _ from "underscore";
 
 import {
   expectVisibleBar,
+  getCirclesWithStroke,
   getPathsWithFill,
   getValueLabels,
 } from "__support__/echarts-dom";
@@ -963,6 +964,10 @@ describe("QueryBuilder > bar, row and combo charts", () => {
     );
 
     const chartRoot = getChartRoot(chart);
+
+    // the line and the stacked area draw their point markers
+    expect(getCirclesWithStroke(chart, "#A989C5")).toHaveLength(YEARS.length);
+    expect(getCirclesWithStroke(chart, "#98D9D9")).toHaveLength(YEARS.length);
 
     // the first point of the line series
     await hoverChartElement(chartRoot, {
