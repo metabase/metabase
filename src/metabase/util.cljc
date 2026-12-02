@@ -1203,7 +1203,7 @@
            result (.encodeInto (js/TextEncoder.) s buf)] ;; JS obj {read: chars_converted, write: bytes_written}
        (subs s 0 (.-read result)))))
 
-;; The helpers below exist to squelch the anti-pattern of using `System/currentTimeMillis` for computing durations.
+;; The next four helpers exist to squelch the anti-pattern of using `System/currentTimeMillis` for computing durations.
 ;; Timers measure how long something took; deadlines decide whether a timeout or cooldown is over.
 ;; Unlike its better known sibling, `System/nanoTime` avoids a costly system call to fetch the wall clock time,
 ;; instead using a relative counter which is unaffected by system clock corrections, and guaranteed to be increasing.
