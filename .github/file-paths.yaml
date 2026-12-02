@@ -251,11 +251,13 @@ mage_tests:
   - "mise.toml"
   - "bin/merge-kondo-ratchets"
 
-# What decides the app DB a migration run produces, plus the checked-in snapshot and the code that loads it.
+# What decides the app DB a migration run produces, plus the snapshot pins and the code that loads them.
 # app-db.yml compares snapshot-plus-replay against a full replay on every app DB when one of these changes.
 # Custom migrations and the Liquibase setup are listed because changing them leaves every changeset checksum as it
 # was, so Liquibase alone would not notice the snapshot no longer matches.
 app_db_snapshot:
+  - ".github/workflows/publish-app-db-snapshots.yml"
+  - "bin/app-db-snapshots/**"
   - ".github/workflows/app-db.yml"
   - "resources/migrations/**"
   - "resources/liquibase*.yaml"
@@ -434,6 +436,7 @@ cljs:
   - "shadow-cljs.edn"
 
 build_scripts:
+  - "bin/app-db-snapshots/**"
   - ".github/actions/prepare-backend/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/build-scripts.yml"
