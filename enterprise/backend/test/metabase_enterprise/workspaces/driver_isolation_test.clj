@@ -923,8 +923,7 @@
             t-b        (qualify driver schema-b "t")
             workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
                                                                 :name (str "wsd-revoke-dbwide-" run-id)})
-            user       (-> workspace :database_details :user)
-            user-spec  (workspace-user-spec driver details workspace)]
+            user       (-> workspace :database_details :user)]
         (try
           (maybe-create-input-namespace! admin-spec driver database schema-b)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
