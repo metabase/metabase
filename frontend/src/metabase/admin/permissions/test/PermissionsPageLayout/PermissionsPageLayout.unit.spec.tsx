@@ -285,14 +285,31 @@ describe("PermissionsPageLayout", () => {
       );
       const banner = await screen.findByRole("alert");
       expect(banner).toHaveTextContent(SPLIT_PERMISSIONS_MESSAGE);
+      const sessionPropertiesFetches = fetchMock.callHistory.calls(
+        "path:/api/session/properties",
+      ).length;
       await userEvent.click(within(banner).getByRole("button"));
 
+      // The dismissal saves the setting, then refetches the session properties
       await waitFor(() =>
-        expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+        expect(
+          fetchMock.callHistory.called(
+            "path:/api/setting/show-updated-permission-banner",
+          ),
+        ).toBe(true),
       );
       expect(
         getLastRequestBody("path:/api/setting/show-updated-permission-banner"),
       ).toEqual({ value: false });
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/session/properties").length,
+        ).toBeGreaterThan(sessionPropertiesFetches),
+      );
+      await fetchMock.callHistory.flush(true);
+      await waitFor(() =>
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+      );
 
       // Reload: the app boots with the settings the backend now returns
       unmount();
