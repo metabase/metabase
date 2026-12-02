@@ -688,11 +688,16 @@
      (let [workspace (new-workspace! spec database 2205)
            bad       "workspace_isolation_bad?name"]
        (tx/drop-if-exists-and-create-db! :postgres bad)
-       (mt/with-dynamic-fn-redefs [postgres/connectable-databases (constantly [db-name bad])]
-         (testing "a database whose name the connection guard refuses is listed as unverifiable"
-           (let [e (is (thrown? clojure.lang.ExceptionInfo
-                                (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))]
-             (is (= {:status-code 412, :workspace/cleanup? false, :databases [], :schemas [], :unverifiable [bad]} (ex-data e))))))))))
+       (try
+         (mt/with-dynamic-fn-redefs [postgres/connectable-databases (constantly [db-name bad])]
+           (testing "a database whose name the connection guard refuses is listed as unverifiable"
+             (let [e (is (thrown? clojure.lang.ExceptionInfo
+                                  (provisioning #(driver/init-workspace-isolation! :postgres database workspace))))]
+               (is (= {:status-code 412, :workspace/cleanup? false, :databases [], :schemas [], :unverifiable [bad]}
+                      (ex-data e))))))
+         ;; while it exists, every workspace create on this server answers 412
+         (finally
+           (jdbc/execute! spec [(str "DROP DATABASE IF EXISTS \"" bad "\"")] {:transaction? false})))))))
 
 (deftest connectable-databases-test
   (do-with-warehouse!

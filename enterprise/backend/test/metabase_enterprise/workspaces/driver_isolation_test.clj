@@ -901,12 +901,10 @@
                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
                          nil
                          (catch clojure.lang.ExceptionInfo e e))]
-            (if thrown
-              (testing "a refused revoke carries a status code"
-                (is (some? (:status-code (ex-data thrown)))))
-              (do
-                (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
-                (expect-select-denied! driver user-spec (str "SELECT id FROM " t2-b) :select-t2-after-revoke))))
+            (testing "the admin login made both grants, so the revoke returns"
+              (is (nil? thrown) (some-> thrown ex-message)))
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " t2-b) :select-t2-after-revoke))
           (finally
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
@@ -915,7 +913,7 @@
 
 (deftest ^:synchronized revoke-read-access-leaves-no-database-wide-read-test
   (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
-    (testing "a revoke that returns leaves the schema unreadable, even through CONTROL granted on the whole database"
+    (testing "a revoke refuses (412) while CONTROL granted on the whole database still reads the schema"
       (let [driver     driver/*driver*
             database   (mt/db)
             details    (:details database)
@@ -938,10 +936,8 @@
                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
                          nil
                          (catch clojure.lang.ExceptionInfo e e))]
-            (if thrown
-              (testing "a refused revoke carries a status code"
-                (is (some? (:status-code (ex-data thrown)))))
-              (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)))
+            (testing "CONTROL on the database is reported, not revoked: 412"
+              (is (= 412 (:status-code (ex-data thrown))))))
           (finally
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
@@ -950,7 +946,7 @@
 
 (deftest ^:synchronized revoke-read-access-leaves-no-read-through-impersonation-test
   (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
-    (testing "a revoke that returns leaves the schema unreadable, even through IMPERSONATE granted on a user that reads it"
+    (testing "a revoke refuses (412) while IMPERSONATE granted on a user that reads the schema remains"
       (let [driver     driver/*driver*
             database   (mt/db)
             details    (:details database)
@@ -982,13 +978,8 @@
                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
                          nil
                          (catch clojure.lang.ExceptionInfo e e))]
-            (if thrown
-              (testing "a refused revoke carries a status code"
-                (is (some? (:status-code (ex-data thrown)))))
-              (do
-                (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
-                (testing "reading B through dbo after the revoke fails"
-                  (is (thrown? java.sql.SQLException (read-as "dbo")))))))
+            (testing "IMPERSONATE on a user is reported, not revoked: 412"
+              (is (= 412 (:status-code (ex-data thrown))))))
           (finally
             (try (jdbc/execute! admin-spec [(format "REVOKE IMPERSONATE ON USER::dbo FROM [%s]" user)])
                  (catch Throwable _ nil))

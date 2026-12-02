@@ -2455,26 +2455,35 @@
 
 (defmulti revoke-workspace-read-access!
   "Revoke the read access that [[grant-workspace-read-access!]] gave the workspace's isolated user/role on each
-   schema in `schemas`, a sequence of schema-name strings (database names on ClickHouse). The workspace's output schema is
-   never among them, and its privileges there stay.
+   schema in `schemas`, a sequence of schema-name strings (database names on ClickHouse), each as the warehouse resolves
+   it. The workspace's output schema is never among them, and its privileges there stay.
 
    Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error.
 
-   On return the warehouse's grant catalog shows no grant to the user that reads `schemas`, whoever made it. When one
-   survives its REVOKE, for example one another role made, implementations throw an `ex-info` with `:status-code 412`
-   naming it, rather than return. Privileges the user has through a role it is a member of, or through PUBLIC, are out
-   of scope, as they are for [[grant-workspace-read-access!]].
+   On return, no permission granted to the user itself reads `schemas`, whoever granted it: none on the schemas, on
+   their objects or columns, or on the whole database. When one survives its REVOKE, for example one another role
+   made, throw an `ex-info` with `:status-code 412` that names it, rather than return. Out of scope, as for
+   [[grant-workspace-read-access!]]: what the user reads through a role it is a member of, through PUBLIC, through a
+   server-level permission of its login, or through a view or routine in a schema it keeps.
 
-   An implementation refuses with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should
-   tell the refusal apart, when revoking would break something outside the workspace, or when it cannot revoke every
-   grant on the schemas. Whether the revokes before a refusal stay is the driver's to say in its message: Postgres
-   rolls them back; Redshift, ClickHouse and SQL Server keep them.
+   Refuse with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should tell the refusal
+   apart, when revoking would break something outside the workspace, or when it cannot revoke every grant on the
+   schemas. The refusal's message says whether the revokes that ran before it stay. Postgres rolls them back; Redshift
+   and SQL Server keep them; ClickHouse keeps them unless its message says that it granted them back.
+
+   The `:default` method refuses with 400 and changes nothing.
 
    Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
    bind [[metabase.driver.connection/with-admin-connection]] before invoking."
   {:added "0.66.0" :arglists '([driver database workspace schemas])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(defmethod revoke-workspace-read-access! :default
+  [driver _database _workspace _schemas]
+  (throw (ex-info (format "The %s driver cannot remove input schemas from a workspace. Nothing was changed."
+                          (name driver))
+                  {:status-code 400})))
 
 (defmulti validate-impersonated-query
   "Validates a query for impersonation. Returns the query if it is valid and throws otherwise."

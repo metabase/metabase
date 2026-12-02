@@ -1252,13 +1252,19 @@
          (is (= "Cannot remove the workspace's output schema mb_iso_stub"
                 (post :crowberto 400 {:database_id db-id :remove ["mb_iso_stub"]}))))
        (testing "400 for a remove of a schema the workspace does not read and that has no synced tables, so a misspelled name fails and never reaches the warehouse"
-         (is (= (str "Schemas the workspace does not read and the database has no synced tables in: nope. To repeat a "
-                     "request that failed, leave out the removes it already applied: they are no longer in input_schemas.")
+         (is (= (str "Schemas the workspace does not read and the database has no synced tables in: nope. A remove that a "
+                     "request already applied is no longer in input_schemas: leave it out of a repeat.")
                 (post :crowberto 400 {:database_id db-id :remove ["nope"]}))))
-       (testing "400 for a dry_run query parameter, whatever its value: there is no dry run, so nothing may change"
-         (doseq [value ["true" "false" ""]]
-           (is (= "This server has no dry run for schema changes, so nothing was changed. Send the request without dry_run to change the grants."
-                  (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["public"]} :dry_run value)))))
+       (testing "400 for any query parameter, such as a dry run in any spelling: there is no dry run, so nothing may change"
+         (doseq [[k value] [[:dry_run "true"] [:dry_run "false"] [:dry_run ""] [:dry-run "true"] [:dryRun "true"]
+                            [:DRY_RUN "true"] [:other "1"]]]
+           (is (= (str "This endpoint takes no query parameters and has no dry run, so nothing was changed. Send the "
+                       "request without query parameters to change the grants.")
+                  (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["public"]} k value)))))
+       (testing "400 for a body key other than database_id, add and remove, such as a dry_run key or a misspelled list"
+         (doseq [extra [{:dry_run true} {:removes ["public"]}]]
+           (is (= "The request contains keys or values this endpoint does not accept."
+                  (post :crowberto 400 (merge {:database_id db-id :remove ["public"]} extra))))))
        (testing "with the database's workspaces setting off, an add is refused (400) and a remove still works"
          (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-enable-workspaces false}}
            (is (= "Workspaces are not enabled for this database"
@@ -1272,7 +1278,7 @@
        (testing "400 for every change on a router or destination database"
          (mt/with-dynamic-fn-redefs [workspace-database/database-routed? (constantly true)]
            (doseq [body [{:database_id db-id :add ["public"]} {:database_id db-id :remove ["public"]}]]
-             (is (= "This database routes connections to other databases, so a workspace schema change would reach the wrong database"
+             (is (= "This database is a router or a destination of database routing, so a workspace schema change would reach the wrong database"
                     (post :crowberto 400 body))))))
        (testing "400 for a change that leaves no input schema"
          (is (= "A workspace database must keep at least one input schema"

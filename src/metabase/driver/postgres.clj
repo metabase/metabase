@@ -2233,17 +2233,19 @@
   picks the grantor of a REVOKE by its best-grantor rule, and `REVOKE ALL` can act as a different role than the GRANT
   did and miss it."
   [user {:keys [kind schema object column privilege for_role]}]
-  (case kind
-    "relation" (format "REVOKE %s ON TABLE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
-                       (quote-field user))
-    "column"   (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege (quote-field column) (quote-schema schema)
-                       (quote-table object) (quote-field user))
-    "sequence" (format "REVOKE %s ON SEQUENCE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
-                       (quote-field user))
-    "database" (format "REVOKE %s ON DATABASE %s FROM %s" privilege (quote-field object) (quote-field user))
-    "schema"   (format "REVOKE %s ON SCHEMA %s FROM %s" privilege (quote-schema schema) (quote-field user))
-    "default"  (format "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE %s ON TABLES FROM %s"
-                       (quote-field for_role) (quote-schema schema) privilege (quote-field user))))
+  ;; every name in double quotes, `*` included, which [[quote-table]] leaves bare
+  (let [quote-always #(str \" (str/replace % "\"" "\"\"") \")]
+    (case kind
+      "relation" (format "REVOKE %s ON TABLE %s.%s FROM %s" privilege (quote-always schema) (quote-always object)
+                         (quote-always user))
+      "column"   (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege (quote-always column) (quote-always schema)
+                         (quote-always object) (quote-always user))
+      "sequence" (format "REVOKE %s ON SEQUENCE %s.%s FROM %s" privilege (quote-always schema) (quote-always object)
+                         (quote-always user))
+      "database" (format "REVOKE %s ON DATABASE %s FROM %s" privilege (quote-always object) (quote-always user))
+      "schema"   (format "REVOKE %s ON SCHEMA %s FROM %s" privilege (quote-always schema) (quote-always user))
+      "default"  (format "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE %s ON TABLES FROM %s"
+                         (quote-always for_role) (quote-always schema) privilege (quote-always user)))))
 
 (defn- end-sessions!
   "Ends every session of `user` that this login may end: all of them, since it holds the user's privileges."
