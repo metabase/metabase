@@ -366,7 +366,7 @@
   (data-testing.subject/check-not-archived subject-type subject)
   (let [{:keys [database compiled writes? output-tables output-token output-label]}
         (subject-plan subject-type subject definition)
-        _              (data-testing.subject/check-not-impersonated database)
+        _              (data-testing.subject/check-not-impersonated (:id database))
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))

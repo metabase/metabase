@@ -7,6 +7,7 @@
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -114,7 +115,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a segment test. Needs read access to the test, permission to run its segment's definition, and unrestricted
-  view-data permission on every table of the segment's database, with no row and column security there.
+  view-data permission on every table of the segment's database, with no row and column security or connection
+  impersonation there.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
@@ -129,6 +131,9 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [segment-test (api/read-check :model/SegmentTest id)]
+    (refusing #(data-testing.subject/check-not-impersonated
+                (data-testing.models.segment-test/segment-database-id
+                 (some-> (:segment_id segment-test) data-testing.db/segment))))
     (api/check-403 (mi/can-query? (t2/hydrate segment-test :can_query)))
     (refusing #(data-testing.runner/run-test! :segment
                                               (data-testing.models.segment-test/testable-segment

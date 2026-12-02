@@ -128,12 +128,12 @@
                                    {}))))
 
 (mu/defn check-not-impersonated :- :nil
-  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to `database` is impersonated.
-  Throws a 403 when no current user is bound."
-  [database :- ::lib.schema.metadata/database]
+  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
+  impersonated; do nothing when `db-id` is nil. Throws a 403 when `db-id` is given and no current user is bound."
+  [db-id :- [:maybe ::lib.schema.id/database]]
   ;; A run executes its statements on a connection of its own, outside the query processor, which checks an
   ;; impersonated user's native SQL statement by statement.
-  (when (perms/impersonation-enforced-for-db? (:id database))
+  (when (and db-id (perms/impersonation-enforced-for-db? db-id))
     (throw (data-testing.errors/ex
             ::data-testing.errors/impersonated-user
             (tru "A user whose connection to this database is impersonated can''t create or run data tests, or change what they test.")

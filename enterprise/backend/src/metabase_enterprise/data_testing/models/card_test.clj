@@ -100,12 +100,17 @@
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
+(defn card-database-id
+  "The id of the Database of the query of `card`."
+  [card]
+  (data-testing.models/query-database-id (:dataset_query card)))
+
 (defmethod data-testing.models/saved-test-spec :model/CardTest [_model]
   {:test-type         :card
    :subject-key       :card_id
    :subject           data-testing.db/card
    :subjects          data-testing.db/cards-by-ids
-   :database-id       (comp data-testing.models/query-database-id :dataset_query)
+   :database-id       card-database-id
    :validate-test     validate-test
    :check-testable    data-testing.subject.card/check-testable
    :refuses-archived? true})
