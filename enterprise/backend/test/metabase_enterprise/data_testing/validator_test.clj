@@ -340,6 +340,56 @@
                                            (data-testing.compile/referenced-tables :mysql "SELECT id FROM mydb.orders")
                                            nil)))))))
 
+;;; ------------------------------------- References that differ only in their catalog -------------------------------------
+
+;; A test input is keyed by schema and table. The parser reports a three-part name (`catalog.schema.table`) with the
+;; catalog dropped, so two references that differ only in the catalog look like one table. The right behaviour chosen
+;; here: refuse a test that holds two references to one schema.table with different catalogs, since the test cannot
+;; tell them apart and would point both at one temp table.
+
+(deftest expectation-sql-comparing-one-table-in-two-catalogs-is-refused-test
+  (let [orders {:schema "dbo" :name "orders"}]
+    (testing "control: two reads of dbo.orders, both two-part, run on the one input"
+      (is (= "SELECT id FROM mb_in AS orders EXCEPT SELECT id FROM mb_in AS orders"
+             (expectation-refusal :postgres "dbo" orders
+                                  "SELECT id FROM dbo.orders EXCEPT SELECT id FROM dbo.orders"))))
+    (testing "control: two different schemas with the same table name are refused"
+      (is (=? {:error-type ::errors/unremapped-reference
+               :references ["other.orders"]}
+              (expectation-refusal :postgres "dbo" orders
+                                   "SELECT id FROM dbo.orders EXCEPT SELECT id FROM other.orders"))))
+    (testing "an expectation that compares erp.dbo.orders with archive.dbo.orders is refused, not run on one temp table"
+      (is (=? {:error-type ::errors/unremapped-reference}
+              (expectation-refusal :postgres "dbo" orders
+                                   "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM archive.dbo.orders"))))))
+
+(deftest query-under-test-reading-one-table-in-two-catalogs-is-refused-test
+  (let [input   (sql-input "dbo" "orders")
+        planned (fn [query-sql]
+                  ;; The refusal of the plan the way `runner/plan` builds it for the query under test, or the
+                  ;; rewritten query when nothing is refused.
+                  (driver/the-initialized-driver :postgres)
+                  (let [replacements (data-testing.compile/table-replacements [] {input "mb_in"} "mb_out" "dbo")
+                        rewritten    (volatile! nil)]
+                    (data-testing.test-util/refusal-or
+                     #(let [referenced (data-testing.compile/referenced-tables :postgres query-sql)
+                            query      (data-testing.compile/replace-tables :postgres query-sql replacements)]
+                        (vreset! rewritten query)
+                        (validator/validate :postgres
+                                            {:inputs            [input]
+                                             :expectations      [{:type :empty :name "check" :sql "SELECT id FROM dbo.orders"}]
+                                             :referenced-tables referenced
+                                             :rewritten-query   query
+                                             :replacements      replacements
+                                             :default-schema    "dbo"}))
+                     (fn [_] @rewritten))))]
+    (testing "control: a query reading dbo.orders twice, as two-part names, runs on the input"
+      (is (= "SELECT a.id FROM mb_in a JOIN mb_in b ON a.id = b.id"
+             (planned "SELECT a.id FROM dbo.orders a JOIN dbo.orders b ON a.id = b.id"))))
+    (testing "a query joining erp.dbo.orders to archive.dbo.orders is refused, not run on one temp table"
+      (is (=? {:error-type some?}
+              (planned "SELECT a.id FROM erp.dbo.orders a JOIN archive.dbo.orders b ON a.id = b.id"))))))
+
 ;;; ---------------------------- Comments in expectation SQL that the database reads another way ----------------------------
 
 (deftest expectation-sql-with-a-comment-that-the-database-reads-another-way-is-refused-test
