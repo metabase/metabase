@@ -1,13 +1,25 @@
 /* eslint-disable metabase/no-literal-metabase-strings -- request header name */
+import { getCurrentMetabaseInstanceUrl } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
 import type { OnBeforeRequestHandler } from "metabase/api/client";
+import { matchPath } from "metabase/router";
+import * as Urls from "metabase/urls";
+import { getPathnameWithoutSubPath } from "metabase/utils/dom";
 import { isObject } from "metabase-types/guards";
 
 const TOKEN_HEADER = "X-Metabase-Preview-Token";
 const READ_ONLY_ERROR_CODE = "preview-read-only";
 const RECENTS_PATH = "/api/activity/recents";
 // The metadata request counts too: when it fails first, the item's own request is cancelled.
-const ITEM_API_PATH_PATTERN =
-  /\/api\/(card|dashboard|collection)\/(\d+)(?:\/items|\/query_metadata)?$/;
+const ITEM_API_ROUTES = [
+  "/api/:model/:id",
+  "/api/:model/:id/items",
+  "/api/:model/:id/query_metadata",
+];
+const ITEM_TYPES_BY_API_MODEL = new Map([
+  ["card", "question"],
+  ["dashboard", "dashboard"],
+  ["collection", "collection"],
+]);
 
 interface PreviewFetchHandlers {
   onWriteRefused: () => void;
@@ -71,10 +83,17 @@ export function installPreviewFetch({
 }
 
 function getRequestedItem(input: RequestInfo | URL) {
-  const [, model, id] =
-    getRequestPath(input).match(ITEM_API_PATH_PATTERN) ?? [];
+  const path = getPathnameWithoutSubPath(
+    getRequestPath(input),
+    getCurrentMetabaseInstanceUrl(),
+  );
+  const params = ITEM_API_ROUTES.map((route) => matchPath(route, path)).find(
+    (match) => match != null,
+  )?.params;
+  const type = ITEM_TYPES_BY_API_MODEL.get(params?.model ?? "");
+  const id = Urls.extractEntityId(params?.id);
 
-  return id ? `${model === "card" ? "question" : model}/${id}` : null;
+  return type != null && id != null ? `${type}/${id}` : null;
 }
 
 function isRecentsRequest(input: RequestInfo | URL) {

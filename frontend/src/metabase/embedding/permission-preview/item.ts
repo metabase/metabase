@@ -1,7 +1,12 @@
-import { getMetabaseRootPath } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
+import {
+  getCurrentMetabaseInstanceUrl,
+  getMetabaseRootPath,
+} from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
+import { matchPath } from "metabase/router";
+import * as Urls from "metabase/urls";
+import { getPathnameWithoutSubPath } from "metabase/utils/dom";
 
 const PREVIEW_CONTENT_PATH = "/embed/permission-preview-content/";
-const ITEM_SLUG_PATTERN = /^(\d+)(?:-.*)?$/;
 
 /** What the frame shows for an item that names nothing it can open. */
 export const NOT_FOUND_ITEM = "not-found";
@@ -39,23 +44,28 @@ export function getItemFromLink(input: string) {
     return NOT_FOUND_ITEM;
   }
 
-  const rootPath = getMetabaseRootPath();
-  const pathInInstance = path.startsWith(`${rootPath}/`)
-    ? path.slice(rootPath.length)
-    : path;
-  const [type, slug] = pathInInstance.split("/").filter(Boolean);
-  if (type === undefined) {
+  const pathInInstance = getPathnameWithoutSubPath(
+    path,
+    getCurrentMetabaseInstanceUrl(),
+  );
+  if (pathInInstance === "/") {
     return ALL_COLLECTIONS_ITEM;
   }
 
-  const id = slug?.match(ITEM_SLUG_PATTERN)?.[1];
+  const { type, slug } =
+    matchPath({ path: "/:type/:slug", end: false }, pathInInstance)?.params ??
+    {};
+  const id = Urls.extractEntityId(slug);
   if (type === "collection" && (slug === "root" || slug === "all")) {
     return `collection/${slug}`;
   }
-  if (id && (type === "collection" || type === "dashboard")) {
+  if (id != null && (type === "collection" || type === "dashboard")) {
     return `${type}/${id}`;
   }
-  if (id && (type === "question" || type === "model" || type === "metric")) {
+  if (
+    id != null &&
+    (type === "question" || type === "model" || type === "metric")
+  ) {
     return `question/${id}`;
   }
   return NOT_FOUND_ITEM;
