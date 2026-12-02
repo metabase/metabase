@@ -142,8 +142,8 @@
     (setting/set! :remote-sync-branch new-branch)))
 
 (defn repository
-  "The repository of the remote sync settings."
-  []
+  "The repository of the remote sync settings, which the caller must close."
+  ^java.io.Closeable []
   (git/repository (setting/get :remote-sync-url) (setting/get :remote-sync-token)))
 
 (defn- token
@@ -166,7 +166,8 @@
     (when-not (or (not (str/includes? url ":")) (re-find #"^(https?|file)://" url))
       (throw (ex-info (tru "Use an HTTP or HTTPS repository URL, such as https://github.com/your-org/your-repo.git.")
                       {})))
-    (let [branches (protocol/branches (git/repository url (token settings)))
+    (let [branches (with-open [repo (git/repository url (token settings))]
+                     (protocol/branches repo))
           branch   (:remote-sync-branch settings)]
       (when (and (not (str/blank? branch)) (not (some #{branch} branches)))
         (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch}))))))
@@ -191,7 +192,8 @@
                           (assoc :remote-sync-token (token settings)))]
             (setting/set! k v)))
         (when (and (setting/get :remote-sync-url) (str/blank? (setting/get :remote-sync-branch)))
-          (setting/set! :remote-sync-branch (protocol/default-branch (repository))))))))
+          (setting/set! :remote-sync-branch (with-open [repo (repository)]
+                                              (protocol/default-branch repo))))))))
 
 (defn set-synced-collections!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those
