@@ -22,11 +22,10 @@ export function SyncTypeRadioGroup({
         <Radio
           value="read-only"
           label={t`Publish from Git`}
-          description={
-            hasUnpushedChanges
-              ? t`Push your changes first: publishing from git discards changes that aren't pushed yet.`
-              : t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable.`
-          }
+          description={getReadOnlyDescription(
+            applicationName,
+            hasUnpushedChanges,
+          )}
           disabled={hasUnpushedChanges}
         />
         <Radio
@@ -37,4 +36,14 @@ export function SyncTypeRadioGroup({
       </Stack>
     </FormRadioGroup>
   );
+}
+
+function getReadOnlyDescription(
+  applicationName: string,
+  hasUnpushedChanges: boolean,
+): string {
+  if (hasUnpushedChanges) {
+    return t`Push your changes first: publishing from git discards changes that aren't pushed yet.`;
+  }
+  return t`Content from your synced git repo will appear in ${applicationName}'s navigation, and won't be editable.`;
 }
