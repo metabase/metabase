@@ -32,7 +32,9 @@
    (java.nio.file AccessMode DirectoryStream DirectoryStream$Filter Files FileSystems Path)
    (java.time Duration)
    (java.util Map Set)
-   (java.util.concurrent ExecutionException TimeoutException)
+   (java.util.concurrent Callable ExecutionException ExecutorService Executors Future ThreadFactory TimeUnit
+                         TimeoutException)
+   (java.util.concurrent.atomic AtomicLong)
    (org.graalvm.polyglot Context Engine HostAccess PolyglotException Source Value)
    (org.graalvm.polyglot.io FileSystem IOAccess)))
 
@@ -296,12 +298,33 @@
 
 ;;; ---------------------------------------------- timeout handling ---------------------------------------
 
+(def ^:private ^:const python-thread-stack-bytes
+  "Java stack size of the threads that run Python. Without a Truffle compiler GraalPy runs interpreted, so
+  every Python frame takes several Java frames: the first `duckdb` dialect import on a cold JVM uses about
+  1 MB, the JVM default, and fails with `RecursionError` when it does not fit."
+  (* 16 1024 1024))
+
+(def ^:private ^ExecutorService python-executor
+  "Runs each Python call on a daemon thread with a [[python-thread-stack-bytes]] stack; idle threads exit after
+  60 seconds."
+  (let [n (AtomicLong.)]
+    (Executors/newCachedThreadPool
+     (reify ThreadFactory
+       (newThread [_ r]
+         (doto (Thread. ^ThreadGroup (.getThreadGroup (Thread/currentThread))
+                        ^Runnable r
+                        (str "sql-parsing-python-" (.incrementAndGet n))
+                        (long python-thread-stack-bytes))
+           (.setDaemon true)))))))
+
 (defn- with-timeout*
-  "Execute f in a future; return its result, or `::timeout` after `timeout-ms`."
+  "Execute f on [[python-executor]]; return its result, or `::timeout` after `timeout-ms`."
   [timeout-ms f]
-  (let [fut (future (f))]
+  (let [^Future fut (.submit python-executor ^Callable (bound-fn* f))]
     (try
-      (deref fut timeout-ms ::timeout)
+      (.get fut timeout-ms TimeUnit/MILLISECONDS)
+      (catch TimeoutException _
+        ::timeout)
       (catch ExecutionException e
         ;; Unwrap execution exception to get the real cause
         (throw (or (.getCause e) e)))
