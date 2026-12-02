@@ -521,7 +521,12 @@
           jsonpath-query        (format "$.%s" (str/join "." (map handle-name (rest nfc-path))))
           json-extract+jsonpath [:json_unquote [:json_extract parent-identifier jsonpath-query]]]
       (case (u/lower-case-en field-type)
-        "timestamp" [:convert [:regexp_replace json-extract+jsonpath "Z$" "+00:00"] [:raw "DATETIME(6)"]]
+        "timestamp" [:convert
+                     [:regexp_replace
+                      [:regexp_replace json-extract+jsonpath "^(.{16})([+-]|Z|$)" "$1:00$2"]
+                      "Z$"
+                      "+00:00"]
+                     [:raw "DATETIME(6)"]]
 
         "boolean" json-extract+jsonpath
 

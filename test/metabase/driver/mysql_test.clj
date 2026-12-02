@@ -754,6 +754,8 @@
     [{:field-name "data", :base-type :type/JSON}]
     [["{\"created_at\": \"2025-05-19T10:00:00.250Z\"}"]
      ["{\"created_at\": \"2025-05-19T12:00:00.250+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T10:00Z\"}"]
      ["{\"created_at\": \"2025-05-20 11:30:00\"}"]]]])
 
 (deftest json-unfolding-returns-datetime-values-test
@@ -767,13 +769,17 @@
                 query      (-> (lib/query mp table)
                                (lib/with-fields [created-at])
                                (lib/order-by created-at))]
-            (is (= [["2025-05-19T10:00:00.25Z"]
+            (is (= [["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00.25Z"]
                     ["2025-05-19T10:00:00.25Z"]
                     ["2025-05-20T11:30:00Z"]]
                    (mt/rows (qp/process-query query))))
             (testing "in report timezone other than UTC"
               (mt/with-temporary-setting-values [report-timezone "America/New_York"]
-                (is (= [["2025-05-19T06:00:00.25-04:00"]
+                (is (= [["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00.25-04:00"]
                         ["2025-05-19T06:00:00.25-04:00"]
                         ["2025-05-20T11:30:00-04:00"]]
                        (mt/rows (qp/process-query query))))))))))))
