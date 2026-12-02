@@ -27,7 +27,8 @@ info:
     Tagging:
     - Every operation carries `x-status`: `master`, `hardening` or `proposed`.
     - `master`: on the master branch of metabase/metabase at commit 31cfd83a122.
-    - `hardening`: added by a PR that has not merged, named in `x-pr`. Only #88664 (changeWorkspaceSchemas) is open.
+    - `hardening`: added by a PR that has not merged, named in `x-pr`. Open: #88664 (changeWorkspaceSchemas) and
+      #88738 (its `dry_run`).
     - `proposed`: needed by MB Code, not built; a sketch, not a commitment.
     - A response, parameter or field that an open PR adds carries `x-status: hardening` and `x-pr`.
     - A response or field that is on master but that an open PR changes carries `x-pr`; its description says what
@@ -644,6 +645,20 @@ paths:
       x-status: hardening
       x-pr: [88664]
       x-source: EE/core.clj, change-workspace-schemas!
+      parameters:
+        - name: dry_run
+          in: query
+          required: false
+          x-status: hardening
+          x-pr: [88738]
+          schema: { type: string, enum: ["true", "false"] }
+          description: |
+            `true`: run every check this route makes before the warehouse, change nothing (no warehouse statement,
+            no row write), and answer with the workspace as the change would leave it, or with the refusal. The
+            refusals only the warehouse gives come from the real request alone: a grant precondition or a surviving
+            grant (412), the ClickHouse materialized-view refusal (409 `workspace_schema_in_use`), and a lock timeout.
+            So a dry run that answers 200 does not promise that the change succeeds. `false`, or no parameter: the
+            change. Any other value is a 400. Without #88738 every `dry_run` is a 400 that changes nothing.
       requestBody:
         required: true
         content:
@@ -679,8 +694,7 @@ paths:
               that a failed request already removed (read the workspace before a repeat);
             - a removed schema is the database's `output_namespace`;
             - the change leaves no input schema on a database that has schemas.
-            - a `dry_run` query parameter, whatever its value. There is no dry run, so a request that asks for one
-              changes nothing rather than change the grants.
+            - a `dry_run` query parameter other than `true` or `false`.
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
