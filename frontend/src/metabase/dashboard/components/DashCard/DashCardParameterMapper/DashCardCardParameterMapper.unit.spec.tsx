@@ -1147,6 +1147,64 @@ describe("DashCardParameterMapper connected to the dashboard store", () => {
     );
   });
 
+  it("should show an empty state and no empty sections when searching the mapping options (metabase#60987, metabase#46767)", async () => {
+    const ordersWithProducts = createMockCard({
+      id: MODEL_ID,
+      name: "Orders with products",
+      type: "question",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              joins: [
+                {
+                  source: { type: "table", id: PRODUCTS_ID },
+                  strategy: "left-join",
+                  alias: "Products",
+                  conditions: [
+                    {
+                      operator: "=",
+                      left: { type: "column", name: "PRODUCT_ID" },
+                      right: { type: "column", fieldId: PRODUCTS.ID },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    });
+    setupConnected(ordersWithProducts);
+
+    await userEvent.click(screen.getByText("Select…"));
+    const search = await screen.findByPlaceholderText("Find...");
+    expect(screen.getByText("User")).toBeInTheDocument();
+    expect(screen.getByText("Products")).toBeInTheDocument();
+
+    await userEvent.type(search, "aa");
+    const emptyState = screen.getByText("Didn't find any results");
+    expect(emptyState).toBeVisible();
+    // jsdom resolves no theme colors, so this checks the color token
+    expect(emptyState).toHaveStyle({
+      color: "var(--mantine-color-text-secondary-text)",
+    });
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "Name");
+    expect(screen.getByText("User")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Didn't find any results"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "Ean");
+    expect(screen.getByText("Products")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Ean/ })).toBeInTheDocument();
+    expect(screen.queryByText("User")).not.toBeInTheDocument();
+  });
+
   describe("multi-stage queries", () => {
     // The sample database mock gives every field the same position. Give the
     // fields their real order, so the picker has to keep it.
