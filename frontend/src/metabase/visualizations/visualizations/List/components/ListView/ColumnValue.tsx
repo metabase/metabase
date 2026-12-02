@@ -46,6 +46,7 @@ import type {
 } from "metabase-types/api";
 
 import styles from "./ListView.module.css";
+import { getRefinedValue } from "./RefinedValue";
 import { getCategoryColor } from "./styling";
 
 interface ColumnValueProps {
@@ -55,6 +56,8 @@ interface ColumnValueProps {
   style?: React.CSSProperties;
   rows: RowValues[];
   cols: DatasetColumn[];
+  /** PROTOTYPE: the refined table's look for booleans, IDs and categories. */
+  isRefined?: boolean;
 }
 
 const DEFAULT_COLUMN_SETTINGS: ColumnSettings = {};
@@ -65,6 +68,7 @@ export function ColumnValue({
   style,
   rows,
   cols,
+  isRefined = false,
 }: ColumnValueProps) {
   const columnSettings = useMemo(
     () => settings.column?.(column),
@@ -89,6 +93,13 @@ export function ColumnValue({
   // Need to return empty element here to preserve grid column layout in ListViewItem.
   if (rawValue == null) {
     return <div />;
+  }
+
+  if (isRefined) {
+    const refinedValue = getRefinedValue(column, rawValue, value);
+    if (refinedValue != null) {
+      return refinedValue;
+    }
   }
 
   if (isBoolean(column)) {

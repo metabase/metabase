@@ -1,0 +1,114 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--mb-color-background_page-primary);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--default-border-radius);
+}
+
+/* The side panel continues the card, so the corners between them are square. */
+.withSidePanel {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* With every column showing, the list is wider than the card. The header and
+   the rows scroll sideways together. */
+.scrollsSideways {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* Row padding, the icon, the title, then each column, with a gap before each. */
+.wideList {
+  min-width: calc(
+    2.8rem + 32px + var(--list-title-width) + var(--grid-columns) *
+      var(--list-right-column-width) + (var(--grid-columns) + 1) *
+      var(--mantine-spacing-lg)
+  );
+}
+
+/* The List sets bold on each value inline, hence !important. */
+.wideList * {
+  font-weight: normal !important;
+}
+
+/* The refined table. The List sets size, weight and color on each value
+   inline, hence the !important throughout. */
+.refinedList {
+  /* No icon column here, unlike .wideList. */
+  min-width: calc(
+    2.8rem + var(--list-title-width) + var(--grid-columns) *
+      (var(--list-right-column-width) + var(--mantine-spacing-lg))
+  );
+
+  /* Digits of equal width, so numbers line up down a column. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* A quiet band of small labels. */
+.bandHeader [data-list-header] {
+  height: 2.25rem;
+  padding-block: 0;
+  background: var(--mb-color-background_page-secondary);
+}
+
+.bandHeader [data-list-header] * {
+  font-size: 0.75rem !important;
+  font-weight: 500 !important;
+}
+
+/* Heading pills, at the size and weight they have in a TreeTable. */
+.pillHeader [data-list-header] {
+  font-size: 12.5px;
+}
+
+.pillHeader [data-list-header] * {
+  font-weight: 700 !important;
+}
+
+.refinedList [data-list-row] :not([data-list-accent], [data-list-accent] *) {
+  font-size: 0.8125rem !important;
+}
+
+/* In this variant the pills in cells are the size of the text beside them. */
+.pillHeader [data-list-row] [data-list-accent],
+.pillHeader [data-list-row] [data-list-accent] * {
+  font-size: 0.8125rem !important;
+}
+
+/* One column carries the row; the others recede. Links keep their color, and
+   pills keep the Pill component's own look. */
+.refinedList [data-list-row] > :first-child,
+.refinedList
+  [data-list-row]
+  > :first-child
+  :not(a, a *, [data-list-accent], [data-list-accent] *) {
+  color: var(--mb-color-text-primary) !important;
+  font-weight: 500 !important;
+}
+
+.refinedList [data-list-row] > :not(:first-child, [data-list-accent]),
+.refinedList
+  [data-list-row]
+  > :not(:first-child)
+  :not(a, a *, [data-list-accent], [data-list-accent] *) {
+  color: var(--mb-color-text-secondary) !important;
+}
+
+.refinedList [data-list-accent],
+.refinedList [data-list-accent] * {
+  font-weight: 500 !important;
+}
+
+/* Rows of the previous search stay up while the next one loads. */
+.stale {
+  opacity: 0.5;
+}

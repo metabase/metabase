@@ -27,7 +27,7 @@
 
 .listItem {
   width: 100%;
-  height: 4rem;
+  height: var(--list-row-height, 4rem);
   border-bottom: 1px solid var(--mb-color-border-neutral-subtle);
   background: var(--mb-color-background_page-primary);
   padding-inline: var(--item-padding, var(--mantine-spacing-lg));
@@ -51,15 +51,23 @@
   left: 0;
 }
 
+/* Every row is its own grid, so the columns line up only when their widths
+   don't depend on a row's content. A parent can set both widths. */
 .listHeader,
 .listItem {
+  --title-column: var(--list-title-width, minmax(0, 1fr));
+  --right-columns: repeat(
+    var(--grid-columns),
+    var(--list-right-column-width, 14%)
+  );
+
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(var(--grid-columns), 14%);
+  grid-template-columns: var(--title-column) var(--right-columns);
   gap: var(--mantine-spacing-lg);
   align-items: center;
 
   &.withIcon {
-    grid-template-columns: 32px minmax(0, 1fr) repeat(var(--grid-columns), 14%);
+    grid-template-columns: 32px var(--title-column) var(--right-columns);
   }
 }
 

@@ -37,6 +37,7 @@ import { CollectionPermissionsModal } from "metabase/permissions";
 import {
   PLUGIN_COLLECTIONS,
   PLUGIN_DATA_APPS,
+  PLUGIN_DEPENDENCIES,
   PLUGIN_TABLE_EDITING,
   PLUGIN_TENANTS,
 } from "metabase/plugins";
@@ -130,6 +131,11 @@ const tableDetailPage = () =>
   import(
     /* webpackChunkName: "table-detail" */ "metabase/detail-view/pages/TableDetailPage"
   ).then(({ TableDetailPage }) => ({ Component: TableDetailPage }));
+
+const publishedTablePage = () =>
+  import(
+    /* webpackChunkName: "published-table" */ "metabase/published-tables/pages/PublishedTablePage/PublishedTablePage"
+  ).then(({ PublishedTablePage }) => ({ Component: PublishedTablePage }));
 
 const documentPage = () =>
   import(/* webpackChunkName: "documents" */ "metabase/documents/routes").then(
@@ -487,6 +493,37 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
                 children: [
                   { path: ":slug", lazy: queryBuilder },
                   { path: ":tableId/detail/:rowId", lazy: tableDetailPage },
+                ],
+              },
+
+              // PROTOTYPE: home page of a published table, one path per tab
+              {
+                path: "data",
+                children: [
+                  { path: ":tableId", lazy: publishedTablePage },
+                  { path: ":tableId/fields", lazy: publishedTablePage },
+                  {
+                    path: ":tableId/fields/:fieldId",
+                    lazy: publishedTablePage,
+                  },
+                  { path: ":tableId/segments", lazy: publishedTablePage },
+                  { path: ":tableId/measures", lazy: publishedTablePage },
+                  ...(PLUGIN_DEPENDENCIES.isEnabled
+                    ? [
+                        {
+                          path: ":tableId/dependencies",
+                          lazy: publishedTablePage,
+                          children: [
+                            {
+                              index: true,
+                              element: (
+                                <PLUGIN_DEPENDENCIES.DependencyGraphPage />
+                              ),
+                            },
+                          ],
+                        },
+                      ]
+                    : []),
                 ],
               },
 

@@ -21,7 +21,7 @@ import {
   Text,
   Tooltip,
 } from "metabase/ui";
-import { modelToUrl } from "metabase/urls";
+import { modelToUrl, publishedTable } from "metabase/urls";
 import { isTouchDevice } from "metabase/utils/browser";
 import { isPlainKey } from "metabase/utils/keyboard";
 import { getUserName } from "metabase/utils/user";
@@ -68,7 +68,12 @@ const ItemLinkComponent = ({
     <Link
       className={S.itemLink}
       draggable={item.model !== "collection"}
-      to={modelToUrl(item)}
+      // PROTOTYPE: a published table opens its home page, not an ad-hoc question
+      to={
+        item.model === "table"
+          ? publishedTable({ id: Number(item.id), name: item.name })
+          : modelToUrl(item)
+      }
       onClick={() => onClick?.(item)}
     >
       {children}

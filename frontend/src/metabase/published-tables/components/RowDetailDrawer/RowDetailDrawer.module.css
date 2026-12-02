@@ -1,0 +1,59 @@
+.content {
+  /* Same specificity hack as the model row drawer: Mantine's own rules win otherwise. */
+  &:not([data-css-specificity-hack="🤷‍♀️"]) {
+    position: fixed;
+    top: 0;
+    inset-inline-end: 0;
+    inset-inline-start: auto;
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: 100vw;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow:
+      -2px 0 4px -2px rgba(16, 24, 40, 0.06),
+      -4px 0 8px -2px rgba(16, 24, 40, 0.1);
+  }
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.scrollable {
+  overflow: auto;
+}
+
+/* The drawer's left border. It is wider than it looks, so it is easy to grab. */
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  width: 0.5rem;
+  cursor: col-resize;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  transition:
+    border-color 150ms ease-out,
+    border-width 150ms ease-out;
+  touch-action: none;
+
+  &:hover,
+  &.resizing {
+    border-left-width: 2px;
+    border-left-color: var(--mb-color-border-neutral-strong);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resizeHandle {
+    transition: none;
+  }
+}

@@ -22,6 +22,38 @@ import {
 } from "metabase-lib/v1/types/utils/isa";
 import type { ColumnSettings, Series } from "metabase-types/api";
 
+const FIRST_NAME_PATTERN = /^(first|given)[\s_-]?name$/i;
+const LAST_NAME_PATTERN = /^((last|family)[\s_-]?name|surname)$/i;
+
+/**
+ * Moves the last name right after the first name, so the two read as one name.
+ * `columns` are the ones that follow the title column.
+ */
+function withLastNameAfterFirstName<T extends { name: string }>(
+  titleColumn: T | undefined,
+  columns: T[],
+): T[] {
+  const lastName = columns.find((col) => LAST_NAME_PATTERN.test(col.name));
+  if (!lastName) {
+    return columns;
+  }
+  const otherColumns = columns.filter((col) => col !== lastName);
+  if (titleColumn && FIRST_NAME_PATTERN.test(titleColumn.name)) {
+    return [lastName, ...otherColumns];
+  }
+  const firstNameIndex = otherColumns.findIndex((col) =>
+    FIRST_NAME_PATTERN.test(col.name),
+  );
+  if (firstNameIndex < 0) {
+    return columns;
+  }
+  return [
+    ...otherColumns.slice(0, firstNameIndex + 1),
+    lastName,
+    ...otherColumns.slice(firstNameIndex + 1),
+  ];
+}
+
 export const LIST_DEFINITION: VisualizationDefinition = {
   identifier: "list",
   iconName: "list",
@@ -76,8 +108,10 @@ export const LIST_DEFINITION: VisualizationDefinition = {
           ),
         );
 
-        const defaultRightColumns = cols
-          .filter((col) => !usedColumns.has(col))
+        const defaultRightColumns = withLastNameAfterFirstName(
+          defaultTitleColumn,
+          cols.filter((col) => !usedColumns.has(col)),
+        )
           .slice(0, 4)
           .map((col) => col?.name);
 

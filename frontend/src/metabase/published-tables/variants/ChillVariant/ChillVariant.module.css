@@ -1,0 +1,78 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--mb-color-background_page-primary);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-lg);
+}
+
+.toolbar {
+  border-bottom: 1px solid var(--mb-color-border-neutral-subtle);
+}
+
+/* The search box never has a frame, focused or not: the card's top row is the
+   field. The input's own border rules are more specific, hence !important. */
+.searchInput,
+.searchInput:focus,
+.searchInput:focus-visible {
+  border-color: transparent !important;
+  background: transparent;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+.visualization {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Rows of the previous search stay up while the next one loads. */
+.stale {
+  opacity: 0.5;
+}
+
+/* The last step of the header's breadcrumbs, which opens the segment menu. */
+.segmentCrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  margin-inline: calc(-1 * var(--mantine-spacing-sm));
+  padding: var(--mantine-spacing-xxs) var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-md);
+  color: var(--mb-color-text-primary);
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background-color: var(--mb-color-background_surface-hover);
+  }
+}
+
+.segment {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  color: var(--mb-color-text-primary);
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--mb-color-background_surface-hover);
+  }
+
+  &[aria-current="true"] {
+    color: var(--mb-color-core-brand);
+    background-color: color-mix(
+      in srgb,
+      var(--mb-color-core-brand),
+      transparent 90%
+    );
+  }
+}

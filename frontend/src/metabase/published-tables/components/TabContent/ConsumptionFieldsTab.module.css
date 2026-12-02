@@ -1,0 +1,52 @@
+.body {
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
+
+.fieldList {
+  overflow-y: auto;
+  border-right: 1px solid var(--mb-color-border-neutral);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-bottom: 1px solid var(--mb-color-border-neutral-subtle);
+  color: var(--mb-color-text-primary);
+
+  &:hover {
+    background-color: var(--mb-color-background_surface-hover);
+  }
+
+  &.selected {
+    background-color: var(--mb-color-background_surface-selected);
+  }
+}
+
+.fieldIcon {
+  flex-shrink: 0;
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_page-secondary);
+}
+
+.detail {
+  overflow-y: auto;
+}
+
+.detailIcon {
+  flex-shrink: 0;
+  border-radius: var(--mantine-radius-lg);
+  color: var(--mb-color-core-brand);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-core-brand),
+    transparent 90%
+  );
+}
+
+.value {
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_page-secondary);
+}
