@@ -698,6 +698,24 @@
   ^bytes [^bytes bs ^String from ^String to]
   (.getBytes (.replace (String. bs "ISO-8859-1") from to) "ISO-8859-1"))
 
+(defn- truncated-job-data
+  "Serialized job data cut off halfway."
+  ^bytes []
+  (let [bs (serialize-job-data {"n" 1})]
+    (java.util.Arrays/copyOf bs (quot (alength bs) 2))))
+
+(defn- absent-unlisted-job-data
+  "Serialized job data naming a class outside the allow-list that this JVM lacks."
+  ^bytes []
+  (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
+      (rename-class "java.awt.Point" "java.awt.Poinx")))
+
+(defn- absent-allowed-job-data
+  "Serialized job data naming a class under an allowed prefix that this JVM lacks."
+  ^bytes []
+  (-> (serialize-job-data {"k" (clojure.lang.Keyword/intern "a")})
+      (rename-class "clojure.lang.Keyword" "clojure.lang.Keyworx")))
+
 (defn- set-trigger-job-data!
   "Overwrite the stored job data of the trigger `trigger-name` with `bs`."
   [trigger-name ^bytes bs]
@@ -707,8 +725,8 @@
 (defn- malformed-utf-job-data
   "A serialized `JobDataMap` whose one string value has malformed modified UTF-8 bytes."
   ^bytes []
-  (let [bs  (serialize-job-data {"k" "zz"})
-        at  (.indexOf (String. bs "ISO-8859-1") "zz")]
+  (let [bs (serialize-job-data {"k" "zz"})
+        at (.indexOf (String. bs "ISO-8859-1") "zz")]
     ;; 0xC3 starts a two-byte character, and 0x28 is not a continuation byte
     (aset-byte bs at (unchecked-byte 0xC3))
     (aset-byte bs (inc at) (byte 0x28))
@@ -754,12 +772,8 @@
                                 "metabase.task-test.not-a-map" "metabase.task-test.bad-utf"
                                 "metabase.task-test.huge-array"]]
             (.scheduleJob scheduler (trigger-with-job-data trigger-name {"n" 1})))
-          (set-trigger-job-data! "metabase.task-test.absent-class"
-                                 (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
-                                     (rename-class "java.awt.Point" "java.awt.Poinx")))
-          (set-trigger-job-data! "metabase.task-test.corrupt"
-                                 (let [bs (serialize-job-data {"n" 1})]
-                                   (java.util.Arrays/copyOf bs (quot (alength bs) 2))))
+          (set-trigger-job-data! "metabase.task-test.absent-class" (absent-unlisted-job-data))
+          (set-trigger-job-data! "metabase.task-test.corrupt" (truncated-job-data))
           ;; a string whose modified UTF-8 bytes are malformed
           (set-trigger-job-data! "metabase.task-test.bad-utf" (malformed-utf-job-data))
           ;; an allowed object that is not a map, which Quartz fails to cast
@@ -803,13 +817,11 @@
           [["names an unlisted class this JVM has"
             nil]
            ["names an unlisted class this JVM lacks"
-            (-> (serialize-job-data {"point" (java.awt.Point. 1 2)})
-                (rename-class "java.awt.Point" "java.awt.Poinx"))]
+            (absent-unlisted-job-data)]
            ["is corrupt"
             (byte-array [1 2 3 4])]
            ["is truncated"
-            (let [bs (serialize-job-data {"n" 1})]
-              (java.util.Arrays/copyOf bs (quot (alength bs) 2)))]
+            (truncated-job-data)]
            ["has malformed text"
             (malformed-utf-job-data)]
            ["is not a map"
@@ -871,39 +883,43 @@
       (mt/with-dynamic-fn-redefs [qs/delete-job (fn [_scheduler _job-key] (throw error))]
         (is (nil? (#'task.impl/delete-job-at-startup! (reify Scheduler) (JobKey. "metabase.task-test.job"))))))))
 
+(defn- do-with-one-stored-job
+  "Call `f` with [[task.impl/scheduler]] bound to a scheduler that lists one job, `metabase.task-test.job`."
+  [f]
+  (mc/binding (task.impl/scheduler-handle) (reify Scheduler
+                                             (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
+              f))
+
 (deftest delete-unreadable-jobs-survives-errors-from-reading-job-data-test
   (testing "a job whose job data exhausts the stack is deleted; one with a class that cannot link is left"
     (doseq [[error expected] [[(StackOverflowError.) ["metabase.task-test.job"]]
                               [(NoClassDefFoundError. "x/MissingSuperclass") []]]]
       (let [deleted (atom [])]
-        (mc/binding (task.impl/scheduler-handle) (reify Scheduler
-                                                   (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
-                    (fn []
-                      (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key] (throw error))
-                                                  qs/delete-job (fn [_scheduler job-key]
-                                                                  (swap! deleted conj (.getName ^JobKey job-key)))]
-                        (#'task.impl/delete-unreadable-jobs!)
-                        (is (= expected @deleted) (str (class error))))))))))
+        (do-with-one-stored-job
+         (fn []
+           (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key] (throw error))
+                                       qs/delete-job (fn [_scheduler job-key]
+                                                       (swap! deleted conj (.getName ^JobKey job-key)))]
+             (#'task.impl/delete-unreadable-jobs!)
+             (is (= expected @deleted) (str (class error))))))))))
 
 (deftest delete-unreadable-jobs-logs-a-job-it-keeps-test
   (doseq [[label cause] [["a class version mismatch" (java.io.InvalidClassException. "x.Y" "local class incompatible")]
                          ["a database error"         (java.sql.SQLException. "connection reset")]]]
     (testing (str "a job that fails to load with " label ", which another node may not see, is logged and left")
       (let [deleted (atom [])]
-        (mc/binding (task.impl/scheduler-handle) (reify Scheduler
-                                                   (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
-                    (fn []
-                      (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key]
-                                                                  (throw (JobPersistenceException.
-                                                                          "Couldn't retrieve job" cause)))
-                                                  qs/delete-job (fn [_scheduler job-key]
-                                                                  (swap! deleted conj job-key))]
-                        (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
-                          (#'task.impl/delete-unreadable-jobs!)
-                          (is (=? {:deleted []
-                                   :logged  [#"Could not load Quartz job .*task-test\.job at startup; leaving it"]}
-                                  {:deleted @deleted
-                                   :logged  (mapv :message (messages))}))))))))))
+        (do-with-one-stored-job
+         (fn []
+           (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key]
+                                                       (throw (JobPersistenceException. "Couldn't retrieve job" cause)))
+                                       qs/delete-job (fn [_scheduler job-key]
+                                                       (swap! deleted conj job-key))]
+             (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
+               (#'task.impl/delete-unreadable-jobs!)
+               (is (=? {:deleted []
+                        :logged  [#"Could not load Quartz job .*task-test\.job at startup; leaving it"]}
+                       {:deleted @deleted
+                        :logged  (mapv :message (messages))}))))))))))
 
 (deftest init-scheduler-deletes-unreadable-jobs-before-checking-triggers-test
   (testing "init deletes unreadable jobs, and so their triggers, before it checks the remaining triggers"
@@ -940,20 +956,17 @@
              {:map            (verdict (serialize-job-data {"n" 1}))
               :none           (verdict nil)
               :refused        (verdict point-data)
-              :truncated      (verdict (let [bs (serialize-job-data {"n" 1})]
-                                         (java.util.Arrays/copyOf bs (quot (alength bs) 2))))
+              :truncated      (verdict (truncated-job-data))
               :bad-header     (verdict (byte-array [1 2 3 4]))
               :bad-utf        (verdict (malformed-utf-job-data))
               :not-a-map      (verdict (serialized "not a map"))
               :huge-array     (verdict (forged-huge-array-job-data))
               :too-deep       (verdict (serialize-job-data {"v" (reduce (fn [acc _] [acc]) 1 (range 150))}))
-              ;; absent, under a prefix the allow-list allows
-              :absent-allowed (verdict (rename-class (serialize-job-data {"k" (clojure.lang.Keyword/intern "a")})
-                                                     "clojure.lang.Keyword" "clojure.lang.Keyworx"))
-              :serial-version (verdict (let [bs  (serialize-job-data {"n" 1})
+              :absent-allowed (verdict (absent-allowed-job-data))
+              :serial-version (verdict (let [bs (serialize-job-data {"n" 1})
                                              ;; the serialVersionUID follows the class name of JobDataMap
-                                             at  (+ (.indexOf (String. bs "ISO-8859-1") "org.quartz.JobDataMap")
-                                                    (count "org.quartz.JobDataMap"))]
+                                             at (+ (.indexOf (String. bs "ISO-8859-1") "org.quartz.JobDataMap")
+                                                   (count "org.quartz.JobDataMap"))]
                                          (aset-byte bs at (unchecked-byte (bit-xor (aget bs at) 1)))
                                          bs))})))))
 
@@ -1001,8 +1014,7 @@
   (testing "each state and verdict leads to its action, and a failed action does not stop the pass"
     (let [refused  (serialize-job-data {"point" (java.awt.Point. 1 2)})
           readable (serialize-job-data {"n" 1})
-          absent   (rename-class (serialize-job-data {"k" (clojure.lang.Keyword/intern "a")})
-                                 "clojure.lang.Keyword" "clojure.lang.Keyworx")
+          absent   (absent-allowed-job-data)
           writes   (atom [])
           resets   (atom [])]
       (mt/with-dynamic-fn-redefs [mdb/reducible-quartz-trigger-job-data
