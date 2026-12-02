@@ -82,6 +82,18 @@ export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
   fetchMock.put(`path:/api/database/${databaseId}`, { status: 500 });
 }
 
+export function setupDeleteDatabaseEndpointError({
+  databaseId,
+  status,
+  body,
+}: {
+  databaseId: DatabaseId;
+  status: number;
+  body: Record<string, unknown>;
+}) {
+  fetchMock.delete(`path:/api/database/${databaseId}`, { status, body });
+}
+
 export function setupDatabaseNotFoundEndpoint(databaseId: DatabaseId) {
   fetchMock.get(`path:/api/database/${databaseId}`, {
     status: 404,
