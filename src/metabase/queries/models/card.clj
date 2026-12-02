@@ -136,11 +136,8 @@
 (defmethod metrics/save-dimensions! :metadata/metric
   [metric dimensions dimension-mappings]
   (when-let [metric-id (:id metric)]
-    (update-cards! [{:id                 metric-id
-                     :dimensions         dimensions
-                     :dimension_mappings dimension-mappings
-                     :updated_at         :updated_at}]
-                   {:writer :sync})))
+    (update-cards! [{:id metric-id :dimensions         dimensions
+                     :dimension_mappings dimension-mappings}])))
 
 (defmethod metrics/dimensions-initialized? :metadata/metric
   [metric]
