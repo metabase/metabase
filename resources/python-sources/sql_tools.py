@@ -794,6 +794,18 @@ def _swap_refusal(reason, detail):
     return json.dumps({"reason": reason, "reason_detail": detail})
 
 
+def _renamed_replacement(name, unaliased, other_names):
+    """`(replacement, None)` for `name`, a renamed table name, folded, where it stands alone as a column qualifier or
+    a lock target; or `(None, refusal)` when `name` is also one of `other_names`, or names tables with different
+    replacements. `unaliased` holds each replaced reference that has no alias, with its replacement."""
+    if name in other_names:
+        return None, _swap_refusal("unaliased-name-reused", name)
+    candidates = {json.dumps(r, sort_keys=True) for table, r in unaliased if table.name.lower() == name}
+    if len(candidates) > 1:
+        return None, _swap_refusal("ambiguous-table-name", name)
+    return json.loads(candidates.pop()), None
+
+
 # The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
 # those it allows only as function or type names. SQLGlot's generator knows the reserved words of MySQL and Redshift,
 # and has no list for Postgres.
@@ -872,6 +884,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
 
     A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
+    A renamed name there becomes the replacement's name, as a column qualifier does.
 
     Reasons:
       - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
@@ -880,8 +893,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
       - "ambiguous-table-name", detail the table name: two references in FROM or a JOIN without an alias have the
         same table name and different replacements, so one alias cannot stand for both; or a column qualifier
         without a schema has a renamed name that two replaced tables with different replacements have.
-      - "unaliased-name-reused", detail the table name: a column qualifier without a schema has a renamed name
-        that the statement also gives to an alias, a CTE or a table that is not replaced.
+      - "unaliased-name-reused", detail the table name: a column qualifier without a schema, or a lock target, has
+        a renamed name that the statement also gives to an alias, a CTE or a table that is not replaced.
 
     Raises ValueError when `replacements_json` holds `schemas` or `columns`.
     """
@@ -941,7 +954,9 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         other_names = {alias.name.lower() for alias in ast.find_all(exp.TableAlias)} | {
             table.name.lower()
             for table in ast.find_all(exp.Table)
-            if table.args.get("alias") is None and id(table) not in replaced_ids
+            if table.args.get("alias") is None
+            and id(table) not in replaced_ids
+            and not isinstance(table.parent, exp.Lock)
         }
         for column in ast.find_all(exp.Column):
             if not column.table:
@@ -954,12 +969,9 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                 if not replacement:
                     continue
             elif name in renamed:
-                if name in other_names:
-                    return _swap_refusal("unaliased-name-reused", name)
-                candidates = {json.dumps(r, sort_keys=True) for table, r in unaliased if table.name.lower() == name}
-                if len(candidates) > 1:
-                    return _swap_refusal("ambiguous-table-name", name)
-                replacement = json.loads(candidates.pop())
+                replacement, refusal = _renamed_replacement(name, unaliased, other_names)
+                if refusal:
+                    return refusal
             else:
                 # A qualifier without a schema names the table as the reference's alias does, and stays as written.
                 continue
@@ -979,6 +991,19 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                     edits.append((spans[0][0], name_start, ""))
                 else:
                     edits.append((spans[0][0], name_end, alias))
+        # A lock target names a table as its query's FROM shows it. A renamed table has no alias there.
+        for lock in ast.find_all(exp.Lock):
+            for target in lock.expressions:
+                if not isinstance(target, exp.Table) or target.db or target.name.lower() not in renamed:
+                    continue
+                replacement, refusal = _renamed_replacement(target.name.lower(), unaliased, other_names)
+                if refusal:
+                    return refusal
+                try:
+                    spans = _located_parts(target, ("this",), sql, tokens_by_start, inserts)
+                except _NotLocated:
+                    return _swap_refusal("reference-not-located", target.name)
+                edits.append((spans[0][0], spans[-1][1], _swapped_name(target, "this", replacement, dialect)))
     for name, replaced_by in sorted(alias_replacements.items()):
         if len(replaced_by) > 1:
             return _swap_refusal("ambiguous-table-name", name)

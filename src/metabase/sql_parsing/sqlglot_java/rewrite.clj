@@ -7,7 +7,7 @@
    [metabase.sql-parsing.sqlglot-java.statements :as statements])
   (:import
    (com.metabase.sqlglot.ast Expressions$Alias Expressions$Column Expressions$CTE Expressions$Dot Expressions$Final
-                             Expressions$From Expressions$Identifier Expressions$Join Expressions$Query
+                             Expressions$From Expressions$Identifier Expressions$Join Expressions$Lock Expressions$Query
                              Expressions$Select Expressions$SetOperation Expressions$Subquery Expressions$Table
                              Expressions$TableAlias)
    (com.metabase.sqlglot.reference Scope)
@@ -490,8 +490,8 @@
     (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))))
 
 (defn- statement-edits
-  "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`. `suffix-end` is as for
-  [[table-edit]]."
+  "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`, and an edit or a refusal for
+  each lock target with a renamed name. `suffix-end` is as for [[table-edit]]."
   [stmt table-map ^String sql token-spans inserts dialect suffix-end]
   (let [replaced    (vec (for [table (references/table-references stmt dialect)
                                :let  [replacement (usable (find-table-replacement
@@ -512,8 +512,20 @@
                       (into (into #{} (map table-name) (ast/find-all stmt Expressions$TableAlias))
                             (comp (filter #(nil? (ast/arg % "alias")))
                                   (remove (fn [table] (some #(identical? table (first %)) replaced)))
+                                  (remove #(instance? Expressions$Lock (ast/parent %)))
                                   (map table-name))
-                            (ast/find-all stmt Expressions$Table)))]
+                            (ast/find-all stmt Expressions$Table)))
+        ;; For a renamed name that stands alone as a column qualifier or a lock target: `edit` of its replacement, or
+        ;; a refusal.
+        renamed-edit (fn [renamed-name edit]
+                       (if (contains? @other-names renamed-name)
+                         (refusal "unaliased-name-reused" renamed-name)
+                         (let [candidates (distinct (for [[table replacement] unaliased
+                                                          :when (= renamed-name (table-name table))]
+                                                      replacement))]
+                           (if (next candidates)
+                             (refusal "ambiguous-table-name" renamed-name)
+                             (edit (first candidates))))))]
     (concat
      (for [[table replacement] replaced]
        (table-edit table replacement renamed sql token-spans inserts dialect suffix-end))
@@ -538,18 +550,22 @@
                                (not renamed?)
                                nil
 
-                               (contains? @other-names qualifier)
-                               (refusal "unaliased-name-reused" qualifier)
-
                                :else
-                               (let [candidates (distinct (for [[table replacement] unaliased
-                                                                :when (= qualifier (table-name table))]
-                                                            replacement))]
-                                 (if (next candidates)
-                                   (refusal "ambiguous-table-name" qualifier)
-                                   (qualifier-edit column (first candidates) true sql token-spans inserts dialect))))]
+                               (renamed-edit qualifier
+                                             #(qualifier-edit column % true sql token-spans inserts dialect)))]
            :when  result]
-       result))))
+       result)
+     ;; A lock target names a table as its query's FROM shows it. A renamed table has no alias there.
+     (for [lock   (ast/find-all stmt Expressions$Lock)
+           target (ast/expressions lock)
+           :when  (and (instance? Expressions$Table target)
+                       (empty? (ast/text target "db"))
+                       (contains? renamed (table-name target)))]
+       (renamed-edit (table-name target)
+                     (fn [replacement]
+                       (if-let [[[start end]] (located-parts target ["this"] sql token-spans inserts)]
+                         {:edit [start end (swapped-name target "this" replacement dialect)]}
+                         (not-located (ast/node-name target)))))))))
 
 (defn swap-tables
   "`sql` with each table reference that [[replace-names]] would replace under the `tables` of `replacements` written
@@ -571,15 +587,16 @@
     one is not quoted.
 
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
+  A renamed name there becomes the replacement's name, as a column qualifier does.
 
   Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
   no position for a name part, the text there is not that name, something other than a dot stands between two parts,
   or the reference is a T-SQL `#` temp table); `\"ambiguous-table-name\"`, detail the table name (two references in
   FROM or a JOIN without an alias have the same table name and different replacements, or a column qualifier without
   a schema has a renamed name that two replaced tables with different replacements have); and
-  `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema has a renamed name that the
-  statement also gives to an alias, a CTE or a table that is not replaced). A `replacements` holding `schemas` or
-  `columns` is a ValueError. Port of `swap_tables`."
+  `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema, or a lock target, has a
+  renamed name that the statement also gives to an alias, a CTE or a table that is not replaced). A `replacements`
+  holding `schemas` or `columns` is a ValueError. Port of `swap_tables`."
   [dialect ^String sql replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
