@@ -6,7 +6,10 @@ import type { SearchResultItem } from "metabase/api/ai-streaming/schemas";
 import { isEmbedding } from "metabase/embedding/config";
 import { MarkdownSmartLink } from "metabase/metabot/components/AIMarkdown/components/MarkdownSmartLink";
 import { getToolMessage } from "metabase/metabot/constants";
-import type { MetabotChainStep } from "metabase/metabot/state";
+import type {
+  MetabotAgentChainOfThoughtMessage,
+  MetabotChainStep,
+} from "metabase/metabot/state";
 import type { SmartLinkEntityRef } from "metabase/rich_text_editing/tiptap/extensions/SmartLink/use-smart-link-entity";
 import { mbProtocolModelToSuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/suggestionUtils";
 import {
@@ -209,6 +212,17 @@ export const buildDisplayItems = (steps: MetabotChainStep[]): DisplayItem[] => {
     })
     .filter(isRenderableItem);
 };
+
+/**
+ * Whether `MetabotChainOfThought` renders anything for the block. A settled block renders nothing when
+ * none of its steps can show, and never without reasoning support.
+ */
+export const isChainOfThoughtShown = (
+  part: MetabotAgentChainOfThoughtMessage,
+  supportsReasoning: boolean,
+): boolean =>
+  !part.finished ||
+  (supportsReasoning && buildDisplayItems(part.steps).length > 0);
 
 export const soleReasoningStep = (
   items: DisplayItem[],

@@ -45,7 +45,10 @@ import { AIMarkdown } from "../AIMarkdown/AIMarkdown";
 
 import { AgentDataPart } from "./MetabotAgentDataPart";
 import { AgentToolCallPart } from "./MetabotAgentToolCallPart";
-import { MetabotChainOfThought } from "./MetabotChainOfThought";
+import {
+  MetabotChainOfThought,
+  isChainOfThoughtShown,
+} from "./MetabotChainOfThought";
 import Styles from "./MetabotChat.module.css";
 import { MetabotFeedbackModal } from "./MetabotFeedbackModal";
 import { MetabotReplyDuration } from "./MetabotReplyDuration";
@@ -497,9 +500,14 @@ export const AgentMessage = ({
     message.status.type !== "streaming" &&
     !(message.status.type === "in_progress" && visibleParts.length > 0);
   // a reply with no text or data part still gets its duration, unless none of
-  // its work shows, as when the turn failed before its first step
-  const showLoneDuration =
-    showDuration && durationIndex === -1 && visibleParts.length > 0;
+  // its work shows, as when the turn failed before its first step or after
+  // only hidden steps
+  const showsWork = visibleParts.some(
+    (part) =>
+      !isChainOfThoughtMessage(part) ||
+      isChainOfThoughtShown(part, supportsReasoning),
+  );
+  const showLoneDuration = showDuration && durationIndex === -1 && showsWork;
   const showActionsInStatusRow =
     needsStatusRow && !isStreaming && !hideActions && actionsIndex === -1;
 

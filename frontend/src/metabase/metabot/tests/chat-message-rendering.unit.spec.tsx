@@ -225,6 +225,26 @@ describe("AgentMessage", () => {
       expect(queryDuration()).not.toBeInTheDocument();
     });
 
+    it("shows no duration on a reply that errored after only hidden steps", () => {
+      setup({
+        parts: [
+          createMockMetabotChainOfThoughtPart({
+            steps: [
+              { kind: "tool", id: "t1", name: "load_skill", status: "ended" },
+            ],
+          }),
+        ],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      expect(screen.getByText(/Something went wrong/)).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("metabot-chain-of-thought"),
+      ).not.toBeInTheDocument();
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
     it("shows no duration when the server sent none", () => {
       setup({ parts: [text()] });
 
