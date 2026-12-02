@@ -111,17 +111,12 @@
   :encryption :no
   :default 60)
 
-(defn writable?
-  "Whether this is a read-write instance, which can change synced content, push it and work in worktrees."
-  []
-  (= :read-write (remote-sync-type)))
-
 (defenterprise read-only?
   "Whether remote sync is on and keeps the rows it syncs read-only. Without the `:remote-sync` feature it is false:
   synced content can be edited, and the next force pull once the feature returns overwrites those edits."
   :feature :remote-sync
   []
-  (boolean (and (remote-sync-enabled) (not (writable?)))))
+  (boolean (and (remote-sync-enabled) (= :read-only (remote-sync-type)))))
 
 (defn branch
   "The branch the current request syncs: its worktree's, or the `remote-sync-branch` setting in the main app."
@@ -172,11 +167,11 @@
   [:remote-sync-url :remote-sync-token :remote-sync-type :remote-sync-branch :remote-sync-auto-import])
 
 (defn- check-no-worktrees-for-read-only
-  "Throws a 400 when `settings` switch a read-write instance to read-only while it has worktrees, which only a
-  read-write instance can work in."
+  "Throws a 400 when `settings` make an instance that isn't read-only read-only while it has worktrees, which a
+  read-only instance can't work in."
   [settings]
   (when (and (= :read-only (:remote-sync-type settings))
-             (writable?)
+             (not (read-only?))
              (seq (remote-sync.db/worktrees)))
     (throw (ex-info (tru "Delete the worktrees before switching to read-only.") {:status-code 400}))))
 
@@ -207,7 +202,7 @@
   that isn't synced."
   [collections]
   (when (seq collections)
-    (when-not (writable?)
+    (when (read-only?)
       (throw (ex-info (tru "You can''t change which collections sync on a read-only instance.") {:status-code 400})))
     (t2/with-transaction [_conn]
       (let [id->collection (m/index-by :id (remote-sync.db/collections (vec (keys collections))))]

@@ -596,20 +596,19 @@
                      (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
 
 (deftest checkout-worktree-test
-  (mt/with-temporary-setting-values [remote-sync-type :read-write]
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (testing "checkout makes user work in worktree"
-        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
-        (is (= worktree-id (checked-out-worktree-id :crowberto)))
-        (is (=? {:users [{:id (mt/user->id :crowberto)}]}
-                (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
-      (testing "checkout of nothing moves user to default worktree"
-        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil})
-        (is (nil? (checked-out-worktree-id :crowberto))))
-      (testing "default worktree and unknown worktree cannot be checked out"
-        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout" {:worktree_id mdb/default-worktree-id})
-        (mt/user-http-request :crowberto :put 404 "ee/remote-sync/checkout" {:worktree_id (+ worktree-id 1000)})
-        (is (nil? (checked-out-worktree-id :crowberto)))))))
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (testing "checkout makes user work in worktree"
+      (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+      (is (= worktree-id (checked-out-worktree-id :crowberto)))
+      (is (=? {:users [{:id (mt/user->id :crowberto)}]}
+              (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
+    (testing "checkout of nothing moves user to default worktree"
+      (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil})
+      (is (nil? (checked-out-worktree-id :crowberto))))
+    (testing "default worktree and unknown worktree cannot be checked out"
+      (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout" {:worktree_id mdb/default-worktree-id})
+      (mt/user-http-request :crowberto :put 404 "ee/remote-sync/checkout" {:worktree_id (+ worktree-id 1000)})
+      (is (nil? (checked-out-worktree-id :crowberto))))))
 
 (deftest worktree-snowplow-events-test
   (remote-sync.tu/with-repository [url]
@@ -635,24 +634,23 @@
               (is (=? [{"event" "remote_sync_worktree_deleted" "target_id" worktree-id}] (tracked))))))))))
 
 (deftest delete-worktree-test
-  (mt/with-temporary-setting-values [remote-sync-type :read-write]
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
-                   :model/Collection         {main-collection-id :id} {}
-                   :model/Card               {main-card-id :id}       {:collection_id main-collection-id}]
-      (mdb/with-worktree-scope worktree-id
-        (mt/with-temp [:model/Collection {collection-id :id} {}
-                       :model/Card       {card-id :id}       {:collection_id collection-id}]
-          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
-          (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
-          (mdb/with-all-worktrees-scope
-            (testing "deleted worktree is gone with its content and checkouts"
-              (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
-              (is (not (t2/exists? :model/Card :id card-id)))
-              (is (not (t2/exists? :model/Collection :id collection-id)))
-              (is (nil? (checked-out-worktree-id :crowberto))))
-            (testing "default worktree content is untouched"
-              (is (t2/exists? :model/Card :id main-card-id))
-              (is (t2/exists? :model/Collection :id main-collection-id)))))))))
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
+                 :model/Collection         {main-collection-id :id} {}
+                 :model/Card               {main-card-id :id}       {:collection_id main-collection-id}]
+    (mdb/with-worktree-scope worktree-id
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card       {card-id :id}       {:collection_id collection-id}]
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
+        (mdb/with-all-worktrees-scope
+          (testing "deleted worktree is gone with its content and checkouts"
+            (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
+            (is (not (t2/exists? :model/Card :id card-id)))
+            (is (not (t2/exists? :model/Collection :id collection-id)))
+            (is (nil? (checked-out-worktree-id :crowberto))))
+          (testing "default worktree content is untouched"
+            (is (t2/exists? :model/Card :id main-card-id))
+            (is (t2/exists? :model/Collection :id main-collection-id))))))))
 
 (defn- worktree-card
   "The copy of `card` in the worktree with `worktree-id`."

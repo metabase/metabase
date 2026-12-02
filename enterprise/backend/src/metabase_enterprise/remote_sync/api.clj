@@ -46,13 +46,13 @@
 (defn- check-writable
   "Throws a 400 unless this is a read-write instance, which can push."
   []
-  (api/check-400 (remote-sync.settings/writable?)
+  (api/check-400 (not (remote-sync/read-only?))
                  (tru "You can only push from a read-write instance.")))
 
 (defn- check-worktrees-enabled
   "Throws a 400 unless this is a read-write instance, which can work in worktrees."
   []
-  (api/check-400 (remote-sync.settings/writable?)
+  (api/check-400 (not (remote-sync/read-only?))
                  (tru "Worktrees are only available on a read-write instance.")))
 
 (defn- started
