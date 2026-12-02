@@ -304,4 +304,87 @@ describe("DatabasesPermissionsPage", () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  // Initializing the plugin is global for this file, so this block runs last
+  describe("table metadata permission (pro self-hosted)", () => {
+    const GROUPS = [
+      ...TEST_GROUPS,
+      createMockGroup({ id: 3, name: "Marketing" }),
+    ];
+    const MARKETING_GROUP_ID = 3;
+
+    beforeEach(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      });
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+    });
+
+    function getPermissionCell(groupName: RegExp, columnName: string) {
+      const columnIndex = screen
+        .getAllByRole("columnheader")
+        .findIndex((header) => header.textContent?.startsWith(columnName));
+      expect(columnIndex).toBeGreaterThan(0);
+      const row = screen.getByRole("row", { name: groupName });
+      return within(row).getAllByRole("cell")[columnIndex];
+    }
+
+    it("saves the table metadata permission for a whole database", async () => {
+      // Stands in for the backend: it stores the groups it receives and
+      // answers with the next revision.
+      fetchMock.put("path:/api/permissions/graph", (call) => {
+        const body = JSON.parse(String(call.options.body));
+        return { groups: body.groups, revision: body.revision + 1 };
+      });
+      await setup({ groups: GROUPS });
+
+      const marketingCell = getPermissionCell(
+        /Marketing/,
+        "Manage table metadata",
+      );
+      expect(marketingCell).toHaveTextContent("No");
+      await userEvent.click(
+        within(marketingCell).getByTestId("permissions-select"),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("listbox")).getByRole("option", {
+          name: /Yes$/,
+        }),
+      );
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save changes" }),
+      );
+      const modal = await screen.findByRole("dialog", {
+        name: "Save permissions?",
+      });
+      expect(
+        within(modal).getByText("Are you sure you want to do this?"),
+      ).toBeInTheDocument();
+      await userEvent.click(within(modal).getByRole("button", { name: "Yes" }));
+
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("button", { name: "Save changes" }),
+        ).not.toBeInTheDocument();
+      });
+      const call = fetchMock.callHistory.lastCall(
+        "path:/api/permissions/graph",
+        { method: "PUT" },
+      );
+      const body = JSON.parse(String(call?.options.body));
+      expect(Object.keys(body.groups)).toEqual([String(MARKETING_GROUP_ID)]);
+      expect(
+        body.groups[MARKETING_GROUP_ID][TEST_DATABASE.id]["data-model"],
+      ).toEqual({ schemas: "all" });
+      expect(
+        getPermissionCell(/Marketing/, "Manage table metadata"),
+      ).toHaveTextContent("Yes");
+      expect(
+        getPermissionCell(/All internal users/, "Manage table metadata"),
+      ).toHaveTextContent("No");
+    });
+  });
 });
