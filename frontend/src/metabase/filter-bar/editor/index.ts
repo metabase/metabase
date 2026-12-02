@@ -10,7 +10,6 @@ export {
   replaceDocument,
 } from "./document";
 export {
-  DRAFT_SUGGESTION_KEY,
   type DraftActions,
   type DraftActionsOptions,
   createDraftActions,

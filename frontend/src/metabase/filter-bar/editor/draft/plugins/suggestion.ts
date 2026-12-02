@@ -6,7 +6,7 @@ import type { BoolOpToken } from "../../../model";
 import type { ColumnItem, FilterOperator } from "../../../types";
 import { insertBoolOp } from "../../commands";
 import { getStageAt } from "../../document";
-import { DRAFT_SUGGESTION_KEY, type DraftActions } from "../actions";
+import type { DraftActions } from "../actions";
 import { findPartStep } from "../read";
 
 export type DraftPick<F> =
@@ -80,7 +80,6 @@ export const createDraftSuggestion = <F>({
       return [
         Suggestion<DraftPick<F>, DraftPick<F>>({
           editor: this.editor,
-          pluginKey: DRAFT_SUGGESTION_KEY,
           findSuggestionMatch: ({ $position }) => findPartStep($position),
           shouldShow: ({ editor, transaction }) =>
             editor.isFocused && !transaction.getMeta("focus"),

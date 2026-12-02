@@ -1,5 +1,5 @@
 import type { Editor, Range } from "@tiptap/core";
-import { NodeSelection, PluginKey } from "@tiptap/pm/state";
+import { NodeSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
@@ -46,8 +46,6 @@ export const addListValues = (values: readonly unknown[], text: string) => {
   const added = splitList(text).filter((value) => !texts.has(value));
   return [...values, ...new Set(added)];
 };
-
-export const DRAFT_SUGGESTION_KEY = new PluginKey("draftSuggestion");
 
 export type DraftActionsOptions<F> = {
   getAdapter: () => FilterBarAdapter<F>;
