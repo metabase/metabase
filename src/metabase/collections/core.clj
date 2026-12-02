@@ -1,6 +1,7 @@
 (ns metabase.collections.core
   "Main namespace for interacting with collections"
   (:require
+   [metabase.collections.collection-items]
    [metabase.collections.create]
    [metabase.collections.db]
    [metabase.collections.models.collection]
@@ -9,6 +10,7 @@
    [potemkin :as p]))
 
 (comment
+  metabase.collections.collection-items/keep-me
   metabase.collections.create/keep-me
   metabase.collections.db/keep-me
   metabase.collections.models.collection/keep-me
@@ -16,6 +18,8 @@
   metabase.collections.util/keep-me)
 
 (p/import-vars
+ [metabase.collections.collection-items
+  annotate-here-below]
  [metabase.collections.create
   create-collection!]
  [metabase.collections.update

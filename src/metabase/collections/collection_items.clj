@@ -70,12 +70,14 @@
                   :authority_level])
         (sql.helpers/where (collections.listing/pinned-state->clause pinned-state nil)))))
 
-(defn- annotate-collections
-  [parent-coll colls {:keys [show-dashboard-questions?]}]
-  (let [descendant-collections (collection/descendants-flat parent-coll nil
-                                                            (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:include-archived-items :all :root-namespace nil}))
+(defn- visible-descendants
+  [parent-coll archived?]
+  (collection/descendants-flat parent-coll archived?
+                               (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:include-archived-items :all :root-namespace nil})))
 
-        descendant-collection-ids (mapv u/the-id descendant-collections)
+(defn- id->here-below
+  [descendant-collections {:keys [show-dashboard-questions?]}]
+  (let [descendant-collection-ids (mapv u/the-id descendant-collections)
 
         child-type->coll-id-set
         (reduce (fn [acc {collection-id :collection_id, card-type :type, :as _card}]
@@ -132,8 +134,20 @@
                 :transform collections-containing-transforms
                 :action collections-containing-actions})
         coll-id->annotated (m/index-by :id (collection/annotate-collections child-type->coll-id-set descendant-collections))]
+    (update-vals coll-id->annotated #(select-keys % [:here :below]))))
+
+(defn- annotate-collections
+  [parent-coll colls options]
+  (let [id->annotation (id->here-below (visible-descendants parent-coll nil) options)]
     (for [coll colls]
-      (merge coll (select-keys (coll-id->annotated (:id coll)) [:here :below])))))
+      (merge coll (id->annotation (:id coll))))))
+
+(defn annotate-here-below
+  "The `collection` with the `:here` and `:below` that the items listing gives a Collection, leaving out archived items."
+  [collection]
+  (let [id->annotation (id->here-below (cons collection (visible-descendants collection false))
+                                       {:show-dashboard-questions? false})]
+    (merge collection (id->annotation (:id collection)))))
 
 (defn hydrate
   "The `rows` of Collections of the collection items listing as the API shows them, annotated with the types of the items

@@ -598,7 +598,9 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id [:or ms/PositiveInt ms/NanoIdString]]]]
   (let [resolved-id (eid-translation/->id-or-404 :collection id)]
-    (collection-detail (api/read-check :model/Collection resolved-id))))
+    (-> (api/read-check :model/Collection resolved-id)
+        collection-detail
+        collections/annotate-here-below)))
 
 (api.macros/defendpoint :put "/:id" :- ::Collection
   "Modify an existing Collection, including archiving or unarchiving it, or moving it."

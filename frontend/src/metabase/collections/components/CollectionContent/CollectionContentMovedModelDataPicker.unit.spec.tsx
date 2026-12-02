@@ -75,7 +75,8 @@ const toCollectionKey = (collectionId: CollectionId | null): CollectionKey =>
 /**
  * A stand-in for the collection API of an instance with one model. The model
  * is listed only in the collection it is in, and the `here`/`below` of First
- * collection say whether it holds the model, as the backend computes them.
+ * collection and of the personal collection say whether they hold the model,
+ * as the backend computes them.
  * PUT /api/card/:id moves the model when the request arrives.
  */
 function setupInstance() {
@@ -149,6 +150,14 @@ function setupInstance() {
     const id = url.pathname.split("/")[3];
     return id === "root" ? "root" : Number(id);
   };
+
+  fetchMock.get(`path:/api/collection/${ADMIN_PERSONAL_COLLECTION.id}`, () => ({
+    ...ADMIN_PERSONAL_COLLECTION,
+    here: modelCollectionId === ADMIN_PERSONAL_COLLECTION.id ? ["dataset"] : [],
+  }));
+  setupCollectionByIdEndpoint({
+    collections: [ROOT, SIBLING_COLLECTION, FIRST_COLLECTION],
+  });
 
   fetchMock.get(/\/api\/collection\/(\d+|root)\/items(\?|$)/, (call) => {
     const url = new URL(call.url);
@@ -239,7 +248,6 @@ function setup() {
     FIRST_COLLECTION,
     ADMIN_PERSONAL_COLLECTION,
   ];
-  setupCollectionByIdEndpoint({ collections: [ROOT, ...collections] });
   setupCollectionsEndpoints({ collections, rootCollection: ROOT });
   setupInstance();
   setupBookmarksEndpoints([]);

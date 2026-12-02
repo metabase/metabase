@@ -206,7 +206,13 @@ describe("DashCardPlaceholder question picker", () => {
   );
 
   it("should search the current collection for a normal user", async () => {
-    await setup();
+    await setup({
+      collections: [
+        ROOT,
+        FIRST_COLLECTION,
+        { ...NORMAL_PERSONAL_COLLECTION, here: ["card", "dataset", "metric"] },
+      ],
+    });
 
     await typeSearchText("2");
     expect(getScopeRadio("Everywhere")).toBeChecked();

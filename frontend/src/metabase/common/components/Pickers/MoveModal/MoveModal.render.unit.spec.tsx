@@ -177,7 +177,11 @@ describe("MoveModal personal collections", () => {
   it("offers a sub-collection of the personal collection as a destination (metabase#14122)", async () => {
     // Registered first, so it answers before the shared lookup that only knows collection1
     setupCollectionByIdEndpoint({
-      collections: [collection1, personalCollection, personalSubCollection],
+      collections: [
+        collection1,
+        { ...personalCollection, here: ["collection"] },
+        personalSubCollection,
+      ],
     });
     setupEndpoints();
     setupCollectionItemsEndpoint({
@@ -231,7 +235,10 @@ describe("MoveModal personal collections", () => {
     "shows personal collection holding only dashboard as folder only when dashboards can be picked (canMoveToDashboard=$canMoveToDashboard) (metabase#51793)",
     async ({ canMoveToDashboard, isFolder }) => {
       setupCollectionByIdEndpoint({
-        collections: [collection1, personalCollection],
+        collections: [
+          collection1,
+          { ...personalCollection, here: ["dashboard"] },
+        ],
       });
       setupEndpoints();
       setupCollectionItemsEndpoint({
