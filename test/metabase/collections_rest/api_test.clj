@@ -1329,7 +1329,11 @@
           (is (= [active-id]
                  (into [] (comp (filter (comp #{"table"} :model)) (map :id)) items)))
           (is (= [[child-id nil]]
-                 (into [] (comp (filter (comp #{"collection"} :model)) (map (juxt :id :here))) items))))))))
+                 (into [] (comp (filter (comp #{"collection"} :model)) (map (juxt :id :here))) items))))
+        (testing "GET /api/collection/tree does not count them in :here"
+          (is (= [{:here ["table"] :children [{:children []}]}]
+                 (collection-tree-view [parent-id child-id] [:here]
+                                       (mt/user-http-request :crowberto :get 200 "collection/tree" :include-library true)))))))))
 
 (deftest collection-items-available-models-permissions-test
   (testing "GET /api/collection/:id/items"
