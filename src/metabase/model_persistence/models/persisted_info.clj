@@ -170,6 +170,14 @@
     (model-persistence.db/update-persisted-infos-for-databases!
      database-ids {:active false, :state "deletable", :state_change_at [:now]})))
 
+(defn mark-persisted-infos-for-pruning-for-cards!
+  "Marks the PersistedInfos of the Cards with `card-ids`, refreshable or `off`, as `deletable`, inactive, for the
+  PersistPrune task to drop with their rows, which a Card moving to another Database does, as its cache lives there."
+  [card-ids]
+  (when (seq card-ids)
+    (model-persistence.db/update-persisted-infos-for-cards-in-states!
+     card-ids (conj (refreshable-states) "off") {:active false, :state "deletable", :state_change_at [:now]})))
+
 (defn mark-persisted-infos-for-pruning-for-disabling!
   "Marks every PersistedInfo as `deletable`, inactive, which disabling model persistence for the instance does."
   []
@@ -197,8 +205,9 @@
   (not (mdb/non-default-worktree?)))
 
 (defn turn-on-model!
-  "Marks PersistedInfo as `creating`, these will at some point be persisted by the PersistRefresh task, but in a remote
-  sync worktree other than the default one, which ignores it and returns nil."
+  "Marks PersistedInfo as `creating`, these will at some point be persisted by the PersistRefresh task, unless the
+  `card` moved away from its Database, where the PersistPrune task drops it first, or in a remote sync worktree other
+  than the default one, which ignores it and returns nil."
   [user-id card]
   (when (persists-models?)
     (let [card-id                 (u/the-id card)
@@ -206,6 +215,9 @@
       (cond
         (not existing-persisted-info)
         (model-persistence.db/insert-persisted-info! (create-row user-id card))
+
+        (not= (:database_id existing-persisted-info) (:database_id card))
+        nil
 
         (contains? #{"deletable" "off"} (:state existing-persisted-info))
         (do
