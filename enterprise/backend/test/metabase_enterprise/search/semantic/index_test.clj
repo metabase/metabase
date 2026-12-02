@@ -11,7 +11,6 @@
    ;; loaded for its :event/semantic-search-hnsw-enabled handler, which the setter test exercises
    [metabase-enterprise.search.semantic.events]
    [metabase-enterprise.search.semantic.index :as semantic.index]
-   [metabase-enterprise.search.semantic.scoring :as semantic.scoring]
    [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase-enterprise.search.semantic.util :as semantic.util]
@@ -88,10 +87,16 @@
           (is (= 2 (count windows)) "one keyword window and one vector window")
           (is (every? #(str/ends-with? % ", model, model_id)") windows)))))))
 
-(deftest ^:parallel scores-break-ties-test
-  (testing "equal total scores are ordered by the unique (model, model_id) before any limit"
-    (is (= [[:total_score :desc] [:model :asc] [:model_id :asc]]
-           (:order-by (semantic.scoring/with-scores {} {} {:select [:id] :from [:idx_tbl]}))))))
+(deftest scores-break-ties-test
+  (testing "equal total scores are ordered by the index's unique (model, model_id) before the limit"
+    (let [index   {:table-name "idx_tbl"}
+          ctx     {:search-string "pasta" :archived? false}
+          ;; Every scorer set has a `:model` scorer, an output column named model beside the index's own.
+          scorers {:model [:inline 1]}
+          [sql]   (semantic.index/sql-format-quoted
+                   (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx scorers))]
+      (is (re-find #"ORDER BY \"total_score\" DESC, \"search_index\".\"model\" ASC, \"search_index\".\"model_id\" ASC LIMIT"
+                   sql)))))
 
 (defn- flattened-vector-candidates-cte
   "Build the brute-force/hnsw hybrid query, flatten it the way `scored-search-query` does, and return the
