@@ -1,8 +1,8 @@
 const { createElement } = require("react");
 
+const { recordRun } = require("./record-run");
 const {
   leaveReactStuck,
-  recordRun,
   renderInto,
   renderParagraph,
 } = require("./react-helpers");

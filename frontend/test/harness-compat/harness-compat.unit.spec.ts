@@ -92,31 +92,25 @@ describe("the node:test runner", () => {
     "runs the next file in a new worker after $fixture leaves React stuck",
     ({ fixture, tests }) => {
       const files = [fixture, "after-react-stuck.fixture.js"];
-      const paths = files.map((file) => path.join(DOM_FIXTURES, file));
-      const runLog = path.join(
-        os.tmpdir(),
-        `harness-compat-runs-${process.pid}-${Date.now()}.log`,
-      );
-      try {
-        const results = summarize(
-          runJest("harness", [`--testSequencer=${SEQUENCER}`, ...paths], {
-            HARNESS_COMPAT_ORDER: JSON.stringify(paths),
-            HARNESS_COMPAT_RUN_LOG: runLog,
-          }),
-        );
-        const runs = fs
-          .readFileSync(runLog, "utf8")
-          .trim()
-          .split("\n")
-          .map((line) => line.split(" "));
+      const { results, runs } = runInGivenOrder(files);
 
-        expect(results[fixture]).toEqual({ status: "failed", tests });
-        expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
-        expect(runs.map(([file]) => file)).toEqual(files);
-        expect(runs[1][1]).not.toBe(runs[0][1]);
-      } finally {
-        fs.rmSync(runLog, { force: true });
-      }
+      expect(results[fixture]).toEqual({ status: "failed", tests });
+      expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
+      expect(runs.map(({ file }) => file)).toEqual(files);
+      expect(runs[1].pid).not.toBe(runs[0].pid);
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps the canvas mocks of an earlier file in the same worker through jest.resetAllMocks",
+    () => {
+      const files = ["canvas-keeper.fixture.js", "canvas-reset.fixture.js"];
+      const { results, runs } = runInGivenOrder(files);
+
+      expect(results["canvas-reset.fixture.js"].status).toBe("passed");
+      expect(runs.map(({ file }) => file)).toEqual(files);
+      expect(runs[1].pid).toBe(runs[0].pid);
     },
     RUN_TIMEOUT_MS,
   );
@@ -254,6 +248,38 @@ function runJestOutput(runner: Runner, args: string[]): string {
     throw error;
   }
   return stdout + stderr;
+}
+
+// Runs dom fixtures on the node:test runner in the given order, and returns
+// their results and the process that ran each one.
+function runInGivenOrder(files: string[]): {
+  results: Record<string, FileSummary>;
+  runs: Array<{ file: string; pid: string }>;
+} {
+  const paths = files.map((file) => path.join(DOM_FIXTURES, file));
+  const runLog = path.join(
+    os.tmpdir(),
+    `harness-compat-runs-${process.pid}-${Date.now()}.log`,
+  );
+  try {
+    const results = summarize(
+      runJest("harness", [`--testSequencer=${SEQUENCER}`, ...paths], {
+        HARNESS_COMPAT_ORDER: JSON.stringify(paths),
+        HARNESS_COMPAT_RUN_LOG: runLog,
+      }),
+    );
+    const runs = fs
+      .readFileSync(runLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [file, pid] = line.split(" ");
+        return { file, pid };
+      });
+    return { results, runs };
+  } finally {
+    fs.rmSync(runLog, { force: true });
+  }
 }
 
 // The run of this spec sets variables for its own workers, such as the time

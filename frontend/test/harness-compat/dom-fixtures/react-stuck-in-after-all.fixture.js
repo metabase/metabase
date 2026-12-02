@@ -1,4 +1,5 @@
-const { leaveReactStuck, recordRun } = require("./react-helpers");
+const { leaveReactStuck } = require("./react-helpers");
+const { recordRun } = require("./record-run");
 
 recordRun(__filename);
 
