@@ -64,13 +64,23 @@
     (analytics/inc! :metabase-query-processor-pivot/queries-finished labels)
     (analytics/observe! :metabase-query-processor-pivot/query-duration-ms labels duration-ms)))
 
-(defn- classify-canceled-signal
-  "Translate the value polled from `*canceled-chan*` into an outcome."
-  [signal]
+(defn- classify-outcome
+  "Decide the `:outcome` label for a pivot run that didn't throw out of [[do-with-pivot-timing]].
+  `signal` is whatever was in `*canceled-chan*` (nil if the chan was closed or never written to).
+  `result` is the body's return value, which, for userland queries, is a map with `:status`
+  encoding the outcome."
+  [signal result]
   (case signal
     (:metabase.query-processor.setup/timeout
-     :metabase.metabot.query-execution/timed-out) "timeout"
-    nil                                           "success"
+     :metabase.metabot.query-execution/timed-out)
+    "timeout"
+
+    nil
+    (case (:status result)
+      :failed      "error"
+      :interrupted "canceled"
+      "success")
+
     "canceled"))
 
 (defn do-with-pivot-timing
@@ -88,7 +98,7 @@
               *pivot-labels*              labels]
       (try
         (let [result  (thunk)
-              outcome (classify-canceled-signal (a/poll! chan))]
+              outcome (classify-outcome (a/poll! chan) result)]
           (record-outcome! @labels outcome (long (u/since-ms start)))
           result)
         (catch Throwable t

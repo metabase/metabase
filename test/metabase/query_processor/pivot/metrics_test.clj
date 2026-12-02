@@ -5,7 +5,9 @@
    [metabase.analytics.core :as analytics.core]
    [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.query-processor.pipeline :as qp.pipeline]
+   [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.pivot.metrics :as pivot.metrics]
+   [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
@@ -93,3 +95,19 @@
         (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-query-processor-pivot/setting-enabled))))
       (mt/with-temporary-setting-values [use-native-pivot-tables false]
         (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-query-processor-pivot/setting-enabled)))))))
+
+(deftest userland-pivot-query-failure-recorded-as-error-test
+  (testing "errors in userland queries are classified as errors"
+    (qp.pivot.test-util/without-pivot-parity-check
+     (mt/with-prometheus-system! [_ system]
+       (mt/with-temporary-setting-values [use-native-pivot-tables false]
+         (binding [qp.pipeline/*execute* (fn [& _] (throw (ex-info "simulated driver failure" {})))]
+           ;; flag the query as userland
+           (let [query  (assoc (qp.pivot.test-util/pivot-query) :info {:context :dashboard})
+                 result (qp.pivot/run-pivot-query query)]
+             (is (=? {:status :failed, :error #"simulated driver failure"} result)
+                 "catch-exceptions should turn the exception into an error response")
+             (is (prometheus-test/approx= 1 (finished-count system "multi-query" "h2" "error"))
+                 "timing wrap should record :outcome \"error\" before catch-exceptions swallows the throw")
+             (is (prometheus-test/approx= 0 (finished-count system "multi-query" "h2" "success"))
+                 "the failure should not be misreported as success"))))))))
