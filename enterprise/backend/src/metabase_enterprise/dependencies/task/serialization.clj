@@ -49,10 +49,11 @@
   []
   (task.util/run-batch-in-place! job))
 
-(mu/defn trigger-serialization-job! :- :any
+(mu/defn trigger-serialization-job! :- :nil
   "Trigger the SerializeEntities job, unless a MB_DEPENDENCY_SERIALIZATION_BATCH_SIZE that isn't positive disables it."
   []
-  (task.util/trigger-run! job))
+  (task.util/trigger-run! job)
+  nil)
 
 (defmethod task/init! ::SerializeEntities [_]
   (task.util/init-job! job))

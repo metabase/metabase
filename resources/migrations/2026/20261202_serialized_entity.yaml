@@ -40,6 +40,10 @@ databaseChangeLog:
                   type: ${text.type}
                   remarks: The content of the resource files of the entity by their path, as JSON, null when it has none
               - column:
+                  name: resource_blob_ids
+                  type: ${text.type}
+                  remarks: The git blob ids of the resource files of the entity by their path, as JSON, null when it has none
+              - column:
                   name: blob_id
                   type: varchar(40)
                   remarks: The git blob id of the YAML, null until the job exports it
@@ -79,11 +83,11 @@ databaseChangeLog:
   - changeSet:
       id: 8g1ebo
       author: ranquild
-      comment: One serialized_entity per entity
+      comment: One serialized_entity per entity and worktree
       changes:
         - addUniqueConstraint:
             tableName: serialized_entity
-            columnNames: entity_type, entity_id
+            columnNames: entity_type, entity_id, worktree_id
             constraintName: idx_unique_serialized_entity
 
   - changeSet:

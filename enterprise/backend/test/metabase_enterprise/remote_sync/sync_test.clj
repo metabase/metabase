@@ -169,6 +169,17 @@
                 (is (= {"./dist/index.js" "console.log(3);"}
                        (some (fn [[k doc]] (when (= :model/DataApp (first k)) (:resources doc))) theirs)))))))))))
 
+(deftest pull-reads-bundle-remote-adds-to-app-without-one-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-additional-premium-features #{:data-apps}
+        (mt/with-temp [:model/DataApp app {:slug "unbundled-app" :bundle_path "./dist/index.js"}]
+          (let [{v1 :version} (remote-sync.tu/push! url nil)]
+            (remote-sync.tu/commit! url "main" {"data_apps/unbundled-app/dist/index.js" "console.log(1);"})
+            (testing "pull loads bundle that remote adds to app that has none"
+              (is (=? {:status :success :outcome {:kind "pulled" :count 1}} (remote-sync.tu/pull! url v1)))
+              (is (= "console.log(1);" (bundle-text app))))))))))
+
 (deftest state-reads-last-file-of-duplicate-key-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -221,8 +232,8 @@
                               (sync/state (recording-repository! repo read) "main" v1))]
           (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
             (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
-          (testing "no YAML of app DB is parsed"
-            (is (every? #(and (delay? (:entity %)) (not (realized? (:entity %)))) (vals (:ours state))))))))))
+          (testing "no YAML of app DB is read"
+            (is (not-any? #(some % [:yaml :resources :entity]) (vals (:ours state))))))))))
 
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]

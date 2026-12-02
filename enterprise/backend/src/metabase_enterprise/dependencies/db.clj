@@ -1001,14 +1001,6 @@
 
 ;;; ------------------------------------------- Serialized entity job -------------------------------------------
 
-(def ^:private SerializedEntityUpdate
-  "What the serialized entity job exported for an entity: its YAML, the JSON of its resources or nil, and the git blob
-  id of its YAML."
-  [:map {:closed true}
-   [:yaml      :string]
-   [:resources [:maybe :string]]
-   [:blob_id   :string]])
-
 (mu/defn take-pending-serialized-entities! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` rows of `model` that remote sync syncs without a SerializedEntity, or whose SerializedEntity the
   job has not given up on and that counts a write or was exported by another version than `current-version`, those
@@ -1045,11 +1037,16 @@
   20)
 
 (mu/defn store-serialized-entities!
-  "Store what the job exported, `id->update`, a map from the id of a row of `model` to its [[SerializedEntityUpdate]],
-  as exported by `current-version`, clearing the `stale` count `id->stale` gives each unless a write raised it, with one
-  update for each distinct count and [[store-partition-size]] of ids."
+  "Store what the job exported, `id->update`, a map from the id of a row of `model` to the YAML, the JSON of the
+  resources and of their blob ids, and the blob id of the YAML it stores, as exported by `current-version`, clearing the
+  `stale` count `id->stale` gives each unless a write raised it, with one update for each distinct count and
+  [[store-partition-size]] of ids."
   [model           :- :keyword
-   id->update      :- [:map-of ms/PositiveInt SerializedEntityUpdate]
+   id->update      :- [:map-of ms/PositiveInt [:map {:closed true}
+                                               [:yaml         :string]
+                                               [:resources    [:maybe :string]]
+                                               [:resource_blob_ids [:maybe :string]]
+                                               [:blob_id      :string]]]
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
    current-version :- :string]
   (doseq [[stale ids] (u/group-by #(id->stale (key %)) key conj [] id->update)
@@ -1057,8 +1054,9 @@
           :let        [column (fn [k] (into [:case] (mapcat (fn [id] [[:= :entity_id id] (get-in id->update [id k])])) batch))]]
     (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)] :stale stale
                 {:yaml       (column :yaml)
-                 :resources  (column :resources)
-                 :blob_id    (column :blob_id)
+                 :resources    (column :resources)
+                 :resource_blob_ids (column :resource_blob_ids)
+                 :blob_id      (column :blob_id)
                  :version    current-version
                  :stale      0
                  :fail_count 0})))
@@ -1104,35 +1102,56 @@
                    #(t2/delete! :model/SerializedEntity :entity_type (name model) :entity_id [:in %])
                    entity-ids))
 
-(mu/defn mark-serialized-entities-stale! :- :int
-  "Count one more write in the SerializedEntities of the rows `model->ids`, with fresh attempts, returning how many
-  it marked."
+(mu/defn mark-serialized-entities-stale!
+  "Count one more write in the SerializedEntities of the rows `model->ids`, with fresh attempts."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
-  (reduce + 0 (for [[model ids] model->ids
-                    batch       (partition-all mdb/update-partition-size ids)]
-                (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)]
-                            (assoc fresh-attempts :stale one-more-write)))))
+  (doseq [[model ids] model->ids
+          batch       (partition-all mdb/update-partition-size ids)]
+    (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)]
+                (assoc fresh-attempts :stale one-more-write))))
 
-(mu/defn mark-all-serialized-entities-stale! :- :int
-  "Count one more write in every SerializedEntity, with fresh attempts, returning how many it marked."
+(mu/defn mark-all-serialized-entities-stale!
+  "Count one more write in every SerializedEntity, with fresh attempts."
   []
-  (t2/update! :model/SerializedEntity :id [:> 0] (assoc fresh-attempts :stale one-more-write)))
+  (t2/update! :model/SerializedEntity :id [:> 0] (assoc fresh-attempts :stale one-more-write))
+  nil)
 
-(mu/defn fresh-serialized-entities :- [:sequential [:map
-                                                    [:entity_id ms/PositiveInt]
-                                                    [:yaml      :string]
-                                                    [:resources [:maybe :string]]
-                                                    [:blob_id   :string]]]
-  "The SerializedEntities of the rows of `model` that remote sync syncs, exported by `current-version` and counting no
-  write since."
+(mu/defn synced-serialized-entities :- [:sequential :map]
+  "Each row of `model` that remote sync syncs, in primary key order, with its primary key and `columns`, and the
+  `:serialized_blob_id` and `:serialized_resource_blob_ids` of its SerializedEntity when that was exported by
+  `current-version` and counts no write since, nil otherwise."
   [model           :- :keyword
+   columns         :- [:sequential :keyword]
    current-version :- :string]
-  (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
-    (t2/query {:select [:se.entity_id :se.yaml :se.resources :se.blob_id]
-               :from   [[(t2/table-name :model/SerializedEntity) :se]]
-               :join   [[(t2/table-name model) :entity] [:= pk :se.entity_id]]
-               :where  [:and
-                        [:= :se.entity_type (name model)]
-                        [:= :se.stale 0]
-                        [:= :se.version current-version]
-                        (remote-sync/synced-filter-clause model :entity nil)]})))
+  (let [pk (first (t2/primary-keys model))]
+    (t2/select (-> [model]
+                   (into (map #(u/qualified-key :entity %)) (distinct (cons pk columns)))
+                   (conj [:se.blob_id :serialized_blob_id] [:se.resource_blob_ids :serialized_resource_blob_ids]))
+               {:from      [[(t2/table-name model) :entity]]
+                :left-join [[(t2/table-name :model/SerializedEntity) :se] [:and
+                                                                           [:= :se.entity_type (name model)]
+                                                                           [:= :se.entity_id (u/qualified-key :entity pk)]
+                                                                           [:= :se.stale 0]
+                                                                           [:= :se.version current-version]]]
+                :where     (remote-sync/synced-filter-clause model :entity nil)
+                :order-by  [[(u/qualified-key :entity pk) :asc]]})))
+
+(mu/defn serialized-entity-contents :- [:sequential [:map {:closed true}
+                                                     [:entity_id    ms/PositiveInt]
+                                                     [:yaml         [:maybe :string]]
+                                                     [:resources    [:maybe :string]]
+                                                     [:resource_blob_ids [:maybe :string]]
+                                                     [:blob_id      [:maybe :string]]]]
+  "The YAML and resources of the SerializedEntities of the rows of `model` with `ids`, with the blob ids they have."
+  [model :- :keyword
+   ids   :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/query {:select [:entity_id :yaml :resources :resource_blob_ids :blob_id]
+                                  :from   [(t2/table-name :model/SerializedEntity)]
+                                  :where  [:and [:= :entity_type (name model)] [:in :entity_id %]]})
+                      ids))
+
+(mu/defn delete-unexported-serialized-entities!
+  "Delete the SerializedEntities of the rows of the models that are not among `models`."
+  [models :- [:sequential :keyword]]
+  (t2/delete! :model/SerializedEntity :entity_type [:not-in (mapv name models)])
+  nil)

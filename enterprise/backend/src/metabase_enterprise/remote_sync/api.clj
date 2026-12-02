@@ -60,18 +60,28 @@
   [task]
   (api/check-400 task (tru "A sync is already running. Try again when it finishes.")))
 
-(defn- local-changes
-  "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
-  of the last sync."
-  []
+(defn- compare-local-documents
+  "Calls `f` with the repository, the documents of the tree of the last sync, none when the repository lacks its
+  version, and the documents of the synced content of the app DB, returning what it returns."
+  [f]
   (with-open [repo (remote-sync.settings/repository)]
     (let [base-version (tasks/base-version)
           known?       #(protocol/has-version? repo base-version)]
       (when (and base-version (not (known?)))
         (protocol/fetch! repo))
       (let [ours (content/local-documents)]
-        (sync/local-changes (content/tree-documents repo (when (and base-version (known?)) base-version) ours)
-                            ours)))))
+        (f repo (content/tree-documents repo (when (and base-version (known?)) base-version) ours) ours)))))
+
+(defn- dirty?
+  "Whether the synced content of the app DB changed since the last sync."
+  []
+  (boolean (seq (compare-local-documents (fn [_repo base ours] (sync/local-change-keys base ours))))))
+
+(defn- local-changes
+  "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
+  of the last sync."
+  []
+  (compare-local-documents sync/local-changes))
 
 (defn- removed-rows
   "The rows of the app DB the deleted changes among `changes` still find, which remote sync no longer syncs, by the
@@ -155,7 +165,7 @@
         user   api/*current-user-id*]
     (some-> expected_branch check-branch)
     (when-not (or force merge)
-      (when (seq (local-changes))
+      (when (dirty?)
         (throw (ex-info (tru "You have changes that aren''t pushed yet. Pull again to keep or discard them.")
                         {:status-code   400
                          :conflicts     true
@@ -171,7 +181,7 @@
   "Whether the synced content of this instance changed since the last sync."
   []
   (api/check-superuser)
-  {:is_dirty (boolean (and (remote-sync.settings/remote-sync-enabled) (seq (local-changes))))})
+  {:is_dirty (and (remote-sync.settings/remote-sync-enabled) (dirty?))})
 
 (api.macros/defendpoint :get "/dirty" :- ::remote-sync.schema/dirty-response
   "The synced content of this instance that changed since the last sync."
@@ -228,16 +238,16 @@
   (api/check-superuser)
   (check-configured)
   (check-branch branch)
-  (let [{:keys [base ours theirs remote-changed? history-rewritten?]}
-        (with-open [repo (remote-sync.settings/repository)]
-          (sync/state repo branch (tasks/base-version)))
-        {:keys [conflicts summary casualties]} (remote-sync.merge/merge-documents base ours theirs)]
-    {:has_changes           remote-changed?
-     :clean                 (empty? conflicts)
-     :conflicts             conflicts
-     :summary               summary
-     :force_push_casualties casualties
-     :reason                (when history-rewritten? "history-rewritten")}))
+  (with-open [repo (remote-sync.settings/repository)]
+    (let [{:keys [base ours theirs remote-changed? history-rewritten?]} (sync/state repo branch (tasks/base-version))
+          {:keys [conflicts summary casualties]} (remote-sync.merge/merge-documents base ours theirs)]
+      {:has_changes           remote-changed?
+       :clean                 (empty? conflicts)
+       :conflicts             (sync/labels repo conflicts ours theirs)
+       :summary               summary
+       :force_push_casualties {:deleted     (sync/labels repo (:deleted casualties) theirs base)
+                               :overwritten (sync/labels repo (:overwritten casualties) theirs base)}
+       :reason                (when history-rewritten? "history-rewritten")})))
 
 (defn- present-task
   "`task` as the client shows it."

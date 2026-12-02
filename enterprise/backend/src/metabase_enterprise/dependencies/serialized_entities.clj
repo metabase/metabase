@@ -2,15 +2,12 @@
   "The YAML of the rows remote sync syncs, as the serialized entity job last exported it, and the drain that makes it
   current."
   (:require
-   [metabase-enterprise.dependencies.db :as dependencies.db]
-   [metabase-enterprise.dependencies.models.serialized-entity :as models.serialized-entity]
+   [metabase-enterprise.dependencies.serialization :as deps.serialization]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase-enterprise.dependencies.task.serialization :as task.serialization]
    [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.cloud-migration.core :as cloud-migration]
-   [metabase.util.json :as json]
-   [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -23,16 +20,17 @@
                        task.serialization/run-batch-in-place!]))
   nil)
 
-(mu/defn serialized-entities :- [:map-of ms/PositiveInt [:map {:closed true}
-                                                         [:yaml      :string]
-                                                         [:resources [:map-of :string :string]]
-                                                         [:blob-id   :string]]]
-  "The YAML, the resources by path and the git blob id of the YAML of each row of `model` that remote sync syncs, by
-  primary key, for the rows whose SerializedEntity is current; call [[drain!]] first to have all of them."
-  [model :- :keyword]
-  (into {}
-        (map (fn [{:keys [entity_id yaml resources blob_id]}]
-               [entity_id {:yaml      yaml
-                           :resources (or (some-> resources json/decode) {})
-                           :blob-id   blob_id}]))
-        (dependencies.db/fresh-serialized-entities model models.serialized-entity/current-version)))
+(mu/defn serialized-entities :- [:sequential :map]
+  "Each row of `model` that remote sync syncs, in primary key order, with its primary key and `columns`, and the git
+  blob ids of the YAML and the resources by path of its entity, with the YAML and resources of those whose
+  SerializedEntity is not current, which it exports, and which [[drain!]] beforehand makes few."
+  [model   :- :keyword
+   columns :- [:sequential :keyword]]
+  (deps.serialization/synced-serialized-entities model columns))
+
+(mu/defn serialized-contents :- [:map-of :int :map]
+  "The YAML and resources of the entities of the rows of `model` that `id->blob-ids` maps from their id to the
+  `{:blob-id :resource-blob-ids}` [[serialized-entities]] gave them, throwing when one was exported again since."
+  [model        :- :keyword
+   id->blob-ids :- [:map-of :int :map]]
+  (deps.serialization/serialized-contents model id->blob-ids))
