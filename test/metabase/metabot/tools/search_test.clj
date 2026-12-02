@@ -432,7 +432,7 @@
                                        :entity-types ["question"]
                                        :limit        10})
                        (map :id)
-                       last)))))))))
+                       last))))))))
 
 (deftest fusion-tie-break-test
   (testing "entities that tie in the fusion keep the order they first appeared in, so the earlier query's comes first"
