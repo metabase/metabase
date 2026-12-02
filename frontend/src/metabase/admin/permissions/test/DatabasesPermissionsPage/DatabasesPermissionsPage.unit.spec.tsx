@@ -619,7 +619,8 @@ describe("DatabasesPermissionsPage", () => {
     });
 
     // Stands in for the backend: the PUT handler stores the groups it gets,
-    // and the GET handlers return what is stored.
+    // and the GET handlers return what is stored. Like the real endpoint, it
+    // rejects a save whose revision is not the stored one with a 409.
     const setupStoredPermissionsGraph = () => {
       setupDatabasesEndpoints([TEST_DATABASE]);
       setupGroupsEndpoint(GROUPS);
@@ -648,6 +649,12 @@ describe("DatabasesPermissionsPage", () => {
       fetchMock.put("path:/api/permissions/graph", (call) => {
         const body: PermissionsGraph = JSON.parse(String(call.options.body));
         putBodies.push(body);
+        if (body.revision !== graph.revision) {
+          return {
+            status: 409,
+            body: "Looks like someone else edited the permissions",
+          };
+        }
         graph = {
           groups: { ...graph.groups, ...body.groups },
           revision: graph.revision + 1,
@@ -725,6 +732,7 @@ describe("DatabasesPermissionsPage", () => {
       await saveChanges();
 
       await waitFor(() => expect(putBodies).toHaveLength(1));
+      expect(putBodies[0].revision).toBe(1);
       expect(Object.keys(putBodies[0].groups)).toEqual([String(ALL_USERS.id)]);
       expect(
         putBodies[0].groups[ALL_USERS.id][SAMPLE_DB_ID][DataPermission.DOWNLOAD]
@@ -757,6 +765,8 @@ describe("DatabasesPermissionsPage", () => {
       await saveChanges();
 
       await waitFor(() => expect(putBodies).toHaveLength(2));
+      // The second save sends the revision the first save's response returned.
+      expect(putBodies[1].revision).toBe(2);
       expect(Object.keys(putBodies[1].groups)).toEqual([String(ALL_USERS.id)]);
       expect(
         putBodies[1].groups[ALL_USERS.id][SAMPLE_DB_ID][DataPermission.DOWNLOAD]
