@@ -13,6 +13,7 @@ import type {
   UiParameter,
 } from "metabase-lib/v1/parameters/types";
 import { getParameterFieldInfo } from "metabase-lib/v1/parameters/utils/parameter-fields";
+import { getQueryType } from "metabase-lib/v1/parameters/utils/parameter-source";
 import { isFieldFilterParameter } from "metabase-lib/v1/parameters/utils/parameter-type";
 import {
   getParameterTargetField,
@@ -89,21 +90,26 @@ export function setParameterType(
 ): Parameter {
   const { default: _, ...rest } = parameter;
 
-  if (parameter.sectionId === sectionId) {
+  if (parameter.sectionId !== sectionId) {
+    const {
+      values_source_type,
+      values_source_config,
+      values_query_type,
+      ...restWithoutValuesSource
+    } = rest;
+
+    return { ...restWithoutValuesSource, type, sectionId };
+  }
+
+  if (parameter.type === type) {
     return { ...rest, type, sectionId };
   }
 
-  const {
-    values_source_type,
-    values_source_config,
-    values_query_type,
-    ...restWithoutValuesSource
-  } = rest;
-
   return {
-    ...restWithoutValuesSource,
+    ...rest,
     type,
     sectionId,
+    values_query_type: getQueryType(parameter),
   };
 }
 
