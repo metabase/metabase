@@ -188,4 +188,30 @@ describe("ArchiveCollectionModal", () => {
       screen.queryByText("Move this collection to trash?"),
     ).not.toBeInTheDocument();
   });
+
+  it("renders nothing for personal collection root (#15354)", async () => {
+    setupCollectionByIdEndpoint({
+      collections: [
+        createMockCollection({
+          id: 3,
+          name: "Personal",
+          personal_owner_id: 1,
+          is_personal: true,
+          can_write: true,
+        }),
+      ],
+    });
+
+    setup({ slug: "3-personal" });
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/collection/3"),
+      ).toHaveLength(1);
+    });
+
+    expect(
+      screen.queryByText("Move this collection to trash?"),
+    ).not.toBeInTheDocument();
+  });
 });
