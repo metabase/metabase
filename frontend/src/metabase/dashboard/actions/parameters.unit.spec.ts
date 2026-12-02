@@ -12,6 +12,7 @@ import type { State } from "metabase/redux/store";
 import { performUndo } from "metabase/redux/undo";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import { getQueryType } from "metabase-lib/v1/parameters/utils/parameter-source";
 import type {
   Parameter,
   ParameterId,
@@ -200,6 +201,16 @@ describe("setParameterType", () => {
     expect(
       getParameters(store.getState()).find(({ id }) => id === "2"),
     ).toMatchObject({ type: "string/contains", values_query_type: "list" });
+  });
+
+  it("should keep default dropdown list when only operator changes (metabase#84852)", async () => {
+    const store = setup(state);
+    await store.dispatch(setParameterType("1", "string/contains", "string"));
+    const [parameter] = getParameters(store.getState()).filter(
+      ({ id }) => id === "1",
+    );
+    expect(parameter).toMatchObject({ type: "string/contains" });
+    expect(getQueryType(parameter)).toBe("list");
   });
 
   it("should reset values source settings when section changes", async () => {
