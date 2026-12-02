@@ -16,6 +16,7 @@ import type {
   RawSeries,
   SeriesCard,
   SeriesOrderSetting,
+  SingleSeries,
   VisualizationDisplay,
 } from "metabase-types/api";
 
@@ -55,20 +56,27 @@ export function getDefaultMetricFilter(display: string) {
   return display === "scatter" ? isNumeric : isMetric;
 }
 
+function areMetricsValid({ card, data }: SingleSeries) {
+  const metrics = card.visualization_settings["graph.metrics"];
+  return (
+    columnsAreValid(metrics, data, getDefaultMetricFilter(card.display)) &&
+    (metrics ?? []).length <= getMaxMetricsSupported(card.display)
+  );
+}
+
+export function getAreMetricsValid(rawSeries: RawSeries) {
+  return rawSeries.some(areMetricsValid);
+}
+
 export function getAreDimensionsAndMetricsValid(rawSeries: RawSeries) {
-  return rawSeries.some(({ card, data }) => {
-    const dimensions = card.visualization_settings["graph.dimensions"];
-    const metrics = card.visualization_settings["graph.metrics"];
-
-    const dimensionsFilter = getDefaultDimensionFilter(card.display);
-    const metricsFilter = getDefaultMetricFilter(card.display);
-
-    return (
-      columnsAreValid(dimensions, data, dimensionsFilter) &&
-      columnsAreValid(metrics, data, metricsFilter) &&
-      (metrics ?? []).length <= getMaxMetricsSupported(card.display)
-    );
-  });
+  return rawSeries.some(
+    (singleSeries) =>
+      columnsAreValid(
+        singleSeries.card.visualization_settings["graph.dimensions"],
+        singleSeries.data,
+        getDefaultDimensionFilter(singleSeries.card.display),
+      ) && areMetricsValid(singleSeries),
+  );
 }
 
 export function getDefaultDimensions(

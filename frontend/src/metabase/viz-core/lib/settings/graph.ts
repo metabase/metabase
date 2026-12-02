@@ -19,6 +19,7 @@ import type { YAxisSeriesNames } from "../../echarts/cartesian/model/types";
 import {
   STACKABLE_SERIES_DISPLAY_TYPES,
   getAreDimensionsAndMetricsValid,
+  getAreMetricsValid,
   getAvailableAdditionalColumns,
   getAvailableXAxisScales,
   getComputedAdditionalColumnsValue,
@@ -229,7 +230,12 @@ const graphDataSettings: VisualizationSettingsDefinitions = {
         const defaultMetrics = getDefaultMetrics(series, vizSettings);
         return defaultMetrics.length === 0;
       }
-      return getAreDimensionsAndMetricsValid(series);
+      const dimensions = vizSettings["graph.dimensions"] ?? [];
+      return (
+        getAreDimensionsAndMetricsValid(series) ||
+        (getAreMetricsValid(series) &&
+          _.intersection(metrics, dimensions).length === 0)
+      );
     },
     getDefault: (series, vizSettings) => getDefaultMetrics(series, vizSettings),
     persistDefault: true,
@@ -261,7 +267,7 @@ const graphDataSettings: VisualizationSettingsDefinitions = {
         series: extra?.transformedSeries,
       };
     },
-    readDependencies: ["series_settings.colors"],
+    readDependencies: ["series_settings.colors", "graph.dimensions"],
     writeDependencies: ["graph.dimensions"],
     dashboard: false,
     useRawSeries: true,

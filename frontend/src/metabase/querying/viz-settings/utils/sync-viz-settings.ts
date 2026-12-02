@@ -23,7 +23,6 @@ export type ColumnInfo = {
   key: string;
   name: string;
   isAggregation?: boolean;
-  isBreakout?: boolean;
 };
 
 export function syncVizSettingsWithQuery(
@@ -81,7 +80,6 @@ export function syncVizSettings(
     options,
   );
   nextSettings = syncColumnSettings(nextSettings, newColumns, oldColumns);
-  nextSettings = syncGraphDimensions(nextSettings, newColumns, oldColumns);
   nextSettings = syncGraphMetrics(nextSettings, newColumns, oldColumns);
   nextSettings = syncPivotColumnSplit(nextSettings, newColumns, oldColumns);
   nextSettings = syncPivotCollapsedRows(nextSettings, newColumns, oldColumns);
@@ -101,7 +99,6 @@ function getReturnedColumns(query: Lib.Query): ColumnInfo[] {
       key: Lib.columnKey(column),
       name: columnInfo.name,
       isAggregation: columnInfo.isAggregation,
-      isBreakout: columnInfo.isBreakout,
     };
   });
 }
@@ -252,38 +249,6 @@ function syncColumnSettings(
   return {
     ...settings,
     column_settings: Object.fromEntries(columnEntries),
-  };
-}
-
-function syncGraphDimensions(
-  settings: VisualizationSettings,
-  newColumns: ColumnInfo[],
-  oldColumns: ColumnInfo[],
-): VisualizationSettings {
-  const graphDimensions = settings["graph.dimensions"];
-  if (!graphDimensions) {
-    return settings;
-  }
-
-  const keptDimensions = syncColumnNames({
-    settings: graphDimensions,
-    newColumns,
-    oldColumns,
-  });
-  const syncedDimensions =
-    keptDimensions.length < graphDimensions.length
-      ? syncColumnNames({
-          settings: graphDimensions,
-          newColumns,
-          oldColumns,
-          shouldCreateSetting: (column) => column.isBreakout,
-        })
-      : keptDimensions;
-
-  return {
-    ...settings,
-    "graph.dimensions":
-      syncedDimensions.length < graphDimensions.length ? [] : syncedDimensions,
   };
 }
 
