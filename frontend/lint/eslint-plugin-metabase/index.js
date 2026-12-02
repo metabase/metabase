@@ -12,7 +12,6 @@ module.exports = {
     "jtag-missing-key": require("./rules/jtag-missing-key"),
     "no-base-api-access": require("./rules/no-base-api-access"),
     "no-color-literals": require("./rules/no-color-literals"),
-    "no-fixed-legacy-icon": require("./rules/no-fixed-legacy-icon"),
     "no-direct-helper-import": require("./rules/no-direct-helper-import"),
     "no-external-references-for-sdk-package-code": require("./rules/no-external-references-for-sdk-package-code"),
     "no-literal-metabase-strings": require("./rules/no-literal-metabase-strings"),

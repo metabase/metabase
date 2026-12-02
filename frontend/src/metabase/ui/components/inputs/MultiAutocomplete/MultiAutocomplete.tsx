@@ -19,7 +19,7 @@ import type { ReactNode } from "react";
 import { useMemo } from "react";
 import { t } from "ttag";
 
-import { InfoIcon } from "metabase/ui/icons/info";
+import { Icon } from "../../icons";
 
 import S from "./MultiAutocomplete.module.css";
 import { useMultiAutocomplete } from "./use-multi-autocomplete";
@@ -158,7 +158,7 @@ export function MultiAutocomplete({
         </Text>
       }
     >
-      <InfoIcon c="text-secondary" />
+      <Icon c="text-secondary" name="info" />
     </Tooltip>
   );
 

@@ -12,10 +12,15 @@ import cx from "classnames";
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { Group, PreventEagerPortal, Stack, UnstyledButton } from "metabase/ui";
+import {
+  Group,
+  Icon,
+  PreventEagerPortal,
+  Stack,
+  UnstyledButton,
+} from "metabase/ui";
 import { useGatedCloseProps } from "metabase/ui/components/overlays/overlay-stack";
 import { useBlockShortcuts } from "metabase/ui/hooks/use-block-shortcuts";
-import { ChevronLeftIcon } from "metabase/ui/icons/chevronleft";
 
 import { InModalProvider } from "./InModalContext";
 import S from "./Modal.module.css";
@@ -287,7 +292,7 @@ function ModalBackButton({ onClick }: { onClick: () => void }) {
       aria-label={t`Back`}
       onClick={onClick}
     >
-      <ChevronLeftIcon />
+      <Icon name="chevronleft" />
     </UnstyledButton>
   );
 }

@@ -7,7 +7,7 @@ import {
   useCallback,
 } from "react";
 
-import { CloseIcon } from "metabase/ui/icons/close";
+import { Icon } from "../../icons";
 
 import S from "./Tab.module.css";
 
@@ -74,7 +74,7 @@ export const TabsTab = forwardRef<HTMLButtonElement, TabsTabProps>(
                 aria-hidden
                 onClick={handleCloseClick}
               >
-                <CloseIcon size={CLOSE_ICON_SIZE} />
+                <Icon name="close" size={CLOSE_ICON_SIZE} />
               </span>
             </>
           ) : (
