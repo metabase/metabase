@@ -62,21 +62,21 @@
                             (/ (double (- (System/nanoTime) start)) 1e6))))))
 
 (defn tag-worktree
-  "`messages` tagged with the worktree scope this thread works in, unless it is the default worktree's, so that
-  [[deliver!]] runs their listener in it."
+  "`messages` tagged with the id of the remote sync worktree other than the default one this thread works in, a value
+  that survives the JSON of the payload, so that [[deliver!]] runs their listener in it."
   [messages]
-  (let [scope (mdb/worktree-scope)]
-    (if (= mdb/default-worktree-scope scope)
-      messages
-      (mapv (fn [message] {::scope scope ::message message}) messages))))
+  (if (mdb/non-default-worktree?)
+    (let [worktree-id (mdb/worktree-id)]
+      (mapv (fn [message] {::worktree-id worktree-id ::message message}) messages))
+    messages))
 
 (defn- run-listener-in-worktrees!
-  "Invokes `listener` once with the `messages` of each worktree scope they were published in, in that scope, for every
-  scope even when one throws. Returns nil on success, or the first `Throwable` a listener threw."
+  "Invokes `listener` once with the `messages` of each worktree they were published in, in that worktree, for every
+  worktree even when one throws. Returns nil on success, or the first `Throwable` a listener threw."
   [channel listener messages]
-  (->> (group-by #(get % ::scope mdb/default-worktree-scope) messages)
-       (mapv (fn [[scope tagged]]
-               (mdb/with-worktree-scope scope
+  (->> (group-by #(get % ::worktree-id mdb/default-worktree-id) messages)
+       (mapv (fn [[worktree-id tagged]]
+               (mdb/with-worktree-scope worktree-id
                  (run-listener! channel listener (mapv #(get % ::message %) tagged)))))
        (some identity)))
 

@@ -82,7 +82,8 @@
 
 (task/defjob CreatorSentimentEmail
   "Sends out a monthly survey to a portion of the creators."
-  {:saved-class "metabase.product_feedback.task.creator_sentiment_emails.CreatorSentimentEmail"}
+  {:saved-class "metabase.product_feedback.task.creator_sentiment_emails.CreatorSentimentEmail"
+   :worktree-scope :main}
   [_]
   (let [current-week (.get (t/local-date) (.weekOfWeekBasedYear (WeekFields/of (Locale/getDefault))))]
     (send-creator-sentiment-emails! current-week)))

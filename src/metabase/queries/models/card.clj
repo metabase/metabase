@@ -2,7 +2,6 @@
   "Underlying DB model for what is now most commonly referred to as a 'Question' in most user-facing situations. Card
   is a historical name, but is the same thing; both terms are used interchangeably in the backend codebase."
   (:require
-   [better-cond.core :as b]
    [clojure.set :as set]
    [medley.core :as m]
    [metabase.actions.models :as actions.models]
@@ -66,7 +65,7 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.staleness.core :as staleness]
-   [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.core :as sync]
    [metabase.util :as u]
    [metabase.util.embed :refer [maybe-populate-initially-published-at]]
    [metabase.util.i18n :refer [tru]]
@@ -735,18 +734,17 @@
 (mu/defn- upgrade-card-schema-to-latest :- ::queries.schema/card
   "Run the schema upgrades over a Card row and normalize it."
   [card :- ::queries.schema/card]
-  (->> (b/cond
+  (->> (cond
          ;; Nothing an upgrade could rewrite was SELECTed, so there is nothing to do and nothing to demand.
          ;; `after-select` checks this too, to keep odd `report_card` queries out of here entirely.
          (not (schema-governed-select? card))
          card
 
          ;; Fetching some of the "hot" parts of a card but not all of them - error!
-         :let [missing (remove #(contains? card %) card-schema/schema-upgrade-triggers)]
-         (seq missing)
+         (not-every? #(contains? card %) card-schema/schema-upgrade-triggers)
          (throw (ex-info "Cannot SELECT a Card with card_schema columns without all columns needed for an upgrade"
                          {:card-id (:id card)
-                          :missing missing}))
+                          :missing (remove #(contains? card %) card-schema/schema-upgrade-triggers)}))
 
          (update-baseline-select?)
          card
@@ -1843,7 +1841,7 @@
   [field-ids]
   (when (seq field-ids)
     (log/info "Card references Fields in params:" field-ids)
-    (sync.field-values/update-field-values-for-on-demand-dbs! field-ids)))
+    (sync/update-field-values-for-on-demand-dbs! field-ids)))
 
 (defn- card-sourced-parameter-objects
   "`[id parameters]` of each of `cards` whose parameters take their values from a Card."
@@ -2605,9 +2603,20 @@
        (save-pending-metadata! futures)
        nil))))
 
+(defn- reset-values-sources-of-deleted-cards!
+  "Resets the parameters of the Dashboards and the other Cards that take their values from the Cards with `card-ids`."
+  [card-ids]
+  (let [deleted? (set card-ids)]
+    (reset-values-sources! (into []
+                                 (remove #(and (= :card (:parameterized_object_type %))
+                                               (deleted? (:parameterized_object_id %))))
+                                 (queries.db/parameter-cards-for-cards card-ids))
+                           (fn [param-cards _parameters] (set (map :parameter_id param-cards))))))
+
 (defn- delete-card-dependents!
   "Deletes the rows that depend on the Cards with `card-ids`, one batch of a call."
   [card-ids]
+  (reset-values-sources-of-deleted-cards! card-ids)
   (delete-card-tests-for-cards! card-ids)
   (actions.models/delete-actions! (actions.models/action-ids-of-models card-ids))
   (parameter-card/delete-parameter-cards-for-objects! "card" card-ids card-ids)

@@ -7,6 +7,7 @@
    [metabase.llm.provider :as llm.provider]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.streaming :as streaming]
+   [metabase.metabot.call-records :as call-records]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot-conversation :as metabot-conversation]
    [metabase.metabot.models.metabot-message :as metabot-message]
@@ -14,8 +15,9 @@
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.settings :as metabot.settings]
+   [metabase.metabot.skills :as skills]
    [metabase.metabot.tools :as metabot.tools]
-   [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.used-tables :as used-tables]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -47,7 +49,7 @@
   (when (map? structured)
     (not-empty (select-keys structured persisted-structured-output-keys))))
 
-(defn- tool-result->storable-output
+(defn tool-result->storable-output
   "The stored `:output` value for a v2 tool part. A map result is trimmed to
   `:output` (the LLM-facing text adapters read on history replay) plus the
   `persisted-structured-output-keys` subset of structured output, canonicalized
@@ -64,12 +66,42 @@
         structured (assoc :structured_output structured)))
     result))
 
+(def ^:private error-classes
+  "`metabase.metabot.tools.error/error-classes`, as a set."
+  (set tools.error/error-classes))
+
+(defn- storable-error
+  "The `:errorClass` and `:errorCode` strings that a stored `output-error` part keeps for the tool `error`.
+
+  Returns nil when the error has no known class or no keyword code. A qualified code keeps its namespace. For example,
+  `{:class :unrecoverable :code :internal}` gives `{:errorClass \"unrecoverable\" :errorCode \"internal\"}`."
+  [{:keys [class code]}]
+  (when (and (contains? error-classes class) (keyword? code))
+    {:errorClass (name class) :errorCode (u/qualified-name code)}))
+
+(defn- replayed-error
+  "The `:error` that history replays for the stored `output-error` `part`: the reverse of [[storable-error]]. Nil when
+  the part has no known class or no non-blank code, so the agent replays its fixed failure."
+  [{:keys [errorClass errorCode]}]
+  (let [error-class (when (string? errorClass) (keyword errorClass))]
+    (when (and (contains? error-classes error-class)
+               (string? errorCode)
+               (not (str/blank? errorCode)))
+      {:class error-class :code (keyword errorCode)})))
+
+(defn tool-result->error-text
+  "The stored `:errorText` of a v2 tool part, for the `result` of a failed tool call: the text that the model read
+  for the failure, which a replay sends again (see [[self.core/tool-result-text]])."
+  [result]
+  (self.core/tool-result-text result))
+
 (defn- internal-parts->storable
   "Convert internal agent-loop parts to v2 at-rest parts
   (`:metabase.metabot.schema.v2/message-data`). `:tool-input`/`:tool-output`
   pairs merge into a single `tool-<name>` part whose `:state` reflects the
   status; the stored `:output` is the trimmed result map
-  (see [[tool-result->storable-output]])."
+  (see [[tool-result->storable-output]]). A failed call becomes an `output-error` part. That part keeps the text,
+  the class and the code of the failure (see [[storable-error]]), but not its message for the user."
   [parts]
   (let [outputs (into {}
                       (comp (filter #(= :tool-output (:type %)))
@@ -106,13 +138,11 @@
                              ;; every replay. One field, two audiences; the model wins, because the
                              ;; live SSE channel has its own and the whole point of the text is that
                              ;; the agent can act on it. It is the text that the adapters send (see
-                             ;; `self.core/tool-result-text`). A failure that no tool declared is the
-                             ;; exception. It is stored as the neutral sentence of
-                             ;; `tools.runtime/replay-text`. Its live text tells the model what to do,
-                             ;; but that turn will have ended.
-                             (assoc :errorText (tools.runtime/replay-text
-                                                (assoc (:result output)
-                                                       :output (self.core/tool-result-text (:result output)))))))
+                             ;; `self.core/tool-result-text`).
+                             (assoc :errorText (tool-result->error-text (:result output)))
+
+                             (some? error)
+                             (merge (storable-error error))))
                          :data {:type (str "data-" (or (:data-type part) "data"))
                                 :data (:data part)}
                          (do (log/warn "Dropping internal part with no v2 storage representation"
@@ -401,7 +431,9 @@
   is captured into the `error` column via the `:error` kwarg; why the turn
   stopped early, if it did, is derived from those same parts into the
   `finish_reason` column, and whether a `length` stop filled the context window
-  into `context_window_full`.
+  into `context_window_full`. `finished_at` gets the time of this call, which is when the agent
+  loop ended, and the turn's LLM call and tool call records that are still open are set to
+  `aborted` (see [[metabase.metabot.call-records]]).
 
   Keyword args:
   - `:profile-id` — same value passed to [[start-turn!]]; tags the
@@ -422,26 +454,34 @@
      It is stored as the row's first part, so that [[history]] replays the message
      with the same bytes and the provider can read it from its prompt cache.
   - `:full-context?` — whether `:context-block` holds all of the context, not only what
-     the user is viewing (see [[replays-full-context?]])."
+     the user is viewing (see [[replays-full-context?]]).
+  - `:preload-parts` — the internal parts of the SQL dialect preload the agent sent after
+     the user's message. They are stored before the first `step-start`, after the
+     `<context>` part, so that [[history]] replays them at the same position (see
+     [[replayed-skill-preloads]])."
   [assistant-msg-id parts
    & {:keys [profile-id finished? error slack-msg-id channel-id turn-state context-window-tokens context-block
-             full-context?]
+             full-context? preload-parts]
       :or   {finished? true}}]
   (let [turn-state     (not-empty turn-state)
         usage          (extract-usage parts)
         context-tokens (extract-context-tokens parts)
         finish-reason  (self.core/parts->incomplete-finish-reason parts)
+        finished-at    (OffsetDateTime/now)
         ;; used-table extraction needs the raw internal parts before conversion trims
         ;; tool outputs, so it can see keys the stored format discards, e.g. `:transform`
         kept-parts     (->> parts
                             (remove #(#{:start :usage :finish :error} (:type %)))
                             (filter streaming/persistable-data-part?))
-        content        (cond->> (parts->storable-content parts)
+        content        (cond->> (parts->storable-content (concat preload-parts parts))
                          context-block (into [{:type context-part-type
                                                :data {:block context-block :full (boolean full-context?)}}]))]
     (analytics/observe! :metabase-metabot/message-persist-bytes
                         {:profile-id (or profile-id "unknown")}
                         (u/string-byte-count (json/encode content)))
+    ;; Before the message UPDATE, so a reader that sees `finished_at` set on the message sees no open record that this
+    ;; turn will still close here. A tool that is still running writes its own end later, over `aborted`.
+    (call-records/abort-open-calls! assistant-msg-id finished-at)
     (metabot-message/update-metabot-messages! [(cond-> {:id             assistant-msg-id
                                                         :data           content
                                                         :data_version   schema.v2/current-data-version
@@ -451,6 +491,7 @@
                                                                              (reduce + 0))
                                                         :context_tokens context-tokens
                                                         :finished       (boolean finished?)
+                                                        :finished_at    finished-at
                                                         ;; Recorded whatever else the turn did: a turn the client
                                                         ;; abandoned, or one that also errored, was still truncated
                                                         ;; or filtered, and support and EE analytics read that back.
@@ -498,14 +539,16 @@
   stays replayable rather than being silently dropped. Pass
   `:on-unresolved :skip` to drop it instead (Slack replays only completed tool
   calls and gets assistant text from its own thread copy).
-  The result of a failed (`output-error`) call has `:is_error true`. A blank `errorText` replays as
+  The result of a failed (`output-error`) call has `:is_error true`, and `:error` with the stored class and code of
+  the failure (see [[replayed-error]]). A blank `errorText` replays as
   [[metabase.metabot.self.core/failed-tool-result-text]], which is the text that the adapters send for it.
 
   The result text is the text that the adapters sent in the turn that stored the part (see
   [[metabase.metabot.self.core/tool-result-text]]), so the next turn's request starts with the same bytes. There are
   three exceptions:
   - While query execution is off, a stored query result is replaced with a note that it is hidden.
-  - A failure that no tool declared replays as the neutral sentence of [[metabase.metabot.tools.runtime/replay-text]].
+  - A row stored while persistence kept only the first sentence of an undeclared failure's text, not the text that was
+    sent, replays that stored sentence.
   - A successful result whose `:output` (or the result itself, when it is not a map) is not a string replays as the
     text of its JSON round trip, because the part is stored as JSON. For example, `:ok` is sent as `\":ok\"` and
     replayed as `\"ok\"`."
@@ -513,6 +556,7 @@
   ([part {:keys [on-unresolved]}]
    (when (schema.v2/tool-part? part)
      (let [{:keys [state input output errorText toolCallId]} part
+           error   (when (= "output-error" state) (replayed-error part))
            content (case state
                      "output-available" (if (hidden-query-results? part)
                                           hidden-query-results
@@ -536,7 +580,11 @@
             ;; The Claude and Gemini adapters mark a failed result as they marked it in the turn that
             ;; failed, so the next turn's request starts with the bytes that this turn sent. The other
             ;; adapters send only the text, with no mark in either turn.
-            (= "output-error" state) (assoc :is_error true))])))))
+            (= "output-error" state) (assoc :is_error true)
+
+            ;; The class and the code of the failure (not its message for the user), for the eval trace and
+            ;; the debug log.
+            error (assoc :error error))])))))
 
 (defn- message-text
   [{:keys [data]}]
@@ -555,9 +603,9 @@
   "The parts of the assistant row `data`, split into steps (vectors of parts) at each `step-start` part.
 
   Each LLM call of the turn starts at a `step-start` part, so each step after the first holds the parts of one call.
-  The first step holds the parts before the first `step-start`, such as the `<context>` data part. It is empty when
-  there are no such parts. A row migrated from v1 has no `step-start` parts, so it does not record which parts each
-  call made: there, each part is a step of its own."
+  The first step holds the parts before the first `step-start`, such as the `<context>` data part and the SQL dialect
+  preload. It is empty when there are no such parts. A row migrated from v1 has no `step-start` parts, so it does not
+  record which parts each call made: there, each part is a step of its own."
   [data]
   (if (some #(= "step-start" (:type %)) data)
     (reduce (fn [steps part]
@@ -698,6 +746,26 @@
                    (some-> (replayable-turn turn-rows) :reply stored-context :full))
                  (rows->turns messages))))
 
+(defn- preload-part?
+  "Whether the stored `part` is a SQL dialect preload (see `metabase.metabot.skills/dialect-preload-parts`), and not a
+  `load_skill` call of the model."
+  [part]
+  (and (schema.v2/tool-part? part)
+       (str/starts-with? (str (:toolCallId part)) skills/preload-call-id-prefix)))
+
+(defn replayed-skill-preloads
+  "The ids, as strings, of the SQL dialect skills that the [[history]] of `messages` preloads.
+
+  It reads only the turns that [[history]] replays. A failed turn, a deleted answer and a row stored before the agent
+  stored its preload give none, so the next turn on that engine sends the preload."
+  [messages]
+  (into #{}
+        (comp (keep replayable-turn)
+              (mapcat (comp :data :reply))
+              (filter preload-part?)
+              (mapcat #(get-in % [:input :ids])))
+        (rows->turns messages)))
+
 (mu/defn history :- ::metabot.schema/messages
   "Reconstruct a conversation's LLM message history from its live
   `metabot_message` `messages` (in reader order, e.g. from [[live-messages]]):
@@ -730,13 +798,19 @@
 
 (defn- convert-content-block
   "Convert a single v2 part from `:data` into a frontend message part.
-   Returns nil for parts that should be skipped (unknown types).
+   Returns nil for parts that should be skipped: unknown types, and what only the model
+   read (the `<context>` block and the SQL dialect preload).
 
    `row-role` decides whether text parts render as user or agent parts — v2
    text parts carry no role of their own. The owning message carries the row's
    `external_id`; the per-block `:id` stays unique."
   [row-role part]
   (cond
+    ;; the SQL dialect preload is what the model read, not a call it made; it is a tool part, so this
+    ;; branch comes before the tool branch
+    (preload-part? part)
+    nil
+
     (schema.v2/text-part? part)
     {:id      (str (random-uuid))
      :role    (if (= :user row-role) "user" "agent")
@@ -917,10 +991,16 @@
    (mapv message->client-message
          (if include-errored? messages (drop-errored-pairs messages)))))
 
+(defn failed-assistant-row?
+  "Did the assistant `row`'s turn end with an error or an abort?"
+  [row]
+  (or (some? (:error row))
+      (false? (:finished row))))
+
 (defn messages->threaded-client-messages
   "Convert ordered live and deleted rows to client messages with parent pointers.
   With `:include-rewound-errors?`, a turn whose prompt was soft-deleted is also
-  kept when it errored (a rewound failed turn), as a dead branch the main thread
+  kept when it errored or was aborted (a rewound failed turn), as a dead branch the main thread
   does not descend from; by default such turns are dropped."
   ([messages] (messages->threaded-client-messages messages nil))
   ([messages {:keys [include-rewound-errors?]}]
@@ -928,9 +1008,9 @@
      (if-let [turn (first turns)]
        (let [prompt-row   (u/seek #(= :user (:role %)) turn)
              prompt-live? (and prompt-row (nil? (:deleted_at prompt-row)))
-             errored?     (and include-rewound-errors?
-                               (some #(and (= :assistant (:role %)) (some? (:error %))) turn))]
-         (if (and prompt-row (or prompt-live? errored?))
+             failed?      (and include-rewound-errors?
+                               (some #(and (= :assistant (:role %)) (failed-assistant-row? %)) turn))]
+         (if (and prompt-row (or prompt-live? failed?))
            (let [prompt-message (assoc (message->client-message prompt-row) :parent_message_id parent-id)
                  assistant-rows (filterv #(= :assistant (:role %)) turn)
                  attempts       (mapv #(assoc (message->client-message %)
@@ -1008,7 +1088,12 @@
   returns nil otherwise, creating nothing. Cloned rows share the conversation and
   message insert shapes used by [[start-turn!]] but with fresh `id`/`external_id`s,
   `user-id` attribution, DB-stamped `created_at`, and zeroed token usage. Returns
-  the new conversation id."
+  the new conversation id.
+
+  The LLM call and tool call records of the cloned messages are not copied (see
+  [[metabase.metabot.call-records]]): the fork made none of those calls. A count of tool
+  calls from `metabot_tool_call` is therefore lower for a fork than a count of the tool
+  parts in its message data."
   [conversation-id  :- :string
    fork-external-id :- :string
    user-id          :- pos-int?]

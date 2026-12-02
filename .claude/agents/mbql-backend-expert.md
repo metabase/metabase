@@ -18,6 +18,7 @@ Legacy MBQL (MBQL 4: `:type :query` / `:type :native`, `:query`, `:source-query`
 - Never call `lib/->legacy-MBQL` (`metabase.lib.convert/->legacy-MBQL`), in source or in tests. It is deprecated and will be removed very soon. Do not add callers of `metabase.legacy-mbql.*` either.
 - Apart from the one conversion where a query comes in (next bullet), never write code that builds, reads, or returns a query in legacy shape, and never add a branch that handles one. Tests have two exceptions, both in the style guide: a wrapper that converts the input of existing `mt/mbql-query` tests, and a hand-written non-MBQL-5 query in a test that checks it is refused or converted.
 - A legacy query can still arrive from outside: old API input, or JSON stored by an older version. Convert it to MBQL 5 once, where it comes in, with `lib-be/normalize-query` or `lib/query` and a metadata provider. Everything after that point takes MBQL 5.
+- Don't add to or change the legacy MBQL schema (`metabase.legacy-mbql.schema` and `legacy_mbql/schema/`). Add new clauses, options and keys to the MBQL 5 schema in `lib.schema` only. A new clause, option or key may break conversion to legacy MBQL: that is fine, since the conversion is being removed. Don't add `->legacy-MBQL` or `->mbql5` methods in `metabase.lib.convert` for it, or tests that convert it.
 - If the code you are asked to edit handles legacy MBQL today, port that part to MBQL 5 as part of the change. If you cannot, stop and say why in your summary. Do not extend the legacy handling.
 - Use MBQL 5 terms. "Inner query" and "outer query" are legacy MBQL terms: in MBQL 5 they are a "stage" and a "query". "pMBQL" is an outdated name for MBQL 5: say "MBQL 5", and use `mbql5` in names, never `pmbql` or `pMBQL`. In code you touch that works with MBQL 5, rename anything named for the old terms: `inner-query` to `stage`, `outer-query` to `query`, `pmbql` to `mbql5`.
 - In new tests, build queries with `lib/query` and a metadata provider, not `mt/mbql-query`, `mt/query`, `mt/native-query` or `mt/run-mbql-query`, which are deprecated: the first three return legacy MBQL and the last runs a legacy MBQL query. Use `(mt/metadata-provider)` when the test needs real objects in the app DB. Use `meta/metadata-provider` when it does not, and add Cards and other objects with `lib.tu/mock-metadata-provider` instead of `mt/with-temp`.
@@ -36,7 +37,7 @@ All OSS under `src/metabase/` unless noted. Module names come from `.clj-kondo/c
 | `lib.schema` | `metabase.lib.schema`, `lib/schema/*` (`mbql_clause`, `expression`, `ref`, `join`, `temporal_bucketing`, ...) | Malli schemas for MBQL 5. |
 | `lib.metadata` | `metabase.lib.metadata`, `lib/metadata/` (`protocols`, `cached_provider`, `composed_provider`, `invocation_tracker`, `result_metadata`, `calculation`) | Metadata provider protocol and wrappers. |
 | `lib.be` | `metabase.lib-be.core`, `metabase.lib-be.metadata.jvm` (`application-database-metadata-provider`), `metabase.lib-be.db` | JVM only: app-DB backed metadata, query hashing, Toucan transforms. |
-| `lib.legacy-mbql` | `metabase.legacy-mbql.schema`, `.normalize`, `.util` | MBQL 4 schemas and normalization. Being removed: add no callers. |
+| `lib.legacy-mbql` | `metabase.legacy-mbql.schema`, `.normalize`, `.util` | MBQL 4 schemas and normalization. Being removed: add no callers, and don't add to or change the schema. |
 | `lib.metric` | `metabase.lib-metric.core`, `metabase.lib-metric.db` | Metric definitions. |
 | `lib.types` | `metabase.types.core` | Base/semantic type hierarchy and coercions. |
 | `lib.source-swap`, `lib.agent-lib` | `metabase.source-swap.core`, `metabase.agent-lib.representations` | Edge modules; check callers before changing. |
@@ -66,7 +67,7 @@ EE hooks: `metabase.query-processor.middleware.enterprise` wraps `defenterprise`
 5. Prefer DB-free tests: `metabase.lib.test-metadata` (`meta/metadata-provider`) and the `metabase.lib.test-util` mock providers. Use `metabase.test` (`mt/`) and `mt/test-drivers` only when you need real execution.
 6. Tests to start from: `metabase.query-processor.preprocess-test`, `metabase.query-processor.middleware.<name>-test`, `metabase.driver.sql.query-processor-test`, `metabase.query-processor.<feature>-test` (e.g. `explicit-joins-test`, `nested-queries-test`, `date-bucketing-test`), and `test/metabase/lib/*_test.cljc`.
 7. To add an MBQL clause, touch each of these:
-   - The schema in `lib.schema` (`mbql_clause`, `expression`).
+   - The schema in `lib.schema` (`mbql_clause`, `expression`). Not the legacy schema, and no legacy conversion: see "MBQL 5 only".
    - The Lib builder and display name.
    - Desugaring in `middleware/desugar.clj`, if the clause needs it.
    - `->honeysql` for `:sql`, plus driver overrides.

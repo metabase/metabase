@@ -16,6 +16,10 @@ import type {
 import { PERMISSION_ERROR } from "./constants";
 import { setupTableEndpoints } from "./table";
 
+export function setupGetDatabaseEndpoint(db: Database) {
+  fetchMock.get(`path:/api/database/${db.id}`, db);
+}
+
 export function setupDatabaseEndpoints(db: Database) {
   fetchMock.get(`path:/api/database/${db.id}`, db);
   fetchMock.post(
@@ -188,8 +192,17 @@ export const setupSchemaEndpoints = (db: Database) => {
 export const setupListDatabaseSchemasEndpoint = (
   databaseId: DatabaseId,
   schemaNames: SchemaName[],
+  {
+    responseGate,
+  }: {
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
 ) => {
-  fetchMock.get(`path:/api/database/${databaseId}/schemas`, schemaNames);
+  fetchMock.get(`path:/api/database/${databaseId}/schemas`, async () => {
+    await responseGate;
+    return schemaNames;
+  });
 };
 
 export function setupDatabaseIdFieldsEndpoints({
@@ -239,4 +252,14 @@ export function setupDatabaseDismissSpinnerEndpoint(db: Database) {
   fetchMock.post(`path:/api/database/${db.id}/dismiss_spinner`, {
     status: 204,
   });
+}
+
+export function setupListSyncableDatabaseSchemasEndpoint(
+  databaseId: DatabaseId,
+  schemaNames: SchemaName[],
+) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/syncable_schemas`,
+    schemaNames,
+  );
 }

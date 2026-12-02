@@ -17,13 +17,16 @@
 ;; Set it to `true` to make the module's team a required reviewer for the module's src and test code in
 ;; `.github/CODEOWNERS`. Ownership goes to the team's `codeowner` handle in `.github/team.json`, which the team must
 ;; have. Run `./bin/mage update-codeowners` after changing it. Leave it out for modules whose team has not agreed to
-;; review them.
+;; review them, or set it to `false` where the next paragraph requires a choice. Setting it to `false` also leaves a
+;; module unowned inside an opted-in module's directories.
 ;;
 ;; It is not inherited, but it covers the module's directories. A nested module inside them that does not set it keeps
 ;; its own team if an opted-in module around it has that team, and is left unowned otherwise. A nested module with an
 ;; `:ns-prefix` outside its parent's directories needs its own, and so does an `enterprise/X` module: it is `X`'s child
-;; but lives under `enterprise/backend`, as `enterprise/search` does beside `search`. Plugin code under
-;; `modules/<plugin>/src` is not supported: give it an owner by hand.
+;; but lives under `enterprise/backend`, as `enterprise/search` does beside `search`. `./bin/mage update-codeowners`
+;; refuses to run while such a module of the same team as an opted-in ancestor sets neither value: set it to `true`, or
+;; to `false` to leave the module unowned. A `false` on such a module settles its descendants of the same team too.
+;; Plugin code under `modules/<plugin>/src` is not supported: give it an owner by hand.
 ;;
 ;;    search
 ;;    {:team       "Metabot"
@@ -361,7 +364,8 @@
    :uses #{util}}
 
   api.eid-translation
-  {:team "UX West"
+  {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.eid-translation"
    :api #{metabase.eid-translation.api
           metabase.eid-translation.core
@@ -968,6 +972,7 @@
 
   data-studio
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.data-studio.api}
    :uses #{api
            app-db
@@ -993,6 +998,7 @@
 
   dependencies
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.dependencies.core}
    :uses #{lib
            lib.schema
@@ -1119,6 +1125,7 @@
 
   embedding
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase.embedding.init
            metabase.embedding.jwt
            metabase.embedding.sdk-react-18
@@ -1142,6 +1149,7 @@
 
   embedding-hub
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase.embedding-hub.api}
    :uses #{api
            appearance
@@ -1165,6 +1173,7 @@
 
   embedding.rest
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.embedding-rest"
    :api  #{metabase.embedding-rest.api}
    :uses #{api
@@ -1521,6 +1530,7 @@
 
   lib.source-swap
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.source-swap"
    :api  #{metabase.source-swap.core
            metabase.source-swap.schema
@@ -1771,6 +1781,7 @@
               system
               task
               timeline
+              tracing
               transforms
               util
               util.config
@@ -1780,7 +1791,9 @@
                     :model/Metabot
                     :model/MetabotConversation
                     :model/MetabotFeedback
-                    :model/MetabotMessage}
+                    :model/MetabotLlmCall
+                    :model/MetabotMessage
+                    :model/MetabotToolCall}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -2257,7 +2270,8 @@
                     :model/User}}
 
   public-sharing
-  {:team "UX West"
+  {:team "Embedding"
+   :codeowners true
    :api  #{metabase.public-sharing.core
            metabase.public-sharing.init
            metabase.public-sharing.validation}
@@ -2275,7 +2289,8 @@
                     :model/Document}}
 
   public-sharing.rest
-  {:team "UX West"
+  {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.public-sharing-rest"
    :api  #{metabase.public-sharing-rest.api}
    :uses #{actions
@@ -2642,6 +2657,7 @@
 
   replacement
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.replacement.core metabase.replacement.spec metabase.replacement.walk}
    :uses #{lib lib.schema lib.source-swap parameters.schema util}}
 
@@ -2878,6 +2894,7 @@
 
   serialization
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.serialization.core metabase.serialization.protocol.mp metabase.serialization.resolve}
    :uses #{app-db
            lib
@@ -3145,7 +3162,6 @@
    :module-exports #{sync.analyze}
    :api  #{metabase.sync.api
            metabase.sync.core
-           metabase.sync.field-values
            metabase.sync.init
            metabase.sync.schedules
            metabase.sync.task.sync-databases-trigger
@@ -3634,6 +3650,7 @@
 
   users.tenants
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.tenants"
    :api #{metabase.tenants.core}
    :uses #{premium-features util}}
@@ -3660,6 +3677,7 @@
 
   util.graph
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.graph"
    :api #{metabase.graph.core}
    :uses #{util}}
@@ -4005,6 +4023,7 @@
            driver
            funnysql
            lib
+           lib.be
            lib.metadata
            lib.schema
            models
@@ -4078,6 +4097,8 @@
    :model-imports #{:model/CacheConfig
                     :model/Card
                     :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
                     :model/DatabaseRouter
                     :model/Query
                     :model/QueryCache
@@ -4273,6 +4294,7 @@
 
   enterprise/data-studio
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase-enterprise.data-studio.api}
    :uses #{api
            app-db
@@ -4416,6 +4438,7 @@
 
   enterprise/dependencies.replacement
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase-enterprise.replacement"
    :api #{metabase-enterprise.replacement.api metabase-enterprise.replacement.init}
    :uses #{analytics
@@ -4456,6 +4479,7 @@
 
   enterprise/embedding
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase-enterprise.embedding-hub"
    :api #{}
    :uses #{premium-features enterprise/sso}}
@@ -4530,6 +4554,7 @@
                      premium-features
                      settings
                      task
+                     tracing
                      util
                      enterprise/cloud.add-ons}
    :model-imports #{:model/AiUsageLog :model/PermissionsGroup :model/PermissionsGroupMembership}}
@@ -4564,7 +4589,9 @@
    :model-imports #{:model/AiUsageLog
                     :model/MetabotConversation
                     :model/MetabotFeedback
+                    :model/MetabotLlmCall
                     :model/MetabotMessage
+                    :model/MetabotToolCall
                     :model/PermissionsGroupMembership
                     :model/User}}
 
@@ -4755,6 +4782,7 @@
    :codeowners true
    :api  #{metabase-enterprise.remote-sync.api metabase-enterprise.remote-sync.init}
    :uses #{actions
+           analytics
            api
            app-db
            collections
@@ -4891,7 +4919,6 @@
            app-db
            channel
            core.initialization-status
-           database-routing
            driver
            events
            lib.schema
@@ -4907,10 +4934,7 @@
            util
            util.config}
    :model-exports #{:model/SecurityAdvisory}
-   :model-imports #{:model/ConnectionImpersonation
-                    :model/DataPermissions
-                    :model/Database
-                    :model/User}}
+   :model-imports #{:model/DataPermissions :model/Database :model/User}}
 
   enterprise/serialization
   {:team       "Data Apps"
@@ -5038,6 +5062,7 @@
 
   enterprise/tenants
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase-enterprise.tenants.api metabase-enterprise.tenants.init}
    :uses #{api
            app-db

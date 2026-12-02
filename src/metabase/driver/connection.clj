@@ -10,12 +10,14 @@
    Primary API: [[effective-details]], [[with-write-connection]], [[default-details]]."
   (:require
    [metabase.analytics-interface.core :as analytics]
+   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver.connection.workspaces :as driver.w]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -87,10 +89,17 @@
    not directly."
   :default)
 
+(defn- check-default-worktree
+  "Throws a 400 when this thread works in a remote sync worktree other than the default one, which writes to no
+  database."
+  []
+  (mdb/check-default-worktree (tru "Databases can only be written to in the default worktree.")))
+
 (defn do-with-write-connection
   "Functional core of [[with-write-connection]]. Public so the macro can delegate here instead of
    expanding `binding` at call sites — that keeps `*connection-type*` referenced only within this namespace."
   [thunk]
+  (check-default-worktree)
   (binding [*connection-type* :write-data]
     (thunk)))
 
@@ -125,6 +134,7 @@
 (defn do-with-transform-connection
   "Functional core of [[with-transform-connection]]."
   [thunk]
+  (check-default-worktree)
   (binding [*connection-type* :transform]
     (thunk)))
 
