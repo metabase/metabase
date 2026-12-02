@@ -1,10 +1,11 @@
 (ns metabase.util.log.throttle
   "Runtime support for [[metabase.util.log/throttle]]. Kept separate from `metabase.util.log` so the
   state and decision logic can be shared by both the CLJ and CLJS expansions of the macro (mirroring
-  `metabase.util.log.capture`).")
+  `metabase.util.log.capture`).
+  [[metabase.util.experiment]] throttles its candidate runs with [[allow?]] too, under its own keys.")
 
 (defonce ^{:doc "Map of throttle key -> the [[now-ms]] reading when it last fired.
-  Bounded by the number of call sites."}
+  Bounded by the number of call sites and experiment names."}
   state
   (atom {}))
 

@@ -387,7 +387,7 @@
 
   :discouraged-java-method
   {java.lang.System {currentTimeMillis {:level   :warning
-                                        :message "Measure durations with u/start-timer and u/since-ms, time out with u/deadline-in and u/deadline-passed?, and use u/now-epoch-ms for timestamps that are stored or sent elsewhere."}}}
+                                        :message "Measure durations with u/start-timer and u/since-ms, time out with u/deadline-in and u/deadline-passed?, use u/now-epoch-ms for timestamps that are stored, sent elsewhere or compared with an outside wall-clock time, and u/since-ms-wall-clock to measure from such a time."}}}
 
   :discouraged-namespace
   {camel-snake-kebab.core {:message "CSK is not Turkish-safe, use the versions in metabase.util instead."}

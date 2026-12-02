@@ -53,7 +53,7 @@
       (is (= [nil nil]
              (mapv #(hooks.common/node->qualified-symbol (api/parse-string %))
                    ["System/currentTimeMillis" "java.lang.System/currentTimeMillis"]))))
-    (testing "other symbols still are, so :parallel/unsafe can name Java statics"
+    (testing "the guard skips only those two: other qualified symbols come back as written"
       ;; built from strings: a literal System/setProperty here would trip :parallel/unsafe
       (is (= [(symbol "java.lang.System" "setProperty") (symbol "example.clock" "currentTimeMillis")]
              (mapv #(hooks.common/node->qualified-symbol (api/parse-string %))

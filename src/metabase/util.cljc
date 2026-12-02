@@ -1203,7 +1203,7 @@
            result (.encodeInto (js/TextEncoder.) s buf)] ;; JS obj {read: chars_converted, write: bytes_written}
        (subs s 0 (.-read result)))))
 
-;; The next four helpers exist to squelch the anti-pattern of using `System/currentTimeMillis` for computing durations.
+;; The helpers below replace `System/currentTimeMillis`.
 ;; Timers measure how long something took; deadlines decide whether a timeout or cooldown is over.
 ;; Unlike its better known sibling, `System/nanoTime` avoids a costly system call to fetch the wall clock time,
 ;; instead using a relative counter which is unaffected by system clock corrections, and guaranteed to be increasing.
@@ -1256,11 +1256,14 @@
 
 #?(:clj
    (defn now-epoch-ms
-     "Return the current wall-clock time in epoch milliseconds, for timestamps that are stored or sent elsewhere.
-     Never use it to measure a duration or to time out: the wall clock can jump, so use [[start-timer]] or
-     [[deadline-in]] for those."
+     "Return the current wall-clock time in epoch milliseconds.
+     Use it for timestamps that are stored, sent elsewhere, or compared with a wall-clock time from outside the
+     process, such as a JWT `exp` claim or a stored expiry.
+     For an in-process duration or timeout use [[start-timer]] or [[deadline-in]]: the wall clock can jump.
+     For a duration since a wall-clock time from outside the process use [[since-ms-wall-clock]]."
      ^long []
-     ;; the one sanctioned read of the wall clock in epoch millis; everything else calls this
+     ;; the one sanctioned read of the wall clock in epoch millis; only mage, which runs on babashka without
+     ;; `metabase.util`, reads it directly
      #_{:clj-kondo/ignore [:discouraged-java-method]}
      (System/currentTimeMillis)))
 
