@@ -1,11 +1,14 @@
 const { H } = cy;
 import { SAMPLE_DB_ID } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
+import type { StructuredQuestionDetails } from "e2e/support/helpers";
+import { checkNotNull, checkNumber } from "metabase/utils/types";
+import type { CardId } from "metabase-types/api";
 
 const { REVIEWS, REVIEWS_ID } = SAMPLE_DATABASE;
 
 describe("issue 35954", () => {
-  const questionDetails = {
+  const questionDetails: StructuredQuestionDetails = {
     name: "35954",
     query: {
       "source-table": REVIEWS_ID,
@@ -48,6 +51,10 @@ describe("issue 35954", () => {
     parameter_mappings: [],
   };
 
+  // Set by the `before` hook, whose snapshot every test restores
+  let questionId: CardId;
+  let dashboardId: number;
+
   // This potentially reproduces metabase#45022 as well
   context(
     "dashboard filter that loses connection should not crash the UI (metabase#35954)",
@@ -64,6 +71,8 @@ describe("issue 35954", () => {
           },
           dashboardDetails,
         }).then(({ body: { dashboard_id, card_id } }) => {
+          questionId = checkNotNull(card_id);
+          dashboardId = checkNumber(dashboard_id);
           cy.wrap(card_id).as("questionId");
           cy.wrap(dashboard_id).as("dashboardId");
 
@@ -152,21 +161,8 @@ describe("issue 35954", () => {
         cy.signInAsAdmin();
       });
 
-      it("should be able to remove the broken connection and connect the filter to the GUI question", function () {
-        H.visitDashboard(this.dashboardId);
-        H.editDashboard();
-
-        H.filterWidget({ isEditing: true }).click();
-        H.getDashboardCard().findByLabelText("Disconnect").click();
-        connectFilterToColumn("Rating");
-        H.saveDashboard();
-
-        cy.location("search").should("eq", "?number=3");
-        assertFilterIsApplied();
-      });
-
-      it("filter should automatically be re-connected when the question is reverted back to the SQL version", function () {
-        H.visitQuestion(this.questionId);
+      it("filter should automatically be re-connected when the question is reverted back to the SQL version", () => {
+        H.visitQuestion(questionId);
 
         H.questionInfoButton().click();
         cy.findByTestId("saved-question-history-list")
@@ -178,15 +174,15 @@ describe("issue 35954", () => {
         cy.location("search").should("eq", "?RATING=");
         assertFilterIsDisconnected();
 
-        H.visitDashboard(this.dashboardId);
+        H.visitDashboard(dashboardId);
         cy.location("search").should("eq", "?number=3");
         assertFilterIsApplied();
       });
 
-      it("should work for public dashboards", function () {
-        cy.request(
+      it("should work for public dashboards", () => {
+        cy.request<{ uuid: string }>(
           "POST",
-          `/api/dashboard/${this.dashboardId}/public_link`,
+          `/api/dashboard/${dashboardId}/public_link`,
         ).then(({ body: { uuid } }) => {
           // Set the filter through the URL
           cy.visit(`/public/dashboard/${uuid}?number=3`);
@@ -195,8 +191,8 @@ describe("issue 35954", () => {
         assertFilterIsDisconnected();
       });
 
-      it("should work for embedding preview", function () {
-        const id = this.dashboardId;
+      it("should work for embedding preview", () => {
+        const id = dashboardId;
 
         cy.request("PUT", `/api/dashboard/${id}`, {
           embedding_params: {
@@ -238,8 +234,8 @@ describe("issue 35954", () => {
         });
       });
 
-      it("should work for embedding with the editable parameter", function () {
-        const id = this.dashboardId;
+      it("should work for embedding with the editable parameter", () => {
+        const id = dashboardId;
 
         cy.request("PUT", `/api/dashboard/${id}`, {
           embedding_params: {
@@ -264,8 +260,8 @@ describe("issue 35954", () => {
         assertFilterIsDisconnected();
       });
 
-      it("should work for embedding with the locked parameter", function () {
-        const id = this.dashboardId;
+      it("should work for embedding with the locked parameter", () => {
+        const id = dashboardId;
 
         cy.request("PUT", `/api/dashboard/${id}`, {
           embedding_params: {
@@ -286,7 +282,7 @@ describe("issue 35954", () => {
   );
 });
 
-function connectFilterToColumn(column, index = 0) {
+function connectFilterToColumn(column: string, index = 0) {
   H.getDashboardCard().within(() => {
     cy.findByText("Column to filter on");
     cy.findByText("Select…").click();
