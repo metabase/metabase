@@ -257,9 +257,9 @@ describe("suggestAggregations", () => {
       }
     });
 
-    it("should complete functions whose name starts with operator name (metabase#85693)", () => {
+    it("should complete functions whose name starts with operator name (metabase#85693)", async () => {
       const completer = setup({ expressionMode });
-      const results = completer("not|");
+      const results = await completer("not|");
       expect(results?.options.map((result) => result.displayLabel)).toEqual(
         expect.arrayContaining(["notEmpty", "notIn", "notNull"]),
       );
