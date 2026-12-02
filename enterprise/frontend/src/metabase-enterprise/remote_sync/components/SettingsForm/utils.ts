@@ -29,7 +29,9 @@ export function getInitialValues(
     token: settings["remote-sync-token"] ?? "",
     type: settings["remote-sync-type"] ?? "read-write",
     branch: settings["remote-sync-branch"] ?? "",
-    autoImport: Boolean(settings["remote-sync-auto-import"]),
+    autoImport: settings["remote-sync-enabled"]
+      ? Boolean(settings["remote-sync-auto-import"])
+      : true,
     collections: Object.fromEntries(
       collections.map((collection) => [
         collection.id,

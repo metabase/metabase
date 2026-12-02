@@ -225,7 +225,7 @@ describe("SettingsForm", () => {
       "remote-sync-url": "https://github.com/acme/metabase.git",
       "remote-sync-type": "read-write",
       "remote-sync-branch": null,
-      "remote-sync-auto-import": false,
+      "remote-sync-auto-import": true,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
   });
@@ -310,7 +310,7 @@ describe("SettingsForm", () => {
 
     expect(
       await screen.findByRole("switch", { name: /Pull changes automatically/ }),
-    ).toBeInTheDocument();
+    ).toBeChecked();
     expect(
       screen.queryByRole("switch", { name: "Marketing" }),
     ).not.toBeInTheDocument();
@@ -323,8 +323,25 @@ describe("SettingsForm", () => {
     expect(onSaved).not.toHaveBeenCalled();
     expect(await getSettingsRequestBody()).toMatchObject({
       "remote-sync-type": "read-only",
+      "remote-sync-auto-import": true,
       collections: null,
     });
+  });
+
+  it("keeps automatic pulls off for existing setups that turned them off", async () => {
+    setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      syncType: "read-only",
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("switch", { name: /Pull changes automatically/ }),
+    ).not.toBeChecked();
   });
 
   it("explains how often read-only instances pull changes", async () => {
