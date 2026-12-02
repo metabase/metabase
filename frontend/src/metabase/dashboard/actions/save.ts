@@ -48,7 +48,7 @@ function setClickBehavior<T extends StoreDashcard>(
   };
 }
 
-function removeParameterSources(
+function keepExistingParameterSources(
   clickBehavior: ClickBehavior,
   hasParameter: (parameterId: ParameterId) => boolean,
 ): ClickBehavior {
@@ -69,7 +69,7 @@ function removeParameterSources(
   };
 }
 
-function removeClickBehaviorParameterSources<T extends StoreDashcard>(
+function keepExistingClickBehaviorSources<T extends StoreDashcard>(
   dashcard: T,
   hasParameter: (parameterId: ParameterId) => boolean,
 ): T {
@@ -83,14 +83,17 @@ function removeClickBehaviorParameterSources<T extends StoreDashcard>(
     visualization_settings: {
       ...dashcard.visualization_settings,
       ...(clickBehavior && {
-        click_behavior: removeParameterSources(clickBehavior, hasParameter),
+        click_behavior: keepExistingParameterSources(
+          clickBehavior,
+          hasParameter,
+        ),
       }),
       ...(columnSettings && {
         column_settings: _.mapObject(columnSettings, (settings) =>
           settings.click_behavior
             ? {
                 ...settings,
-                click_behavior: removeParameterSources(
+                click_behavior: keepExistingParameterSources(
                   settings.click_behavior,
                   hasParameter,
                 ),
@@ -218,7 +221,7 @@ export const updateDashboardAndCards = createThunkAction(
             );
           },
         );
-        return removeClickBehaviorParameterSources(
+        return keepExistingClickBehaviorSources(
           Object.assign({}, dc, { parameter_mappings }),
           hasParameter,
         );
