@@ -1,9 +1,17 @@
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 
+import type { ExtensionContext } from "../../extensions";
 import { getPillToken } from "../../nodes/nodes";
 import { isPillNode } from "../../nodes/types";
-import type { DraftActions } from "../actions";
+import {
+  addTypedValues,
+  commitDraft,
+  editPill,
+  editSelectedPill,
+  removeLastValue,
+  tabInValues,
+} from "../actions";
 import { getClickedField, getClickedPart } from "../clicked-field";
 import { placeCaretInField } from "../layout";
 import { findDraftAt, readDraft } from "../read";
@@ -11,7 +19,9 @@ import { findDraftAt, readDraft } from "../read";
 import { finishPartEditAtCaret } from "./keys";
 
 // Keyboard shortcuts that apply *before* the suggestions extension
-export const createDraftKeysBeforeSuggestion = <F>(actions: DraftActions<F>) =>
+export const createDraftKeysBeforeSuggestion = <F>(
+  context: ExtensionContext<F>,
+) =>
   Extension.create({
     name: "draftKeysBeforeSuggestion",
     priority: 1160,
@@ -20,14 +30,14 @@ export const createDraftKeysBeforeSuggestion = <F>(actions: DraftActions<F>) =>
         const draft = findDraftAt(editor.state.selection.$from);
         const isValueStep = draft && readDraft(draft).step === "value";
         return isValueStep
-          ? actions.commitDraft(editor, draft)
-          : actions.editSelectedPill(editor);
+          ? commitDraft(context, editor, draft)
+          : editSelectedPill(context, editor);
       },
-      ArrowDown: ({ editor }) => actions.editSelectedPill(editor),
+      ArrowDown: ({ editor }) => editSelectedPill(context, editor),
       Escape: ({ editor }) => finishPartEditAtCaret(editor),
-      Backspace: ({ editor }) => actions.removeLastValue(editor),
-      ",": ({ editor }) => actions.addTypedValues(editor),
-      Tab: ({ editor }) => actions.tabInValues(editor),
+      Backspace: ({ editor }) => removeLastValue(editor),
+      ",": ({ editor }) => addTypedValues(context, editor),
+      Tab: ({ editor }) => tabInValues(context, editor),
     }),
     addProseMirrorPlugins() {
       const { editor } = this;
@@ -43,7 +53,7 @@ export const createDraftKeysBeforeSuggestion = <F>(actions: DraftActions<F>) =>
                 return false;
               }
               const field = getClickedField(event);
-              actions.editPill(editor, nodePos, part ?? "value");
+              editPill(context, editor, nodePos, part ?? "value");
               if (field !== null) {
                 placeCaretInField(editor, field);
               }

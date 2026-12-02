@@ -6,7 +6,8 @@ import type { BoolOpToken } from "../../../model";
 import type { ColumnItem, FilterOperator } from "../../../types";
 import { insertBoolOp } from "../../commands";
 import { getStageAt } from "../../document";
-import type { DraftActions } from "../actions";
+import type { ExtensionContext } from "../../extensions";
+import { commitFilter, pickColumn, pickOperator } from "../actions";
 import { findPartStep } from "../read";
 
 export type DraftPick<F> =
@@ -22,28 +23,20 @@ export type DraftSuggestion<F> = {
   pick: (item: DraftPick<F>) => void;
 };
 
-export type DraftSuggestionOptions<F> = {
-  actions: DraftActions<F>;
-  onChange: (suggestion: DraftSuggestion<F> | null) => void;
-  onKeyDown: (event: KeyboardEvent) => boolean;
-};
-
-export const createDraftSuggestion = <F>({
-  actions,
-  onChange,
-  onKeyDown,
-}: DraftSuggestionOptions<F>) => {
+export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
+  const { onSuggestionChange: onChange, onSuggestionKeyDown: onKeyDown } =
+    context;
   const pick = (editor: Editor, range: Range, item: DraftPick<F>) => {
     const stage = getStageAt(editor.state.doc, range.from);
     match(item)
       .with({ type: "column" }, ({ column, targetStage }) =>
-        actions.pickColumn(editor, range, column, targetStage ?? stage),
+        pickColumn(context, editor, range, column, targetStage ?? stage),
       )
       .with({ type: "filter" }, ({ filter }) =>
-        actions.commitFilter(editor, range, filter, stage),
+        commitFilter(context, editor, range, filter, stage),
       )
       .with({ type: "operator" }, ({ operator }) =>
-        actions.pickOperator(editor, range, operator),
+        pickOperator(context, editor, range, operator),
       )
       .with({ type: "boolOp" }, ({ boolOp }) =>
         insertBoolOp(

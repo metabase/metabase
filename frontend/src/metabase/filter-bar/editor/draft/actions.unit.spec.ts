@@ -4,6 +4,7 @@ import { type Token, boolOpToken, pillToken } from "../../model";
 import {
   MOCK_ADAPTER,
   type MockFilter,
+  createTestContext,
   createTestExtensions,
   findDraft,
   getCaretDraft,
@@ -20,7 +21,7 @@ import type {
 } from "../../types";
 import { tokensToContent } from "../document";
 
-import { addListValues, createDraftActions } from "./actions";
+import { addListValues, editPill, pickColumn, pickOperator } from "./actions";
 import { getDraftRange, getInputRange, readDraft, readValues } from "./read";
 import type { DraftStep } from "./types";
 
@@ -96,13 +97,15 @@ const setupEditor = ({
   adapter = MOCK_ADAPTER,
 }: SetupOpts = {}) => {
   const openExternalEditor = jest.fn();
-  const context = { getAdapter: () => adapter, openExternalEditor };
-  const actions = createDraftActions<MockFilter>(context);
+  const context = createTestContext<MockFilter>({
+    getAdapter: () => adapter,
+    openExternalEditor,
+  });
   const editor = new Editor({
-    extensions: createTestExtensions<MockFilter>(context),
+    extensions: createTestExtensions(context),
     content: tokensToContent(stages),
   });
-  return { editor, actions, openExternalEditor };
+  return { editor, context, openExternalEditor };
 };
 
 const setup = (
@@ -111,9 +114,9 @@ const setup = (
   adapter?: FilterBarAdapter<MockFilter>,
 ) => {
   const testEditor = setupEditor({ adapter });
-  const { editor, actions } = testEditor;
-  actions.pickColumn(editor, START, column, 0);
-  actions.pickOperator(editor, START, operator);
+  const { editor, context } = testEditor;
+  pickColumn(context, editor, START, column, 0);
+  pickOperator(context, editor, START, operator);
   const read = () => {
     const draft = getCaretDraft(editor);
     return { ...readDraft(draft), values: readValues(draft) };
@@ -130,7 +133,7 @@ const setupPill = (filter: MockFilter) => {
   return { ...testEditor, read };
 };
 
-describe("createDraftActions", () => {
+describe("draft actions", () => {
   describe("commitDraft", () => {
     it("does not commit a range with an empty end", () => {
       const { editor } = setup(SUBTOTAL, BETWEEN);
@@ -142,8 +145,8 @@ describe("createDraftActions", () => {
 
     it("commits a filter with no values", () => {
       const filter = mockFilter("status", "is-empty");
-      const { editor, actions } = setupPill(filter);
-      actions.editPill(editor, 0);
+      const { editor, context } = setupPill(filter);
+      editPill(context, editor, 0);
       press(editor, "Enter");
       expect(findDraft(editor)).toBeNull();
       expect(getStages(editor)).toEqual([[mockPill(filter)]]);
@@ -280,9 +283,10 @@ describe("createDraftActions", () => {
 
   describe("pickColumn", () => {
     it("opens the external editor for a column with no operators", () => {
-      const { editor, actions, openExternalEditor } = setupEditor();
+      const { editor, context, openExternalEditor } = setupEditor();
       type(editor, "cr");
-      actions.pickColumn(
+      pickColumn(
+        context,
         editor,
         getDraftRange(getCaretDraft(editor)),
         CREATED_AT,
@@ -298,11 +302,11 @@ describe("createDraftActions", () => {
     });
 
     it("keeps an operator the new column has, with its values", () => {
-      const { editor, actions, read } = setupPill(
+      const { editor, context, read } = setupPill(
         mockFilter("subtotal", "=", "1", "2"),
       );
-      actions.editPill(editor, 0, "column");
-      actions.pickColumn(editor, START, ID, 0);
+      editPill(context, editor, 0, "column");
+      pickColumn(context, editor, START, ID, 0);
       expect(read()).toMatchObject({
         step: "value",
         column: { column: ID },
@@ -312,11 +316,11 @@ describe("createDraftActions", () => {
     });
 
     it("asks for an operator when the new column does not have it", () => {
-      const { editor, actions, read } = setupPill(
+      const { editor, context, read } = setupPill(
         mockFilter("subtotal", "between", "1", "2"),
       );
-      actions.editPill(editor, 0, "column");
-      actions.pickColumn(editor, START, STATUS, 0);
+      editPill(context, editor, 0, "column");
+      pickColumn(context, editor, START, STATUS, 0);
       expect(read()).toMatchObject({
         step: "operator",
         column: { column: STATUS },
@@ -331,11 +335,11 @@ describe("createDraftActions", () => {
       { operator: IS_NOT, values: ["1", "2"] },
       { operator: GREATER, values: [] },
     ])("keeps $values for $operator.operator", ({ operator, values }) => {
-      const { editor, actions, read } = setupPill(
+      const { editor, context, read } = setupPill(
         mockFilter("subtotal", "=", "1", "2"),
       );
-      actions.editPill(editor, 0, "operator");
-      actions.pickOperator(editor, START, operator);
+      editPill(context, editor, 0, "operator");
+      pickOperator(context, editor, START, operator);
       expect(read()).toMatchObject({ step: "value", values });
     });
 
@@ -351,8 +355,8 @@ describe("createDraftActions", () => {
   describe("editPill", () => {
     it("opens the external editor for a pill with no parts", () => {
       const filter = mockSegment("Active users");
-      const { editor, actions, openExternalEditor } = setupPill(filter);
-      expect(actions.editPill(editor, 0)).toBe(true);
+      const { editor, context, openExternalEditor } = setupPill(filter);
+      expect(editPill(context, editor, 0)).toBe(true);
       expect(findDraft(editor)).toBeNull();
       expect(openExternalEditor).toHaveBeenCalledWith({
         type: "edit",
@@ -365,10 +369,10 @@ describe("createDraftActions", () => {
     it.each<DraftStep>(["column", "operator", "value"])(
       "edits the %s step",
       (step) => {
-        const { editor, actions, read } = setupPill(
+        const { editor, context, read } = setupPill(
           mockFilter("subtotal", "=", "1"),
         );
-        actions.editPill(editor, 0, step);
+        editPill(context, editor, 0, step);
         expect(read()).toMatchObject({ step });
       },
     );

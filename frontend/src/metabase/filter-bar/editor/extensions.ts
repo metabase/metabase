@@ -2,15 +2,17 @@ import type { AnyExtension, Node, NodeViewRenderer } from "@tiptap/core";
 import Text from "@tiptap/extension-text";
 import { UndoRedo } from "@tiptap/extensions";
 
-import { type DraftActionsOptions, createDraftActions } from "./draft/actions";
+import type { FilterBarAdapter } from "../types";
+
 import { createDraftKeys } from "./draft/plugins/keys";
 import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-suggestion";
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
 import { createDraftPlaceholders } from "./draft/plugins/placeholders";
 import {
-  type DraftSuggestionOptions,
+  type DraftSuggestion,
   createDraftSuggestion,
 } from "./draft/plugins/suggestion";
+import type { ExternalEditorRequest } from "./draft/types";
 import {
   createColumnNode,
   createConnectorNode,
@@ -45,9 +47,11 @@ type NodeViews = Partial<
 >;
 
 // Everything editor extensions need injected from the React side
-export type ExtensionContext<F> = DraftActionsOptions<F> & {
-  onSuggestionChange: DraftSuggestionOptions<F>["onChange"];
-  onSuggestionKeyDown: DraftSuggestionOptions<F>["onKeyDown"];
+export type ExtensionContext<F> = {
+  getAdapter: () => FilterBarAdapter<F>;
+  openExternalEditor: (request: ExternalEditorRequest<F>) => void;
+  onSuggestionChange: (suggestion: DraftSuggestion<F> | null) => void;
+  onSuggestionKeyDown: (event: KeyboardEvent) => boolean;
 };
 
 type EditorExtensionsOptions<F> = {
@@ -64,10 +68,8 @@ export const createEditorExtensions = <F>({
   caretClassName,
   inputClassName,
   nodeViews = {},
-  context: { onSuggestionChange, onSuggestionKeyDown, ...actionsOptions },
+  context,
 }: EditorExtensionsOptions<F>): AnyExtension[] => {
-  const actions = createDraftActions(actionsOptions);
-
   return [
     createDocumentNode(),
     Text,
@@ -92,11 +94,7 @@ export const createEditorExtensions = <F>({
     createDraftLifecycle(),
     createDraftPlaceholders(),
     createDraftKeys(),
-    createDraftSuggestion({
-      actions,
-      onChange: onSuggestionChange,
-      onKeyDown: onSuggestionKeyDown,
-    }),
-    createDraftKeysBeforeSuggestion(actions),
+    createDraftSuggestion(context),
+    createDraftKeysBeforeSuggestion(context),
   ];
 };

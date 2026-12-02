@@ -3,12 +3,9 @@ import { NodeSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
-import type {
-  FilterBarAdapter,
-  FilterColumn,
-  FilterOperator,
-} from "../../types";
+import type { FilterColumn, FilterOperator } from "../../types";
 import { getStageAt, placePill } from "../document";
+import type { ExtensionContext } from "../extensions";
 import { getPillToken } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
 
@@ -28,12 +25,7 @@ import {
   readDraft,
   readValues,
 } from "./read";
-import type {
-  ColumnPart,
-  Draft,
-  DraftStep,
-  ExternalEditorRequest,
-} from "./types";
+import type { ColumnPart, Draft, DraftStep } from "./types";
 
 const splitList = (text: string) =>
   text
@@ -47,23 +39,15 @@ export const addListValues = (values: readonly unknown[], text: string) => {
   return [...values, ...new Set(added)];
 };
 
-export type DraftActionsOptions<F> = {
-  getAdapter: () => FilterBarAdapter<F>;
-  openExternalEditor: (request: ExternalEditorRequest<F>) => void;
-};
-
-export type DraftActions<F> = ReturnType<typeof createDraftActions<F>>;
-
-export const createDraftActions = <F>({
-  getAdapter,
-  openExternalEditor,
-}: DraftActionsOptions<F>) => {
+// FIXME: unwrap. IIFE is just to avoid git diffs confusion, to be fixed in a separate PR
+const draftActions = (() => {
   const getColumnPart = (draft: Draft | null) =>
     draft ? readDraft(draft).column : null;
 
   const getOperatorPart = (draft: Draft) => readDraft(draft).operator;
 
-  const commitFilter = (
+  const commitFilter = <F>(
+    { getAdapter }: ExtensionContext<F>,
     editor: Editor,
     range: Range,
     filter: F,
@@ -95,7 +79,8 @@ export const createDraftActions = <F>({
     };
   };
 
-  const commitValues = (
+  const commitValues = <F>(
+    context: ExtensionContext<F>,
     editor: Editor,
     draft: Draft,
     {
@@ -113,25 +98,41 @@ export const createDraftActions = <F>({
       )
       .otherwise(() => values.length > 0);
     const filter = hasValues
-      ? getAdapter().stage(targetStage).toFilter({ column, operator, values })
+      ? context
+          .getAdapter()
+          .stage(targetStage)
+          .toFilter({ column, operator, values })
       : null;
     if (filter === null) {
       return true;
     }
-    return commitFilter(editor, getDraftRange(draft), filter, targetStage);
+    return commitFilter(
+      context,
+      editor,
+      getDraftRange(draft),
+      filter,
+      targetStage,
+    );
   };
 
-  const commitDraft = (editor: Editor, draft: Draft) => {
+  const commitDraft = <F>(
+    context: ExtensionContext<F>,
+    editor: Editor,
+    draft: Draft,
+  ) => {
     const step = getValueStep(draft);
-    return step ? commitValues(editor, draft, step) : false;
+    return step ? commitValues(context, editor, draft, step) : false;
   };
 
-  const commitDraftAtCaret = (editor: Editor) => {
+  const commitDraftAtCaret = <F>(
+    context: ExtensionContext<F>,
+    editor: Editor,
+  ) => {
     const draft = findDraftAt(editor.state.selection.$from);
-    return draft ? commitDraft(editor, draft) : false;
+    return draft ? commitDraft(context, editor, draft) : false;
   };
 
-  const addTypedValues = (editor: Editor) => {
+  const addTypedValues = <F>(context: ExtensionContext<F>, editor: Editor) => {
     const draft = findDraftAt(editor.state.selection.$from);
     const step = draft ? getValueStep(draft) : null;
     if (!draft || !step) {
@@ -141,12 +142,13 @@ export const createDraftActions = <F>({
       .with("multi", () => setDraftValues(editor, draft, step.values))
       .with(
         "range",
-        () => moveToNextInput(editor) || commitValues(editor, draft, step),
+        () =>
+          moveToNextInput(editor) || commitValues(context, editor, draft, step),
       )
       .otherwise(() => false);
   };
 
-  const tabInValues = (editor: Editor) => {
+  const tabInValues = <F>(context: ExtensionContext<F>, editor: Editor) => {
     const draft = findDraftAt(editor.state.selection.$from);
     const step = draft ? getValueStep(draft) : null;
     if (!draft || !step) {
@@ -157,13 +159,14 @@ export const createDraftActions = <F>({
       .with("multi", () =>
         hasText
           ? setDraftValues(editor, draft, step.values)
-          : commitValues(editor, draft, step),
+          : commitValues(context, editor, draft, step),
       )
       .with(
         "range",
-        () => moveToNextInput(editor) || commitValues(editor, draft, step),
+        () =>
+          moveToNextInput(editor) || commitValues(context, editor, draft, step),
       )
-      .otherwise(() => commitValues(editor, draft, step));
+      .otherwise(() => commitValues(context, editor, draft, step));
   };
 
   const removeLastValue = (editor: Editor) => {
@@ -184,7 +187,8 @@ export const createDraftActions = <F>({
     return setDraftValues(editor, draft, values);
   };
 
-  const pickColumn = (
+  const pickColumn = <F>(
+    { getAdapter, openExternalEditor }: ExtensionContext<F>,
     editor: Editor,
     range: Range,
     column: FilterColumn,
@@ -219,7 +223,8 @@ export const createDraftActions = <F>({
     );
   };
 
-  const pickOperator = (
+  const pickOperator = <F>(
+    context: ExtensionContext<F>,
     editor: Editor,
     range: Range,
     operator: FilterOperator,
@@ -239,11 +244,16 @@ export const createDraftActions = <F>({
       "value",
     );
     if (operator.valueKind === "none") {
-      commitDraftAtCaret(editor);
+      commitDraftAtCaret(context, editor);
     }
   };
 
-  const editPill = (editor: Editor, pos: number, step: DraftStep = "value") => {
+  const editPill = <F>(
+    { openExternalEditor }: ExtensionContext<F>,
+    editor: Editor,
+    pos: number,
+    step: DraftStep = "value",
+  ) => {
     const node = editor.state.doc.nodeAt(pos);
     const token = isPillNode(node) ? getPillToken<F>(node) : null;
     if (!node || !token) {
@@ -273,11 +283,14 @@ export const createDraftActions = <F>({
     );
   };
 
-  const editSelectedPill = (editor: Editor) => {
+  const editSelectedPill = <F>(
+    context: ExtensionContext<F>,
+    editor: Editor,
+  ) => {
     const { selection } = editor.state;
     const isPillSelected =
       selection instanceof NodeSelection && isPillNode(selection.node);
-    return isPillSelected && editPill(editor, selection.from);
+    return isPillSelected && editPill(context, editor, selection.from);
   };
 
   return {
@@ -291,4 +304,16 @@ export const createDraftActions = <F>({
     editPill,
     editSelectedPill,
   };
-};
+})();
+
+export const {
+  commitFilter,
+  commitDraft,
+  addTypedValues,
+  tabInValues,
+  removeLastValue,
+  pickColumn,
+  pickOperator,
+  editPill,
+  editSelectedPill,
+} = draftActions;
