@@ -1,7 +1,6 @@
 (ns metabase.queries-rest.api.card
   "/api/card endpoints."
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
