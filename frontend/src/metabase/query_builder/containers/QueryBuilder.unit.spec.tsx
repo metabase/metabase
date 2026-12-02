@@ -4,7 +4,6 @@ import fetchMock, { type CallLog } from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 import _ from "underscore";
 
-import { getPillTexts } from "__support__/filter-bar";
 import {
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
@@ -736,12 +735,7 @@ describe("QueryBuilder", () => {
       ),
     });
 
-    beforeEach(() => {
-      window.overrideIsWithinIframe = true;
-    });
-
     afterEach(() => {
-      window.overrideIsWithinIframe = false;
       window.history.replaceState(null, "", "/");
     });
 
@@ -1262,20 +1256,28 @@ describe("QueryBuilder", () => {
       ),
     });
 
-    it("should keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
+    it("should hide the filter control and keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
       await setup({
         card: MULTI_STAGE_CARD,
         database: createSampleDatabase({ auto_run_queries: true }),
       });
 
       const control = await screen.findByTestId("filters-visibility-control");
-      expect(control).toHaveTextContent(/^Show filters1$/);
+      expect(control).toHaveTextContent(/^1$/);
       await userEvent.click(control);
-      expect(getPillTexts()).toEqual(["Subtotal>0"]);
-      await userEvent.click(screen.getByLabelText("Remove filter"));
+      const pill = await screen.findByText("Subtotal is greater than 0");
+      await userEvent.click(within(pill).getByLabelText("Remove"));
 
-      expect(getPillTexts()).toEqual([]);
-      expect(control).toHaveTextContent(/^Filter$/);
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("qb-filters-panel"),
+        ).not.toBeInTheDocument(),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("filters-visibility-control"),
+        ).not.toBeInTheDocument(),
+      );
 
       const runCall = await waitFor(() =>
         checkNotNull(
@@ -1360,8 +1362,9 @@ describe("QueryBuilder", () => {
         response: () => response.promise,
       });
 
-      expect(getPillTexts()).toEqual(["Total>1000"]);
-      await userEvent.click(screen.getByLabelText("Remove filter"));
+      const pill = screen.getByTestId("filter-pill");
+      expect(pill).toHaveTextContent("Total is greater than 1000");
+      await userEvent.click(within(pill).getByLabelText("Remove"));
 
       const main = screen.getByTestId("query-builder-main");
       expect(
@@ -1637,8 +1640,11 @@ describe("QueryBuilder", () => {
       if (screen.queryByTestId("qb-filters-panel") == null) {
         await userEvent.click(filtersControl);
       }
-      await screen.findByTestId("qb-filters-panel");
-      expect(getPillTexts()).toEqual(["Sum of Tax>100"]);
+      expect(
+        await within(await screen.findByTestId("qb-filters-panel")).findByText(
+          "Sum of Tax is greater than 100",
+        ),
+      ).toBeInTheDocument();
 
       expect(
         await screen.findByRole("columnheader", { name: "Sum of Tax" }),

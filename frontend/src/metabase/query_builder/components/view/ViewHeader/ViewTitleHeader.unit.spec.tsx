@@ -3,7 +3,6 @@ import fetchMock from "fetch-mock";
 import type { ComponentProps } from "react";
 import _ from "underscore";
 
-import { getPillTexts } from "__support__/filter-bar";
 import { renderWithRegisterActionsSpy } from "__support__/kbar";
 import {
   createMockMetadata,
@@ -16,13 +15,7 @@ import {
 import { setupGetUserKeyValueEndpoint } from "__support__/server-mocks/user-key-value";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import {
-  act,
-  fireEvent,
-  renderWithProviders,
-  screen,
-  within,
-} from "__support__/ui";
+import { fireEvent, renderWithProviders, screen, within } from "__support__/ui";
 import { Route } from "metabase/router";
 import MetabaseSettings from "metabase/utils/settings";
 import { checkNotNull } from "metabase/utils/types";
@@ -782,22 +775,26 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
   describe("filters", () => {
     const card = getAdHocQuestionCard(FILTERED_GUI_QUESTION);
 
-    it("shows all filters by default", async () => {
+    it("shows all filters by default", () => {
       setup({ card, queryBuilderMode: "view" });
-      await act(() => Promise.resolve());
-      expect(getPillTexts()).toEqual(["Total<50", "TaxNot empty"]);
+      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
     });
 
     it("can collapse and expand filters", async () => {
       setup({ card, queryBuilderMode: "view" });
 
-      await userEvent.click(screen.getByTestId("filters-visibility-control"));
+      fireEvent.click(screen.getByTestId("filters-visibility-control"));
 
-      expect(getPillTexts()).toEqual([]);
+      expect(
+        screen.queryByText("Total is less than 50"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
 
-      await userEvent.click(screen.getByTestId("filters-visibility-control"));
+      fireEvent.click(screen.getByTestId("filters-visibility-control"));
 
-      expect(getPillTexts()).toEqual(["Total<50", "TaxNot empty"]);
+      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
     });
 
     it("does not show filters in notebook mode", () => {
@@ -806,7 +803,10 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
       expect(
         screen.queryByTestId("filters-visibility-control"),
       ).not.toBeInTheDocument();
-      expect(getPillTexts()).toEqual([]);
+      expect(
+        screen.queryByText("Total is less than 50"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
     });
 
     it("hides the close notebook editor for brand new questions", () => {
@@ -840,19 +840,26 @@ describe("View Header | Saved GUI question", () => {
       expect(
         screen.getByTestId("filters-visibility-control"),
       ).toBeInTheDocument();
-      expect(getPillTexts()).toEqual([]);
+      expect(
+        screen.queryByText("Total is less than 50"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
     });
 
-    it("can collapse and expand filters", async () => {
+    it("can collapse and expand filters", () => {
       setup({ card, queryBuilderMode: "view" });
 
-      await userEvent.click(screen.getByTestId("filters-visibility-control"));
+      fireEvent.click(screen.getByTestId("filters-visibility-control"));
 
-      expect(getPillTexts()).toEqual(["Total<50", "TaxNot empty"]);
+      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
 
-      await userEvent.click(screen.getByTestId("filters-visibility-control"));
+      fireEvent.click(screen.getByTestId("filters-visibility-control"));
 
-      expect(getPillTexts()).toEqual([]);
+      expect(
+        screen.queryByText("Total is less than 50"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
     });
 
     it("does not show filters in notebook mode", () => {
@@ -861,7 +868,10 @@ describe("View Header | Saved GUI question", () => {
       expect(
         screen.queryByTestId("filters-visibility-control"),
       ).not.toBeInTheDocument();
-      expect(getPillTexts()).toEqual([]);
+      expect(
+        screen.queryByText("Total is less than 50"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
     });
 
     it("keeps custom columns that use aggregations when removing a filter from the previous stage (metabase#13857, metabase#14193)", async () => {
@@ -871,11 +881,11 @@ describe("View Header | Saved GUI question", () => {
       });
 
       const filtersControl = screen.getByTestId("filters-visibility-control");
-      expect(filtersControl).toHaveTextContent(/^Show filters1$/);
+      expect(filtersControl).toHaveTextContent(/^1$/);
       await userEvent.click(filtersControl);
 
-      expect(getPillTexts()).toEqual(["Subtotal>0"]);
-      await userEvent.click(screen.getByLabelText("Remove filter"));
+      const filterPill = await screen.findByText("Subtotal is greater than 0");
+      await userEvent.click(within(filterPill).getByLabelText("Remove"));
 
       expect(updateQuestion).toHaveBeenCalledTimes(1);
       const [nextQuestion, options]: Parameters<
