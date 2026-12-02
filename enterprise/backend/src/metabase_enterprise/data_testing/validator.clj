@@ -182,7 +182,7 @@
 (mu/defn check-comments :- :nil
   "Throw `::data-testing.errors/ambiguous-comment` when `sql`, the SQL of `source`, holds a comment form that the SQL
   parser and some database read differently ([[sql-tools/ambiguous-comment]]): a lone carriage return on every
-  database, and the MySQL forms on `driver`'s MySQL-family database. The refusal names the form, and gives it under
+  database, the MySQL forms on `driver`'s MySQL-family database, and a comment inside a comment on Postgres. The refusal names the form, and gives it under
   `:form` in its data, and names `source`."
   [driver :- :keyword
    source :- ::sql-source
@@ -200,6 +200,9 @@
                      whose)
                 :lone-carriage-return
                 (tru "The SQL of {0} holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL names. End each line with a line feed."
+                     whose)
+                :nested-comment
+                (tru "The SQL of {0} holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner `/*`."
                      whose))
               (merge {:form          (name form)
                       :response/keys #{:form}}

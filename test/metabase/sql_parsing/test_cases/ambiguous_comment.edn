@@ -63,6 +63,47 @@
               "SELECT id FROM people --, orders\n"]
    :form     nil}
 
+  ;; The statement check does not look for a nested comment, so these cases say `:statement-check? false`.
+  {:name             "on Postgres, a comment inside a comment"
+   :dialects         ["postgres"]
+   :sqls             ["SELECT id /* a /* b */ c */ FROM orders"
+                      ;; sqlglot reads `, ' */ */ FROM people -- '` as SQL here, and Postgres reads it as comment.
+                      "SELECT id /*/*/ , ' */ */ FROM people -- ' FROM orders"
+                      ;; sqlglot ends this comment at the last `*/`, and Postgres at the second.
+                      "SELECT id /* x /**/*/ FROM people -- */ */ FROM orders"
+                      "SELECT id FROM orders /* /* */"
+                      "/* /* */ */ SELECT id FROM orders"
+                      "SELECT 'it''s' AS c /* /* */ */ FROM orders"
+                      "SELECT $$ ' $$ AS c /* /* */ */ FROM orders"
+                      "SELECT id AS \"a'b\" /* /* */ */ FROM orders"
+                      ;; With `standard_conforming_strings` on, the literal ends at the quote after the backslash.
+                      "SELECT 'a\\' /* /* ' */ */ FROM orders"
+                      ;; With it off, the literal ends at the last quote.
+                      "SELECT 'a\\' || ' /* /* */ */ FROM orders -- '"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "on Postgres, `/*` that is not inside a comment, and a comment that holds none, are no such form"
+   :dialects ["postgres"]
+   :sqls     ["SELECT '/* /* */ */' AS c FROM orders"
+              "SELECT id AS \"/* /*\" FROM orders"
+              "SELECT $$/* /* */$$ AS c FROM orders"
+              "SELECT $a$/* /* $$ */$a$ AS c FROM orders"
+              "SELECT E'it\\'s /* /*' AS c FROM orders"
+              "SELECT id -- /* /*\nFROM orders"
+              "SELECT id /* a */ /* b */ FROM orders"
+              "SELECT id /* a */* 2 FROM orders"
+              "SELECT id /*/ a */ FROM orders"
+              "SELECT id /* a -- */ FROM orders"
+              "SELECT id /** a **/ FROM orders"]
+   :form     nil}
+
+  {:name     "a comment inside a comment is no such form outside Postgres"
+   :dialects [nil "mysql" "mariadb" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls     ["SELECT id /* a /* b */ c */ FROM orders"
+              "SELECT id /* x /**/*/ FROM people -- */ */ FROM orders"]
+   :form     nil}
+
   ;; In the cases below, `:raw-form` is the form the raw text holds when `:form` says a string literal or quoted name
   ;; hides it. The statement check reads the raw text and reports that form.
   {:name     "`--` before anything but whitespace inside a string literal is no such form"
