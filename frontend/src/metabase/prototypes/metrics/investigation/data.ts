@@ -5,7 +5,7 @@
  * Black Friday month. Numbers are made up.
  */
 
-export type Operator = "+" | "−" | "×";
+export type Operator = "+" | "−" | "×" | "÷";
 
 export type Breakout = {
   label: string;
@@ -29,7 +29,7 @@ export type InvestigationNode = {
   id: string;
   name: string;
   kind: "metric" | "measure";
-  format: "currency" | "count";
+  format: "currency" | "count" | "percent";
   previous: number;
   current: number;
   /** Terms, each with the operator it enters its parent with. */
@@ -268,6 +268,28 @@ export const NODES: Record<string, InvestigationNode> = {
 
 export const ROOT_ID = "revenue";
 
+export type InvestigationTree = {
+  nodes: Record<string, InvestigationNode>;
+  rootId: string;
+};
+
+export const DEFAULT_TREE: InvestigationTree = {
+  nodes: NODES,
+  rootId: ROOT_ID,
+};
+
+/** Region-split breakouts around a node's overall change, for generated trees. */
+export const breakoutsAround = (delta: number): BreakoutTab[] =>
+  Math.abs(delta) < 0.015
+    ? uniform(delta)
+    : eu(
+        delta * 2.6,
+        delta * -0.2,
+        [delta * 2, delta * 0.6, delta * 0.3],
+        [delta * 2.4, delta * 0.3, delta * 0.2, delta * 0.05],
+        [delta * 3, delta * 0.1, delta * 0.3, delta * 5],
+      );
+
 export const deltaOf = (node: { previous: number; current: number }) =>
   node.previous === 0 ? 0 : (node.current - node.previous) / node.previous;
 
@@ -287,6 +309,9 @@ export function seriesOf(node: InvestigationNode, scale = 1): number[] {
 }
 
 export function formatValue(node: InvestigationNode, value: number): string {
+  if (node.format === "percent") {
+    return `${(value * 100).toFixed(1)}%`;
+  }
   if (node.format === "count") {
     return Math.round(value).toLocaleString("en-US");
   }

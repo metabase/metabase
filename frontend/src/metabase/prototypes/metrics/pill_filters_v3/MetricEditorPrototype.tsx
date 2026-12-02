@@ -113,7 +113,9 @@ import {
   type MatchState,
 } from "./ComponentDimensionsTab";
 import { DefinitionEditor } from "./DefinitionEditor";
+import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
+import { metricTreeOf } from "./metricTree";
 
 const TABS = [
   "About",
@@ -122,6 +124,7 @@ const TABS = [
   "Dimensions",
   "Dependencies",
   "Metric tree",
+  "YAML",
 ];
 const NEW_TABS = ["Definition", "Dimensions"];
 const NEW = "new";
@@ -301,9 +304,18 @@ export function FiltersInPillPrototype() {
   return <SegmentsEditorPrototype />;
 }
 
+/** V3's Dimensions tab alone, with + Add instead of the list of the rest. */
+export function DimensionsVariantPrototype() {
+  return <SegmentsEditorPrototype dimensionsOnly />;
+}
+
 const DEFAULT_EXAMPLE_ID = "revenue-per-new-customer";
 
-function SegmentsEditorPrototype() {
+function SegmentsEditorPrototype({
+  dimensionsOnly = false,
+}: {
+  dimensionsOnly?: boolean;
+}) {
   const defaultExampleId = DEFAULT_EXAMPLE_ID;
   const sources = useSourceItems();
   const { metrics, isLoading } = sources;
@@ -345,7 +357,11 @@ function SegmentsEditorPrototype() {
           activeId={example?.id}
           onSelect={(id) => open(`${EXAMPLE}${id}`)}
         />
-        <Group gap="sm" wrap="nowrap">
+        <Group
+          gap="sm"
+          wrap="nowrap"
+          display={dimensionsOnly ? "none" : undefined}
+        >
           <SegmentedControl
             value={view}
             onChange={(value) => setView(value === "list" ? "list" : "metric")}
@@ -373,6 +389,7 @@ function SegmentsEditorPrototype() {
         ) : isNew || selected || example ? (
           <MetricEditorPage
             key={param}
+            dimensionsOnly={dimensionsOnly}
             cardId={
               selected?.id ??
               metrics.find((m) => m.name === example?.name)?.id ??
@@ -426,7 +443,9 @@ function MetricEditorPage({
   onCancelNew,
   segments,
   onCreateSegment,
+  dimensionsOnly,
 }: {
+  dimensionsOnly: boolean;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
   cardId: CardType["id"] | undefined;
@@ -443,7 +462,7 @@ function MetricEditorPage({
   const [draft, setDraft] = useState(initial);
   // Remounts the name field and the bar on Cancel, so they show `base` again.
   const [revision, setRevision] = useState(0);
-  const [tab, setTab] = useState("Definition");
+  const [tab, setTab] = useState(dimensionsOnly ? "Dimensions" : "Definition");
   const [matchState, setMatchState] = useState<MatchState>(EMPTY_MATCH_STATE);
   const tabs = isNew ? NEW_TABS : TABS;
 
@@ -506,7 +525,8 @@ function MetricEditorPage({
           <PillTabNavigation
             tabs={tabs.map((label) => ({
               label,
-              onClick: () => setTab(label),
+              onClick: () =>
+                (!dimensionsOnly || label === "Dimensions") && setTab(label),
               isSelected: label === tab,
             }))}
           />
@@ -533,13 +553,33 @@ function MetricEditorPage({
           />
         }
       />
-      {tab === "Metric tree" && <InvestigationCanvas />}
+      {tab === "Metric tree" && (
+        <InvestigationCanvas
+          isIteration3
+          tree={metricTreeOf(draft, {
+            nameOf,
+            resolver,
+            segmentName: (id) =>
+              segments.find((segment) => segment.id === id)?.name ?? id,
+          })}
+        />
+      )}
+      {tab === "YAML" && (
+        <MetricYamlTab
+          draft={draft}
+          nameOf={nameOf}
+          segments={segments}
+          dimensions={metricDimensions(draft, resolver)}
+          state={matchState}
+        />
+      )}
       {tab === "Dimensions" ? (
         <ComponentDimensionsTab
           pills={pillsOf(draft, resolver)}
           dimensions={metricDimensions(draft, resolver)}
           state={matchState}
           onChangeState={setMatchState}
+          withAddButton={dimensionsOnly}
         />
       ) : (
         isRealTab(tab) &&

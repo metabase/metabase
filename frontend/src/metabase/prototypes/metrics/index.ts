@@ -18,7 +18,10 @@ import { ExtendedMappingPrototype } from "./extended_mapping/MetricCreationProto
 import { InvestigationModePrototype } from "./investigation/InvestigationModePrototype";
 import { InvestigationModePrototype as InvestigationModePrototypeV2 } from "./investigation_v2/InvestigationModePrototype";
 import { MetricCreationPrototype } from "./metric_creation_v3/MetricCreationPrototype";
-import { FiltersInPillPrototype } from "./pill_filters_v3/MetricEditorPrototype";
+import {
+  DimensionsVariantPrototype,
+  FiltersInPillPrototype,
+} from "./pill_filters_v3/MetricEditorPrototype";
 import { MetricDependencyTreePrototype } from "./tree/MetricDependencyTreePrototype";
 import { MetricTreeHiFiPrototype } from "./tree/MetricTreeHiFiPrototype";
 import { MetricTreePrototype } from "./tree/MetricTreePrototype";
@@ -182,13 +185,21 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
     group: "Iteration 3",
     Component: ExtendedMappingPrototype,
   },
-  // Last, so /prototypes opens it.
   {
     id: "filters-in-pill",
-    name: "Filters in the pill",
+    name: "V3",
     description:
       "Pill filters below the bar, with filters back inside the pill: Filter Revenue opens the pill's segments and dimensions right there, and New segment saves one on the spot. The measure picker has New measure under each table. The Dimensions tab lists dimensions by component: shared ones pass through, the rest are a matching job.",
     group: "Iteration 3",
     Component: FiltersInPillPrototype,
+  },
+  // Last, so /prototypes opens it.
+  {
+    id: "dimensions-variant",
+    name: "Dimensions variant",
+    description:
+      "V3's Dimensions tab with no list of dimensions outside the metric: + Add under its dimensions opens a panel to name one and pick its dimension from each measure.",
+    group: "Iteration 3",
+    Component: DimensionsVariantPrototype,
   },
 ];

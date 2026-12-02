@@ -47,11 +47,11 @@ import { ExplorerModal } from "./ExplorerModal";
 import S from "./Investigation.module.css";
 import { TrendChart } from "./TrendChart";
 import {
+  DEFAULT_TREE,
   type InvestigationNode,
-  NODES,
+  type InvestigationTree,
   type Operator,
   PERIODS,
-  ROOT_ID,
   SERIES_COLORS,
   breakoutSeriesOf,
   formatPct,
@@ -114,7 +114,7 @@ function impactOf(
   op: Operator | null,
 ): number {
   if (parent.combine === "product") {
-    return parentView.previous * childView.delta;
+    return (op === "÷" ? -1 : 1) * parentView.previous * childView.delta;
   }
   const sign = op === "−" ? -1 : 1;
   return sign * (childView.current - childView.previous);
@@ -135,22 +135,31 @@ type InvestigationContextValue = {
   selectedId: string | null;
   select: (id: string) => void;
   toggle: (id: string) => void;
+  /** Iteration 3: grey card borders, breakout picker above the chart. */
+  isIteration3: boolean;
+  tree: InvestigationTree;
 };
 
 const InvestigationContext = createContext<InvestigationContextValue>({
   selectedId: null,
   select: () => {},
   toggle: () => {},
+  isIteration3: false,
+  tree: DEFAULT_TREE,
 });
 
 /** Root on the left, its terms to the right; only expanded nodes show children. */
-function buildGraph(expanded: Set<string>, filter: Filter | null) {
+function buildGraph(
+  tree: InvestigationTree,
+  expanded: Set<string>,
+  filter: Filter | null,
+) {
   const nodes: CardNode[] = [];
   const edges: LineEdge[] = [];
   let slot = 0;
 
   const visit = (id: string, depth: number, driverShare: number | null) => {
-    const node = NODES[id];
+    const node = tree.nodes[id];
     const view = viewOf(node, filter);
     const children = node.children ?? [];
     const isExpanded = expanded.has(id) && children.length > 0;
@@ -161,7 +170,7 @@ function buildGraph(expanded: Set<string>, filter: Filter | null) {
     } else {
       const change = view.current - view.previous;
       const impacts = children.map(({ id: childId, op }) =>
-        impactOf(node, view, viewOf(NODES[childId], filter), op),
+        impactOf(node, view, viewOf(tree.nodes[childId], filter), op),
       );
       const driverIndex = impacts.reduce(
         (best, impact, i) =>
@@ -207,7 +216,7 @@ function buildGraph(expanded: Set<string>, filter: Filter | null) {
     return y;
   };
 
-  visit(ROOT_ID, 0, null);
+  visit(tree.rootId, 0, null);
   return { nodes, edges };
 }
 
@@ -268,19 +277,32 @@ export function InvestigationModePrototype() {
 }
 
 /** The investigation canvas alone, to embed as a tab in other prototypes. */
-export function InvestigationCanvas() {
+export function InvestigationCanvas({
+  isIteration3 = false,
+  tree = DEFAULT_TREE,
+}: {
+  isIteration3?: boolean;
+  tree?: InvestigationTree;
+}) {
   return (
     <ReactFlowProvider>
-      <Investigation />
+      <Investigation isIteration3={isIteration3} tree={tree} />
     </ReactFlowProvider>
   );
 }
 
-function Investigation() {
+function Investigation({
+  isIteration3 = false,
+  tree = DEFAULT_TREE,
+}: {
+  isIteration3?: boolean;
+  tree?: InvestigationTree;
+}) {
+  const { nodes, rootId } = tree;
   const [period, setPeriod] = useState(PERIODS[0].value);
   const [filter, setFilter] = useState<Filter | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(ROOT_ID);
-  const [expanded, setExpanded] = useState(() => new Set([ROOT_ID]));
+  const [selectedId, setSelectedId] = useState<string | null>(rootId);
+  const [expanded, setExpanded] = useState(() => new Set([rootId]));
 
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -293,8 +315,11 @@ function Investigation() {
       return next;
     });
 
-  const graph = useMemo(() => buildGraph(expanded, filter), [expanded, filter]);
-  const selectedPath = new Set(pathTo(selectedId));
+  const graph = useMemo(
+    () => buildGraph(tree, expanded, filter),
+    [tree, expanded, filter],
+  );
+  const selectedPath = new Set(pathTo(nodes, selectedId));
   const edges = graph.edges.map((edge) => ({
     ...edge,
     data: {
@@ -309,7 +334,7 @@ function Investigation() {
 
   return (
     <InvestigationContext.Provider
-      value={{ selectedId, select: setSelectedId, toggle }}
+      value={{ selectedId, select: setSelectedId, toggle, isIteration3, tree }}
     >
       <Card withBorder shadow="none" p={0} h={720}>
         <Stack gap={0} h="100%">
@@ -336,7 +361,7 @@ function Investigation() {
             {selectedId && (
               <SidePanel
                 key={selectedId}
-                node={NODES[selectedId]}
+                node={nodes[selectedId]}
                 filter={filter}
                 comparison={comparison}
                 periodLabel={
@@ -408,17 +433,19 @@ function Delta({ delta, size = "sm" }: { delta: number; size?: string }) {
 }
 
 function NodeCard({ data }: NodeProps<CardNode>) {
-  const { selectedId, select, toggle } = useContext(InvestigationContext);
-  const node = NODES[data.nodeId];
+  const { selectedId, select, toggle, isIteration3, tree } =
+    useContext(InvestigationContext);
+  const { nodes, rootId } = tree;
+  const node = nodes[data.nodeId];
   const { view } = data;
-  const canToggle = data.childCount > 0 && node.id !== ROOT_ID;
+  const canToggle = data.childCount > 0 && node.id !== rootId;
   const isSelected = selectedId === data.nodeId;
 
   return (
     <Stack
       className={cx(T.card, {
-        [M.metricCard]: node.kind === "metric",
-        [M.measureCard]: node.kind === "measure",
+        [M.metricCard]: !isIteration3 && node.kind === "metric",
+        [M.measureCard]: !isIteration3 && node.kind === "measure",
       })}
       w={NODE_W}
       gap={0}
@@ -534,14 +561,17 @@ function TermLine(props: EdgeProps<LineEdge>) {
 }
 
 /** The ids from the root down to `id`. */
-function pathTo(id: string | null): string[] {
+function pathTo(
+  nodes: Record<string, InvestigationNode>,
+  id: string | null,
+): string[] {
   if (id == null) {
     return [];
   }
-  const parent = Object.values(NODES).find((node) =>
+  const parent = Object.values(nodes).find((node) =>
     node.children?.some((child) => child.id === id),
   );
-  return parent ? [...pathTo(parent.id), id] : [id];
+  return parent ? [...pathTo(nodes, parent.id), id] : [id];
 }
 
 function SidePanel({
@@ -559,6 +589,7 @@ function SidePanel({
   onFilter: (filter: Filter | null) => void;
   onClose: () => void;
 }) {
+  const { isIteration3 } = useContext(InvestigationContext);
   const [tabId, setTabId] = useState(node.breakouts[0].id);
   const view = viewOf(node, filter);
   const tab =
@@ -573,6 +604,21 @@ function SidePanel({
   const maxImpact = Math.max(...rows.map((row) => Math.abs(row.impact)), 1e-9);
 
   const [isExplorerOpen, setIsExplorerOpen] = useState(false);
+
+  const breakoutPicker = (
+    <>
+      <Text fw={700}>Break out by</Text>
+      <SegmentedControl
+        fullWidth
+        value={tab.id}
+        onChange={setTabId}
+        data={node.breakouts.map((breakout) => ({
+          value: breakout.id,
+          label: breakout.label,
+        }))}
+      />
+    </>
+  );
 
   return (
     <Box className={S.panel}>
@@ -608,6 +654,7 @@ function SidePanel({
           <Text fz="sm">{view.verdict}</Text>
         </Stack>
 
+        {isIteration3 && <Stack gap="sm">{breakoutPicker}</Stack>}
         <Box>
           <TrendChart
             values={seriesOf(node, 1)}
@@ -622,16 +669,7 @@ function SidePanel({
         </Box>
 
         <Stack gap="sm">
-          <Text fw={700}>Break out by</Text>
-          <SegmentedControl
-            fullWidth
-            value={tab.id}
-            onChange={setTabId}
-            data={node.breakouts.map((breakout) => ({
-              value: breakout.id,
-              label: breakout.label,
-            }))}
-          />
+          {!isIteration3 && breakoutPicker}
           <Stack gap={2}>
             {rows.map((row) => {
               const active =

@@ -90,22 +90,43 @@ export function ComponentDimensionsTab({
   dimensions,
   state,
   onChangeState,
+  withAddButton = false,
 }: {
   pills: Pill[];
   dimensions: MetricDimensions;
   state: MatchState;
   onChangeState: (state: MatchState) => void;
+  /** Dimensions variant: no list of the rest, + Add builds one from each measure's dimension. */
+  withAddButton?: boolean;
 }) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedIdState] = useState<string | null>(null);
+  const [custom, setCustom] = useState<Dimension[]>([]);
+  const [isAdding, setIsAdding] = useState(false);
+  const setSelectedId = (id: string | null) => {
+    setIsAdding(false);
+    setSelectedIdState(id);
+  };
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [drag, setDrag] = useState<DragItem | null>(null);
   const [overZone, setOverZone] = useState<Section | null>(null);
   const [search, setSearch] = useState("");
 
+  // A column picked to complete another dimension isn't listed again on its own.
+  const isPickedElsewhere = (dimension: Dimension) =>
+    pills.some((pill) => {
+      const own = pillDimensionFor(pill, dimension)?.label;
+      return (
+        own != null &&
+        Object.entries(state.picks).some(
+          ([id, picks]) => id !== dimension.id && picks[pill.id] === own,
+        )
+      );
+    });
   const rows: Row[] = [
     ...dimensions.mapped,
     ...dimensions.suggested,
     ...dimensions.unshared.map(({ dimension }) => dimension),
+    ...custom,
   ].map((dimension) => ({
     dimension: {
       ...dimension,
@@ -126,12 +147,22 @@ export function ComponentDimensionsTab({
     state.added ?? dimensions.mapped.map((dimension) => dimension.id)
   ).filter((id) => rowById.has(id));
   const defaultId = state.defaultId ?? addedIds[0];
-  const labelOf = (row: Row) =>
-    state.names[row.dimension.id] ?? row.dimension.label;
+  const labelOf = (row: Row) => {
+    const sourceNames = [
+      ...new Set(Object.values(row.sources).filter((name) => name != null)),
+    ];
+    return (
+      state.names[row.dimension.id] ??
+      (sourceNames.length > 1 ? sourceNames.join(", ") : row.dimension.label)
+    );
+  };
   const matchesSearch = (row: Row) =>
     labelOf(row).toLowerCase().includes(search.trim().toLowerCase());
   const added = addedIds.flatMap((id) => rowById.get(id) ?? []);
-  const available = rows.filter((row) => !addedIds.includes(row.dimension.id));
+  const available = rows.filter(
+    (row) =>
+      !addedIds.includes(row.dimension.id) && !isPickedElsewhere(row.dimension),
+  );
   const shownAdded = added.filter(matchesSearch);
   const shownAvailable = available.filter(matchesSearch);
   const selected =
@@ -168,6 +199,25 @@ export function ComponentDimensionsTab({
     uncheck(ids);
     setAdded(moveBlock([...addedIds, ...ids], ids, beforeId));
     setSelectedId(ids[0]);
+  };
+
+  const handleCreate = (name: string, picks: Record<string, string>) => {
+    const id = `custom-${custom.length + 1}`;
+    const [firstPill] = pills;
+    const kind =
+      firstPill?.dimensions.find((d) => d.label === picks[firstPill.id])
+        ?.kind ?? "string";
+    setCustom((prev) => [
+      ...prev,
+      { id, label: name, kind, tier: "field", columns: [] },
+    ]);
+    onChangeState({
+      ...state,
+      added: [...addedIds, id],
+      names: { ...state.names, [id]: name },
+      picks: { ...state.picks, [id]: picks },
+    });
+    setSelectedId(id);
   };
 
   const handleRemove = (ids: string[]) => {
@@ -216,20 +266,9 @@ export function ComponentDimensionsTab({
     },
   });
 
-  /** The measures that have it, for a dimension some measures lack. */
-  const measuresOf = (row: Row) =>
-    isIncomplete(row)
-      ? pills
-          .filter((pill) => row.sources[pill.id] != null)
-          .map((pill) => pill.name)
-          .join(", ")
-      : undefined;
   // CSSProperties has no index signature for custom properties.
   const trailingStyle = {
-    "--table-col-width": `${Math.max(
-      getTrailingWidth(available.map(measuresOf)),
-      DEFAULT_BADGE_W,
-    )}px`,
+    "--table-col-width": `${DEFAULT_BADGE_W}px`,
   } as CSSProperties;
 
   return (
@@ -237,6 +276,7 @@ export function ComponentDimensionsTab({
       <Flex className={RealS.columns}>
         <Stack className={RealS.column} gap="lg">
           <TextInput
+            display={withAddButton ? "none" : undefined}
             leftSection={<Icon name="search" />}
             placeholder="Search…"
             value={search}
@@ -273,7 +313,9 @@ export function ComponentDimensionsTab({
                           : undefined
                       }
                       checked={checked.has(row.dimension.id)}
-                      active={row.dimension.id === selected?.dimension.id}
+                      active={
+                        !isAdding && row.dimension.id === selected?.dimension.id
+                      }
                       isDragging={drag?.ids.includes(row.dimension.id) ?? false}
                       onToggle={() => toggle(row.dimension.id)}
                       onClick={() => setSelectedId(row.dimension.id)}
@@ -283,43 +325,56 @@ export function ComponentDimensionsTab({
                       onDropBefore={() => dropOnAdded(row.dimension.id)}
                     />
                   ))}
+                  {withAddButton && (
+                    <Button
+                      variant="subtle"
+                      leftSection={<Icon name="add" />}
+                      style={{ alignSelf: "flex-start" }}
+                      onClick={() => setIsAdding(true)}
+                    >
+                      Add
+                    </Button>
+                  )}
                 </Stack>
               </Box>
 
-              <Box {...zoneProps("available", dropOnAvailable)}>
-                <SectionTitle
-                  title="Dimensions not in this metric"
-                  count={available.length}
-                />
-                <Stack gap="sm">
-                  {shownAvailable.length === 0 && (
-                    <EmptyZone>Every dimension is in this metric.</EmptyZone>
-                  )}
-                  {shownAvailable.map((row) => (
-                    <DimensionRow
-                      key={row.dimension.id}
-                      section="available"
-                      row={row}
-                      label={labelOf(row)}
-                      trailing={measuresOf(row)}
-                      checked={checked.has(row.dimension.id)}
-                      active={row.dimension.id === selected?.dimension.id}
-                      isDragging={drag?.ids.includes(row.dimension.id) ?? false}
-                      onToggle={() => toggle(row.dimension.id)}
-                      onClick={() => setSelectedId(row.dimension.id)}
-                      onMove={
-                        isIncomplete(row)
-                          ? undefined
-                          : () => handleAdd([row.dimension.id])
-                      }
-                      onDragStart={() =>
-                        startDrag(row.dimension.id, "available")
-                      }
-                      onDragEnd={endDrag}
-                    />
-                  ))}
-                </Stack>
-              </Box>
+              {!withAddButton && (
+                <Box {...zoneProps("available", dropOnAvailable)}>
+                  <SectionTitle
+                    title="Dimensions not in this metric"
+                    count={available.length}
+                  />
+                  <Stack gap="sm">
+                    {shownAvailable.length === 0 && (
+                      <EmptyZone>Every dimension is in this metric.</EmptyZone>
+                    )}
+                    {shownAvailable.map((row) => (
+                      <DimensionRow
+                        key={row.dimension.id}
+                        section="available"
+                        row={row}
+                        label={labelOf(row)}
+                        checked={checked.has(row.dimension.id)}
+                        active={row.dimension.id === selected?.dimension.id}
+                        isDragging={
+                          drag?.ids.includes(row.dimension.id) ?? false
+                        }
+                        onToggle={() => toggle(row.dimension.id)}
+                        onClick={() => setSelectedId(row.dimension.id)}
+                        onMove={
+                          isIncomplete(row)
+                            ? undefined
+                            : () => handleAdd([row.dimension.id])
+                        }
+                        onDragStart={() =>
+                          startDrag(row.dimension.id, "available")
+                        }
+                        onDragEnd={endDrag}
+                      />
+                    ))}
+                  </Stack>
+                </Box>
+              )}
             </Stack>
           </ScrollArea>
         </Stack>
@@ -327,7 +382,13 @@ export function ComponentDimensionsTab({
         <Divider orientation="vertical" />
 
         <Box className={RealS.column}>
-          {selected ? (
+          {isAdding ? (
+            <NewDimensionPanel
+              pills={pills}
+              onCancel={() => setIsAdding(false)}
+              onAdd={handleCreate}
+            />
+          ) : selected ? (
             <SettingsPanel
               key={selected.dimension.id}
               row={selected}
@@ -552,27 +613,6 @@ function DimensionRow({
 
 const DEFAULT_BADGE_W = 72;
 
-let measureCanvas: HTMLCanvasElement | undefined;
-
-/** Width of the widest trailing label, so the column hugs it. */
-function getTrailingWidth(labels: (string | undefined)[]): number {
-  measureCanvas ??= document.createElement("canvas");
-  const ctx = measureCanvas.getContext("2d");
-  if (!ctx) {
-    return 0;
-  }
-  const rootPx = parseFloat(
-    getComputedStyle(document.documentElement).fontSize,
-  );
-  ctx.font = `400 ${0.875 * rootPx}px ${getComputedStyle(document.body).fontFamily}`;
-  const text = Math.max(
-    0,
-    ...labels.map((label) => (label ? ctx.measureText(label).width : 0)),
-  );
-  const ACTIONS_W = 56; // the two hover buttons need this much room
-  return Math.max(ACTIONS_W, Math.ceil(text) + 4);
-}
-
 /** A dimension's name, and the dimension of each measure behind it. */
 function SettingsPanel({
   row,
@@ -662,6 +702,71 @@ function SettingsPanel({
             Add to metric
           </Button>
         )}
+      </Group>
+    </Stack>
+  );
+}
+
+/** + Add: a name, and the dimension of each measure behind it. */
+function NewDimensionPanel({
+  pills,
+  onCancel,
+  onAdd,
+}: {
+  pills: Pill[];
+  onCancel: () => void;
+  onAdd: (name: string, picks: Record<string, string>) => void;
+}) {
+  const [name, setName] = useState("");
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  const isComplete =
+    name.trim() !== "" && pills.every((pill) => picks[pill.id] != null);
+
+  return (
+    <Stack gap="lg" h="100%">
+      <Title order={4}>New dimension</Title>
+      <TextInput
+        label="Name"
+        placeholder="Dimension name"
+        value={name}
+        onChange={(event) => setName(event.currentTarget.value)}
+        autoFocus
+      />
+      <Stack gap="sm">
+        <Text fw="bold">From each measure</Text>
+        {pills.map((pill) => (
+          <Group key={pill.id} gap="sm" wrap="nowrap">
+            <Group gap="xs" w="40%" wrap="nowrap">
+              <Icon name="ruler" c="text-secondary" />
+              <Text truncate="end">{pill.name}</Text>
+            </Group>
+            <Select
+              flex={1}
+              placeholder="Pick its dimension"
+              searchable
+              data={[...new Set(pill.dimensions.map((d) => d.label))]}
+              value={picks[pill.id] ?? null}
+              onChange={(picked) => {
+                if (picked) {
+                  setPicks((prev) => ({ ...prev, [pill.id]: picked }));
+                  if (name === "") {
+                    setName(picked);
+                  }
+                }
+              }}
+            />
+          </Group>
+        ))}
+      </Stack>
+      <Group gap="sm" mt="auto">
+        <Button
+          variant="filled"
+          disabled={!isComplete}
+          onClick={() => onAdd(name.trim(), picks)}
+        >
+          Add to metric
+        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
       </Group>
     </Stack>
   );
