@@ -7,7 +7,7 @@ import {
   createTokenMessage,
 } from "metabase/embedding/permission-preview/messages";
 
-import { PermissionPreviewFrame } from "./PermissionPreviewFrame";
+import { PermissionPreviewEmbed } from "./PermissionPreviewEmbed";
 
 const mockComponentProvider = jest.fn<void, [{ children: React.ReactNode }]>();
 
@@ -17,8 +17,8 @@ jest.mock("embedding-sdk-bundle/components/public/ComponentProvider", () => ({
     return props.children;
   },
 }));
-jest.mock("./PreviewContent", () => ({
-  PreviewContent: ({
+jest.mock("./PermissionPreviewEmbedContent", () => ({
+  PermissionPreviewEmbedContent: ({
     initialItem,
     onNavigate,
   }: {
@@ -54,7 +54,7 @@ function setup({
     configurable: true,
   });
   window.history.pushState({}, "", path);
-  render(<PermissionPreviewFrame />);
+  render(<PermissionPreviewEmbed />);
   return { parent };
 }
 
@@ -77,7 +77,7 @@ function receiveToken(parent: ParentStub) {
   });
 }
 
-describe("PermissionPreviewFrame", () => {
+describe("PermissionPreviewEmbed", () => {
   const originalRoot = window.MetabaseRoot;
 
   afterEach(() => {
@@ -87,7 +87,7 @@ describe("PermissionPreviewFrame", () => {
   });
 
   it("says where to start when it is opened on its own", () => {
-    render(<PermissionPreviewFrame />);
+    render(<PermissionPreviewEmbed />);
 
     expect(
       screen.getByText(

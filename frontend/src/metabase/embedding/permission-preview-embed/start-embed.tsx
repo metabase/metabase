@@ -7,27 +7,27 @@ import {
 } from "metabase/embedding-sdk/config";
 import { applyDocumentLocales } from "metabase/utils/boot-locale";
 
-import { PermissionPreviewFrame } from "./PermissionPreviewFrame";
+import { PermissionPreviewEmbed } from "./PermissionPreviewEmbed";
 import { addPreviewTokenHeader } from "./preview-requests";
 
-export function startFrame() {
+export function startEmbed() {
   EMBEDDING_SDK_CONFIG.isEmbeddingSdk = true;
   EMBEDDING_SDK_CONFIG.isPermissionPreview = true;
   EMBEDDING_SDK_IFRAME_EMBEDDING_CONFIG.useExistingUserSession = true;
   PLUGIN_API.onBeforeRequestHandlers.setEmbeddingRequestAuthHeaders =
     addPreviewTokenHeader;
 
-  renderFrame();
+  renderEmbed();
 }
 
-async function renderFrame() {
+async function renderEmbed() {
   await applyDocumentLocales();
 
   const rootElement = document.getElementById("root");
 
   if (!rootElement) {
-    throw new Error("no #root element found on the permission preview frame");
+    throw new Error("no #root element found on the permission preview embed");
   }
 
-  createRoot(rootElement).render(<PermissionPreviewFrame />);
+  createRoot(rootElement).render(<PermissionPreviewEmbed />);
 }

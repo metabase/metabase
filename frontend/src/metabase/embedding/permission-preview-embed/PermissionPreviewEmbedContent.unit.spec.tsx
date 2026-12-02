@@ -39,7 +39,7 @@ import {
   createMockParameter,
 } from "metabase-types/api/mocks";
 
-import { PreviewContent } from "./PreviewContent";
+import { PermissionPreviewEmbedContent } from "./PermissionPreviewEmbedContent";
 
 const TEST_PROVIDER = createMetadataProvider({
   databaseId: TEST_DB.id,
@@ -109,7 +109,7 @@ function setup({
 
   const { state } = setupSdkState();
   renderWithSDKProviders(
-    <PreviewContent
+    <PermissionPreviewEmbedContent
       initialItem={initialItem}
       missingItem={missingItem}
       onNavigate={onNavigate}
@@ -123,7 +123,7 @@ function setup({
   return { onNavigate };
 }
 
-describe("PreviewContent", () => {
+describe("PermissionPreviewEmbedContent", () => {
   beforeAll(() => {
     mockGetBoundingClientRect();
   });

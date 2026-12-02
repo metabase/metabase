@@ -136,7 +136,7 @@ const elements = [
     name: "detail-view",
     enforceSharedTiers: false,
   }),
-  // embedding-iframe-sdk, embedding-iframe-sdk-setup, mcp-app and permission-preview-frame must come before
+  // embedding-iframe-sdk, embedding-iframe-sdk-setup, mcp-app and permission-preview-embed must come before
   // shared/embedding: their patterns are subfolders of
   // frontend/src/metabase/embedding/, and the first matching element wins.
   // The data-app-* elements are the Data Apps team's folders inside embedding
@@ -170,8 +170,8 @@ const elements = [
   }),
   createElement({
     type: "app",
-    name: "permission-preview-frame",
-    pattern: "frontend/src/metabase/embedding/permission-preview-frame/**",
+    name: "permission-preview-embed",
+    pattern: "frontend/src/metabase/embedding/permission-preview-embed/**",
   }),
   // App tier because ResourcePreview imports the EAJS runtime
   // (embedding-iframe-sdk), and PreviewPanel then EmbeddingThemeEditorApp import
