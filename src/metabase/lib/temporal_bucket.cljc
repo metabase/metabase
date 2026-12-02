@@ -506,19 +506,6 @@
     s
     (str s lib.display-name/column-display-name-separator (describe-temporal-unit temporal-unit))))
 
-;;; TODO (Cam 6/13/25) -- only used outside of Lib; Lib doesn't use `snake_cased` keys. We should reconsider if this
-;;; belongs in Lib in its current shape.
-(defn ensure-temporal-unit-in-display-name
-  "Append temporal unit into `column-metadata`'s `:display_name` when appropriate.
-
-  This is expected to be called after `:unit` is added into column metadata, ie. in terms of annotate middleware, after
-  the column metadata coming from a driver are merged with result of `column-info`."
-  {:deprecated "0.57.0"}
-  [column-metadata]
-  (if-some [temporal-unit (:unit column-metadata)]
-    (update column-metadata :display_name ensure-ends-with-temporal-unit temporal-unit)
-    column-metadata))
-
 (def ^:private valid-units-for-date     (conj lib.schema.temporal-bucketing/date-bucketing-units :default))
 (def ^:private valid-units-for-time     (conj lib.schema.temporal-bucketing/time-bucketing-units :default))
 (def ^:private valid-units-for-datetime lib.schema.temporal-bucketing/temporal-bucketing-units)
