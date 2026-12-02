@@ -279,7 +279,10 @@
   "Close a context and drop its ref on the shared engine (closing the engine if it was the last context)."
   [^Context context]
   (try (.close context true) (catch Exception _))
-  (release-engine!))
+  (release-engine!)
+  (try (analytics/inc! :metabase-sql-parsing/context-disposals-expired)
+       (catch Throwable e
+         (log/warn e "Failed to increment :metabase-sql-parsing/context-disposals-expired"))))
 
 ;;; ------------------------------------------------ context pool -----------------------------------------
 

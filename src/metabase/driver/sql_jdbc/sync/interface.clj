@@ -105,7 +105,7 @@
 
 (defmulti describe-nested-field-columns
   "Return information about the nestable columns in a `table`. Required for drivers that support
-  `:nested-field-columns`. Results should match the [[metabase.sync.interface/NestedFCMetadata]] schema."
+  `:nested-field-columns`. Results should be a set of `:metabase.sync.schema/table-metadata-field`, or nil."
   {:added "0.43.0", :arglists '([driver database table])}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)

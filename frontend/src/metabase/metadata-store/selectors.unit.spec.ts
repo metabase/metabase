@@ -94,7 +94,10 @@ describe("table relations", () => {
         ],
       }),
       createMockTable({ id: CONNECTED_TABLE_ID, fks: undefined }),
-      createMockTable({ id: HIDDEN_TABLE_ID, visibility_type: "hidden" }),
+      createMockTable({
+        id: HIDDEN_TABLE_ID,
+        data_layer: "hidden",
+      }),
     ],
   });
 

@@ -9,6 +9,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics-interface.core :as analytics-interface]
+   [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-parsing.graal :as graal]
    [metabase.test :as mt]
@@ -88,8 +89,25 @@
       (is (= [[nil nil "people"]]
              (sql-parsing/referenced-tables (sql-parsing/parser :sqlglot) "postgres" sql))))))
 
+(deftest destroying-context-counts-disposal-test
+  (testing "Disposing a pooled Python context increments the disposal counter (#87247)."
+    (mt/with-prometheus-system! [_ system]
+      (#'graal/destroy-context! (#'graal/generate-context!))
+      (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-sql-parsing/context-disposals-expired))))))
+
 (deftest expected-sqlglot-version-test
   (testing "Sqlglot version is properly parsed from pyproject.toml"
     (let [version (graal/expected-sqlglot-version)]
       (is (string? version))
       (is (re-matches #"\d+\.\d+\.\d+" version)))))
+
+(deftest destroying-context-releases-engine-when-metric-inc-fails-test
+  (testing "A failing disposal-metric bump must not leak the context or its engine ref."
+    (let [engine-refs #(:refs @@#'graal/shared-engine 0)
+          refs-before (engine-refs)
+          ctx         (#'graal/generate-context!)]
+      (dynamic-redefs/with-dynamic-fn-redefs [analytics-interface/inc! (fn [k & _]
+                                                                         (when (= k :metabase-sql-parsing/context-disposals-expired)
+                                                                           (throw (Exception. "boom"))))]
+        (try (#'graal/destroy-context! ctx) (catch Exception _)))
+      (is (= refs-before (engine-refs))))))

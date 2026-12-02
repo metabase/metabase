@@ -167,14 +167,35 @@ const ToolCallDetailsModal = ({
 export const AgentToolCallPart = ({
   part,
   onSelect,
+  rightSection,
 }: {
   part: MetabotDebugToolCallMessage;
   onSelect?: (part: MetabotDebugToolCallMessage) => void;
+  /** Content for the right edge of the row, before the actions that show on hover. */
+  rightSection?: ReactNode;
 }) => {
   const [isModalOpen, { open, close }] = useDisclosure(false);
   const clipboard = useClipboard();
   const handleCopy = () => clipboard.copy(JSON.stringify(part, null, 2));
   const handleClick = () => (onSelect ? onSelect(part) : open());
+
+  const actions = (
+    <Flex align="center" gap="xxs" className={Styles.agentPartActions}>
+      <Tooltip label={clipboard.copied ? t`Copied!` : t`Copy`}>
+        <ActionIcon
+          variant="subtle"
+          size="sm"
+          aria-label={t`Copy tool call JSON`}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleCopy();
+          }}
+        >
+          <Icon name="copy" size="1rem" />
+        </ActionIcon>
+      </Tooltip>
+    </Flex>
+  );
 
   return (
     <>
@@ -201,21 +222,14 @@ export const AgentToolCallPart = ({
           <Icon name="gear" c="text-secondary" mr="sm" />
           <Text fw="bold">{part.name}</Text>
         </Flex>
-        <Flex align="center" gap="xxs" className={Styles.agentPartActions}>
-          <Tooltip label={clipboard.copied ? t`Copied!` : t`Copy`}>
-            <ActionIcon
-              variant="subtle"
-              size="sm"
-              aria-label={t`Copy tool call JSON`}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCopy();
-              }}
-            >
-              <Icon name="copy" size="1rem" />
-            </ActionIcon>
-          </Tooltip>
-        </Flex>
+        {rightSection ? (
+          <Flex align="center" gap="sm" flex="0 0 auto" ml="sm">
+            {rightSection}
+            {actions}
+          </Flex>
+        ) : (
+          actions
+        )}
       </Flex>
       {isModalOpen && <ToolCallDetailsModal message={part} onClose={close} />}
     </>
