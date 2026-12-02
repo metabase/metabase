@@ -89,4 +89,4 @@
   "Each of `entity`'s `:serdes/resources` as `[path-segments content]`, next to its YAML file at `resolved`."
   [resolved entity]
   (for [[path content] (sort-by key (:serdes/resources entity))]
-    [(into (vec (drop-last resolved)) (str/split path #"/")) content]))
+    [(into (vec (drop-last resolved)) (serialization/resource-path-segments path)) content]))
