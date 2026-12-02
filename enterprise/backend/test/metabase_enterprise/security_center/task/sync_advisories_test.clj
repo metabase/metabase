@@ -7,10 +7,20 @@
    [metabase-enterprise.security-center.task.sync-advisories :as sync-advisories]
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(defmacro ^:private with-sync-settings-restored!
+  "Run `body`, restoring the settings that `sync-and-evaluate!` writes afterwards."
+  [& body]
+  `(mt/with-temporary-setting-values [~'security-center-last-synced-at         nil
+                                      ~'security-center-last-sync-attempted-at nil
+                                      ~'security-center-last-sync-error        nil
+                                      ~'security-center-last-evaluated-version nil]
+     ~@body))
 
 (deftest sync-and-evaluate-test
   (testing "skips when disabled"
@@ -23,67 +33,124 @@
   (testing "runs fetch then evaluate"
     (let [called (atom [])]
       (mt/with-premium-features #{:admin-security-center}
-        (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
-                                    fetch/sync-advisories!                    #(swap! called conj :fetch)
-                                    matching/evaluate-all-advisories!         #(swap! called conj :evaluate)]
-          (#'sync-advisories/sync-and-evaluate!)
-          (is (= [:fetch :evaluate] @called))))))
+        (with-sync-settings-restored!
+          (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
+                                      fetch/sync-advisories!                    #(swap! called conj :fetch)
+                                      matching/evaluate-all-advisories!         #(swap! called conj :evaluate)]
+            (#'sync-advisories/sync-and-evaluate!)
+            (is (= [:fetch :evaluate] @called)))))))
   (testing "evaluate still runs when fetch throws"
     (let [called (atom [])]
       (mt/with-premium-features #{:admin-security-center}
-        (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
-                                    fetch/sync-advisories!                    #(throw (Exception. "fetch failed"))
-                                    matching/evaluate-all-advisories!         #(swap! called conj :evaluate)]
-          (#'sync-advisories/sync-and-evaluate!)
-          (is (= [:evaluate] @called)))))))
+        (with-sync-settings-restored!
+          (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
+                                      fetch/sync-advisories!                    #(throw (Exception. "fetch failed"))
+                                      matching/evaluate-all-advisories!         #(swap! called conj :evaluate)]
+            (#'sync-advisories/sync-and-evaluate!)
+            (is (= [:evaluate] @called))))))))
 
 (deftest sync-and-evaluate-last-sync-attempt-test
   (mt/with-premium-features #{:admin-security-center}
-    (testing "failed fetch bumps last-sync-attempted-at and records the error"
-      (let [previous #t "2026-01-01T00:00:00Z"]
-        (mt/with-temporary-setting-values [security-center-last-synced-at         previous
-                                           security-center-last-sync-attempted-at previous
-                                           security-center-last-sync-error        nil]
+    (with-sync-settings-restored!
+      (testing "failed fetch bumps last-sync-attempted-at and records the error"
+        (let [previous #t "2026-01-01T00:00:00Z"]
+          (mt/with-temporary-setting-values [security-center-last-synced-at         previous
+                                             security-center-last-sync-attempted-at previous
+                                             security-center-last-sync-error        nil]
+            (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
+                                        fetch/sync-advisories!                    #(throw (ex-info "Advisory fetch failed with status 502" {}))
+                                        matching/evaluate-all-advisories!         (constantly nil)]
+              (#'sync-advisories/sync-and-evaluate!)
+              (is (= previous (settings/security-center-last-synced-at)))
+              (is (not= previous (settings/security-center-last-sync-attempted-at)))
+              (is (= "Advisory fetch failed with status 502" (settings/security-center-last-sync-error)))))))
+      (testing "successful fetch clears the error and sets both timestamps to the same value"
+        (mt/with-temporary-setting-values [security-center-last-synced-at         nil
+                                           security-center-last-sync-attempted-at nil
+                                           security-center-last-sync-error        "Advisory fetch failed with status 502"]
           (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
-                                      fetch/sync-advisories!                    #(throw (ex-info "Advisory fetch failed with status 502" {}))
+                                      fetch/sync-advisories!                    (constantly nil)
                                       matching/evaluate-all-advisories!         (constantly nil)]
             (#'sync-advisories/sync-and-evaluate!)
-            (is (= previous (settings/security-center-last-synced-at)))
-            (is (not= previous (settings/security-center-last-sync-attempted-at)))
-            (is (= "Advisory fetch failed with status 502" (settings/security-center-last-sync-error)))))))
-    (testing "successful fetch clears the error and sets both timestamps to the same value"
-      (mt/with-temporary-setting-values [security-center-last-synced-at         nil
-                                         security-center-last-sync-attempted-at nil
-                                         security-center-last-sync-error        "Advisory fetch failed with status 502"]
-        (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
-                                    fetch/sync-advisories!                    (constantly nil)
-                                    matching/evaluate-all-advisories!         (constantly nil)]
-          (#'sync-advisories/sync-and-evaluate!)
-          (is (some? (settings/security-center-last-sync-attempted-at)))
-          (is (= (settings/security-center-last-synced-at)
-                 (settings/security-center-last-sync-attempted-at)))
-          (is (nil? (settings/security-center-last-sync-error))))))))
+            (is (some? (settings/security-center-last-sync-attempted-at)))
+            (is (= (settings/security-center-last-synced-at)
+                   (settings/security-center-last-sync-attempted-at)))
+            (is (nil? (settings/security-center-last-sync-error)))))))))
 
 (deftest sync-and-evaluate-e2e-test
   (testing "full flow: sync-and-evaluate! runs matching queries and updates match_status"
     (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
       (mt/with-premium-features #{:admin-security-center}
         (mt/test-helpers-set-global-values!
-          (mt/with-temp [:model/SecurityAdvisory advisory
-                         {:advisory_id       "SC-E2E-001"
-                          :severity          "critical"
-                          :title             "E2E test advisory"
-                          :description       "Tests the full sync-and-evaluate flow"
-                          :remediation       "Upgrade"
-                          :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
-                          :matching_query    {:default {:select [[1 :one]]}}
-                          ;; query returns rows unconditionally — tests the full evaluate flow
-                          :match_status      "not_affected"
-                          :published_at      #t "2026-03-24T00:00:00Z"
-                          :updated_at        #t "2026-03-24T00:00:00Z"}]
-            (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
-                                        fetch/sync-advisories!                    (constantly nil)]
-              (#'sync-advisories/sync-and-evaluate!)
-              (let [updated (t2/select-one :model/SecurityAdvisory :id (:id advisory))]
-                (is (= :active (:match_status updated)))
-                (is (some? (:last_evaluated_at updated)))))))))))
+          (with-sync-settings-restored!
+            (mt/with-temp [:model/SecurityAdvisory advisory
+                           {:advisory_id       "SC-E2E-001"
+                            :severity          "critical"
+                            :title             "E2E test advisory"
+                            :description       "Tests the full sync-and-evaluate flow"
+                            :remediation       "Upgrade"
+                            :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
+                            :matching_query    {:default {:select [[1 :one]]}}
+                            ;; query returns rows unconditionally — tests the full evaluate flow
+                            :match_status      "not_affected"
+                            :published_at      #t "2026-03-24T00:00:00Z"
+                            :updated_at        #t "2026-03-24T00:00:00Z"}]
+              (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
+                                          fetch/sync-advisories!                    (constantly nil)]
+                (#'sync-advisories/sync-and-evaluate!)
+                (let [updated (t2/select-one :model/SecurityAdvisory :id (:id advisory))]
+                  (is (= :active (:match_status updated)))
+                  (is (some? (:last_evaluated_at updated))))))))))))
+
+(defn- run-init!
+  "Run the job's `task/init!` on version `tag` with the scheduler stubbed out, and return what it ran at startup."
+  [tag]
+  (let [ran (atom #{})]
+    (with-redefs [config/mb-version-info {:tag tag}]
+      (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
+                                  task/schedule-task!                       (constantly nil)
+                                  task/trigger-now!                         (fn [_] (swap! ran conj :sync))
+                                  matching/evaluate-all-advisories!         #(swap! ran conj :evaluate)]
+        (task/init! ::sync-advisories/SyncAdvisories)))
+    @ran))
+
+(deftest init-reevaluates-when-version-changed-test
+  (mt/with-premium-features #{:admin-security-center}
+    (testing "never synced: syncs at startup"
+      (mt/with-temporary-setting-values [security-center-last-synced-at nil]
+        (is (= #{:sync} (run-init! "v1.64.4")))))
+    (testing "advisories were last evaluated on another version: re-evaluates on this node, without a sync"
+      (mt/with-temporary-setting-values [security-center-last-synced-at          #t "2026-01-01T00:00:00Z"
+                                         security-center-last-evaluated-version "v1.64.3"]
+        (is (= #{:evaluate} (run-init! "v1.64.4")))
+        (is (= "v1.64.4" (settings/security-center-last-evaluated-version)))))
+    (testing "advisories were last evaluated on this version: waits for the schedule"
+      (mt/with-temporary-setting-values [security-center-last-synced-at          #t "2026-01-01T00:00:00Z"
+                                         security-center-last-evaluated-version "v1.64.4"]
+        (is (= #{} (run-init! "v1.64.4")))))
+    (testing "a build without a version tag: neither re-evaluates nor clears the stored version"
+      (mt/with-temporary-setting-values [security-center-last-synced-at          #t "2026-01-01T00:00:00Z"
+                                         security-center-last-evaluated-version "v1.64.4"]
+        (is (= #{} (run-init! nil)))
+        (is (= "v1.64.4" (settings/security-center-last-evaluated-version)))))))
+
+(defn- sync-and-evaluate-on!
+  "Run [[sync-advisories/sync-and-evaluate!]] on version `tag`, with fetch, evaluation and notifications stubbed."
+  [tag]
+  (with-redefs [config/mb-version-info {:tag tag}]
+    (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled?  (constantly true)
+                                fetch/sync-advisories!                     (constantly nil)
+                                matching/evaluate-all-advisories!          (constantly nil)
+                                sync-advisories/send-repeat-notifications! (constantly nil)]
+      (#'sync-advisories/sync-and-evaluate!))))
+
+(deftest sync-and-evaluate-records-evaluated-version-test
+  (mt/with-premium-features #{:admin-security-center}
+    (with-sync-settings-restored!
+      (mt/with-temporary-setting-values [security-center-last-evaluated-version "v1.64.3"]
+        (testing "records the running version"
+          (sync-and-evaluate-on! "v1.64.4")
+          (is (= "v1.64.4" (settings/security-center-last-evaluated-version))))
+        (testing "a build without a version tag keeps the previous version"
+          (sync-and-evaluate-on! nil)
+          (is (= "v1.64.4" (settings/security-center-last-evaluated-version))))))))
