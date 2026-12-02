@@ -629,3 +629,23 @@
           (testing "control: an expectation of another row fails"
             (is (=? {"the person with an order" {:status :failed}}
                     (run sql [{"id" 2 "name" "def"}])))))))))
+
+;;; ------------------------------------------------- Lock targets -------------------------------------------------
+
+(deftest a-lock-target-names-the-input-as-the-query-reads-it-test
+  ;; The driver this test has run on. `FOR UPDATE OF` differs between the databases that have it.
+  (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres})
+    (let [[int-type] (data-testing.test-util/cast-types)
+          run        (fn [sql rows]
+                       (outcomes (run-card-test! (native-card sql)
+                                                 [(orders-rows [:id :user_id] [[1 7] [2 8]])]
+                                                 [{:type :equals :name "the input's ids" :format :rows
+                                                   :columns [{:name "id" :cast_type int-type}] :rows rows}])))
+          sql        (str "SELECT id FROM " (data-testing.test-util/qualified :orders)
+                          " FOR UPDATE OF " (:name (data-testing.test-util/table-ref :orders)))]
+      (testing "the query runs on the input"
+        (is (= {"the input's ids" :passed}
+               (run sql [{"id" 1} {"id" 2}]))))
+      (testing "control: an expectation of another row fails"
+        (is (=? {"the input's ids" {:status :failed}}
+                (run sql [{"id" 1} {"id" 3}])))))))
