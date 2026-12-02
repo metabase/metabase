@@ -204,8 +204,8 @@
             {failed    true
              delivered false}         (group-by #(contains? undelivered (:channel_type %)) (:handlers notif))]
         (if (and undelivered (seq delivered))
-          ;; a partial delivery counts as notified, so the next sync does not send the delivered channels again;
-          ;; it retries the failed channel only
+          ;; a partial delivery sets last_notified_at (unless `set-notified?` is false, for a retry), so the next sync
+          ;; resends only the failed channel
           (do
             (log/errorf "Advisory %s was not delivered to %s" (:advisory_id advisory)
                         (str/join ", " (map (comp u/qualified-name :channel_type) failed)))
@@ -245,8 +245,8 @@
     (compute-slack-recipients slack-channel) (conj :channel/slack)))
 
 (defn failed-channel-types
-  "The channel types whose last notification of `advisory` failed, among those still configured to send to the same
-  place."
+  "The channel types whose last notification of `advisory` failed, among those still configured; for Slack, only when
+  the configured channel is the one that failed."
   [advisory]
   (let [{:keys [slack-channel] :as config} (saved-config)
         configured                         (configured-channel-types config)]

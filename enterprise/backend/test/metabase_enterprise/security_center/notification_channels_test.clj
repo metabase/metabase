@@ -98,11 +98,11 @@
     (testing "a transient failure reads as unknown at first"
       (is (= [:unknown] (item-statuses first-fail))))
     (let [still-failing (at 6 #(probe! first-fail :smtp unreachable))]
-      (testing "and while it has lasted less than 12 hours"
+      (testing "and while it has lasted less than 11 hours"
         (is (= "2026-11-30T00:00Z" (-> still-failing :channels first :failing_since)))
         (is (= [:unknown] (item-statuses still-failing))))
       (let [failed (at 12 #(probe! still-failing :smtp unreachable))]
-        (testing "fails the check once it has lasted 12 hours"
+        (testing "fails the check once it has lasted 11 hours"
           (is (= [:fail] (item-statuses failed))))
         (testing "one success clears it"
           (let [ok (at 13 #(probe! failed))]
@@ -123,6 +123,11 @@
     (is (= [:fail] (item-statuses {:channels [{:channel "email", :result "ok"}]} :email? false))))
   (testing "not checked yet"
     (is (= [:unknown] (item-statuses nil))))
+  (testing "the third failure in a row fails the check, though the job started a little early"
+    (is (= [:fail] (item-statuses {:channels [{:channel       "email"
+                                               :result        "unreachable"
+                                               :failing_since "2026-11-30T00:00:00Z"
+                                               :failed_at     "2026-11-30T11:59:59.995Z"}]}))))
   (testing "a Slack target missing from the cache never fails, however long it lasts"
     (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#private", :result "not-cached"}]}
                                      :email? false :slack-channel "#private"))))

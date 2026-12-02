@@ -33,8 +33,9 @@
   #{"missing-scope" "not-cached"})
 
 (def ^:private transient-failure-threshold
-  ;; with the job every 6 hours, the third failure in a row
-  (t/hours 12))
+  ;; under two 6-hour job intervals, so the third scheduled failure in a row fails the check even when the job starts
+  ;; a little early
+  (t/hours 11))
 
 (mr/def ::result
   "What the refresh found for one channel."
@@ -65,7 +66,7 @@
       "ok"
       (catch Throwable e
         (if (some #(instance? AuthenticationFailedException %) (u/full-exception-chain e))
-          (do (log/error e "Security Center notifications: the SMTP server rejected the credentials")
+          (do (log/error e "Security Center notifications: the SMTP server didn't accept the login")
               "auth-failed")
           (do (log/warn e "Security Center notifications: couldn't connect to the SMTP server")
               "unreachable"))))))
@@ -169,7 +170,7 @@
   (case [channel result]
     ["email" "ok"]                (tru "Email notifications can be sent")
     ["email" "no-recipients"]     (tru "No email recipient of Security Center notifications has an email address")
-    ["email" "auth-failed"]       (tru "The SMTP server rejected the username or password")
+    ["email" "auth-failed"]       (tru "The SMTP server didn''t accept the login. Check the username, password and security settings.")
     ["email" "unreachable"]       (tru "Couldn''t connect to the SMTP server. Check the server logs for the underlying error.")
     ["slack" "ok"]                (tru "Slack notifications can be sent to {0}" target)
     ["slack" "not-connected"]     (tru "Slack isn''t connected, or its token is no longer valid")
@@ -177,7 +178,8 @@
     ["slack" "channel-archived"]  (tru "The Slack channel {0} is archived" target)
     ["slack" "missing-scope"]     (tru "The Slack app lacks a permission needed to check the channel {0}" target)
     ["slack" "not-cached"]        (tru "Couldn''t check {0}: it isn''t in the list of Slack channels Metabase can see. If it''s a private channel, make sure the Metabase bot is in it." target)
-    (tru "Couldn''t check {0}. Check the server logs for the underlying error." channel)))
+    ["slack" "error"]             (tru "Couldn''t check Slack. Check the server logs for the underlying error.")
+    (tru "Couldn''t check this channel. Check the server logs for the underlying error.")))
 
 (defn- status
   [{:keys [result] :as channel-result}]
