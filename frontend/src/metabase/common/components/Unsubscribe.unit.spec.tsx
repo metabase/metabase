@@ -49,11 +49,14 @@ const setup = ({
   });
   setupEnterpriseOnlyPlugin("whitelabel");
   const response = { title: "Orders alert" };
+  const unsubscribeResponse = { ...response, undo_token: "undo-token" };
   if (subscriptionType === "pulse") {
-    setupUnsubscribeFromPulseEndpoint(response, { status });
+    setupUnsubscribeFromPulseEndpoint(unsubscribeResponse, { status });
     setupUndoUnsubscribeFromPulseEndpoint(response);
   } else {
-    setupUnsubscribeFromNotificationByEmailEndpoint(response, { status });
+    setupUnsubscribeFromNotificationByEmailEndpoint(unsubscribeResponse, {
+      status,
+    });
     setupUndoUnsubscribeFromNotificationByEmailEndpoint(response);
   }
 
@@ -145,6 +148,10 @@ describe.each(["pulse", "notification"] as const)(
       expect(fetchMock.callHistory.calls(`path:${endpoint}/undo`)).toHaveLength(
         1,
       );
+      const undoBody: unknown = await fetchMock.callHistory
+        .lastCall(`path:${endpoint}/undo`)
+        ?.request?.json();
+      expect(undoBody).toEqual({ undo_token: "undo-token" });
 
       await userEvent.click(
         screen.getByRole("button", { name: "Unsubscribe" }),

@@ -16,6 +16,7 @@
    [metabase.driver :as driver]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
@@ -1388,6 +1389,7 @@
         (mt/dataset sad-toucan-incidents
           (mt/with-temp [:model/Collection collection {}
                          :model/Dashboard {dashboard-id :id} {:name       "Daily Sad Toucans"
+                                                              :collection_id (:id collection)
                                                               :parameters [{:name    "X"
                                                                             :slug    "x"
                                                                             :id      "__X__"
@@ -1425,7 +1427,8 @@
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-fake-inbox
         (mt/with-temp [:model/Collection collection {}
-                       :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans"}
+                       :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans"
+                                                             :collection_id (:id collection)}
                        :model/Card       card {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
           (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
           (api.card-test/with-cards-in-readable-collection! [card]
@@ -1444,24 +1447,28 @@
                      (-> channel-messages :channel/email first :subject))))))))))
 
 (deftest send-test-pulse-to-non-user-test
-  (testing "sending test email to non user won't include unsubscribe link (#43391)"
+  (testing "a test email omits the unsubscribe link even when the request names another user's subscription"
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-fake-inbox
         (mt/dataset sad-toucan-incidents
           (mt/with-temp [:model/Collection collection {}
                          :model/Dashboard {dashboard-id :id} {:name       "Unsaved Subscription Test"
+                                                              :collection_id (:id collection)
                                                               :parameters [{:name    "X"
                                                                             :slug    "x"
                                                                             :id      "__X__"
                                                                             :type    "category"
                                                                             :default 3}]}
-                         :model/Card       card  {:dataset_query (mt/mbql-query incidents {:aggregation [[:count]]})}]
+                         :model/Card       card  {:dataset_query (mt/mbql-query incidents {:aggregation [[:count]]})}
+                         :model/Pulse      {pulse-id :id} {:creator_id (mt/user->id :crowberto)
+                                                           :dashboard_id dashboard-id}]
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
             (api.card-test/with-cards-in-readable-collection! [card]
               (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
                                        (is (= {:ok true}
                                               (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                                    {:name          (mt/random-name)
+                                                                    {:id            pulse-id
+                                                                     :name          (mt/random-name)
                                                                      :dashboard_id  dashboard-id
                                                                      :cards         [{:id                (:id card)
                                                                                       :include_csv       false
@@ -1481,6 +1488,23 @@
                         :subject "Unsaved Subscription Test"
                         :recipient-type nil}
                        (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) #"Unsaved Subscription Test" #"Unsubscribe")))))))))))
+
+(deftest send-test-pulse-requires-dashboard-read-access-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Confidential dashboard"}
+                   :model/Card       card             {:dataset_query (lib/query (mt/metadata-provider)
+                                                                                 (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (api.card-test/with-cards-in-readable-collection! [card]
+        (is (empty?
+             (pulse.test-util/with-captured-channel-send-messages!
+               (mt/user-http-request :rasta :post 403 "pulse/test"
+                                     {:name         "Preview"
+                                      :dashboard_id dashboard-id
+                                      :cards        [{:id                (:id card)
+                                                      :include_csv       false
+                                                      :include_xls       false
+                                                      :dashboard_card_id nil}]
+                                      :channels     [daily-email-channel]}))))))))
 
 (deftest send-test-alert-with-http-channel-test
   (testing "POST /api/pulse/test send test alert to a http channel"
@@ -2045,7 +2069,7 @@
   (testing "POST /api/pulse/test sends for a channel whose schedule is not filled in yet (#17657)"
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection collection {}
-                     :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans"}
+                     :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans" :collection_id (:id collection)}
                      :model/Card       card {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
         (api.card-test/with-cards-in-readable-collection! [card]

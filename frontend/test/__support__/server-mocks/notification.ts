@@ -8,6 +8,7 @@ import type {
   ListNotificationsRequest,
   Notification,
   NotificationId,
+  UndoUnsubscribeResponse,
   UnsubscribeResponse,
 } from "metabase-types/api";
 import { createMockNotification } from "metabase-types/api/mocks";
@@ -23,7 +24,7 @@ export const setupUnsubscribeFromNotificationByEmailEndpoint = (
 };
 
 export const setupUndoUnsubscribeFromNotificationByEmailEndpoint = (
-  response: UnsubscribeResponse,
+  response: UndoUnsubscribeResponse,
 ) => {
   fetchMock.post("path:/api/notification/unsubscribe/undo", response);
 };

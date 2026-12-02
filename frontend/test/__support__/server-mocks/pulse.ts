@@ -4,6 +4,7 @@ import type { DeepPartial } from "metabase/embedding-sdk/types/utils";
 import type {
   ChannelApiResponse,
   DashboardSubscription,
+  UndoUnsubscribeResponse,
   UnsubscribeResponse,
 } from "metabase-types/api";
 
@@ -21,7 +22,7 @@ export const setupUnsubscribeFromPulseEndpoint = (
 };
 
 export const setupUndoUnsubscribeFromPulseEndpoint = (
-  response: UnsubscribeResponse,
+  response: UndoUnsubscribeResponse,
 ) => {
   fetchMock.post("path:/api/pulse/unsubscribe/undo", response);
 };
