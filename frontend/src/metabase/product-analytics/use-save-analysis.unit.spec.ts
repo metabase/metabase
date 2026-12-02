@@ -29,7 +29,10 @@ import {
 
 import type { AnalysisCard } from "./analysis-card";
 import { getTableQuery } from "./base-query";
-import { isJustCreated } from "./use-add-to-dashboard-toast";
+import {
+  JUST_CREATED_STATE,
+  isJustCreated,
+} from "./use-add-to-dashboard-toast";
 import { useSaveAnalysis } from "./use-save-analysis";
 
 registerVisualizations();
@@ -75,6 +78,7 @@ const setup = ({
         card: CARD,
         datasetQuery: DATASET_QUERY,
         hasUnsavedChanges,
+        createdState: JUST_CREATED_STATE,
       }),
     {
       withRouter: true,

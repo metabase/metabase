@@ -29,6 +29,8 @@ const SETTINGS: HabitSettings = {
   date_range: "past90days",
   counting: "person",
   granularity: "week",
+  "display.settings": {},
+  "display.colors": {},
   drill: null,
   "habit.active": null,
   "habit.values": "count",

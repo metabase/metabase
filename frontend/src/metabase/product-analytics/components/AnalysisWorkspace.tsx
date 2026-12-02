@@ -1,5 +1,5 @@
 import { useDisclosure } from "@mantine/hooks";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -16,6 +16,7 @@ import type {
   ProductAnalysis,
   ProductAnalyticsKind,
   TableId,
+  VisualizationSettings,
 } from "metabase-types/api";
 
 import {
@@ -30,17 +31,22 @@ import {
 } from "../analysis-card";
 import { getDrillMode } from "../drills/drill-mode";
 import {
+  JUST_CREATED_STATE,
+  JUST_CREATED_WITH_DISPLAY_STATE,
   isJustCreated,
+  isJustCreatedWithDisplay,
   useAddToDashboardToast,
 } from "../use-add-to-dashboard-toast";
 import { useAnalysis } from "../use-analysis";
 import { useSaveAnalysis } from "../use-save-analysis";
+import { useSettledValue } from "../use-settled-value";
 import { useStoredSettings } from "../use-stored-settings";
 
 import { AnalysisResult } from "./AnalysisResult";
 import { AnalysisTitle, getNewAnalysisTitle } from "./AnalysisTitle";
 import { AnalysisToolbar } from "./AnalysisToolbar";
 import S from "./AnalysisWorkspace.module.css";
+import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 import { DrillModal } from "./DrillModal";
 import { FilterPills } from "./FilterPills";
 import { SetupPanel } from "./SetupPanel";
@@ -65,10 +71,11 @@ type AnalysisWorkspaceProps = {
 };
 
 /**
- * An analysis: the title and toolbar across the top, and the result below.
- * Without a table, the toolbar's table picker opens and nothing shows below.
- * Picking a table runs the analysis, and each settings change reruns it. A
- * saved analysis runs its card until its settings change.
+ * An analysis: the title and toolbar across the top, and below them the setup
+ * panel, the result and the display panel side by side. Without a table, the
+ * toolbar's table picker opens and nothing shows below. Picking a table runs
+ * the analysis, and each change to a setting the query reads reruns it. A
+ * saved analysis runs its card until one of those settings changes.
  */
 export const AnalysisWorkspace = ({
   kind,
@@ -87,9 +94,12 @@ export const AnalysisWorkspace = ({
   const [areFiltersExpanded, { open: expandFilters, toggle: toggleFilters }] =
     useDisclosure(false);
   // A saved analysis opens on its result. A new one opens on its setup, and
-  // keeps it open through the first save, which opens the saved analysis.
+  // keeps it and the display panel open through the first save, which opens
+  // the saved analysis.
   const [isSetupOpen, { close: closeSetup, toggle: toggleSetup }] =
     useDisclosure(saved === undefined || isJustCreated(location.state));
+  const [isDisplayOpen, { close: closeDisplay, toggle: toggleDisplay }] =
+    useDisclosure(isJustCreatedWithDisplay(location.state));
   const metadataProvider = useMetadataProvider(eventTable?.db_id ?? null);
   const savedProductAnalysis = saved?.productAnalysis;
   const savedSettings = useMemo(
@@ -106,14 +116,20 @@ export const AnalysisWorkspace = ({
         : undefined,
     [savedProductAnalysis],
   );
-  const { storedSettings, hasUnsavedChanges, onChangeSettings } =
-    useStoredSettings<Settings>(savedSettings);
+  const {
+    storedSettings,
+    hasUnsavedChanges,
+    hasUnsavedQueryChanges,
+    onChangeSettings,
+  } = useStoredSettings<Settings>(savedSettings);
   const {
     settings,
     baseQuery,
     title,
     display,
+    derivedVizSettings,
     vizSettings,
+    colorSlots,
     productAnalysis,
     query,
     datasetQuery,
@@ -126,10 +142,32 @@ export const AnalysisWorkspace = ({
     table: eventTable,
     storedSettings,
     roleColumnKeys: savedRoleColumnKeys,
+    // A display change is drawn over the same result, so the card still runs.
     cardId:
-      saved !== undefined && !hasUnsavedChanges ? saved.card.id : undefined,
+      saved !== undefined && !hasUnsavedQueryChanges
+        ? saved.card.id
+        : undefined,
   });
   const config = getAnalysisConfig(kind);
+
+  // A rerun has no result until it finishes, so the chart and the display
+  // panel keep the last run's. The panel still shows the current settings.
+  const shownRawSeries = useSettledValue(rawSeries, isRunning);
+  const displayChart = useMemo(
+    (): DisplayPanelChart | null =>
+      shownRawSeries !== null &&
+      derivedVizSettings !== undefined &&
+      vizSettings !== undefined &&
+      colorSlots !== undefined
+        ? {
+            series: shownRawSeries,
+            settings: vizSettings,
+            derivedSettings: derivedVizSettings,
+            colorSlots,
+          }
+        : null,
+    [shownRawSeries, derivedVizSettings, vizSettings, colorSlots],
+  );
 
   const mode = useMemo(
     () =>
@@ -194,6 +232,9 @@ export const AnalysisWorkspace = ({
     card: analysisCard,
     datasetQuery,
     hasUnsavedChanges,
+    createdState: isDisplayOpen
+      ? JUST_CREATED_WITH_DISPLAY_STATE
+      : JUST_CREATED_STATE,
   });
   const { isPickerOpen, closePicker } = useAddToDashboardToast();
 
@@ -207,6 +248,21 @@ export const AnalysisWorkspace = ({
     handleBaseQueryChange(newBaseQuery);
     expandFilters();
   };
+
+  const handleDisplaySettingsChange = useCallback(
+    (displaySettings: VisualizationSettings) =>
+      onChangeSettings({ "display.settings": displaySettings }),
+    [onChangeSettings],
+  );
+
+  const displayColors = settings?.["display.colors"];
+  const handleDisplayColorChange = useCallback(
+    (key: string, color: string) =>
+      onChangeSettings({
+        "display.colors": { ...displayColors, [key]: color },
+      }),
+    [displayColors, onChangeSettings],
+  );
 
   return (
     <Stack flex={1} h="100%" gap={0} bg="background_page-secondary">
@@ -275,16 +331,26 @@ export const AnalysisWorkspace = ({
                   <AnalysisResult
                     title={title}
                     display={display}
-                    rawSeries={rawSeries}
+                    rawSeries={shownRawSeries}
                     isRunning={isRunning}
                     error={analysisError}
                     mode={mode}
+                    isDisplayOpen={isDisplayOpen}
+                    onToggleDisplay={toggleDisplay}
                   />
                 ) : (
                   <TableNotSetUp table={table} />
                 ))}
             </LoadingAndErrorWrapper>
           </Paper>
+          {isDisplayOpen && isTableSetUp && (
+            <DisplayPanel
+              chart={displayChart}
+              onChangeSettings={handleDisplaySettingsChange}
+              onChangeColor={handleDisplayColorChange}
+              onClose={closeDisplay}
+            />
+          )}
         </Group>
       )}
       {settings?.drill != null && drill !== undefined && (

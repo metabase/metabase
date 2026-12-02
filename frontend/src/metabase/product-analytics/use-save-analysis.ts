@@ -24,7 +24,7 @@ import type {
 } from "metabase-types/api";
 
 import type { AnalysisCard } from "./analysis-card";
-import { JUST_CREATED_STATE } from "./use-add-to-dashboard-toast";
+import type { JUST_CREATED_STATE } from "./use-add-to-dashboard-toast";
 
 type UseSaveAnalysisOptions = {
   savedCard: Card | undefined;
@@ -33,6 +33,8 @@ type UseSaveAnalysisOptions = {
   /** The analysis's query, for the save modal's question. */
   datasetQuery: DatasetQuery | undefined;
   hasUnsavedChanges: boolean;
+  /** The router state for the navigation to a new card's page. */
+  createdState: typeof JUST_CREATED_STATE;
 };
 
 /**
@@ -52,6 +54,7 @@ export const useSaveAnalysis = ({
   card,
   datasetQuery,
   hasUnsavedChanges,
+  createdState,
 }: UseSaveAnalysisOptions) => {
   const [createCard] = useCreateCardMutation();
   const [updateCard] = useUpdateCardMutation();
@@ -157,7 +160,7 @@ export const useSaveAnalysis = ({
       } else {
         navigate(Urls.productAnalysis(created.id), {
           replace: true,
-          state: JUST_CREATED_STATE,
+          state: createdState,
         });
       }
     } finally {
