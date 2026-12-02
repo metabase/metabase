@@ -11,6 +11,7 @@
    [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.self.core :as self.core]
+   [metabase.metabot.test-util :as mut]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.used-tables :as used-tables]
@@ -291,6 +292,21 @@
     (testing "by default the rewound errored turn is dropped"
       (is (= ["u2" "a2"]
              (map :id (metabot-persistence/messages->threaded-client-messages rows)))))))
+
+(deftest ^:parallel messages->threaded-client-messages-keeps-rewound-aborted-turn-test
+  (testing "with :include-rewound-errors? a rewound aborted turn is kept like an errored one"
+    (let [deleted-at (t/offset-date-time)
+          messages   (metabot-persistence/messages->threaded-client-messages
+                      [{:id 1 :role :user :external_id "u1" :deleted_at deleted-at
+                        :data [{:type "text" :text "revenue"}]}
+                       {:id 2 :role :assistant :external_id "a1" :deleted_at deleted-at
+                        :finished false :data [{:type "text" :text "partial"}]}
+                       {:id 3 :role :user :external_id "u2" :data [{:type "text" :text "orders"}]}
+                       {:id 4 :role :assistant :external_id "a2" :finished true
+                        :data [{:type "text" :text "here"}]}]
+                      {:include-rewound-errors? true})]
+      (is (= ["u1" "a1" "u2" "a2"] (map :id messages)))
+      (is (nil? (:parent_message_id (nth messages 2)))))))
 
 (deftest ^:parallel messages->threaded-client-messages-drops-cleanly-superseded-turn-test
   (testing "even with :include-rewound-errors?, a soft-deleted prompt with no error is dropped"
@@ -1751,14 +1767,20 @@
                                  :result {:output "Table 7 was not found. Call `search` for a table id."
                                           :error  {:class :recoverable
                                                    :code  :metabase.metabot.tools.recoverable.common/not-found}}}]))))
-        (testing (str "a call that failed with an exception no tool declared replays one neutral sentence, "
-                      "because the live text's instruction not to retry was for the turn that failed")
-          (is (= "This call failed with an unexpected error."
+        (testing (str "a call that failed with an exception no tool declared replays the text the model read, "
+                      "because its instruction not to retry ends at the user's next message")
+          (is (= (:output mut/internal-failure)
                  (tool-content [{:type :tool-input :id "c1" :function "search" :arguments {}}
-                                {:type   :tool-output :id "c1"
-                                 :result {:output (str "This call failed with an unexpected error. Don't retry the "
-                                                       "same call. Try another approach, or tell the user it failed.")
-                                          :error  {:class :unrecoverable :code :internal}}}]))))
+                                {:type :tool-output :id "c1" :result mut/internal-failure}]))))
+        (testing (str "a row stored before the live text was stored holds the short sentence for a failure that no "
+                      "tool declared, and replays exactly that sentence")
+          (is (= "This call failed with an unexpected error."
+                 (:content (last (metabot-persistence/tool-part->llm-messages
+                                  {:type       "tool-search"
+                                   :toolCallId "c1"
+                                   :state      "output-error"
+                                   :input      {}
+                                   :errorText  "This call failed with an unexpected error."}))))))
         (testing (str "a failed call with no output replays the fallback text that the adapters send, "
                       "not an empty string")
           (is (= "Tool execution failed"
