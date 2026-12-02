@@ -541,6 +541,9 @@ describe("App", () => {
             fetchMock.callHistory.calls("path:/api/session/properties"),
           ).toHaveLength(1),
         );
+        // Let the boot-time settings arrive, so that the next settings
+        // request can only come from the write
+        await act(() => fetchMock.callHistory.flush(true));
 
         dragResizeHandle(-200);
 
