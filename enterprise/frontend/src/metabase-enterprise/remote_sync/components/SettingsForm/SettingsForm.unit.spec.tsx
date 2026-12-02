@@ -187,17 +187,17 @@ describe("SettingsForm", () => {
       await screen.findByLabelText("Repository URL"),
       "https://github.com/acme/metabase.git",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
-      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+      screen.getByRole("radio", { name: /Publish from Git/ }),
     );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
 
+    expect(
+      await screen.findByRole("switch", { name: /Pull changes automatically/ }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("switch", { name: "Marketing" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", { name: /Pull changes automatically/ }),
-    ).toBeInTheDocument();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Set up git integration" }),
@@ -230,21 +230,19 @@ describe("SettingsForm", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps main branch unprotected while changes aren't pushed", async () => {
+  it("blocks publishing from git while changes aren't pushed", async () => {
     setup({
       isEnabled: true,
       url: "https://github.com/acme/metabase.git",
       dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
     });
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Advanced" }),
-    );
-
     expect(
-      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
     ).toBeDisabled();
-    expect(screen.getByText(/Push your changes first/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Push your changes first/),
+    ).toBeInTheDocument();
   });
 
   it.each([

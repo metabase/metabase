@@ -36,8 +36,8 @@ import { SyncTaskModal } from "../SyncTaskModal";
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
-import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
+import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
 import { TestConnectionButton } from "./TestConnectionButton";
 import { TokenInput } from "./TokenInput";
@@ -192,6 +192,13 @@ function PageFormBody({
         >
           <ConnectionSection />
         </SettingsSection>
+        <SettingsSection
+          title={t`How do you want to sync with git?`}
+          titleProps={SETTINGS_CARD_TITLE_PROPS}
+          stackProps={SETTINGS_CARD_STACK_PROPS}
+        >
+          <SyncTypeRadioGroup />
+        </SettingsSection>
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={t`By default, this instance will regularly auto-sync with the main branch in git.`}
@@ -225,6 +232,7 @@ function ModalFormBody({
     <Form>
       <Stack gap="lg">
         <ConnectionSection />
+        <SyncTypeRadioGroup label={t`How do you want to sync with git?`} />
         <SyncSection
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
@@ -259,7 +267,6 @@ function SyncSection({
   return (
     <>
       <BranchInput />
-      <ProtectMainBranchSwitch />
       {match(values.type)
         .with("read-write", () => (
           <CollectionsSection

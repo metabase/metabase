@@ -30,10 +30,7 @@ describe("Remote Sync first-time setup", () => {
       .should("be.visible")
       .clear()
       .type(LOCAL_GIT_URL);
-    cy.button("Advanced").click();
-    cy.findByRole("switch", { name: /Protect the main branch/ }).uncheck({
-      force: true,
-    });
+    cy.findByLabelText("Use git-backed version control").click();
     cy.button("Set up git integration").click();
     cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
     assertLibrarySynced();
@@ -86,9 +83,7 @@ describe("Remote Sync first-time setup", () => {
       cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL, {
         scrollBehavior: "center",
       });
-      cy.findByRole("switch", { name: /Protect the main branch/ }).uncheck({
-        force: true,
-      });
+      cy.findByLabelText("Use git-backed version control").click();
       cy.button("Set up git integration").click();
     });
     cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
