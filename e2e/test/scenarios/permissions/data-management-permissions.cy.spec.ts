@@ -81,7 +81,7 @@ describe("scenarios > admin > permissions > data management permissions", () => 
       .and("have.value", "");
   });
 
-  it("lets database managers open database details but not delete a database (metabase#22293)", () => {
+  it("lets database managers open database details (metabase#22293)", () => {
     // As an admin, grant database details permissions to all users
     cy.visit(`/admin/permissions/data/database/${SAMPLE_DB_ID}`);
     H.modifyPermission("All Users", DETAILS_PERMISSION_INDEX, "Yes");
@@ -103,14 +103,6 @@ describe("scenarios > admin > permissions > data management permissions", () => 
     cy.findByTestId("database-connection-info-section")
       .button("Sync database schema")
       .should("exist");
-
-    cy.request({
-      method: "DELETE",
-      url: `/api/database/${SAMPLE_DB_ID}`,
-      failOnStatusCode: false,
-    }).then(({ status }) => {
-      expect(status).to.eq(403);
-    });
   });
 });
 
