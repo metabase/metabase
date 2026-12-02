@@ -285,30 +285,37 @@
 
   The RRF score is calculated as: 1 / (k + r) where k defaults to 60 (typical RRF constant)"
   ([result-lists]
-   (reciprocal-rank-fusion result-lists 60))
-  ([result-lists k]
+   (reciprocal-rank-fusion result-lists 60 (constantly 1.0)))
+  ([result-lists k weight-fn]
    ;; Remove empty result lists, as they're common, and can save a lot of work.
    (let [result-lists (keep seq result-lists)]
      (if (<= (count result-lists) 1)
        (first result-lists)
        (let [rrf-results (reduce
                           (fn [acc-map result-list]
-                            (reduce-kv
-                             (fn [acc rank search-result]
-                               (let [id        (search-result-id search-result)
-                                     rrf-score (/ 1.0 (+ k (inc rank)))]
-                                 (if (contains? acc id)
-                                   (update-in acc [id :rrf] + rrf-score)
-                                   (assoc acc id {:search-result search-result
-                                                  :rrf           rrf-score}))))
-                             acc-map
-                             (vec result-list)))
+                            (let [weight (weight-fn result-list)]
+                              (reduce-kv
+                               (fn [acc rank search-result]
+                                 (let [id        (search-result-id search-result)
+                                       rrf-score (/ weight (+ k (inc rank)))]
+                                   (if (contains? acc id)
+                                     (update-in acc [id :rrf] + rrf-score)
+                                     (assoc acc id {:search-result search-result
+                                                    :rrf           rrf-score}))))
+                               acc-map
+                               (vec result-list))))
                           {}
                           result-lists)]
          (->> rrf-results
               vals
               (sort-by :rrf >)
               (map :search-result)))))))
+
+(defn- query-weight
+  "Weight of one query's ranking in the fusion of a search's queries. A broad query matches many entities, and its
+  top hits are weaker evidence than the top hits of a query that matches few, so its ranking counts for less."
+  [ranked]
+  (/ 1.0 (Math/log (+ Math/E (count ranked)))))
 
 (defn- run-searches
   "Execute multiple search queries in parallel. Returns one `{:ranked results}` per query, or `{:error e}` for a
@@ -470,7 +477,7 @@
                             (log/error error "[METABOT-SEARCH] A search query failed; returning the other queries' results")))
         fused-ranked    (reciprocal-rank-fusion
                          (for [engine-outcome engine-outcomes]
-                           (reciprocal-rank-fusion (keep :ranked engine-outcome))))
+                           (reciprocal-rank-fusion (keep :ranked engine-outcome) 60 query-weight)))
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit) and reports `:total` as the size of the full fused set — so the
         ;; total is knowable even under multi-query fusion, and only the returned page is hydrated.
