@@ -1059,20 +1059,9 @@ async function setupWithBackend({
   });
   setupDatabasesEndpoints(databases);
   setupCardDataset();
-  setupSearchEndpoints(
+  setupTableSearchEndpoint(
     databases.flatMap((database) =>
-      (database.tables ?? []).map((table) =>
-        createMockSearchResult({
-          id: table.id,
-          model: "table",
-          name: table.display_name,
-          table_name: table.name,
-          table_schema: table.schema,
-          database_id: database.id,
-          database_name: database.name,
-          initial_sync_status: "complete",
-        }),
-      ),
+      (database.tables ?? []).map((table) => ({ ...table, db: database })),
     ),
   );
 
@@ -1186,36 +1175,28 @@ describe("DataModelV1 (backend that keeps state)", () => {
       const { router } = await setupWithBackend();
       await waitFor(() => expect(queryTablePickerTables()).toHaveLength(8));
 
-      await userEvent.type(getTableSearchInput(), "ts");
+      await userEvent.type(getTableSearchInput(), "or");
       await waitFor(() =>
-        expect(getTablePickerItemNames("table")).toEqual([
-          "Accounts",
-          "Analytic Events",
-          "Products",
-        ]),
+        expect(getTablePickerItemNames("table")).toEqual(["Orders"]),
       );
       expect(getTablePickerItemNames("database")).toEqual(["Sample Database"]);
       expect(getTablePickerItemNames("schema")).toEqual(["PUBLIC"]);
       await waitFor(() =>
-        expect(getSearchRequestParams()).toContainEqual({
-          q: "ts",
-          models: "table",
-          context: "data-picker",
-        }),
+        expect(getSearchRequestParams()).toContainEqual({ term: "or" }),
       );
 
-      await userEvent.click(await findTablePickerTable("Products"));
+      await userEvent.click(await findTablePickerTable("Orders"));
       await waitFor(() =>
         expect(router.location.pathname).toBe(
           Urls.dataModel({
             databaseId: FULL_SAMPLE_DB.id,
             schemaName: "PUBLIC",
-            tableId: PRODUCTS_ID,
+            tableId: ORDERS_ID,
             fieldId: undefined,
           }),
         ),
       );
-      await waitFor(() => expect(getTableNameInput()).toHaveValue("Products"));
+      await waitFor(() => expect(getTableNameInput()).toHaveValue("Orders"));
 
       await userEvent.clear(getTableSearchInput());
       await userEvent.type(getTableSearchInput(), "xyz");
@@ -1238,17 +1219,15 @@ describe("DataModelV1 (backend that keeps state)", () => {
         databases: [FULL_SAMPLE_DB, MULTI_SCHEMA_DB],
       });
 
-      await userEvent.type(getTableSearchInput(), "rd");
+      await userEvent.type(getTableSearchInput(), "ord");
       await waitFor(() =>
-        expect(getTablePickerItemNames("table")).toEqual(["Orders", "Birds"]),
+        expect(getTablePickerItemNames("table")).toEqual(["Orders"]),
       );
-      expect(getTablePickerItemNames("database")).toEqual([
-        "Sample Database",
-        "Writable Postgres12",
-      ]);
-      expect(getTablePickerItemNames("schema")).toEqual(["PUBLIC", "Wild"]);
+      expect(getTablePickerItemNames("database")).toEqual(["Sample Database"]);
+      expect(getTablePickerItemNames("schema")).toEqual(["PUBLIC"]);
 
-      await userEvent.type(getTableSearchInput(), "s");
+      await userEvent.clear(getTableSearchInput());
+      await userEvent.type(getTableSearchInput(), "bir");
       await waitFor(() =>
         expect(getTablePickerItemNames("table")).toEqual(["Birds"]),
       );
@@ -1661,7 +1640,7 @@ describe("DataModelV1 (backend that keeps state)", () => {
 
 function getSearchRequestParams() {
   return fetchMock.callHistory
-    .calls("search")
+    .calls("table-search")
     .map((call) => Object.fromEntries(new URL(call.url).searchParams));
 }
 
