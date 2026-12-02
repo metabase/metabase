@@ -160,6 +160,31 @@
                  (:error-code (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" test-id) {:inputs []}))))
           (is (= 1 (count (:inputs (t2/select-one :model/CardTest :id test-id))))))))))
 
+(deftest a-test-whose-expectation-names-one-table-under-two-catalogs-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Card {card-id :id} (card)]
+        (let [post! (fn [status test-name sql]
+                      (mt/user-http-request :crowberto :post status "ee/card-test"
+                                            (assoc (body card-id)
+                                                   :name         test-name
+                                                   :expectations [{:type "empty" :name "same rows" :sql sql}])))]
+          (testing "control: a test whose expectation names the table under one catalog is saved"
+            (let [created (post! 200 "one catalog" "SELECT id FROM erp.public.people EXCEPT SELECT id FROM erp.public.people")]
+              (try
+                (is (t2/exists? :model/CardTest :id (:id created)))
+                (finally
+                  (t2/delete! :model/CardTest :id (:id created))))))
+          (testing "POST refuses a test whose expectation names the table under two catalogs, and saves nothing"
+            (let [response (post! 400 "two catalogs"
+                                  "SELECT id FROM erp.public.people EXCEPT SELECT id FROM archive.public.people")]
+              (is (=? {:error-code "card-test.ambiguous-catalog"
+                       :tables     ["public.people"]
+                       :catalogs   {(keyword "public.people") ["archive" "erp"]}
+                       :message    "The SQL of expectation \"same rows\" reads one table from more than one catalog, the name written before the schema: public.people (archive, erp). A test input stands in for a table by its schema and name alone, so the test cannot tell which tables the SQL names. Read each table from one catalog."}
+                      response))
+              (is (not (t2/exists? :model/CardTest :name "two catalogs"))))))))))
+
 (deftest now-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}

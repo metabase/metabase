@@ -525,6 +525,39 @@
                 (refusal-or-outcomes! (native-card (str "SELECT id FROM " venues))
                                       [{:type :empty :name "reads the output" :sql "SELECT *\rFROM {{output}}"}])))))))
 
+;;; ------------------------------------- One table named under two catalogs -------------------------------------
+
+(deftest sql-that-names-one-table-under-two-catalogs-is-refused-test
+  ;; The driver this test has run on.
+  (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres})
+    (let [venues         (data-testing.test-util/qualified :venues)
+          ;; Postgres reads a three-part name only when its catalog is the connection's database.
+          own-catalog    (str \" (get-in (mt/db) [:details :db]) \")
+          only-the-input [{:type :empty :name "only the input's row" :sql "SELECT * FROM {{output}} WHERE id <> -1"}]
+          run!           (fn [sql expectations]
+                           (data-testing.test-util/refusal-or #(run-card-test! (native-card sql) [(venues-input)] expectations)
+                                                              outcomes
+                                                              :tables :catalogs :expectation))]
+      (testing "control: a query that names the table once, under the connection's catalog, runs on the input"
+        (is (= {"only the input's row" :passed}
+               (run! (str "SELECT id FROM " own-catalog "." venues) only-the-input))))
+      (testing "a query under test that joins the table under two catalogs is refused"
+        (is (=? {:error-type ::data-testing.errors/ambiguous-catalog
+                 :tables     [venues]
+                 :catalogs   {venues ["archive" "erp"]}
+                 :message    #"The SQL of the query under test reads one table from more than one catalog.*"}
+                (run! (str "SELECT a.id FROM erp." venues " a JOIN archive." venues " b ON a.id = b.id") only-the-input))))
+      (testing "and so is an expectation that compares the table under two catalogs, which the refusal names"
+        (is (=? {:error-type  ::data-testing.errors/ambiguous-catalog
+                 :tables      [venues]
+                 :catalogs    {venues ["archive" "erp"]}
+                 :expectation "the same rows"
+                 :message     #"The SQL of expectation \"the same rows\" reads one table from more than one catalog.*"}
+                (run! (str "SELECT id FROM " venues)
+                      [{:type :empty
+                        :name "the same rows"
+                        :sql  (str "SELECT id FROM erp." venues " EXCEPT SELECT id FROM archive." venues)}])))))))
+
 (defn- text-type
   "The `cast_type` of a text column on the current driver."
   []
