@@ -505,7 +505,10 @@ describe("installHostBroker", () => {
     port.postMessage(
       request({
         url: "/api/health",
-        headers: { "x-metabase-client-identifier": "other" },
+        headers: {
+          "x-metabase-client-identifier": "other",
+          "X-Metabase-Client-Identifier": "Other",
+        },
       }),
     );
     await answered;
