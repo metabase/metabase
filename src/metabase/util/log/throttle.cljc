@@ -3,7 +3,8 @@
   state and decision logic can be shared by both the CLJ and CLJS expansions of the macro (mirroring
   `metabase.util.log.capture`).")
 
-(defonce ^{:doc "Map of throttle key -> the [[now-ms]] reading when it last fired. Bounded by the number of call sites."}
+(defonce ^{:doc "Map of throttle key -> the [[now-ms]] reading when it last fired.
+  Bounded by the number of call sites."}
   state
   (atom {}))
 
@@ -15,7 +16,8 @@
      :cljs (js/performance.now)))
 
 (defn- elapsed?
-  "Whether `interval-ms` has passed since `fired-at`, a [[now-ms]] reading, at `now`. A key that never fired has."
+  "Whether `interval-ms` has passed since `fired-at`, a [[now-ms]] reading, at `now`.
+  True for a key that never fired."
   [fired-at now interval-ms]
   (or (nil? fired-at)
       (>= (- now fired-at) interval-ms)))

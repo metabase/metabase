@@ -111,7 +111,7 @@
                               (u/since-ms start))]
                 (dec! dispatched)
                 (dispatch-time (/ time-ms 1000))
-                (when (.isInitial state)
+                (when initial?
                   (if (.isAsyncStarted state)
                     (do
                       (.addListener state on-completion)

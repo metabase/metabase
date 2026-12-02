@@ -12,7 +12,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- due-entry [messages]
-  {:queue/test {:messages messages :deadline (u/deadline-in 0) :created (u/start-timer)}})
+  {:queue/test {:messages messages, :deadline (u/deadline-in 0), :created (u/start-timer)}})
 
 (deftest successful-flush-publishes-to-backend-test
   (testing "a due accumulation entry is published to the backend and cleared"

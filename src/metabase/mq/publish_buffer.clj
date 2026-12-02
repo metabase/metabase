@@ -55,7 +55,7 @@
                                 (fn [buf]
                                   (update buf channel
                                           (fn [entry]
-                                            (-> (or entry {:messages [] :created (u/start-timer)})
+                                            (-> (or entry {:messages [], :created (u/start-timer)})
                                                 (update :messages into messages)
                                                 (assoc :deadline (u/deadline-in *publish-buffer-ms*)))))))]
         (when (>= (count (get-in new [channel :messages])) max-size)
