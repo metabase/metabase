@@ -281,7 +281,8 @@
   1. Calculating RRF scores for each item based on its rank in each list
   2. Combining the scores of an item that appears in several lists with `combine`: `+` by default, or `max` to
      keep only its best rank
-  3. Returning items sorted by combined RRF score (descending)
+  3. Returning items sorted by combined RRF score (descending), breaking ties by where an item first appeared, so
+     the earlier list's item comes first
 
   The RRF score is calculated as: 1 / (k + r) where k defaults to 60 (typical RRF constant)"
   ([result-lists]
@@ -300,14 +301,15 @@
                                  (if (contains? acc id)
                                    (update-in acc [id :rrf] combine rrf-score)
                                    (assoc acc id {:search-result search-result
-                                                  :rrf           rrf-score}))))
+                                                  :rrf           rrf-score
+                                                  :seen          (count acc)}))))
                              acc-map
                              (vec result-list)))
                           {}
                           result-lists)]
          (->> rrf-results
               vals
-              (sort-by :rrf >)
+              (sort-by (fn [{:keys [rrf seen]}] [(- rrf) seen]))
               (map :search-result)))))))
 
 (defn- run-searches

@@ -412,6 +412,23 @@
                                                  :entity-types ["question"]
                                                  :limit        10}))))))))))
 
+(deftest fusion-tie-break-test
+  (testing "entities that tie in the fusion keep the order they first appeared in, so the earlier query's comes first"
+    (mt/with-test-user :rasta
+      ;; More than eight entities, so the fused map is a hash map and its own order is no help.
+      (let [card    (fn [id] {:id id :model "card" :name (str "Card " id)})
+            queries {"first"  (mapv card [907 512 33 64])
+                     "second" (mapv card [11 740 288 5])
+                     "third"  (mapv card [376 19 821 450])}]
+        (do-with-search-stub!
+         [:search.engine/appdb]
+         queries
+         (fn []
+           (is (= [907 11 376 512 740 19 33 288 821 64 5 450]
+                  (map :id (search/search {:term-queries ["first" "second" "third"]
+                                           :entity-types ["question"]
+                                           :limit        20}))))))))))
+
 (deftest partial-results-test
   (mt/with-test-user :rasta
     (doseq [[engines queries] [[[:search.engine/appdb]
