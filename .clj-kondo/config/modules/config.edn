@@ -1060,6 +1060,7 @@
    :api  #{metabase.driver
            metabase.driver.common
            metabase.driver.connection
+           metabase.driver.connection.operator-supplied
            metabase.driver.ddl.interface
            metabase.driver.impl
            metabase.driver.init

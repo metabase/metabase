@@ -6,6 +6,7 @@
    [metabase-enterprise.advanced-config.db :as advanced-config.db]
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase-enterprise.advanced-config.settings :as advanced-config.settings]
+   [metabase.driver.connection.operator-supplied :as driver.operator-supplied]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.sample-data.core :as sample-data]
@@ -106,6 +107,58 @@
     (quick-task/submit-task! (fn [] (sync/sync-database! (u/the-id database))))
     (log/info "Sync on database creation when initializing from file is disabled. Skipping sync.")))
 
+(defn- mark-operator-supplied!
+  "Let a connection pool later built from exactly the details now saved for `database-id` skip the driver's disallowed
+  connection parameters, as this load did. The details are read back rather than taken from the entry, since saving
+  can change them, and a pool is built from what was saved."
+  [database-id]
+  (driver.operator-supplied/mark-operator-supplied-database!
+   database-id (:details (advanced-config.db/database database-id))))
+
+(defn- init-database-from-config-file!
+  "Create or update the Database described by the config-file entry `database`."
+  [database]
+  (let [database (lib/normalize ::warehouses.schema/database.create database)]
+    ;; assert that we are able to connect to this Database. Otherwise, throw an Exception.
+    ;; Stubs are placeholders with no usable details, so we skip the connection test.
+    (when-not (:is_stub database)
+      (driver.u/with-database-network-policy database
+        (driver.u/can-connect-with-details? (keyword (:engine database)) (:details database) :throw-exceptions)))
+    (let [existing (advanced-config.db/database-by-name (:name database))]
+      (cond
+        (and existing (:is_stub database))
+        ;; A stub entry only creates a missing database; it never overwrites an existing one with `:details {}`.
+        (log/info (u/format-color :yellow "Database with ID %s already exists; ignoring stub entry" (:id existing)))
+
+        existing
+        (let [previous      (advanced-config.db/database (:id existing))
+              stored-schema (get-in previous [:settings :database-workspace-schema])]
+          (log/info (u/format-color :blue "Updating Database %s with ID %s" (:engine database) (:id existing)))
+          (database/update-databases! [(assoc (cond-> (normalize-settings database)
+                                                ;; The entry's `settings` replace the stored map. Keep the stored
+                                                ;; `database-workspace-schema` when the entry does not name the key:
+                                                ;; dropping it deletes the database's remap rows below.
+                                                (and (some? stored-schema)
+                                                     (:settings database)
+                                                     (not (contains? (:settings database) :database-workspace-schema)))
+                                                (assoc-in [:settings :database-workspace-schema] stored-schema)
+                                                (:is_attached_dwh database) strip-attached-dwh-update-ks
+                                                (:is_stub existing)         (assoc :is_stub             false
+                                                                                   :initial_sync_status "incomplete")) :id (:id existing))])
+          (mark-operator-supplied! (:id existing))
+          (when (:is_stub existing)
+            (sync-if-configured! (advanced-config.db/database (:id existing)))))
+
+        :else
+        (let [db (first (database/create-databases! [(cond-> (normalize-settings database)
+                                                       (:is_stub database) (assoc :initial_sync_status "complete"))]))]
+          (log/info (u/format-color :green "Created new %s Database" (:engine database)))
+          ;; before the sync below, which builds a connection pool from these details on another thread
+          (mark-operator-supplied! (:id db))
+          (if (:is_stub database)
+            (log/info "Created stub database; skipping sync.")
+            (sync-if-configured! db)))))))
+
 (defn- init-from-config-file!
   [database]
   (cond
@@ -120,51 +173,19 @@
                         {:database-name (:name database)})))
       (when-let [{existing-database-id :id} (advanced-config.db/database-by-name (:name database))]
         (log/info (u/format-color :blue "Deleting Database with ID %s" existing-database-id))
-        (database/delete-databases! [existing-database-id])))
+        (database/delete-databases! [existing-database-id])
+        (driver.operator-supplied/unmark-operator-supplied-databases! [existing-database-id])))
 
     (:is_sample database)
     (init-sample-database! database)
 
     :else
-    (let [database (lib/normalize ::warehouses.schema/database.create database)]
-      ;; assert that we are able to connect to this Database. Otherwise, throw an Exception.
-      ;; Stubs are placeholders with no usable details, so we skip the connection test.
-      (when-not (:is_stub database)
-        (driver.u/with-database-network-policy database
-          (driver.u/can-connect-with-details? (keyword (:engine database)) (:details database) :throw-exceptions)))
-      (let [existing (advanced-config.db/database-by-name (:name database))]
-        (cond
-          (and existing (:is_stub database))
-          ;; A stub entry only creates a missing database; it never overwrites an existing one with `:details {}`.
-          (log/info (u/format-color :yellow "Database with ID %s already exists; ignoring stub entry" (:id existing)))
-
-          existing
-          (let [previous      (advanced-config.db/database (:id existing))
-                stored-schema (get-in previous [:settings :database-workspace-schema])]
-            (log/info (u/format-color :blue "Updating Database %s with ID %s" (:engine database) (:id existing)))
-            (database/update-databases! [(assoc (cond-> (normalize-settings database)
-                                                  ;; The entry's `settings` replace the stored map. Keep the stored
-                                                  ;; `database-workspace-schema` when the entry does not name the key:
-                                                  ;; dropping it deletes the database's remap rows below.
-                                                  (and (some? stored-schema)
-                                                       (:settings database)
-                                                       (not (contains? (:settings database) :database-workspace-schema)))
-                                                  (assoc-in [:settings :database-workspace-schema] stored-schema)
-                                                  (:is_attached_dwh database) strip-attached-dwh-update-ks
-                                                  (:is_stub existing)         (assoc :is_stub             false
-                                                                                     :initial_sync_status "incomplete")) :id (:id existing))])
-            (when (:is_stub existing)
-              (sync-if-configured! (advanced-config.db/database (:id existing)))))
-
-          :else
-          (let [db (first (database/create-databases! [(cond-> (normalize-settings database)
-                                                         (:is_stub database) (assoc :initial_sync_status "complete"))]))]
-            (log/info (u/format-color :green "Created new %s Database" (:engine database)))
-            (if (:is_stub database)
-              (log/info "Created stub database; skipping sync.")
-              (sync-if-configured! db))))))))
+    (init-database-from-config-file! database)))
 
 (defmethod advanced-config.file.i/initialize-section! :databases
   [_section-name databases]
-  (doseq [database databases]
-    (init-from-config-file! database)))
+  ;; A config file is written by whoever runs Metabase (see [[metabase-enterprise.advanced-config.file/initialize!]]),
+  ;; so the connection details in it may set parameters a driver refuses from users.
+  (driver.operator-supplied/with-operator-supplied-details
+    (doseq [database databases]
+      (init-from-config-file! database))))

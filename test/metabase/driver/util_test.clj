@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver.connection.operator-supplied :as driver.operator-supplied]
    [metabase.driver.h2 :as h2]
    [metabase.driver.impl :as driver.impl]
    [metabase.driver.settings :as driver.settings]
@@ -1038,6 +1039,35 @@
             (validation-error ::denylist-driver {:db "a?testSetting=x"}))))
   (is (nil? (validation-error ::denylist-driver {:host "db.example.com" :port 5432 :db "d" :user "u" :password "p&q;r"
                                                  :additional-options "harmless=1&other=2"}))))
+
+(deftest ^:parallel validate-connection-parameters!-operator-supplied-details-test
+  (testing "details from the config file or an environment variable are not checked against the disallowed parameters"
+    (driver.operator-supplied/with-operator-supplied-details
+      (is (nil? (validation-error ::denylist-driver {:additional-options "testSetting=x", :otherSetting "y"})))
+      (testing "but the URL-separator check still applies"
+        (is (=? {:status-code 400 :detail :db}
+                (validation-error ::denylist-driver {:db "a?b=c"})))))))
+
+(deftest operator-supplied-database-details?-test
+  (testing "a saved Database counts as operator-supplied only while its details are exactly those the config file wrote"
+    (let [id          Integer/MIN_VALUE
+          details     {:additional-options "testSetting=x", :host "h", :tags ["a" "b"]}
+          supplied?   driver.operator-supplied/operator-supplied-database-details?]
+      (try
+        (is (not (supplied? {:id id} details)))
+        (driver.operator-supplied/mark-operator-supplied-database! id details)
+        (is (supplied? {:id id} details))
+        (testing "key order does not matter"
+          (is (supplied? {:id id} (into (sorted-map-by #(compare (str %2) (str %1))) details))))
+        (testing "any other details do not count"
+          (is (not (supplied? {:id id} (assoc details :host "h2"))))
+          (is (not (supplied? {:id id} (assoc details :tags ["b" "a"]))))
+          (is (not (supplied? {:id id} (dissoc details :host)))))
+        (testing "nor does another Database with the same details"
+          (is (not (supplied? {:id (inc id)} details))))
+        (finally
+          (driver.operator-supplied/unmark-operator-supplied-databases! [id])))
+      (is (not (supplied? {:id id} details))))))
 
 (deftest ^:parallel validate-connection-parameters!-url-building-details-test
   (doseq [k   [:host :port :db :dbname :catalog :account]

@@ -16,6 +16,7 @@
    [metabase.core.core :as mbc]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.connection.operator-supplied :as driver.operator-supplied]
    [metabase.driver.connection.workspaces :as driver.w]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -93,6 +94,50 @@
                clojure.lang.ExceptionInfo #"dangerous"
                (sql-jdbc.conn/with-connection-spec-for-testing-connection [_spec [driver/*driver* details]]
                  ::reached))))))))
+
+(deftest disallowed-connection-parameters-not-checked-for-config-file-databases-test
+  ;; a Database whose details were written from the config file carries what whoever runs Metabase put there, until
+  ;; anything else changes them
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
+    (let [id           (dec Integer/MAX_VALUE)
+          config-file  {:host "db.example.com" :port 5432 :dbname "db" :additional-options "socketFactory=a.b.C"}
+          create-pool! (fn [details]
+                         (let [pool (#'sql-jdbc.conn/create-pool!
+                                     (driver.u/ensure-lib-database (t2/instance :model/Database {:id      id
+                                                                                                 :engine  driver/*driver*
+                                                                                                 :details details})))]
+                           (some-> (:datasource pool) DataSources/destroy)
+                           pool))]
+      ;; the spec is built after both checks, and drivers refuse these details there for reasons of their own (Oracle
+      ;; wants a SID, SQLite a file...), so stand in an H2 one. `with-redefs`: it's a multimethod
+      (with-redefs [sql-jdbc.conn/connection-details->spec (constantly {:classname   "org.h2.Driver"
+                                                                        :subprotocol "h2"
+                                                                        :subname     "mem:operator-supplied-test"})]
+        (try
+          (driver.operator-supplied/mark-operator-supplied-database! id config-file)
+          (testing "the details the config file wrote are not checked"
+            (is (some? (:datasource (create-pool! config-file)))))
+          (testing "details edited since -- here an auth provider whose response sets a disallowed parameter -- are"
+            (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslfactory "a.b.C"})]
+              (is (thrown-with-msg?
+                   clojure.lang.ExceptionInfo #"dangerous"
+                   (create-pool! (-> config-file
+                                     (dissoc :additional-options)
+                                     (assoc :use-auth-provider true
+                                            :auth-provider     "http"
+                                            :http-auth-url     "https://auth.example.com/token")))))))
+          (testing "an auth provider the config file named is the operator's too"
+            (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslfactory "a.b.C"})]
+              (let [with-auth (assoc config-file
+                                     :use-auth-provider true
+                                     :auth-provider     "http"
+                                     :http-auth-url     "https://auth.example.com/token")]
+                (driver.operator-supplied/mark-operator-supplied-database! id with-auth)
+                (is (some? (:datasource (create-pool! with-auth)))))))
+          (finally
+            (driver.operator-supplied/unmark-operator-supplied-databases! [id])))
+        (testing "once unmarked, the parameter is refused again"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"dangerous" (create-pool! config-file))))))))
 
 (deftest disallowed-connection-parameters-from-auth-provider-test
   ;; an auth provider's response is merged into the details (see [[driver/incorporate-auth-provider-details]]), so it

@@ -5,12 +5,17 @@
    [metabase-enterprise.advanced-config.file.databases :as advanced-config.file.databases]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
+   [metabase.driver.connection.operator-supplied :as driver.operator-supplied]
    [metabase.driver.settings :as driver.settings]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.sample-data.core :as sample-data]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
+   [metabase.util.yaml :as yaml]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
@@ -116,6 +121,43 @@
                                     :engine  "postgres"
                                     :details {:host "10.224.7.141", :port 5432, :dbname "dwh"}}))))
               (is (nil? (t2/select-one :model/Database :name "not-the-attached-dwh"))))))))))
+
+(deftest init-from-config-file-skips-disallowed-connection-parameters-test
+  (mt/with-temporary-setting-values [config-from-file-sync-databases false]
+    (with-redefs [driver/can-connect? (constantly true)]
+      (let [details   {:host "db.example.com", :port 5432, :dbname "db", :additional-options "socketFactory=a.b.C"}
+            entry     (fn [details] {:name test-db-name, :engine "postgres", :details details})
+            stored-id #(t2/select-one-pk :model/Database :name test-db-name)]
+        (testing "the config file on disk, and the env vars it reads, are not checked against the disallowed parameters"
+          (try
+            (mt/with-temp-file [filename "disallowed-parameters-config.yml"]
+              (spit filename (yaml/generate-string
+                              {:version 1
+                               :config  {:databases [(entry (assoc details :additional-options
+                                                                   "{{env MB_TEST_ADDITIONAL_OPTIONS}}"))]}}))
+              (binding [advanced-config.file/*env* (assoc @#'advanced-config.file/*env*
+                                                          :mb-config-file-path filename
+                                                          :mb-test-additional-options "socketFactory=a.b.C")]
+                (is (= :ok (advanced-config.file/boot-initialize!)))))
+            (is (partial= {:details {:additional-options "socketFactory=a.b.C"}}
+                          (t2/select-one :model/Database :name test-db-name)))
+            (testing "nor are the saved details when a connection pool is later built from them"
+              (let [lib-db (lib.metadata/database (lib-be/application-database-metadata-provider (stored-id)))]
+                (is (true? (driver.operator-supplied/operator-supplied-database-details?
+                            lib-db (driver.conn/effective-details lib-db))))))
+            (testing "but once anything else edits the details, they are checked again"
+              (t2/update! :model/Database :id (stored-id) {:details (dissoc details :additional-options)})
+              (let [lib-db (lib.metadata/database (lib-be/application-database-metadata-provider (stored-id)))]
+                (is (false? (driver.operator-supplied/operator-supplied-database-details?
+                             lib-db (driver.conn/effective-details lib-db))))))
+            (finally
+              (some-> (stored-id) vector driver.operator-supplied/unmark-operator-supplied-databases!)
+              (t2/delete! :model/Database :name test-db-name))))
+        (testing "the same details written by anything else are still refused"
+          (is (thrown-with-msg?
+               ExceptionInfo #"dangerous"
+               (t2/insert! :model/Database (entry details))))
+          (is (nil? (stored-id))))))))
 
 (deftest init-from-config-file-stub-test
   (testing "stub databases skip the connection test and never trigger sync"

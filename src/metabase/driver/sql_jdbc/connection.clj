@@ -8,6 +8,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.connection.operator-supplied :as driver.operator-supplied]
    [metabase.driver.connection.workspaces :as driver.w]
    [metabase.driver.db :as driver.db]
    [metabase.driver.settings :as driver.settings]
@@ -462,8 +463,11 @@
         ;; went through a connection test (serialization import, config files).
         _                   (driver.u/with-database-network-policy database
                               (driver.u/validate-connection-hosts! driver details))
-        ;; likewise for parameters that were disallowed after the database was saved
-        _                   (driver.u/validate-connection-parameters! driver details)
+        ;; likewise for parameters that were disallowed after the database was saved, unless these are exactly the
+        ;; details the config file wrote to it
+        operator-supplied?  (driver.operator-supplied/operator-supplied-database-details? database details)
+        _                   (when-not operator-supplied?
+                              (driver.u/validate-connection-parameters! driver details))
         details-with-tunnel (driver/incorporate-ssh-tunnel-details ;; If the tunnel is disabled this returned unchanged
                              driver
                              (update details :port #(or % (default-ssh-tunnel-target-port driver))))
@@ -472,7 +476,10 @@
                              id
                              details-with-tunnel)
         ;; the auth provider's response is merged into the details, so it can set parameters too
-        _                   (driver.u/validate-connection-parameters! driver details-with-auth)
+        ;; exempt by `details`, not `details-with-auth`: when the details are the operator's, so is the auth provider
+        ;; they name, and so is its response
+        _                   (when-not operator-supplied?
+                              (driver.u/validate-connection-parameters! driver details-with-auth))
         spec                (connection-details->spec driver details-with-auth)
         properties          (assoc (data-warehouse-connection-pool-properties driver database)
                                    "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer))
