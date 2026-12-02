@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
@@ -6,7 +7,11 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen } from "__support__/ui";
+import {
+  renderWithProviders,
+  screen,
+  waitForElementToBeRemoved,
+} from "__support__/ui";
 import type { User } from "metabase-types/api";
 import { createMockTenant, createMockUser } from "metabase-types/api/mocks";
 
@@ -43,16 +48,18 @@ const USERS = [
 
 interface SetupOpts {
   users?: User[];
+  selectedUserId?: User["id"];
 }
 
-function setup({ users = USERS }: SetupOpts = {}) {
+function setup({ users = USERS, selectedUserId }: SetupOpts = {}) {
   setupUsersEndpoints(users);
   setupTenantEntpoints([ACME]);
+  const onSelect = jest.fn<void, [User]>();
 
   renderWithProviders(
     <PreviewTargetSidebar
-      selectedUserId={undefined}
-      onSelect={jest.fn<void, [User]>()}
+      selectedUserId={selectedUserId}
+      onSelect={onSelect}
     />,
     {
       storeInitialState: createMockState({
@@ -60,6 +67,8 @@ function setup({ users = USERS }: SetupOpts = {}) {
       }),
     },
   );
+
+  return { onSelect };
 }
 
 describe("PreviewTargetSidebar", () => {
@@ -88,5 +97,43 @@ describe("PreviewTargetSidebar", () => {
     expect(fetchMock.callHistory.lastCall("path:/api/user")?.url).toContain(
       "tenancy=all",
     );
+  });
+
+  it("marks and scrolls to the selected person, and picks another with the keyboard", async () => {
+    const scrollIntoView = jest.fn();
+    window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const { onSelect } = setup({ selectedUserId: 2 });
+
+    const selected = await screen.findByRole("button", { name: "Sandy Sales" });
+    expect(selected).toHaveAttribute("aria-current", "true");
+    expect(scrollIntoView.mock.contexts).toEqual([selected]);
+
+    screen.getByRole("button", { name: "Tina Tenant" }).focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0].common_name).toBe("Tina Tenant");
+  });
+
+  it("scrolls to the selected person again when a search that emptied their section is cleared", async () => {
+    const scrollIntoView = jest.fn();
+    window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    setup({ selectedUserId: 2 });
+    await screen.findByRole("button", { name: "Sandy Sales" });
+
+    fetchMock.removeRoutes();
+    setupUsersEndpoints([USERS[1]]);
+    setupTenantEntpoints([ACME]);
+    const search = screen.getByRole("textbox", { name: "Search for a user" });
+    await userEvent.type(search, "Tina");
+    await waitForElementToBeRemoved(() => screen.queryByText("Sandy Sales"));
+
+    fetchMock.removeRoutes();
+    setupUsersEndpoints(USERS);
+    setupTenantEntpoints([ACME]);
+    await userEvent.clear(search);
+
+    const selected = await screen.findByRole("button", { name: "Sandy Sales" });
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(selected);
   });
 });
