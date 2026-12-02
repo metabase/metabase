@@ -19,7 +19,7 @@ export function getCurrentWorktreeId(
 export function getIsRemoteSyncReadOnly(state: State): boolean {
   return (
     Boolean(getSetting(state, "remote-sync-enabled")) &&
-    getSetting(state, "remote-sync-type") === "read-only"
+    getSetting(state, "remote-sync-type") !== "read-write"
   );
 }
 

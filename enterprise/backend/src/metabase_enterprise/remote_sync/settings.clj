@@ -112,11 +112,11 @@
   :default 60)
 
 (defenterprise read-only?
-  "Whether remote sync is on and keeps the rows it syncs read-only. Without the `:remote-sync` feature it is false:
+  "Whether remote sync is on with any type but read-write, keeping the rows it syncs read-only. Without the `:remote-sync` feature it is false:
   synced content can be edited, and the next force pull once the feature returns overwrites those edits."
   :feature :remote-sync
   []
-  (boolean (and (remote-sync-enabled) (= :read-only (remote-sync-type)))))
+  (boolean (and (remote-sync-enabled) (not= :read-write (remote-sync-type)))))
 
 (defn branch
   "The branch the current request syncs: its worktree's, or the `remote-sync-branch` setting in the main app."
@@ -171,10 +171,10 @@
   read-only instance can't work in."
   [settings]
   (when (and (contains? settings :remote-sync-type)
-             (= :read-only (keyword (or (:remote-sync-type settings) :read-only)))
+             (not= :read-write (keyword (or (:remote-sync-type settings) :read-only)))
              (not (read-only?))
              (seq (remote-sync.db/worktrees)))
-    (throw (ex-info (tru "Delete the worktrees before switching to read-only.") {:status-code 400}))))
+    (throw (ex-info (tru "Delete the worktrees before publishing from Git.") {:status-code 400}))))
 
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, checking the repository first when they
@@ -205,7 +205,7 @@
   [collections]
   (when (seq collections)
     (when (read-only?)
-      (throw (ex-info (tru "You can''t change which collections sync on a read-only instance.") {:status-code 400})))
+      (throw (ex-info (tru "You can''t change which collections sync while this instance publishes from Git.") {:status-code 400})))
     (t2/with-transaction [_conn]
       (let [id->collection (m/index-by :id (remote-sync.db/collections (vec (keys collections))))]
         (doseq [[id synced?] collections
