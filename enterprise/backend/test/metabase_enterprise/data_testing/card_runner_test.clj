@@ -485,6 +485,31 @@
                             :name "reads the output"
                             :sql  (str "SELECT id FROM {{output}} " mark " x\r'\nWHERE id <> -1 UNION ALL SELECT id FROM categories " mark " '\n")}]))))))))
 
+(deftest postgres-nested-comments-are-refused-test
+  (mt/test-driver :postgres
+    ;; The input stands in for venues with the one id -1. A run that reads the categories table reads the real one:
+    ;; no input stands in for it.
+    (let [only-the-input [{:type :empty :name "only the input's row" :sql "SELECT * FROM {{output}} WHERE id <> -1"}]
+          venues-card    (native-card "SELECT id FROM venues")
+          refused        (fn [card expectations]
+                           (dissoc (refusal-or-outcomes! card expectations) :message))]
+      (testing "control: a comment that holds no comment is not refused, and the run reads the input only"
+        (is (= {"only the input's row" :passed}
+               (refusal-or-outcomes! (native-card "SELECT id FROM venues /* UNION ALL SELECT id FROM categories */")
+                                     only-the-input))))
+      (testing "a comment inside a comment, after which Postgres reads categories and the parser reads venues"
+        (doseq [sql ["SELECT id /*/*/ , ' */ */ FROM categories -- ' FROM venues"
+                     "SELECT id /* x /**/*/ FROM categories -- */ */ FROM venues"]]
+          (testing (pr-str sql)
+            (is (= (refused-for "nested-comment")
+                   (refused (native-card sql) only-the-input))))))
+      (testing "a comment inside a comment in an expectation's SQL"
+        (is (= (refused-for "nested-comment" "reads the output")
+               (refused venues-card
+                        [{:type :empty
+                          :name "reads the output"
+                          :sql  "SELECT id FROM {{output}} WHERE id <> -1 /* a /* b */ c */"}])))))))
+
 (deftest a-carriage-return-with-no-line-feed-is-refused-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (let [venues (data-testing.test-util/qualified :venues)]

@@ -2453,8 +2453,16 @@ def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
 
 def ambiguous_comment(sql: str, dialect: str = None) -> str:
     """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some
-    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`."""
-    return json.dumps(_ambiguous_comment(sql, dialect))
+    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`, and for
+    "postgres" also "nested-comment": a `/* ... */` comment that holds a `/*`. Postgres nests comments, and sqlglot
+    does not end every such comment where Postgres does. The comment is looked for as Postgres reads `sql`, with
+    `standard_conforming_strings` on and with it off."""
+    form = _ambiguous_comment(sql, dialect)
+    if form is None and dialect == "postgres" and (
+        _postgres_nested_comment(sql, True) or _postgres_nested_comment(sql, False)
+    ):
+        form = "nested-comment"
+    return json.dumps(form)
 
 
 def unparsed_commands(sql: str, dialect: str = None) -> str:
@@ -2532,6 +2540,57 @@ def _pg_quoted_end(sql: str, i: int, quote: str, backslash_escapes: bool):
     return None
 
 
+def _pg_token_end(sql: str, i: int, standard_conforming_strings: bool):
+    """The index at which to resume scanning after index `i` of `sql`: the end of the word, literal, quoted name or
+    dollar quote that starts at `i`, else `i + 1`. The character at `i` is not whitespace, `;` or the start of a
+    comment. None when a literal, quoted name or dollar quote starting at `i` does not end."""
+    word = _PG_WORD.match(sql, i)
+    if word is not None:
+        prefix, end = word.group().lower(), word.end()
+        if not sql.startswith("'", end) and not (prefix == "u" and sql.startswith("&'", end)):
+            return end
+        # E'' reads backslash escapes whatever the setting; B'', X'' and U&'' read none. N'' is an ordinary
+        # literal after its prefix.
+        if prefix == "e":
+            return _pg_quoted_end(sql, end + 1, "'", True)
+        if prefix in ("b", "x"):
+            return _pg_quoted_end(sql, end + 1, "'", False)
+        if prefix == "u":
+            return _pg_quoted_end(sql, end + 2, "'", False)
+        return _pg_quoted_end(sql, end + 1, "'", not standard_conforming_strings)
+    if sql[i] == "'":
+        return _pg_quoted_end(sql, i + 1, "'", not standard_conforming_strings)
+    if sql[i] == '"':
+        return _pg_quoted_end(sql, i + 1, '"', False)
+    dollar = _PG_DOLLAR_QUOTE.match(sql, i)
+    if dollar is not None:
+        close = sql.find(dollar.group(), dollar.end())
+        return None if close == -1 else close + len(dollar.group())
+    # Any other character is one token here. A digit before a letter lets the letter start a word, so `1e'...'`
+    # reads as `1` and an E'' literal, as Postgres before 15 reads it; Postgres 15 and later refuse it.
+    return i + 1
+
+
+def _pg_line_comment_end(sql: str, i: int) -> int:
+    """The index after the line end that ends the `--` comment at `i` of `sql`, or the length of `sql`."""
+    match = _LINE_END.search(sql, i)
+    return len(sql) if match is None else match.end()
+
+
+def _pg_block_comment(sql: str, i: int):
+    """`(end, nested)` of the `/*` comment at `i` of `sql`, comments nesting as Postgres nests them: the index after
+    the `*/` that ends it, or the length of `sql`, and whether it holds a `/*`."""
+    depth, nested, i, n = 1, False, i + 2, len(sql)
+    while i < n and depth:
+        if sql.startswith("/*", i):
+            depth, nested, i = depth + 1, True, i + 2
+        elif sql.startswith("*/", i):
+            depth, i = depth - 1, i + 2
+        else:
+            i += 1
+    return i, nested
+
+
 def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> int:
     """The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a
     piece between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does
@@ -2541,58 +2600,38 @@ def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> in
         c = sql[i]
         if c == ";":
             count, content, i = count + content, False, i + 1
-            continue
-        if c in _PG_SPACE:
+        elif c in _PG_SPACE:
             i += 1
-            continue
-        if sql.startswith("--", i):
-            match = _LINE_END.search(sql, i)
-            i = n if match is None else match.end()
-            continue
-        if sql.startswith("/*", i):
-            depth, i = 1, i + 2
-            while i < n and depth:
-                if sql.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif sql.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-            continue
-        content = True
-        end = None
-        word = _PG_WORD.match(sql, i)
-        dollar = _PG_DOLLAR_QUOTE.match(sql, i)
-        if word is not None:
-            prefix, i = word.group().lower(), word.end()
-            if not sql.startswith("'", i) and not (prefix == "u" and sql.startswith("&'", i)):
-                continue
-            # E'' reads backslash escapes whatever the setting; B'', X'' and U&'' read none. N'' is an ordinary
-            # literal after its prefix.
-            if prefix == "e":
-                end = _pg_quoted_end(sql, i + 1, "'", True)
-            elif prefix in ("b", "x"):
-                end = _pg_quoted_end(sql, i + 1, "'", False)
-            elif prefix == "u":
-                end = _pg_quoted_end(sql, i + 2, "'", False)
-            else:
-                end = _pg_quoted_end(sql, i + 1, "'", not standard_conforming_strings)
-        elif c == "'":
-            end = _pg_quoted_end(sql, i + 1, "'", not standard_conforming_strings)
-        elif c == '"':
-            end = _pg_quoted_end(sql, i + 1, '"', False)
-        elif dollar is not None:
-            close = sql.find(dollar.group(), dollar.end())
-            end = None if close == -1 else close + len(dollar.group())
+        elif sql.startswith("--", i):
+            i = _pg_line_comment_end(sql, i)
+        elif sql.startswith("/*", i):
+            i, _ = _pg_block_comment(sql, i)
         else:
-            # Any other character is one token here. A digit before a letter lets the letter start a word, so `1e'...'`
-            # reads as `1` and an E'' literal, as Postgres before 15 reads it; Postgres 15 and later refuse it.
-            i += 1
-            continue
-        if end is None:
-            break
-        i = end
+            content = True
+            i = _pg_token_end(sql, i, standard_conforming_strings)
+            if i is None:
+                break
     return count + content
+
+
+def _postgres_nested_comment(sql: str, standard_conforming_strings: bool) -> bool:
+    """Whether Postgres, with `standard_conforming_strings` set as given, reads in `sql` a `/* ... */` comment that
+    holds a `/*`. The text after a literal or quoted name that does not end is not read."""
+    i, n = 0, len(sql)
+    while i < n:
+        if sql.startswith("--", i):
+            i = _pg_line_comment_end(sql, i)
+        elif sql.startswith("/*", i):
+            i, nested = _pg_block_comment(sql, i)
+            if nested:
+                return True
+        elif sql[i] == ";" or sql[i] in _PG_SPACE:
+            i += 1
+        else:
+            i = _pg_token_end(sql, i, standard_conforming_strings)
+            if i is None:
+                return False
+    return False
 
 
 def _unbracketed(stmt: exp.Expression) -> exp.Expression:

@@ -135,9 +135,9 @@
 
 (deftest ^:parallel ambiguous-comment-forms-are-refused-by-the-statement-check-test
   (testing "a read-only statement that holds one of the forms is refused for that form, inside a string literal or quoted name too"
-    (doseq [{:keys [name sql dialect form raw-form]} (case-files/expanded-cases "ambiguous_comment")
+    (doseq [{:keys [name sql dialect form raw-form statement-check?]} (case-files/expanded-cases "ambiguous_comment")
             :let  [form (or raw-form form)]
-            :when (and form dialect)
+            :when (and form dialect (not (false? statement-check?)))
             :let  [verdict (sql-parsing/classify-stmt (sql-tools/sqlglot-parser) dialect sql "read-only")]
             ;; Some of the cases are not one SELECT, or do not parse; those are refused before the form is looked for.
             :when (not (#{"unparseable" "not-a-select" "multiple-statements" "writes-or-locks"} (:reason verdict)))]
