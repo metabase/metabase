@@ -713,14 +713,20 @@
                         ["4"    "ci:run-all-drivers or ci:run-DRIVER"     "RUN"  "ci:run-all-drivers or ci:run-DRIVER label"]
                         ["5"    "Driver's own modules/drivers/* files changed" "RUN" "driver files changed"]
                         ["6"    "Cloud driver + ci:run-all-cloud-drivers" "RUN"  "ci:run-all-cloud-drivers label"]
-                        ["7"    "Cloud driver + query-processor updated"  "RUN"  "query-processor module updated"]
-                        ["8"    "Cloud driver + driver deps affected"     "RUN"  "driver module affected by shared code changes"]
+                        ["7"    "Cloud driver + query-processor updated"  "RUN*" "query-processor module updated"]
+                        ["8"    "Cloud driver + driver deps affected"     "RUN*" "driver module affected by shared code changes"]
                         ["9"    "Cloud driver, no relevant changes"       "SKIP" "no relevant changes for cloud driver"]
                         ["10"
                          (str (pr-str driver-triggers) " module deps affected")
                          "RUN"
                          (str "any of " (pr-str driver-triggers) " affected by module changes")]
                         ["11"   "Self-hosted driver, not affected"        "SKIP" "driver module not affected"]]))
+        "\n* A driver with a smoke suite " (pr-str (vec (sort mage.modules/drivers-with-smoke-suite)))
+        " runs only that (metabase.driver.DRIVER-smoke-test)\n"
+        "  for priorities 7 and 8; every other RUN is its full suite. CI reads it from DRIVER-suite=smoke|full.\n"
+        "  On master (--master-sha) it runs the full suite on one commit in "
+        mage.modules/master-full-suite-sample " (by SHA) and the smoke suite on the rest;\n"
+        "  release branches always run the full suite.\n"
         "\nThis table decides only WHETHER a driver runs. Whether its failures GATE is a separate\n"
         "question, answered at the end of the job by ci-conductor's quarantine rules.\n"
         "\n\n## Labels of Interest\n\n"
@@ -737,6 +743,7 @@
              [nil "--pr-labels PR_LABELS" "Comma delimited labels on the pr"]
              [nil "--skip SKIP"]
              [nil "--only-driver DRIVER" "Run only this driver's job, ignoring every other rule"]
+             [nil "--master-sha SHA" "The commit, on a push to master: samples which commits run a smoke-suite driver's full suite"]
              [nil "--github-output-only" "Only output GITHUB_OUTPUT format (no human-readable output)"]]
 
    :task (task! (mage.modules/-main parsed))}
