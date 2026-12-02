@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.suite :as data-testing.suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
@@ -195,6 +196,41 @@
                      (mt/user-http-request :crowberto :post 400 "ee/action-test"
                                            (update-in (body action-id) [:expectations 0 :sql]
                                                       str/replace " WHERE " "\rWHERE ")))))))))
+
+(deftest an-action-test-whose-sql-names-one-table-under-two-catalogs-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (testing "control: a test of an action that names the table once, under the connection's catalog, is saved and runs"
+      (do-with-action!
+       ;; Postgres reads a three-part name only when its catalog is the connection's database.
+       nil #(data-testing.test-util/query-action-with-sql
+             (data-testing.test-util/renames-category-sql
+              (str \" (get-in (mt/db) [:details :db]) \" ".public.categories") "\n" ""))
+       (fn [action-id]
+         (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
+           (try
+             (is (=? {:status "passed"}
+                     (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" test-id "/run"))))
+             (finally
+               (t2/delete! :model/DataTestRun :test_type "action" :test_id test-id)
+               (t2/delete! :model/ActionTest :id test-id)))))))
+    (testing "a test of an action that writes a table under one catalog and reads it under another"
+      (do-with-action!
+       nil #(data-testing.test-util/query-action-with-sql
+             (data-testing.test-util/renames-category-sql
+              "erp.public.categories" "\n" " AND EXISTS (SELECT 1 FROM archive.public.categories)"))
+       (fn [action-id]
+         (let [refusal {:error-code "action-test.ambiguous-catalog"
+                        :tables     ["public.categories"]
+                        :catalogs   {(keyword "public.categories") ["archive" "erp"]}
+                        :message    #"The SQL of the query under test reads one table from more than one catalog.*"}]
+           (testing "is refused when it is saved"
+             (is (=? refusal (mt/user-http-request :crowberto :post 400 "ee/action-test" (body action-id))))
+             (is (not (t2/exists? :model/ActionTest :action_id action-id))))
+           ;; The API refuses to save such a test; an import can store one, and the action can change after the save.
+           (testing "is refused when it is run"
+             (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+               (is (=? refusal (mt/user-http-request :crowberto :post 400 (str "ee/action-test/" test-id "/run"))))
+               (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id)))))))))))
 
 (deftest a-test-of-an-action-whose-sql-is-or-holds-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/with-premium-features #{:transforms-testing}
@@ -410,6 +446,49 @@
          (testing "no native queries on the action's database: get and run"
            (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
            (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))))))))
+
+(deftest a-suite-member-that-is-an-action-test-refused-by-the-run-check-is-forbidden-test
+  (do-with-saved-test-and-no-permissions!
+   (constantly {})
+   (fn [{:keys [coll-id test-id]}]
+     (mt/with-premium-features data-testing.test-util/data-analyst-features
+       (mt/with-temp [:model/TestSuite {suite-id :id} {}]
+         (data-testing.test-util/add-members! suite-id [[:action (t2/select-one-fn :entity_id :model/ActionTest :id test-id)]])
+         (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+         (mt/with-data-analyst-role! (mt/user->id :lucky)
+           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :query-builder}
+             (let [run-path (str "ee/test-suite/" suite-id "/run")
+                   runs     #(t2/count :model/DataTestRun :test_type "action" :test_id test-id)
+                   asked    (atom 0)]
+               (testing "control: the member passes for a user who may view the one table of the database"
+                 (is (=? {:members [{:status "passed"}]}
+                         (mt/user-http-request :lucky :post 200 run-path)))
+                 (is (= 1 (runs))))
+               (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :categories) :perms/view-data :blocked
+                 (testing "premise: the user still reads the action test"
+                   (is (= test-id (:id (mt/user-http-request :lucky :get 200 (str "ee/action-test/" test-id))))))
+                 ;; The suite's own answer is computed before its first member runs. Here it says yes for every
+                 ;; member, as it does when a permission changes after it, so only the run's check is left to refuse.
+                 (mt/with-dynamic-fn-redefs [data-testing.suite/runnable-answers (fn [ref->test]
+                                                                                   (swap! asked inc)
+                                                                                   (update-vals ref->test (constantly true)))]
+                   (testing "the run's own check refuses the member: it is forbidden, with no error and no run"
+                     (is (= [{:test_type      "action"
+                              :test_entity_id (t2/select-one-fn :entity_id :model/ActionTest :id test-id)
+                              :position       0
+                              :test_id        test-id
+                              :name           "My test"
+                              :status         "forbidden"}]
+                            (:members (mt/user-http-request :lucky :post 200 run-path))))
+                     (is (= 1 (runs)))
+                     (testing "and the suite's own answer was the replaced one"
+                       (is (= 1 @asked)))))
+                 (testing "an admin reading the history sees the member forbidden, with no error"
+                   (is (= [["forbidden" false]]
+                          (->> (mt/user-http-request :crowberto :get 200 (str "ee/test-suite/" suite-id "/runs"))
+                               :data first :members
+                               (map (juxt :status #(contains? % :error))))))))))))))))
 
 (deftest lists-show-only-the-tests-of-readable-actions-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
