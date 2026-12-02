@@ -111,7 +111,7 @@ describe("PermissionPreviewFrame", () => {
     await userEvent.click(await screen.findByText("Preview of question/12"));
 
     expect(parent.postMessage).toHaveBeenLastCalledWith(
-      { type: "permission-preview-location", item: "dashboard/3" },
+      { type: "metabase.permission-preview.location", item: "dashboard/3" },
       PARENT_ORIGIN,
     );
   });

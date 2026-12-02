@@ -1,8 +1,8 @@
 import { isObject } from "metabase-types/guards";
 
-const READY = "permission-preview-ready";
-const TOKEN = "permission-preview-token";
-const LOCATION = "permission-preview-location";
+const READY = "metabase.permission-preview.ready";
+const TOKEN = "metabase.permission-preview.token";
+const LOCATION = "metabase.permission-preview.location";
 
 type PreviewFrameReadyMessage = { type: typeof READY };
 type PreviewFrameTokenMessage = { type: typeof TOKEN; token: string };
