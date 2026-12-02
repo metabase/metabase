@@ -386,7 +386,7 @@
          (fn [query]
            (swap! peak max (swap! running inc))
            (swap! searched conj query)
-           (Thread/sleep 50)
+           (deref (promise) 50 nil)
            (swap! running dec)
            [{:id 1 :model "card" :name query}])
          #(search/search {:term-queries terms :semantic-queries phrases :entity-types ["question"] :limit 10})))
