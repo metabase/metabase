@@ -80,15 +80,17 @@
                    (mt/user-http-request :crowberto :post 200 url {:database_id db-id})))
            (is (= [] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))
 
-(deftest mysql-remove-is-a-client-error-test
-  (testing "on MySQL a remove naming any schema is a 4xx, not a 500 from the missing revoke-workspace-read-access!
-            method"
+(deftest mysql-remove-changes-nothing-test
+  (testing "on MySQL a remove naming any schema changes nothing and reaches no driver method, which MySQL lacks"
     (mt/with-premium-features #{:workspaces}
       (do-with-provisioned-row
        :mysql [] []
        (fn [{:keys [db-id url]}]
-         (is (= "Schemas the workspace does not read and the database has no synced tables in: anything"
-                (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["anything"]}))))))))
+         (let [calls (atom [])]
+           (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls)]
+             (is (=? {:databases [{:input_schemas []}]}
+                     (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["anything"]})))
+             (is (= [] @calls)))))))))
 
 (deftest stale-provisioning-row-is-not-busy-test
   (mt/with-premium-features #{:workspaces}
@@ -181,3 +183,47 @@
                 (t2/delete! :model/Workspace :id [:in ws-ids])))
             (t2/delete! :model/Table :db_id db-id)
             (t2/delete! :model/Database :id db-id)))))))
+
+(deftest grant-failure-after-revoke-keeps-an-input-schema-test
+  (testing "when a request replaces the only input schema and the grant fails after the revoke, the row keeps at least
+            one input schema, as every other path on a driver with schemas does"
+    (mt/with-premium-features #{:workspaces}
+      (do-with-provisioned-row
+       :postgres ["a" "b"] ["a"]
+       (fn [{:keys [db-id wsd-id url]}]
+         (let [granted (atom #{"a"})]
+           (with-redefs [provisioning/dispatching-provisioner (warehouse-provisioner granted (fn [s] (boolean (some #{"b"} s))))]
+             (testing "premise: the request fails after the revoke ran"
+               (is (<= 400 (:status (mt/user-http-request-full-response :crowberto :post url
+                                                                        {:database_id db-id :add ["b"] :remove ["a"]}))))
+               (is (= #{} @granted)))
+             (testing "control: the same request with a grant that succeeds records [\"b\"]"
+               (with-redefs [provisioning/dispatching-provisioner (warehouse-provisioner (atom #{}) (constantly false))]
+                 (t2/update! :model/WorkspaceDatabase {:id wsd-id} {:input_schemas ["a"]})
+                 (is (=? {:databases [{:input_schemas ["b"]}]}
+                         (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["b"] :remove ["a"]})))
+                 (t2/update! :model/WorkspaceDatabase {:id wsd-id} {:input_schemas ["a"]})))
+             (testing "claim: after the failed grant the row still lists an input schema"
+               (mt/user-http-request-full-response :crowberto :post url {:database_id db-id :add ["b"] :remove ["a"]})
+               (is (seq (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))))
+
+(deftest repeat-after-a-failed-grant-works-once-the-removed-schema-is-gone-test
+  (testing "after a failed grant took a removed schema out of the list, and that schema has since lost its synced
+            tables, the same request again applies the add instead of refusing the remove"
+    (mt/with-premium-features #{:workspaces}
+      (do-with-provisioned-row
+       :postgres ["a" "gone" "y"] ["a" "gone"]
+       (fn [{:keys [db-id wsd-id url]}]
+         (let [granted (atom #{"a" "gone"})
+               failed  (atom false)
+               request {:database_id db-id :add ["y"] :remove ["gone"]}]
+           (with-redefs [provisioning/dispatching-provisioner
+                         (warehouse-provisioner granted (fn [_] (compare-and-set! failed false true)))]
+             (testing "the first request revokes gone, then its grant fails"
+               (is (<= 500 (:status (mt/user-http-request-full-response :crowberto :post url request))))
+               (is (= ["a"] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id))))
+             (t2/delete! :model/Table :db_id db-id :schema "gone")
+             (testing "the same request again succeeds and adds y"
+               (is (=? {:databases [{:input_schemas ["a" "y"]}]}
+                       (mt/user-http-request :crowberto :post 200 url request)))
+               (is (= #{"a" "y"} @granted))))))))))

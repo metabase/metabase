@@ -227,7 +227,8 @@
   WorkspaceDatabase `wsd`, then set its `input_schemas` to `input-schemas`. Revoking first means a failed grant never
   leaves a removed schema readable. A failed revoke throws before the row changes. When a grant follows a revoke that
   succeeded, the row first drops the revoked schemas, on its own connection, so a failed grant leaves no schema listed
-  that the user can no longer read. The caller must hold the per-row lock ([[with-workspace-database-lock]])."
+  that the user can no longer read; unless that would leave no schema, since an empty list filters no schema, and the
+  row then keeps its list. The caller must hold the per-row lock ([[with-workspace-database-lock]])."
   [wsd provisioner revoke-schemas grant-schemas input-schemas]
   (let [db        (ws.db/database (:database_id wsd))
         driver    (driver.u/database->driver db)
@@ -236,13 +237,12 @@
                          :database_details (:database_details wsd))]
     (when (seq revoke-schemas)
       (revoke! provisioner driver db workspace revoke-schemas)
-      (when (seq grant-schemas)
-        ;; a fresh autocommit connection: a failed grant rolls back the lock's transaction
-        (binding [t2.connection/*current-connectable* nil]
-          (workspace-database/update-workspace-database! (:id wsd)
-                                                         {:input_schemas (vec (remove (set revoke-schemas)
-                                                                                      (:input_schemas wsd)))
-                                                          :updated_at    (mi/current-timestamp)}))))
+      (let [remaining (vec (remove (set revoke-schemas) (:input_schemas wsd)))]
+        (when (and (seq grant-schemas) (seq remaining))
+          ;; a fresh autocommit connection: a failed grant rolls back the lock's transaction
+          (binding [t2.connection/*current-connectable* nil]
+            (workspace-database/update-workspace-database! (:id wsd) {:input_schemas remaining
+                                                                      :updated_at    (mi/current-timestamp)})))))
     (when (seq grant-schemas)
       (grant! provisioner driver db workspace grant-schemas))
     (workspace-database/update-workspace-database! (:id wsd) {:input_schemas input-schemas

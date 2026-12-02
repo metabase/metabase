@@ -11,9 +11,10 @@ summary: Changes to the Metabase driver interface, listed by release.
   inverse of `grant-workspace-read-access!`, used to remove input schemas from a live workspace. It revokes the
   workspace user's grants in each schema of `schemas`, a sequence of schema-name strings, and skips a schema the user
   holds nothing on or that no longer exists. Afterwards it reads the grant catalog, and throws an `ex-info` with
-  `:status-code 412` naming any grant to the user in those schemas that survived, such as one another role made. A
-  driver that supports `:workspace` and whose workspaces have input schemas implements it; Postgres, Redshift,
-  ClickHouse and SQL Server do.
+  `:status-code 412` naming any grant to the user in those schemas that survived, such as one another role made. The
+  message says whether anything was revoked: an engine with transactional DDL (Postgres) rolls the whole revoke back,
+  and the others (Redshift, ClickHouse, SQL Server) keep the revokes that ran. A driver that supports `:workspace` and
+  whose workspaces have input schemas implements it; Postgres, Redshift, ClickHouse and SQL Server do.
 
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their

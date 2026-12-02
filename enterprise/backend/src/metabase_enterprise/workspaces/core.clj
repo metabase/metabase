@@ -730,9 +730,12 @@
   - a schema in both `adds` and `removes`;
   - an add of a workspace output schema (`mb__isolation_*`), whatever `synced` holds;
   - an add of a schema not in `synced`;
-  - a remove of `output-schema`, whose revoke would take away access the workspace user needs there;
-  - a remove of a schema in neither `current` nor `synced`. A part-way add leaves only synced schemas to repair, and
-    on a driver without schemas (MySQL), where both sets are empty, every remove is refused."
+  - a remove of `output-schema`, whose revoke would take away access the workspace user needs there.
+
+  A remove of a schema in neither `current` nor `synced` is dropped: nothing of it is revoked, and only stored or
+  synced names reach the warehouse. Such a schema is one an earlier, failed request already revoked and took out of
+  the list, so a repeat of that request still works; a part-way add leaves only synced schemas to repair. On a driver
+  without schemas (MySQL), where both sets are empty, every remove changes nothing."
   [current output-schema synced adds removes]
   (let [current (set current)
         adds    (set adds)
@@ -752,12 +755,8 @@
     (when (contains? removes output-schema)
       (throw (ex-info (str "Cannot remove the workspace's output schema " output-schema)
                       {:status-code 400})))
-    (when-let [unknown (seq (remove (set/union current synced) removes))]
-      (throw (ex-info (str "Schemas the workspace does not read and the database has no synced tables in: "
-                           (str/join ", " (sort unknown)))
-                      {:status-code 400})))
     {:grant         (vec (sort adds))
-     :revoke        (vec (sort removes))
+     :revoke        (vec (sort (filter (set/union current synced) removes)))
      :input_schemas (vec (sort (set/difference (set/union current adds) removes)))}))
 
 (defn- check-provisioned-workspace-database
@@ -795,7 +794,8 @@
   An added schema must be one the database has synced tables in, as for [[create-workspace!]], and not a workspace
   output schema. A schema created since the last sync needs a sync first, and an empty schema cannot be added. Each
   schema in `add` is granted, and each in `remove` revoked, also when the list already says so, so the request is
-  safe to repeat. Schema names reach the warehouse only when they come from the stored list or from synced tables.
+  safe to repeat. A remove of a schema the list does not name and that has no synced tables changes nothing. Schema
+  names reach the warehouse only when they come from the stored list or from synced tables.
 
   Refuses with:
   - 404 when the workspace does not exist or does not have the database;
@@ -806,9 +806,10 @@
     `workspace_database_not_provisioned` when the database is in any other status but `:provisioned`.
 
   A request that fails may already have changed the warehouse: the revoke runs first, and the grant after it. A failed
-  revoke records nothing. When the revoke succeeds and the grant fails, the list drops the removed schemas and adds
-  nothing, so it never names a schema whose revoke completed. Repeat the same request once the cause is fixed; a
-  grant that fails every time needs the request without that add."
+  revoke records nothing, and on engines without transactional DDL (Redshift, ClickHouse, SQL Server) it may have
+  revoked part of the change. When the revoke succeeds and the grant fails, the list drops the removed schemas and adds
+  nothing, unless that would leave no schema. Repeat the same request once the cause is fixed; a grant that fails
+  every time needs the request without that add."
   [workspace-id {database-id :database_id, adds :add, removes :remove}]
   (assert-workspace-exists workspace-id)
   (let [;; checked before the lock too, so a request does not wait out the lock of a running create
@@ -819,8 +820,10 @@
         _        (assert-database-eligible-for-workspaces database)
         synced   (set (workspace-database/database-input-schemas database))]
     (provisioning/with-workspace-database-lock (:id wsd)
-      ;; and under the lock: a delete may have torn the row down while this request waited for it
+      ;; and under the lock: a delete may have torn the row down, or the database may have become ineligible, while
+      ;; this request waited for it
       (let [wsd (check-provisioned-workspace-database workspace-id database-id (ws.db/workspace-database (:id wsd)))
+            _   (assert-database-eligible-for-workspaces (ws.db/database database-id))
             {:keys [grant revoke input_schemas]} (plan-schema-change (:input_schemas wsd) (:output_namespace wsd)
                                                                      synced adds removes)]
         ;; an empty filter syncs every schema: see [[assert-input-schemas]]

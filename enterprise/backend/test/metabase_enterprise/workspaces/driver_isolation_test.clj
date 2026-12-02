@@ -913,6 +913,41 @@
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
             (maybe-drop-input-namespace! admin-spec driver database schema-b ["t" "t2"])))))))
 
+(deftest ^:synchronized revoke-read-access-leaves-no-database-wide-read-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "a revoke that returns leaves the schema unreadable, even through CONTROL granted on the whole database"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_b_g2_" run-id)
+            t-b        (qualify driver schema-b "t")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-dbwide-" run-id)})
+            user       (-> workspace :database_details :user)
+            user-spec  (workspace-user-spec driver details workspace)]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+          (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(format "GRANT CONTROL TO [%s]" user)])
+          (let [thrown (try
+                         (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+            (if thrown
+              (testing "a refused revoke carries a status code"
+                (is (some? (:status-code (ex-data thrown)))))
+              (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)))
+          (finally
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+
 ;; --- cross-database isolation -----------------------------------------------
 ;; Workspace tests above all live within a single `(mt/db)` database. SQL Server
 ;; and BigQuery host *many* databases/projects on one account/server, and a

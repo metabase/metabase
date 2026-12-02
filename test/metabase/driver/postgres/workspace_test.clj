@@ -1101,14 +1101,17 @@
                     role]))
 
 (deftest revoke-takes-back-a-column-grant-test
-  ;; the input owner grants one column directly. The admin login acts as the owner, whose role it is a member of, so
-  ;; the column REVOKE reaches that grant.
+  ;; the input owner takes back the user's table-level SELECT on one table and grants one of its columns instead. The
+  ;; user then holds no table-level grant there, so only the column REVOKE can take that grant; the admin login acts as
+  ;; the owner, whose role it is a member of.
   (do-with-warehouse!
    (fn [spec database]
      (let [workspace (new-workspace! spec database 2122)
            user      (-> workspace :database_details :user)]
        (provisioned! database workspace)
-       (exec! spec [(format "SET ROLE mb_ws_test_etl; GRANT SELECT (id) ON sales.orders TO \"%s\"; RESET ROLE" user)])
+       (exec! spec [(format (str "SET ROLE mb_ws_test_etl; REVOKE SELECT ON sales.orders FROM \"%1$s\"; "
+                                 "GRANT SELECT (id) ON sales.orders TO \"%1$s\"; RESET ROLE")
+                            user)])
        (try
          (is (= [{:object "orders", :column "id", :grantor "mb_ws_test_etl"}] (column-grants-to spec user)) "premise")
          (is (nil? (provisioning #(driver/revoke-workspace-read-access! :postgres database workspace ["sales"]))))

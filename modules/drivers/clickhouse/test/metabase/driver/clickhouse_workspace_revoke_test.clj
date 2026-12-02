@@ -1,12 +1,15 @@
-(ns ^:mb/driver-tests metabase-enterprise.workspaces.clickhouse-revoke-test
+(ns ^:mb/driver-tests metabase.driver.clickhouse-workspace-revoke-test
   "ClickHouse tests for [[driver/revoke-workspace-read-access!]] with materialized views that the workspace user
   creates in its output database. ClickHouse runs a materialized view inside every INSERT into the view's source
   table, so a revoke must neither leave such a view copying the removed schema's rows nor break those INSERTs."
   (:require
    [clojure.java.jdbc :as jdbc]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
+   [metabase.driver.clickhouse :as clickhouse]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
@@ -159,3 +162,110 @@
          (testing "a revoke of the name `*` leaves A and the output readable"
            (revoke-names! user out ["*"])
            (is (= {:a true :own true} (readable)))))))))
+
+;;; The check after the REVOKE, which grants SELECT back when a view appeared during the revoke.
+
+(defn- create-definer-view!
+  "As the workspace user `user`, creates the definer materialized view `<out>.mv` on `source` (a qualified table)."
+  [user out source]
+  (jdbc/execute! user [(format (str "CREATE MATERIALIZED VIEW `%s`.mv ENGINE = MergeTree ORDER BY id "
+                                    "DEFINER = CURRENT_USER SQL SECURITY DEFINER AS SELECT id FROM %s")
+                               out source)]))
+
+(defn- with-view-made-after-first-check!
+  "Calls `thunk` with the first view check of the ClickHouse revoke returning no view, as when the workspace user
+  creates the view after that check and before the REVOKE. Later checks run as written."
+  [thunk]
+  (let [checks (atom 0)
+        real   @#'clickhouse/output-materialized-views]
+    (with-redefs-fn {#'clickhouse/output-materialized-views
+                     (fn [& args] (if (= 1 (swap! checks inc)) [] (apply real args)))}
+      thunk)))
+
+(defn- outcome
+  "Calls `thunk`. Returns `:returned`, or `{:status-code :message :class}` of what it threw."
+  [thunk]
+  (try
+    (thunk)
+    :returned
+    (catch Throwable t
+      {:status-code (:status-code (ex-data t)) :message (ex-message t) :class (.getName (class t))})))
+
+(deftest ^:synchronized revoke-grant-back-grants-only-what-the-user-read-test
+  (mt/test-driver :clickhouse
+    (do-with-clickhouse-workspace!
+     [:a :b :s]
+     (fn [{:keys [admin user out db revoke!]}]
+       (let [read-of (fn [k] (format "SELECT v FROM `%s`.t" (db k)))
+             a-t     (format "`%s`.t" (:a db))]
+         (revoke! [:s])
+         (testing "precondition: after a plain revoke of S, the workspace user cannot read S"
+           (is (denied? user (read-of :s))))
+         (create-definer-view! user out a-t)
+         (testing "a view on A made between the check and the REVOKE, in a remove of A and S"
+           (let [result (with-view-made-after-first-check! #(outcome (fn [] (revoke! [:a :s]))))]
+             (testing "control: the revoke refuses with 409, A is readable again and INSERTs into A succeed"
+               (is (= 409 (:status-code result)))
+               (is (not (denied? user (read-of :a))))
+               (is (nil? (insert-error admin (str "INSERT INTO " a-t " VALUES (5, 'a5')")))))
+             (testing "the refused revoke leaves the user without read access to S, which it did not hold before"
+               (is (denied? user (read-of :s))))))
+         (jdbc/execute! admin [(format "REVOKE SELECT ON `%s`.* FROM `%s`" (:s db) (:user user))])
+         (testing "the same race with the name `*` in the remove leaves S unreadable"
+           (let [result (with-view-made-after-first-check!
+                          #(outcome (fn [] (driver/revoke-workspace-read-access!
+                                            :clickhouse (mt/db) {:schema out :database_details {:user (:user user)}}
+                                            [(:a db) "*"]))))]
+             (is (= 409 (:status-code result)))
+             (is (denied? user (read-of :s))))))))))
+
+(defn- proxy-of
+  "A proxy of `iface` over `target`: calls `handle` with the method name and args first; when it returns ::delegate,
+  calls the method on `target`."
+  [^Class iface target handle]
+  (java.lang.reflect.Proxy/newProxyInstance
+   (.getContextClassLoader (Thread/currentThread))
+   (into-array Class [iface])
+   (reify java.lang.reflect.InvocationHandler
+     (invoke [_ _ method args]
+       (let [r (handle (.getName ^java.lang.reflect.Method method) (vec args))]
+         (if (= ::delegate r)
+           (try
+             (.invoke ^java.lang.reflect.Method method target args)
+             (catch java.lang.reflect.InvocationTargetException e
+               (throw (.getCause e))))
+           r))))))
+
+(defn- with-grant-failing!
+  "Calls `thunk` with every SQL statement of the ClickHouse driver that starts with GRANT throwing a SQLException."
+  [thunk]
+  (let [real sql-jdbc.execute/do-with-connection-with-options
+        stmt (fn [s] (proxy-of java.sql.Statement s
+                               (fn [m [sql]]
+                                 (if (and (= "execute" m) (string? sql) (str/starts-with? sql "GRANT"))
+                                   (throw (java.sql.SQLException. "grant failed (injected)"))
+                                   ::delegate))))
+        conn (fn [c] (proxy-of java.sql.Connection c
+                               (fn [m _] (if (= "createStatement" m)
+                                           (stmt (.createStatement ^java.sql.Connection c))
+                                           ::delegate))))]
+    (with-redefs [sql-jdbc.execute/do-with-connection-with-options
+                  (fn [driver db opts f] (real driver db opts (fn [c] (f (conn c)))))]
+      (thunk))))
+
+(deftest ^:synchronized revoke-grant-back-failure-names-the-views-test
+  (mt/test-driver :clickhouse
+    (do-with-clickhouse-workspace!
+     [:a :b]
+     (fn [{:keys [admin user out db revoke!]}]
+       (let [a-t (format "`%s`.t" (:a db))]
+         (create-definer-view! user out a-t)
+         (let [result (with-grant-failing! #(with-view-made-after-first-check! (fn [] (outcome (fn [] (revoke! [:a]))))))]
+           (testing "precondition: the injected failure reached the grant-back"
+             (is (map? result)))
+           (testing "when the grant-back fails, the error names the view that now breaks INSERTs into A"
+             (is (str/includes? (str (:message result)) "`mv`")
+                 (pr-str result)))
+           (testing "characterization: A stays revoked and INSERTs into A fail"
+             (is (denied? user (format "SELECT v FROM %s" a-t)))
+             (is (some? (insert-error admin (str "INSERT INTO " a-t " VALUES (6, 'a6')")))))))))))

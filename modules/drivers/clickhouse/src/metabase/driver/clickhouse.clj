@@ -968,6 +968,17 @@
     (str (if column (str "SELECT(" (quote-field column) ")") "SELECT")
          " ON " (quote-database database) "." (if table (quote-field table) "*"))))
 
+(defn- databases-with-select
+  "The databases in `schemas` on which `user` holds SELECT on the whole database (`db.*`)."
+  [conn user schemas]
+  (into (sorted-set)
+        (comp (filter #(and (nil? (:table %)) (nil? (:column %))))
+              (map :database)
+              (filter schemas))
+        (jdbc/query conn [(str "SELECT database, table, column FROM system.grants "
+                               "WHERE user_name = ? AND access_type = 'SELECT' AND is_partial_revoke = 0")
+                          user])))
+
 (defn- materialized-views-error
   "The 409 for `views`, from [[output-materialized-views]]."
   [views]
@@ -994,19 +1005,31 @@
        (when-let [views (seq (output-materialized-views {:connection conn} (:schema workspace)))]
          (throw (materialized-views-error views)))
        ;; REVOKE of a privilege the user does not hold, or on a database that does not exist, succeeds
-       (with-open [stmt (.createStatement conn)]
-         (doseq [schema schemas]
-           (.addBatch ^Statement stmt ^String (format "REVOKE SELECT ON %s.* FROM %s" (quote-database schema) quoted-user)))
-         (try
-           (.executeBatch ^Statement stmt)
-           (catch Throwable t
-             (throw (driver.u/batch-exception t))))
-         ;; the workspace user may have made such a view between the check and the REVOKE: grant back at once, so
-         ;; INSERTs into the tables it reads work again, and refuse
-         (when-let [views (seq (output-materialized-views {:connection conn} (:schema workspace)))]
+       (let [held (databases-with-select {:connection conn} user schemas)]
+         (with-open [stmt (.createStatement conn)]
            (doseq [schema schemas]
-             (.execute ^Statement stmt (format "GRANT SELECT ON %s.* TO %s" (quote-database schema) quoted-user)))
-           (throw (materialized-views-error views))))
+             (.addBatch ^Statement stmt ^String (format "REVOKE SELECT ON %s.* FROM %s" (quote-database schema) quoted-user)))
+           (try
+             (.executeBatch ^Statement stmt)
+             (catch Throwable t
+               (throw (driver.u/batch-exception t))))
+           ;; the workspace user may have made such a view between the check and the REVOKE: grant back at once what
+           ;; it held before, and no more, so INSERTs into the tables the view reads work again, and refuse
+           (when-let [views (seq (output-materialized-views {:connection conn} (:schema workspace)))]
+             (when-let [grant-error (try
+                                      (doseq [schema held]
+                                        (.execute ^Statement stmt (format "GRANT SELECT ON %s.* TO %s"
+                                                                          (quote-database schema) quoted-user)))
+                                      nil
+                                      (catch Throwable t t))]
+               (throw (ex-info (format (str "Materialized views were made in the workspace's output database during the "
+                                            "revoke: %s. SELECT on %s is revoked, and granting it back failed, so INSERTs "
+                                            "into the tables these views read may fail until the views are dropped or "
+                                            "SELECT is granted again.")
+                                       (str/join ", " views) (str/join ", " (map quote-database held)))
+                               {:status-code 500, :views (vec views), :response/keys #{:views}}
+                               grant-error)))
+             (throw (materialized-views-error views)))))
        ;; a grant that survived its REVOKE throws rather than report a schema removed that the user can still read
        (when-let [left (seq (select-grants-in {:connection conn} user schemas))]
          (throw (ex-info (format (str "Workspace user %s keeps grants this login could not revoke: %s. The other grants "
