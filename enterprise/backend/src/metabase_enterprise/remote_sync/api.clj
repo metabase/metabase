@@ -44,16 +44,16 @@
                        :response/keys   #{:branch_mismatch :current_branch}})))))
 
 (defn- check-writable
-  "Throws a 400 unless this is a read-write instance, which can push."
+  "Throws a 400 unless this instance uses git-backed version control, which can push."
   []
   (api/check-400 (not (remote-sync/read-only?))
-                 (tru "You can only push from a read-write instance.")))
+                 (tru "You can only push when using git-backed version control.")))
 
 (defn- check-worktrees-enabled
-  "Throws a 400 unless this is a read-write instance, which can work in worktrees."
+  "Throws a 400 unless this instance uses git-backed version control, which can work in worktrees."
   []
-  (api/check-400 (not (remote-sync/read-only?))
-                 (tru "Worktrees are only available on a read-write instance.")))
+  (api/check-400 (remote-sync/worktrees-enabled?)
+                 (tru "Worktrees are only available with git-backed version control.")))
 
 (defn- started
   "`task`, throwing a 400 when it is nil because another task is running."

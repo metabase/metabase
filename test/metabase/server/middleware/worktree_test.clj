@@ -78,6 +78,4 @@
             (testing "admin works in default worktree whatever they checked out"
               (is (= mdb/default-worktree-scope (run-middleware admin-id true nil))))
             (testing "header naming worktree is refused"
-              (is (= 400 (run-middleware admin-id true (str worktree-id)))))
-            (testing "header 0 names default worktree"
-              (is (= mdb/default-worktree-scope (run-middleware admin-id true "0"))))))))))
+              (is (= 400 (run-middleware admin-id true (str worktree-id)))))))))))

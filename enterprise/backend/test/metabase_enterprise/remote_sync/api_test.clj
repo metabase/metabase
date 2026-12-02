@@ -467,12 +467,12 @@
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
         (testing "read-write instance with worktree stays read-write"
-          (is (re-find #"Delete the worktrees before switching to read-only"
+          (is (re-find #"Delete the worktrees before publishing from Git"
                        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
                                              {:remote-sync-type :read-only})))
           (is (= "read-write" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties")))))
         (testing "null type, which saves as read-only, is refused too"
-          (is (re-find #"Delete the worktrees before switching to read-only"
+          (is (re-find #"Delete the worktrees before publishing from Git"
                        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
                                              {:remote-sync-type nil}))))
         (testing "other settings still save"
@@ -737,12 +737,12 @@
                  (is (nil? (:worktree (mt/user-http-request :crowberto :get 200 "user/current"))))
                  (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"}))
                (testing "main app cannot push"
-                 (is (= "You can only push from a read-write instance."
+                 (is (= "You can only push when using git-backed version control."
                         (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"}))))
                (testing "worktrees cannot be created or checked out"
-                 (is (= "Worktrees are only available on a read-write instance."
+                 (is (= "Worktrees are only available with git-backed version control."
                         (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
-                 (is (= "Worktrees are only available on a read-write instance."
+                 (is (= "Worktrees are only available with git-backed version control."
                         (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
                                               {:worktree_id worktree-id}))))))))))))
 
