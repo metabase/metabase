@@ -1,6 +1,11 @@
-/* `:not([data-css-specificity-hack])` beats the tree node's own color rules whatever the stylesheet order, as the admin permissions tree does (AdminTreeNode.module.css) */
+/* `:not([data-css-specificity-hack])` beats the unstyled button's own color rules whatever the stylesheet order */
 .row:not([data-css-specificity-hack="🦑"]) {
   color: var(--mb-color-text-secondary);
+}
+
+/* The list's scroll container would clip a ring drawn outside the full-width row */
+.row:focus-visible {
+  outline-offset: -2px;
 }
 
 .row:not([data-css-specificity-hack="🦑"]):hover {

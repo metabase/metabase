@@ -59,7 +59,7 @@ describe("scenarios > admin > permissions > preview access", () => {
       .findByText("Select a user or group to see what they can open")
       .should("be.visible");
 
-    cy.findByRole("menuitem", { name: NORMAL_USER_NAME }).click();
+    cy.findByRole("button", { name: NORMAL_USER_NAME }).click();
     cy.wait("@startPreview").its("response.body.token").as("token");
     cy.findByRole("status", { name: "Previewing as" })
       .should("contain", `Previewing as ${NORMAL_USER_NAME}`)

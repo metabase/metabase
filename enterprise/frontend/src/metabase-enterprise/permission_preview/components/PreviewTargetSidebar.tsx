@@ -3,14 +3,18 @@ import { t } from "ttag";
 
 import { useListUsersQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
-import { Tree } from "metabase/common/components/tree";
-import type {
-  ITreeNodeItem,
-  TreeNodeProps,
-} from "metabase/common/components/tree/types";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
 import { useSetting } from "metabase/settings";
-import { Box, Flex, Icon, Input, Text, TextInput } from "metabase/ui";
+import {
+  Box,
+  Flex,
+  Icon,
+  Input,
+  Text,
+  TextInput,
+  UnstyledButton,
+} from "metabase/ui";
 import { useListTenantsQuery } from "metabase-enterprise/api";
 import type { User, UserId } from "metabase-types/api";
 
@@ -18,13 +22,6 @@ import S from "./PreviewTargetSidebar.module.css";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const USER_LIMIT = 100;
-
-interface RowData {
-  detail: string;
-  user: User;
-}
-
-type RowItem = ITreeNodeItem<RowData>;
 
 interface PreviewTargetSidebarProps {
   selectedUserId: UserId | undefined;
@@ -135,13 +132,15 @@ function UserList({ search, selectedUserId, onSelect }: UserListProps) {
     <>
       <Section
         title={hasTenants ? t`Internal users` : null}
-        items={getRowItems(internalUsers, tenantNames)}
+        users={internalUsers}
+        tenantNames={tenantNames}
         selectedUserId={selectedUserId}
         onSelect={onSelect}
       />
       <Section
         title={hasTenants ? t`Tenant users` : null}
-        items={getRowItems(tenantUsers, tenantNames)}
+        users={tenantUsers}
+        tenantNames={tenantNames}
         selectedUserId={selectedUserId}
         onSelect={onSelect}
       />
@@ -161,34 +160,16 @@ function getTenantName(user: User, tenantNames: Map<number, string>) {
   return (user.tenant_id && tenantNames.get(user.tenant_id)) || "";
 }
 
-function getRowItems(
-  users: User[],
-  tenantNames: Map<number, string>,
-): RowItem[] {
-  return users.map((user) => {
-    const tenantName = getTenantName(user, tenantNames);
-
-    return {
-      id: user.id,
-      name: user.common_name,
-      icon: "person",
-      data: {
-        detail: tenantName ? `${tenantName} · ${user.email}` : user.email,
-        user,
-      },
-    };
-  });
-}
-
 interface SectionProps {
   title: string | null;
-  items: RowItem[];
+  users: User[];
+  tenantNames: Map<number, string>;
   selectedUserId: UserId | undefined;
   onSelect: (user: User) => void;
 }
 
-function Section({ title, items, selectedUserId, onSelect }: SectionProps) {
-  if (items.length === 0) {
+function Section({ title, ...rowsProps }: SectionProps) {
+  if (rowsProps.users.length === 0) {
     return null;
   }
 
@@ -199,56 +180,82 @@ function Section({ title, items, selectedUserId, onSelect }: SectionProps) {
           {title}
         </Text>
       )}
-      <Tree
-        data={items}
-        selectedId={selectedUserId}
-        TreeNode={UserTreeNode}
-        onSelect={(item: RowItem) => item.data && onSelect(item.data.user)}
-      />
+      <UserRows {...rowsProps} />
     </>
   );
 }
 
-const UserTreeNode = forwardRef<HTMLLIElement, TreeNodeProps<RowData>>(
-  function UserTreeNode({ item, depth, isSelected, onSelect }, ref) {
-    const Node = Tree.Node;
+function UserRows({
+  users,
+  tenantNames,
+  selectedUserId,
+  onSelect,
+}: Omit<SectionProps, "title">) {
+  const selectedRef = useScrollOnMount<HTMLButtonElement>();
 
-    return (
-      <Node.Root
-        ref={ref}
-        role="menuitem"
-        aria-label={item.name}
-        tabIndex={0}
-        className={isSelected ? `${S.row} ${S.selected}` : S.row}
-        depth={depth}
-        isSelected={isSelected}
-        onClick={onSelect}
-        onKeyDown={(event: React.KeyboardEvent) => {
-          if (event.key === "Enter") {
-            onSelect?.();
-          }
-        }}
-      >
-        <Node.IconContainer>
-          <Icon name="person" />
-        </Node.IconContainer>
-        <Node.NameContainer miw={0} data-testid="tree-item-name">
-          <Text
-            c={isSelected ? "inherit" : "text-primary"}
-            fw="bold"
-            lh="normal"
-            truncate
-          >
-            {item.name}
-          </Text>
-          <Text fz="sm" fw="normal" lh="normal" c="inherit" truncate>
-            {item.data?.detail}
-          </Text>
-        </Node.NameContainer>
-      </Node.Root>
-    );
-  },
-);
+  return (
+    <Box component="ul">
+      {users.map((user) => {
+        const isSelected = user.id === selectedUserId;
+
+        return (
+          <Box component="li" display="block" key={user.id}>
+            <UserRow
+              ref={isSelected ? selectedRef : null}
+              user={user}
+              tenantName={getTenantName(user, tenantNames)}
+              isSelected={isSelected}
+              onClick={() => onSelect(user)}
+            />
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
+
+interface UserRowProps {
+  user: User;
+  tenantName: string;
+  isSelected: boolean;
+  onClick: () => void;
+}
+
+const UserRow = forwardRef<HTMLButtonElement, UserRowProps>(function UserRow(
+  { user, tenantName, isSelected, onClick },
+  ref,
+) {
+  return (
+    <UnstyledButton
+      ref={ref}
+      className={isSelected ? `${S.row} ${S.selected}` : S.row}
+      display="flex"
+      w="100%"
+      pl="sm"
+      pr="sm"
+      aria-label={user.common_name}
+      aria-current={isSelected}
+      onClick={onClick}
+    >
+      <Flex align="center" p="xxs" opacity={0.5}>
+        <Icon name="person" />
+      </Flex>
+      <Box flex={1} miw={0} py="sm" pr="sm" pl="xxs">
+        <Text
+          c={isSelected ? "inherit" : "text-primary"}
+          fw="bold"
+          lh="normal"
+          truncate
+        >
+          {user.common_name}
+        </Text>
+        <Text fz="sm" lh="normal" c="inherit" truncate>
+          {tenantName ? `${tenantName} · ${user.email}` : user.email}
+        </Text>
+      </Box>
+    </UnstyledButton>
+  );
+});
 
 function NoResults() {
   return (
