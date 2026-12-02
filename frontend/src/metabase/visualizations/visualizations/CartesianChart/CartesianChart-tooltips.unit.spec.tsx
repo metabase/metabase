@@ -5,7 +5,6 @@ import {
   getTooltipContent,
   getTooltipPlacement,
   hoverChartElement,
-  queryShownTooltips,
 } from "__support__/echarts-interaction";
 import { waitFor } from "__support__/ui";
 import {
