@@ -1233,9 +1233,10 @@
        (throw (ex-info "deadline-in needs a number of milliseconds, not nil" {:ms ms})))
      ;; The monotonic clock wraps, so the deadline and the check below use unchecked arithmetic and compare differences,
      ;; as the `System/nanoTime` docs prescribe; that is exact for any span below 2^63 nanoseconds.
-     (let [nanos (if (>= ms (/ Long/MAX_VALUE 1e6))
-                   Long/MAX_VALUE
-                   (long (* 1e6 ms)))]
+     (let [nanos (cond
+                   (<= ms 0)                      0
+                   (>= ms (/ Long/MAX_VALUE 1e6)) Long/MAX_VALUE
+                   :else                          (long (* 1e6 ms)))]
        (unchecked-add (System/nanoTime) nanos))))
 
 #?(:clj

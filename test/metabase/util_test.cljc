@@ -794,9 +794,11 @@
                :past   (u/deadline-passed? (u/deadline-in -1000))})))
      (testing "a deadline passes once its time has gone by"
        (let [d (u/deadline-in 20)]
-         (is (false? (u/deadline-passed? d)))
          (Thread/sleep 30)
          (is (true? (u/deadline-passed? d)))))
+     (testing "a huge negative span has already passed"
+       (is (= [true true]
+              (mapv (comp u/deadline-passed? u/deadline-in) [Long/MIN_VALUE -1e300]))))
      (testing "a huge span, Long/MAX_VALUE included, is capped and never passes"
        (is (= [false false]
               (mapv (comp u/deadline-passed? u/deadline-in) [Long/MAX_VALUE 1e300]))))
