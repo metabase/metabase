@@ -581,7 +581,7 @@ const QUERY_TRANSFORM = createMockTransform({
       Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
     ),
   },
-  target: TRANSFORM.target,
+  target: { ...TRANSFORM.target, database: WRITABLE_DB.id },
 });
 
 describe("transform page and the transforms permission", () => {
