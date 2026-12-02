@@ -25,6 +25,7 @@
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.snapshot-test-util :as snapshot]
    [metabase.app-db.test-util :as mdb.test-util]
+   [metabase.audit-app.task.partitions :as partitions]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.test :as mt]
@@ -449,23 +450,25 @@
                (set/union recorded (recorded-changesets conn))))))))
 
 (deftest snapshot-loaded-db-accepts-query-executions-test
-  (testing "a Postgres test app DB loaded from the snapshot accepts query executions from every month since the snapshot"
+  (testing "a Postgres test app DB loaded from the snapshot accepts query executions from now until 2099"
     (mt/test-driver :postgres
       ;; with an encryption key set, test setup never loads a snapshot, so there is nothing to check
       (when (snapshot/matches-environment?)
         (impl/with-temp-empty-app-db [conn :postgres]
-          ;; three months on is past every checked-in snapshot's partitions, with at least a month between
-          (let [this-month (t/adjust (t/plus (t/local-date) (t/months 3)) :first-day-of-month)]
-            (mt/with-clock (t/zoned-date-time this-month (t/local-time 12) (t/zone-id "UTC"))
-              (#'initialize.db/load-snapshot-if-empty!))
-            (doseq [started-at [(t/minus this-month (t/months 1))
-                                (t/plus this-month (t/months 1))]]
-              (testing (str "started at " started-at)
-                (is (=? [{:id pos-int?}]
-                        (jdbc/insert! {:connection conn} :query_execution
-                                      {:hash         (.getBytes "hash")
-                                       :started_at   started-at
-                                       :running_time 1
-                                       :result_rows  0
-                                       :native       false
-                                       :context      "ad-hoc"})))))))))))
+          (#'initialize.db/load-snapshot-if-empty!)
+          (doseq [started-at [(t/offset-date-time)
+                              (t/plus (t/offset-date-time) (t/years 50))]]
+            (testing (str "started at " started-at)
+              (is (=? [{:id pos-int?}]
+                      (jdbc/insert! {:connection conn} :query_execution
+                                    {:hash         (.getBytes "hash")
+                                     :started_at   started-at
+                                     :running_time 1
+                                     :result_rows  0
+                                     :native       false
+                                     :context      "ad-hoc"})))))
+          (testing "the partitioning job leaves the partitions as they are"
+            (let [before (set (partitions/current-partitions conn))]
+              (doseq [now [(t/local-date) (t/plus (t/local-date) (t/years 5))]]
+                (partitions/manage-partitions conn now nil))
+              (is (= before (set (partitions/current-partitions conn)))))))))))
