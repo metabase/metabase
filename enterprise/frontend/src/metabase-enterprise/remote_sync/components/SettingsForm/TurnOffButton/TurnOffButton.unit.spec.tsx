@@ -1,14 +1,8 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import {
-  setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
-} from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
-import { createMockState } from "__support__/state";
+import { setupRemoteSyncEndpoints } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
 
 import { TurnOffButton } from "./TurnOffButton";
 
@@ -17,20 +11,8 @@ const { trackSimpleEvent } = jest.requireMock<{
 }>("metabase/analytics");
 
 function setup() {
-  const settings = createMockSettings({
-    "remote-sync-enabled": true,
-    "remote-sync-url": "https://github.com/acme/metabase.git",
-  });
-
-  setupPropertiesEndpoints(settings);
   setupRemoteSyncEndpoints();
-
-  renderWithProviders(<TurnOffButton />, {
-    storeInitialState: createMockState({
-      currentUser: createMockUser({ is_superuser: true }),
-      settings: mockSettings(settings),
-    }),
-  });
+  renderWithProviders(<TurnOffButton />);
 }
 
 describe("TurnOffButton", () => {
