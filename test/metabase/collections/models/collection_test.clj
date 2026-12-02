@@ -1954,6 +1954,18 @@
       (collection/clear-remote-synced-collection!)
       (is (false? (collection/has-remote-synced-collection?))))))
 
+(deftest clear-remote-synced-collection-keeps-library-test
+  (mt/with-empty-h2-app-db!
+    (let [library   (collection/create-library-collection!)
+          [other]   (collection/create-collections! [{:name "Synced" :location "/" :is_remote_synced true}])
+          library-ids (cons (:id library) (map :id (collection/descendants library)))]
+      (collection/clear-remote-synced-collection!)
+      (testing "Library and its collections stay synced"
+        (is (= #{true} (t2/select-fn-set :is_remote_synced :model/Collection :id [:in library-ids]))))
+      (testing "other collection is not synced"
+        (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id other)))))
+      (is (false? (collection/has-remote-synced-collection?))))))
+
 (deftest remote-synced-parent-validation-creating-regular-in-remote-test
   (mt/with-model-cleanup [:model/Collection]
     (testing "A regular collection cannot be placed in a remote-synced collection"
@@ -2102,6 +2114,10 @@
       (let [library (collection/create-library-collection!)]
         (is (= "Library" (:name library)))
         (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants library)))))
+        (testing "Library and its collections are remote-synced"
+          (is (= #{true}
+                 (t2/select-fn-set :is_remote_synced :model/Collection
+                                   :id [:in (cons (:id library) (map :id (collection/descendants library)))]))))
         (testing "Only admins can write to the library, all users can read"
           (mt/with-current-user (mt/user->id :rasta)
             (is (true? (mi/can-read? (t2/hydrate (t2/select-one :model/Collection :id (:id library)) :can_read))))
@@ -2130,6 +2146,29 @@
       (is (contains? first-ids collection/library-entity-id))
       (is (= first-ids (create!)))
       (t2/delete! :model/Collection :type [:in library-types]))))
+
+(deftest imported-library-gets-library-permissions-test
+  (mt/with-empty-h2-app-db!
+    (let [[library] (collection/create-collections! [{:name      "Library"
+                                                      :type      collection/library-collection-type
+                                                      :location  "/"
+                                                      :entity_id collection/library-entity-id}]
+                                                    {:writer :import})]
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [library (t2/select-one :model/Collection :id (:id library))]
+          (is (true? (mi/can-read? (t2/hydrate library :can_read))))
+          (is (false? (mi/can-write? (t2/hydrate library :can_write)))))))))
+
+(deftest imported-library-entity-id-out-of-place-gets-parent-permissions-test
+  (mt/with-empty-h2-app-db!
+    (let [[private] (collection/create-collections! [{:name "Private" :location "/"}])
+          _         (perms/revoke-collection-permissions! (perms/all-users-group) private)
+          [data]    (collection/create-collections! [{:name      "Data"
+                                                      :location  (collection/children-location private)
+                                                      :entity_id @#'collection/library-data-entity-id}]
+                                                    {:writer :import})]
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (false? (mi/can-read? (t2/hydrate (t2/select-one :model/Collection :id (:id data)) :can_read))))))))
 
 (deftest is-library-collection?
   (mt/with-temp [:model/Collection {library-id :id} {:name "Test Library" :type collection/library-collection-type}
@@ -2496,7 +2535,61 @@
     (worktree.tu/with-worktree [worktree-id]
       (mdb/with-worktree-scope worktree-id
         (is (nil? (collection/user->personal-collection (mt/user->id :rasta))))
+        (is (nil? (:personal_collection_id (t2/hydrate (t2/select-one :model/User :id (mt/user->id :rasta))
+                                                       :personal_collection_id))))
         (is (not (t2/exists? :model/Collection :personal_owner_id (mt/user->id :rasta))))))))
+
+(deftest worktree-library-gets-no-permissions-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (let [library (collection/create-library-collection!)
+              ids     (cons (:id library) (map :id (collection/descendants library)))]
+          (is (= 3 (count ids)))
+          (is (not (t2/exists? :model/Permissions :collection_id [:in ids]))))))))
+
+(deftest worktree-root-collections-are-synced-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (testing "root collection in default namespace and its child are synced"
+          (let [[root]  (collection/create-collections! [{:name "Root" :location "/"}])
+                [child] (collection/create-collections! [{:name "Child" :location (collection/children-location root)}])]
+            (is (true? (:is_remote_synced root)))
+            (is (true? (:is_remote_synced child)))))
+        (testing "shared tenant root collection is synced"
+          (mt/with-additional-premium-features #{:tenants}
+            (mt/with-temporary-setting-values [use-tenants true]
+              (let [[shared] (collection/create-collections! [{:name      "Shared"
+                                                               :location  "/"
+                                                               :namespace collection/shared-tenant-ns}])]
+                (is (true? (:is_remote_synced shared)))))))
+        (testing "root collection in another namespace keeps its default"
+          (let [[snippets] (collection/create-collections! [{:name "Snippets" :location "/" :namespace "snippets"}])]
+            (is (false? (:is_remote_synced snippets)))))
+        (testing "explicit is_remote_synced is kept"
+          (let [[unsynced] (collection/create-collections! [{:name "Unsynced" :location "/" :is_remote_synced false}])]
+            (is (false? (:is_remote_synced unsynced))))))
+      (testing "root collection in default worktree is not synced"
+        (mt/with-model-cleanup [:model/Collection]
+          (let [[main] (collection/create-collections! [{:name "Main" :location "/"}])]
+            (is (false? (:is_remote_synced main)))))))))
+
+(deftest worktree-personal-collection-is-refused-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Personal Collections can only be created in the default worktree"
+                              (collection/create-collections! [{:name              "Personal"
+                                                                :location          "/"
+                                                                :personal_owner_id (mt/user->id :rasta)}])))))))
+
+(deftest worktree-trash-collection-is-not-synced-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (collection/ensure-trash-collection!)
+        (is (false? (:is_remote_synced (collection/trash-collection))))))))
 
 (deftest worktree-collections-get-no-permissions-test
   (when config/ee-available?
