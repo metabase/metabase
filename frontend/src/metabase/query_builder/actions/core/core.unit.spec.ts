@@ -113,13 +113,14 @@ async function setupCreateModel({
   });
   const model = new Question(
     createMockUnsavedCard({
-      name: "Orders model",
       display,
       visualization_settings: visualizationSettings,
       dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
     }),
     createMockMetadataFromState(state),
-  ).setType("model");
+  )
+    .setType("model")
+    .setDisplayName("Orders model");
   const store = getMainStore({
     ...state,
     qb: createMockQueryBuilderState({
