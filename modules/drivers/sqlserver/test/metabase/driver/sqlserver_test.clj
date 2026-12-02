@@ -9,6 +9,7 @@
    [honey.sql :as sql]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.workspaces.provisioning :as ws.provisioning]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -1310,6 +1311,25 @@
       (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [dbo].[orders] UNION ALL SELECT * FROM [dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
              (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [dbo].[orders]"}
                                                    :output-table "out_t"}))))))
+
+(deftest sql-server-expectation-with-leading-semicolon-materializes-test
+  ;; Compiles text only; needs no SQL Server. The run swaps the tables of an expectation's SQL, then the driver
+  ;; compiles that SQL into the `SELECT ... INTO` that materializes it.
+  (let [replacements {{:schema "dbo" :table "orders"} {:db nil :schema nil :table "#mb_orders"}}
+        materialize  (fn [sql]
+                       (let [swapped (data-testing.compile/replace-tables :sqlserver sql replacements)]
+                         (try
+                           (driver/compile-create-temp-table :sqlserver {:table "#mb_expected"
+                                                                         :query {:query swapped :params []}})
+                           (catch Exception e
+                             (ex-message e)))))
+        cte          "WITH cte AS (SELECT id FROM dbo.orders) SELECT id FROM cte"]
+    (testing "control: the CTE expectation without a leading semicolon is materialized"
+      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
+             (materialize cte))))
+    (testing "a leading semicolon, which SQL Server accepts, is materialized the same way"
+      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
+             (materialize (str ";" cte)))))))
 
 (deftest ^:parallel compile-transform-test
   (mt/test-driver :sqlserver
