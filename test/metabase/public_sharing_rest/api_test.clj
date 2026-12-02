@@ -1249,7 +1249,7 @@
 
 (def ^:private source-col-keys
   "The keys each column of a goal source result carries."
-  #{:name})
+  #{:name :display_name :base_type})
 
 (defn- source-col-key-sets
   "The key set of each column of the `source-type` source with `id` in goal values `response`."
@@ -1262,7 +1262,7 @@
   (scalar-goal-settings {:id card-id :type "card" :column "PRICE"} (goal-ref "measure" measure-id)))
 
 (deftest public-goal-values-source-columns-test
-  (testing "GET /api/public/.../goal-values gives each source column its name only"
+  (testing "GET /api/public/.../goal-values gives each source column its name, display name and base type only"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (mt/with-temp [:model/Card    {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
                                                                                             :order-by [[:asc $id]]

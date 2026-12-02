@@ -131,7 +131,7 @@
                               [:data :cols])))))))
 
 (deftest source-columns-test
-  (testing "each source column has its name only"
+  (testing "each source column has its name, display name and base type only"
     (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query venues {:fields   [$name $price]
                                                                                     :order-by [[:asc $id]]
                                                                                     :limit    1})}
@@ -154,7 +154,7 @@
           (let [goal (source-result result :card goal-id)]
             (is (= "completed" (:status goal)))
             (is (= cols (map :name (get-in goal [:data :cols]))))
-            (is (= (repeat (count cols) #{:name})
+            (is (= (repeat (count cols) #{:name :display_name :base_type})
                    (map (comp set keys) (get-in goal [:data :cols]))))))))))
 
 (deftest too-many-rows-test

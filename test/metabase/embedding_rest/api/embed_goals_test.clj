@@ -97,7 +97,7 @@
                     (mt/user-http-request :crowberto :get 202 url)))))))))
 
 (deftest goal-values-source-columns-test
-  (testing "each source column on the embed and preview goal routes has its name only"
+  (testing "each source column on the embed and preview goal routes has its name, display name and base type only"
     (embed-test/with-embedding-enabled-and-new-secret-key!
       (mt/with-temp [:model/Card      {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
                                                                                               :order-by [[:asc $id]]
@@ -125,7 +125,7 @@
                        :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
                       response))
               (doseq [[source-type id] [[:card goal-id] [:measure measure-id]]]
-                (is (= [#{:name}]
+                (is (= [#{:name :display_name :base_type}]
                        (map (comp set keys) (get-in response [source-type id :data :cols]))))))))))))
 
 (deftest static-embed-card-withholds-goals-for-signed-values-test

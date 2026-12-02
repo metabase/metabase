@@ -172,7 +172,7 @@
                                             (:public_uuid document) (:id card)))))))))
 
 (deftest public-document-card-goal-values-source-columns-test
-  (testing "GET /api/public/document/:uuid/card/:card-id/goal-values gives each source column its name only"
+  (testing "GET /api/public/document/.../goal-values keeps only each source column's name, display name and type"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (mt/with-temp [:model/Card     {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
                                                                                              :order-by [[:asc $id]]
@@ -197,7 +197,7 @@
                    :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
                   response))
           (doseq [[source-type id] [[:card goal-id] [:measure measure-id]]]
-            (is (= [#{:name}]
+            (is (= [#{:name :display_name :base_type}]
                    (map (comp set keys) (get-in response [source-type id :data :cols]))))))))))
 
 (deftest public-document-card-goal-values-validates-association-test
