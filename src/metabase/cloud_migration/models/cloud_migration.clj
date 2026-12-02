@@ -255,12 +255,15 @@
       (log/info "Dumping h2 backup to" (.getAbsolutePath dump-file))
       (set-cloud-migration-progress! id :dump 20)
       (dump-to-h2/dump-to-h2! (.getAbsolutePath dump-file) {:dump-plaintext? true})
+      ;; Update the progress before the read-only-mode check. If the migration was cancelled during the dump, the
+      ;; cancellation sets read-only-mode to false, which would cause the check to fail and record an `:error`
+      ;; state. Calling [[set-cloud-migration-progress!]] first instead throws and preserves the `:cancelled` state.
+      (log/info "Uploading dump to store")
+      (set-cloud-migration-progress! id :upload 50)
       (when-not (cloud-migration.settings/read-only-mode)
         (throw (ex-info "Read-only mode disabled before h2 dump was completed, contents might not be self-consistent!"
                         {:id id})))
       (cloud-migration.settings/read-only-mode! false)
-      (log/info "Uploading dump to store")
-      (set-cloud-migration-progress! id :upload 50)
       (upload migration dump-file)
       (log/info "Notifying store that upload is done")
       (http/put (migration-url external_id "/uploaded"))

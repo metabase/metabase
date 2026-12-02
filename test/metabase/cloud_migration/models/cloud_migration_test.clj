@@ -9,6 +9,7 @@
    [metabase.cloud-migration.models.cloud-migration :as cloud-migration]
    [metabase.cloud-migration.settings :as cloud-migration.settings]
    [metabase.cmd.copy :as copy]
+   [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.config.core :as config]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -145,6 +146,18 @@
               (is (scheduler-started?))
               (finally
                 (task/stop-scheduler!)))))))))
+
+(deftest migrate!-cancelled-during-dump-test
+  (testing "a cloud migration cancelled during the h2 dump stays cancelled"
+    (let [migration (start-migration!)]
+      (mt/with-dynamic-fn-redefs [cloud-migration/cluster? (constantly false)
+                                  dump-to-h2/dump-to-h2!   (fn [& _]
+                                                             (mt/user-http-request :crowberto :put 200 "cloud-migration/cancel"))]
+        (try
+          (#'cloud-migration/migrate! migration)
+          (is (= :cancelled (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+          (finally
+            (task/stop-scheduler!)))))))
 
 (deftest read-only-login-test
   (let [identity-id (t2/select-one-pk :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "password")
