@@ -276,7 +276,8 @@
             (log/info "Migration failed")
             (throw (ex-info "Error performing migration" {} e)))))
       (finally
-        (cloud-migration.settings/read-only-mode! false)
+        (when (cloud-migration.settings/read-only-mode)
+          (cloud-migration.settings/read-only-mode! false))
         (io/delete-file dump-file :silently)
         ;; A cancelled or failed migration must not leave the scheduler stopped.
         (try
