@@ -93,20 +93,22 @@
         on-completion (on-complete-listener requests async request-time)]
     (proxy [HandlerWrapper] []
       (handle [^String path ^Request base-request ^HttpServletRequest request ^HttpServletResponse response]
-        (let [next (.getHandler ^HandlerWrapper this)
-              state (u/prog1 (.getHttpChannelState base-request)
-                      (inc! dispatched))
-              start (if (.isInitial state)
-                      (u/prog1 (.getTimeStamp base-request)
-                        (inc! requests))
-                      ;; resumed async request
-                      (u/prog1 (u/now-epoch-ms)
-                        (analytics/inc! :jetty/async-dispatches-total)))]
+        (let [next     (.getHandler ^HandlerWrapper this)
+              state    (u/prog1 (.getHttpChannelState base-request)
+                         (inc! dispatched))
+              initial? (.isInitial state)
+              ;; an initial request counts from Jetty's wall-clock receive time, a resumed one from this dispatch
+              start    (if initial?
+                         (u/prog1 (.getTimeStamp base-request)
+                           (inc! requests))
+                         (u/prog1 (u/start-timer)
+                           (analytics/inc! :jetty/async-dispatches-total)))]
           (try
             (.handle next path base-request request response)
             (finally
-              (let [now (u/now-epoch-ms)
-                    time-ms (- now start)]
+              (let [time-ms (if initial?
+                              (u/since-ms-wall-clock start)
+                              (u/since-ms start))]
                 (dec! dispatched)
                 (dispatch-time (/ time-ms 1000))
                 (when (.isInitial state)
