@@ -1,9 +1,20 @@
 const { H } = cy;
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
+import type {
+  DashboardDetails,
+  NativeQuestionDetails,
+  StructuredQuestionDetails,
+} from "e2e/support/helpers";
+import type {
+  Card,
+  Dashboard,
+  DashboardParameterMapping,
+  Parameter,
+} from "metabase-types/api";
 
 const { ORDERS, ORDERS_ID, PRODUCTS } = SAMPLE_DATABASE;
 
-const dashboardDetails = {
+const dashboardDetails: DashboardDetails = {
   name: "Test Dashboard",
 };
 
@@ -15,7 +26,7 @@ const singleBreakoutQuestionDetails = {
     aggregation: [["count"]],
     breakout: [["field", ORDERS.CREATED_AT, { "temporal-unit": "month" }]],
   },
-};
+} satisfies StructuredQuestionDetails;
 
 const multiBreakoutQuestionDetails = {
   name: "Multiple breakouts",
@@ -32,17 +43,7 @@ const multiBreakoutQuestionDetails = {
       ],
     ],
   },
-};
-
-const noBreakoutQuestionDetails = {
-  name: "No breakouts",
-  display: "table",
-  query: {
-    "source-table": ORDERS_ID,
-    aggregation: [["count"]],
-    limit: 1,
-  },
-};
+} satisfies StructuredQuestionDetails;
 
 const multiStageQuestionDetails = {
   name: "Multiple stages",
@@ -72,7 +73,7 @@ const multiStageQuestionDetails = {
       ],
     ],
   },
-};
+} satisfies StructuredQuestionDetails;
 
 const expressionBreakoutQuestionDetails = {
   name: "Breakout by expression",
@@ -96,63 +97,7 @@ const expressionBreakoutQuestionDetails = {
       ],
     ],
   },
-};
-
-const binningBreakoutQuestionDetails = {
-  name: "Breakout by a column with a binning strategy",
-  display: "table",
-  query: {
-    "source-table": ORDERS_ID,
-    aggregation: [["count"]],
-    breakout: [
-      [
-        "field",
-        ORDERS.TOTAL,
-        { binning: { strategy: "num-bins", "num-bins": 100 } },
-      ],
-    ],
-  },
-};
-
-const singleBreakoutModelDetails = {
-  ...singleBreakoutQuestionDetails,
-  name: "Single breakout model",
-  type: "model",
-};
-
-const nativeQuestionWithTextParameterDetails = {
-  name: "SQL query with a text parameter",
-  display: "table",
-  native: {
-    query: "SELECT * FROM PRODUCTS WHERE CATEGORY = {{category}}",
-    "template-tags": {
-      category: {
-        id: "6b8b10ef-0104-1047-1e1b-2492d5954555",
-        name: "category",
-        "display-name": "Category",
-        type: "text",
-      },
-    },
-  },
-};
-
-const nativeQuestionWithDateParameterDetails = {
-  name: "SQL query with a date parameter",
-  display: "table",
-  native: {
-    query: "SELECT * FROM ORDERS WHERE {{date}}",
-    "template-tags": {
-      date: {
-        id: "6b8b10ef-0104-1047-1e1b-2492d5954555",
-        name: "date",
-        "display-name": "Date",
-        type: "dimension",
-        "field-id": ORDERS.CREATED_AT,
-        "widget-type": "date/all-options",
-      },
-    },
-  },
-};
+} satisfies StructuredQuestionDetails;
 
 const nativeUnitQuestionDetails = {
   name: "SQL units",
@@ -164,7 +109,7 @@ const nativeUnitQuestionDetails = {
       "UNION ALL SELECT 'quarter' AS UNIT " +
       "UNION ALL SELECT 'invalid' AS UNIT",
   },
-};
+} satisfies NativeQuestionDetails;
 
 const nativeTimeQuestionDetails = {
   name: "SQL time",
@@ -172,7 +117,7 @@ const nativeTimeQuestionDetails = {
   native: {
     query: "SELECT CAST('10:00' AS TIME) AS TIME",
   },
-};
+} satisfies NativeQuestionDetails;
 
 const nativeTemporalUnitQuestionDetails = {
   name: "Saved question with time grouping",
@@ -197,9 +142,11 @@ const nativeTemporalUnitQuestionDetails = {
       },
     },
   },
-};
+} satisfies NativeQuestionDetails;
 
-const getNativeTimeQuestionBasedQuestionDetails = (card) => ({
+const getNativeTimeQuestionBasedQuestionDetails = (
+  card: Card,
+): StructuredQuestionDetails => ({
   query: {
     "source-table": `card__${card.id}`,
     aggregation: [["count"]],
@@ -207,7 +154,7 @@ const getNativeTimeQuestionBasedQuestionDetails = (card) => ({
   },
 });
 
-const parameterDetails = {
+const parameterDetails: Parameter = {
   id: "1",
   name: "Time grouping",
   slug: "unit_of_time",
@@ -215,7 +162,7 @@ const parameterDetails = {
   sectionId: "temporal-unit",
 };
 
-const getParameterMapping = (card) => ({
+const getParameterMapping = (card: Card): DashboardParameterMapping => ({
   card_id: card.id,
   parameter_id: parameterDetails.id,
   target: [
@@ -231,6 +178,12 @@ const getParameterMapping = (card) => ({
   ],
 });
 
+// The UI of temporal unit parameters (mapping options, click behavior targets,
+// auto-wiring, parameter settings and url values) is covered by Jest in
+// DashCardCardParameterMapper.unit.spec.tsx, ClickBehaviorSidebar.unit.spec.tsx
+// and DashboardApp.temporal-unit-parameters.unit.spec.tsx. These tests keep
+// what needs the real backend: the breakout of the query results, drill-thru,
+// click behaviors across dashboards, permissions and query errors.
 describe("scenarios > dashboard > temporal unit parameters", () => {
   beforeEach(() => {
     H.restore();
@@ -243,15 +196,11 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
   });
 
   describe("mapping targets", () => {
-    it("should connect a parameter to a question or model and drill thru", () => {
-      H.createQuestion(noBreakoutQuestionDetails);
+    it("should connect a parameter to a question and drill thru", () => {
       H.createQuestion(singleBreakoutQuestionDetails);
       H.createQuestion(multiBreakoutQuestionDetails);
       H.createQuestion(multiStageQuestionDetails);
       H.createQuestion(expressionBreakoutQuestionDetails);
-      H.createQuestion(binningBreakoutQuestionDetails);
-      H.createQuestion(singleBreakoutModelDetails);
-      H.createNativeQuestion(nativeQuestionWithDateParameterDetails);
       H.createDashboard(dashboardDetails).then(({ body: dashboard }) =>
         H.visitDashboard(dashboard.id),
       );
@@ -324,13 +273,6 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
       H.editDashboard();
       removeQuestion();
 
-      cy.log("no breakout");
-      addQuestion(noBreakoutQuestionDetails.name);
-      editParameter(parameterDetails.name);
-      H.getDashboardCard().findByText("No valid fields").should("be.visible");
-      H.dashboardParametersDoneButton().click();
-      removeQuestion();
-
       cy.log("breakout by expression");
       addQuestion(expressionBreakoutQuestionDetails.name);
       editParameter(parameterDetails.name);
@@ -344,30 +286,6 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
         cy.findByText(expressionBreakoutQuestionDetails.name).click();
       });
       H.tableInteractive().findByText("Date: Quarter").should("be.visible");
-      backToDashboard();
-      H.editDashboard();
-      removeQuestion();
-
-      cy.log("breakout by a column with a binning strategy");
-      addQuestion(binningBreakoutQuestionDetails.name);
-      editParameter(parameterDetails.name);
-      H.getDashboardCard().findByText("No valid fields").should("be.visible");
-      H.dashboardParametersDoneButton().click();
-      removeQuestion();
-
-      cy.log("MBQL model");
-      addQuestion(singleBreakoutModelDetails.name);
-      editParameter(parameterDetails.name);
-      H.getDashboardCard().findByText("No valid fields").should("be.visible");
-      H.dashboardParametersDoneButton().click();
-      removeQuestion();
-
-      cy.log("native query");
-      addQuestion(nativeQuestionWithDateParameterDetails.name);
-      editParameter(parameterDetails.name);
-      H.getDashboardCard()
-        .findByText(/Add a variable to this question/)
-        .should("be.visible");
     });
 
     it("should connect a parameter to a metric", () => {
@@ -527,26 +445,8 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
         H.visitDashboard(dashboard.id);
       });
 
-      cy.log("unsupported column types are ignored");
-      H.editDashboard();
-      H.getDashboardCard(0)
-        .findByLabelText("Click behavior")
-        .click({ force: true });
-      H.sidebar().within(() => {
-        cy.log("datetime columns cannot be mapped");
-        cy.findByText("Created At: Month").click();
-        cy.findByText("Update a dashboard filter").click();
-        cy.findByText("No available targets").should("be.visible");
-        cy.icon("chevronleft").click();
-
-        cy.log("number columns cannot be mapped");
-        cy.findByText("Count").click();
-        cy.findByText("Update a dashboard filter").click();
-        cy.findByText("No available targets").should("be.visible");
-        cy.button("Cancel").click();
-      });
-
       cy.log("setup a valid click behavior with a text column");
+      H.editDashboard();
       H.getDashboardCard(1)
         .findByLabelText("Click behavior")
         .click({ force: true });
@@ -629,12 +529,7 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
         cy.findByText("Go to a custom destination").click();
         cy.findByText("URL").click();
       });
-      H.modal().findByText("Values you can reference").click();
-      H.popover().within(() => {
-        cy.findByText("UNIT").should("be.visible");
-        cy.findByText(parameterDetails.name).should("not.exist");
-      });
-      cy.get("@targetDashboardId").then((targetDashboardId) => {
+      cy.get<number>("@targetDashboardId").then((targetDashboardId) => {
         H.modal().within(() => {
           cy.findByPlaceholderText("e.g. http://acme.com/id/{{user_id}}").type(
             `${Cypress.config("baseUrl")}/dashboard/${targetDashboardId}?${parameterDetails.slug}={{UNIT}}`,
@@ -685,251 +580,9 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
         .should("not.exist");
       H.getDashboardCard().findByText("Created At: Month").should("be.visible");
     });
-
-    it("should not allow to use temporal unit parameter values with SQL queries", () => {
-      H.createNativeQuestion(nativeQuestionWithTextParameterDetails);
-      createDashboardWithMappedQuestion().then((dashboard) =>
-        H.visitDashboard(dashboard.id),
-      );
-
-      cy.log("setup click behavior only with a temporal unit parameter");
-      H.editDashboard();
-      H.getDashboardCard()
-        .findByLabelText("Click behavior")
-        .click({ force: true });
-      H.sidebar().within(() => {
-        cy.findByText("Count").click();
-        cy.findByText("Go to a custom destination").click();
-        cy.findByText("Saved question").click();
-      });
-      H.modal().findByText(nativeQuestionWithTextParameterDetails.name).click();
-      H.sidebar().findByText("No available targets").should("be.visible");
-
-      cy.log("setup click behavior with a text parameter");
-      H.setFilter("Text or Category");
-      H.dashboardParametersDoneButton().click();
-      H.getDashboardCard()
-        .findByLabelText("Click behavior")
-        .click({ force: true });
-      H.sidebar().within(() => {
-        cy.findByText(/Count goes to/).click();
-        cy.findByText("Go to a custom destination").click();
-        cy.findByText("Category").click();
-      });
-      H.popover().within(() => {
-        cy.findByText("Text").should("be.visible");
-        cy.findByText(parameterDetails.name).should("not.exist");
-      });
-    });
   });
 
-  describe("auto-wiring", () => {
-    it("should auto-wire to cards with breakouts on column selection", () => {
-      H.createDashboardWithQuestions({
-        dashboardDetails,
-        questions: [
-          noBreakoutQuestionDetails,
-          singleBreakoutQuestionDetails,
-          multiBreakoutQuestionDetails,
-        ],
-      }).then(({ dashboard }) => H.visitDashboard(dashboard.id));
-      H.editDashboard();
-      addTemporalUnitParameter();
-
-      H.selectDashboardFilter(H.getDashboardCard(1), "Created At");
-      H.undoToast().button("Auto-connect").click();
-      H.saveDashboard();
-
-      H.filterWidget().click();
-      H.popover().findByText("Year").click();
-      H.getDashboardCard(1).findByText("Created At: Year").should("exist");
-      H.getDashboardCard(2).findByText("Created At: Year").should("exist");
-    });
-
-    it("should auto-wire only to new cards with breakouts", () => {
-      H.createQuestion(multiBreakoutQuestionDetails);
-      H.createDashboardWithQuestions({
-        dashboardDetails,
-        questions: [noBreakoutQuestionDetails, singleBreakoutQuestionDetails],
-      }).then(({ dashboard }) => H.visitDashboard(dashboard.id));
-      H.editDashboard();
-      addTemporalUnitParameter();
-
-      cy.log("new mapping does not suggest cards without breakouts");
-      H.selectDashboardFilter(H.getDashboardCard(1), "Created At");
-      H.undoToast().should("not.exist");
-
-      cy.log("only the new card with breakouts gets a suggestion");
-      addQuestion(noBreakoutQuestionDetails.name);
-      // the add-card sidebar stays open, so pick the next card from it
-      cy.findByTestId("add-card-sidebar")
-        .findByText(multiBreakoutQuestionDetails.name)
-        .click();
-      H.undoToastList()
-        .should("have.length", 1)
-        .and("contain.text", multiBreakoutQuestionDetails.name);
-      H.undoToast().button("Auto-connect").click();
-      H.saveDashboard();
-
-      H.filterWidget().click();
-      H.popover().findByText("Year").click();
-      // after save, dashcards are ordered by layout position, not by when they were added
-      [
-        singleBreakoutQuestionDetails.name,
-        multiBreakoutQuestionDetails.name,
-      ].forEach((name) =>
-        cy
-          .findAllByTestId("dashcard")
-          .filter(`:contains("${name}")`)
-          .findByText("Created At: Year")
-          .should("exist"),
-      );
-    });
-
-    it("should not overwrite parameter mappings for a card when doing auto-wiring", () => {
-      H.createDashboardWithQuestions({
-        dashboardDetails,
-        questions: [
-          noBreakoutQuestionDetails,
-          singleBreakoutQuestionDetails,
-          multiBreakoutQuestionDetails,
-        ],
-      }).then(({ dashboard }) => H.visitDashboard(dashboard.id));
-      H.editDashboard();
-
-      cy.log("add a regular parameter");
-      H.setFilter("Text or Category", "Is");
-      H.selectDashboardFilter(H.getDashboardCard(0), "Category");
-      H.undoToast().button("Auto-connect").click();
-
-      cy.log("add a temporal unit parameter");
-      addTemporalUnitParameter();
-      H.selectDashboardFilter(H.getDashboardCard(1), "Created At");
-      // eslint-disable-next-line metabase/no-unsafe-element-filtering
-      H.undoToastList().last().findByText("Auto-connect").click();
-      H.saveDashboard();
-
-      cy.log("verify data with 2 parameters");
-      H.filterWidget().eq(0).click();
-      H.popover().within(() => {
-        cy.findByText("Gadget").click();
-        cy.button("Add filter").click();
-      });
-      H.filterWidget().eq(1).click();
-      H.popover().findByText("Year").click();
-      H.getDashboardCard(1).within(() => {
-        cy.findByText("199").should("exist"); // sample filtered data
-        cy.findByText("Created At: Year").should("be.visible");
-      });
-      H.getDashboardCard(2).within(() => {
-        cy.findByText("118").should("exist"); // sample filtered data
-        cy.findByText("Created At: Year").should("exist");
-      });
-
-      cy.log("verify data without the first parameter");
-      H.filterWidget().eq(0).icon("close").click();
-      H.getDashboardCard(1).within(() => {
-        cy.findByText("199").should("not.exist"); // sample filtered data
-        cy.findByText("Created At: Year").should("be.visible");
-      });
-      H.getDashboardCard(2).within(() => {
-        cy.findByText("458").should("exist"); // sample unfiltered data
-        cy.findByText("118").should("not.exist");
-      });
-    });
-  });
-
-  describe("parameter settings", () => {
-    it("should set available temporal units and clear a default value outside of them", () => {
-      createDashboardWithMappedQuestion().then((dashboard) =>
-        H.visitDashboard(dashboard.id),
-      );
-
-      H.editDashboard();
-      editParameter(parameterDetails.name);
-
-      cy.log("set the default value");
-      H.dashboardParameterSidebar().findByText("No default").click();
-      H.popover().findByText("Year").click();
-
-      cy.log("exclude an unrelated temporal unit");
-      H.dashboardParameterSidebar().findByText("All").click();
-      H.popover().findByLabelText("Month").click();
-      H.popover()
-        .findByLabelText("Month")
-        .should("have.attr", "aria-checked", "false");
-      H.dashboardParameterSidebar()
-        .findByLabelText("Default value")
-        .should("contain.text", "Year");
-
-      cy.log("exclude the temporal unit used for the default value");
-      H.popover().findByLabelText("Year").click();
-      H.dashboardParameterSidebar()
-        .findByText("No default")
-        .should("be.visible");
-
-      cy.log("allow only months and years");
-      H.popover().within(() => {
-        // the first click selects all units, the second one clears them
-        cy.findByLabelText("Select all").click();
-        cy.findByLabelText("Select all").click();
-        cy.findByLabelText("Month").click();
-        cy.findByLabelText("Year").click();
-      });
-      H.dashboardParametersDoneButton().click();
-      H.saveDashboard();
-
-      H.filterWidget().click();
-      H.popover().within(() => {
-        cy.findByText("Day").should("not.exist");
-        cy.findByText("Month").should("be.visible");
-        cy.findByText("Year").should("be.visible").click();
-      });
-      H.getDashboardCard().findByText("Created At: Year").should("be.visible");
-    });
-
-    it("should be able to set the default value and make it required", () => {
-      createDashboardWithMappedQuestion().then((dashboard) =>
-        cy.wrap(dashboard.id).as("dashboardId"),
-      );
-      H.visitDashboard("@dashboardId");
-
-      cy.log("set the default value");
-      H.editDashboard();
-      editParameter(parameterDetails.name);
-      H.dashboardParameterSidebar().findByText("No default").click();
-      H.popover().findByText("Year").click();
-      H.saveDashboard();
-      H.filterWidget().findByText("Year").should("be.visible");
-      H.getDashboardCard().findByText("Created At: Year").should("be.visible");
-
-      cy.log("clear the default value");
-      H.clearFilterWidget();
-      H.getDashboardCard().findByText("Created At: Month").should("be.visible");
-
-      cy.log("reload the dashboard and check the default value is applied");
-      H.visitDashboard("@dashboardId");
-      H.filterWidget().findByText("Year").should("be.visible");
-      H.getDashboardCard().findByText("Created At: Year").should("be.visible");
-
-      cy.log("make the parameter required");
-      H.editDashboard();
-      editParameter(parameterDetails.name);
-      H.dashboardParameterSidebar()
-        .findByText("Always require a value")
-        .click();
-      H.saveDashboard();
-
-      cy.log("change the parameter value and reset it to the default value");
-      H.filterWidget().click();
-      H.popover().findByText("Quarter").click();
-      H.getDashboardCard()
-        .findByText("Created At: Quarter")
-        .should("be.visible");
-      H.resetFilterWidgetToDefault();
-      H.getDashboardCard().findByText("Created At: Year").should("be.visible");
-    });
-
+  describe("incompatible units", () => {
     it("should show an error message when an incompatible temporal unit is used", () => {
       cy.log("setup dashboard with a time column");
       H.createNativeQuestion(nativeTimeQuestionDetails).then(
@@ -961,36 +614,6 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
     });
   });
 
-  describe("query string parameters", () => {
-    it("should ignore invalid temporal unit values from the url and accept valid ones outside of the allowlist", () => {
-      createDashboardWithMappedQuestion({
-        dashboardDetails: {
-          parameters: [
-            {
-              ...parameterDetails,
-              temporal_units: ["month", "quarter"],
-            },
-          ],
-        },
-      }).then((dashboard) => {
-        cy.wrap(dashboard.id).as("dashboardId");
-        H.visitDashboard(dashboard.id, { params: { unit_of_time: "invalid" } });
-      });
-      H.filterWidget().within(() => {
-        cy.findByText(parameterDetails.name).should("be.visible");
-        cy.findByText(/invalid/i).should("not.exist");
-      });
-      H.getDashboardCard().findByText("Created At: Month").should("be.visible");
-
-      // a valid url value is saved as the last used value, so it goes last
-      cy.get("@dashboardId").then((dashboardId) =>
-        H.visitDashboard(dashboardId, { params: { unit_of_time: "year" } }),
-      );
-      H.filterWidget().findByText("Year").should("be.visible");
-      H.getDashboardCard().findByText("Created At: Year").should("be.visible");
-    });
-  });
-
   describe("permissions", () => {
     it("should let a user without data access use a temporal unit parameter and drill thru", () => {
       createDashboardWithMappedQuestion().then((dashboard) => {
@@ -1008,7 +631,7 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
   });
 
   describe("native queries", () => {
-    it("should use temporal unit parameters only with matching variables in a native query", () => {
+    it("should connect a temporal unit parameter to a matching variable in a native query", () => {
       H.createDashboardWithQuestions({
         dashboardDetails,
         questions: [nativeTemporalUnitQuestionDetails],
@@ -1020,35 +643,6 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
       );
 
       H.editDashboard();
-
-      H.setFilter("Text or Category", "Is");
-      H.getDashboardCard()
-        .should(
-          "contain",
-          "A text variable in this card can only be connected to a text filter with Is operator.",
-        )
-        .should("not.contain", "Select…");
-      H.setFilter("Number", "Equal to");
-      H.getDashboardCard()
-        .should(
-          "contain",
-          "A number variable in this card can only be connected to a number filter with Equal to operator.",
-        )
-        .should("not.contain", "Select…");
-      H.setFilter("Date picker", "Relative Date");
-      H.getDashboardCard()
-        .should(
-          "contain",
-          "A date variable in this card can only be connected to a time type with the single date option.",
-        )
-        .should("not.contain", "Select…");
-      H.setFilter("Location", "Is");
-      H.getDashboardCard()
-        .should(
-          "contain",
-          "Add a variable to this question to connect it to a dashboard filter.",
-        )
-        .should("not.contain", "Select…");
 
       addTemporalUnitParameter();
       H.selectDashboardFilter(H.getDashboardCard(), "Unit");
@@ -1070,7 +664,7 @@ function addTemporalUnitParameter() {
   H.setFilter("Time grouping");
 }
 
-function addQuestion(name) {
+function addQuestion(name: string) {
   cy.findByTestId("dashboard-header").icon("add").click();
   cy.findByTestId("add-card-sidebar").findByText(name).click();
 }
@@ -1079,7 +673,7 @@ function removeQuestion() {
   H.getDashboardCard().icon("close").click({ force: true });
 }
 
-function editParameter(name) {
+function editParameter(name: string) {
   cy.findByTestId("edit-dashboard-parameters-widget-container")
     .findByText(name)
     .click();
@@ -1088,7 +682,10 @@ function editParameter(name) {
 function createDashboardWithMappedQuestion({
   dashboardDetails = {},
   extraQuestions = [],
-} = {}) {
+}: {
+  dashboardDetails?: DashboardDetails;
+  extraQuestions?: NativeQuestionDetails[];
+} = {}): Cypress.Chainable<Dashboard> {
   return H.createDashboardWithQuestions({
     dashboardDetails: {
       parameters: [parameterDetails],
@@ -1109,7 +706,7 @@ function createDashboardWithMappedQuestion({
   });
 }
 
-function createDashboardWithMultiSeriesCard() {
+function createDashboardWithMultiSeriesCard(): Cypress.Chainable<Dashboard> {
   return H.createDashboard(dashboardDetails).then(({ body: dashboard }) => {
     return H.createQuestion({
       ...singleBreakoutQuestionDetails,
@@ -1121,16 +718,12 @@ function createDashboardWithMultiSeriesCard() {
         name: "Question 2",
         display: "line",
       }).then(({ body: card2 }) => {
-        H.updateDashboardCards({
+        return H.updateDashboardCards({
           dashboard_id: dashboard.id,
           cards: [
             {
               card_id: card1.id,
-              series: [
-                {
-                  id: card2.id,
-                },
-              ],
+              series: [card2],
             },
           ],
         }).then(() => dashboard);
