@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import { screen, waitFor, within } from "__support__/ui";
-import type { GroupsPermissions } from "metabase-types/api";
 import { DataPermissionValue as V } from "metabase-types/api";
 import { createMockTokenFeatures } from "metabase-types/api/mocks";
 import { ORDERS, ORDERS_ID } from "metabase-types/api/mocks/presets";
@@ -18,6 +17,7 @@ import {
   PRO_SELF_HOSTED_FEATURES,
   SAMPLE_DATABASE,
   SAMPLE_TABLE_NAMES,
+  type ServerGraph,
   VIEW_DATA,
   createDefaultGraph,
   expectCellDisabled,
@@ -43,7 +43,7 @@ const TABLE_IDS = Object.fromEntries(
 );
 
 /** The PUBLIC schema value of a granular permission. */
-const tableValues = (value: (table: string) => string) => ({
+const tableValues = <T extends string>(value: (table: string) => T) => ({
   PUBLIC: Object.fromEntries(
     SAMPLE_TABLE_NAMES.map((table) => [TABLE_IDS[table], value(table)]),
   ),
@@ -61,7 +61,7 @@ beforeAll(() => {
 
 interface SetupOpts {
   initialRoute: string;
-  graph?: GroupsPermissions;
+  graph?: ServerGraph;
   withPostgres?: boolean;
 }
 
@@ -388,11 +388,272 @@ describe("view data permissions", () => {
     });
   });
 
+  describe("impersonated", () => {
+    const POSTGRES = POSTGRES_DATABASE.name;
+    const POSTGRES_ID = POSTGRES_DATABASE.id;
+
+    const configureImpersonation = async (attribute: string) => {
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.click(
+        await within(dialog).findByPlaceholderText("Pick a user attribute"),
+      );
+      await userEvent.click(
+        await screen.findByRole("option", { name: attribute }),
+      );
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Save" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    };
+
+    const databaseRow = (name: string, viewData: string) => [
+      name,
+      viewData,
+      "No",
+      "1 million rows",
+      "No",
+      "No",
+      "No",
+    ];
+
+    const goBackToGroup = async () => {
+      await userEvent.click(
+        within(screen.getByTestId("permissions-editor-breadcrumbs")).getByText(
+          "All Users group",
+        ),
+      );
+      await screen.findByText(SAMPLE_DATABASE.name);
+    };
+
+    it("saves impersonated view data, and edits it", async () => {
+      const { server } = await setup({
+        initialRoute: `/admin/permissions/data/group/${ALL_USERS_ID}`,
+        withPostgres: true,
+      });
+
+      // H2 does not support impersonation
+      const options = await openPermissionSelect(
+        SAMPLE_DATABASE.name,
+        VIEW_DATA,
+      );
+      expect(within(options).getByText("Blocked")).toBeInTheDocument();
+      expect(
+        within(options).queryByText("Impersonated"),
+      ).not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+
+      await modifyPermission(POSTGRES, VIEW_DATA, "Impersonated");
+      await configureImpersonation("role");
+      await savePermissions();
+      expect(server.lastPutBody()).toEqual(
+        expect.objectContaining({
+          groups: {
+            [ALL_USERS_ID]: expect.objectContaining({
+              [POSTGRES_ID]: expect.objectContaining({
+                "view-data": V.IMPERSONATED,
+              }),
+            }),
+          },
+          impersonations: [
+            { db_id: POSTGRES_ID, group_id: ALL_USERS_ID, attribute: "role" },
+          ],
+        }),
+      );
+
+      await expectPermissionTable([
+        databaseRow(SAMPLE_DATABASE.name, "Can view"),
+        databaseRow(POSTGRES, "Impersonated"),
+      ]);
+
+      await drillInto(POSTGRES);
+      await expectPermissionTable(
+        SAMPLE_TABLE_NAMES.map((table) => [
+          table,
+          "Impersonated",
+          "No",
+          "1 million rows",
+          "No",
+        ]),
+      );
+
+      await goBackToGroup();
+      await modifyPermission(POSTGRES, VIEW_DATA, "Edit Impersonated");
+      await configureImpersonation("attr_uid");
+      await savePermissions();
+      expect(server.putCount()).toBe(2);
+      expect(server.lastPutBody()).toEqual(
+        expect.objectContaining({
+          impersonations: [
+            {
+              db_id: POSTGRES_ID,
+              group_id: ALL_USERS_ID,
+              attribute: "attr_uid",
+            },
+          ],
+        }),
+      );
+
+      await expectPermissionTable([
+        databaseRow(SAMPLE_DATABASE.name, "Can view"),
+        databaseRow(POSTGRES, "Impersonated"),
+      ]);
+    });
+
+    it("warns when All Users has more access than the impersonated group", async () => {
+      const { server } = await setup({
+        initialRoute: `/admin/permissions/data/group/${COLLECTION_GROUP.id}`,
+        withPostgres: true,
+      });
+
+      await modifyPermission(POSTGRES, VIEW_DATA, "Impersonated");
+      await expectAlertModal(
+        'Revoke access even though "All Users" has greater access?',
+        "Revoke access",
+      );
+      await configureImpersonation("role");
+      await savePermissions();
+      expect(server.lastPutBody()).toEqual(
+        expect.objectContaining({
+          groups: {
+            [COLLECTION_GROUP.id]: expect.objectContaining({
+              [POSTGRES_ID]: expect.objectContaining({
+                "view-data": V.IMPERSONATED,
+              }),
+            }),
+          },
+          impersonations: [
+            {
+              db_id: POSTGRES_ID,
+              group_id: COLLECTION_GROUP.id,
+              attribute: "role",
+            },
+          ],
+        }),
+      );
+
+      const tooltip = await hoverWarning(POSTGRES, VIEW_DATA);
+      expect(tooltip).toHaveTextContent(
+        'The "All Users" group has a higher level of access than this, which will override this setting. You should limit or revoke the "All Users" group\'s access to this item.',
+      );
+    });
+
+    it("gives the tables 'Can view' when an unsaved impersonated database becomes granular", async () => {
+      await setup({
+        initialRoute: `/admin/permissions/data/group/${ALL_USERS_ID}`,
+        withPostgres: true,
+      });
+
+      await modifyPermission(POSTGRES, VIEW_DATA, "Impersonated");
+      await configureImpersonation("role");
+      await modifyPermission(POSTGRES, VIEW_DATA, "Granular");
+
+      await screen.findByText("Orders");
+      SAMPLE_TABLE_NAMES.forEach((table) => {
+        expect(getPermissionCell(table, VIEW_DATA)).toHaveTextContent(
+          "Can view",
+        );
+      });
+    });
+
+    it("gives the tables and the database 'Can view' when a saved impersonated database becomes granular", async () => {
+      await setup({
+        initialRoute: `/admin/permissions/data/group/${ALL_USERS_ID}`,
+        withPostgres: true,
+      });
+
+      await modifyPermission(POSTGRES, VIEW_DATA, "Impersonated");
+      await configureImpersonation("role");
+      await savePermissions();
+
+      await modifyPermission(POSTGRES, VIEW_DATA, "Granular");
+      await screen.findByText("Orders");
+      await expectPermissionTable(
+        SAMPLE_TABLE_NAMES.map((table) => [
+          table,
+          "Can view",
+          "No",
+          "1 million rows",
+          "No",
+        ]),
+      );
+
+      await goBackToGroup();
+      await expectPermissionTable([
+        databaseRow(SAMPLE_DATABASE.name, "Can view"),
+        databaseRow(POSTGRES, "Can view"),
+      ]);
+    });
+
+    it("shows the leave confirmation over the impersonation modal", async () => {
+      await setup({
+        initialRoute: `/admin/permissions/data/group/${ALL_USERS_ID}`,
+        withPostgres: true,
+      });
+
+      await modifyPermission(POSTGRES, VIEW_DATA, "Impersonated");
+      await configureImpersonation("role");
+      await modifyPermission(POSTGRES, VIEW_DATA, "Edit Impersonated");
+
+      const impersonationModal = await screen.findByRole("dialog");
+      await userEvent.click(
+        await within(impersonationModal).findByRole("link", {
+          name: "Edit settings",
+        }),
+      );
+
+      const leaveConfirmation = await screen.findByTestId("leave-confirmation");
+      expect(
+        within(leaveConfirmation).getByText("Discard your changes?"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        within(leaveConfirmation).getByRole("button", { name: "Cancel" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("leave-confirmation"),
+        ).not.toBeInTheDocument(),
+      );
+      expect(
+        within(screen.getByRole("dialog")).getByText(
+          "Map a user attribute to database roles",
+        ),
+      ).toBeInTheDocument();
+      expect(getLocation()).toContain(
+        `/admin/permissions/data/group/${ALL_USERS_ID}/impersonated/database/${POSTGRES_ID}`,
+      );
+
+      await userEvent.click(
+        within(screen.getByRole("dialog")).getByRole("link", {
+          name: "Edit settings",
+        }),
+      );
+      await userEvent.click(
+        within(await screen.findByTestId("leave-confirmation")).getByRole(
+          "button",
+          { name: "Discard changes" },
+        ),
+      );
+
+      // the database form focuses the field named in the hash
+      await waitFor(() =>
+        expect(getLocation()).toBe(`/admin/databases/${POSTGRES_ID}/edit#user`),
+      );
+    });
+  });
+
   describe("legacy no self-service", () => {
     it("does not offer 'No self-service' when it is not the current value", async () => {
       await setup({
         initialRoute: `/admin/permissions/data/group/${ALL_USERS_ID}`,
       });
+
+      // with a token, the view data column is there
+      expect(
+        screen.getByRole("columnheader", { name: /View data/ }),
+      ).toBeInTheDocument();
 
       const options = await openPermissionSelect(
         SAMPLE_DATABASE.name,
@@ -653,5 +914,3 @@ describe("view data permissions", () => {
     });
   });
 });
-
-void COLLECTION_GROUP;

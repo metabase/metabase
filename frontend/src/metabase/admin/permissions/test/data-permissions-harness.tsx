@@ -26,18 +26,16 @@ import { checkNotNull } from "metabase/utils/types";
 import type {
   Database,
   DatabaseId,
-  DatabasePermissions,
   GroupId,
   GroupInfo,
   GroupTableAccessPolicy,
-  GroupsPermissions,
   Impersonation,
-  PermissionsGraph,
   TokenFeatures,
   UpdatePermissionsGraphRequest,
 } from "metabase-types/api";
 import { DataPermission, DataPermissionValue as V } from "metabase-types/api";
 import {
+  COMMON_DATABASE_FEATURES,
   createMockCardQueryMetadata,
   createMockCollection,
   createMockDatabase,
@@ -150,11 +148,7 @@ export const POSTGRES_DATABASE = createMockDatabase({
   name: "QA Postgres12",
   engine: "postgres",
   details: { user: "metabase" },
-  features: [
-    ...createMockDatabase().features,
-    "connection-impersonation",
-    "connection-impersonation-requires-role",
-  ],
+  features: [...COMMON_DATABASE_FEATURES, "connection-impersonation"],
   tables: SAMPLE_TABLE_NAMES.map((displayName, index) =>
     createMockTable({
       id: 200 + index,
@@ -166,24 +160,57 @@ export const POSTGRES_DATABASE = createMockDatabase({
   ),
 });
 
+/**
+ * The permissions of a database as the server mock holds them: plain JSON
+ * that it reshapes the way the backend does, and only sends over the wire.
+ */
+type PermissionNode = string | { [key: string]: PermissionNode };
+type PermissionMap = { [key: string]: PermissionNode };
+
+function isPermissionNode(value: unknown): value is PermissionNode {
+  if (typeof value === "string") {
+    return true;
+  }
+  return (
+    typeof value === "object" &&
+    value != null &&
+    !Array.isArray(value) &&
+    Object.values(value).every(isPermissionNode)
+  );
+}
+
+function toPermissionMap(value: unknown): PermissionMap {
+  if (!isPermissionNode(value) || typeof value === "string") {
+    throw new Error(`Not a permissions object: ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/** A permissions graph as the server mock holds it. */
+export type ServerGraph = Record<string, Record<string, PermissionMap>>;
+
 const db = (
-  view: V,
-  create: V,
-  download: V.FULL | V.NONE,
-  extra: Partial<DatabasePermissions> = {},
-): DatabasePermissions => ({
+  view: string,
+  create: string,
+  download: string,
+  extra: PermissionMap = {},
+): PermissionMap => ({
   [DataPermission.VIEW_DATA]: view,
   [DataPermission.CREATE_QUERIES]: create,
   [DataPermission.DOWNLOAD]: { schemas: download },
   ...extra,
 });
 
-/** The permissions of the e2e default snapshot, for each database. */
+/**
+ * The permissions of the e2e default snapshot, for each database. The backend
+ * sends `data-model: "all"`, which `DataModelPermissions` does not type, so
+ * the graph is plain JSON.
+ */
 export function createDefaultGraph(
   databases: Database[],
   groups: GroupInfo[],
-): GroupsPermissions {
-  const byGroup: Record<GroupId, DatabasePermissions> = {
+): ServerGraph {
+  const byGroup: Record<GroupId, PermissionMap> = {
     [ADMIN_GROUP.id]: db(V.UNRESTRICTED, V.QUERY_BUILDER_AND_NATIVE, V.FULL, {
       [DataPermission.DATA_MODEL]: { schemas: V.ALL },
       [DataPermission.DETAILS]: V.YES,
@@ -208,19 +235,13 @@ export function createDefaultGraph(
   );
 }
 
-type PermissionTree = string | { [key: string]: PermissionTree };
-
-const isPermissionTree = (value: unknown): value is PermissionTree =>
-  typeof value === "string" ||
-  (typeof value === "object" && value != null && !Array.isArray(value));
-
 /** Collapses a schema or table map whose entries all hold the same value. */
-function collapse(value: PermissionTree): PermissionTree {
+function collapse(value: PermissionNode): PermissionNode {
   if (typeof value === "string") {
     return value;
   }
   const entries = Object.entries(value).map(
-    ([key, child]): [string, PermissionTree] => [key, collapse(child)],
+    ([key, child]): [string, PermissionNode] => [key, collapse(child)],
   );
   const [first] = entries;
   const isUniform =
@@ -230,13 +251,10 @@ function collapse(value: PermissionTree): PermissionTree {
   return isUniform ? first[1] : Object.fromEntries(entries);
 }
 
-/** Spreads a schema or database value over the given schemas and tables. */
-function expand(
-  value: PermissionTree,
-  shape: { [schema: string]: PermissionTree },
-): { [schema: string]: { [table: string]: PermissionTree } | PermissionTree } {
+/** Spreads a schema or database value over the schemas and tables of `shape`. */
+function expand(value: PermissionNode, shape: PermissionMap): PermissionMap {
   if (typeof value !== "string") {
-    return value;
+    return structuredClone(value);
   }
   return Object.fromEntries(
     Object.entries(shape).map(([schema, tables]) => [
@@ -252,12 +270,10 @@ function expand(
 
 /**
  * Like the backend, which sets create queries and download to "no" for a
- * blocked table (data_permissions_test.clj, "Setting view-data to :blocked
- * for tables also sets create-queries and download-results to :no").
+ * blocked database or table (data_permissions_test.clj, "Setting view-data to
+ * :blocked for tables also sets create-queries and download-results to :no").
  */
-function applyBlockedImplications(
-  permissions: DatabasePermissions,
-): DatabasePermissions {
+function applyBlockedImplications(permissions: PermissionMap): PermissionMap {
   const viewData = permissions[DataPermission.VIEW_DATA];
   if (viewData === V.BLOCKED) {
     return {
@@ -266,24 +282,25 @@ function applyBlockedImplications(
       [DataPermission.DOWNLOAD]: { schemas: V.NONE },
     };
   }
-  if (typeof viewData !== "object" || viewData == null) {
+  if (viewData == null || typeof viewData === "string") {
     return permissions;
   }
-  const blockedPaths = Object.entries(viewData).flatMap(([schema, tables]) =>
-    typeof tables === "string"
-      ? tables === V.BLOCKED
-        ? [[schema]]
-        : []
-      : Object.entries(tables)
-          .filter(([, value]) => value === V.BLOCKED)
-          .map(([table]) => [schema, table]),
+  const blockedPaths = Object.entries(viewData).flatMap(
+    ([schema, tables]): [string, string?][] => {
+      if (typeof tables === "string") {
+        return tables === V.BLOCKED ? [[schema]] : [];
+      }
+      return Object.entries(tables)
+        .filter(([, value]) => value === V.BLOCKED)
+        .map(([table]) => [schema, table]);
+    },
   );
   if (blockedPaths.length === 0) {
     return permissions;
   }
 
-  const setBlocked = (value: PermissionTree, blockedValue: string) => {
-    const tree = structuredClone(expand(value, viewData));
+  const setBlocked = (value: PermissionNode, blockedValue: string) => {
+    const tree = expand(value, viewData);
     blockedPaths.forEach(([schema, table]) => {
       const schemaTree = tree[schema];
       if (table == null || typeof schemaTree !== "object") {
@@ -297,16 +314,18 @@ function applyBlockedImplications(
 
   const createQueries = permissions[DataPermission.CREATE_QUERIES];
   const download = permissions[DataPermission.DOWNLOAD];
+  const downloadSchemas =
+    typeof download === "object" ? download.schemas : undefined;
   return {
     ...permissions,
-    ...(isPermissionTree(createQueries)
+    ...(createQueries != null
       ? { [DataPermission.CREATE_QUERIES]: setBlocked(createQueries, V.NO) }
       : {}),
-    ...(download && isPermissionTree(download.schemas)
+    ...(typeof download === "object" && downloadSchemas != null
       ? {
           [DataPermission.DOWNLOAD]: {
             ...download,
-            schemas: setBlocked(download.schemas, V.NONE),
+            schemas: setBlocked(downloadSchemas, V.NONE),
           },
         }
       : {}),
@@ -318,20 +337,13 @@ function applyBlockedImplications(
  * tables all have the same value (`perms-are-renamed-test` in
  * permissions_rest/data_permissions/graph_test.clj).
  */
-function collapseDatabasePermissions(
-  permissions: DatabasePermissions,
-): DatabasePermissions {
+function collapsePermissions(permissions: PermissionMap): PermissionMap {
   return Object.fromEntries(
     Object.entries(permissions).map(([key, value]) => {
-      if (
-        typeof value === "object" &&
-        value != null &&
-        "schemas" in value &&
-        isPermissionTree(value.schemas)
-      ) {
+      if (typeof value === "object" && value.schemas != null) {
         return [key, { ...value, schemas: collapse(value.schemas) }];
       }
-      return [key, isPermissionTree(value) ? collapse(value) : value];
+      return [key, collapse(value)];
     }),
   );
 }
@@ -350,7 +362,7 @@ function parseSaveRequest(body: unknown): SavePermissionsRequest {
 
 interface GraphServerState {
   revision: number;
-  graph: GroupsPermissions;
+  graph: ServerGraph;
   sandboxes: GroupTableAccessPolicy[];
   impersonations: Impersonation[];
 }
@@ -358,7 +370,7 @@ interface GraphServerState {
 interface GraphServerOpts {
   databases: Database[];
   groups: GroupInfo[];
-  graph?: GroupsPermissions;
+  graph?: ServerGraph;
 }
 
 /**
@@ -373,7 +385,17 @@ export function setupPermissionsGraphServer({
 }: GraphServerOpts) {
   const state: GraphServerState = {
     revision: 1,
-    graph: structuredClone(graph),
+    graph: Object.fromEntries(
+      Object.entries(graph).map(([groupId, groupGraph]) => [
+        groupId,
+        Object.fromEntries(
+          Object.entries(groupGraph).map(([databaseId, permissions]) => [
+            databaseId,
+            toPermissionMap(permissions),
+          ]),
+        ),
+      ]),
+    ),
     sandboxes: [],
     impersonations: [],
   };
@@ -381,7 +403,7 @@ export function setupPermissionsGraphServer({
   const graphFor = (
     groupIds: (GroupId | string)[],
     databaseIds?: DatabaseId[],
-  ): PermissionsGraph => ({
+  ) => ({
     revision: state.revision,
     groups: Object.fromEntries(
       groupIds.map((groupId) => {
@@ -426,7 +448,9 @@ export function setupPermissionsGraphServer({
       const collapsed = Object.fromEntries(
         Object.entries(groupGraph).map(([databaseId, permissions]) => [
           databaseId,
-          collapseDatabasePermissions(applyBlockedImplications(permissions)),
+          collapsePermissions(
+            applyBlockedImplications(toPermissionMap(permissions)),
+          ),
         ]),
       );
       state.graph[groupId] = { ...state.graph[groupId], ...collapsed };
