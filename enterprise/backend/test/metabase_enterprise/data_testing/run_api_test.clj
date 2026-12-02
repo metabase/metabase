@@ -9,10 +9,13 @@
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.test :as mt]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
@@ -284,8 +287,8 @@
   {:table {:schema "PUBLIC" :name "PEOPLE"} :format :sql :sql "SELECT 1 AS ID, 'abc' AS NAME"})
 
 (def ^:private created-before-its-runs
-  "A `created_at` for a test that runs in a deftest: `created_at` is the JVM's clock and the run's start time is the
-  app DB's, so the test is dated in the past."
+  "A `created_at` for a data test created in a deftest: `created_at` is the JVM's clock and the run's start time is the
+  app DB's, so the data test is dated in the past."
   #t "2025-01-01T00:00:00Z")
 
 (defn- newest-run
@@ -360,7 +363,7 @@
                                                                       :sql  "SELECT * FROM {{output}}"}]}]
         (testing "a failed run stores its result"
           (let [response (mt/user-http-request :crowberto :post 200 (format "ee/card-test/%d/run" failed-id))]
-            (is (=? {:status "failed" :result response}
+            (is (=? {:status "failed" :result response :database_id (mt/id)}
                     (newest-run :card failed-id)))))
         (testing "a refused run stores the error code of its own test type"
           (let [response (mt/user-http-request :crowberto :post 422 (format "ee/card-test/%d/run" error-id))]
@@ -460,6 +463,7 @@
                     {:test_type    :transform
                      :test_id      test-id
                      :initiated_by (some-> user mt/user->id)
+                     :database_id  (mt/id)
                      :status       :error
                      :result       result})
           path    #(str "ee/data-test-run/" %)
@@ -470,7 +474,8 @@
                                                               :created_at   created-before-its-runs}
                      :model/DataTestRun   {own-id :id}       (run-of test-id :lucky)
                      :model/DataTestRun   {admin-id :id}     (run-of test-id :crowberto)
-                     :model/DataTestRun   {nobody-id :id}    (run-of test-id nil)]
+                     :model/DataTestRun   {nobody-id :id}    (run-of test-id nil)
+                     :model/DataTestRun   {no-db-id :id}     (assoc (run-of test-id :lucky) :database_id nil)]
         (testing "an admin gets the stored result of any run"
           (doseq [run-id [own-id admin-id nobody-id]]
             (is (=? visible (mt/user-http-request :crowberto :get 200 (path run-id))))))
@@ -479,7 +484,9 @@
             (is (=? visible (mt/user-http-request :lucky :get 200 (path own-id)))))
           (testing "but not of a run someone else started, which read rows with that user's database access"
             (is (=? hidden (mt/user-http-request :lucky :get 200 (path admin-id))))
-            (is (=? hidden (mt/user-http-request :lucky :get 200 (path nobody-id))))))))))
+            (is (=? hidden (mt/user-http-request :lucky :get 200 (path nobody-id)))))
+          (testing "nor of their own run that stored no database"
+            (is (=? hidden (mt/user-http-request :lucky :get 200 (path no-db-id))))))))))
 
 (deftest get-run-result-not-for-its-initiator-who-can-no-longer-run-the-test-test
   (mt/with-premium-features #{:transforms-testing}
@@ -493,6 +500,7 @@
                        :model/DataTestRun {run-id :id}  {:test_type    :card
                                                          :test_id      test-id
                                                          :initiated_by (mt/user->id :rasta)
+                                                         :database_id  (mt/id)
                                                          :status       :error
                                                          :result       {:message    "The query under test failed to run."
                                                                         :error-code "card-test.query-failed"}}]
@@ -529,7 +537,7 @@
       (mt/with-temp [:model/DataTestRun {run-id :id} {:status :error
                                                       :result {:message    (str/join (repeat 5000 "x"))
                                                                :error-code "transform-test.query-failed"}}]
-        (is (= {:message    (str (str/join (repeat 1000 "x")) "…")
+        (is (= {:message    (str (str/join (repeat 997 "x")) "...")
                 :error-code "transform-test.query-failed"}
                (stored-result run-id)))))
     (testing "a result that is still too large is stored without its rows, which its expectations count as truncated"
@@ -547,12 +555,17 @@
                           :truncated       17}
             sample       {:name "none" :type :empty :status :failed :columns columns :sample (rows 2) :truncated 3}
             passed       {:name "passed" :type :empty :status :passed}
-            result       {:status :failed :expectations [equals sample passed] :tables {"mb_test_1" "PEOPLE"}}]
-        (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
-          (is (= (assoc result :expectations [(assoc equals :extra-rows [] :missing-rows [] :truncated 117)
-                                              (assoc sample :sample [] :truncated 5)
-                                              passed])
-                 (stored-result run-id))))))
+            result       {:status :failed :expectations [equals sample passed] :tables {"mb_test_1" "PEOPLE"}}
+            serialized   (atom 0)
+            json-in      (mt/original-fn #'mi/json-in)]
+        ;; the text of the result alone is too large, so only the result without its rows is serialized
+        (mt/with-dynamic-fn-redefs [mi/json-in (fn [x] (swap! serialized inc) (json-in x))]
+          (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+            (is (= 1 @serialized))
+            (is (= (assoc result :expectations [(assoc equals :extra-rows [] :missing-rows [] :truncated 117)
+                                                (assoc sample :sample [] :truncated 5)
+                                                passed])
+                   (stored-result run-id)))))))
     (testing "a result that is too large without its rows as well is not stored"
       (with-redefs [data-testing.models.data-test-run/max-stored-result-length 10]
         (mt/with-temp [:model/DataTestRun {run-id :id} {:status :error
@@ -565,9 +578,13 @@
                  :model/TransformTest {test-id :id}      {:transform_id transform-id}]
     (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)]
       (try
-        (data-testing.run-tracking/finish-run! run-id :failed {:bogus 1})
-        (is (=? {:status :failed :end_time some? :result nil}
-                (t2/select-one [:model/DataTestRun :*] :id run-id)))
+        ;; production builds do not check the schema of the write
+        (mu/disable-enforcement
+          (data-testing.run-tracking/finish-run! run-id :failed {:bogus 1}))
+        (is (=? {:status :failed :end_time some?}
+                (t2/select-one :model/DataTestRun :id run-id)))
+        ;; the stored column, which the model's reader would hide
+        (is (nil? (t2/select-one-fn :result :data_test_run :id run-id)))
         (is (not (contains? @@#'data-testing.run-tracking/active-runs run-id)))
         (finally
           (t2/delete! :model/DataTestRun :id run-id))))))
@@ -575,46 +592,98 @@
 (deftest run-finishes-without-a-result-that-cannot-be-stored-test
   (mt/with-temp [:model/Transform     {transform-id :id} {}
                  :model/TransformTest {test-id :id}      {:transform_id transform-id}]
-    (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)
-          finish!      (mt/original-fn #'data-testing.db/finish-started-test-run!)]
-      (try
-        (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run! (fn [run-id status result]
-                                                                               (when result
-                                                                                 (throw (ex-info "Packet too large" {})))
-                                                                               (finish! run-id status result))]
-          (data-testing.run-tracking/finish-run! run-id :failed {:message    "The query under test failed to run."
-                                                                 :error-code "transform-test.query-failed"}))
-        (is (=? {:status :failed :end_time some? :result nil}
-                (t2/select-one [:model/DataTestRun :*] :id run-id)))
-        (finally
-          (t2/delete! :model/DataTestRun :id run-id))))))
-
-(deftest failed-write-of-a-result-keeps-its-rows-out-of-the-log-test
-  (mt/with-temp [:model/Transform     {transform-id :id} {}
-                 :model/TransformTest {test-id :id}      {:transform_id transform-id}]
-    (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)
-          finish!      (mt/original-fn #'data-testing.db/finish-started-test-run!)
-          row-value    "row-value-alice@example.com"]
+    (let [{run-id :id}  (data-testing.run-tracking/start-run! :transform test-id)
+          finish!       (mt/original-fn #'data-testing.db/finish-started-test-run!)
+          result        {:message "The query under test failed to run." :error-code "transform-test.query-failed"}
+          logged-finish #(some (fn [{:keys [message]}] (str/includes? (str message) "finished the run without it")) %)]
       (try
         (mt/with-log-messages-for-level [messages [metabase-enterprise.data-testing :trace]]
-          ;; the app DB driver's exception carries the statement's parameters, the result among them
           (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run! (fn [run-id status result]
                                                                                  (when result
-                                                                                   (throw (ex-info "Packet too large"
-                                                                                                   {:params [result]})))
+                                                                                   (throw (ex-info "Packet too large" {})))
                                                                                  (finish! run-id status result))]
-            (data-testing.run-tracking/finish-run! run-id :failed {:status       :failed
-                                                                   :expectations [{:name      "no rows"
-                                                                                   :type      :empty
-                                                                                   :status    :failed
-                                                                                   :columns   [{:name          "EMAIL"
-                                                                                                :database_type "VARCHAR"}]
-                                                                                   :sample    [{"EMAIL" row-value}]
-                                                                                   :truncated 0}]
-                                                                   :tables       {"mb_test_1" "PUBLIC.PEOPLE"}}))
-          (is (=? {:status :failed :result nil}
+            (data-testing.run-tracking/finish-run! run-id :failed result))
+          (is (=? {:status :failed :end_time some? :result nil}
                   (t2/select-one [:model/DataTestRun :*] :id run-id)))
-          (is (seq (messages)))
-          (is (not (str/includes? (pr-str (messages)) row-value))))
+          (is (logged-finish (messages))))
         (finally
-          (t2/delete! :model/DataTestRun :id run-id))))))
+          (t2/delete! :model/DataTestRun :id run-id)))
+      (testing "when the write without the result fails too, the run stays started and the log does not say it finished"
+        (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)]
+          (try
+            (mt/with-log-messages-for-level [messages [metabase-enterprise.data-testing :trace]]
+              (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run! (fn [& _]
+                                                                                     (throw (java.sql.SQLException. "Connection refused")))]
+                (is (thrown? java.sql.SQLException
+                             (data-testing.run-tracking/finish-run! run-id :failed result))))
+              (is (=? {:status :started} (t2/select-one :model/DataTestRun :id run-id)))
+              (is (not (logged-finish (messages)))))
+            (finally
+              (t2/delete! :model/DataTestRun :id run-id))))))))
+
+(deftest failed-write-of-a-result-keeps-its-rows-out-of-the-log-test
+  (let [row-value "row-value-alice@example.com"
+        finish!   (mt/original-fn #'data-testing.db/finish-started-test-run!)]
+    (doseq [[what write-throws? result]
+            [["the write throws"            true  {:status :failed :expectations [] :tables {"mb_test_1" row-value}}]
+             ["the result fails its schema" false {:status :failed :expectations [] :tables {} :extra row-value}]]]
+      (testing what
+        (mt/with-temp [:model/Transform     {transform-id :id} {}
+                       :model/TransformTest {test-id :id}      {:transform_id transform-id}]
+          (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)]
+            (try
+              (mt/with-log-messages-for-level [messages [metabase-enterprise.data-testing :trace]]
+                ;; a failed app DB write throws with the statement's parameters, the result among them, in its ex-data
+                (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run! (fn [run-id status result]
+                                                                                       (when (and write-throws? result)
+                                                                                         (throw (ex-info "Packet too large"
+                                                                                                         {:params [result]})))
+                                                                                       (finish! run-id status result))]
+                  (data-testing.run-tracking/finish-run! run-id :failed result))
+                (is (=? {:status :failed :result nil}
+                        (t2/select-one [:model/DataTestRun :*] :id run-id)))
+                (is (seq (messages)))
+                (is (not (str/includes? (pr-str (messages)) row-value))))
+              (finally
+                (t2/delete! :model/DataTestRun :id run-id)))))))))
+
+(deftest get-run-result-not-for-its-initiator-who-cannot-see-every-row-of-its-database-test
+  (mt/with-premium-features #{:transforms-testing :sandboxes :advanced-permissions}
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (perms.tu/with-no-data-perms-for-all-users!
+        (let [mp (mt/metadata-provider)]
+          (mt/with-temp [:model/PermissionsGroup           {group-id :id}     {}
+                         :model/PermissionsGroupMembership _                  {:group_id group-id :user_id (mt/user->id :rasta)}
+                         :model/Database                   {other-db-id :id}  {:engine :h2}
+                         :model/Collection                 {coll-id :id}      {}
+                         :model/Card                       {card-id :id}      {:collection_id coll-id
+                                                                               :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :checkins)))}
+                         :model/CardTest                   {test-id :id}      {:card_id card-id :created_at created-before-its-runs}
+                         :model/DataTestRun                {run-id :id}       {:test_type    :card
+                                                                               :test_id      test-id
+                                                                               :initiated_by (mt/user->id :rasta)
+                                                                               :database_id  (mt/id)
+                                                                               :status       :error
+                                                                               :result       {:message "x" :error-code "card-test.query-failed"}}
+                         :model/DataTestRun                {other-run-id :id} {:test_type    :card
+                                                                               :test_id      test-id
+                                                                               :initiated_by (mt/user->id :rasta)
+                                                                               :database_id  other-db-id
+                                                                               :status       :error
+                                                                               :result       {:message "x" :error-code "card-test.query-failed"}}]
+            (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+            (doseq [group [(perms-group/all-users) group-id]]
+              (perms/set-database-permission! group other-db-id :perms/view-data :blocked))
+            (perms.tu/with-db-perms-for-group! group-id (mt/id) {:perms/view-data :unrestricted :perms/create-queries :query-builder}
+              (let [get-run #(mt/user-http-request :rasta :get 200 (str "ee/data-test-run/" %))
+                    hidden  {:can_read_result false :result nil}]
+                (testing "the initiator reads the result of a run of a database they see every row of"
+                  (is (=? {:can_read_result true} (get-run run-id))))
+                (testing "but not of a run of a database they are blocked on, though they can query the test's card"
+                  (is (=? hidden (get-run other-run-id))))
+                (testing "nor once they are sandboxed on the run's database"
+                  (mt/with-temp [:model/Sandbox _ {:group_id group-id :table_id (mt/id :venues)}]
+                    (is (=? hidden (get-run run-id)))))
+                (testing "nor once their connection to the run's database is impersonated"
+                  (mt/with-temp [:model/ConnectionImpersonation _ {:db_id (mt/id) :group_id group-id :attribute "role"}]
+                    (is (=? hidden (get-run run-id)))))))))))))

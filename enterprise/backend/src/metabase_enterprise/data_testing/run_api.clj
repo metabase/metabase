@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.request.core :as request]
    [metabase.util.date-2 :as u.date]
@@ -68,18 +69,31 @@
      :offset offset
      :total  (data-testing.db/test-run-count filters)}))
 
+(defn- can-read-rows-of-database?
+  "Whether the current user may see every row of the Database `database-id`: unrestricted view-data on it, no sandbox
+  and no connection impersonation there."
+  [database-id]
+  (and (perms/at-least-as-permissive? :perms/view-data
+                                      (get (perms/every-table-in-database-permissions-for-user
+                                            (perms/user-info api/*current-user-id*) :perms/view-data [database-id])
+                                           database-id)
+                                      :unrestricted)
+       (not (perms/sandboxed-user-for-db? database-id))
+       (not (perms/impersonation-enforced-for-db? database-id))))
+
 (mu/defn- can-read-result? :- :boolean
   "Whether the current user may read the stored result of `run`, a run of `saved-test`.
 
-  The result holds rows the run read with the database access of the user who started it, from the database the test
-  had then. So it goes to that user, while they may still run the test, and to an admin."
+  The result holds rows the run's SQL read on its Database, which no data permission limited. So it goes to an admin,
+  and to the user who started the run while they may still run the test and see every row of that Database."
   [run        :- ::data-testing.schema/stored-data-test-run
    saved-test :- ::data-testing.schema/saved-test]
   (boolean
    (or (mi/superuser?)
        (and (some? (:initiated_by run))
             (= (:initiated_by run) api/*current-user-id*)
-            (mi/can-query? (t2/hydrate saved-test :can_query))))))
+            (mi/can-query? (t2/hydrate saved-test :can_query))
+            (some-> (:database_id run) can-read-rows-of-database?)))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail
   "Get a run with the user who started it and the result it stored: what each expectation found, or the refusal that

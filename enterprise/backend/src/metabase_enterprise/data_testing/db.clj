@@ -18,6 +18,11 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
+(defn- run-col
+  "The column `k` qualified with the DataTestRun table, for queries that join other tables."
+  [k]
+  (u/qualified-key (t2/table-name :model/DataTestRun) k))
+
 (mu/defn synced-transform-tests-clause :- [:fn vector?]
   "The clause over the TransformTest table aliased `alias` selecting the tests of the transforms remote sync syncs."
   [alias :- :keyword
@@ -220,8 +225,8 @@
   nil)
 
 (def run-columns
-  "Every DataTestRun column except the stored result, which can be large."
-  [:id :test_type :test_id :initiated_by :start_time :end_time :status :last_heartbeat])
+  "Every DataTestRun column except the stored result, which can be large, and `worktree_id`."
+  [:id :test_type :test_id :initiated_by :database_id :start_time :end_time :status :last_heartbeat])
 
 (def ^:private run-without-result
   "What a read of DataTestRuns selects. The model's default fields only drop the result from the rows a query returned,
@@ -229,14 +234,16 @@
   (into [:model/DataTestRun] run-columns))
 
 (mu/defn insert-test-run! :- ::data-testing.schema/data-test-run
-  "Insert a started DataTestRun of the `test-type` test `test-id` and return it."
+  "Insert a started DataTestRun of the `test-type` test `test-id` that reads the Database `database-id` and return it."
   [test-type    :- ::data-testing.schema/test-type
    test-id      :- ms/PositiveInt
-   initiated-by :- [:maybe ::lib.schema.id/user]]
+   initiated-by :- [:maybe ::lib.schema.id/user]
+   database-id  :- [:maybe ::lib.schema.id/database]]
   (t2/insert-returning-instance! :model/DataTestRun
                                  {:test_type    test-type
                                   :test_id      test-id
                                   :initiated_by initiated-by
+                                  :database_id  database-id
                                   :status       :started}))
 
 (mu/defn- test-of-run-exists-clause :- vector?
@@ -246,8 +253,8 @@
   [:exists ^:allow-subquery {:select [1]
                              :from   [[(t2/table-name (:model (data-testing.test-type/spec test-type))) :the_test]]
                              :where  [:and
-                                      [:= :the_test.id (u/qualified-key (t2/table-name :model/DataTestRun) :test_id)]
-                                      [:>= (u/qualified-key (t2/table-name :model/DataTestRun) :start_time) :the_test.created_at]]}])
+                                      [:= :the_test.id (run-col :test_id)]
+                                      [:>= (run-col :start_time) :the_test.created_at]]}])
 
 (mu/defn- runs-of-tests-clause :- vector?
   "A clause that holds for a run of one of the `test-type` tests with `test-ids` that started no earlier than its test
@@ -257,8 +264,8 @@
   (if (empty? test-ids)
     [:= [:inline 1] [:inline 0]]
     [:and
-     [:= (u/qualified-key (t2/table-name :model/DataTestRun) :test_type) (name test-type)]
-     [:in (u/qualified-key (t2/table-name :model/DataTestRun) :test_id) test-ids]
+     [:= (run-col :test_type) (name test-type)]
+     [:in (run-col :test_id) test-ids]
      ;; test_id has no foreign key, so a run can keep the id of a deleted test, and a later test can get the same id.
      ;; The start time tells the runs of the later test from those of the deleted one.
      (test-of-run-exists-clause test-type)]))
@@ -318,7 +325,7 @@
    run-id    :- ms/PositiveInt]
   (t2/select-one [:model/DataTestRun :*]
                  {:where [:and
-                          [:= (u/qualified-key (t2/table-name :model/DataTestRun) :id) run-id]
+                          [:= (run-col :id) run-id]
                           (runs-of-tests-clause test-type #{test-id})]}))
 
 (mu/defn test-run-count :- :int
@@ -336,13 +343,13 @@
   [:exists ^:allow-subquery {:select [1]
                              :from   [[(t2/table-name :model/DataTestRun) :newer]]
                              :where  [:and
-                                      [:= :newer.test_type (u/qualified-key (t2/table-name :model/DataTestRun) :test_type)]
-                                      [:= :newer.test_id (u/qualified-key (t2/table-name :model/DataTestRun) :test_id)]
+                                      [:= :newer.test_type (run-col :test_type)]
+                                      [:= :newer.test_id (run-col :test_id)]
                                       [:or
-                                       [:> :newer.start_time (u/qualified-key (t2/table-name :model/DataTestRun) :start_time)]
+                                       [:> :newer.start_time (run-col :start_time)]
                                        [:and
-                                        [:= :newer.start_time (u/qualified-key (t2/table-name :model/DataTestRun) :start_time)]
-                                        [:> :newer.id (u/qualified-key (t2/table-name :model/DataTestRun) :id)]]]]}])
+                                        [:= :newer.start_time (run-col :start_time)]
+                                        [:> :newer.id (run-col :id)]]]]}])
 
 (mu/defn latest-test-runs :- [:sequential ::data-testing.schema/data-test-run]
   "The newest DataTestRun, by start time and then id, of each of the `test-type` tests with `test-ids`, among the runs
@@ -381,8 +388,8 @@
    limit  :- ms/PositiveInt]
   (t2/select-pks-set [:model/DataTestRun :id]
                      {:where [:and
-                              [:< (u/qualified-key (t2/table-name :model/DataTestRun) :start_time) cutoff]
-                              [:not= (u/qualified-key (t2/table-name :model/DataTestRun) :result) nil]]
+                              [:< (run-col :start_time) cutoff]
+                              [:not= (run-col :result) nil]]
                       :limit limit}))
 
 (mu/defn clear-test-run-results! :- :int
@@ -392,14 +399,24 @@
                       #(t2/update! :model/DataTestRun :id [:in %] {:result nil})
                       run-ids))
 
+(mu/defn delete-test-runs! :- :int
+  "Delete the DataTestRuns with `run-ids`, and return how many rows that deleted."
+  [run-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/DataTestRun :id [:in %]) run-ids))
+
+(mu/defn delete-test-suite-runs! :- :int
+  "Delete the TestSuiteRuns with `suite-run-ids`, and return how many rows that deleted."
+  [suite-run-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TestSuiteRun :id [:in %]) suite-run-ids))
+
 (mu/defn- test-of-run-gone-clause :- vector?
   "A clause that holds for a DataTestRun that names no test, or names a test of a known type that no longer exists.
   Such a run is not the last run of any test."
   []
-  (into [:or [:= (u/qualified-key (t2/table-name :model/DataTestRun) :test_id) nil]]
+  (into [:or [:= (run-col :test_id) nil]]
         (for [test-type (mc/children (mr/resolve-schema ::data-testing.schema/test-type))]
           [:and
-           [:= (u/qualified-key (t2/table-name :model/DataTestRun) :test_type) (name test-type)]
+           [:= (run-col :test_type) (name test-type)]
            [:not (test-of-run-exists-clause test-type)]])))
 
 (mu/defn expired-test-run-ids :- [:maybe [:set ms/PositiveInt]]
@@ -409,8 +426,8 @@
    limit  :- ms/PositiveInt]
   (t2/select-pks-set [:model/DataTestRun :id]
                      {:where [:and
-                              [:< (u/qualified-key (t2/table-name :model/DataTestRun) :start_time) cutoff]
-                              [:not= (u/qualified-key (t2/table-name :model/DataTestRun) :status) "started"]
+                              [:< (run-col :start_time) cutoff]
+                              [:not= (run-col :status) "started"]
                               [:or
                                (test-of-run-gone-clause)
                                (newer-run-exists-clause)]]

@@ -1,17 +1,15 @@
 (ns metabase-enterprise.data-testing.models.data-test-run
   (:require
-   [malli.core :as mc]
-   [malli.transform :as mtx]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.string :as u.str]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.tools.default-fields :as t2.default-fields]))
@@ -24,31 +22,20 @@
 (t2.default-fields/define-default-fields :model/DataTestRun
   data-testing.db/run-columns)
 
-(defn- stored-result-decoder
-  "A function from a stored result as it reads from JSON, with every map key a keyword, to the result as the run
-  reported it: keywords where the schema has them, and the keys of rows and tables as strings."
-  []
-  (mr/cached ::stored-result-decoder
-             ::data-testing.schema/stored-run-result
-             #(mc/decoder ::data-testing.schema/stored-run-result
-                          (mtx/transformer mtx/json-transformer {:name :normalize}))))
-
 (def ^:private max-stored-string-length
   "How many characters of any one string of a result are stored. A cell or a message can be as long as the warehouse
   makes it."
   1000)
 
 (def ^:private max-stored-result-length
-  "How many characters of JSON a stored result may take. A larger result is not stored."
+  "How many characters of JSON a stored result may take. A larger result is stored without its rows, and not at all when it is still larger."
   1000000)
 
 (defn- shortened
   "`x` with every string value in it cut to [[max-stored-string-length]]. Map keys stay whole."
   [x]
   (cond
-    (string? x)     (if (> (count x) max-stored-string-length)
-                      (str (subs x 0 max-stored-string-length) "…")
-                      x)
+    (string? x)     (u.str/elide x max-stored-string-length)
     (map? x)        (update-vals x shortened)
     (sequential? x) (mapv shortened x)
     :else           x))
@@ -68,32 +55,44 @@
     (cond-> result
       (:expectations result) (update :expectations #(mapv expectation-without-rows %)))))
 
+(defn- text-length
+  "The characters in the strings of `x`, its map keys included. Never more than the length of the JSON of `x`, which
+  escapes and delimits them."
+  [x]
+  (cond
+    (string? x)     (count x)
+    (map? x)        (reduce-kv (fn [n k v] (+ n (text-length k) (text-length v))) 0 x)
+    (sequential? x) (transduce (map text-length) + 0 x)
+    :else           0))
+
 (defn- result-in
   "The JSON to store for `result`, with its long strings cut. A result that is still too large is stored without its
   rows, and not at all, as nil, when that is too large as well."
   [result]
   (let [result (shortened result)
-        json   (mi/json-in result)]
-    (if (<= (count json) max-stored-result-length)
+        ;; a result whose text alone is too large is not serialized whole
+        text   (text-length result)
+        json   (when (<= text max-stored-result-length)
+                 (mi/json-in result))]
+    (if (and json (<= (count json) max-stored-result-length))
       json
       (let [smaller (mi/json-in (without-rows result))]
         (if (<= (count smaller) max-stored-result-length)
           (do
-            (log/warnf "Storing the result of a test run without its rows: %d characters of JSON" (count json))
+            (log/warnf "Storing the result of a test run without its rows: %d characters of JSON" (if json (count json) text))
             smaller)
           (log/warnf "Not storing the result of a test run: %d characters of JSON" (count smaller)))))))
+
+(def ^:private decode-result
+  (:out (mi/transform-json-with-schema "data_test_run.result" ::data-testing.schema/stored-run-result)))
 
 (defn- result-out
   "The stored result read from the JSON `s`, or nil when it is not one this version can read."
   [s]
-  (try
-    (when-let [result (mi/json-out-with-keywordization s)]
-      (let [decoded ((stored-result-decoder) result)]
-        (if (mr/validate ::data-testing.schema/stored-run-result decoded)
-          decoded
-          (log/warn "Ignoring a data_test_run.result that is not a stored run result"))))
-    (catch Exception e
-      (log/warnf "Ignoring a data_test_run.result that cannot be read: %s" (ex-message e)))))
+  (when-let [result (decode-result s)]
+    (if (mr/validate ::data-testing.schema/stored-run-result result)
+      result
+      (log/warn "Ignoring a data_test_run.result that is not a stored run result"))))
 
 (t2/deftransforms :model/DataTestRun
   {:status    mi/transform-keyword
@@ -116,11 +115,13 @@
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (mu/defn start-data-test-run! :- ::data-testing.schema/data-test-run
-  "Insert a started DataTestRun of the `test-type` test `test-id`, started by the user `initiated-by`, and return it."
+  "Insert a started DataTestRun of the `test-type` test `test-id`, started by the user `initiated-by` and reading the
+  Database `database-id`, and return it."
   [test-type    :- ::data-testing.schema/test-type
    test-id      :- ms/PositiveInt
-   initiated-by :- [:maybe ::lib.schema.id/user]]
-  (data-testing.db/insert-test-run! test-type test-id initiated-by))
+   initiated-by :- [:maybe ::lib.schema.id/user]
+   database-id  :- [:maybe ::lib.schema.id/database]]
+  (data-testing.db/insert-test-run! test-type test-id initiated-by database-id))
 
 (mu/defn finish-data-test-run! :- :int
   "Set `status`, the end time and the stored `result` of the DataTestRun `run-id` if it is still started, returning the
@@ -130,20 +131,21 @@
    result :- [:maybe ::data-testing.schema/stored-run-result]]
   (data-testing.db/finish-started-test-run! run-id status result))
 
-(mu/defn clear-results-of-runs! :- :nil
-  "Set the stored result of the DataTestRuns with `ids` to nil.
-
-  Not an `update-batched!`, which reads the rows it updates: here those are the stored results being cleared for
-  their size."
+(mu/defn clear-results-of-runs! :- :int
+  "Set the stored result of the DataTestRuns with `ids` to nil, and return how many rows that touched."
   [ids :- [:sequential ms/PositiveInt]]
-  (when (seq ids)
-    (data-testing.db/clear-test-run-results! (vec ids)))
-  nil)
+  (if (seq ids)
+    ;; not `app-db/update-batched!`: it reads each row before updating it, and these rows hold the large results this
+    ;; clears
+    (data-testing.db/clear-test-run-results! (vec ids))
+    0))
 
-(mu/defn delete-data-test-runs! :- :nil
-  "Delete the DataTestRuns with `ids`."
+(mu/defn delete-data-test-runs! :- :int
+  "Delete the DataTestRuns with `ids`, and return how many rows that deleted."
   [ids :- [:sequential ms/PositiveInt]]
-  (app-db/delete-batched! :model/DataTestRun ids {}))
+  (if (seq ids)
+    (data-testing.db/delete-test-runs! (vec ids))
+    0))
 
 (mu/defn clear-test-ids-of-runs!
   "Set the test id of the runs of the `test-type` tests with `test-ids` to nil, so that no run names a test after it is

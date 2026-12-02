@@ -388,6 +388,7 @@
    [:test_type      ::test-type]
    [:test_id        [:maybe ms/PositiveInt]]
    [:initiated_by   [:maybe ::lib.schema.id/user]]
+   [:database_id    [:maybe ::lib.schema.id/database]]
    [:start_time     ms/TemporalInstant]
    [:end_time       [:maybe ms/TemporalInstant]]
    [:status         ::run-status]
@@ -582,18 +583,21 @@
    [:error-code :string]])
 
 (mr/def ::stored-run-result
-  "What a finished run keeps of its outcome: the result its caller received, or the refusal that ended it.
+  "What a finished run keeps of its outcome: the result its caller received, or the refusal that ended it, with every
+  string cut to 1,000 characters.
 
-  A result too large to store keeps every status, its columns and its row counts and loses its rows: the row lists
-  of each expectation are empty, and its `:truncated` counts the rows left out as well."
+  A result over the size limit is stored without its rows: it keeps every status, its columns and its row counts; the
+  row lists and `:cell-mismatches` of each expectation are empty, and its `:truncated` counts the rows left out as
+  well."
   [:or ::run-result ::run-refusal])
 
 (mr/def ::data-test-run.detail
   "One test run as the API returns it, with the user who started it and the result it stored. `:can_read_result` is
   whether the caller may see the result: the user who started the run, while they may still run the test, and an
   admin. `:result` is nil for a caller who may not, and for a run that is still started, that timed out, that ended in
-  an error the endpoint gave no error code for, that finished before results were stored, whose result was too large
-  to store, or whose result was cleared after the retention period."
+  an error the endpoint gave no error code for, that finished before results were stored, whose result could not be
+  written or was too large to store, whose stored result this version cannot read, or whose result was cleared after
+  the retention period."
   [:merge
    ::data-test-run.response
    [:map {:closed true}

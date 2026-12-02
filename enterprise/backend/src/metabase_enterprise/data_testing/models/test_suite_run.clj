@@ -6,7 +6,6 @@
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.malli :as mu]
@@ -51,10 +50,12 @@
    members :- ::data-testing.schema/test-suite-run.stored-members]
   (data-testing.db/add-members-to-ended-suite-run! run-id members))
 
-(mu/defn delete-test-suite-runs! :- :nil
-  "Delete the TestSuiteRuns with `ids`."
+(mu/defn delete-test-suite-runs! :- :int
+  "Delete the TestSuiteRuns with `ids`, and return how many rows that deleted."
   [ids :- [:sequential ms/PositiveInt]]
-  (app-db/delete-batched! :model/TestSuiteRun ids {}))
+  (if (seq ids)
+    (data-testing.db/delete-test-suite-runs! (vec ids))
+    0))
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 

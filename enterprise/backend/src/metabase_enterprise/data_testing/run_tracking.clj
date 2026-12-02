@@ -13,6 +13,7 @@
    [metabase.task.core :as task]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
@@ -26,15 +27,20 @@
   (atom #{}))
 
 (mu/defn start-run! :- ::data-testing.schema/data-test-run
-  "Create a started run of the `test-type` test `test-id`, publish the start event of `test-type`, and register the run
-  as owned by this process."
+  "Create a started run of the `test-type` test `test-id` that reads the Database `database-id`, publish the start event
+  of `test-type`, and register the run as owned by this process."
   ([test-type :- ::data-testing.schema/test-type
     test-id   :- ms/PositiveInt]
    (start-run! test-type test-id nil))
   ([test-type    :- ::data-testing.schema/test-type
     test-id      :- ms/PositiveInt
     initiated-by :- [:maybe ::lib.schema.id/user]]
-   (let [run (data-testing.models.data-test-run/start-data-test-run! test-type test-id initiated-by)]
+   (start-run! test-type test-id initiated-by nil))
+  ([test-type    :- ::data-testing.schema/test-type
+    test-id      :- ms/PositiveInt
+    initiated-by :- [:maybe ::lib.schema.id/user]
+    database-id  :- [:maybe ::lib.schema.id/database]]
+   (let [run (data-testing.models.data-test-run/start-data-test-run! test-type test-id initiated-by database-id)]
      (events/publish-event! (get-in (data-testing.test-type/spec test-type) [:run-topics :start])
                             (-> {:object run}
                                 (m/assoc-some :user-id initiated-by)))
@@ -45,23 +51,28 @@
   "Finish `run-id` with `status` and `result`, what the run reported or nil, if it is still started, then release this
   process's ownership. When the result cannot be stored, the run is finished without one.
 
-  The status guard prevents a late completion from overwriting a timeout assigned by the cluster reaper.
-
-  The arguments have no schema here: the write checks them inside the `try`, so a `result` that is not a stored run
-  result is one that cannot be stored, and the ownership is released whatever was passed."
+  The status guard prevents a late completion from overwriting a timeout assigned by the cluster reaper."
   ([run-id status]
    (finish-run! run-id status nil))
   ([run-id status result]
+   ;; no schema on the arguments: a `result` that is not a stored run result is finished without one, and the
+   ;; ownership is released whatever was passed
    (try
-     (try
-       (data-testing.models.data-test-run/finish-data-test-run! run-id status result)
-       (catch InterruptedException e
-         (throw e))
-       (catch Throwable e
-         (when-not result
+     (let [storable (when (mr/validate ::data-testing.schema/stored-run-result result)
+                      result)]
+       (when (and result (not storable))
+         (log/warnf "Not storing the result of test run %s: it is not a stored run result" run-id))
+       (try
+         (data-testing.models.data-test-run/finish-data-test-run! run-id status storable)
+         (catch InterruptedException e
            (throw e))
-         (log/warnf "Failed to store the result of test run %s, finishing the run without it: %s" run-id (ex-message e))
-         (data-testing.models.data-test-run/finish-data-test-run! run-id status nil)))
+         (catch Throwable e
+           (when-not storable
+             (throw e))
+           (data-testing.models.data-test-run/finish-data-test-run! run-id status nil)
+           ;; the message is left out of the log, since it can quote the values of rows
+           (log/warnf "Failed to store the result of test run %s, finished the run without it: %s"
+                      run-id (or (:type (ex-data e)) (class e))))))
      (finally
        (swap! active-runs disj run-id)))))
 
@@ -94,7 +105,7 @@
   (when (seq run-ids)
     (data-testing.db/heartbeat-started-runs! :model/DataTestRun run-ids)))
 
-(defn- call-or-log-failure
+(defn call-or-log-failure
   "Call `thunk` and return its value. When `thunk` throws, log the throwable as a failure to `what`, a verb phrase such
   as \"reap test runs\", and return nil, so that the caller goes on with its other work. An `InterruptedException` is
   rethrown, so that the thread can be stopped."

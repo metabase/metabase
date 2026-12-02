@@ -2,7 +2,9 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.run-retention :as data-testing.run-retention]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.app-db.core :as mdb]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -76,22 +78,39 @@
       (testing "runs older than the retention period are deleted"
         (mt/with-temporary-setting-values [data-test-run-retention-days 7]
           (is (= 4 (data-testing.run-retention/delete-expired-runs!)))
-          (testing "but not a recent run, the newest run of a test that has not run since, or a run still started"
+          (testing "but not a recent run, the newest run of a test that has not run since the cutoff, or a run still started"
             (is (= #{recent-id idle-last-id started-id} (remaining)))))))))
 
 (deftest delete-expired-runs-of-deleted-tests-test
-  (mt/with-temp [:model/Transform     {transform-id :id} {}
-                 :model/TransformTest {test-id :id}      {:transform_id transform-id
-                                                          :created_at   (days-ago 5)}
-                 :model/DataTestRun   {gone-id :id}      {:test_id Integer/MAX_VALUE, :status :failed, :start_time (days-ago 9)}
-                 :model/DataTestRun   {earlier-id :id}   {:test_id test-id, :status :failed, :start_time (days-ago 9)}]
-    (mt/with-temporary-setting-values [data-test-run-retention-days 7]
-      (with-redefs [data-testing.run-retention/batch-size 1]
-        (is (= 2 (data-testing.run-retention/delete-expired-runs!))))
-      (testing "the newest run of a test that no longer exists is deleted"
-        (is (not (t2/exists? :model/DataTestRun :id gone-id))))
-      (testing "and so is a run that started before the test with its id was created"
-        (is (not (t2/exists? :model/DataTestRun :id earlier-id)))))))
+  (mt/with-temp [:model/Transform {transform-id :id} {}
+                 :model/Card      {card-id :id}      {}
+                 :model/Segment   {segment-id :id}   (data-testing.test-util/from-google-segment)]
+    (doseq [[test-type model test-attrs] [[:transform :model/TransformTest {:transform_id transform-id}]
+                                          [:card :model/CardTest {:card_id card-id}]
+                                          [:segment :model/SegmentTest {:segment_id segment-id}]]]
+      (testing test-type
+        (mt/with-temp [model              {test-id :id}    (assoc test-attrs :created_at (days-ago 5))
+                       :model/DataTestRun {gone-id :id}    {:test_type  test-type
+                                                            :test_id    Integer/MAX_VALUE
+                                                            :status     :failed
+                                                            :start_time (days-ago 9)}
+                       :model/DataTestRun {earlier-id :id} {:test_type  test-type
+                                                            :test_id    test-id
+                                                            :status     :failed
+                                                            :start_time (days-ago 9)}]
+          (mt/with-temporary-setting-values [data-test-run-retention-days 7]
+            (with-redefs [data-testing.run-retention/batch-size 1]
+              (is (= 2 (data-testing.run-retention/delete-expired-runs!))))
+            (testing "the newest run of a test that no longer exists is deleted"
+              (is (not (t2/exists? :model/DataTestRun :id gone-id))))
+            (testing "and so is a run that started before the test with its id was created"
+              (is (not (t2/exists? :model/DataTestRun :id earlier-id))))))))))
+
+(deftest expired-run-counts-are-rows-deleted-test
+  (mt/with-temporary-setting-values [data-test-run-retention-days 7]
+    (testing "ids that match no row are not counted"
+      (mt/with-dynamic-fn-redefs [data-testing.db/expired-test-run-ids (constantly #{Integer/MAX_VALUE})]
+        (is (= 0 (data-testing.run-retention/delete-expired-runs!)))))))
 
 (deftest delete-expired-runs-keeps-one-of-two-runs-that-started-together-test
   (let [start-time (days-ago 9)]
@@ -159,3 +178,27 @@
               (is (= [nil] (t2/select-fn-vec :result [:model/DataTestRun :result] :id last-id))))
             (testing "an expired run is deleted"
               (is (not (t2/exists? :model/DataTestRun :id orphan-id))))))))))
+
+(deftest prune-job-goes-on-when-a-step-fails-test
+  (mt/with-temp [:model/Transform     {transform-id :id} {}
+                 :model/TransformTest {test-id :id}      {:transform_id transform-id, :created_at (days-ago 60)}]
+    (doseq [[failing-step runs-deleted? results-cleared?]
+            [[#'data-testing.run-retention/delete-expired-suite-runs! false true]
+             [#'data-testing.run-retention/clear-expired-run-results! true false]]]
+      (testing (str "when " (:name (meta failing-step)) " throws")
+        (mt/with-temp [:model/DataTestRun {last-id :id}   {:test_id    test-id
+                                                           :status     :error
+                                                           :start_time (days-ago 9)
+                                                           :result     result}
+                       :model/DataTestRun {orphan-id :id} {:test_id    nil
+                                                           :status     :error
+                                                           :start_time (days-ago 9)}]
+          (mt/with-temporary-setting-values [data-test-run-retention-days        7
+                                             data-test-run-result-retention-days 7]
+            (with-redefs-fn {failing-step (fn [] (throw (ex-info "step failed" {})))}
+              #(mdb/with-default-worktree-scope
+                 (run-job!)))
+            (testing "the runs are deleted, unless the suite runs could not be"
+              (is (= (not runs-deleted?) (t2/exists? :model/DataTestRun :id orphan-id))))
+            (testing "the stored results are cleared, unless that step failed"
+              (is (= (not results-cleared?) (some? (stored-result last-id)))))))))))

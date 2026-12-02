@@ -412,7 +412,7 @@
                                                                  [:on-start {:optional true} ifn?]]]
    (let [{:keys [driver database input->table output-table labels replacements output-token compiled]}
          (validated-plan subject-type subject (test-definition saved-test))
-         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*)
+         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
          final-status (atom :error)
          stored       (atom nil)]
      (try
