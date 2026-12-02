@@ -572,19 +572,19 @@
 (defn do-with-run-errors
   "Call `thunk`, which runs a page of rows through [[query-execution]], and return what it returns.
    Throw this tool's declared errors for failures of the query or its database, cancellation and timeouts, call
-   `no-permission!` for a permission failure, a 403 included, and rethrow a failure inside Metabase."
-  [no-permission! thunk]
+   `refuse-permission!` for a permission failure, a 403 included, and rethrow a failure inside Metabase."
+  [refuse-permission! thunk]
   (try
     (thunk)
     (catch clojure.lang.ExceptionInfo e
       (let [{:keys [error query-error permissions-error? caller-facing? timeout-ms status-code]} (ex-data e)]
         (if (= 403 status-code)
           ;; A runner's own read checks throw before the QP runs anything
-          (no-permission!)
+          (refuse-permission!)
           (case error
             ;; The QP's refusal is ours to state plainly. Its text can name a question the user can't read.
             :query-failed    (cond
-                               permissions-error? (no-permission!)
+                               permissions-error? (refuse-permission!)
                                caller-facing?     (sql.common/query-failed! {:error-message query-error})
                                :else              (throw e))
             :query-canceled  (query-canceled! {})
