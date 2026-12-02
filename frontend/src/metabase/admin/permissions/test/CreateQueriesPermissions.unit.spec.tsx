@@ -190,7 +190,9 @@ describe("create queries permissions (OSS)", () => {
   it("allows setting 'query builder only' and then 'query builder and native' in the database view", async () => {
     const { server } = await setup({ initialRoute: "/admin/permissions" });
 
-    await userEvent.click(screen.getByRole("tab", { name: "Databases" }));
+    await userEvent.click(
+      await screen.findByRole("tab", { name: "Databases" }),
+    );
     expect(
       await screen.findByText("Select a database to see group permissions"),
     ).toBeInTheDocument();
