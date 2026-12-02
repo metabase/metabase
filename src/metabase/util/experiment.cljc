@@ -12,6 +12,7 @@
    the time-based throttle allows it."
   (:require
    [metabase.util.log :as log]
+   [metabase.util.log.throttle :as log.throttle]
    [net.cgrand.macrovich :as macros])
   #?(:cljs (:require-macros [metabase.util.experiment])))
 
@@ -49,28 +50,6 @@
   "When true, forces synchronous candidate execution on JVM. For testing only."
   false)
 
-;;; -------------------------------------------------- Throttling -------------------------------------------------
-
-;; experiment name -> the [[current-time-ms]] reading of its last run
-(defonce ^:private last-run-times (atom {}))
-
-(defn- current-time-ms
-  "A monotonic clock reading in milliseconds, unaffected by wall-clock changes.
-  Only differences between readings mean anything: the origin is arbitrary, and can be negative on the JVM."
-  []
-  #?(:clj  (quot (System/nanoTime) 1000000)
-     :cljs (js/performance.now)))
-
-(defn- throttle-allows?
-  "Returns true if enough time has elapsed since the last run of this experiment, or it has never run."
-  [experiment-name min-interval-ms]
-  (let [now      (current-time-ms)
-        last-run (get @last-run-times experiment-name)]
-    (when (or (nil? last-run)
-              (>= (- now last-run) min-interval-ms))
-      (swap! last-run-times assoc experiment-name now)
-      true)))
-
 ;;; --------------------------------------------- Outcome comparison ----------------------------------------------
 
 (defn- outcomes-match?
@@ -107,7 +86,7 @@
    Checks the global kill switch and throttle, and if both allow, runs the candidate."
   [{:keys [name min-interval-ms comparator-fn report-fn]} control-outcome control-duration-ns candidate-thunk]
   (when (and (experiments-enabled?)
-             (throttle-allows? name (or min-interval-ms 1000)))
+             (log.throttle/allow? [::throttle name] (or min-interval-ms 1000)))
     (let [comparator-fn (or comparator-fn =)
           report-fn (or report-fn @default-report-fn)
           run-fn
