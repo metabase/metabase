@@ -3,7 +3,6 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.content :as content]
-   [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.lib.core :as lib]
@@ -158,7 +157,7 @@
               (is (= "console.log(2);" (bundle-text app))))
             (let [without (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" nil})
                   _       (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" "console.log(3);"})
-                  theirs  (:theirs (sync/state (remote-sync.tu/repository! url) "main" without))]
+                  theirs  (:theirs (remote-sync.tu/state! url without))]
               (testing "a tip that adds the bundle the base tree lacks gives the app that bundle"
                 (is (= {"./dist/index.js" "console.log(3);"}
                        (some (fn [[k doc]] (when (= :model/DataApp (first k)) (:resources doc))) theirs)))))))))))
@@ -176,7 +175,7 @@
                                  (str/replace yaml "name: Synced card" (str "name: Copy " i))]))
               base   (remote-sync.tu/commit! url "main" copies)
               _      (remote-sync.tu/commit! url "main" {"NOTES.md" "Changed elsewhere\n"})
-              state  (sync/state (remote-sync.tu/repository! url) "main" base)
+              state  (remote-sync.tu/state! url base)
               k      (some #(when (= :model/Card (first %)) %) (keys (:base state)))]
           (testing "files with one entity's key give the document of the last of them in both trees"
             (is (= [path path] [(get-in state [:base k :path]) (get-in state [:theirs k :path])]))
