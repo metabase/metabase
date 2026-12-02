@@ -39,78 +39,81 @@
 
 (def max-array-length
   "The longest array [[allow-list-filter]] accepts."
-  ;; Clojure's collections serialize as arrays of at most 32 elements, so this is far above any real value. A forged
-  ;; length would otherwise make the reader allocate the array, which can exhaust the heap.
+  ;; Clojure's vectors, sets and hash maps serialize as arrays of at most 32 elements, so this is far above any real
+  ;; value. A forged length would otherwise make the reader allocate the array, which can exhaust the heap.
   1000000)
 
-(def max-depth
+(def ^:private max-depth
   "The deepest nesting of objects [[allow-list-filter]] accepts."
-  ;; Each level of Clojure nesting adds about two, and job data measured 3 to 24 deep, a 100,000-key map included. On
-  ;; a thread with a 512 KB stack, reading overflows the stack between 500 and 1,000 deep, so this refuses first.
+  ;; Each level of map or vector nesting adds about two, and job data measured 3 to 24 deep, a 100,000-key map
+  ;; included. A list adds one level per element, so a 300-element list is 301 deep: job data must not hold long
+  ;; lists. On a thread with a 512 KB stack, reading overflows the stack between 500 and 1,000 deep, so this refuses
+  ;; first.
   200)
-
-(defn- array-name
-  "A readable name for the array class `c`, such as `int[]`, or `an array` when `c` is nil, as it is for an array of a
-  class this JVM lacks."
-  ^String [^Class c]
-  (if (nil? c)
-    "an array"
-    (loop [^Class k c, suffix ""]
-      (if (.isArray k) (recur (.componentType k) (str suffix "[]")) (str (.getName k) suffix)))))
 
 (defn- over-limit
   "What the filter `info` describes that is over [[max-array-length]] or [[max-depth]], or nil when nothing is."
   [^ObjectInputFilter$FilterInfo info]
+  ;; The class is nil for an array of a class this JVM lacks.
   (let [c (.serialClass info)]
     (cond
       (> (.arrayLength info) max-array-length)
-      (format "%s of %d elements" (array-name c) (.arrayLength info))
+      (format "%s of %d elements" (if c (.getTypeName c) "an array") (.arrayLength info))
 
       (> (.depth info) max-depth)
-      (format "%s nested %d deep" (if c (.getName c) "an object") (.depth info)))))
-
-(defn allow-list-filter
-  "An `ObjectInputFilter` allowing only classes under one of `prefixes` (plus primitive array elements), rejecting
-  everything else, and anything over [[max-array-length]] or [[max-depth]].
-  The prefixes are the full allow-list, e.g. `(conj clojure-data-prefixes \"my.wrapper.\")`.
-  Attach it via `.setObjectInputFilter` to one stream you control; it is not for process-wide use.
-  When `on-reject` is given, the filter calls it with the name of each class it rejects, or a description of what
-  was over a limit."
-  (^ObjectInputFilter [prefixes]
-   (allow-list-filter prefixes nil))
-  (^ObjectInputFilter [prefixes on-reject]
-   (let [prefixes (vec prefixes)
-         reject   (fn [what]
-                    (when on-reject
-                      (on-reject what))
-                    ObjectInputFilter$Status/REJECTED)]
-     (reify ObjectInputFilter
-       (checkInput [_ info]
-         (let [c (.serialClass info)]
-           (if-let [what (over-limit info)]
-             (reject what)
-             (if (nil? c)
-               ObjectInputFilter$Status/ALLOWED        ; no class to check (array lengths, back-refs, …)
-               (let [element (element-class c)
-                     n       (.getName element)]
-                 (if (or (.isPrimitive element)
-                         (allowed-name? prefixes n))
-                   ObjectInputFilter$Status/ALLOWED
-                   (reject n)))))))))))
+      (format "%s nested %d deep" (if c (.getTypeName c) "an object") (.depth info)))))
 
 (def ^:private ^String refusal-reason
   "The reason in the `InvalidClassException` that [[read-object]] throws for a class outside the allow-list."
   "not in the deserialization allow-list")
 
-(def ^:private ^String refusal-suffix
+(def ^:private ^String over-limit-reason
+  "The reason in the `InvalidClassException` that [[read-object]] throws for data over [[max-array-length]] or
+  [[max-depth]]."
+  "over the deserialization limits")
+
+(defn- reporting-filter
+  "An `ObjectInputFilter` that allows only classes under one of `prefixes`, plus primitive array elements, and
+  nothing over [[max-array-length]] or [[max-depth]].
+  It calls `on-reject`, when given, with the reason and the class name or the description of what was over a limit."
+  ^ObjectInputFilter [prefixes on-reject]
+  (let [prefixes (vec prefixes)
+        reject   (fn [reason what]
+                   (when on-reject
+                     (on-reject reason what))
+                   ObjectInputFilter$Status/REJECTED)]
+    (reify ObjectInputFilter
+      (checkInput [_ info]
+        (let [c (.serialClass info)]
+          (if-let [what (over-limit info)]
+            (reject over-limit-reason what)
+            (if (nil? c)
+              ObjectInputFilter$Status/ALLOWED        ; no class to check (array lengths, back-refs, …)
+              (let [element (element-class c)
+                    n       (.getName element)]
+                (if (or (.isPrimitive element)
+                        (allowed-name? prefixes n))
+                  ObjectInputFilter$Status/ALLOWED
+                  (reject refusal-reason n))))))))))
+
+(defn allow-list-filter
+  "An `ObjectInputFilter` allowing only classes under one of `prefixes` (plus primitive array elements), rejecting
+  everything else, and anything over [[max-array-length]] or [[max-depth]].
+  The prefixes are the full allow-list, e.g. `(conj clojure-data-prefixes \"my.wrapper.\")`.
+  Attach it via `.setObjectInputFilter` to one stream you control; it is not for process-wide use."
+  ^ObjectInputFilter [prefixes]
+  (reporting-filter prefixes nil))
+
+(def ^:private refusal-suffixes
   "How the message of a refusal ends: `InvalidClassException` puts the class name, then a semicolon and a space, then
   the reason."
-  (str "; " refusal-reason))
+  (mapv #(str "; " %) [refusal-reason over-limit-reason]))
 
 (defn- refusal
-  "The `InvalidClassException` that [[read-object]] throws for `class-name`, outside the allow-list, caused by `cause`."
-  ^InvalidClassException [^String class-name ^Throwable cause]
-  (doto (InvalidClassException. class-name refusal-reason)
+  "The `InvalidClassException` that [[read-object]] throws for `what`, a class name or what was over a limit, with
+  `reason`, caused by `cause`."
+  ^InvalidClassException [^String what ^String reason ^Throwable cause]
+  (doto (InvalidClassException. what reason)
     (.initCause cause)))
 
 (defn refused-class-name
@@ -119,18 +122,19 @@
   [e]
   (when (instance? InvalidClassException e)
     (let [^String message (ex-message e)]
-      (when (and message (.endsWith message refusal-suffix))
+      (when (and message (some #(.endsWith message ^String %) refusal-suffixes))
         (.-classname ^InvalidClassException e)))))
 
 (defn- relabel-filter-rejection
-  "`e`, an `InvalidClassException` thrown while reading, as a refusal of `rejected-name` when it is the JDK's own
-  rejection by this stream's filter and the filter named a class, or `e` itself otherwise."
-  ^InvalidClassException [^InvalidClassException e rejected-name]
+  "`e`, an `InvalidClassException` thrown while reading, as a refusal of what this stream's filter last rejected when
+  `e` is the JDK's own rejection by that filter, or `e` itself otherwise.
+  `rejected` is `[reason what]`, or nil when the filter rejected nothing."
+  ^InvalidClassException [^InvalidClassException e rejected]
   ;; A rejection by the filter carries only the JDK's message. Any other `InvalidClassException`, such as a
   ;; `serialVersionUID` mismatch thrown after a class's own `readObject` swallowed a rejection, keeps its own message
   ;; even when the filter named a class earlier.
-  (if (and rejected-name (= "filter status: REJECTED" (ex-message e)))
-    (refusal rejected-name e)
+  (if-let [[reason what] (when (= "filter status: REJECTED" (ex-message e)) rejected)]
+    (refusal what reason e)
     e))
 
 (defn- refuse-missing-class
@@ -142,12 +146,12 @@
   ;; the same answer for the same bytes.
   (let [class-name (ex-message e)]
     (if (and class-name (not (allowed-name? allowed-prefixes class-name)))
-      (refusal class-name e)
+      (refusal class-name refusal-reason e)
       e)))
 
 (defn refusal?
-  "Whether `e` is the exception [[read-object]] throws for a class outside the allow-list, and not another
-  `InvalidClassException` such as a `serialVersionUID` mismatch or a JVM-wide filter's refusal."
+  "Whether `e` is the exception [[read-object]] throws for a class outside the allow-list or data over its limits,
+  and not another `InvalidClassException` such as a `serialVersionUID` mismatch or a JVM-wide filter's refusal."
   [e]
   (some? (refused-class-name e)))
 
@@ -157,12 +161,12 @@
   (ObjectInputFilter$Config/getSerialFilter))
 
 (defn- stream-filter
-  "The filter for one stream: an [[allow-list-filter]] of `allowed-prefixes` that calls `on-reject`, merged with the
-  JVM-wide filter when there is one, so the stream rejects what either rejects."
+  "The filter for one stream: an [[allow-list-filter]] of `allowed-prefixes` that calls `on-reject` with the reason
+  and what it rejects, merged with the JVM-wide filter when there is one, so the stream rejects what either rejects."
   ^ObjectInputFilter [allowed-prefixes on-reject]
   ;; Setting a stream's filter replaces the JVM-wide one the stream started with, which would drop an operator's limits
   ;; and rejected classes.
-  (let [ours (allow-list-filter allowed-prefixes on-reject)]
+  (let [ours (reporting-filter allowed-prefixes on-reject)]
     (if-let [jvm (jvm-serial-filter)]
       (ObjectInputFilter/merge ours jvm)
       ours)))
@@ -171,7 +175,8 @@
   "Read one object from `in` through an [[allow-list-filter]] of `allowed-prefixes`, closing the stream.
   A class outside the allow-list throws an `InvalidClassException` that [[refusal?]] recognizes, naming the class,
   rather than being constructed, whether or not this JVM has the class.
-  So does an array longer than [[max-array-length]] or nesting deeper than [[max-depth]], naming what was over.
+  So does an array longer than [[max-array-length]] or nesting deeper than [[max-depth]], naming what was over and
+  giving its own reason.
   A JVM-wide filter, when an operator set one, applies too; what only it rejects throws the JDK's own
   `InvalidClassException`, which [[refusal?]] does not recognize.
   Returns nil for a nil or empty stream."
@@ -182,7 +187,7 @@
     (let [rejected (volatile! nil)]
       (try
         (with-open [ois (doto (ObjectInputStream. in)
-                          (.setObjectInputFilter (stream-filter allowed-prefixes #(vreset! rejected %))))]
+                          (.setObjectInputFilter (stream-filter allowed-prefixes #(vreset! rejected [%1 %2]))))]
           (.readObject ois))
         (catch InvalidClassException e
           (throw (relabel-filter-rejection e @rejected)))

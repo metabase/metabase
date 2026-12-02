@@ -101,7 +101,7 @@
 (deftest ^:parallel refusal?-test
   (testing "only the reader's own refusal counts, not another InvalidClassException"
     (is (= {:refusal true, :jvm-wide-filter false, :serial-version false, :other-exception false}
-           {:refusal         (dal/refusal? (#'dal/refusal "java.awt.Point" (Exception.)))
+           {:refusal         (dal/refusal? (#'dal/refusal "java.awt.Point" @#'dal/refusal-reason (Exception.)))
             :jvm-wide-filter (dal/refusal? (java.io.InvalidClassException. "filter status: REJECTED"))
             :serial-version  (dal/refusal? (java.io.InvalidClassException. "x.Y" "local class incompatible"))
             :other-exception (dal/refusal? (Exception. "java.awt.Point; not in the deserialization allow-list"))}))))
@@ -114,8 +114,8 @@
       (is (= {:rejection  "java.awt.Point"
               :stale-name nil
               :no-name    nil}
-             {:rejection  (dal/refused-class-name (relabel rejected "java.awt.Point"))
-              :stale-name (dal/refused-class-name (relabel mismatch "java.awt.Point"))
+             {:rejection  (dal/refused-class-name (relabel rejected [@#'dal/refusal-reason "java.awt.Point"]))
+              :stale-name (dal/refused-class-name (relabel mismatch [@#'dal/refusal-reason "java.awt.Point"]))
               :no-name    (dal/refused-class-name (relabel rejected nil))})))))
 
 (defn- forge-int-array-length
@@ -167,7 +167,15 @@
                                              (forge-point-array-length 0x7FFFFFF0)
                                              (rename-class "java.awt.Point" "java.awt.Poinx")))
                :nested-at-limit (read-it (serialize-bytes (nested-vectors 90)))
-               :nested-too-deep (read-it (serialize-bytes (nested-vectors 150)))})))))
+               :nested-too-deep (read-it (serialize-bytes (nested-vectors 150)))}))))
+  (testing "an over-limit refusal gives its own reason, not a missing allow-list entry"
+    (is (= {:refusal? true, :message "int[] of 2147483632 elements; over the deserialization limits"}
+           (try
+             (-> (serialize-bytes {:a (int-array [0x5A5A5A5A 2 3])})
+                 (forge-int-array-length 0x7FFFFFF0)
+                 (dal/read-object-bytes dal/clojure-data-prefixes))
+             (catch java.io.InvalidClassException e
+               {:refusal? (dal/refusal? e), :message (ex-message e)}))))))
 
 (deftest ^:parallel read-object-applies-the-jvm-wide-filter-test
   (testing "an operator's JVM-wide filter still applies, and what only it rejects is not an allow-list refusal"

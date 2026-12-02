@@ -116,9 +116,9 @@
   (testing "the JDK's own filter refusal, which a JVM-wide filter throws, does not count as the allow-list's"
     (let [refusal? #'secure-delegate/allow-list-refusal-of-probe?]
       (is (= {:allow-list true, :jvm-wide-filter false, :other-class false}
-             {:allow-list      (refusal? (#'dal/refusal "java.net.URI" (Exception.)))
+             {:allow-list      (refusal? (#'dal/refusal "java.net.URI" @#'dal/refusal-reason (Exception.)))
               :jvm-wide-filter (refusal? (java.io.InvalidClassException. "filter status: REJECTED"))
-              :other-class     (refusal? (#'dal/refusal "java.awt.Point" (Exception.)))})))))
+              :other-class     (refusal? (#'dal/refusal "java.awt.Point" @#'dal/refusal-reason (Exception.)))})))))
 
 (deftest refuses-unlisted-classes?-logs-why-it-cannot-probe-test
   (testing "a class that cannot be built to probe is refused, with a log that says why"
