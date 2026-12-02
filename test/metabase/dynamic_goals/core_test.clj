@@ -155,7 +155,7 @@
             (is (= "completed" (:status goal)))
             (is (= cols (map :name (get-in goal [:data :cols]))))
             (is (= (repeat (count cols) #{:name})
-                   (map (comp set keys) (get-in goal [:data :cols]))))))))))
+                   (map #(set (keys %)) (get-in goal [:data :cols]))))))))))
 
 (deftest too-many-rows-test
   (testing "a source returning more than one row fails instead of being truncated"

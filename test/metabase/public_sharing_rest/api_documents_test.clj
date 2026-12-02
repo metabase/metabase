@@ -198,7 +198,7 @@
                   response))
           (doseq [[source-type id] [[:card goal-id] [:measure measure-id]]]
             (is (= [#{:name}]
-                   (map (comp set keys) (get-in response [source-type id :data :cols]))))))))))
+                   (map #(set (keys %)) (get-in response [source-type id :data :cols]))))))))))
 
 (deftest public-document-card-goal-values-validates-association-test
   (testing "GET /api/public/document/:uuid/card/:card-id/goal-values 404s for a card not in the document"

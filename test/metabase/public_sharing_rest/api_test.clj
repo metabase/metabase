@@ -1254,7 +1254,7 @@
 (defn- source-col-key-sets
   "The key set of each column of the `source-type` source with `id` in goal values `response`."
   [response source-type id]
-  (map (comp set keys) (get-in response [source-type id :data :cols])))
+  (map #(set (keys %)) (get-in response [source-type id :data :cols])))
 
 (defn- price-goal-settings
   "Scalar viz settings with a goal on the `PRICE` column of card `card-id` and on measure `measure-id`."

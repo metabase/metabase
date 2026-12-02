@@ -126,7 +126,7 @@
                       response))
               (doseq [[source-type id] [[:card goal-id] [:measure measure-id]]]
                 (is (= [#{:name}]
-                       (map (comp set keys) (get-in response [source-type id :data :cols]))))))))))))
+                       (map #(set (keys %)) (get-in response [source-type id :data :cols]))))))))))))
 
 (deftest static-embed-card-withholds-goals-for-signed-values-test
   (embed-test/with-embedding-enabled-and-new-secret-key!
