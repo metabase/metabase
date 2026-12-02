@@ -148,17 +148,16 @@
        frequencies))
 
 (defn- delivery-item
-  "A failing item when open advisories couldn't be delivered through `channel`, else nil."
+  "A failing item for the `undelivered-count` open advisories that couldn't be delivered through `channel`."
   [{:keys [channel]} undelivered-count]
-  (when undelivered-count
-    {:status  :fail
-     :message (case channel
-                "email" (trun "{0} open advisory couldn''t be delivered by email."
-                              "{0} open advisories couldn''t be delivered by email."
-                              undelivered-count)
-                "slack" (trun "{0} open advisory couldn''t be delivered by Slack."
-                              "{0} open advisories couldn''t be delivered by Slack."
-                              undelivered-count))}))
+  {:status  :fail
+   :message (case channel
+              "email" (trun "{0} open advisory couldn''t be delivered by email."
+                            "{0} open advisories couldn''t be delivered by email."
+                            undelivered-count)
+              "slack" (trun "{0} open advisory couldn''t be delivered by Slack."
+                            "{0} open advisories couldn''t be delivered by Slack."
+                            undelivered-count))})
 
 (mu/defn items :- [:sequential {:min 1} ::security-center.schema/health-check-item]
   "Per configured channel, the item of `stored`, the last [[refresh]] result (nil before the first one), and a failing
@@ -168,7 +167,7 @@
     (let [undelivered (undelivered-counts)]
       (vec (for [{:keys [channel] :as c} channels
                  item                    [(probe-item c stored)
-                                          (delivery-item c (get undelivered channel))]
+                                          (some->> (get undelivered channel) (delivery-item c))]
                  :when item]
              item)))
     [{:status :fail, :message (tru "No notification channel is set up for Security Center")}]))
