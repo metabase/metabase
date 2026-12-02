@@ -336,7 +336,7 @@
   Bearer tokens and MCP UI credentials authenticate only when `options` supplies their `:oauth-bearer` and
   `:mcp-ui-credentials` fns. On a path in `:bearer-only-paths`, or below one, only a bearer token authenticates.
 
-  An `X-Metabase-Preview-Token` header, when present, is preferred over the other credentials, which are then ignored.
+  Elsewhere, an `X-Metabase-Preview-Token` header is the only credential read, even when its token is refused.
 
   `:metabase/authed-session-key-hash` is set only when it was the session that authenticated the request, and carries
   the `key_hashed` value of the one that did."
@@ -350,8 +350,8 @@
          (handler request' respond raise))))))
 
 (defn refuse-invalid-preview-token
-  "Middleware that answers a request whose preview token is no live preview's with a 401, so it never reaches a route
-  as the admin."
+  "Middleware that answers a request whose preview token is no live preview's with a 401. Without it, the request would
+  go on signed out, and routes that need no sign-in would answer."
   [handler]
   (fn [{:keys [preview-token-refused?], :as request} respond raise]
     (if preview-token-refused?
