@@ -73,11 +73,22 @@
 
 ;;; ------------------------------------------------ add-insert-clause ------------------------------------------------
 
+(defn- parse-one-nonempty
+  "[[ast/parse-one]] of `sql` without its empty statements (see [[ast/nonempty-statements]]): the statement, or a
+  Block of them when there are several. Throws a ParseError when there is none. Port of `_parse_one_nonempty`."
+  [sql dialect]
+  (let [stmts (ast/nonempty-statements (ast/parse sql dialect))]
+    (case (count stmts)
+      0 (throw (ast/python-error "ParseError" (str "No expression was parsed from '" sql "'")))
+      1 (first stmts)
+      (ast/create "Block" {"expressions" stmts}))))
+
 (defn add-insert-clause
-  "`sql`, a query, as `INSERT INTO table-name <query>`. Any WITH clause of the query goes before INSERT INTO.
+  "`sql`, a query, as `INSERT INTO table-name <query>`. Any WITH clause of the query goes before INSERT INTO. Empty
+  statements around the query (`;WITH ...`, trailing semicolons) are skipped; a second statement is an error.
   Port of `add_insert_clause`."
   [dialect sql table-name]
-  (let [stmt (ast/parse-one sql dialect)]
+  (let [stmt (parse-one-nonempty sql dialect)]
     (when-not (instance? Expressions$Query stmt)
       (throw (ast/python-error "ValueError" "SQL must be a SELECT statement")))
     (ast/sql (ast/create "Insert" {"this" (ast/to-table table-name) "expression" stmt}) dialect)))

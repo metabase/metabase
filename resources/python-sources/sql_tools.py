@@ -425,11 +425,22 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
     return ast.sql(dialect=dialect)
 
 
+def _parse_one_nonempty(sql, dialect):
+    """`sqlglot.parse_one` of `sql` without its empty statements (see `_nonempty_statements`): the statement, or a
+    Block of them when there are several. Raises `ParseError` when there is none."""
+    stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
+    if not stmts:
+        raise ParseError(f"No expression was parsed from '{sql}'")
+    return exp.Block(expressions=stmts) if len(stmts) > 1 else stmts[0]
+
+
 def add_insert_clause(sql: str, table_name: str, dialect: str = None) -> str:
     """
     Make an INSERT INTO statement that inserts the result of a SELECT statement into a table.
 
     If the SELECT has a WITH clause, the WITH clause goes before INSERT INTO, as SQL Server requires.
+    Empty statements around the SELECT (`;WITH ...`, trailing semicolons) are skipped; a second statement
+    is an error.
 
     :param sql: The SELECT SQL query string
     :param table_name: The target table name (already formatted/quoted)
@@ -440,7 +451,7 @@ def add_insert_clause(sql: str, table_name: str, dialect: str = None) -> str:
         add_insert_clause("WITH c AS (SELECT 1 AS x) SELECT x FROM c", '"T"', "tsql")
         => 'WITH c AS (SELECT 1 AS x) INSERT INTO [T] SELECT x FROM c'
     """
-    ast = sqlglot.parse_one(sql, read=dialect)
+    ast = _parse_one_nonempty(sql, dialect)
 
     if not isinstance(ast, exp.Query):
         raise ValueError("SQL must be a SELECT statement")
