@@ -229,17 +229,19 @@
   {:arglists '([model channel-ids opts])}
   (fn [model _channel-ids _opts] model))
 
-(defn- delete-pulse-channels-of!
-  "Delete the PulseChannels of the Channels with `channel-ids`."
+(defn- delete-destinations-of!
+  "Delete the PulseChannels and the NotificationHandlers of the Channels with `channel-ids`."
   [channel-ids]
   (when (seq channel-ids)
-    (t2/resolve-model :model/PulseChannel)
-    (delete-for-channels! :model/PulseChannel channel-ids nil)))
+    (doseq [model [:model/PulseChannel :model/NotificationHandler]]
+      ;; loads the namespace that implements the method, which this one cannot require
+      (t2/resolve-model model)
+      (delete-for-channels! model channel-ids nil))))
 
 (defn- prepare-channel-updates
   "The `updates` of the Channels of `id->stored` that change a column, without the columns that already hold the value, so
-  that deactivating an inactive Channel does not rename it, after deleting the PulseChannels of the active Channels that
-  they deactivate."
+  that deactivating an inactive Channel does not rename it, after deleting the PulseChannels and NotificationHandlers of
+  the active Channels that they deactivate."
   [updates id->stored]
   (let [changed (into []
                       (keep (fn [{:keys [id] :as update}]
@@ -247,7 +249,7 @@
                                 (when-let [changes (not-empty (into {} (remove (fn [[k v]] (= v (get channel k)))) (dissoc update :id)))]
                                   (assoc changes :id id)))))
                       updates)]
-    (delete-pulse-channels-of! (into [] (comp (filter #(false? (:active %))) (map :id) (filter (comp :active id->stored))) changed))
+    (delete-destinations-of! (into [] (comp (filter #(false? (:active %))) (map :id) (filter (comp :active id->stored))) changed))
     changed))
 
 (defn- publish-channel-updates
@@ -259,7 +261,8 @@
 
 (mu/defn update-channels! :- :nil
   "Apply `updates`, each the id of a Channel and the columns to set, in one transaction, publishing their update
-  event, where deactivating an active Channel first deletes its PulseChannels and its before-update hook renames it."
+  event. Deactivating an active Channel first deletes its PulseChannels and NotificationHandlers, which archives each
+  Pulse and deactivates each Notification left with nothing to send to, and its before-update hook renames it."
   [updates :- [:sequential ::channel.schema/channel.update]]
   (mdb/update-batched! :model/Channel updates {:before-update prepare-channel-updates
                                                :after-update  publish-channel-updates

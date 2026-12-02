@@ -9,8 +9,11 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
+   [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
@@ -65,6 +68,48 @@
         (is (not (t2/exists? :model/PulseChannel :id pc-id))))
       (testing "will change the name"
         (is (= (format "DEACTIVATED_%d New name" id) (t2/select-one-fn :name :model/Channel :id id)))))))
+
+(deftest deactivate-channel-removes-it-from-notifications-test
+  (mt/with-temp-scheduler!
+    (task/init! ::task.notification/SendNotifications)
+    (notification.tu/with-notification-cleanup!
+      (mt/with-temp [:model/Channel {chn :id}   (assoc notification.tu/default-can-connect-channel :name (mt/random-name))
+                     :model/Channel {other :id} (assoc notification.tu/default-can-connect-channel :name (mt/random-name))
+                     :model/Channel {dead :id}  (assoc notification.tu/default-can-connect-channel :name (mt/random-name) :active false)]
+        (let [handler      (fn [channel-id] {:channel_type notification.tu/test-channel-type :channel_id channel-id})
+              email        {:channel_type :channel/email
+                            :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}
+              create!      (fn [handlers & {:keys [active] :or {active true}}]
+                             (:id (first (models.notification/create-notifications!
+                                          [{:payload_type  :notification/testing
+                                            :active        active
+                                            :handlers      handlers
+                                            :subscriptions [{:type          :notification-subscription/cron
+                                                             :cron_schedule "0 * * * * ? *"}]}]))))
+              only-channel (create! [(handler chn)])
+              with-email   (create! [(handler chn) email])
+              with-other   (create! [(handler chn) (handler other)])
+              with-dead    (create! [(handler chn) (handler dead)])
+              inactive     (create! [(handler chn)] :active false)
+              state        (fn [id] {:active   (t2/select-one-fn :active :model/Notification :id id)
+                                     :channels (set (t2/select-fn-vec :channel_id :model/NotificationHandler :notification_id id))})]
+          (testing "an update that keeps the channel active changes no notification"
+            (models.channel/update-channels! [{:id chn :name (mt/random-name)}])
+            (is (= {:active true :channels #{chn}} (state only-channel)))
+            (is (seq (notification.tu/notification-triggers only-channel))))
+          (models.channel/update-channels! [{:id chn :active false}])
+          (testing "the channel is removed from every notification"
+            (is (zero? (t2/count :model/NotificationHandler :channel_id chn))))
+          (testing "a notification left with nothing to deliver to is deactivated and loses its trigger"
+            (is (= {:active false :channels #{}} (state only-channel)))
+            (is (empty? (notification.tu/notification-triggers only-channel)))
+            (testing "also when its other channel is already inactive"
+              (is (= {:active false :channels #{dead}} (state with-dead)))))
+          (testing "a notification that keeps a destination stays active"
+            (is (= {:active true :channels #{nil}} (state with-email)))
+            (is (= {:active true :channels #{other}} (state with-other))))
+          (testing "an inactive notification stays inactive"
+            (is (= {:active false :channels #{}} (state inactive)))))))))
 
 (deftest deactivation-renames-through-plain-update-test
   (mt/with-model-cleanup [:model/Channel]
@@ -318,6 +363,25 @@
                            (events.tu/statement-count! (fn [] (models.channel/update-channels! (mapv (fn [row-id] (assoc {:active false} :id row-id)) (vec ids))))))]
           (statements [(first active)])
           (is (= (statements [(nth active 1) (first inactive)]) (statements (concat (take 3 (drop 2 active)) (take 3 (rest inactive))))))))
+      (testing "deactivating channels that notifications send to, half of which stop"
+        (notification.tu/with-notification-cleanup!
+          (let [handler     (fn [channel-id] {:channel_type notification.tu/test-channel-type :channel_id channel-id})
+                email       {:channel_type :channel/email
+                             :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}
+                deactivate! (fn [n]
+                              (let [ids (mapv :id (models.channel/create-channels!
+                                                   (vec (repeatedly n #(assoc notification.tu/default-can-connect-channel
+                                                                              :name (mt/random-name))))))]
+                                (swap! created into ids)
+                                (models.notification/create-notifications!
+                                 (vec (mapcat (fn [id]
+                                                [{:payload_type :notification/testing :handlers [(handler id)]}
+                                                 {:payload_type :notification/testing :handlers [(handler id) email]}])
+                                              ids)))
+                                (events.tu/statement-count!
+                                 #(models.channel/update-channels! (mapv (fn [id] {:id id :active false}) ids)))))]
+            (deactivate! 1)
+            (is (= (deactivate! 2) (deactivate! 6))))))
       (testing "deleting channels"
         (let [delete! (fn [n]
                         (let [ids (mapv :id (models.channel/create-channels!

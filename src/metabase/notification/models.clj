@@ -870,6 +870,34 @@
   [event-name]
   (notification.db/active-system-event-notifications (u/qualified-name event-name)))
 
+(defn- notification-ids-without-delivery
+  "The ids among `notification-ids` of the Notifications that have no NotificationHandler that can deliver once the
+  Channels in the set `removed-channel-ids` are gone: none without a Channel, as email and Slack are, and none that
+  sends to another active Channel."
+  [notification-ids removed-channel-ids]
+  (let [handlers          (notification.db/handlers-for-notifications notification-ids)
+        other-channel-ids (into [] (comp (keep :channel_id) (remove removed-channel-ids) (distinct)) handlers)
+        id->active        (if (seq other-channel-ids) (notification.db/active-channels-by-id other-channel-ids) {})
+        delivering        (into #{}
+                                (comp (filter #(or (nil? (:channel_id %)) (contains? id->active (:channel_id %))))
+                                      (map :notification_id))
+                                handlers)]
+    (into [] (remove delivering) notification-ids)))
+
+(defn- channel-removal
+  "What deactivating the Channels with `channel-ids` does to Notifications: `:handlers`, the NotificationHandlers that
+  send to them; `:notification-ids`, the active Notifications of those handlers; `:stopping-ids`, the ones among them
+  left with no NotificationHandler that can deliver."
+  [channel-ids]
+  (let [handlers         (notification.db/handlers-for-channels channel-ids)
+        notification-ids (when (seq handlers)
+                           (into [] (comp (filter :active) (map :id))
+                                 (notification.db/notifications-by-id (into [] (comp (map :notification_id) (distinct)) handlers))))]
+    {:handlers         handlers
+     :notification-ids notification-ids
+     :stopping-ids     (when (seq notification-ids)
+                         (notification-ids-without-delivery notification-ids (set channel-ids)))}))
+
 ;;; ---------------------------------------------- Writes ----------------------------------------------
 
 (defn- throw-template-mismatch!
@@ -1285,6 +1313,17 @@
   (when (seq user-ids)
     (delete-notification-recipients! (mapv :id (notification.db/recipients-for-users user-ids))))
   nil)
+
+(defmethod models.channel/delete-for-channels! :model/NotificationHandler
+  [_model channel-ids _opts]
+  ;; which Notifications stop is read before the delete, while their handlers still exist
+  (let [{:keys [handlers stopping-ids]} (channel-removal channel-ids)]
+    (when (seq handlers)
+      (notification.db/delete-handlers! (mapv :id handlers)))
+    ;; a Notification left with nothing to deliver to is deactivated, which removes its trigger, so it no longer runs
+    ;; its query
+    (when (seq stopping-ids)
+      (update-notifications! (mapv #(hash-map :id % :active false) stopping-ids)))))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification by deleting its NotificationRecipients, as [[delete-notification-recipients!]]
