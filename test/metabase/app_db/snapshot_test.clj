@@ -18,15 +18,18 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [clojure.walk :as walk]
+   [java-time.api :as t]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.snapshot-test-util :as snapshot]
    [metabase.app-db.test-util :as mdb.test-util]
+   [metabase.audit-app.task.partitions :as partitions]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.test :as mt]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -446,3 +449,28 @@
                  (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
           (is (= (set (snapshot/changesets conn))
                  (set/union recorded (recorded-changesets conn)))))))))
+
+(deftest snapshot-loaded-db-accepts-query-executions-test
+  (testing "a Postgres test app DB loaded from the snapshot accepts query executions from now until 2099"
+    (mt/test-driver :postgres
+      ;; with an encryption key set, or with no snapshot to fetch, test setup loads none, so there is nothing to check
+      (when (snapshot/matches-environment?)
+        (impl/with-temp-empty-app-db [conn :postgres]
+          (when (snapshot/loadable? conn :postgres)
+            (#'initialize.db/load-snapshot-if-empty!)
+            (doseq [started-at [(t/offset-date-time)
+                                (t/plus (t/offset-date-time) (t/years 50))]]
+              (testing (str "started at " started-at)
+                (is (=? [{:id pos-int?}]
+                        (jdbc/insert! {:connection conn} :query_execution
+                                      {:hash         (.getBytes "hash")
+                                       :started_at   started-at
+                                       :running_time 1
+                                       :result_rows  0
+                                       :native       false
+                                       :context      "ad-hoc"})))))
+            (testing "the partitioning job leaves the partitions as they are"
+              (let [before (set (partitions/current-partitions conn))]
+                (doseq [now [(t/local-date) (t/plus (t/local-date) (t/years 5))]]
+                  (partitions/manage-partitions conn now nil))
+                (is (= before (set (partitions/current-partitions conn))))))))))))
