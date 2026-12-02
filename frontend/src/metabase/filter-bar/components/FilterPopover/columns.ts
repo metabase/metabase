@@ -1,5 +1,5 @@
 import type { DraftPick } from "../../editor";
-import type { BoolOpToken } from "../../model";
+import { BOOL_OP_TEXT, type BoolOpToken } from "../../model";
 import type { ColumnGroup, ColumnItem } from "../../types";
 import { findExact, isMatch } from "../SuggestionList/search";
 import type {
@@ -23,7 +23,7 @@ const toItemRow = <F>(
 const toColumnGroup = <F>(
   group: ColumnGroup<F>,
   query: string,
-): SuggestionGroup<DraftPick<F>>[] => {
+): SuggestionGroup<DraftPick<F>> | null => {
   const key = `group:${group.label}`;
   const rows = group.sections.flatMap(
     (section, sectionIndex): SuggestionRow<DraftPick<F>>[] => {
@@ -40,7 +40,7 @@ const toColumnGroup = <F>(
     },
   );
   const header = { label: group.label, icon: group.icon };
-  return rows.length > 0 ? [{ key, header, rows }] : [];
+  return rows.length > 0 ? { key, header, rows } : null;
 };
 
 const toBoolOpGroup = <F>(
@@ -57,21 +57,33 @@ const toBoolOpGroup = <F>(
   ],
 });
 
-export const getColumnSuggestions = <F>(
-  groups: readonly ColumnGroup<F>[],
-  query: string,
-  boolOp: BoolOpToken["type"] | null,
-): SuggestionGroup<DraftPick<F>>[] => [
-  ...(boolOp ? [toBoolOpGroup<F>(boolOp)] : []),
-  ...groups.flatMap((group) => toColumnGroup(group, query)),
-];
+const BOOL_OPS: BoolOpToken["type"][] = ["and", "or"];
 
-export const findExactColumn = <F>(
-  groups: readonly ColumnGroup<F>[],
-  query: string,
-) =>
+const getTypedBoolOp = (query: string) => {
+  const text = query.trim().toLowerCase();
+  return BOOL_OPS.find((boolOp) => BOOL_OP_TEXT[boolOp] === text) ?? null;
+};
+
+const findExactColumn = <F>(groups: readonly ColumnGroup<F>[], query: string) =>
   findExact(
     groups.flatMap((group) => group.sections.flatMap(({ items }) => items)),
     (item) => getItemDisplay(item).label,
     query,
   );
+
+export const getColumnSuggestions = <F>(
+  groups: readonly ColumnGroup<F>[],
+  query: string,
+) => {
+  const boolOp = getTypedBoolOp(query);
+  return {
+    step: "column" as const,
+    groups: [
+      ...(boolOp ? [toBoolOpGroup<F>(boolOp)] : []),
+      ...groups
+        .map((group) => toColumnGroup(group, query))
+        .filter((group) => group !== null),
+    ],
+    exact: boolOp ? null : findExactColumn(groups, query),
+  };
+};
