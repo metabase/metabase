@@ -31,6 +31,7 @@ import type { ColumnSpec, Kind } from "../explorer_v3/catalog";
 import type { Dimension } from "../explorer_v3/dimensions";
 
 import S from "./DimensionsPanel.module.css";
+import { grainWarning } from "./grain";
 import {
   type Component,
   type Match,
@@ -92,8 +93,14 @@ export function DimensionsPanel({
   matching,
   onChange,
   tableOfSource,
+  previewRequest,
   compact = false,
 }: {
+  previewRequest?: {
+    matching: Matching;
+    componentId: string;
+    dimensionId: string;
+  } | null;
   compact?: boolean;
   components: Component[];
   matching: Matching;
@@ -204,6 +211,29 @@ export function DimensionsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run as the Explorer loads
   }, [defaultKey, isLoaded, activeDimensionBreakout?.id, formulaEntities]);
 
+  const lastPreview = useRef<typeof previewRequest>(null);
+  useEffect(() => {
+    if (
+      !isLoaded ||
+      !previewRequest ||
+      previewRequest === lastPreview.current ||
+      previewRequest.matching !== matching
+    ) {
+      return;
+    }
+    const match = matchOf(
+      metricDimensions,
+      previewRequest.componentId,
+      previewRequest.dimensionId,
+    );
+    const info = match && breakoutInfoFor(match);
+    if (info) {
+      lastPreview.current = previewRequest;
+      applied.current = defaultKey;
+      selectDimensionBreakout(info, { updateExisting: true });
+    }
+  });
+
   // The breakout is picked here, not in the Explorer's sidebar.
   useEffect(() => {
     if (isSidebarOpen) {
@@ -255,6 +285,16 @@ export function DimensionsPanel({
                 <Text truncate className={RowS.rowName} title={label}>
                   {label}
                 </Text>
+                {grainWarning(match) && (
+                  <Tooltip label={grainWarning(match)} multiline maw={280}>
+                    <Icon
+                      name="warning"
+                      size={14}
+                      c="feedback-warning"
+                      flex="none"
+                    />
+                  </Tooltip>
+                )}
                 {active && (
                   <Badge
                     variant="light"

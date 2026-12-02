@@ -6,6 +6,7 @@ import { Box, Group, Icon, Stack, Text, Title, Tooltip } from "metabase/ui";
 import type { Dimension } from "../explorer_v3/dimensions";
 
 import S from "./MappingCanvas.module.css";
+import { grainOf, grainPairs, grainWarning, levelOf } from "./grain";
 import {
   type Component,
   type Matching,
@@ -27,12 +28,13 @@ export function MappingCanvas({
 }: {
   components: Component[];
   matching: Matching;
-  onChange: (matching: Matching) => void;
+  onChange: (matching: Matching, endpoint: Endpoint) => void;
 }) {
   const [selected, setSelected] = useState<Endpoint | null>(null);
   const [dropTarget, setDropTarget] = useState<Endpoint | null>(null);
   const [hoveredMatch, setHoveredMatch] = useState<string | null>(null);
   const { matches } = matchDimensions(components, matching);
+  const mixedGrains = grainPairs(components);
   const { ref: viewportRef, width: viewportWidth } = useElementSize();
   const columnCount = Math.max(1, components.length);
   const gap = Math.min(
@@ -114,12 +116,29 @@ export function MappingCanvas({
           dimensionId: endpoint.dimension.id,
         },
       ),
+      endpoint,
     );
     setSelected(null);
   };
 
   return (
     <Stack px="xl" pb="xl" h="100%">
+      {mixedGrains.map(({ finer, coarser, finerGrain, coarserGrain }) => (
+        <Group
+          key={`${finer.id}:${coarser.id}`}
+          className={S.grainNote}
+          gap="sm"
+          wrap="nowrap"
+          align="flex-start"
+          role="note"
+        >
+          <Icon name="info" c="text-secondary" mt={2} flex="none" />
+          <Text size="sm">
+            <strong>Mixed grain.</strong>{" "}
+            {`One ${coarserGrain} has many ${finerGrain}s. ${finer.name} is totalled per ${finerGrain} and ${coarser.name} per ${coarserGrain}, each by itself before they're combined, so no ${coarserGrain} is counted twice. ${finer.name} can use every ${coarserGrain} dimension; a ${finerGrain}'s own dimensions don't describe ${coarser.name}.`}
+          </Text>
+        </Group>
+      ))}
       <Box ref={viewportRef} className={S.viewport} flex={1}>
         <div className={S.canvas} style={{ width, gap, minHeight: height }}>
           <svg
@@ -158,11 +177,16 @@ export function MappingCanvas({
                 const x2 = end.columnIndex * (columnWidth + gap);
                 const highlighted =
                   hoveredMatch === match.id || selectedMatch?.id === match.id;
+                const lineClass = highlighted ? S.highlightedLine : S.line;
                 return (
                   <path
                     key={`${match.id}:${index}`}
                     d={`M ${x1} ${start.y} C ${x1 + gap / 2} ${start.y}, ${x2 - gap / 2} ${end.y}, ${x2} ${end.y}`}
-                    className={highlighted ? S.highlightedLine : S.line}
+                    className={
+                      grainWarning(match)
+                        ? `${lineClass} ${S.warningLine}`
+                        : lineClass
+                    }
                   />
                 );
               });
@@ -179,10 +203,14 @@ export function MappingCanvas({
                   <Icon name="metric" c="text-brand" />
                   <Title order={4}>{component.name}</Title>
                 </Group>
-                <Text
-                  size="sm"
-                  c="text-secondary"
-                >{`${component.dimensions.length} dimensions`}</Text>
+                <Text size="sm" c="text-secondary">
+                  {[
+                    `${component.dimensions.length} dimensions`,
+                    grainOf(component) && `one row per ${grainOf(component)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
               </div>
               <div
                 className={S.rows}
@@ -194,14 +222,16 @@ export function MappingCanvas({
                   const isDropTarget = canConnect(endpoint);
                   const reason = unavailableReason(endpoint);
                   const isUnavailable = reason !== undefined;
+                  const warning = match && grainWarning(match);
+                  const level = levelOf(dimension);
                   const isSelected =
                     selected?.componentId === component.id &&
                     selected.dimension.id === dimension.id;
                   return (
                     <Tooltip
                       key={dimension.id}
-                      label={reason}
-                      disabled={!isUnavailable}
+                      label={reason ?? warning}
+                      disabled={!isUnavailable && !warning}
                       multiline
                       maw={280}
                       openDelay={250}
@@ -289,6 +319,17 @@ export function MappingCanvas({
                           size={14}
                         />
                         <span>{dimension.label}</span>
+                        {mixedGrains.length > 0 && level && (
+                          <span className={S.level}>{`per ${level}`}</span>
+                        )}
+                        {warning && (
+                          <Icon
+                            name="warning"
+                            size={14}
+                            c="feedback-warning"
+                            flex="none"
+                          />
+                        )}
                         <span className={S.port} />
                       </button>
                     </Tooltip>

@@ -1,20 +1,39 @@
 import {
   COLUMNS,
   type ColumnSpec,
-  MEASURE_COLUMNS,
   MEASURE_TABLES,
+  MEASURE_COLUMNS as SHARED_MEASURE_COLUMNS,
 } from "../explorer_v3/catalog";
 import type { Dimension } from "../explorer_v3/dimensions";
 import type { MetricExample } from "../explorer_v3/examples";
 
 const EVENTS = "Analytic Events";
 const ACTIVE_USERS = "Active users";
+const TOTAL_PAYMENTS = "Total payments";
+const TOTAL_SEATS = "Total seats";
+
+// The old names read as counts next to Orders and Reviews; earlier iterations keep them.
+const NEW_NAMES: Record<string, string> = {
+  Payments: TOTAL_PAYMENTS,
+  Seats: TOTAL_SEATS,
+};
+
+const renamed = (byName: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(byName).map(([name, value]) => [
+      NEW_NAMES[name] ?? name,
+      value,
+    ]),
+  );
 
 /** The table under each measure the examples use, event log included. */
 export const TABLES: Record<string, string> = {
-  ...MEASURE_TABLES,
+  ...renamed(MEASURE_TABLES),
   [ACTIVE_USERS]: EVENTS,
 };
+
+/** The column each measure adds up. */
+export const MEASURE_COLUMNS = renamed(SHARED_MEASURE_COLUMNS);
 
 export type MeasureSpec = {
   operator: "sum" | "count" | "distinct";
@@ -31,8 +50,26 @@ export const measureSpec = (name: string): MeasureSpec => {
   return field ? { operator: "sum", field } : { operator: "count" };
 };
 
-/** Iteration 2's catalog plus the event log, a source unrelated to payments. */
-export const ALL_COLUMNS: ColumnSpec[] = [
+/** What one row of a table stands for. */
+export const GRAINS: Record<string, string> = {
+  Orders: "order",
+  People: "customer",
+  Products: "product",
+  Accounts: "account",
+  Invoices: "invoice",
+  Reviews: "review",
+  [EVENTS]: "event",
+};
+
+/**
+ * A table whose rows each belong to one row of another: many invoices per
+ * account. Only this pair, to leave the other examples as they were reviewed.
+ */
+export const PARENTS: Record<string, { table: string; via: string }> = {
+  Invoices: { table: "Accounts", via: "Account" },
+};
+
+const OWN_COLUMNS: ColumnSpec[] = [
   ...COLUMNS,
   {
     label: "Timestamp",
@@ -74,6 +111,31 @@ export const ALL_COLUMNS: ColumnSpec[] = [
     field: "Accounts.Country",
   },
 ];
+
+/** A parent's columns describe its children too, read through the foreign key. */
+const INHERITED_COLUMNS = Object.entries(PARENTS).flatMap(
+  ([table, parent]): ColumnSpec[] => {
+    const own = OWN_COLUMNS.filter((column) => column.table === table);
+    return OWN_COLUMNS.filter(
+      (column) =>
+        column.table === parent.table &&
+        !column.via &&
+        // A parent's date would chart its children by cohort: left to the author.
+        column.kind !== "date" &&
+        !own.some((other) => other.field === column.field),
+    ).map((column) => ({
+      ...column,
+      table,
+      via: parent.via,
+      label: own.some((other) => other.label === column.label)
+        ? `${parent.via} ${column.label.toLowerCase()}`
+        : column.label,
+    }));
+  },
+);
+
+/** Iteration 2's catalog plus the event log, a source unrelated to payments. */
+export const ALL_COLUMNS: ColumnSpec[] = [...OWN_COLUMNS, ...INHERITED_COLUMNS];
 
 /** The dimensions a measure exposes. */
 export const dimensionsOf = (table: string): Dimension[] =>
@@ -132,16 +194,23 @@ export const EXAMPLES: MetricExample[] = [
   },
   {
     id: "payments-per-new-account",
-    name: "Payments per new account",
+    name: "Total payments per new account",
     hint: "Two related sources whose dimensions differ: Plan and Country match by themselves, the dates are yours to match.",
-    formula: ["Payments", "÷", "New accounts"],
+    formula: [TOTAL_PAYMENTS, "÷", "New accounts"],
+    where: [],
+  },
+  {
+    id: "payments-per-seat",
+    name: "Total payments per seat",
+    hint: "Mixed grain: an account has many invoices. Total seats is per account, Total payments per invoice, so the account's dimensions fit both and the invoice's own don't.",
+    formula: [TOTAL_PAYMENTS, "÷", TOTAL_SEATS],
     where: [],
   },
   {
     id: DEFAULT_EXAMPLE_ID,
     name: "Revenue per active user",
     hint: "Two unrelated sources, payments and an event log: their dimensions have to be matched.",
-    formula: ["Payments", "÷", ACTIVE_USERS],
+    formula: [TOTAL_PAYMENTS, "÷", ACTIVE_USERS],
     where: [],
   },
 ];

@@ -65,6 +65,27 @@
 
 .dimension > span:first-of-type {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.level {
+  flex: none;
+  font-size: 12px;
+  color: var(--mb-color-text-secondary);
+}
+
+.grainNote {
+  padding: 12px 16px;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: 8px;
+}
+
+.warningLine {
+  stroke: var(--mb-color-feedback-warning);
+  stroke-dasharray: 6 4;
 }
 
 .dimension[data-compatible="true"] {

@@ -54,6 +54,7 @@ import {
   Tooltip,
 } from "metabase/ui";
 import type * as LibMetric from "metabase-lib/metric";
+import { datasetContainsNoResults } from "metabase-lib/v1/queries/utils/dataset";
 import type { Card as CardType, MathOperator } from "metabase-types/api";
 
 import { MetricTabContent, isRealTab } from "../MetricTabContent";
@@ -63,7 +64,6 @@ import {
 } from "../explorer_v2/MetricExplorerPrototype";
 import S from "../explorer_v3/Explorer.module.css";
 import { type BarItem, matchesItem } from "../explorer_v3/TokenBar";
-import { MEASURE_COLUMNS } from "../explorer_v3/catalog";
 import {
   EMPTY_MAPPING,
   type MetricDimensions,
@@ -104,6 +104,7 @@ import PreviewS from "./Preview.module.css";
 import {
   DEFAULT_EXAMPLE_ID,
   EXAMPLES,
+  MEASURE_COLUMNS,
   SAVED_METRICS,
   TABLES,
   dimensionsOf,
@@ -665,6 +666,11 @@ function EmbeddedExplorer({
   filterProblem: FormulaProblem | null;
   onChange: (draft: MetricDraft) => void;
 }) {
+  const [previewRequest, setPreviewRequest] = useState<{
+    matching: Matching;
+    componentId: string;
+    dimensionId: string;
+  } | null>(null);
   const viewerState = useViewerState();
   const previewSeries = useMemo(
     () =>
@@ -809,6 +815,12 @@ function EmbeddedExplorer({
     );
   }
 
+  const hasNoResults =
+    !viewerState.queriesAreLoading &&
+    !viewerState.queriesError &&
+    previewSeries.length > 0 &&
+    previewSeries.every(({ data }) => datasetContainsNoResults(data));
+
   return (
     <MetricsViewerProvider value={{ ...viewerState, series: previewSeries }}>
       <Stack px="xl" h="100%" gap={0} className={PageS.root}>
@@ -835,12 +847,21 @@ function EmbeddedExplorer({
             extraProblem={filterProblem}
           />
         </Box>
-        <Flex flex="1 1 auto" mih={0} mx="-xl" mt="md" align="flex-start">
+        <Flex flex="1 1 auto" mih={0} mx="-xl" mt="md" align="stretch">
           <Box flex="1 1 0" miw={0} h="100%">
             <MappingCanvas
               components={pillsOf(draft, resolver)}
               matching={matching}
-              onChange={onChangeMatching}
+              onChange={(next, endpoint) => {
+                if (next !== matching) {
+                  setPreviewRequest({
+                    matching: next,
+                    componentId: endpoint.componentId,
+                    dimensionId: endpoint.dimension.id,
+                  });
+                  onChangeMatching(next);
+                }
+              }}
             />
           </Box>
           <Stack
@@ -854,14 +875,24 @@ function EmbeddedExplorer({
             pb="lg"
             style={{ borderLeft: "1px solid var(--mb-color-border-neutral)" }}
           >
-            <Stack
-              className={PreviewS.frame}
-              data-display={viewerState.activeDimensionBreakout?.display}
-              gap={0}
-            >
-              <ExplorerBody />
-            </Stack>
+            {hasNoResults ? (
+              <Stack role="status" ta="center" gap="xs" py="lg">
+                <Text fw="bold">No results</Text>
+                <Text size="sm" c="text-secondary">
+                  Try changing or removing a filter.
+                </Text>
+              </Stack>
+            ) : (
+              <Stack
+                className={PreviewS.frame}
+                data-display={viewerState.activeDimensionBreakout?.display}
+                gap={0}
+              >
+                <ExplorerBody />
+              </Stack>
+            )}
             <DimensionsPanel
+              previewRequest={previewRequest}
               compact
               components={pillsOf(draft, resolver)}
               matching={matching}

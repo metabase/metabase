@@ -1,0 +1,72 @@
+import type { Dimension } from "../explorer_v3/dimensions";
+
+import { GRAINS, PARENTS } from "./catalog";
+import type { Component, Match } from "./matching";
+
+/** Two terms of which one's rows each belong to a row of the other's. */
+export type GrainPair = {
+  finer: Component;
+  coarser: Component;
+  /** What a row is: "invoice". */
+  finerGrain: string;
+  coarserGrain: string;
+};
+
+/** The one table a term reads, if it reads just one. */
+const tableOf = ({ dimensions }: Component) => {
+  const tables = new Set(
+    dimensions.flatMap(({ columns }) => columns.map((column) => column.table)),
+  );
+  const [table] = tables;
+  return tables.size === 1 ? table : undefined;
+};
+
+/** The table a dimension's column lives in, wherever it's read from. */
+const homeOf = ({ columns }: Dimension) => columns[0]?.field.split(".")[0];
+
+/** What one row of the term stands for: "invoice". */
+export const grainOf = (component: Component) => {
+  const table = tableOf(component);
+  return table ? GRAINS[table] : undefined;
+};
+
+/** What the dimension describes: an invoice's own column, or its account's. */
+export const levelOf = (dimension: Dimension) => {
+  const home = homeOf(dimension);
+  return home ? GRAINS[home] : undefined;
+};
+
+const isParent = (child: string | undefined, parent: string | undefined) =>
+  child != null && parent != null && PARENTS[child]?.table === parent;
+
+export const grainPairs = (components: Component[]): GrainPair[] =>
+  components.flatMap((finer) =>
+    components.flatMap((coarser): GrainPair[] => {
+      const finerGrain = grainOf(finer);
+      const coarserGrain = grainOf(coarser);
+      return isParent(tableOf(finer), tableOf(coarser)) &&
+        finerGrain &&
+        coarserGrain
+        ? [{ finer, coarser, finerGrain, coarserGrain }]
+        : [];
+    }),
+  );
+
+/** Why a match may mislead: its dimensions describe rows of different grains. */
+export function grainWarning(match: Match): string | undefined {
+  const members = Object.values(match.members);
+  for (const finer of members) {
+    for (const coarser of members) {
+      const finerLevel = levelOf(finer);
+      const coarserLevel = levelOf(coarser);
+      if (
+        isParent(homeOf(finer), homeOf(coarser)) &&
+        finerLevel &&
+        coarserLevel
+      ) {
+        return `${finer.label} is per ${finerLevel}, ${coarser.label} is per ${coarserLevel}. One ${coarserLevel} has many ${finerLevel}s, so the two sides may not line up.`;
+      }
+    }
+  }
+  return undefined;
+}
