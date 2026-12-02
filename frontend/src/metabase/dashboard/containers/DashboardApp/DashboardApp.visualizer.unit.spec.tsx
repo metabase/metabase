@@ -3319,12 +3319,9 @@ describe("DashboardApp > visualizer", () => {
         "Created At: Year": true,
         "Product → Category": true,
       });
-      // a series for each category, and one for the subtotal rows
+      // A series for each category, without subtotal rows.
       await waitFor(() =>
-        expect(getLegendItemNames(modal)).toEqual([
-          ...PIVOT_CATEGORIES,
-          "(empty)",
-        ]),
+        expect(getLegendItemNames(modal)).toEqual(PIVOT_CATEGORIES),
       );
       expect(getWellItems("vertical-well")).toEqual(["Count"]);
       expect(getWellItems("horizontal-well")).toEqual([
@@ -3339,7 +3336,7 @@ describe("DashboardApp > visualizer", () => {
         "Created At: Year": true,
         "Product → Category": true,
       });
-      expect(getLegendItemNames(modal)).toHaveLength(5);
+      expect(getLegendItemNames(modal)).toHaveLength(PIVOT_CATEGORIES.length);
       expect(getWellItems("vertical-well")).toEqual([
         "Count",
         "Average of Quantity",
