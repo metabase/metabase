@@ -69,7 +69,9 @@
     (http-fake/with-fake-routes {endpoint (constantly
                                            (mock-200-response {:ok    false
                                                                :error "invalid_auth"}))}
-      (mt/with-temporary-setting-values [slack-app-token "test-token"]
+      ;; already marked invalid, so no email to the admins is queued: sent later, it lands in another test's inbox
+      (mt/with-temporary-setting-values [slack-app-token    "test-token"
+                                         slack-token-valid? false]
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
              #"Slack API error: invalid_auth"
