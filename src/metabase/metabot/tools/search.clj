@@ -285,8 +285,8 @@
 
   The RRF score is calculated as: 1 / (k + r) where k defaults to 60 (typical RRF constant)"
   ([result-lists]
-   (reciprocal-rank-fusion result-lists 60))
-  ([result-lists k]
+   (reciprocal-rank-fusion result-lists 60 +))
+  ([result-lists k combine]
    ;; Remove empty result lists, as they're common, and can save a lot of work.
    (let [result-lists (keep seq result-lists)]
      (if (<= (count result-lists) 1)
@@ -298,7 +298,7 @@
                                (let [id        (search-result-id search-result)
                                      rrf-score (/ 1.0 (+ k (inc rank)))]
                                  (if (contains? acc id)
-                                   (update-in acc [id :rrf] + rrf-score)
+                                   (update-in acc [id :rrf] combine rrf-score)
                                    (assoc acc id {:search-result search-result
                                                   :rrf           rrf-score}))))
                              acc-map
@@ -470,7 +470,9 @@
                             (log/error error "[METABOT-SEARCH] A search query failed; returning the other queries' results")))
         fused-ranked    (reciprocal-rank-fusion
                          (for [engine-outcome engine-outcomes]
-                           (reciprocal-rank-fusion (keep :ranked engine-outcome))))
+                           ;; Within one engine, an entity keeps its best rank across the queries, so a long
+                           ;; document that matches every query doesn't outrank the entity one query found first.
+                           (reciprocal-rank-fusion (keep :ranked engine-outcome) 60 max)))
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit) and reports `:total` as the size of the full fused set — so the
         ;; total is knowable even under multi-query fusion, and only the returned page is hydrated.
