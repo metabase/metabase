@@ -8,8 +8,11 @@ import {
   createMockActionParameter,
   createMockCardDependencyNode,
   createMockCardDependencyNodeData,
+  createMockDatabase,
   createMockLastEditInfo,
   createMockSandboxDependencyNode,
+  createMockSandboxDependencyNodeData,
+  createMockTable,
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
   createMockTransformDependencyNode,
@@ -125,6 +128,23 @@ describe("PanelBody", () => {
       node: createMockSandboxDependencyNode(),
     });
     expect(screen.queryByText("Owner")).not.toBeInTheDocument();
+  });
+
+  it("should link only database for restricted table without schema", () => {
+    setup({
+      node: createMockSandboxDependencyNode({
+        data: createMockSandboxDependencyNodeData({
+          table: createMockTable({
+            schema: "",
+            db: createMockDatabase({ name: "Sample Database" }),
+          }),
+        }),
+      }),
+    });
+    expect(
+      screen.getByRole("link", { name: "Sample Database" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("/")).not.toBeInTheDocument();
   });
 
   it("should display creator info", () => {
