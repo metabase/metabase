@@ -10,6 +10,7 @@
   (:require
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.lib.core :as lib]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.query-execution :as query-execution]
    [metabase.metabot.scope :as scope]
@@ -181,6 +182,17 @@
                          (if (= 1 unlisted) "filter, which is" "filters, which are")
                          " not listed here.")]))))))
 
+(defn- variable-defaults-note
+  "The line saying that a variable of `card`'s SQL uses its default value when no filter value reaches it, or nil
+   when none of its variables has one."
+  [card]
+  ;; The query processor applies a variable's default when no filter targets it, or when the filter sent no value.
+  ;; A cleared filter sends a value, which applies no value instead, unless the variable is required.
+  (when (some #(some? (:default %)) (some-> (:dataset_query card) not-empty lib/template-tags))
+    (str "This card is a SQL question, and some of its variables have default values. A variable uses its default"
+         " when no dashboard filter is connected to it, or when the connected filter's value is unknown, so these rows"
+         " can be filtered by that default.")))
+
 (defn- combined-note
   "The line saying that only `card` ran, when `dashcard` shows more than one question on the user's screen, or nil.
    The line names the card by its `card-type`, such as question, and its ID."
@@ -225,6 +237,7 @@
            [["dashcard_id" dashcard_id] [(str card-type "_id") (:id card)]]
            page
            {:notes [(filters-note dashboard dashcard card values)
+                    (variable-defaults-note card)
                     (combined-note dashcard card card-type)
                     (pivot-note card)
                     (format "Link to the %s as `metabase://%s/%d`." card-type card-type (:id card))]})]

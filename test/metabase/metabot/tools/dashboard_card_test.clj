@@ -67,6 +67,18 @@
         :text-dashcard-id text-dashcard-id
         :card-id          card-id})))
 
+(defn- native-venues-count
+  "A SQL count of venues with a Price variable that filters venue price, with 4 as its default."
+  []
+  (let [query (lib/native-query (mt/metadata-provider) "SELECT count(*) FROM venues WHERE {{price}}")]
+    (lib/with-template-tags query
+      (mapv #(assoc %
+                    :type        :dimension
+                    :field-id    (mt/id :venues :price)
+                    :widget-type :category
+                    :default     [4])
+            (lib/template-tags query)))))
+
 (defn- count-shown
   "The count in the one-cell table of a run's `output`."
   [output]
@@ -84,6 +96,7 @@
            (is (= 22 (count-shown output)))
            (is (str/includes? output "<filter name=\"Price\" current_value=\"[1]\"/>"))
            (is (str/includes? output (str "`metabase://question/" card-id "`")))
+           (is (not (str/includes? output "default values")))
            (is (= {:dashcard-id dashcard-id
                    :card-id     card-id
                    :returned    1
@@ -111,7 +124,28 @@
            (is (= 100 (count-shown output)))
            (is (str/includes? output "<filter name=\"Price\" value_unknown=\"true\"/>"))))
        (testing "a value for a filter the dashboard doesn't have is dropped rather than failing the run"
-         (is (= 22 (count-shown (:output (run [{:id "price", :value [1]} {:id "gone", :value "x"}]))))))))))
+         (is (= 22 (count-shown (:output (run [{:id "price", :value [1]} {:id "gone", :value "x"}])))))))))
+  (testing "a SQL question uses its variable's default when the filter's value is unknown, and the result says so"
+    (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query (native-venues-count)}
+                   :model/Dashboard     {dashboard-id :id} {:parameters [price-filter]}
+                   :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                            :card_id            card-id
+                                                            :parameter_mappings [{:parameter_id "price"
+                                                                                  :card_id      card-id
+                                                                                  :target       [:dimension
+                                                                                                 [:template-tag "price"]]}]}]
+      (let [run (fn [parameters]
+                  (:output (run-card! [(cond-> {:type "dashboard", :id dashboard-id}
+                                         parameters (assoc :parameters parameters))]
+                                      {:dashcard_id dashcard-id})))]
+        (testing "without values from the frontend"
+          (is (=? #"(?s).*\| 6 \|.*A variable uses its default.*" (run nil))))
+        (testing "for a filter marked `value_unknown`"
+          (is (=? #"(?s).*\| 6 \|.*value_unknown.*A variable uses its default.*" (run []))))
+        (testing "a cleared filter applies no value, not the variable's default"
+          (is (= 100 (count-shown (run [{:id "price", :value nil}])))))
+        (testing "a value on screen replaces the default"
+          (is (= 22 (count-shown (run [{:id "price", :value [1]}])))))))))
 
 (deftest text-filter-ignores-case-test
   (testing "a contains filter matches as the dashboard runs it, ignoring case"
