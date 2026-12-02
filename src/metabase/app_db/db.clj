@@ -797,9 +797,11 @@
                              :where    [:and
                                         [:= :sched_name sched-name]
                                         [:in :trigger_state ["ERROR" "WAITING" "BLOCKED"]]
+                                        ;; `(trigger_name, trigger_group) > (after-name, after-group)`, spelled out:
+                                        ;; MySQL cannot seek on a row-value comparison over trailing key columns
+                                        (when after [:>= :trigger_name after-name])
                                         (when after
-                                          [:> [:composite :trigger_name :trigger_group]
-                                           [:composite after-name after-group]])]
+                                          [:or [:> :trigger_name after-name] [:> :trigger_group after-group]])]
                              :order-by [[:trigger_name :asc] [:trigger_group :asc]]
                              :limit    page-size})))
 
