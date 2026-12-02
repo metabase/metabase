@@ -83,7 +83,8 @@
 
 (defn- check-questions-read!
   "Refuse unless the current user can read every saved question that `card` reads, and none of them, nor `card`,
-   is SQL that Metabot saved. Returns those questions."
+   is SQL that Metabot saved.
+   Returns those questions."
   [dashcard-id card]
   (let [questions (some-> (:dataset_query card) not-empty run-query/saved-questions-read)]
     ;; Checked first, so that the refusal of Metabot's SQL says nothing about a question the user can't read
@@ -225,15 +226,15 @@
       (nil? item)                 (no-viewed-dashboard! {})
       (not (pos-int? (:id item))) (automatic-dashboard! {}))
     (let [{:keys [dashboard dashcard card questions] :as runnable} (runnable-dashcard (:id item) dashcard_id)
-          values                                         (filter-values item dashboard)
-          page                                           (run-query/do-with-run-errors
-                                                          #(no-permission! {:dashcard-id dashcard_id})
-                                                          #(query-execution/execute-dashcard-page!
-                                                            (assoc runnable :parameters values)
-                                                            (or row_limit run-query/default-row-limit)
-                                                            :metabot
-                                                            (run-query/run-options)))
-          card-type                                      (name (:type card))
+          values                                                   (filter-values item dashboard)
+          page                                                     (run-query/do-with-run-errors
+                                                                    #(no-permission! {:dashcard-id dashcard_id})
+                                                                    #(query-execution/execute-dashcard-page!
+                                                                      (assoc runnable :parameters values)
+                                                                      (or row_limit run-query/default-row-limit)
+                                                                      :metabot
+                                                                      (run-query/run-options)))
+          card-type                                                (name (:type card))
           {:keys [output returned truncated?]}
           (run-query/rows-output
            [["dashcard_id" dashcard_id] [(str card-type "_id") (:id card)]]
