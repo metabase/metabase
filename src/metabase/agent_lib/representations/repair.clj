@@ -3450,11 +3450,9 @@
 
     [\"count-where\", {}, [\">\", {}, <col>, [\"absolute-datetime\", {}, \"2025-01-01\", \"month\"]]]
 
-  The `absolute-datetime`, `during` and unit-carrying `value` clauses store their units in
-  `::DateUnit` / `::DateTimeUnit` slots in the legacy schema (`metabase.legacy-mbql.schema`, via
-  `::ValueTypeInfo` for `value`). The `/question#` link carries a structured query as MBQL 5, where the
-  clause survives the hop, but the query engine runs some of these clauses wrong by comparing the
-  column with the start of the literal's period. On the Sample Database, `count-where` with
+  The `/question#` link carries a structured query as MBQL 5, but the query engine runs some
+  `absolute-datetime`, `during` and unit-carrying `value` clauses wrong by comparing the column with
+  the start of the literal's period. On the Sample Database, `count-where` with
   `[\">\" CREATED_AT [\"absolute-datetime\" \"2026-01-01\" \"month\"]]` counts 18016 orders, though
   17811 are after January 2026, and
   `[\"=\" [\"absolute-datetime\" \"2026-03-01\" \"month\"] CREATED_AT]` counts none of the 256 orders
@@ -3462,7 +3460,8 @@
   Pass 2.6 expands date-only `day` / `default` bounds into ranges and unwraps `default` timestamps
   outside of filters, expressions and join conditions. This detector has the model rewrite the rest.
 
-  `relative-datetime` and `datetime-diff` are not listed. `temporal-extract` is not listed because
+  `relative-datetime` and `datetime-diff` are not listed because they carry no literal whose period
+  start the engine compares against. `temporal-extract` is not listed because
   Pass 1.867 has already rewritten every one to a `get-*` clause by the time this runs. `time` is
   excluded on purpose: it 400s in dev, but `->mbql5` salvages the raw clause in prod (unit correctly
   keywordized, filter intact), so flagging it would reject a query that works for customers.
