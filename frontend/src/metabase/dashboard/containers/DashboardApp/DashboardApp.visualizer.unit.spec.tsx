@@ -2027,6 +2027,25 @@ describe("DashboardApp > visualizer", () => {
       },
     );
 
+    it("should render dashcard title menu items as links to their questions", async () => {
+      await setup({ dashcards: VISUALIZER_DASHBOARD_DASHCARDS });
+
+      await within(
+        await findDashcard(MULTI_SERIES_LINE_DASHCARD.id),
+      ).findByTestId("legend-caption-title");
+      await clickDashcardTitle(MULTI_SERIES_LINE_DASHCARD.id);
+      const menu = await screen.findByTestId("legend-caption-menu");
+      const menuItem = within(menu).getByRole("menuitem", {
+        name: PRODUCTS_BY_CREATED_AT.name,
+      });
+      await userEvent.hover(menuItem);
+
+      const href = menuItem.getAttribute("href") ?? "";
+      expect(href).toMatch(
+        new RegExp(`^/question/${PRODUCTS_BY_CREATED_AT.id}-`),
+      );
+    });
+
     it("should open the question of a single-series pie chart from the dashcard title", async () => {
       const { router } = await setup({
         dashcards: VISUALIZER_DASHBOARD_DASHCARDS,
@@ -3300,12 +3319,9 @@ describe("DashboardApp > visualizer", () => {
         "Created At: Year": true,
         "Product → Category": true,
       });
-      // a series for each category, and one for the subtotal rows
+      // A series for each category, without subtotal rows.
       await waitFor(() =>
-        expect(getLegendItemNames(modal)).toEqual([
-          ...PIVOT_CATEGORIES,
-          "(empty)",
-        ]),
+        expect(getLegendItemNames(modal)).toEqual(PIVOT_CATEGORIES),
       );
       expect(getWellItems("vertical-well")).toEqual(["Count"]);
       expect(getWellItems("horizontal-well")).toEqual([
@@ -3320,7 +3336,7 @@ describe("DashboardApp > visualizer", () => {
         "Created At: Year": true,
         "Product → Category": true,
       });
-      expect(getLegendItemNames(modal)).toHaveLength(5);
+      expect(getLegendItemNames(modal)).toHaveLength(PIVOT_CATEGORIES.length);
       expect(getWellItems("vertical-well")).toEqual([
         "Count",
         "Average of Quantity",

@@ -911,13 +911,14 @@
 ;;;   ["between", {}, ["field", {}, <col>], ["absolute-datetime", {}, "2025-01-01", "day"], ["now", {}]]
 ;;;   => ["between", {}, ["field", {}, <col>], "2025-01-01", ["now", {}]]
 ;;;
-;;; `metabase.metabot.agent.links/->frontend-query` converts a structured query that does not
-;;; normalize to valid MBQL 5 to legacy MBQL. If that conversion fails too, as it does for a query
-;;; stripped of its `:lib/*` keys whose aggregation ref points at one of several aggregations, the
-;;; raw MBQL 5 query goes out instead. In legacy MBQL, JSON turns the unit into a string, and the legacy schema cannot
-;;; decode it for `absolute-datetime` / `during`, so the frontend drops the clause (BOT-1972). A
-;;; `temporal-unit` on a ref decodes correctly (`legacy-json-round-trip-temporal-filters-test`). The
-;;; query builder also writes the hoisted form.
+;;; The pass was written when Metabot's links carried legacy MBQL: JSON turns the unit into a
+;;; string, which the legacy schema cannot decode for `absolute-datetime` / `during`, so the frontend
+;;; dropped the clause (BOT-1972). No query repaired here is read back from JSON as legacy MBQL any
+;;; more. The links carry MBQL 5 ([[metabase.metabot.agent.links/->frontend-query]]), where the
+;;; clause survives, and the one conversion left, by the query processor for a driver without
+;;; `:mbql-5-native-query-execution`, is made in memory, where the unit stays a keyword. The pass
+;;; stays because the query builder writes the hoisted form, and because the query engine runs it
+;;; right in the two cases below where it runs the literal-side form wrong.
 ;;;
 ;;; Only inside a stage's `filters` and `expressions`, at every nesting level of the two -- a
 ;;; comparison inside a `case` included -- and in every stage of the query, a join's inner stages
@@ -1359,10 +1360,15 @@
 ;;;   ["temporal-extract", {}, <col>, "week-of-year-iso"]     => ["get-week", {}, <col>, "iso"]
 ;;;   ["temporal-extract", {}, <col>, "day-of-week", "us"]    => ["get-day-of-week", {}, <col>]
 ;;;
-;;; The unit lands in the legacy `::TemporalExtractUnit` enum, which has no decoder, so a question
-;;; that opens from legacy MBQL 400s. The `/question#` link carries a structured query as MBQL 5,
-;;; where the clause survives, so this matters only when a query falls back to legacy MBQL. A
-;;; `get-*` clause carries no unit. The week-mode units keep their meaning through the trailing
+;;; The pass was written when Metabot's links carried legacy MBQL: the unit lands in the legacy
+;;; `::TemporalExtractUnit` enum, which has no decoder, so a question that opened from legacy MBQL
+;;; 400'd. No query repaired here is read back from JSON as legacy MBQL any more (Pass 2.95's header
+;;; says what is left), and the `/question#` link carries the clause intact as MBQL 5. The pass stays
+;;; because `get-*` is the form the query builder writes and reads: its date filters
+;;; ([[metabase.lib.fe-util/exclude-date-filter-parts]]) and its expression editor know the `get-*`
+;;; clauses and not `temporal-extract`.
+;;;
+;;; A `get-*` clause carries no unit. The week-mode units keep their meaning through the trailing
 ;;; argument `get-week` / `get-day-of-week` already take. The clause's own optional mode slot (third
 ;;; example) is dropped: SQL compilation reads only the unit (`:temporal-extract` in
 ;;; `metabase.driver.sql.query-processor`), so it never mattered.
@@ -3586,8 +3592,8 @@
     1.75. strip stray surrounding double-quotes from the string segments of `field` clauses'
        portable-FK vector targets, e.g. `\"col\"` → `col` (cross-stage string targets are left
        to the resolution-aware cross-stage matching in pass 5);
-    1.867. rewrite `temporal-extract` to the equivalent `get-*` clause, which survives a fallback
-       to legacy MBQL (examples in the pass header);
+    1.867. rewrite `temporal-extract` to the equivalent `get-*` clause, the form the query builder
+       writes and reads (examples in the pass header);
     1.87. rewrite a known-misspelled `\"lib/type\"` marker to its canonical value (e.g. the
        join slip `\"mbql.join/join\"` → `\"mbql/join\"`);
     1.88. merge a trailing extra options-map back into position-1 options on fixed-arity
@@ -3603,9 +3609,9 @@
        stage to the canonical UUID-keyed MBQL 5 form, stamping `lib/uuid` on the target
        aggregation clause and `base-type`/`effective-type` on the ref's options;
     2.95. inside a stage's `filters` and `expressions` only, hoist a temporal bucket off an
-       `absolute-datetime` literal and onto the ref it is compared to: the hoisted form survives a
-       fallback to legacy MBQL, and the query engine runs it right where it runs the literal-side
-       form wrong (examples in the pass header; runs after Pass 2.9, which creates new `filters`);
+       `absolute-datetime` literal and onto the ref it is compared to: the query builder writes the
+       hoisted form, and the query engine runs it right where it runs the literal-side form wrong
+       (examples in the pass header; runs after Pass 2.9, which creates new `filters`);
     3.7. auto-wire `source-field-join-alias` (and the accompanying portable `source-field`)
        on field clauses whose target table is reachable through **exactly one** explicit
        join on the stage via a single unambiguous FK on the joined table. Skips clauses
