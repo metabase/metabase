@@ -9,6 +9,11 @@ import {
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "../event-definition";
+import {
+  ORDERS_EVENT_TABLE,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 
 import { computeAnalysisSettings } from "./config";
 import type { AnalysisContext } from "./types";
@@ -52,15 +57,10 @@ const HABIT_DEFAULTS = {
   "habit.values": "count",
 };
 
-const DRILL: Lib.AnalysisDrill = {
-  type: "actors",
-  dimensions: [
-    {
-      column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-      value: 6,
-    },
-  ],
-};
+const DRILL = getHabitDrill(
+  getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER),
+  6,
+);
 
 describe("computeAnalysisSettings", () => {
   it("gives every setting a default when nothing is stored", () => {

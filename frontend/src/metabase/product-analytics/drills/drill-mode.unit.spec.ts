@@ -4,32 +4,28 @@ import {
   isCustomClickAction,
 } from "metabase/visualizations/types";
 import type * as Lib from "metabase-lib";
-import type { FieldReference } from "metabase-types/api";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockColumn } from "metabase-types/api/mocks";
+
+import {
+  ORDERS_EVENT_TABLE,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 
 import { getDrillMode } from "./drill-mode";
 
-const PERIODS_REF: FieldReference = [
-  "field",
-  "periods",
-  { "base-type": "type/Integer" },
-];
-const PERIODS_COLUMN = createMockColumn({
-  name: "periods",
-  field_ref: PERIODS_REF,
-});
+const QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
+
 const PEOPLE_COLUMN = createMockColumn({ name: "people" });
 
 const BAR_CLICK: ClickObject = {
   column: PEOPLE_COLUMN,
   value: 120,
-  dimensions: [{ column: PERIODS_COLUMN, value: 6 }],
+  dimensions: [{ column: createMockColumn({ name: "periods" }), value: 6 }],
 };
 
-const BAR_DRILL: Lib.AnalysisDrill = {
-  type: "actors",
-  dimensions: [{ column_ref: PERIODS_REF, value: 6 }],
-};
+const BAR_DRILL = getHabitDrill(QUERY, 6);
 
 type SetupOpts = {
   isValid?: boolean;
@@ -38,7 +34,7 @@ type SetupOpts = {
 const setup = ({ isValid = true }: SetupOpts = {}) => {
   const isDrillValid = jest.fn<boolean, [Lib.AnalysisDrill]>(() => isValid);
   const onDrill = jest.fn<void, [Lib.AnalysisDrill]>();
-  const mode = getDrillMode({ isDrillValid, onDrill });
+  const mode = getDrillMode({ query: QUERY, isDrillValid, onDrill });
   return { mode, isDrillValid, onDrill };
 };
 

@@ -5,6 +5,12 @@ import type { RowValue } from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "../base-query";
+import {
+  ORDERS_EVENT_TABLE,
+  getColumnUniqueKey,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 
 import { HABIT_CONFIG } from "./habit";
 import type { HabitSettings } from "./types";
@@ -42,23 +48,15 @@ describe("HABIT_CONFIG.getVizSettings", () => {
   });
 });
 
-const getPeriodsDrill = (value: RowValue): Lib.AnalysisDrill => ({
-  type: "actors",
-  dimensions: [
-    {
-      column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-      value,
-    },
-  ],
-});
+const HABIT_QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
 
-const PEOPLE_DRILL: Lib.AnalysisDrill = {
+const getPeriodsDrill = (value: RowValue) => getHabitDrill(HABIT_QUERY, value);
+
+const TWO_DIMENSION_DRILL: Lib.AnalysisDrill = {
   type: "actors",
   dimensions: [
-    {
-      column_ref: ["field", "people", { "base-type": "type/Integer" }],
-      value: 6,
-    },
+    ...getPeriodsDrill(6).dimensions,
+    { column: getColumnUniqueKey(HABIT_QUERY, "people"), value: 120 },
   ],
 };
 
@@ -70,7 +68,7 @@ describe("HABIT_CONFIG.isDrillValid", () => {
   it.each([
     ["no number of periods", getPeriodsDrill(null)],
     ["periods that aren't a number", getPeriodsDrill("6")],
-    ["no periods column", PEOPLE_DRILL],
+    ["more than the number of periods", TWO_DIMENSION_DRILL],
   ])("rejects a drill with %s", (_description, drill) => {
     expect(HABIT_CONFIG.isDrillValid(drill)).toBe(false);
   });
@@ -98,6 +96,8 @@ describe("HABIT_CONFIG.describeDrill", () => {
     expect(() =>
       HABIT_CONFIG.describeDrill(SETTINGS, getPeriodsDrill(null)),
     ).toThrow();
-    expect(() => HABIT_CONFIG.describeDrill(SETTINGS, PEOPLE_DRILL)).toThrow();
+    expect(() =>
+      HABIT_CONFIG.describeDrill(SETTINGS, TWO_DIMENSION_DRILL),
+    ).toThrow();
   });
 });

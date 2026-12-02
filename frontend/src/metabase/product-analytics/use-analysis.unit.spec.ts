@@ -4,6 +4,7 @@ import { setupAdhocQueryEndpoint } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { Dataset, Table } from "metabase-types/api";
@@ -19,6 +20,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { getHabitDrill } from "./test-utils";
 import { useAnalysis } from "./use-analysis";
 
 const EVENT_TABLE = createOrdersTable({
@@ -67,16 +69,6 @@ const setup = ({
       }),
     },
   );
-};
-
-const DRILL: Lib.AnalysisDrill = {
-  type: "actors",
-  dimensions: [
-    {
-      column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-      value: 6,
-    },
-  ],
 };
 
 const getRunRequests = () => fetchMock.callHistory.calls("path:/api/dataset");
@@ -171,20 +163,16 @@ describe("useAnalysis", () => {
   it("keeps the analysis's query for a drill, and gives the drill's own", async () => {
     const { result, rerender } = setup({});
     await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
-    const query = result.current.query;
+    const query = checkNotNull(result.current.query);
 
-    rerender({ storedSettings: { drill: DRILL } });
+    rerender({ storedSettings: { drill: getHabitDrill(query, 6) } });
 
     expect(result.current.query).toBe(query);
     const drillQuery = result.current.drill?.query;
     expect(drillQuery).toBeDefined();
     expect(
       drillQuery !== undefined &&
-        query !== undefined &&
-        Lib.areLegacyQueriesEqual(
-          Lib.toJsQuery(drillQuery),
-          Lib.toJsQuery(query),
-        ),
+        Lib.areQueriesEqual(Lib.toJsQuery(drillQuery), Lib.toJsQuery(query)),
     ).toBe(false);
     expect(getRunRequests()).toHaveLength(1);
   });

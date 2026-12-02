@@ -75,11 +75,15 @@ export const AnalysisWorkspace = ({
 
   const mode = useMemo(
     () =>
-      getDrillMode({
-        isDrillValid: config.isDrillValid,
-        onDrill: (clickedDrill) => onChangeSettings({ drill: clickedDrill }),
-      }),
-    [config, onChangeSettings],
+      query !== undefined
+        ? getDrillMode({
+            query,
+            isDrillValid: config.isDrillValid,
+            onDrill: (clickedDrill) =>
+              onChangeSettings({ drill: clickedDrill }),
+          })
+        : undefined,
+    [query, config, onChangeSettings],
   );
 
   const settingWidgets = useMemo(
