@@ -393,7 +393,7 @@
 (api.macros/defendpoint :delete "/worktree/:id" :- ::api/generic-204-no-content
   "Delete the worktree with `id` and its content, moving the users working in it to the main app."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (remote-sync-worktree/delete-remote-sync-worktree! (:id (api/write-check (remote-sync.db/worktree-by-id id))))
+  (remote-sync-worktree/delete-remote-sync-worktrees! [(:id (api/write-check (remote-sync.db/worktree-by-id id)))])
   (analytics/track-event! :snowplow/simple_event {:event "remote_sync_worktree_deleted" :target_id id})
   api/generic-204-no-content)
 

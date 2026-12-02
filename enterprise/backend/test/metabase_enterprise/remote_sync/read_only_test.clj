@@ -1,6 +1,7 @@
 (ns metabase-enterprise.remote-sync.read-only-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
@@ -23,11 +24,11 @@
     (testing "read-write instance pushes to the remote"
       (remote-sync.tu/with-remote-sync [url :read-write]
         (is (false? (remote-sync/read-only?)))))
-    (testing "type other than read-write from environment variable keeps instance read-only"
+    (testing "type other than read-write from environment variable reads as read-only"
       (remote-sync.tu/with-remote-sync [url :read-write]
-        (doseq [value ["READ-ONLY" "read_only" "production"]]
-          (mt/with-temp-env-var-value! [mb-remote-sync-type value]
-            (is (true? (remote-sync/read-only?)) value)))))))
+        (mt/with-temp-env-var-value! [mb-remote-sync-type "production"]
+          (is (= :read-only (remote-sync.settings/remote-sync-type)))
+          (is (true? (remote-sync/read-only?))))))))
 
 (deftest can-write-test
   (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}

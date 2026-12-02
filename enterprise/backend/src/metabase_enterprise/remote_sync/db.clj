@@ -216,15 +216,11 @@
    changes     :- ::remote-sync.schema/worktree.update]
   (t2/update! :model/RemoteSyncWorktree :id worktree-id changes))
 
-(mu/defn delete-worktree!
-  "Delete the worktree with `worktree-id`, the database deleting its content and the checkouts of it."
-  [worktree-id :- ms/PositiveInt]
-  (t2/delete! :model/RemoteSyncWorktree :id worktree-id))
-
 (mu/defn delete-worktrees! :- :nil
-  "Delete every worktree but the default one, the database deleting their content and the checkouts of them."
-  []
-  (t2/delete! :model/RemoteSyncWorktree :is_default false)
+  "Delete the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (when (seq worktree-ids)
+    (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids]))
   nil)
 
 (mu/defn delete-checkout!

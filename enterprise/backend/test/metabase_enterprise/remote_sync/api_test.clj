@@ -483,11 +483,27 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
-        (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
-                              {:remote-sync-url nil :remote-sync-type :read-only})
-        (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
-        (is (not (t2/exists? :model/RemoteSyncWorktree :is_default false)))
-        (is (t2/exists? :model/RemoteSyncWorktree :is_default true))))))
+        (testing "admin working in worktree can't turn git integration off"
+          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+          (is (= "Git integration can only be turned off in the default worktree."
+                 (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:remote-sync-url nil})))
+          (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))
+        (testing "turning off in main app deletes every worktree but default one"
+          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                {:remote-sync-url nil :remote-sync-type :read-only})
+          (is (not (t2/exists? :model/RemoteSyncWorktree :is_default false)))
+          (is (t2/exists? :model/RemoteSyncWorktree :is_default true)))))))
+
+(deftest settings-allow-read-only-setup-while-off-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temporary-setting-values [remote-sync-url nil]
+          (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                  {:remote-sync-url url :remote-sync-type :read-only})
+            (is (= "read-only" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties"))))))))))
 
 (deftest settings-refuse-unsynced-dependencies-test
   (remote-sync.tu/with-repository [url]
@@ -722,14 +738,11 @@
 (deftest read-only-instance-has-no-worktrees-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
-      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
-        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
-                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
-          (do-with-pulled-worktree!
-           card
-           (fn [worktree-id _wt-card]
-             (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
-             (mt/with-temporary-setting-values [remote-sync-type :read-only]
+      (mt/with-temp [:model/Collection         synced            {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card               card              {:name "Synced card" :collection_id (:id synced)}
+                     :model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (mt/with-temporary-setting-values [remote-sync-type :read-only]
                (testing "requests naming worktree are refused"
                  (mt/user-http-request :crowberto :get 400 "ee/remote-sync/is-dirty"
                                        (worktree.tu/worktree-request-options worktree-id)))
@@ -744,7 +757,7 @@
                         (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
                  (is (= "Worktrees are only available with git-backed version control."
                         (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
-                                              {:worktree_id worktree-id}))))))))))))
+                                              {:worktree_id worktree-id})))))))))
 
 (deftest worktree-pulls-its-branch-test
   (remote-sync.tu/with-repository [url]

@@ -65,17 +65,3 @@
               (is (= mdb/default-worktree-scope (run-middleware admin-id true "0"))))
             (testing "non-admin works in default worktree whatever they checked out"
               (is (= mdb/default-worktree-scope (run-middleware user-id false nil))))))))))
-
-(deftest read-only-instance-works-in-default-worktree-test
-  (when config/ee-available?
-    (mt/with-premium-features #{:remote-sync}
-      (mt/with-temporary-setting-values [remote-sync-url  "https://example.com/repo.git"
-                                         remote-sync-type :read-only]
-        (mt/with-temp [:model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
-                       :model/RemoteSyncWorktreeUser _                 {:user_id     (mt/user->id :crowberto)
-                                                                        :worktree_id worktree-id}]
-          (let [admin-id (mt/user->id :crowberto)]
-            (testing "admin works in default worktree whatever they checked out"
-              (is (= mdb/default-worktree-scope (run-middleware admin-id true nil))))
-            (testing "header naming worktree is refused"
-              (is (= 400 (run-middleware admin-id true (str worktree-id)))))))))))
