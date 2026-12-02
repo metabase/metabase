@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import { Editor } from "@tiptap/core";
 import type { EditorProps } from "@tiptap/pm/view";
 
-import { act, screen } from "__support__/ui";
+import { act, getConfig, screen } from "__support__/ui";
 
 export const getEditor = () =>
   screen.getByText(
@@ -16,27 +16,27 @@ export const getTiptapEditor = () => {
     : null;
 };
 
-const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-
-export const typeText = async (text: string) => {
-  act(() => {
-    const editor = getTiptapEditor();
-    if (!editor) {
-      return;
-    }
-    const { view } = editor;
-    const { from, to } = view.state.selection;
-    const isHandled = view.someProp(
-      "handleTextInput",
-      (handle: NonNullable<EditorProps["handleTextInput"]>) =>
-        handle(view, from, to, text, () => view.state.tr),
-    );
-    if (!isHandled) {
-      view.dispatch(view.state.tr.insertText(text, from, to));
-    }
-  });
-  await flush();
-};
+export const typeText = (text: string) =>
+  // workaround for timer-scheduled events (Mantime popover showing its dropdown)
+  // causing test discrepancies between jest runners
+  getConfig().asyncWrapper(async () =>
+    getConfig().eventWrapper(() => {
+      const editor = getTiptapEditor();
+      if (!editor) {
+        return;
+      }
+      const { view } = editor;
+      const { from, to } = view.state.selection;
+      const isHandled = view.someProp(
+        "handleTextInput",
+        (handle: NonNullable<EditorProps["handleTextInput"]>) =>
+          handle(view, from, to, text, () => view.state.tr),
+      );
+      if (!isHandled) {
+        view.dispatch(view.state.tr.insertText(text, from, to));
+      }
+    }),
+  );
 
 export const focusBar = () => userEvent.click(getEditor());
 
@@ -54,7 +54,7 @@ export const editPill = async (index: number) => {
     });
     const pos = positions[index];
     if (editor && pos !== undefined) {
-      editor.commands.focus();
+      editor.view.focus();
       editor.commands.setNodeSelection(pos);
     }
   });
