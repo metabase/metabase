@@ -19,6 +19,16 @@ const getHelpButton = () =>
 const waitForDataPermissions = () =>
   screen.findByText("Select a group to see its data permissions");
 
+/**
+ * The accordion control of a help section. Sections an edition does not offer
+ * are `hidden`, so the role query does not find them.
+ */
+async function expandSection(help: HTMLElement, name: string | RegExp) {
+  const control = within(help).getByRole("button", { name });
+  expect(control).toBeVisible();
+  await userEvent.click(control);
+}
+
 async function openHelp() {
   const button = await screen.findByRole("button", {
     name: /Permissions help/,
@@ -57,21 +67,19 @@ describe("Permissions help (enterprise)", () => {
       within(help).getByRole("heading", { name: "Data permissions" }),
     ).toBeInTheDocument();
 
-    await userEvent.click(
-      within(help).getByText("Database ‘View data’ levels"),
-    );
+    await expandSection(help, "Database ‘View data’ levels");
     const databaseLevels = within(help).getByTestId("database-view-data-level");
     expect(databaseLevels).toHaveTextContent("Can view");
     expect(databaseLevels).not.toHaveTextContent("No self-service");
 
-    await userEvent.click(
-      within(help).getByText(/Schema or table ‘View data’ levels/),
-    );
+    await expandSection(help, /Schema or table ‘View data’ levels/);
     const tableLevels = within(help).getByTestId("schema-table-level");
     expect(tableLevels).toHaveTextContent("Can view");
     expect(tableLevels).not.toHaveTextContent("No self-service");
 
-    expect(within(help).getByText("‘Create queries’ levels")).toBeVisible();
+    expect(
+      within(help).getByRole("button", { name: "‘Create queries’ levels" }),
+    ).toBeVisible();
 
     await closeHelp(help);
   });
@@ -91,9 +99,7 @@ describe("Permissions help (enterprise)", () => {
 
     await waitForDataPermissions();
     let help = await openHelp();
-    await userEvent.click(
-      within(help).getByText("Database ‘View data’ levels"),
-    );
+    await expandSection(help, "Database ‘View data’ levels");
     expect(
       within(help).getByTestId("database-view-data-level"),
     ).toHaveTextContent("No self-service");
