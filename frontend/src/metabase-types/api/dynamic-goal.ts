@@ -19,10 +19,7 @@ export type GoalSourceResult = {
   };
 };
 
-export type GoalSourceColumn = Pick<
-  DatasetColumn,
-  "name" | "display_name" | "base_type"
->;
+export type GoalSourceColumn = Pick<DatasetColumn, "name">;
 
 export type GoalSourceErrorType =
   | "too-many-rows"

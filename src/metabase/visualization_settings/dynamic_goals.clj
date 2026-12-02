@@ -63,11 +63,7 @@
                                           "too-many-sources"]]]
    [:data       {:optional true} [:maybe [:map {:closed true}
                                           [:cols {:optional true}
-                                           [:maybe [:sequential
-                                                    [:map {:closed true}
-                                                     [:name         :string]
-                                                     [:display_name :string]
-                                                     [:base_type    :metabase.lib.schema.common/base-type]]]]]
+                                           [:maybe [:sequential [:map {:closed true} [:name :string]]]]]
                                           [:rows {:optional true}
                                            [:maybe [:sequential [:sequential ms/FieldValue]]]]]]]])
 

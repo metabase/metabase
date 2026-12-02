@@ -194,8 +194,7 @@
                :data   (-> data
                            (perf/select-keys [:cols :rows])
                            (project-columns columns)
-                           (update :cols (partial perf/mapv
-                                                  #(perf/select-keys % [:name :display_name :base_type]))))}))))
+                           (update :cols (partial perf/mapv #(perf/select-keys % [:name]))))}))))
       (catch Throwable e
         (log/warnf e "Failed to run goal source %s %s" source-type id)
         (failed (when (= 404 (:status-code (ex-data e))) "not-found")
