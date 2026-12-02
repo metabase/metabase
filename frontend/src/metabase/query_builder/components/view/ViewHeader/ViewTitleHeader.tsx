@@ -4,8 +4,6 @@ import { useEffect } from "react";
 import { usePrevious } from "react-use";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
-import { getIsWebApp } from "metabase/embedding/selectors";
-import { useSelector } from "metabase/redux";
 import type {
   DatasetEditorTab,
   QueryBuilderMode,
@@ -27,6 +25,7 @@ import {
   SavedQuestionLeftSide,
   ViewTitleHeaderRightSide,
 } from "./components";
+import { useIsQueryFilterBarEnabled } from "./use-is-query-filter-bar-enabled";
 
 interface ViewTitleHeaderProps {
   question: Question;
@@ -117,7 +116,7 @@ export function ViewTitleHeader({
     { turnOn: expandFilters, turnOff: collapseFilters },
   ] = useToggle(!question?.isSaved());
 
-  const isWebApp = useSelector(getIsWebApp);
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
   const previousQuestion = usePrevious(question);
 
   const query = question.query();
@@ -218,7 +217,7 @@ export function ViewTitleHeader({
         question,
         queryBuilderMode,
       }) &&
-        (isWebApp ? (
+        (isFilterBarEnabled ? (
           <QuestionFilterBarHeader
             expanded={areFiltersExpanded}
             question={question}
