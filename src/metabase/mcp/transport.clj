@@ -80,11 +80,10 @@
                      "Ask an administrator to enable it under Admin > AI > Usage controls > MCP tools access.")]))
 
 (def ^:private standard-input-schema-client-names
-  "Words, or runs of words, in a lowercased `clientInfo.name` that mark a client known to read the standard MCP input
-  schemas."
+  "Words in a lowercased `clientInfo.name` that mark a client known to read the standard MCP input schemas."
   ;; VS Code's Copilot is left out: it coerces a `null` argument to `false`, `0` or `""` before sending the call, while
   ;; the strict schemas type that argument with `null`, which it leaves alone.
-  ["claude" "codex" "cursor" "zed"])
+  #{"claude" "codex" "cursor" "zed"})
 
 (defn- standard-input-schema-client?
   "True when `client-name`, from the `initialize` handshake, names a client known to read the standard input schemas.
@@ -92,11 +91,10 @@
   [client-name]
   ;; Copilot Studio initializes as "mcs" and asks the user for every required argument it can't fill.
   (boolean (when (string? client-name)
-             (let [client-name (u/lower-case-en client-name)
-                   ;; whole words only, so `zed` doesn't match inside "standardized"
-                   words       (str " " (str/join " " (str/split client-name #"[^a-z0-9]+")) " ")]
+             (let [client-name (u/lower-case-en client-name)]
                (or (= "mcs" client-name)
-                   (some #(str/includes? words (str " " % " ")) standard-input-schema-client-names))))))
+                   ;; whole words only, so `zed` doesn't match inside "standardized"
+                   (some standard-input-schema-client-names (str/split client-name #"[^a-z0-9]+")))))))
 
 (defn- mcp-app-ui-capability?
   "Return true if initialize params advertise support for MCP Apps HTML resources."
