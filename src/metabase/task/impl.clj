@@ -261,7 +261,7 @@
   ;; Quartz also sets a trigger to ERROR when a node cannot build its job, say an older node in a rolling update that
   ;; lacks a new job class. Nothing else resets such a trigger, so this does, unless its job data is the reason.
   ;;
-  ;; The few rows that need action are acted on after the streaming query, outside its transaction.
+  ;; The few rows that need action are acted on after the scan, so no write runs while a page is being read.
   (let [to-check (into []
                        (keep (fn [{trigger-name  :trigger_name
                                    trigger-group :trigger_group

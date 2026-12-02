@@ -780,25 +780,47 @@
       (.getBytes blob 1 (int (.length blob))))
     x))
 
+(defn- quartz-trigger-page
+  "Up to `page-size` of the triggers [[reducible-quartz-trigger-job-data]] returns, in key order, after the trigger
+  `after`, or from the first when `after` is nil."
+  [sched-name page-size {after-group :trigger_group, after-name :trigger_name, :as after}]
+  ;; The bytes are read inside the reduction, while the result set that holds a `Blob` is still open.
+  (into []
+        (map (fn [row]
+               {:trigger_name  (:trigger_name row)
+                :trigger_group (:trigger_group row)
+                :trigger_state (:trigger_state row)
+                :job_name      (:job_name row)
+                :job_data      (blob-bytes (:job_data row))}))
+        (t2/reducible-query {:select   [:trigger_name :trigger_group :trigger_state :job_name :job_data]
+                             :from     [(quartz-table :QRTZ_TRIGGERS)]
+                             :where    [:and
+                                        [:= :sched_name sched-name]
+                                        [:in :trigger_state ["ERROR" "WAITING" "BLOCKED"]]
+                                        (when after
+                                          [:or
+                                           [:> :trigger_group after-group]
+                                           [:and [:= :trigger_group after-group] [:> :trigger_name after-name]]])]
+                             :order-by [[:trigger_group :asc] [:trigger_name :asc]]
+                             :limit    page-size})))
+
 (mu/defn reducible-quartz-trigger-job-data
   "A reducible of the `ERROR`, `WAITING` and `BLOCKED` triggers of Quartz scheduler `sched-name`, in every group, each
   a map of `:trigger_name`, `:trigger_group`, `:trigger_state`, `:job_name` and `:job_data`, the stored job data as a
   byte array or nil.
-  It streams the rows with a fetch size of 500, so the driver holds up to 500 rows' job data at a time on Postgres.
-  MySQL without `useCursorFetch` reads the whole result first."
-  [sched-name :- :string]
-  ;; The bytes are read inside the reduction, while the result set that holds a `Blob` is still open.
-  (eduction (map (fn [row]
-                   {:trigger_name  (:trigger_name row)
-                    :trigger_group (:trigger_group row)
-                    :trigger_state (:trigger_state row)
-                    :job_name      (:job_name row)
-                    :job_data      (blob-bytes (:job_data row))}))
-            (streaming-reducible-query {:select [:trigger_name :trigger_group :trigger_state :job_name :job_data]
-                                        :from   [(quartz-table :QRTZ_TRIGGERS)]
-                                        :where  [:and
-                                                 [:= :sched_name sched-name]
-                                                 [:in :trigger_state ["ERROR" "WAITING" "BLOCKED"]]]})))
+  It reads the triggers `page-size` at a time, 500 by default, ordered by group and name, so it holds at most that many
+  triggers' job data at once on every app DB."
+  ([sched-name :- :string]
+   (reducible-quartz-trigger-job-data sched-name 500))
+  ([sched-name :- :string
+    page-size  :- pos-int?]
+   ;; Paged by key rather than streamed: MySQL's driver ignores the fetch size unless `useCursorFetch` is set, and
+   ;; would read every trigger's job data, queued message payloads included, before the first row.
+   ;; The key is the trigger's primary key within one scheduler, so no trigger is skipped or read twice. The last page
+   ;; costs one more query, which finds nothing.
+   (eduction cat (iteration #(quartz-trigger-page sched-name page-size %)
+                            :somef seq
+                            :kf    peek))))
 
 (mu/defn set-quartz-trigger-error-state! :- :int
   "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` from `WAITING` or `BLOCKED` to
