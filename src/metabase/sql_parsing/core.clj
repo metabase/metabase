@@ -543,8 +543,9 @@
   whose database ends the comment there, as Postgres does. In the MySQL family, `:executable-comment` (`/*!` or
   `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything but ASCII whitespace or the end
   of `sql`; the server does not read such a `--` as the start of a comment, except before a control character, which
-  is reported too). The tables that sqlglot reads in such SQL may not be those the database reads. A form inside a
-  string literal or a quoted name does not count."
+  is reported too). In the `\"postgres\"` dialect, `:nested-comment`: a `/* ... */` comment that holds a `/*`. Postgres
+  nests comments, and sqlglot does not end every such comment where Postgres does. The tables that sqlglot reads in
+  such SQL may not be those the database reads. A form inside a string literal or a quoted name does not count."
   [parser dialect sql]
   (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
 

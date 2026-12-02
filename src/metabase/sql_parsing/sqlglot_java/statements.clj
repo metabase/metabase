@@ -284,14 +284,14 @@
             (recur i)))))))
 
 (def ^:private comment-forms
-  "`[name pattern mysql-family-only?]` of each comment form, in the order [[ambiguous-comment]] reports them."
+  "`[name pattern mysql-family-only?]` of each comment form, in the order [[comment-form]] reports them."
   [["lone-carriage-return" #"\r(?!\n)" false]
    ["executable-comment" #"/\*M?!" true]
    ;; MySQL reads `--` as a comment before ASCII whitespace or a control character; this reports it before any control
    ;; character but whitespace. The characters are spelled out rather than left to `\s`.
    ["bare-dash-comment" #"--(?![ \t\n\r\f\x0B]|\z)" true]])
 
-(defn ambiguous-comment
+(defn- comment-form
   "The name of a comment form in `sql` that sqlglot and some database read differently, so that text is a comment to
   one and SQL to the other, else nil: `\"lone-carriage-return\"` in every dialect (a carriage return with no newline
   after it), and in the MySQL family `\"executable-comment\"` (`/*!` or `/*M!`) and `\"bare-dash-comment\"` (`--`
@@ -300,25 +300,23 @@
   counts only when `in-quotes?`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
   `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does not.
   Port of `_ambiguous_comment`."
-  ([dialect sql]
-   (ambiguous-comment dialect sql false))
-  ([dialect ^String sql in-quotes?]
-   (let [mysql-family? (contains? mysql-family-dialects dialect)]
-     (when-let [forms (seq (filter (fn [[_form pattern mysql-family-only?]]
-                                     (and (or mysql-family? (not mysql-family-only?))
-                                          (re-find pattern sql)))
-                                   comment-forms))]
-       (let [spans (if in-quotes? [] (quoted-spans sql dialect))]
-         (some (fn [[form pattern]]
-                 (when (outside? pattern sql spans)
-                   form))
-               forms))))))
+  [dialect ^String sql in-quotes?]
+  (let [mysql-family? (contains? mysql-family-dialects dialect)]
+    (when-let [forms (seq (filter (fn [[_form pattern mysql-family-only?]]
+                                    (and (or mysql-family? (not mysql-family-only?))
+                                         (re-find pattern sql)))
+                                  comment-forms))]
+      (let [spans (if in-quotes? [] (quoted-spans sql dialect))]
+        (some (fn [[form pattern]]
+                (when (outside? pattern sql spans)
+                  form))
+              forms)))))
 
 (defn- hidden-sql
   "`[reason detail]` when `sql` holds text its database would run and sqlglot would not parse as a statement of its
   own, else nil.
 
-  A comment form of [[ambiguous-comment]] is refused, with the form's name as the reason, inside a string literal or a
+  A comment form of [[comment-form]] is refused, with the form's name as the reason, inside a string literal or a
   quoted name too.
 
   In the MySQL family, a backslash before a quote is refused, in the raw text: MySQL's `NO_BACKSLASH_ESCAPES` mode
@@ -328,8 +326,8 @@
   The T-SQL statement words are looked for only when `select?` says the statement is a SELECT, since a write statement
   starts with one. Port of `_hidden_sql`."
   [sql dialect select?]
-  (or (when-let [comment-form (ambiguous-comment dialect sql true)]
-        [comment-form nil])
+  (or (when-let [form (comment-form dialect sql true)]
+        [form nil])
       (when (re-find #"(?<![\w\$])[uU]&\"" sql)
         ["unicode-identifier" nil])
       (when (and (= dialect "tsql") select?)
@@ -422,17 +420,17 @@
   (let [m (re-matcher #"[\n\r]" sql)]
     (if (.find m (int i)) (.end m) (count sql))))
 
-(defn- block-comment-end
-  "The index after the `*/` that ends the `/*` comment at `i` of `sql`, comments nesting as Postgres nests them, or the
-  length of `sql`."
-  ^long [^String sql i]
+(defn- block-comment
+  "`[end nested?]` of the `/*` comment at `i` of `sql`, comments nesting as Postgres nests them: the index after the
+  `*/` that ends it, or the length of `sql`, and whether it holds a `/*`. Port of `_pg_block_comment`."
+  [^String sql i]
   (let [n (count sql)]
-    (loop [depth 1, i (+ i 2)]
+    (loop [depth 1, nested? false, i (long (+ i 2))]
       (cond
-        (or (>= i n) (zero? depth)) i
-        (.startsWith sql "/*" i)    (recur (inc depth) (+ i 2))
-        (.startsWith sql "*/" i)    (recur (dec depth) (+ i 2))
-        :else                       (recur depth (inc i))))))
+        (or (>= i n) (zero? depth)) [i nested?]
+        (.startsWith sql "/*" i)    (recur (inc depth) true (+ i 2))
+        (.startsWith sql "*/" i)    (recur (dec depth) nested? (+ i 2))
+        :else                       (recur depth nested? (inc i))))))
 
 (defn- postgres-statement-count
   "The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a piece
@@ -449,10 +447,41 @@
             (= c \;)                 (recur (inc i) (cond-> stmt-count content? inc) false)
             (pg-space c)             (recur (inc i) stmt-count content?)
             (.startsWith sql "--" i) (recur (line-comment-end sql i) stmt-count content?)
-            (.startsWith sql "/*" i) (recur (block-comment-end sql i) stmt-count content?)
+            (.startsWith sql "/*" i) (recur (long (first (block-comment sql i))) stmt-count content?)
             :else                    (if-let [end (pg-token-end sql i standard-conforming-strings?)]
                                        (recur (long end) stmt-count true)
                                        (inc stmt-count))))))))
+
+(defn- postgres-nested-comment?
+  "Whether Postgres, with `standard_conforming_strings` set as given, reads in `sql` a `/* ... */` comment that holds a
+  `/*`. The text after a literal or quoted name that does not end is not read.
+  Port of `_postgres_nested_comment`."
+  [^String sql standard-conforming-strings?]
+  (let [n (count sql)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [c (.charAt sql i)]
+          (cond
+            (.startsWith sql "--" i) (recur (line-comment-end sql i))
+            (.startsWith sql "/*" i) (let [[end nested?] (block-comment sql i)]
+                                       (or nested? (recur (long end))))
+            (or (= c \;) (pg-space c)) (recur (inc i))
+            :else                    (if-let [end (pg-token-end sql i standard-conforming-strings?)]
+                                       (recur (long end))
+                                       false)))))))
+
+(defn ambiguous-comment
+  "The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some database
+  read differently, else nil. The forms are those of [[comment-form]] for `dialect`, and for `\"postgres\"` also
+  `\"nested-comment\"`: a `/* ... */` comment that holds a `/*`. Postgres nests comments, and sqlglot does not end
+  every such comment where Postgres does. The comment is looked for as Postgres reads `sql`, with
+  `standard_conforming_strings` on and with it off. Port of `ambiguous_comment`."
+  [dialect ^String sql]
+  (or (comment-form dialect sql false)
+      (when (and (= dialect "postgres")
+                 (or (postgres-nested-comment? sql true) (postgres-nested-comment? sql false)))
+        "nested-comment")))
 
 (defn- unbracketed
   "`stmt` without the brackets around the whole query: `(SELECT 1)` parses as a subquery with no alias.
