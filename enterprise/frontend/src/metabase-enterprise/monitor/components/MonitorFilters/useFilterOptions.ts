@@ -62,28 +62,23 @@ function sortGroupsTenantsDisabled(
   return [...defaultGroup, ...rest];
 }
 
-type UseFilterOptionsOpts = {
-  /** Off for a page without the group and tenant filters, so their options aren't loaded. */
-  hasGroupAndTenantFilters?: boolean;
-};
-
-export function useFilterOptions(
-  { date, user, group, tenant }: FilterUrlState,
-  { hasGroupAndTenantFilters = true }: UseFilterOptionsOpts = {},
-) {
+export function useFilterOptions({
+  date,
+  user,
+  group,
+  tenant,
+}: FilterUrlState) {
   const useTenantsSetting = useSetting("use-tenants");
   const tenantsFeatureEnabled =
     !!hasPremiumFeature("tenants") && !!useTenantsSetting;
-  const { data: usersData, isLoading: isLoadingUsers } = useListUsersQuery({});
+  // Tenant users' activity is logged too, but the user list leaves them out unless asked.
+  const { data: usersData, isLoading: isLoadingUsers } = useListUsersQuery({
+    tenancy: "all",
+  });
   const { data: groupsData, isLoading: isLoadingGroups } =
-    useListPermissionsGroupsQuery(undefined, {
-      skip: !hasGroupAndTenantFilters,
-    });
+    useListPermissionsGroupsQuery({});
   const { data: tenantsData, isLoading: isLoadingTenants } =
-    useListTenantsQuery(
-      { status: "active" },
-      { skip: !tenantsFeatureEnabled || !hasGroupAndTenantFilters },
-    );
+    useListTenantsQuery({ status: "active" }, { skip: !tenantsFeatureEnabled });
 
   const userOptions = useMemo(
     () =>

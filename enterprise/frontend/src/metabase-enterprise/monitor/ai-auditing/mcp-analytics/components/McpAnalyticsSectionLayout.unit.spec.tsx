@@ -19,7 +19,7 @@ import {
 import { Route, redirect } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { registerVisualizations } from "metabase/visualizations/register";
-import { AUDIT_DB_ID } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/constants";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import type { Database, Dataset, Field, RowValue } from "metabase-types/api";
 import {
   createMockColumn,
@@ -356,7 +356,7 @@ describe("McpAnalyticsSectionLayout", () => {
       await screen.findByRole("heading", { name: "MCP analytics" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
     // Tabs appear only after the initial count query resolves (the page shows a loader first).
     expect(
@@ -394,7 +394,7 @@ describe("McpAnalyticsSectionLayout", () => {
 
     await screen.findByRole("heading", { name: "MCP analytics" });
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
 
     await userEvent.click(
@@ -402,7 +402,7 @@ describe("McpAnalyticsSectionLayout", () => {
     );
     await screen.findByRole("treegrid", { name: "Tool calls" });
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
   });
 
@@ -550,7 +550,7 @@ describe("McpAnalyticsSectionLayout", () => {
     expect(screen.getByRole("tab", { name: "Usage" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Tool calls" })).toBeInTheDocument();
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
   });
 

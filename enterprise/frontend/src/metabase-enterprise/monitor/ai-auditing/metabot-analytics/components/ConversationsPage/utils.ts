@@ -4,17 +4,17 @@ import {
   parseSortColumn,
   parseSortDirection,
 } from "metabase/common/hooks/use-url-state";
+import {
+  type FilterUrlState,
+  filterUrlStateConfig,
+  mergeUrlStateConfig,
+} from "metabase-enterprise/monitor/components/MonitorFilters";
 import type { SortDirection } from "metabase-types/api";
 
 import {
   CONVERSATION_SORT_COLUMNS,
   type ConversationSortColumn,
 } from "../../types";
-import {
-  type FilterUrlState,
-  filterUrlStateConfig,
-  mergeUrlStateConfig,
-} from "../ConversationFilters/url-state";
 
 const DEFAULT_SORT_COLUMN: ConversationSortColumn = "created_at";
 const DEFAULT_SORT_DIRECTION: SortDirection = "desc";
