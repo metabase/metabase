@@ -301,6 +301,23 @@ describe("Remote Sync", () => {
           cy.visit("/");
           H.pushChanges();
           H.waitForTask({ taskName: "export" });
+
+          H.wrapSyncedCollectionFiles();
+          cy.get<string[]>("@syncedCollectionFiles").then((files) => {
+            const questionFile = files.find((file) =>
+              file.endsWith("/tenant_question.yaml"),
+            );
+            expect(questionFile).to.match(
+              /syncable_tenant_collection\/tenant_question\.yaml$/,
+            );
+            cy.readFile(`${H.LOCAL_GIT_PATH}/${questionFile}`).then(
+              (content) => {
+                expect(yaml.load(content)).to.include({
+                  name: "Tenant Question",
+                });
+              },
+            );
+          });
         },
       );
     });
