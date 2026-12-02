@@ -57,7 +57,7 @@ function setup({
   initialItem = `question/${CARD_ID}`,
   missingItem = null,
 }: SetupOpts = {}) {
-  const onNavigate = jest.fn();
+  const onNavigate = jest.fn<void, [string]>();
   const collection = createMockCollection({ id: 1, can_write: true });
   const query = Lib.createTestNativeQuery(TEST_PROVIDER, {
     query: "select * from products where category = {{category}}",

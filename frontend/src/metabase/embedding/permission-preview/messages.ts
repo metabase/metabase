@@ -4,9 +4,9 @@ const READY = "permission-preview-ready";
 const TOKEN = "permission-preview-token";
 const LOCATION = "permission-preview-location";
 
-export type PreviewFrameReadyMessage = { type: typeof READY };
-export type PreviewFrameTokenMessage = { type: typeof TOKEN; token: string };
-export type PreviewFrameLocationMessage = {
+type PreviewFrameReadyMessage = { type: typeof READY };
+type PreviewFrameTokenMessage = { type: typeof TOKEN; token: string };
+type PreviewFrameLocationMessage = {
   type: typeof LOCATION;
   item: string;
 };
