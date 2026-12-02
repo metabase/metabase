@@ -8,6 +8,7 @@
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase-enterprise.security-center.task.run-health-checks :as run-health-checks]
    [metabase-enterprise.security-center.task.sync-advisories :as sync-advisories]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -142,20 +143,29 @@
                         (settings/security-center-slack-channel))})
   {:success true})
 
-(api.macros/defendpoint :get "/health-checks" :- [:map [:checks [:sequential ::security-center.schema/health-check]]]
-  "The health checks that apply to this instance, each with its current result."
-  []
-  (api/check-superuser)
-  {:checks (doto (health-checks/run-checks) metrics/set-health-check-gauges!)})
+(def ^:private HealthChecksResponse
+  [:map
+   [:checks     [:sequential ::security-center.schema/health-check]]
+   [:refreshing :boolean]])
 
-(api.macros/defendpoint :post "/health-checks/recheck" :- [:map [:checks [:sequential ::security-center.schema/health-check]]]
-  "Refresh every background health check that applies, wait for it, then run every health check that applies."
+(api.macros/defendpoint :get "/health-checks" :- HealthChecksResponse
+  "The health checks that apply to this instance, each with its current result, and whether a refresh of the
+  background checks is running."
   []
   (api/check-superuser)
-  (let [checks (health-checks/refresh-and-run-checks)]
-    (metrics/set-health-check-gauges! checks)
-    (metrics/set-health-checks-last-run!)
-    {:checks checks}))
+  ;; before the checks: a refresh stores its result before it clears its start time
+  (let [refreshing (health-checks/refreshing?)]
+    {:checks     (doto (health-checks/run-checks) metrics/set-health-check-gauges!)
+     :refreshing refreshing}))
+
+(api.macros/defendpoint :post "/health-checks/recheck" :- HealthChecksResponse
+  "Start a refresh of every background health check that applies, in the background, and run every health check that
+  applies. Nonblocking: the background checks keep their stored result until the refresh ends."
+  []
+  (api/check-superuser)
+  (let [refreshing (run-health-checks/start-recheck!)]
+    {:checks     (doto (health-checks/run-checks) metrics/set-health-check-gauges!)
+     :refreshing refreshing}))
 
 (def +check-security-center-enabled
   "Middleware that returns 402 if Security Center is not available on this instance."

@@ -452,6 +452,10 @@ Tag response Malli `:map` schemas with `{:closed true}` so the generated OpenAPI
   will be removed very soon, with the rest of legacy MBQL support. Do not write code that needs a query in legacy
   shape. Code that is handed a legacy query converts it to MBQL 5 once, where it comes in (`lib-be/normalize-query`, or
   `lib/query` with a metadata provider), and works with MBQL 5 from there
+- Don't add to or change the legacy MBQL schema (`metabase.legacy-mbql.schema` and `legacy_mbql/schema/`). Add new
+  clauses, options and keys to the MBQL 5 schema in `lib.schema` only. A new clause, option or key may break conversion
+  to legacy MBQL: that is fine, since the conversion is being removed. Don't add `->legacy-MBQL` or `->mbql5` methods
+  in `metabase.lib.convert` for it, or tests that convert it
 
 ## Database and Models
 
