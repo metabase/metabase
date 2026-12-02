@@ -17,7 +17,7 @@
 (set! *warn-on-reflection* true)
 
 (defsetting remote-sync-enabled
-  (deferred-tru "Whether remote sync is on, which it is when a repository URL is set.")
+  (deferred-tru "Whether git integration is on, which it is when a repository URL is set.")
   :feature :remote-sync
   :type :boolean
   :visibility :authenticated
@@ -69,7 +69,7 @@
             (let [new-value (or new-value :read-only)
                   valid-types #{:read-only :read-write}
                   value (or (valid-types (keyword new-value))
-                            (throw (ex-info (tru "The remote sync type must be read-only or read-write.")
+                            (throw (ex-info (tru "The git integration type must be read-only or read-write.")
                                             {:value new-value
                                              :options (seq valid-types)})))]
               (setting/set-value-of-type! :keyword :remote-sync-type value)))
@@ -94,7 +94,7 @@
   :default 5)
 
 (defsetting remote-sync-task-time-limit-ms
-  (deferred-tru "How long, in milliseconds, a remote sync task can go without a sign that it is still running before Metabase ends it.")
+  (deferred-tru "How long, in milliseconds, a git integration task can go without a sign that it is still running before Metabase ends it.")
   :feature :remote-sync
   :type :integer
   :visibility :authenticated
@@ -103,7 +103,7 @@
   :default (* 1000 60 5))
 
 (defsetting remote-sync-git-timeout-seconds
-  (deferred-tru "How long, in seconds, remote sync waits for the git repository to respond.")
+  (deferred-tru "How long, in seconds, git integration waits for the git repository to respond.")
   :feature :remote-sync
   :type :integer
   :visibility :authenticated
@@ -162,7 +162,7 @@
   [settings]
   (let [url (or (:remote-sync-url settings) (setting/get :remote-sync-url))]
     (when (str/blank? url)
-      (throw (ex-info (tru "Remote sync isn''t set up.") {})))
+      (throw (ex-info (tru "Git integration isn''t set up.") {})))
     (when-not (or (not (str/includes? url ":")) (re-find #"^(https?|file)://" url))
       (throw (ex-info (tru "Use an HTTP or HTTPS repository URL, such as https://github.com/your-org/your-repo.git.")
                       {})))

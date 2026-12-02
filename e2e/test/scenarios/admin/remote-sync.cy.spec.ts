@@ -224,7 +224,7 @@ describe("Remote Sync", () => {
 
     it("sets up git sync from Data Studio modal, creating Library and syncing it with transforms", () => {
       H.DataModel.visitDataStudio();
-      cy.findByRole("button", { name: "Set up remote sync" }).click();
+      cy.findByRole("button", { name: "Set up git integration" }).click();
       H.modal().within(() => {
         cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL, {
           scrollBehavior: "center",
