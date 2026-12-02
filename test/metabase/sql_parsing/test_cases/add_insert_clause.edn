@@ -1,0 +1,63 @@
+{:cases
+ [{:name       "control: a SELECT becomes the query of an INSERT INTO"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a"}
+
+  {:name       "control: a WITH clause goes before the INSERT INTO"
+   :dialect    "tsql"
+   :sql        "WITH c AS (SELECT 1 AS x) SELECT x FROM c"
+   :table-name "\"t_out\""
+   :expected   "WITH c AS (SELECT 1 AS x) INSERT INTO [t_out] SELECT x FROM c"}
+
+  ;; A stray `;` leaves an empty statement. SQL Server accepts `;WITH ...` (a CTE after another statement needs the
+  ;; semicolon), so empty statements are skipped and the one real statement is inserted.
+  {:name       "a CTE query after a leading semicolon gives the same INSERT"
+   :dialect    "tsql"
+   :sql        ";WITH c AS (SELECT 1 AS x) SELECT x FROM c"
+   :table-name "\"t_out\""
+   :expected   "WITH c AS (SELECT 1 AS x) INSERT INTO [t_out] SELECT x FROM c"}
+
+  {:name       "several leading empty statements are skipped"
+   :dialect    "tsql"
+   :sql        ";;  ; SELECT id FROM a"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a"}
+
+  {:name       "trailing empty statements are skipped"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a ; ;  "
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a"}
+
+  {:name       "a comment after the final semicolon is skipped"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a; -- done"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a"}
+
+  ;; Two real statements are refused; the second is never dropped.
+  {:name       "a second statement fails"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a; DROP TABLE a"
+   :table-name "\"t_out\""
+   :error      "ValueError: SQL must be a SELECT statement"}
+
+  {:name       "a second statement after a leading semicolon fails the same way"
+   :dialect    "tsql"
+   :sql        ";SELECT id FROM a; SELECT id FROM b"
+   :table-name "\"t_out\""
+   :error      "ValueError: SQL must be a SELECT statement"}
+
+  {:name       "a statement that is not a query fails"
+   :dialect    "tsql"
+   :sql        "DROP TABLE a"
+   :table-name "\"t_out\""
+   :error      "ValueError: SQL must be a SELECT statement"}
+
+  {:name       "SQL with no statement fails"
+   :dialect    "tsql"
+   :sql        ";"
+   :table-name "\"t_out\""
+   :error      "ParseError: No expression was parsed from ';'"}]}
