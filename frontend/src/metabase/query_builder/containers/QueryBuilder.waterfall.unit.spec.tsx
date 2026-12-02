@@ -1,6 +1,11 @@
 import userEvent from "@testing-library/user-event";
 
 import {
+  expectTooltip,
+  getChartRoot,
+  hoverChartElement,
+} from "__support__/echarts-interaction";
+import {
   mockGetBoundingClientRect,
   screen,
   waitFor,
@@ -30,20 +35,18 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import {
-  assertTooltipRow,
   createAggregationColumn,
   createDataset,
   createStructuredQuery,
   getChart,
-  getChartElementPoint,
   getDataLabels,
   getGoalLineMarkers,
   getGoalLines,
+  getMatchingElementPoint,
   getPathsWithFill,
   getSettingsSidebar,
   getStage,
-  hoverChartElement,
-  hoverChartPoint,
+  hoverMatchingElement,
   isGoalMarkerHitArea,
   openSettingsTab,
   pickField,
@@ -229,7 +232,7 @@ async function assertWaterfallRendering(xLabel: string, yLabel: string) {
 
 /** Fails unless a bar of the color has area and a point of it can be hovered */
 function expectVisibleBar(chart: HTMLElement, fill: string) {
-  expect(() => getChartElementPoint(chart, withFill(fill))).not.toThrow();
+  expect(() => getMatchingElementPoint(chart, withFill(fill))).not.toThrow();
 }
 
 describe("QueryBuilder > waterfall chart", () => {
@@ -604,12 +607,15 @@ describe("QueryBuilder > waterfall chart", () => {
     expect(getDataLabels(chart)[1]).toBe("0.1");
 
     // the second increase bar, so a tooltip of the first bar cannot pass
-    hoverChartElement(chart, withFill(INCREASE_COLOR), 1);
-    const tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent("b");
-    assertTooltipRow(tooltip, { name: "C2", value: "0.1" });
+    await hoverChartElement(getChartRoot(chart), {
+      type: "rect",
+      color: INCREASE_COLOR,
+      index: 1,
+    });
+    await expectTooltip({
+      header: "b",
+      rows: [`${INCREASE_COLOR} | C2 | 0.1`],
+    });
   });
 
   it("should show the total bar tooltip, allow adding non-series columns to the tooltip, and display a goal line (metabase#48118)", async () => {
@@ -630,40 +636,25 @@ describe("QueryBuilder > waterfall chart", () => {
       expect(getPathsWithFill(chart, TOTAL_COLOR)).toHaveLength(1),
     );
 
-    // ECharts draws a hovered bar in another color, so this finds the bar
-    // of the second year while no bar is hovered
-    const secondYearPoint = getChartElementPoint(
-      chart,
-      withFill(CUSTOM_INCREASE_COLOR),
-      1,
-    );
-    hoverChartElement(chart, withFill(TOTAL_COLOR));
-    let tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent(/^Total$/);
-    assertTooltipRow(tooltip, {
-      name: "Count",
-      value: "18,760",
-      color: TOTAL_COLOR,
+    const chartRoot = getChartRoot(chart);
+    // the bar of the second year, so a tooltip of the first bar cannot pass
+    const secondYearBar = {
+      type: "rect",
+      color: CUSTOM_INCREASE_COLOR,
+      index: 1,
+    } as const;
+    await hoverChartElement(chartRoot, { type: "rect", color: TOTAL_COLOR });
+    await expectTooltip({
+      header: "Total",
+      rows: [`${TOTAL_COLOR} | Count | 18,760`],
     });
 
-    // the second year, so a tooltip of the first bar cannot pass
-    hoverChartPoint(chart, secondYearPoint);
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId("echarts-tooltip")).getByTestId(
-          "echarts-tooltip-header",
-        ),
-      ).toHaveTextContent(/^2026$/),
-    );
-    tooltip = screen.getByTestId("echarts-tooltip");
-    assertTooltipRow(tooltip, {
-      name: "Count",
-      value: "2,607",
-      color: CUSTOM_INCREASE_COLOR,
+    await hoverChartElement(chartRoot, secondYearBar);
+    // the exact rows also fail on a "Sum of Total" row
+    await expectTooltip({
+      header: "2026",
+      rows: [`${CUSTOM_INCREASE_COLOR} | Count | 2,607`],
     });
-    expect(within(tooltip).queryByText("Sum of Total")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("viz-settings-button"));
     await openSettingsTab("Display");
@@ -674,22 +665,14 @@ describe("QueryBuilder > waterfall chart", () => {
       await screen.findByRole("option", { name: "Sum of Total" }),
     );
 
-    hoverChartPoint(chart, secondYearPoint);
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId("echarts-tooltip")).getByText("Sum of Total"),
-      ).toBeInTheDocument(),
-    );
-    tooltip = screen.getByTestId("echarts-tooltip");
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent(/^2026$/);
-    assertTooltipRow(tooltip, {
-      name: "Count",
-      value: "2,607",
-      color: CUSTOM_INCREASE_COLOR,
+    await hoverChartElement(chartRoot, secondYearBar);
+    await expectTooltip({
+      header: "2026",
+      rows: [
+        `${CUSTOM_INCREASE_COLOR} | Count | 2,607`,
+        "Sum of Total | 205,256.02",
+      ],
     });
-    assertTooltipRow(tooltip, { name: "Sum of Total", value: "205,256.02" });
 
     expect(getGoalLines(chart)).toHaveLength(0);
     await userEvent.click(
@@ -707,7 +690,7 @@ describe("QueryBuilder > waterfall chart", () => {
     await waitFor(() => expect(getGoalLines(chart).length).toBeGreaterThan(0));
     expect(getGoalLineMarkers(chart).length).toBeGreaterThan(0);
     // the marker reveals the typed goal
-    hoverChartElement(chart, isGoalMarkerHitArea);
+    hoverMatchingElement(chart, isGoalMarkerHitArea);
     const goalTooltip = await screen.findByRole("tooltip");
     expect(within(goalTooltip).getByText("Target:")).toBeInTheDocument();
     expect(within(goalTooltip).getByText("11,000")).toBeInTheDocument();
@@ -733,7 +716,7 @@ describe("QueryBuilder > waterfall chart", () => {
       expect(getGoalLineMarkers(chart).length).toBeGreaterThan(0),
     );
 
-    hoverChartElement(chart, isGoalMarkerHitArea);
+    hoverMatchingElement(chart, isGoalMarkerHitArea);
     const tooltip = await screen.findByRole("tooltip");
     expect(within(tooltip).getByText("Target:")).toBeInTheDocument();
     expect(within(tooltip).getByText("11,000")).toBeInTheDocument();

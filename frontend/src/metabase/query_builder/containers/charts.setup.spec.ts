@@ -3,6 +3,7 @@ import { getInstanceByDom } from "echarts/core";
 import fetchMock, { type CallLog } from "fetch-mock";
 import _ from "underscore";
 
+import { getChartSurface } from "__support__/echarts-interaction";
 import {
   act,
   fireEvent,
@@ -191,10 +192,6 @@ export type ChartElementMatcher = (element: {
   shape?: unknown;
 }) => boolean;
 
-function getChartSurface(chart: HTMLElement) {
-  return checkNotNull(chart.querySelector("svg"));
-}
-
 /** zrender elements that match, ordered from left to right */
 export function getChartElements(
   chart: HTMLElement,
@@ -217,11 +214,13 @@ export function getChartElements(
 }
 
 /**
- * The coordinates of a point that hits a chart element. zrender finds the
- * hovered element by geometry rather than by DOM target. Matching elements are
- * ordered from left to right.
+ * The coordinates of a point that hits a chart element that matches. Use it
+ * for elements that `ChartElementTarget` of `__support__/echarts-interaction`
+ * cannot describe, such as box plot boxes. zrender finds the hovered element
+ * by geometry rather than by DOM target. Matching elements are ordered from
+ * left to right.
  */
-export function getChartElementPoint(
+export function getMatchingElementPoint(
   chart: HTMLElement,
   isTarget: ChartElementMatcher,
   index = 0,
@@ -255,36 +254,13 @@ export function clickChartPoint(chart: HTMLElement, { x, y }: ChartPoint) {
   fireEvent.click(surface, { clientX: x, clientY: y });
 }
 
-export function hoverChartElement(
+/** Moves the mouse over a chart element that matches */
+export function hoverMatchingElement(
   chart: HTMLElement,
   isTarget: ChartElementMatcher,
   index = 0,
 ) {
-  hoverChartPoint(chart, getChartElementPoint(chart, isTarget, index));
-}
-
-export function getTooltip() {
-  return screen.getByTestId("echarts-tooltip");
-}
-
-export function getTooltipHeader(tooltip: HTMLElement) {
-  return within(tooltip).getByTestId("echarts-tooltip-header");
-}
-
-export function assertTooltipRow(
-  tooltip: HTMLElement,
-  { name, value, color }: { name: string; value: string; color?: string },
-) {
-  const nameCell = within(tooltip).getByText(name);
-  // Testing Library matches text with its whitespace collapsed, as here
-  const valueText = nameCell.nextElementSibling?.textContent ?? "";
-  expect(valueText.replace(/\s+/g, " ").trim()).toBe(value);
-  if (color) {
-    const row = checkNotNull(nameCell.closest("tr"));
-    expect(row.querySelector("td span")).toHaveClass(
-      `marker-${color.replace("#", "")}`,
-    );
-  }
+  hoverChartPoint(chart, getMatchingElementPoint(chart, isTarget, index));
 }
 
 export const GOAL_LINE_DASH = "2,2";

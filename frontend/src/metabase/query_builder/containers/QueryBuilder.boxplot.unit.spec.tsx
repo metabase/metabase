@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import Color from "color";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import { expectTooltip } from "__support__/echarts-interaction";
 import {
   mockGetBoundingClientRect,
   screen,
@@ -32,25 +33,21 @@ import {
   type ChartElementMatcher,
   type ChartPoint,
   EMPTY_DATASET,
-  assertTooltipRow,
   clickChartPoint,
   createAggregationColumn,
   createDataset,
   createStructuredQuery,
   getChart,
-  getChartElementPoint,
   getChartElements,
   getDataLabels,
   getGoalLineMarkers,
   getGoalLines,
   getIn,
+  getMatchingElementPoint,
   getRequestBody,
   getSettingsSidebar,
   getStage,
-  getTooltip,
-  getTooltipHeader,
-  hoverChartElement,
-  hoverChartPoint,
+  hoverMatchingElement,
   isGoalMarkerHitArea,
   isSymbol,
   openSettingsTab,
@@ -77,13 +74,18 @@ const OUTLIER_COUNT = 600;
 const OUTLIER_BIN = 70;
 
 const isBox: ChartElementMatcher = ({ type }) => type === "boxplotBoxPath";
-// an animated box has its stroke written as `rgba(…)` rather than hex
+/**
+ * An animated box has its colors written as `rgba(…)` rather than hex, and an
+ * emphasized box has a darker stroke, so a box matches by either color
+ */
 const isBoxOfColor =
   (color: string): ChartElementMatcher =>
   (element) =>
     isBox(element) &&
-    typeof element.style.stroke === "string" &&
-    Color(element.style.stroke).hex() === Color(color).hex();
+    [element.style.stroke, element.style.fill].some(
+      (value) =>
+        typeof value === "string" && Color(value).hex() === Color(color).hex(),
+    );
 const isPoint = isSymbol("circle");
 const isMeanMarker = isSymbol("diamond");
 
@@ -229,12 +231,12 @@ const getRadio = (name: string) =>
 
 /** The rows of the box plot tooltip of 2026 in the count fixture */
 const COUNT_2026_TOOLTIP_ROWS = [
-  { name: "Upper whisker", value: "20" },
-  { name: "Q3 (75th percentile)", value: "13" },
-  { name: "Median", value: "9" },
-  { name: "Mean", value: "9.86" },
-  { name: "Q1 (25th percentile)", value: "5.5" },
-  { name: "Lower whisker", value: "3" },
+  "Upper whisker | 20",
+  "Q3 (75th percentile) | 13",
+  "Median | 9",
+  "Mean | 9.86",
+  "Q1 (25th percentile) | 5.5",
+  "Lower whisker | 3",
 ];
 
 describe("QueryBuilder > box plot", () => {
@@ -250,20 +252,14 @@ describe("QueryBuilder > box plot", () => {
     expect(countElements(chart, isMeanMarker)).toBe(YEARS.length);
 
     // the box of 2026, so a tooltip of the first box cannot pass
-    hoverChartElement(chart, isBox, 1);
-    let tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(getTooltipHeader(tooltip)).toHaveTextContent(/^2026$/);
-    COUNT_2026_TOOLTIP_ROWS.forEach((row) => assertTooltipRow(tooltip, row));
+    hoverMatchingElement(chart, isBox, 1);
+    await expectTooltip({ header: "2026", rows: COUNT_2026_TOOLTIP_ROWS });
 
-    hoverChartElement(chart, isPoint);
-    await waitFor(() =>
-      expect(getTooltipHeader(getTooltip())).toHaveTextContent(
-        /^2029 \(outlier\)$/,
-      ),
-    );
-    tooltip = getTooltip();
-    assertTooltipRow(tooltip, { name: "Count", value: "600" });
-    assertTooltipRow(tooltip, { name: "Total: 50 bins", value: "70 – 75" });
+    hoverMatchingElement(chart, isPoint);
+    await expectTooltip({
+      header: "2029 (outlier)",
+      rows: ["Count | 600", "Total: 50 bins | 70  –  75"],
+    });
 
     await openDisplaySettings();
     const sidebar = getSettingsSidebar();
@@ -379,7 +375,7 @@ describe("QueryBuilder > box plot", () => {
       expect(getGoalLineMarkers(chart).length).toBeGreaterThan(0),
     );
 
-    hoverChartElement(chart, isGoalMarkerHitArea);
+    hoverMatchingElement(chart, isGoalMarkerHitArea);
     const tooltip = await screen.findByRole("tooltip");
     expect(within(tooltip).getByText("Target:")).toBeInTheDocument();
     expect(within(tooltip).getByText("100")).toBeInTheDocument();
@@ -528,23 +524,19 @@ describe("QueryBuilder > box plot", () => {
       );
 
       // Gizmo in 2027, so neither the first year nor the first category
-      const gizmo2027Point = getChartElementPoint(
-        chart,
-        isBoxOfColor(GIZMO_COLOR),
-        2,
-      );
-      hoverChartPoint(chart, gizmo2027Point);
-      const tooltip = await screen.findByTestId("echarts-tooltip");
-      expect(getTooltipHeader(tooltip)).toHaveTextContent(/^2027$/);
-      [
-        { name: "Product → Category", value: "Gizmo" },
-        { name: "Upper whisker", value: "143" },
-        { name: "Q3 (75th percentile)", value: "91" },
-        { name: "Median", value: "52" },
-        { name: "Mean", value: "65" },
-        { name: "Q1 (25th percentile)", value: "26" },
-        { name: "Lower whisker", value: "13" },
-      ].forEach((row) => assertTooltipRow(tooltip, row));
+      hoverMatchingElement(chart, isBoxOfColor(GIZMO_COLOR), 2);
+      await expectTooltip({
+        header: "2027",
+        rows: [
+          "Product → Category | Gizmo",
+          "Upper whisker | 143",
+          "Q3 (75th percentile) | 91",
+          "Median | 52",
+          "Mean | 65",
+          "Q1 (25th percentile) | 26",
+          "Lower whisker | 13",
+        ],
+      });
 
       await userEvent.click(
         within(getLegendItem("Gizmo")).getByLabelText("Hide series"),
@@ -579,7 +571,7 @@ describe("QueryBuilder > box plot", () => {
       );
       await drillThroughBox(
         chart,
-        getChartElementPoint(chart, isBoxOfColor(GIZMO_COLOR), 2),
+        getMatchingElementPoint(chart, isBoxOfColor(GIZMO_COLOR), 2),
       );
       const filterPills = screen.getAllByTestId("filter-pill");
       expect(filterPills).toHaveLength(2);
@@ -640,13 +632,8 @@ describe("QueryBuilder > box plot", () => {
       expect(legendItems[1]).toHaveTextContent("Sum of Quantity");
 
       // the box of Count in 2026, so the first year cannot pass
-      hoverChartPoint(
-        chart,
-        getChartElementPoint(chart, isBoxOfColor(FIRST_SERIES_COLOR), 1),
-      );
-      const tooltip = await screen.findByTestId("echarts-tooltip");
-      expect(getTooltipHeader(tooltip)).toHaveTextContent(/^2026$/);
-      COUNT_2026_TOOLTIP_ROWS.forEach((row) => assertTooltipRow(tooltip, row));
+      hoverMatchingElement(chart, isBoxOfColor(FIRST_SERIES_COLOR), 1);
+      await expectTooltip({ header: "2026", rows: COUNT_2026_TOOLTIP_ROWS });
 
       await userEvent.click(
         within(getLegendItem("Count")).getByLabelText("Hide series"),
@@ -676,7 +663,7 @@ describe("QueryBuilder > box plot", () => {
       );
       await drillThroughBox(
         chart,
-        getChartElementPoint(chart, isBoxOfColor(FIRST_SERIES_COLOR), 3),
+        getMatchingElementPoint(chart, isBoxOfColor(FIRST_SERIES_COLOR), 3),
       );
       const filterPills = screen.getAllByTestId("filter-pill");
       expect(filterPills).toHaveLength(1);
@@ -773,17 +760,18 @@ describe("QueryBuilder > box plot", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     // the box of 2026, so the first year cannot pass
-    hoverChartElement(chart, isBox, 1);
-    const tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(getTooltipHeader(tooltip)).toHaveTextContent(/^2026$/);
-    [
-      { name: "Upper whisker", value: "$90.00" },
-      { name: "Q3 (75th percentile)", value: "$67.50" },
-      { name: "Median", value: "$55.00" },
-      { name: "Mean", value: "$60.00" },
-      { name: "Q1 (25th percentile)", value: "$47.50" },
-      { name: "Lower whisker", value: "$40.00" },
-    ].forEach((row) => assertTooltipRow(tooltip, row));
+    hoverMatchingElement(chart, isBox, 1);
+    await expectTooltip({
+      header: "2026",
+      rows: [
+        "Upper whisker | $90.00",
+        "Q3 (75th percentile) | $67.50",
+        "Median | $55.00",
+        "Mean | $60.00",
+        "Q1 (25th percentile) | $47.50",
+        "Lower whisker | $40.00",
+      ],
+    });
 
     await userEvent.click(screen.getByTestId("viz-settings-button"));
     await openSettingsTab("Axes");

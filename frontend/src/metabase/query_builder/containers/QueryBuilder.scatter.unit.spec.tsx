@@ -1,6 +1,13 @@
 import userEvent from "@testing-library/user-event";
 
 import {
+  expectTooltip,
+  getChartRoot,
+  getChartSurface,
+  hoverChartElement,
+} from "__support__/echarts-interaction";
+import {
+  fireEvent,
   mockGetBoundingClientRect,
   screen,
   waitFor,
@@ -34,19 +41,14 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import {
-  assertTooltipRow,
   createAggregationColumn,
   createDataset,
   createStructuredQuery,
   getChart,
-  getChartElementPoint,
   getChartElements,
   getDataLabels,
   getSettingsSidebar,
   getStage,
-  getTooltip,
-  getTooltipHeader,
-  hoverChartPoint,
   isSymbol,
   openSettingsTab,
   setupAdhocQuestion,
@@ -58,6 +60,7 @@ registerVisualizations();
 const FIRST_SERIES_COLOR = "#509EE3";
 const SECOND_SERIES_COLOR = "#A989C5";
 const WIDGET_COLOR = "#F2A86F";
+const TAX_COLOR = "#EF8C8C";
 
 const isCircle = (fill?: string) => isSymbol("circle", fill);
 
@@ -176,20 +179,17 @@ describe("QueryBuilder > scatter chart", () => {
     });
 
     // a bubble of the second series, so the first series cannot be the only one shown
-    hoverChartPoint(
-      chart,
-      getChartElementPoint(
-        chart,
-        isCircle(SECOND_SERIES_COLOR),
-        HOVERED_MONTH_INDEX,
-      ),
-    );
-    const tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(getTooltipHeader(tooltip)).toHaveTextContent(/^May 2026$/);
-    assertTooltipRow(tooltip, { name: "Count", value: "271" });
-    assertTooltipRow(tooltip, {
-      name: "Distinct values of Product → ID",
-      value: "137",
+    await hoverChartElement(getChartRoot(chart), {
+      type: "path",
+      color: SECOND_SERIES_COLOR,
+      index: HOVERED_MONTH_INDEX,
+    });
+    await expectTooltip({
+      header: "May 2026",
+      rows: [
+        `${FIRST_SERIES_COLOR} | Count | 271`,
+        `${SECOND_SERIES_COLOR} | Distinct values of Product → ID | 137`,
+      ],
     });
   });
 
@@ -203,22 +203,20 @@ describe("QueryBuilder > scatter chart", () => {
       },
     });
 
-    hoverChartPoint(
-      chart,
-      getChartElementPoint(
-        chart,
-        isCircle(FIRST_SERIES_COLOR),
-        HOVERED_MONTH_INDEX,
-      ),
-    );
-    const tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(getTooltipHeader(tooltip)).toHaveTextContent(/^May 2026$/);
-    assertTooltipRow(tooltip, { name: "Orders count", value: "271" });
-    assertTooltipRow(tooltip, { name: "Products count", value: "137" });
-    expect(within(tooltip).queryByText("Count")).not.toBeInTheDocument();
-    expect(
-      within(tooltip).queryByText("Distinct values of Product → ID"),
-    ).not.toBeInTheDocument();
+    await hoverChartElement(getChartRoot(chart), {
+      type: "path",
+      color: FIRST_SERIES_COLOR,
+      index: HOVERED_MONTH_INDEX,
+    });
+    // the exact rows also fail on the column names "Count" and
+    // "Distinct values of Product → ID"
+    await expectTooltip({
+      header: "May 2026",
+      rows: [
+        `${FIRST_SERIES_COLOR} | Orders count | 271`,
+        `${SECOND_SERIES_COLOR} | Products count | 137`,
+      ],
+    });
   });
 
   it("should not show non-hovered breakout series in the tooltip (metabase#50630)", async () => {
@@ -296,17 +294,18 @@ describe("QueryBuilder > scatter chart", () => {
     const [higherCircle] = [...widget2028Circles].sort(
       (a, b) => a.rect.y - b.rect.y,
     );
-    hoverChartPoint(chart, {
-      x: higherCircle.rect.x + higherCircle.rect.width / 2,
-      y: higherCircle.rect.y + higherCircle.rect.height / 2,
+    // two circles of a year and category share an x, so the circle is found
+    // by its y, which `ChartElementTarget` cannot describe
+    fireEvent.mouseMove(getChartSurface(chart), {
+      clientX: higherCircle.rect.x + higherCircle.rect.width / 2,
+      clientY: higherCircle.rect.y + higherCircle.rect.height / 2,
     });
 
-    const tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(getTooltipHeader(tooltip)).toHaveTextContent(/^2028$/);
-    assertTooltipRow(tooltip, { name: "Widget", value: String(HOVERED_COUNT) });
-    for (const category of ["Gizmo", "Gadget", "Doohickey"]) {
-      expect(within(tooltip).queryByText(category)).not.toBeInTheDocument();
-    }
+    // the exact rows also fail on the rows of Gizmo, Gadget and Doohickey
+    await expectTooltip({
+      header: "2028",
+      rows: [`${WIDGET_COLOR} | Widget | ${HOVERED_COUNT}`, "Rating | 4"],
+    });
   });
 
   describe("data points (metabase#13247)", () => {
@@ -411,16 +410,23 @@ select 10 as size, 2 as x, 5 as y`;
       [903, 33, 14, 99.37, 5.47, 104.84, 3.5, "2027-01-19T21:03:00Z", 6],
     ];
     const allTooltipRows = [
-      { name: "Tax", value: "0.86" },
-      { name: "ID", value: "562" },
-      { name: "User ID", value: "70" },
-      { name: "Product ID", value: "61" },
-      { name: "Total", value: "16.55" },
-      { name: "Discount", value: "(empty)" },
-      { name: "Created At", value: "July 4, 2026, 4:57 AM" },
-      { name: "Quantity", value: "4" },
+      `${TAX_COLOR} | Tax | 0.86`,
+      "ID | 562",
+      "User ID | 70",
+      "Product ID | 61",
+      "Total | 16.55",
+      "Discount | (empty)",
+      "Created At | July 4, 2026, 4:57 AM",
+      "Quantity | 4",
     ];
-    const columnsToRemove = allTooltipRows.slice(2).map((row) => row.name);
+    const columnsToRemove = [
+      "User ID",
+      "Product ID",
+      "Total",
+      "Discount",
+      "Created At",
+      "Quantity",
+    ];
 
     await setupAdhocQuestion({
       card: createMockUnsavedCard({
@@ -457,12 +463,17 @@ select 10 as size, 2 as x, 5 as y`;
       expect(getChartElements(chart, isCircle())).toHaveLength(orders.length),
     );
     // ordered by subtotal: the order with a subtotal of 15.69 comes second
-    const hoveredPoint = getChartElementPoint(chart, isCircle(), 1);
+    const hoveredOrder = {
+      type: "path",
+      color: TAX_COLOR,
+      index: 1,
+    } as const;
 
-    hoverChartPoint(chart, hoveredPoint);
-    let tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(getTooltipHeader(tooltip)).toHaveTextContent(/^15\.69$/);
-    allTooltipRows.forEach((row) => assertTooltipRow(tooltip, row));
+    await hoverChartElement(getChartRoot(chart), hoveredOrder);
+    await expectTooltip({
+      header: "15.69",
+      rows: allTooltipRows,
+    });
 
     await userEvent.click(screen.getByTestId("viz-settings-button"));
     await openSettingsTab("Display");
@@ -470,18 +481,12 @@ select 10 as size, 2 as x, 5 as y`;
       await removeTooltipColumn(columnName);
     }
 
-    hoverChartPoint(chart, hoveredPoint);
-    await waitFor(() =>
-      expect(
-        within(getTooltip()).queryByText("Quantity"),
-      ).not.toBeInTheDocument(),
-    );
-    tooltip = getTooltip();
-    expect(getTooltipHeader(tooltip)).toHaveTextContent(/^15\.69$/);
-    allTooltipRows.slice(0, 2).forEach((row) => assertTooltipRow(tooltip, row));
-    for (const columnName of columnsToRemove) {
-      expect(within(tooltip).queryByText(columnName)).not.toBeInTheDocument();
-    }
+    await hoverChartElement(getChartRoot(chart), hoveredOrder);
+    // the exact rows also fail on any removed column
+    await expectTooltip({
+      header: "15.69",
+      rows: allTooltipRows.slice(0, 2),
+    });
   });
 });
 
