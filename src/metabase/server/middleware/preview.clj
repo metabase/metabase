@@ -3,6 +3,7 @@
   [[metabase.server.middleware.session]]) may read, and anything else is refused with a 403 `preview-read-only`."
   (:require
    [clojure.string :as str]
+   [clout.core :as clout]
    [metabase.util.i18n :refer [tru]]))
 
 (set! *warn-on-reflection* true)
@@ -10,38 +11,39 @@
 (def ^:private reading-methods #{:get :head :options})
 
 (def reading-post-routes
-  "The POST routes that only read, written as the `paths` keys of the OpenAPI spec are: they run a query, a saved
-  question or a dashboard card as the current user, download its result, or load filter values. Every other POST is
-  refused in a preview."
-  ["/api/card/pivot/{card-id}/query"
-   "/api/card/{card-id}/query"
-   "/api/card/{card-id}/query/{export-format}"
-   "/api/dashboard/pivot/{dashboard-id}/dashcard/{dashcard-id}/card/{card-id}/query"
-   "/api/dashboard/{dashboard-id}/dashcard/{dashcard-id}/card/{card-id}/query"
-   "/api/dashboard/{dashboard-id}/dashcard/{dashcard-id}/card/{card-id}/query/{export-format}"
+  "The POST routes a preview allows, written as `clout` reads them, with `:name` for a parameter: the ones that only
+  read (run a query or a saved card, download a result, load filter values). Every POST route of the API was sorted
+  once into this list or `refused-post-routes` in `preview_test.clj`, and every other POST is refused. The list is
+  complete because `every-post-route-is-decided-test` compares both lists with the POST routes of the OpenAPI spec and
+  fails for a route on neither, so a new POST route has to be decided when it is added."
+  ["/api/card/pivot/:card-id/query"
+   "/api/card/:card-id/query"
+   "/api/card/:card-id/query/:export-format"
+   "/api/dashboard/pivot/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query"
+   "/api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query"
+   "/api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query/:export-format"
    "/api/dataset"
    "/api/dataset/native"
    "/api/dataset/parameter/remapping"
-   "/api/dataset/parameter/search/{query}"
+   "/api/dataset/parameter/search/:query"
    "/api/dataset/parameter/values"
    "/api/dataset/pivot"
    "/api/dataset/query_metadata"
-   "/api/dataset/{export-format}"])
+   "/api/dataset/:export-format"])
 
-(def ^:private reading-post-patterns
-  (mapv (fn [template]
-          (let [pattern (->> (str/split template #"/" -1)
-                             (map #(if (re-matches #"\{[^}/]+\}" %) "[^/]+" (java.util.regex.Pattern/quote %)))
-                             (str/join "/"))]
-            (re-pattern (str "^" pattern "$"))))
-        reading-post-routes))
+(def ^:private reading-post-matchers
+  (mapv clout/route-compile reading-post-routes))
+
+(defn- strip-trailing-slash
+  [path]
+  (str/replace path #"/+$" ""))
 
 (defn- reading-request?
   [{:keys [request-method uri]}]
   (or (contains? reading-methods request-method)
       (and (= :post request-method)
-           (let [path (str/replace (or uri "") #"/+$" "")]
-             (boolean (some #(re-matches % path) reading-post-patterns))))))
+           (let [request {:uri (strip-trailing-slash (or uri ""))}]
+             (boolean (some #(clout/route-matches % request) reading-post-matchers))))))
 
 (defn refuse-unless-reading
   "Middleware that refuses a request of a live preview (one with `:previewing-admin-id`) that isn't a read with a 403

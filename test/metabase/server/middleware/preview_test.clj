@@ -268,9 +268,10 @@
     "/api/warehouse/metadata/request"})
 
 (defn- normalize
-  "A route with its parameter names removed, so renaming a parameter changes nothing."
+  "A route with its parameter names removed, whether written `{name}` as OpenAPI does or `:name` as `clout` does, so
+  renaming a parameter changes nothing."
   [route]
-  (str/replace route #"\{[^}]*\}" "{}"))
+  (str/replace route #"\{[^}]*\}|:[^/]+" "{}"))
 
 (defn- api-post-routes
   "Every POST route of the API, as the `paths` keys of its OpenAPI spec. The test-only `/api/testing` routes and the
