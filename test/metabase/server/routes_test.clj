@@ -155,7 +155,7 @@
 (deftest permission-preview-content-through-routes-test
   (mt/with-dynamic-fn-redefs [index/embed (fn [_request respond _raise] (respond {:status 200 :body "EMBED"}))]
     (binding [client/*url-prefix* ""]
-      (testing "an admin's session gets the page with the preview's frame rules, with the Embedding SDK's own setting and licence off"
+      (testing "an admin's session gets the page with the preview's frame rules, even with the Embedding SDK off"
         (mt/with-premium-features #{}
           (mt/with-temporary-setting-values [enable-embedding-sdk     false
                                              enable-embedding-modular false]

@@ -965,7 +965,7 @@
                  {:request-options (cond-> {:headers headers}
                                      cookie-key (assoc :cookies {session-cookie {:value cookie-key}}))}))
 
-(defn- as-current-user
+(defn- current-user-email
   "The email `GET /api/user/current` answers to a request with these `headers` and, when given, the session cookie
   `cookie-key`."
   [headers cookie-key]
@@ -983,18 +983,18 @@
    (fn [{:keys [token admin-session-key]}]
      (testing "the token alone answers as the previewed person"
        (is (= "rasta@metabase.com"
-              (as-current-user {preview-token-header token} nil))))
+              (current-user-email {preview-token-header token} nil))))
      (testing "the admin's session cookie sent with the token doesn't win"
        (is (= "rasta@metabase.com"
-              (as-current-user {preview-token-header token} admin-session-key))))
+              (current-user-email {preview-token-header token} admin-session-key))))
      (testing "the admin's `X-Metabase-Session` header sent with the token doesn't win"
        (is (= "rasta@metabase.com"
-              (as-current-user {preview-token-header token
-                                session-header       admin-session-key}
-                               nil))))
+              (current-user-email {preview-token-header token
+                                   session-header       admin-session-key}
+                                  nil))))
      (testing "guard: without the header the admin's session cookie answers as the admin"
        (is (= "crowberto@metabase.com"
-              (as-current-user {} admin-session-key)))))))
+              (current-user-email {} admin-session-key)))))))
 
 (deftest invalid-preview-token-is-refused-test
   (session.tu/do-with-preview!
@@ -1012,7 +1012,7 @@
          (t2/update! :model/PermissionPreviewSession :id id
                      {:expires_at (t/minus (t/offset-date-time) (t/seconds 1))})
          (is (= expected (refused token))))
-       (testing "an unknown token is a 401 even with the admin's `X-Metabase-Session` header, which it never falls back to"
+       (testing "an unknown token is a 401 even with the admin's session header, which it never falls back to"
          (is (= expected
                 (user-current 401
                               {preview-token-header (str "mbpv_" (random-uuid))
@@ -1037,16 +1037,16 @@
                     :metabase-session-key  admin-session-key
                     :metabase-session-type :normal}]
        (testing "a valid token adds the person, the admin and the \"preview\" auth method, and drops the session"
-         (is (=? {:metabase-user-id      (mt/user->id :rasta)
-                  :is-superuser?         false
-                  :previewing-admin-id   (mt/user->id :crowberto)
-                  :embedding/auth-method "preview"
-                  :metabase-session-key  nil
-                  :metabase-session-type nil}
-                 (#'mw.session/merge-current-user-info nil request)))
-         (is (not (contains? (#'mw.session/merge-current-user-info nil request)
-                             :metabase/authed-session-key-hash))
-             "no session authenticated the request, so no session activity is recorded"))))))
+         (let [user-info (#'mw.session/merge-current-user-info nil request)]
+           (is (=? {:metabase-user-id      (mt/user->id :rasta)
+                    :is-superuser?         false
+                    :previewing-admin-id   (mt/user->id :crowberto)
+                    :embedding/auth-method "preview"
+                    :metabase-session-key  nil
+                    :metabase-session-type nil}
+                   user-info))
+           (is (not (contains? user-info :metabase/authed-session-key-hash))
+               "no session authenticated the request, so no session activity is recorded")))))))
 
 (deftest preview-token-is-ignored-on-bearer-only-paths-test
   (session.tu/do-with-preview!

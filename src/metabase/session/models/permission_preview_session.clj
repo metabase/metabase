@@ -38,27 +38,13 @@
 (defn- generate-token []
   (str token-prefix (random-uuid)))
 
-(defn- hash-token [token]
+(defn- hash-token
+  "Hash a preview token the way a Session key is hashed, so the token is never stored."
+  [token]
   (models.session/hash-session-key token))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
-
-(defn- check-previewable-user
-  "Throw a 404 when there is no User with `user-id`, and a 400 for each User who can't be previewed: an admin, a
-  deactivated user, a user who isn't a person, and a tenant user who can't sign in."
-  [user-id]
-  (let [user (api/check-404 (session.db/previewable-user user-id))]
-    (api/check (= :personal (keyword (:type user)))
-               400 (tru "Only active users who aren''t admins can be previewed."))
-    (api/check (not (:is_superuser user))
-               400 (tru "Admins can''t be previewed: they see everything."))
-    (api/check (:is_active user)
-               400 (tru "Only active users who aren''t admins can be previewed."))
-    (when-let [tenant-id (:tenant_id user)]
-      (api/check (and (premium-features/enable-tenants?)
-                      (setting/get :use-tenants)
-                      (session.db/tenant-active? tenant-id))
-                 400 (tru "Only active users who aren''t admins can be previewed.")))))
+;; The rows only: batched, no checks, no events.
 
 (mu/defn create-permission-preview-sessions! :- [:sequential ::session.schema/permission-preview-session]
   "Insert the previews `rows` and return them as stored. Publishes no event: a preview's audit row is written by the
@@ -71,7 +57,28 @@
   [ids :- [:sequential ms/PositiveInt]]
   (app-db/delete-batched! :model/PermissionPreviewSession ids {}))
 
-;;; ----------------------------------------------------- Starting ---------------------------------------------------
+;;; ------------------------------------------- Starting and ending a preview ----------------------------------------
+;; What a request does with those rows: check the person can be previewed, mint the token, write the row.
+
+(defn- check-previewable-user
+  "Throw unless the User with `user-id` can be previewed: a 404 when there is none, and a 400 for
+  - an admin,
+  - a deactivated user,
+  - a user who isn't a person, and
+  - a tenant user who can't sign in."
+  [user-id]
+  (let [user (api/check-404 (session.db/previewable-user user-id))]
+    (api/check (= :personal (:type user))
+               400 (tru "Only active users who aren''t admins can be previewed."))
+    (api/check (not (:is_superuser user))
+               400 (tru "Admins can''t be previewed: they see everything."))
+    (api/check (:is_active user)
+               400 (tru "Only active users who aren''t admins can be previewed."))
+    (when-let [tenant-id (:tenant_id user)]
+      (api/check (and (premium-features/enable-tenants?)
+                      (setting/get :use-tenants)
+                      (session.db/tenant-active? tenant-id))
+                 400 (tru "Only active users who aren''t admins can be previewed.")))))
 
 (mu/defn start-preview! :- [:map {:closed true}
                             [:id         ms/PositiveInt]

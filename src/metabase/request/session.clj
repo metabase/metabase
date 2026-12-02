@@ -1,6 +1,7 @@
 (ns metabase.request.session
   (:require
-   [metabase.api.common :refer [*current-user* *current-user-id* *is-group-manager?* *is-superuser?* *is-data-analyst?* *previewing-admin-id*]]
+   [metabase.api.common :refer [*current-user* *current-user-id* *is-group-manager?* *is-superuser?*
+                                *is-data-analyst?* *previewing-admin-id*]]
    [metabase.permissions.core :as perms]
    [metabase.request.db :as request.db]
    [metabase.request.schema :as request.schema]
@@ -28,7 +29,9 @@
 
 (mu/defn do-with-current-user
   "Impl for [[with-current-user]] and [[metabase.server.middleware.session/with-current-user-for-request]]"
-  [{:keys [metabase-user-id is-superuser? is-data-analyst? user-locale settings is-group-manager? previewing-admin-id]} :- [:maybe [:or ::request.schema/current-user-info ::request.schema/request]]
+  [{:keys [metabase-user-id is-superuser? is-data-analyst? user-locale settings is-group-manager?
+           previewing-admin-id]}
+   :- [:maybe [:or ::request.schema/current-user-info ::request.schema/request]]
    thunk :- ifn?]
   (binding [*current-user-id*              metabase-user-id
             i18n/*user-locale*             user-locale

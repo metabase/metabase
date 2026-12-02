@@ -10,7 +10,8 @@
 (set! *warn-on-reflection* true)
 
 (defn insert-session!
-  "Insert a login session of the user `user-id`, with `extra-columns` when given, and return its key."
+  "Insert a login session of the user `user-id`, with `extra-columns` when given, and return its key. The caller wraps
+  the test in `mt/with-model-cleanup [:model/Session]`."
   ([user-id]
    (insert-session! user-id nil))
   ([user-id extra-columns]

@@ -254,29 +254,28 @@
   `:previewing-admin-id` is the admin."
   [token-hash :- :string
    liveness   :- ::session.schema/liveness-params]
-  (let [now [:current-timestamp]]
-    (t2/query-one
-     {:select    [[:person.id :metabase-user-id]
-                  [:person.is_superuser :is-superuser?]
-                  [:person.is_data_analyst :is-data-analyst?]
-                  [:person.locale :user-locale]
-                  [:preview.admin_user_id :previewing-admin-id]
-                  [:pgm.is_group_manager :is-group-manager?]]
-      :from      [[(t2/table-name :model/Session) :session]]
-      :join      [[:permission_preview_session :preview] [:= :preview.admin_session_id :session.id]]
-      :left-join (into (session.query/session-left-joins)
-                       [[(t2/table-name :model/User) :person]  [:= :person.id :preview.user_id]
-                        [:tenant :person_tenant]               [:= :person_tenant.id :person.tenant_id]
-                        [(t2/table-name :model/PermissionsGroupMembership) :pgm]
-                        [:and [:= :pgm.user_id :person.id] [:is :pgm.is_group_manager true]]])
-      :where     (into [:and
-                        [:= :preview.token_hash token-hash]
-                        [:> :preview.expires_at now]
-                        [:= :person.is_active true]
-                        [:= :person.is_superuser false]
-                        (if (:enable-tenants? liveness)
-                          [:or [:= :person_tenant.id nil] :person_tenant.is_active]
-                          [:= :person_tenant.id nil])
-                        [:= :user.is_superuser true]]
-                       (session.query/live-session-conditions liveness))
-      :limit     [:inline 1]})))
+  (t2/query-one
+   {:select    [[:person.id :metabase-user-id]
+                [:person.is_superuser :is-superuser?]
+                [:person.is_data_analyst :is-data-analyst?]
+                [:person.locale :user-locale]
+                [:preview.admin_user_id :previewing-admin-id]
+                [:pgm.is_group_manager :is-group-manager?]]
+    :from      [[(t2/table-name :model/Session) :session]]
+    :join      [[(t2/table-name :model/PermissionPreviewSession) :preview] [:= :preview.admin_session_id :session.id]]
+    :left-join (into (session.query/session-left-joins)
+                     [[(t2/table-name :model/User) :person]  [:= :person.id :preview.user_id]
+                      [:tenant :person_tenant]               [:= :person_tenant.id :person.tenant_id]
+                      [(t2/table-name :model/PermissionsGroupMembership) :pgm]
+                      [:and [:= :pgm.user_id :person.id] [:is :pgm.is_group_manager true]]])
+    :where     (into [:and
+                      [:= :preview.token_hash token-hash]
+                      [:> :preview.expires_at [:current-timestamp]]
+                      [:= :person.is_active true]
+                      [:= :person.is_superuser false]
+                      (if (:enable-tenants? liveness)
+                        [:or [:= :person_tenant.id nil] :person_tenant.is_active]
+                        [:= :person_tenant.id nil])
+                      [:= :user.is_superuser true]]
+                     (session.query/live-session-conditions liveness))
+    :limit     [:inline 1]}))

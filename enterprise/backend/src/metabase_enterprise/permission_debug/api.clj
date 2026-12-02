@@ -80,7 +80,7 @@
     :model-id model_id
     :action-type action_type}))
 
-(defn- check-browser-session!
+(defn- check-session-can-start-preview!
   "Throw a 403 unless `request` is authenticated by a login session, not an API key, and not a full-app embedding
   session."
   [request]
@@ -101,7 +101,7 @@
    {:keys [user_id]} :- [:map {:closed true}
                          [:user_id ms/PositiveInt]]
    request]
-  (check-browser-session! request)
+  (check-session-can-start-preview! request)
   (let [preview (session/start-preview! {:user-id                user_id
                                          :admin-user-id          api/*current-user-id*
                                          :admin-session-key-hash (:metabase/authed-session-key-hash request)})]
