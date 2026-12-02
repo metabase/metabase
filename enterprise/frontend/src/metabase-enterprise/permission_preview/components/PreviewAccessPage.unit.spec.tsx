@@ -43,7 +43,11 @@ const USERS = [
   }),
 ];
 
-function setup({ holdStart = false }: { holdStart?: boolean } = {}) {
+interface SetupOpts {
+  holdStart?: boolean;
+}
+
+function setup({ holdStart = false }: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
 
@@ -206,7 +210,8 @@ describe("PreviewAccessPage", () => {
       setup();
       await userEvent.click(await screen.findByText("Sandy Sales"));
       const frame = await getFrame("Sandy Sales");
-      const postMessage = jest.fn();
+      const postMessage = jest.fn<void, [unknown, unknown?]>();
+      // An iframe that is in the document has a window.
       frame.contentWindow!.postMessage = postMessage;
 
       sendMessage(createReadyMessage(), window);

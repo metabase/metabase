@@ -10,7 +10,7 @@ import { renderWithProviders, screen } from "__support__/ui";
 import type { User } from "metabase-types/api";
 import { createMockTenant, createMockUser } from "metabase-types/api/mocks";
 
-import { PreviewSidebar } from "./PreviewSidebar";
+import { PreviewTargetSidebar } from "./PreviewTargetSidebar";
 
 const ACME = createMockTenant({ id: 8, name: "Acme" });
 const BETA = createMockTenant({ id: 9, name: "Beta" });
@@ -41,12 +41,19 @@ const USERS = [
   }),
 ];
 
-function setup(users: User[] = USERS) {
+interface SetupOpts {
+  users?: User[];
+}
+
+function setup({ users = USERS }: SetupOpts = {}) {
   setupUsersEndpoints(users);
   setupTenantEntpoints([ACME]);
 
   renderWithProviders(
-    <PreviewSidebar selectedUserId={undefined} onSelect={jest.fn()} />,
+    <PreviewTargetSidebar
+      selectedUserId={undefined}
+      onSelect={jest.fn<void, [User]>()}
+    />,
     {
       storeInitialState: createMockState({
         settings: mockSettings({ "use-tenants": true }),
@@ -55,17 +62,19 @@ function setup(users: User[] = USERS) {
   );
 }
 
-describe("PreviewSidebar", () => {
+describe("PreviewTargetSidebar", () => {
   it("asks for every user and lists those who can be previewed under their headings, with their emails, never admins, deactivated users or tenant users who can't sign in", async () => {
-    setup([
-      ...USERS,
-      createMockUser({
-        id: 6,
-        common_name: "Lost Tenant",
-        email: "lost@beta.example",
-        tenant_id: BETA.id,
-      }),
-    ]);
+    setup({
+      users: [
+        ...USERS,
+        createMockUser({
+          id: 6,
+          common_name: "Lost Tenant",
+          email: "lost@beta.example",
+          tenant_id: BETA.id,
+        }),
+      ],
+    });
 
     expect(await screen.findByText("Internal users")).toBeInTheDocument();
     expect(screen.getByText("Tenant users")).toBeInTheDocument();

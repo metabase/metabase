@@ -18,17 +18,17 @@ import {
 } from "metabase-enterprise/api";
 import type { PermissionPreviewSession, User } from "metabase-types/api";
 
-import { PreviewBand } from "./PreviewBand";
 import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
-import { PreviewSidebar } from "./PreviewSidebar";
+import { PreviewTargetSidebar } from "./PreviewTargetSidebar";
+import { PreviewToolbar } from "./PreviewToolbar";
 
 export function PreviewAccessPage() {
   const [user, setUser] = useState<User | null>(null);
 
   return (
     <PermissionsPageLayout tab="preview-access">
-      <PreviewSidebar selectedUserId={user?.id} onSelect={setUser} />
+      <PreviewTargetSidebar selectedUserId={user?.id} onSelect={setUser} />
       <Flex flex={1} miw={0} mih={0} h="100%">
         {user ? (
           <Preview user={user} />
@@ -126,7 +126,7 @@ function Preview({ user }: { user: User }) {
     }
   }, []);
 
-  // The frame loads again for each item the band opens.
+  // The frame loads again for each item the toolbar opens.
   function handleOpen(openItem: string, openLinkText: string) {
     setItem(openItem);
     setLinkText(openLinkText);
@@ -145,7 +145,7 @@ function Preview({ user }: { user: User }) {
           {refusal}
         </Text>
       ) : (
-        <PreviewBand
+        <PreviewToolbar
           user={user}
           isStarted={session != null}
           linkText={linkText}
@@ -161,10 +161,8 @@ function Preview({ user }: { user: User }) {
         mih={0}
         pos="relative"
         bdrs="md"
-        style={{
-          border: "1px solid var(--mb-color-border-neutral-strong)",
-          overflow: "hidden",
-        }}
+        bd="1px solid var(--mb-color-border-neutral-strong)"
+        style={{ overflow: "hidden" }}
       >
         {session && !isEnded && (
           <PreviewFrame
