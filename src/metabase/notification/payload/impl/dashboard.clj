@@ -41,6 +41,16 @@
        (filter #(or (:include_csv %) (:include_xls %)))
        (into #{} (keep :card_id))))
 
+(defn- top-level-parameters
+  "Removes the parameters that a dashcard or heading in `parts` shows inline."
+  [parameters parts]
+  (let [inline-param-ids (into #{}
+                               (comp (mapcat #(or (get-in % [:dashcard :visualization_settings :inline_parameters])
+                                                  (:inline_parameters %)))
+                                     (keep :id))
+                               parts)]
+    (remove (comp inline-param-ids :id) parameters)))
+
 (defn- remove-empty-parts
   "Removes cards without rows, then each tab, with its title and text, that has no card left."
   [parts]
@@ -67,10 +77,11 @@
           attached-ids (attached-card-ids dashboard_subscription)
           only-card-ids (when (attachment-only? handlers)
                           attached-ids)
-          dashboard-parts (cond->> (notification.execute/execute-dashboard dashboard-id creator_id parameters
-                                                                           {:dashboard         dashboard
-                                                                            :only-card-ids     only-card-ids
-                                                                            :attached-card-ids attached-ids})
+          all-parts    (notification.execute/execute-dashboard dashboard-id creator_id parameters
+                                                               {:dashboard         dashboard
+                                                                :only-card-ids     only-card-ids
+                                                                :attached-card-ids attached-ids})
+          dashboard-parts (cond->> all-parts
                             (:skip_if_empty dashboard_subscription)
                             remove-empty-parts)
           attachment-parts (vec (email.result-attachment/assoc-attachment-booleans
@@ -85,6 +96,7 @@
                                 :color_text_light  channel.render/color-text-light
                                 :color_text_medium channel.render/color-text-medium}
        :parameters             parameters
+       :top_level_parameters   (top-level-parameters parameters all-parts)
        :dashboard_subscription dashboard_subscription})))
 
 (mu/defmethod notification.payload/skip-reason :notification/dashboard
