@@ -4921,6 +4921,7 @@
            core.initialization-status
            driver
            events
+           global-system
            lib.schema
            models
            notification
