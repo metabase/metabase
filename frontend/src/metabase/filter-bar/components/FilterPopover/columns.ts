@@ -1,13 +1,14 @@
 import type { DraftPick } from "../../editor";
 import { BOOL_OP_TEXT, type BoolOpToken } from "../../model";
 import type { ColumnGroup, ColumnItem } from "../../types";
-import { findExact, isMatch } from "../SuggestionList/search";
+
+import { findExact, isMatch } from "./SuggestionList/search";
 import type {
   SuggestionGroup,
   SuggestionItem,
   SuggestionLabel,
   SuggestionRow,
-} from "../SuggestionList/utils";
+} from "./SuggestionList/utils";
 
 export const getItemDisplay = <F>(item: ColumnItem<F>) =>
   item.type === "column" ? item.column : item;

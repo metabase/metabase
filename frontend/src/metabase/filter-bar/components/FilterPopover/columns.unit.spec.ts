@@ -2,8 +2,8 @@ import type { IconName } from "metabase-types/api";
 
 import type { DraftPick } from "../../editor";
 import type { ColumnGroup, ColumnItem } from "../../types";
-import type { SuggestionGroup } from "../SuggestionList/utils";
 
+import type { SuggestionGroup } from "./SuggestionList/utils";
 import { getColumnSuggestions, getItemDisplay } from "./columns";
 
 const ICON: IconName = "string";

@@ -16,12 +16,9 @@ import {
 import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
 import type { FilterBarAdapter } from "../../types";
 import { AnchorTarget, type GetAnchorRect } from "../AnchorTarget/AnchorTarget";
-import {
-  type ListKeys,
-  SuggestionList,
-} from "../SuggestionList/SuggestionList";
-import type { SuggestionGroup } from "../SuggestionList/utils";
 
+import { type ListKeys, SuggestionList } from "./SuggestionList/SuggestionList";
+import type { SuggestionGroup } from "./SuggestionList/utils";
 import { getColumnSuggestions } from "./columns";
 import { getOperatorSuggestions } from "./operators";
 

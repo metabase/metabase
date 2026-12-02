@@ -11,7 +11,7 @@ import { useLatest } from "react-use";
 import { type DraftSuggestion, readTokens } from "../../editor";
 import { isPillToken } from "../../model";
 import type { FilterBarProps, FilterParts } from "../../types";
-import type { ListKeys } from "../SuggestionList/SuggestionList";
+import type { ListKeys } from "../FilterPopover/types";
 
 import { createExtensions } from "./extensions";
 import { useExternalEditor } from "./use-external-editor";
