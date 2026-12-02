@@ -4,6 +4,11 @@ import fetchMock, { type CallLog } from "fetch-mock";
 import _ from "underscore";
 
 import {
+  expectTooltip,
+  getChartSurface,
+  hoverChartElement,
+} from "__support__/echarts-interaction";
+import {
   act,
   fireEvent,
   mockGetBoundingClientRect,
@@ -17,10 +22,7 @@ import { serializeCardForUrl } from "metabase/common/utils/card";
 import { color } from "metabase/ui/colors";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
-import {
-  ECHARTS_TOOLTIP_CONTAINER_CLASS,
-  TREND_LINE_WIDTH,
-} from "metabase/viz-core";
+import { TREND_LINE_WIDTH } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -369,103 +371,23 @@ function getXYTransform(element: Element) {
   return { x, y };
 }
 
-type ChartPoint = { x: number; y: number };
-
-interface ChartElementStyle {
-  fill?: unknown;
-  stroke?: unknown;
-  opacity?: unknown;
-}
-
 /**
- * The center of a chart element. zrender finds the hovered element by geometry
- * rather than by DOM target. Matching elements are ordered from left to right.
+ * The center of the goal marker. Its hit area is a transparent circle, and
+ * zrender finds the hovered element by geometry rather than by DOM target.
  */
-function getChartElementPoint(
-  chart: HTMLElement,
-  isTarget: (style: ChartElementStyle, isSymbol: boolean) => boolean,
-  index = 0,
-): ChartPoint {
+function getGoalMarkerPoint(chart: HTMLElement) {
   const zr = checkNotNull(getInstanceByDom(chart)).getZr();
-  const elements = zr.storage
-    .getDisplayList()
-    .filter((element) => {
-      const shape: unknown = Reflect.get(element, "shape");
-      const isSymbol =
-        _.isObject(shape) && Reflect.get(shape, "symbolType") != null;
-      return isTarget(element.style, isSymbol);
-    })
-    .map((element) => {
-      const rect = element.getBoundingRect().clone();
-      rect.applyTransform(element.getComputedTransform());
-      return rect;
-    })
-    .sort((a, b) => a.x - b.x);
-  const rect = checkNotNull(elements.at(index));
+  const marker = checkNotNull(
+    zr.storage.getDisplayList().find((element) => element.style.opacity === 0),
+  );
+  const rect = marker.getBoundingRect().clone();
+  rect.applyTransform(marker.getComputedTransform());
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 }
 
-function getChartSurface(chart: HTMLElement) {
-  return checkNotNull(chart.querySelector("svg"));
-}
-
-function hoverChartPoint(chart: HTMLElement, { x, y }: ChartPoint) {
-  fireEvent.mouseMove(getChartSurface(chart), {
-    clientX: x,
-    clientY: y,
-  });
-}
-
-function hoverDataPoint(chart: HTMLElement, stroke: string, index = 0) {
-  hoverChartPoint(
-    chart,
-    getChartElementPoint(
-      chart,
-      (style, isSymbol) => isSymbol && style.stroke === stroke,
-      index,
-    ),
-  );
-}
-
-// the goal marker's hit area is a transparent circle
 function hoverGoalMarker(chart: HTMLElement) {
-  hoverChartPoint(
-    chart,
-    getChartElementPoint(chart, (style) => style.opacity === 0),
-  );
-}
-
-async function getTooltip(header: string) {
-  await waitFor(() =>
-    expect(
-      within(screen.getByTestId("echarts-tooltip")).getByTestId(
-        "echarts-tooltip-header",
-      ),
-    ).toHaveTextContent(new RegExp(`^${header}$`)),
-  );
-  const tooltip = screen.getByTestId("echarts-tooltip");
-  // a fixed container keeps the tooltip above the fold in an embedded chart
-  // (metabase#51904)
-  expect(
-    // eslint-disable-next-line testing-library/no-node-access -- the tooltip container has no role or label
-    tooltip.closest(`.${ECHARTS_TOOLTIP_CONTAINER_CLASS}`),
-  ).toHaveStyle({ position: "fixed" });
-  return tooltip;
-}
-
-function assertTooltipRow(
-  tooltip: HTMLElement,
-  { name, value, color }: { name: string; value: string; color?: string },
-) {
-  // eslint-disable-next-line testing-library/no-node-access -- a tooltip row is a table row with no accessible name
-  const row = checkNotNull(within(tooltip).getByText(name).closest("tr"));
-  expect(within(row).getByText(value)).toBeInTheDocument();
-  if (color) {
-    // eslint-disable-next-line testing-library/no-node-access -- the series color is a styled marker with no role or label
-    expect(row.querySelector("td span")).toHaveClass(
-      `marker-${color.replace("#", "")}`,
-    );
-  }
+  const { x, y } = getGoalMarkerPoint(chart);
+  fireEvent.mouseMove(getChartSurface(chart), { clientX: x, clientY: y });
 }
 
 async function openVizSettings() {
@@ -1053,22 +975,17 @@ describe("QueryBuilder > line chart", () => {
       expect(getCircles(chart, "#509EE3")).toHaveLength(ratings.length),
     );
 
-    hoverDataPoint(chart, "#509EE3", 3);
-    const tooltip = await getTooltip("2.7");
-    assertTooltipRow(tooltip, {
-      name: "Count",
-      value: "191",
-      color: "#509EE3",
+    await hoverChartElement(chart, {
+      seriesIndex: 0,
+      dataIndex: ratings.indexOf(2.7),
     });
-    assertTooltipRow(tooltip, {
-      name: "Sum of Total",
-      value: "14,747.05",
-      color: "#88BF4D",
-    });
-    assertTooltipRow(tooltip, {
-      name: "Average of Quantity",
-      value: "4.3",
-      color: "#A989C5",
+    await expectTooltip({
+      header: "2.7",
+      rows: [
+        "#509EE3 | Count | 191",
+        "#88BF4D | Sum of Total | 14,747.05",
+        "#A989C5 | Average of Quantity | 4.3",
+      ],
     });
   });
 
@@ -1096,9 +1013,14 @@ describe("QueryBuilder > line chart", () => {
       expect(getCircles(chart, "#509EE3")).toHaveLength(weeks.length),
     );
 
-    hoverDataPoint(chart, "#509EE3", 0);
-    const tooltip = await getTooltip("April 27 – May 3, 2025");
-    assertTooltipRow(tooltip, { name: "Count", value: "1", color: "#509EE3" });
+    await hoverChartElement(chart, {
+      seriesIndex: 0,
+      dataIndex: 0,
+    });
+    await expectTooltip({
+      header: "April 27 – May 3, 2025",
+      rows: ["#509EE3 | Count | 1"],
+    });
   });
 
   it("should be possible to update/change label for an empty row value (metabase#12128)", async () => {
@@ -1730,13 +1652,11 @@ describe("QueryBuilder > line chart", () => {
     await waitFor(() =>
       expect(getCircles(chart, "#88BF4D").length).toBeGreaterThan(0),
     );
-    hoverDataPoint(chart, "#88BF4D", 0);
-    const tooltip = await getTooltip("2025");
-    assertTooltipRow(tooltip, {
-      name: "Foo",
-      value: "3,236",
-      color: "#88BF4D",
+    await hoverChartElement(chart, {
+      seriesIndex: 0,
+      dataIndex: 0,
     });
+    await expectTooltip({ header: "2025", rows: ["#88BF4D | Foo | 3,236"] });
 
     expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(1);
   });
@@ -1830,10 +1750,17 @@ describe("QueryBuilder > line chart", () => {
       expect(getCircles(chart, "#88BF4D")).toHaveLength(0);
       expect(getCircles(chart, "#A989C5").length).toBeGreaterThan(0);
 
-      hoverDataPoint(chart, "#A989C5", 0);
-      const tooltip = await getTooltip("April 2025");
-      assertTooltipRow(tooltip, { name: "Sum of Total", value: "$52.76" });
-      assertTooltipRow(tooltip, { name: "Average of Quantity", value: "2" });
+      await hoverChartElement(chart, {
+        seriesIndex: 1,
+        dataIndex: 0,
+      });
+      await expectTooltip({
+        header: "April 2025",
+        rows: [
+          "#EF8C8C | Sum of Total | $52.76",
+          "#A989C5 | Average of Quantity | 2",
+        ],
+      });
     });
   });
 });
