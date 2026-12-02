@@ -261,12 +261,25 @@
            (assoc :creator_id api/*current-user-id*))
        (lib/normalize ::queries.schema/card.create)))
 
+(defn- check-create-new-cards
+  "Checks the current user can create `cards`, asking once for all of them and one by one only to throw the error of
+  the one that cannot, and that their goals are valid."
+  [cards]
+  (let [pairs (mapv #(vector % nil) cards)]
+    (when-not (queries.card/can-create-all? pairs)
+      (doseq [card cards]
+        (api/create-check :model/Card card))
+      (api/check-403 false))
+    (queries.card/check-new-cards-goal-references pairs)))
+
 (defn- create-new-cards!
-  "Creates the new Cards of `dashcards`, each of which has its `::slot`, in one call and returns them in slot order."
+  "Checks that the current user can create the new Cards of `dashcards`, each of which has its `::slot`, and run their
+  queries, then creates them in one call and returns them in slot order."
   [dashcards]
   (let [cards (into [] (comp (mapcat (fn [{:keys [card series]}] (cons card series)))
                              (filter ::slot))
                     dashcards)]
+    (check-create-new-cards cards)
     (query-perms/check-run-permissions-for-queries (mapv :dataset_query cards))
     (if (seq cards) (queries.card/create-cards! (mapv new-card-row cards)) [])))
 

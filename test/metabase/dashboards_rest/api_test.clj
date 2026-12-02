@@ -6190,8 +6190,10 @@
   (mt/with-temp [:model/Collection {coll-id :id} {}]
     (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
     (mt/with-test-user :rasta
-      (let [check!     #'api.dashboard/check-create-transient-dashboard-cards
-            statements (fn [n] (t2/with-call-count [call-count] (check! (transient-dashboard-body n) coll-id) (call-count)))]
+      (let [check!     #'dashboards.write/check-create-new-cards
+            cards      (fn [n] (mapv #(assoc (:card %) :collection_id coll-id)
+                                     (:dashcards (transient-dashboard-body n))))
+            statements (fn [n] (t2/with-call-count [call-count] (check! (cards n)) (call-count)))]
         (statements 2)
         (is (= (statements 4) (statements 10)))))))
 
@@ -6247,6 +6249,93 @@
             (mt/user-http-request :rasta :post 403 (str "dashboard/save/collection/" coll-id) body)
             (is (zero? (t2/count :model/Card :collection_id coll-id)))
             (is (zero? (t2/count :model/Dashboard :collection_id coll-id)))))))))
+
+(defn- transient-dashboard-with-unknown-card-id
+  "A transient dashboard named `dashboard-name` with one new Card named `dashboard-name` that has `settings` and
+  `card-id`, an `:id` that no Card has. With `series?` that Card is the series Card of a dashcard whose own new Card is
+  named `dashboard-name` followed by \" card\", else it is the dashcard's Card."
+  ([dashboard-name settings]
+   (transient-dashboard-with-unknown-card-id dashboard-name Integer/MAX_VALUE settings false))
+  ([dashboard-name card-id settings series?]
+   (let [body (-> (transient-dashboard-body 1)
+                  (assoc :name dashboard-name)
+                  (assoc-in [:dashcards 0 :card :name] (str dashboard-name " card")))
+         card (assoc (get-in body [:dashcards 0 :card])
+                     :id card-id :name dashboard-name :visualization_settings settings)]
+     (if series?
+       (assoc-in body [:dashcards 0 :series] [card])
+       (assoc-in body [:dashcards 0 :card] card)))))
+
+(defn- count-card-goal [card-id]
+  {:id card-id :type "card" :column "count"})
+
+(deftest save-transient-dashboard-checks-goals-of-new-card-with-unknown-id-test
+  (search.tu/with-index-disabled
+    (let [count-query (mt/mbql-query venues {:aggregation [[:count]]})]
+      (mt/with-temp [:model/Collection {coll-id :id}        {}
+                     :model/Collection {secret-coll-id :id} {}
+                     :model/Card       {secret-id :id}      {:collection_id secret-coll-id :dataset_query count-query}
+                     :model/Card       {readable-id :id}    {:collection_id coll-id :dataset_query count-query}]
+        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+        (perms/revoke-collection-permissions! (perms-group/all-users) secret-coll-id)
+        (mt/with-model-cleanup [:model/Card :model/Dashboard]
+          (doseq [path               [(str "dashboard/save/collection/" coll-id) "dashboard/save"]
+                  [id-label card-id] [["made-up id" Integer/MAX_VALUE] ["string id" "unsaved"]]
+                  [place series?]    [["card" false] ["series card" true]]]
+            (testing (str path ", " place " with a " id-label)
+              (testing "a goal reading a card the user cannot read is refused"
+                (let [dashboard-name (str path " " place " " id-label " unreadable goal")]
+                  (is (= "You don't have permissions to do that."
+                         (mt/user-http-request :rasta :post 403 path
+                                               (transient-dashboard-with-unknown-card-id
+                                                dashboard-name card-id
+                                                {:graph.goal_value (count-card-goal secret-id)} series?))))
+                  (is (not (t2/exists? :model/Card :name [:like (str dashboard-name "%")])))
+                  (is (not (t2/exists? :model/Dashboard :name dashboard-name)))))
+              (testing "a goal reading a readable card saves"
+                (let [dashboard-name (str path " " place " " id-label " readable goal")]
+                  (mt/user-http-request :rasta :post 200 path
+                                        (transient-dashboard-with-unknown-card-id
+                                         dashboard-name card-id
+                                         {:graph.goal_value (count-card-goal readable-id)} series?))
+                  (is (=? {:graph.goal_value (count-card-goal readable-id)}
+                          (t2/select-one-fn :visualization_settings :model/Card :name dashboard-name))))))))))))
+
+(deftest save-transient-dashboard-checks-timelines-of-new-card-with-unknown-id-test
+  (search.tu/with-index-disabled
+    (mt/with-temp [:model/Collection {coll-id :id}        {}
+                   :model/Collection {hidden-coll-id :id} {}
+                   :model/Timeline   {timeline-id :id}    {:collection_id hidden-coll-id}]
+      (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+      (perms/revoke-collection-permissions! (perms-group/all-users) hidden-coll-id)
+      (mt/with-model-cleanup [:model/Card :model/Dashboard]
+        (doseq [path [(str "dashboard/save/collection/" coll-id) "dashboard/save"]]
+          (testing (str path " refuses a new card that shows a timeline the user cannot read")
+            (let [dashboard-name (str path " unreadable timeline")]
+              (mt/user-http-request :rasta :post 403 path
+                                    (transient-dashboard-with-unknown-card-id
+                                     dashboard-name {:timeline.selected_timeline_ids [timeline-id]}))
+              (is (not (t2/exists? :model/Card :name dashboard-name)))
+              (is (not (t2/exists? :model/Dashboard :name dashboard-name))))))))))
+
+(deftest save-transient-dashboard-refuses-existing-card-the-user-cannot-read-test
+  (search.tu/with-index-disabled
+    (mt/with-temp [:model/Collection {coll-id :id}        {}
+                   :model/Collection {secret-coll-id :id} {}
+                   :model/Card       {secret-id :id
+                                      secret-name :name}  {:collection_id secret-coll-id
+                                                           :name          "transient save unreadable existing card"}]
+      (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+      (perms/revoke-collection-permissions! (perms-group/all-users) secret-coll-id)
+      (mt/with-model-cleanup [:model/Card :model/Dashboard]
+        (doseq [path [(str "dashboard/save/collection/" coll-id) "dashboard/save"]]
+          (testing path
+            (let [dashboard-name (str path " unreadable existing card")]
+              (mt/user-http-request :rasta :post 403 path
+                                    {:name      dashboard-name
+                                     :dashcards [{:row 0 :col 0 :size_x 4 :size_y 4 :card {:id secret-id}}]})
+              (is (= 1 (t2/count :model/Card :name secret-name)))
+              (is (not (t2/exists? :model/Dashboard :name dashboard-name))))))))))
 
 ;;; +--------------------------------------------------------------------------------------------------+
 ;;; |       result_metadata persistence with parameters (QUE2-502)                                     |
