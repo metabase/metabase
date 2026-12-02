@@ -47,13 +47,14 @@
   "The content of the file at `path` at the tip of `branch` of the repository of `url`."
   [url branch path]
   (let [repo (repository! url)]
-    (protocol/read-file repo (protocol/version repo branch) path)))
+    (when-let [id (get (protocol/file-ids repo (protocol/version repo branch)) path)]
+      (get (protocol/read-blobs repo [id]) id))))
 
 (defn files!
   "The paths of the files at the tip of `branch` of the repository of `url`."
   [url branch]
   (let [repo (repository! url)]
-    (set (protocol/list-files repo (protocol/version repo branch)))))
+    (set (keys (protocol/file-ids repo (protocol/version repo branch))))))
 
 (defn entity-path!
   "The path of the YAML file of `entity` at the tip of `branch` of the repository of `url`, or nil."
