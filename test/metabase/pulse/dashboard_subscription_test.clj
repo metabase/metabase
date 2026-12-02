@@ -1140,12 +1140,17 @@
                                                                       (lib/filter (lib/= id-col -1)))}
          :model/Card          {full-card-id :id}  {:name          "Full card"
                                                    :dataset_query (lib/query mp venues)}
-         :model/Dashboard     {dashboard-id :id}  {:name "Dashboard"}
+         :model/Dashboard     {dashboard-id :id}  {:name       "Dashboard"
+                                                   :parameters [{:id "p1" :name "Category" :slug "category"
+                                                                 :type "category" :default ["Gizmo"]}
+                                                                {:id "p2" :name "Price" :slug "price"
+                                                                 :type "category" :default [1]}]}
          :model/DashboardTab  {empty-tab-id :id}  {:name "Empty tab" :position 0 :dashboard_id dashboard-id}
          :model/DashboardTab  {full-tab-id :id}   {:name "Full tab" :position 1 :dashboard_id dashboard-id}
          :model/DashboardCard _                   {:dashboard_id           dashboard-id
                                                    :dashboard_tab_id       empty-tab-id
                                                    :row                    0
+                                                   :inline_parameters      ["p1"]
                                                    :visualization_settings {:virtual_card {:display "heading"}
                                                                             :text         "Empty tab heading"}}
          :model/DashboardCard _                   {:dashboard_id     dashboard-id
@@ -1155,15 +1160,17 @@
          :model/DashboardCard _                   {:dashboard_id     dashboard-id
                                                    :dashboard_tab_id full-tab-id
                                                    :card_id          full-card-id}]
-        (is (= [[:tab-title "Full tab"] [:card nil]]
-               (->> (notification.payload/payload
-                     {:payload_type           :notification/dashboard
-                      :creator_id             (mt/user->id :rasta)
-                      :handlers               []
-                      :dashboard_subscription {:dashboard_id  dashboard-id
-                                               :skip_if_empty true}})
-                    :dashboard_parts
-                    (map (juxt :type :text)))))))))
+        (let [payload (notification.payload/payload
+                       {:payload_type           :notification/dashboard
+                        :creator_id             (mt/user->id :rasta)
+                        :handlers               []
+                        :dashboard_subscription {:dashboard_id  dashboard-id
+                                                 :skip_if_empty true}})]
+          (is (= [[:tab-title "Full tab"] [:card nil]]
+                 (map (juxt :type :text) (:dashboard_parts payload))))
+          (testing "filter shown inline on left-out heading is not shown as dashboard filter"
+            (is (= ["Price"]
+                   (map :name (:top_level_parameters payload))))))))))
 
 (deftest render-dashboard-with-tabs-test
   (tests!
