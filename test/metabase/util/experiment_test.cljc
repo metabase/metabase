@@ -264,3 +264,14 @@
       (swap! log.throttle/state assoc [::experiment/throttle exp-name] (- (#'log.throttle/now-ms) 60000))
       (attempt!)
       (is (= 2 @runs)))))
+
+#?(:clj
+   (deftest throttle-interval-past-long-range-test
+     (testing "an interval too large for a long still returns the control, and throttles after the first run"
+       (let [exp-name (keyword "test" (str (gensym "huge-interval")))
+             runs     (atom 0)
+             attempt! #(experiment/experiment {:name exp-name, :min-interval-ms ##Inf, :report-fn (constantly nil)}
+                                              :control
+                                              (do (swap! runs inc) :control))]
+         (is (= {:results [:control :control], :runs 1}
+                {:results [(attempt!) (attempt!)], :runs @runs}))))))

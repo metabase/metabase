@@ -86,7 +86,11 @@
    Checks the global kill switch and throttle, and if both allow, runs the candidate."
   [{:keys [name min-interval-ms comparator-fn report-fn]} control-outcome control-duration-ns candidate-thunk]
   (when (and (experiments-enabled?)
-             (log.throttle/allow? [::throttle name] (or min-interval-ms 1000)))
+             ;; on the JVM `allow?` takes a `long`, so an interval past its range is clamped, rather than
+             ;; throwing in place of the control
+             (log.throttle/allow? [::throttle name]
+                                  #?(:clj  (long (min (or min-interval-ms 1000) Long/MAX_VALUE))
+                                     :cljs (or min-interval-ms 1000))))
     (let [comparator-fn (or comparator-fn =)
           report-fn (or report-fn @default-report-fn)
           run-fn
