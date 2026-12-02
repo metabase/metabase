@@ -1,10 +1,5 @@
 import { useMemo } from "react";
 
-import {
-  skipToken,
-  useGetAdhocQueryQuery,
-  useGetCardQueryQuery,
-} from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { useMetadataProvider } from "metabase/metadata-store";
 import * as Lib from "metabase-lib";
@@ -23,6 +18,7 @@ import { computeAnalysisSettings, getAnalysisConfig } from "./analyses/config";
 import type { AnalysisSettingsByKind } from "./analyses/types";
 import { getProductAnalysis } from "./analysis-card";
 import { type RoleColumnKeys, getAnalysisState } from "./analysis-state";
+import { useAnalysisRun } from "./use-analysis-run";
 import { useStableQuery } from "./use-stable-value";
 
 export type DrillBuild =
@@ -169,7 +165,8 @@ type UseAnalysisResult<K extends ProductAnalyticsKind> = {
 
 /**
  * Computes the analysis's settings, builds its query, and runs it, or runs
- * `cardId` when it's given.
+ * `cardId` when it's given. It doesn't run again when the card is renamed, or
+ * when the query it ran is saved as the card.
  */
 export const useAnalysis = <K extends ProductAnalyticsKind>({
   kind,
@@ -198,20 +195,11 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
     () => (query !== undefined ? Lib.toJsQuery(query) : undefined),
     [query],
   );
-  const adhocRun = useGetAdhocQueryQuery(
-    cardId === undefined && datasetQuery !== undefined
-      ? datasetQuery
-      : skipToken,
-  );
-  const cardRun = useGetCardQueryQuery(
-    cardId !== undefined ? { cardId } : skipToken,
-  );
   const {
-    // `currentData`, not `data`: `data` keeps the previous query's result.
-    currentData: dataset,
+    dataset,
     error: requestError,
-    isFetching,
-  } = cardId !== undefined ? cardRun : adhocRun;
+    isRunning,
+  } = useAnalysisRun({ cardId, datasetQuery });
 
   const rawSeries = useMemo(
     (): RawSeries | null =>
@@ -248,7 +236,7 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
     datasetQuery,
     drill: drillQuery !== undefined ? { query: drillQuery } : build?.drill,
     rawSeries,
-    isRunning: isFetching,
+    isRunning,
     error: error !== undefined ? getErrorMessage(error) : undefined,
   };
 };

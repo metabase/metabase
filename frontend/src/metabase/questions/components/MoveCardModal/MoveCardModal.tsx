@@ -2,7 +2,7 @@ import { useState } from "react";
 import { c, t } from "ttag";
 import _ from "underscore";
 
-import { getDashboard, useUpdateCardMutation } from "metabase/api";
+import { useUpdateCardMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { QuestionMoveConfirmModal } from "metabase/common/collections/components/QuestionMoveConfirmModal";
 import type { MoveDestination } from "metabase/common/collections/types";
@@ -17,10 +17,10 @@ import { MoveModal } from "metabase/common/components/Pickers";
 import { useDispatch } from "metabase/redux";
 import { questionUpdated } from "metabase/redux/query-builder";
 import { addUndo } from "metabase/redux/undo";
-import { useNavigate } from "metabase/router";
 import { Icon, Radio, Text, Title } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import type { Card } from "metabase-types/api";
+
+import { useNavigateToDashboardQuestion } from "../../hooks/use-navigate-to-dashboard-question";
 
 import MoveCardToast from "./MoveCardToast";
 
@@ -36,7 +36,7 @@ type ConfirmationTypes =
 
 export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
   const dispatch = useDispatch();
-  const navigate = useNavigate();
+  const navigateToDashboardQuestion = useNavigateToDashboardQuestion();
 
   const [updateCard] = useUpdateCardMutation();
 
@@ -84,26 +84,10 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
         );
 
         if (destination.model === "dashboard") {
-          const dashboard = await dispatch(
-            getDashboard.initiate({ id: destination.id }),
-          )
-            .unwrap()
-            .catch(() => undefined); // we can fallback to navigation w/o this info
-          const dashcard = dashboard?.dashcards.find(
-            (c) => c.card_id === card.id,
-          );
-
-          if (!dashboard || !dashcard) {
-            console.warn(
-              "Could not fetch dashcard position on dashboard, falling back to navigation without auto-scrolling",
-            );
-          }
-
-          const url = Urls.dashboard(
-            { id: destination.id, name: "", ...dashboard },
-            { editMode: true, scrollToDashcard: dashcard?.id },
-          );
-          navigate(url);
+          await navigateToDashboardQuestion({
+            dashboardId: destination.id,
+            cardId: card.id,
+          });
         }
 
         onClose();

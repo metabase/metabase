@@ -166,6 +166,7 @@ const setup = ({
 const getCardRuns = () =>
   fetchMock.callHistory.calls(`path:/api/card/${CARD.id}/query`);
 const getQueryRuns = () => fetchMock.callHistory.calls("path:/api/dataset");
+const getCardFetches = () => fetchMock.callHistory.calls(`card-${CARD.id}-get`);
 
 const changeGranularity = async (from: string, to: string) => {
   await userEvent.click(
@@ -250,6 +251,9 @@ describe("SavedAnalysisPage", () => {
     await waitFor(() => expect(router.location.hash).toBe(""));
     expect(screen.getByRole("button", { name: "by day" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    // The result on screen is already the saved card's.
+    expect(getCardRuns()).toHaveLength(1);
+    expect(getQueryRuns()).toHaveLength(1);
   });
 
   it("saves a copy with unsaved changes without asking to discard them", async () => {
@@ -313,9 +317,13 @@ describe("SavedAnalysisPage", () => {
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 
-  it("renames the card from its title", async () => {
+  it("renames the card from its title, without running it again", async () => {
     setup();
     const title = await screen.findByDisplayValue("Weekly habit");
+    await waitFor(() => expect(getCardRuns()).toHaveLength(1));
+    fetchMock.modifyRoute(`card-${CARD.id}-get`, {
+      response: { ...CARD, name: "Monthly habit" },
+    });
 
     await userEvent.clear(title);
     await userEvent.type(title, "Monthly habit");
@@ -329,6 +337,11 @@ describe("SavedAnalysisPage", () => {
         }),
       ).toEqual([{ name: "Monthly habit" }]),
     );
+    // The page refetches the renamed card.
+    await waitFor(() => expect(getCardFetches()).toHaveLength(2));
+    expect(screen.getByDisplayValue("Monthly habit")).toBeInTheDocument();
+    expect(getCardRuns()).toHaveLength(1);
+    expect(getQueryRuns()).toHaveLength(0);
   });
 
   it("goes back to the saved name when a rename fails", async () => {
@@ -381,6 +394,8 @@ describe("SavedAnalysisPage", () => {
     ).toBeInTheDocument();
     expect(router.location.hash).toBe("");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await waitFor(() => expect(getCardRuns()).toHaveLength(2));
+    expect(getQueryRuns()).toHaveLength(0);
   });
 
   it("builds the analysis with the saved role columns, not the table's", async () => {

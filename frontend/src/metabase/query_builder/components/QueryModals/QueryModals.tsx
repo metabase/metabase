@@ -4,7 +4,6 @@ import { useLatest } from "react-use";
 import { t } from "ttag";
 import _ from "underscore";
 
-import { getDashboard } from "metabase/api";
 import { useGetDefaultCollectionId } from "metabase/common/collections/hooks";
 import { CopyModal } from "metabase/common/components/CopyModal";
 import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
@@ -15,11 +14,10 @@ import { QuestionAlertListModal } from "metabase/notifications/modals";
 import { MODAL_TYPES } from "metabase/querying/constants";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { MoveCardModal } from "metabase/questions/components/MoveCardModal";
+import { useNavigateToDashboardQuestion } from "metabase/questions/hooks/use-navigate-to-dashboard-question";
 import { useDispatch, useSelector } from "metabase/redux";
 import type { QueryBuilderMode, QueryModalType } from "metabase/redux/store";
-import { useNavigate } from "metabase/router";
 import { Text } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import type Question from "metabase-lib/v1/Question";
 import type { Card, DashboardTabId } from "metabase-types/api";
 
@@ -65,7 +63,6 @@ export function QueryModals({
   onChangeLocation,
 }: QueryModalsProps) {
   const dispatch = useDispatch();
-  const navigate = useNavigate();
   const [sendToast] = useToast();
 
   const initialCollectionId = useGetDefaultCollectionId();
@@ -98,34 +95,20 @@ export function QueryModals({
     [onCloseModal, onCreate],
   );
 
+  const navigateToDashboardQuestion = useNavigateToDashboardQuestion();
   const navigateToDashboardQuestionDashboard = useCallback(
-    async (question: Question, tabId?: DashboardTabId | undefined) => {
-      const cardId = question.id();
+    (question: Question, tabId?: DashboardTabId | undefined) => {
       const dashboardId = question.dashboardId();
       if (!dashboardId) {
         throw new Error("must provide a valid dashboard question");
       }
-
-      const dashboard = await dispatch(
-        getDashboard.initiate({ id: dashboardId }),
-      )
-        .unwrap()
-        .catch(() => undefined); // we can fallback to navigation w/o this info
-      const dashcard = dashboard?.dashcards.find((c) => c.card_id === cardId);
-
-      if (!dashboard || !dashcard) {
-        console.warn(
-          "Could not fetch dashcard position on dashboard, falling back to navigation without auto-scrolling",
-        );
-      }
-
-      const url = Urls.dashboard(
-        { id: dashboardId, name: "", ...question.dashboard(), ...dashboard },
-        { editMode: true, scrollToDashcard: dashcard?.id, tabId },
-      );
-      navigate(url);
+      return navigateToDashboardQuestion({
+        dashboardId,
+        cardId: question.id(),
+        tabId,
+      });
     },
-    [dispatch, navigate],
+    [navigateToDashboardQuestion],
   );
 
   const handleSaveModalCreate = useCallback(

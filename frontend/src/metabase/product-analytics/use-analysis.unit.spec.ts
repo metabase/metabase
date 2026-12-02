@@ -6,11 +6,14 @@ import {
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { renderHookWithProviders, waitFor } from "__support__/ui";
+import { act, renderHookWithProviders, waitFor } from "__support__/ui";
+import { Api } from "metabase/api";
+import { idTag } from "metabase/api/tags";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { CardId, Dataset, Table } from "metabase-types/api";
+import type { CardId, Dataset, RawSeries, Table } from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
@@ -46,11 +49,24 @@ const HABIT_DATASET: Dataset = createMockDataset({
   },
 });
 
+const CARD_ID = 7;
+
+const CARD_DATASET: Dataset = createMockDataset({
+  data: { ...HABIT_DATASET.data, rows: [[2, 20]] },
+});
+
 type SetupOpts = {
   table?: Table;
   isTableLoaded?: boolean;
-  dataset?: Dataset;
+  dataset?: Parameters<typeof setupAdhocQueryEndpoint>[0];
+  cardDataset?: Dataset | Promise<Dataset>;
   storedSettings?: Record<string, unknown>;
+  cardId?: CardId;
+};
+
+type HookProps = {
+  table?: Table;
+  storedSettings: Record<string, unknown>;
   cardId?: CardId;
 };
 
@@ -58,23 +74,32 @@ const setup = ({
   table = EVENT_TABLE,
   isTableLoaded = true,
   dataset = HABIT_DATASET,
+  cardDataset = CARD_DATASET,
   storedSettings = {},
   cardId,
 }: SetupOpts) => {
   setupAdhocQueryEndpoint(dataset);
-  if (cardId !== undefined) {
-    setupCardQueryEndpoints(createMockCard({ id: cardId }), dataset);
-  }
-  return renderHookWithProviders(
-    (props: { storedSettings: Record<string, unknown> }) =>
-      useAnalysis({
+  setupCardQueryEndpoints(createMockCard({ id: CARD_ID }), cardDataset);
+  const initialProps: HookProps = {
+    table: isTableLoaded ? table : undefined,
+    storedSettings,
+    cardId,
+  };
+  // Every render's result, including the ones `rerender` doesn't return.
+  const renders: ReturnType<typeof useAnalysis>[] = [];
+  const view = renderHookWithProviders(
+    (props: HookProps) => {
+      const analysis = useAnalysis({
         kind: "habit",
-        table: isTableLoaded ? table : undefined,
+        table: props.table,
         storedSettings: props.storedSettings,
-        cardId,
-      }),
+        cardId: props.cardId,
+      });
+      renders.push(analysis);
+      return analysis;
+    },
     {
-      initialProps: { storedSettings },
+      initialProps,
       storeInitialState: createMockState({
         entities: createMockEntitiesState({
           databases: [createSampleDatabase()],
@@ -82,9 +107,14 @@ const setup = ({
       }),
     },
   );
+  return { ...view, renders };
 };
 
 const getRunRequests = () => fetchMock.callHistory.calls("path:/api/dataset");
+const getCardRunRequests = () =>
+  fetchMock.callHistory.calls(`path:/api/card/${CARD_ID}/query`);
+
+const getRows = (rawSeries: RawSeries | null) => rawSeries?.[0].data.rows;
 
 describe("useAnalysis", () => {
   it("runs the analysis's query once, and gives its result", async () => {
@@ -128,28 +158,145 @@ describe("useAnalysis", () => {
   });
 
   it("runs the card it's given instead, and shows its result as the card", async () => {
-    const { result } = setup({ cardId: 7 });
+    const { result } = setup({ cardId: CARD_ID });
 
     await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
     expect(result.current.rawSeries?.[0]).toMatchObject({
-      card: { id: 7, name: "How many days did people show up?" },
-      data: { rows: [[1, 10]] },
+      card: { id: CARD_ID, name: "How many days did people show up?" },
+      data: { rows: [[2, 20]] },
     });
-    expect(fetchMock.callHistory.calls("path:/api/card/7/query")).toHaveLength(
-      1,
-    );
+    expect(getCardRunRequests()).toHaveLength(1);
     expect(getRunRequests()).toHaveLength(0);
   });
 
-  it("runs the card it's given before the table loads", async () => {
-    const { result } = setup({ cardId: 7, isTableLoaded: false });
+  it("runs the card it's given before the table loads, and not again once it has", async () => {
+    const { result, rerender } = setup({
+      cardId: CARD_ID,
+      isTableLoaded: false,
+    });
+
+    await waitFor(() => expect(getCardRunRequests()).toHaveLength(1));
+    expect(result.current.rawSeries).toBeNull();
+
+    rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
 
     await waitFor(() =>
-      expect(
-        fetchMock.callHistory.calls("path:/api/card/7/query"),
-      ).toHaveLength(1),
+      expect(getRows(result.current.rawSeries)).toEqual([[2, 20]]),
     );
+    expect(getCardRunRequests()).toHaveLength(1);
+    expect(getRunRequests()).toHaveLength(0);
+  });
+
+  it("keeps the result of the query it ran when the card is given with that query", async () => {
+    const { result, rerender } = setup({});
+    await waitFor(() =>
+      expect(getRows(result.current.rawSeries)).toEqual([[1, 10]]),
+    );
+
+    rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
+
+    expect(result.current.isRunning).toBe(false);
+    expect(getRows(result.current.rawSeries)).toEqual([[1, 10]]);
+    expect(result.current.rawSeries?.[0].card.id).toBe(CARD_ID);
+    expect(getCardRunRequests()).toHaveLength(0);
+    expect(getRunRequests()).toHaveLength(1);
+  });
+
+  it("runs the query when the settings change from the card's, and the card when they change back", async () => {
+    const { result, rerender } = setup({ cardId: CARD_ID });
+    await waitFor(() =>
+      expect(getRows(result.current.rawSeries)).toEqual([[2, 20]]),
+    );
+
+    rerender({
+      table: EVENT_TABLE,
+      storedSettings: { granularity: "week" },
+    });
+
+    expect(result.current.isRunning).toBe(true);
     expect(result.current.rawSeries).toBeNull();
+    await waitFor(() =>
+      expect(getRows(result.current.rawSeries)).toEqual([[1, 10]]),
+    );
+    expect(getRunRequests()).toHaveLength(1);
+
+    rerender({ table: EVENT_TABLE, storedSettings: {}, cardId: CARD_ID });
+
+    await waitFor(() =>
+      expect(getRows(result.current.rawSeries)).toEqual([[2, 20]]),
+    );
+    expect(getRunRequests()).toHaveLength(1);
+  });
+
+  it("gives the card's result when the card is renamed while it runs", async () => {
+    const cardDataset = defer<Dataset>();
+    const { result, store } = setup({
+      cardId: CARD_ID,
+      cardDataset: cardDataset.promise,
+    });
+    await waitFor(() => expect(getCardRunRequests()).toHaveLength(1));
+
+    act(() => {
+      store.dispatch(Api.util.invalidateTags([idTag("card", CARD_ID)]));
+    });
+    await act(async () => cardDataset.resolve(CARD_DATASET));
+
+    await waitFor(() =>
+      expect(getRows(result.current.rawSeries)).toEqual([[2, 20]]),
+    );
+    expect(result.current.isRunning).toBe(false);
+  });
+
+  it("gives no result while the settings it has aren't the ones it ran", async () => {
+    const { result, rerender, renders } = setup({});
+    await waitFor(() =>
+      expect(getRows(result.current.rawSeries)).toEqual([[1, 10]]),
+    );
+    const rendersBefore = renders.length;
+
+    rerender({
+      table: EVENT_TABLE,
+      storedSettings: { granularity: "week" },
+    });
+
+    const rendersAfter = renders.slice(rendersBefore);
+    expect(rendersAfter.length).toBeGreaterThan(0);
+    rendersAfter.forEach((render) => {
+      expect(render.isRunning).toBe(true);
+      expect(render.rawSeries).toBeNull();
+    });
+    await waitFor(() => expect(result.current.isRunning).toBe(false));
+    expect(result.current.rawSeries?.[0].card.name).toBe(
+      "How many weeks did people show up?",
+    );
+  });
+
+  it("gives only the result of its latest run, while an earlier one is cancelled", async () => {
+    const cardDataset = defer<Dataset>();
+    const dataset = defer<Dataset>();
+    const { result, rerender } = setup({
+      cardId: CARD_ID,
+      cardDataset: cardDataset.promise,
+      dataset: () => dataset.promise,
+    });
+    await waitFor(() => expect(getCardRunRequests()).toHaveLength(1));
+
+    rerender({
+      table: EVENT_TABLE,
+      storedSettings: { granularity: "week" },
+    });
+    await waitFor(() => expect(getRunRequests()).toHaveLength(1));
+
+    expect(result.current.isRunning).toBe(true);
+    expect(result.current.error).toBeUndefined();
+    await act(async () => cardDataset.resolve(CARD_DATASET));
+    expect(result.current.isRunning).toBe(true);
+    expect(result.current.rawSeries).toBeNull();
+
+    await act(async () => dataset.resolve(HABIT_DATASET));
+    expect(getRows(result.current.rawSeries)).toEqual([[1, 10]]);
+    expect(result.current.error).toBeUndefined();
+    expect(result.current.isRunning).toBe(false);
   });
 
   it("computes the settings from the stored ones, and runs with them", async () => {
@@ -227,7 +374,10 @@ describe("useAnalysis", () => {
     await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
     const query = checkNotNull(result.current.query);
 
-    rerender({ storedSettings: { drill: getHabitDrill(query, 6) } });
+    rerender({
+      table: EVENT_TABLE,
+      storedSettings: { drill: getHabitDrill(query, 6) },
+    });
 
     expect(result.current.query).toBe(query);
     const drillQuery = result.current.drill?.query;
@@ -248,6 +398,21 @@ describe("useAnalysis", () => {
     });
 
     await waitFor(() => expect(result.current.error).toBe("The table is gone"));
+    expect(result.current.rawSeries).toBeNull();
+  });
+
+  it("gives the error a request failed with", async () => {
+    const { result } = setup({
+      dataset: new Response(
+        JSON.stringify({ message: "The database is gone" }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      ),
+    });
+
+    await waitFor(() =>
+      expect(result.current.error).toBe("The database is gone"),
+    );
+    expect(result.current.isRunning).toBe(false);
     expect(result.current.rawSeries).toBeNull();
   });
 

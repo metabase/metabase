@@ -408,7 +408,7 @@ describe("Question", () => {
         ).toBe(true);
       });
 
-      it("Changing the product analysis makes the question dirty", () => {
+      it("changing the product analysis makes the question dirty", () => {
         const getQuestion = (analysis: ProductAnalysis) =>
           new Question(
             { ...orders_count_card, product_analysis: analysis },

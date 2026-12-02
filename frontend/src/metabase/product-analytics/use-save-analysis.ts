@@ -1,11 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
-import {
-  useCreateCardMutation,
-  useLazyGetDashboardQuery,
-  useUpdateCardMutation,
-} from "metabase/api";
+import { useCreateCardMutation, useUpdateCardMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import { getUserCanWriteToCollections } from "metabase/current-user";
@@ -13,6 +9,7 @@ import {
   type CardQuestionBuilder,
   useQuestionFromCardBuilder,
 } from "metabase/metadata-store";
+import { useNavigateToDashboardQuestion } from "metabase/questions/hooks/use-navigate-to-dashboard-question";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -22,7 +19,6 @@ import type {
   Card,
   CardDisplayType,
   DashboardCardSize,
-  DashboardId,
   DashboardTabId,
   DatasetQuery,
 } from "metabase-types/api";
@@ -59,7 +55,7 @@ export const useSaveAnalysis = ({
 }: UseSaveAnalysisOptions) => {
   const [createCard] = useCreateCardMutation();
   const [updateCard] = useUpdateCardMutation();
-  const [getDashboard] = useLazyGetDashboardQuery();
+  const navigateToDashboardQuestion = useNavigateToDashboardQuestion();
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
   const navigate = useNavigate();
   const [sendToast] = useToast();
@@ -130,27 +126,6 @@ export const useSaveAnalysis = ({
     }
   };
 
-  const navigateToDashboard = async (
-    dashboardId: DashboardId,
-    cardId: Card["id"],
-    tabId: DashboardTabId | undefined,
-  ) => {
-    // Without the dashboard we can still go there, just without scrolling.
-    const dashboard = await getDashboard({ id: dashboardId })
-      .unwrap()
-      .catch(() => undefined);
-    const dashcard = dashboard?.dashcards.find(
-      (dashcard) => dashcard.card_id === cardId,
-    );
-    navigate(
-      Urls.dashboard(dashboard ?? { id: dashboardId }, {
-        editMode: true,
-        scrollToDashcard: dashcard?.id,
-        tabId,
-      }),
-    );
-  };
-
   const handleCreate = async (
     question: Question,
     options?: { dashboardTabId?: DashboardTabId },
@@ -174,11 +149,11 @@ export const useSaveAnalysis = ({
     isLeavingAfterSaveRef.current = true;
     try {
       if (dashboard_id != null) {
-        await navigateToDashboard(
-          dashboard_id,
-          created.id,
-          options?.dashboardTabId,
-        );
+        await navigateToDashboardQuestion({
+          dashboardId: dashboard_id,
+          cardId: created.id,
+          tabId: options?.dashboardTabId,
+        });
       } else {
         navigate(Urls.productAnalysis(created.id), {
           replace: true,
