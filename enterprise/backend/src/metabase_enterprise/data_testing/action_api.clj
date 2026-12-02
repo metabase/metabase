@@ -75,11 +75,16 @@
   refused. The action's SQL then runs against the test's inputs, and the expectations read the tables after it, by
   their real names.
 
-  Only query actions can be tested, on a database with actions enabled. A run sends the action's SQL to the database
-  as written, with the test's tables in place of the tables it names. An `equals` expectation is refused: an action
+  Only query actions can be tested, on a database with actions enabled and a writable connection. A workspace instance
+  needs no writable connection. A run sends the action's SQL to the database as written, with the test's tables in
+  place of the tables it names. An `equals` expectation is refused: an action
   has no output to compare. A test is refused when the action's SQL, or the SQL of an input or of an expectation, is
   or holds a statement that the SQL parser keeps as text and lists no table for, such as `CALL` or MySQL's
-  `REPLACE INTO`: the test cannot find the tables that such a statement names."
+  `REPLACE INTO`: the test cannot find the tables that such a statement names.
+
+  The test's tables have the columns of the tables they stand for, and none of their keys, constraints, defaults or
+  triggers. A run can therefore differ from the action: an upsert finds no key to conflict on, an id that the database
+  generates is not filled in, and a write that breaks a constraint is not refused."
   [_route-params
    _query-params
    {:keys [action_id] :as body} :- ::create-request]
@@ -113,11 +118,14 @@
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,
   and unrestricted view-data permission on every table of the action's database, with no row and column security or
-  connection impersonation there. A run on a database with actions turned off is refused.
+  connection impersonation there. A run on a database with actions turned off, or with no writable connection, is
+  refused; a workspace instance needs no writable connection.
   The action's SQL runs as written on the database's default connection, with temp tables in place of the tables it
   names, in a transaction that rolls back. A rollback does not undo every change that SQL can make: where the default
   connection's login can write to the database's own tables, a run can change real data. A persisted model that the
-  action's SQL includes runs as its query, not from its cache table.
+  action's SQL includes runs as its query, not from its cache table. The temp tables have none of the keys,
+  constraints, defaults or triggers of the tables they stand for, so a run can differ from the action where its SQL
+  depends on them.
   The run is recorded in the test's run history and in the audit log as an action-test run, not as an execution of the
   action.
 
