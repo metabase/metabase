@@ -49,6 +49,7 @@ import {
 import * as Urls from "metabase/urls";
 import { question as ML_getUrl } from "metabase/urls/questions";
 import { formatNumber } from "metabase/utils/formatting";
+import { formatDurationLong } from "metabase/utils/formatting/duration";
 import { checkNotNull } from "metabase/utils/types";
 import { getUserName } from "metabase/utils/user";
 import { useGetMetabotAnalyticsConversationQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/api";
@@ -62,8 +63,16 @@ import type { DatasetQuery, VisualizationDisplay } from "metabase-types/api";
 
 import { ConversationDownloadButton } from "./ConversationDownloadButton";
 import { ConversationHeader } from "./ConversationHeader";
+import { TimelineEntry, ToolCallRowTiming } from "./ConversationTimeline";
+import TimelineS from "./ConversationTimeline.module.css";
 import { ForkBoundary } from "./ForkBoundary";
 import { ToolCallDetailsSidebar } from "./ToolCallDetailsSidebar";
+import {
+  type TimelineRow,
+  getTimelinePassRow,
+  getTimelineRowKey,
+  getTimelineRows,
+} from "./timeline";
 
 const SLACK_PROFILE_IDS = ["slackbot", "slack"];
 
@@ -122,6 +131,27 @@ export function ConversationDetailPage() {
   const { messages, getExtraActions } =
     useBranchableMessages(conversationMessages);
 
+  const timings = conversation?.timings;
+  const toolCallTimingByCallId = useMemo(
+    () =>
+      new Map(
+        timings
+          ?.flatMap((timing) => timing.tool_calls)
+          .map((toolCall) => [toolCall.call_id, toolCall]),
+      ),
+    [timings],
+  );
+  const selectedToolCallTiming = selectedToolCall
+    ? toolCallTimingByCallId.get(selectedToolCall.id)
+    : undefined;
+  const timelineRows = useMemo(
+    () =>
+      conversation
+        ? getTimelineRows(messages, conversation)
+        : new Map<string, TimelineRow>(),
+    [messages, conversation],
+  );
+
   if (isLoading || error) {
     return (
       <MonitorMain>
@@ -138,6 +168,7 @@ export function ConversationDetailPage() {
     uncached_tokens,
     cache_read_tokens,
     message_count,
+    duration_ms,
     search_count,
     query_count,
     queries,
@@ -193,6 +224,13 @@ export function ConversationDetailPage() {
                 tooltip={t`Cached input tokens. Not part of Tokens.`}
                 value={formatNumber(cache_read_tokens)}
               />
+              {duration_ms != null && (
+                <StatCard
+                  label={t`Time worked`}
+                  tooltip={t`Time the server worked on the replies of this conversation.`}
+                  value={formatDurationLong(duration_ms)}
+                />
+              )}
             </SimpleGrid>
 
             {feedback.length > 0 && (
@@ -220,7 +258,13 @@ export function ConversationDetailPage() {
                   </ExternalLink>
                 )}
               </Flex>
-              <Card withBorder shadow="none" p="xxl">
+              <Card
+                withBorder
+                shadow="none"
+                p="xxl"
+                className={TimelineS.transcript}
+                data-testid="conversation-transcript"
+              >
                 <Messages
                   messages={messages}
                   size="md"
@@ -230,11 +274,35 @@ export function ConversationDetailPage() {
                   readonly
                   conversationId={convoId}
                   onToolCallSelect={handleToolCallSelect}
-                  renderAfterMessage={(message) =>
-                    message === forkBoundaryMessage ? (
-                      <ForkBoundary href={forkBoundaryHref} />
-                    ) : null
-                  }
+                  renderPartAside={(message, part) => {
+                    const row = timelineRows.get(
+                      getTimelineRowKey(message.id, part?.id),
+                    );
+                    return row && <TimelineEntry row={row} />;
+                  }}
+                  renderToolCallRightSection={(part) => {
+                    const timing = toolCallTimingByCallId.get(part.id);
+                    return timing && <ToolCallRowTiming timing={timing} />;
+                  }}
+                  renderAfterMessage={(message) => {
+                    if (message !== forkBoundaryMessage) {
+                      return null;
+                    }
+                    // The last row of the message, the one before the boundary.
+                    const lastRow = timelineRows.get(
+                      getTimelineRowKey(message.id),
+                    );
+                    return (
+                      <>
+                        {lastRow && (
+                          <TimelineEntry row={getTimelinePassRow(lastRow)} />
+                        )}
+                        <Box className={TimelineS.content}>
+                          <ForkBoundary href={forkBoundaryHref} />
+                        </Box>
+                      </>
+                    );
+                  }}
                 />
               </Card>
             </Stack>
@@ -259,6 +327,7 @@ export function ConversationDetailPage() {
         <Sidebar containerWidth={containerWidth}>
           <ToolCallDetailsSidebar
             message={selectedToolCall}
+            timing={selectedToolCallTiming}
             onClose={handleSidebarClose}
           />
         </Sidebar>

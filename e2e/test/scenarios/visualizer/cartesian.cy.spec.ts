@@ -99,12 +99,12 @@ describe("scenarios > visualizer > cartesian", () => {
         false,
       );
 
-      // a series for each category, and one for the subtotal rows
+      // A series for each category, without subtotal rows.
       H.selectColumnFromColumnsList(
         PIVOT_TABLE_CARD.name,
         "Product → Category",
       );
-      H.chartLegendItems().should("have.length", 5);
+      H.chartLegendItems().should("have.length", 4);
     });
   });
 });

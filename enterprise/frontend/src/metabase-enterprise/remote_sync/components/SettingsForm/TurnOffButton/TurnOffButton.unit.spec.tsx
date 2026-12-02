@@ -12,6 +12,10 @@ import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
 
 import { TurnOffButton } from "./TurnOffButton";
 
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
+
 function setup() {
   const settings = createMockSettings({
     "remote-sync-enabled": true,
@@ -54,5 +58,11 @@ describe("TurnOffButton", () => {
       "path:/api/ee/remote-sync/settings",
     );
     expect(await call?.request?.json()).toEqual({ "remote-sync-url": null });
+    await waitFor(() =>
+      expect(trackSimpleEvent).toHaveBeenCalledWith({
+        event: "remote_sync_deactivated",
+        triggered_from: "admin-settings",
+      }),
+    );
   });
 });

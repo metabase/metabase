@@ -17,7 +17,7 @@ Some Metabase features depend on what your database can do. The tables below lis
 - ❌: Metabase doesn't support the feature on this database.
 - ✅ (1): Metabase supports the feature on some versions or editions of this database. Check the numbered note below the table.
 
-A ✅ means that Metabase can use the feature with this database, not that the feature is on. Some features have other requirements. For example, uploads and actions need a connection with write access, and some features are only available on [Pro and Enterprise plans](https://www.metabase.com/pricing/). Check the docs for each feature.
+A ✅ means that Metabase can use the feature with this database, not that the feature is on. Some features have other requirements. For example, uploads and actions need a connection with write access, and some features are only available on [Pro and Enterprise plans](https://www.metabase.com/pricing). Check the docs for each feature.
 
 For databases that aren't on this page, check out [Community drivers](../developers-guide/community-drivers.md).
 

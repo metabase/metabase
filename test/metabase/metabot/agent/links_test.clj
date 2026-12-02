@@ -91,6 +91,14 @@
     (let [stripped (stripped-aggregated-query (lib/count) (lib/sum (meta/field-metadata :venues :price)))]
       (is (= stripped (links/->frontend-query stripped))))))
 
+(deftest ->frontend-query-logs-a-query-that-does-not-validate-test
+  (testing "a query that normalizes but does not validate goes out as it came in, with a warning"
+    (let [stripped (stripped-aggregated-query (lib/count) (lib/sum (meta/field-metadata :venues :price)))]
+      (mt/with-log-messages-for-level [messages [metabase.metabot.agent.links :warn]]
+        (is (= stripped (links/->frontend-query stripped)))
+        (is (=? [{:level :warn :message (re-pattern (str "(?s).*not valid.*\\{:stages " (count (:stages stripped)) "\\}.*"))}]
+                (messages)))))))
+
 (deftest ^:parallel ->frontend-query-sends-queries-as-mbql-5-test
   (let [sql        "SELECT * FROM CHECKINS"
         native     (lib/native-query (mt/metadata-provider) sql)

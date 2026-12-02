@@ -4,13 +4,12 @@ import {
   parseSortColumn,
   parseSortDirection,
 } from "metabase/common/hooks/use-url-state";
-import type { SortDirection } from "metabase-types/api";
-
 import {
   type FilterUrlState,
   filterUrlStateConfig,
   mergeUrlStateConfig,
-} from "../metabot-analytics/components/ConversationFilters/url-state";
+} from "metabase-enterprise/monitor/components/MonitorFilters";
+import type { SortDirection } from "metabase-types/api";
 
 import { MCP_EVENT_SORT_COLUMNS, type McpEventSortColumn } from "./query-utils";
 

@@ -12,6 +12,7 @@
    [metabase.premium-features.defenterprise :as defenterprise]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.tracing.test-util :as tracing.tu]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -132,6 +133,30 @@
        (testing "the delete of the usage row leaves the attempt, with no usage row to name"
          (t2/delete! :model/AiUsageLog :id (:usage_log_id llm-call))
          (is (=? [{:status "ok" :usage_log_id nil}] (llm-calls tracking-opts))))))))
+
+(deftest trace-id-test
+  (testing "with tracing on, the attempt and the tool call keep the id of the trace they ran in"
+    (tracing.tu/with-span-exporter [_exporter]
+      (do-with-turn!
+       (fn [tracking-opts]
+         (call-llm! #(test-util/mock-llm-response [{:type :start :id "m1"} get-time-call usage-part])
+                    (select-keys test-util/TOOLS ["get-time"])
+                    tracking-opts)
+         (let [[llm-call]  (llm-calls tracking-opts)
+               [tool-call] (tool-calls tracking-opts)
+               trace-id?   (fn [s] (boolean (and (string? s) (re-matches (re-pattern "[0-9a-f]{32}") s))))]
+           (is (trace-id? (:trace_id llm-call)))
+           (is (trace-id? (:trace_id tool-call)))
+           (testing "the tool call runs in the trace of the attempt that made it"
+             (is (= (:trace_id llm-call) (:trace_id tool-call)))))))))
+  (testing "with tracing off, neither has a trace id"
+    (do-with-turn!
+     (fn [tracking-opts]
+       (call-llm! #(test-util/mock-llm-response [{:type :start :id "m1"} get-time-call usage-part])
+                  (select-keys test-util/TOOLS ["get-time"])
+                  tracking-opts)
+       (is (=? [{:status "ok" :trace_id nil}] (llm-calls tracking-opts)))
+       (is (=? [{:status "ok" :trace_id nil}] (tool-calls tracking-opts)))))))
 
 (deftest retried-attempt-test
   (do-with-turn!

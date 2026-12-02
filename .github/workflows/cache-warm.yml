@@ -36,6 +36,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  app-db-snapshots:
+    if: github.repository == 'metabase/metabase'
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache app DB snapshots
+        id: snapshots
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/metabase/app-db-snapshots
+          key: app-db-snapshots-${{ hashFiles('test_resources/app_db_snapshots/SHA256SUMS') }}
+          restore-keys: app-db-snapshots-
+      - name: Fetch the pinned snapshots
+        if: steps.snapshots.outputs.cache-hit != 'true'
+        run: bin/app-db-snapshots/fetch
+
   warm:
     # Forks read the upstream default branch's caches and cannot usefully write their own, so warming
     # there would burn a runner for nothing.
@@ -156,8 +173,8 @@ jobs:
             echo "::endgroup::"
           done
 
-          echo "::group::./bin/mage"
-          ./bin/mage
+          echo "::group::./bin/mage -cljfmt-prepare"
+          ./bin/mage -cljfmt-prepare
           echo "::endgroup::"
 
       - name: Save M2 cache
