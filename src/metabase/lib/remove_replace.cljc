@@ -149,7 +149,6 @@
 
                        _
                        query)
-        ;; We may see missing idents during the remove/replace process, so disable the assertions.
         result       (lib.util/update-query-stage without-refs stage-number
                                                   remove-replace-fn location target-clause)]
     (if (not= without-refs result)
