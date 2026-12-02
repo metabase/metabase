@@ -20,7 +20,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent ArrayBlockingQueue RejectedExecutionException ThreadFactory ThreadPoolExecutor TimeUnit)
+   (java.util.concurrent ArrayBlockingQueue RejectedExecutionException ThreadPoolExecutor TimeUnit)
    (java.util.concurrent.atomic AtomicLong)))
 
 (set! *warn-on-reflection* true)
@@ -134,13 +134,8 @@
   "Two threads and at most 64 waiting comparisons. When all are taken the comparison is dropped, so a slow or stuck
   shadow parser costs at most two threads and never delays a caller."
   ^ThreadPoolExecutor []
-  (let [n (atom 0)]
-    (doto (ThreadPoolExecutor. 2 2 60 TimeUnit/SECONDS (ArrayBlockingQueue. 64)
-                               (reify ThreadFactory
-                                 (newThread [_ runnable]
-                                   (doto (Thread. runnable (str "sql-parsing-shadow-" (swap! n inc)))
-                                     (.setDaemon true)))))
-      (.allowCoreThreadTimeOut true))))
+  (doto (ThreadPoolExecutor. 2 2 60 TimeUnit/SECONDS (ArrayBlockingQueue. 64) (u/thread-factory "sql-parsing-shadow-%d"))
+    (.allowCoreThreadTimeOut true)))
 
 (defn- log-due?
   "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap records the

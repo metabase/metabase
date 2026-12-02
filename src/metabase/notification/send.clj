@@ -19,7 +19,6 @@
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent ArrayBlockingQueue Callable Executors ThreadPoolExecutor)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)
    (org.quartz CronExpression)))
 
 (set! *warn-on-reflection* true)
@@ -479,9 +478,7 @@
   [pool-size queue]
   (let [executor (Executors/newFixedThreadPool
                   pool-size
-                  (.build
-                   (doto (BasicThreadFactory/builder)
-                     (.namingPattern "send-notification-thread-pool-%d"))))
+                  (u/thread-factory "send-notification-thread-pool-%d" :daemon? false))
         shutdown-flag (java.util.concurrent.atomic.AtomicBoolean. false)
         start-worker! (fn []
                         (.submit ^ThreadPoolExecutor executor

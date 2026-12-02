@@ -40,7 +40,7 @@
    [toucan2.connection :as t2.conn])
   (:import
    (dev.failsafe CircuitBreakerOpenException FailsafeException TimeoutExceededException)
-   (java.util.concurrent Executors RejectedExecutionException ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors RejectedExecutionException ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -619,11 +619,7 @@
     (system/start!
      refresher-component
      (fn []
-       (doto (Executors/newSingleThreadScheduledExecutor
-              (reify ThreadFactory
-                (newThread [_ r]
-                  (doto (Thread. r "premium-features-token-refresher")
-                    (.setDaemon true)))))
+       (doto (Executors/newSingleThreadScheduledExecutor (u/thread-factory "premium-features-token-refresher"))
          (.scheduleWithFixedDelay ^Runnable safe-tick! (long interval-ms) (long interval-ms) TimeUnit/MILLISECONDS)))
      (fn [^ScheduledExecutorService exec]
        (.shutdownNow exec)
