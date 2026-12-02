@@ -113,10 +113,8 @@
                (keep (fn [part]
                        (case (:type part)
                          :start {:type "step-start"}
-                         :text {:type   "text"
-                                :text   (:text part)
-                                :state  "done"
-                                :author (if (= :agent (:author part)) "agent" "model")}
+                         :text (cond-> {:type "text" :text (:text part) :state "done"}
+                                 (:origin part) (assoc :origin (name (:origin part))))
                          :tool-input
                          (let [output (get outputs (:id part))
                                ;; From the result, not the part: a failed call carries its `:error`
@@ -433,8 +431,8 @@
   `parts` should be the post-[[streaming/combine-text-parts-xf]] parts vector. Stream metadata
   (`:usage`/`:finish`/`:error`) is filtered out and the rest is converted to
   the v2 at-rest format (see [[parts->storable-content]]) before storage, where each
-  `:start` becomes a `step-start` part that history replay splits steps at. Each
-  text part records its author, `\"agent\"` or `\"model\"`. Usage is
+  `:start` becomes a `step-start` part that history replay splits steps at. A
+  text part that the agent loop added records `:origin \"agent-loop\"`. Usage is
   accumulated separately into the `usage` column; the error part body, if any,
   is captured into the `error` column via the `:error` kwarg; why the turn
   stopped early, if it did, is derived from those same parts into the
@@ -654,18 +652,19 @@
   "The LLM history messages for `parts`, the last step of an assistant row.
 
   The step replays as [[step->llm-messages]] replays it, with one exception. When the last text part follows the last
-  tool part and has the author `\"agent\"`, it replays after the results. That is the text that
+  tool part and has the origin `\"agent-loop\"`, it replays after the results. That is the text that
   [[metabase.metabot.agent.core/ended-loop-state]] adds after the results when the loop ends, such as a terminal
   error or the step-limit notice. No request of the turn sent that text, so the move keeps the prefix that the turn
   sent.
 
-  Text with the author `\"model\"` keeps step order. Text with no author also keeps step order."
+  Text with no origin keeps step order: the text of an LLM response, and all text of a row stored before the origin
+  existed."
   [parts]
   (let [index-of   (fn [pred] (last (keep-indexed #(when (pred %2) %1) parts)))
         text-index (index-of schema.v2/text-part?)
         tool-index (index-of schema.v2/tool-part?)]
     (if (and text-index tool-index (< tool-index text-index)
-             (= "agent" (:author (nth parts text-index))))
+             (= "agent-loop" (:origin (nth parts text-index))))
       (concat (step->llm-messages (concat (take text-index parts) (drop (inc text-index) parts)))
               (part->llm-messages (nth parts text-index)))
       (step->llm-messages parts))))

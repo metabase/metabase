@@ -119,12 +119,12 @@
                             {:type "tool-search" :toolCallId "tc1" :state "input-available"
                              :input {} :errorCode "x"}))))))
 
-(deftest ^:parallel text-author-test
-  (testing "a stored text part can record who wrote it, the agent or the model"
-    (doseq [author ["agent" "model"]]
-      (is (nil? (mr/explain ::schema.v2/message-data [{:type "text" :text "hi" :state "done" :author author}])))))
-  (testing "no other author is valid"
-    (is (not (mr/validate ::schema.v2/message-data [{:type "text" :text "hi" :state "done" :author "user"}])))))
+(deftest ^:parallel text-origin-test
+  (testing "a stored text part can record that the agent loop added it"
+    (is (nil? (mr/explain ::schema.v2/message-data [{:type "text" :text "hi" :state "done" :origin "agent-loop"}]))))
+  (testing "no other origin is valid"
+    (doseq [origin ["llm" "model" "agent"]]
+      (is (not (mr/validate ::schema.v2/message-data [{:type "text" :text "hi" :state "done" :origin origin}]))))))
 
 (deftest ^:parallel tool-approval-shape-test
   (testing "approval-requested approvals carry only an id"

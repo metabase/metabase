@@ -572,11 +572,11 @@
                 "one call, not the profile's 20 iterations")
             (is (= :terminal-error (:finish-reason (last parts))))
             (is (some #(and (= :text (:type %))
-                            (= :agent (:author %))
+                            (= :agent-loop (:origin %))
                             (str/includes? (:text %) "do not have permission"))
                       parts)
-                (str "the refusal is emitted as assistant text that the agent wrote — a tool result is not rendered "
-                     "to the user"))
+                (str "the refusal is emitted as assistant text that the agent loop wrote — a tool result is not "
+                     "rendered to the user"))
             (is (some #(= :data (:type %)) parts)
                 "state data part still closes the turn")))
         (testing (str ":internal has the notebook builder, so the agent is told to build the question "
@@ -1192,8 +1192,8 @@
             (is (=? {:tool_choice "none" :tools seq} last-request))
             (is (=? {:role :user :content #(str/includes? % "step limit")} (last (:input last-request))))
             (is (= reply (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))
-            (is (not-any? #(contains? % :author) (filter #(= :text (:type %)) parts))
-                "the model's reply is not marked as agent text")
+            (is (not-any? #(contains? % :origin) (filter #(= :text (:type %)) parts))
+                "the reply from the LLM has no `:origin`")
             (is (=? [{:type :text}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
@@ -1241,7 +1241,7 @@
           (let [{:keys [parts requests]} (mt/with-log-level [metabase.metabot.agent.core :fatal]
                                            (step-limit-turn! :document-generate-content last-response))]
             (is (= 3 (count requests)))
-            (is (=? [{:type :text :text step-limit-text :author :agent}
+            (is (=? [{:type :text :text step-limit-text :origin :agent-loop}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))
@@ -1254,7 +1254,7 @@
                                                          #(mut/mock-llm-response [{:type :text :text "Unexpected"}])
                                                          :request-canceled-chan canceled)]
           (is (= 2 (count requests)))
-          (is (=? {:type :text :text step-limit-text :author :agent}
+          (is (=? {:type :text :text step-limit-text :origin :agent-loop}
                   (last (filter #(= :text (:type %)) parts)))))))))
 
 (deftest step-limit-reply-usage-test
