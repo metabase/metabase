@@ -41,7 +41,8 @@
   (testing "triggers in ERROR, WAITING and BLOCKED are each read once, with their job data, across pages and groups"
     (let [sched (str "TRIGGER_SCAN_TEST_" (random-uuid))]
       (try
-        (doseq [[group trigger-name state] [["a" "t1" "WAITING"]
+        (doseq [[group trigger-name state] [["a" "t0" "WAITING"]
+                                            ["a" "t1" "WAITING"]
                                             ["a" "t2" "ERROR"]
                                             ["a" "t3" "PAUSED"]
                                             ["a" "t4" "BLOCKED"]
@@ -49,11 +50,13 @@
                                             ["b" "t2" "ACQUIRED"]
                                             ["b" "t3" "WAITING"]]]
           (insert-trigger! sched group trigger-name state (.getBytes (str group "/" trigger-name) "UTF-8")))
-        (is (= [["a" "t1" "a/t1"]
-                ["a" "t2" "a/t2"]
-                ["a" "t4" "a/t4"]
+        ;; in key order, by name and then group, so the first page ends between the two triggers named t1
+        (is (= [["a" "t0" "a/t0"]
+                ["a" "t1" "a/t1"]
                 ["b" "t1" "b/t1"]
-                ["b" "t3" "b/t3"]]
+                ["a" "t2" "a/t2"]
+                ["b" "t3" "b/t3"]
+                ["a" "t4" "a/t4"]]
                (into []
                      (map (fn [{:keys [trigger_group trigger_name job_data]}]
                             [trigger_group trigger_name (String. ^bytes job_data "UTF-8")]))
