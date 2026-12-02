@@ -106,7 +106,8 @@
   "Whether reading job data failed with `e` the same way on every node running this version.
   An allow-list refusal anywhere in the cause chain does, and so does any failure that comes from the bytes alone, such
   as corrupt data, data that is not a map, or nesting that exhausts the stack.
-  A missing class, a class that cannot link, or another `InvalidClassException` does not."
+  A missing class, a class that cannot link, another `InvalidClassException`, or a failure reading from the database
+  does not."
   [^Throwable e]
   (let [chain (u/full-exception-chain e)]
     (or (boolean (some deserialization-allowlist/refusal? chain))
@@ -114,14 +115,11 @@
                        (instance? LinkageError %)
                        ;; a `serialVersionUID` mismatch, or a rejection by this node's JVM-wide filter: another node
                        ;; may have the class version that wrote the bytes, or another filter
-                       (instance? InvalidClassException %))
+                       (instance? InvalidClassException %)
+                       ;; the delegates read the whole BLOB before deserializing, so a database failure is a
+                       ;; `SQLException`, and says nothing about the bytes
+                       (instance? SQLException %))
                   chain))))
-
-(defn- database-read-failure?
-  "Whether `e`, from loading a job, came from reading its job data out of the database rather than from the bytes."
-  [^Throwable e]
-  ;; The delegates read the whole BLOB before deserializing, so a database failure is a `SQLException`.
-  (boolean (some #(instance? SQLException %) (u/full-exception-chain e))))
 
 (defn- failed-read
   "The result of [[read-trigger-job-data]] for the failure `e`."
@@ -164,42 +162,44 @@
       (catch LinkageError e
         (leave! e)))))
 
+(defn- leave-or-delete-job!
+  "Delete the job `job-key`, which failed to load with `e`, when its class or a class its job data names is missing, or
+  when no node can read its job data, as [[fails-on-every-node?]] decides.
+  Otherwise log why it failed and leave it."
+  [^Scheduler scheduler job-key ^Throwable e]
+  ;; Quartz wraps a failed read in a `JobPersistenceException`, and lets an Error through
+  (let [cause (if (instance? JobPersistenceException e) (ex-cause e) e)]
+    (cond
+      (instance? ClassNotFoundException cause)
+      (do
+        (log/warnf "Deleting Quartz job %s due to class not found (%s)" job-key (ex-message cause))
+        (delete-job-at-startup! scheduler job-key))
+
+      (and cause (fails-on-every-node? cause))
+      (do
+        (log/errorf e "Deleting Quartz job %s: no node can read its job data" job-key)
+        (delete-job-at-startup! scheduler job-key))
+
+      :else
+      (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key))))
+
 (defn- delete-unreadable-jobs!
   "Delete any jobs in the default group that this node cannot load because its class, or a class its job data names,
   is missing, or because no node can read its job data, as [[fails-on-every-node?]] decides.
   Log and leave a job whose job data another node may read, such as one naming a class this node cannot link, and one
-  whose read may have failed in the database, as [[database-read-failure?]] decides.
+  whose read may have failed in the database.
   [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
   (when-let [scheduler (scheduler)]
     (doseq [job-key (.getJobKeys scheduler nil)]
-      (let [unloadable! (fn [^Throwable e]
-                          ;; Quartz wraps a failed read in a `JobPersistenceException`, and lets an Error through
-                          (let [cause (if (instance? JobPersistenceException e) (ex-cause e) e)]
-                            (cond
-                              (instance? ClassNotFoundException cause)
-                              (do
-                                (log/warnf "Deleting Quartz job %s due to class not found (%s)"
-                                           job-key (ex-message cause))
-                                (delete-job-at-startup! scheduler job-key))
-
-                              (and cause
-                                   (fails-on-every-node? cause)
-                                   (not (database-read-failure? cause)))
-                              (do
-                                (log/errorf e "Deleting Quartz job %s: no node can read its job data" job-key)
-                                (delete-job-at-startup! scheduler job-key))
-
-                              :else
-                              (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key))))]
-        (try
-          (qs/get-job scheduler job-key)
-          (catch JobPersistenceException e
-            (unloadable! e))
-          (catch StackOverflowError e
-            (unloadable! e))
-          (catch LinkageError e
-            (unloadable! e)))))))
+      (try
+        (qs/get-job scheduler job-key)
+        (catch JobPersistenceException e
+          (leave-or-delete-job! scheduler job-key e))
+        (catch StackOverflowError e
+          (leave-or-delete-job! scheduler job-key e))
+        (catch LinkageError e
+          (leave-or-delete-job! scheduler job-key e))))))
 
 (defn- task-will-not-run-note
   "The end of a log line about the unreadable trigger `trigger-key` of the job `job-name`.
