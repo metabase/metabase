@@ -182,6 +182,8 @@
   "Options for snowplow and prometheus analytics tracking."
   [:map {:closed true}
    [:session-id          {:optional true} [:maybe ms/UUIDString]]
+   ;; The pk of the assistant MetabotMessage that this turn writes, for the turn's LLM call and tool call records.
+   [:message-id          {:optional true} [:maybe ms/PositiveInt]]
    [:source              {:optional true} [:maybe :string]]
    [:tag                 {:optional true} [:maybe :string]]])
 
@@ -653,6 +655,9 @@
                          (seed-charts context))
         memory       (-> (memory/initialize messages seeded context)
                          (assoc :conversation-id conversation-id
+                                ;; The pk of the assistant MetabotMessage of this turn; a query that a tool runs
+                                ;; is recorded with it.
+                                :message-id (:message-id tracking-opts)
                                 :tool-names (set (keys base-tools))
                                 :request-canceled-chan request-canceled-chan)
                          (memory/add-client-ids (client-content-ids context))

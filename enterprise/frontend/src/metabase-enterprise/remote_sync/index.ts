@@ -9,7 +9,11 @@ import { SettingsPage } from "./components/SettingsPage";
 import { SetupMenuItem } from "./components/SetupMenuItem";
 import { WorktreesNavItem } from "./components/WorktreesNavItem";
 import { getDataStudioRoutes } from "./routes";
-import { getIsRemoteSyncReadOnly, getIsRemoteSyncVisible } from "./selectors";
+import {
+  getCurrentWorktree,
+  getIsRemoteSyncReadOnly,
+  getIsRemoteSyncVisible,
+} from "./selectors";
 
 export function initializePlugin() {
   if (hasPremiumFeature("remote_sync")) {
@@ -24,5 +28,6 @@ export function initializePlugin() {
     PLUGIN_REMOTE_SYNC.ChangesBadge = ChangesBadge;
     PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly = getIsRemoteSyncReadOnly;
     PLUGIN_REMOTE_SYNC.getIsRemoteSyncVisible = getIsRemoteSyncVisible;
+    PLUGIN_REMOTE_SYNC.getCurrentWorktree = getCurrentWorktree;
   }
 }

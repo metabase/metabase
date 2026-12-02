@@ -28,7 +28,9 @@ export function setupAdhocQueryMetadataEndpoint(
   });
 }
 
-export function setupParameterValuesEndpoints(response: ParameterValues) {
+export function setupParameterValuesEndpoints(
+  response: MockResponse<ParameterValues>,
+) {
   fetchMock.post("path:/api/dataset/parameter/values", response);
 }
 

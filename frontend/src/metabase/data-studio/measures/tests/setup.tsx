@@ -274,6 +274,7 @@ type SetupOpts = ServerOpts & {
   routes: ReactElement;
   initialRoute: string;
   isAdmin?: boolean;
+  isAnalyst?: boolean;
   collection?: Collection;
 };
 
@@ -281,6 +282,7 @@ export function setupMeasurePages({
   routes,
   initialRoute,
   isAdmin = true,
+  isAnalyst = false,
   collection = LIBRARY_COLLECTION,
   ...serverOpts
 }: SetupOpts) {
@@ -299,10 +301,14 @@ export function setupMeasurePages({
   // The plugins read the token features when they initialize, so the settings
   // have to be in place first.
   const state = createMockState({
-    currentUser: createMockUser({ is_superuser: isAdmin }),
+    currentUser: createMockUser({
+      is_superuser: isAdmin,
+      is_data_analyst: isAnalyst,
+    }),
     settings: mockSettings({
       "has-user-setup": true,
       "token-features": createMockTokenFeatures({
+        advanced_permissions: true,
         dependencies: true,
         library: true,
         remote_sync: true,
