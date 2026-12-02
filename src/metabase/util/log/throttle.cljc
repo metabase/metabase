@@ -20,9 +20,9 @@
 (defn- elapsed?
   "Whether `interval-ms` has passed since `fired-at`, a [[now-ms]] reading, at `now`.
   True for a key that never fired."
-  [fired-at now interval-ms]
+  [fired-at ^long now ^long interval-ms]
   (or (nil? fired-at)
-      (>= (- now fired-at) interval-ms)))
+      (>= (- now (long fired-at)) interval-ms)))
 
 (defn allow?
   "Return `true` (and record the current time against `k`) if `k` has not fired within the last
